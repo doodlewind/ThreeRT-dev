@@ -749,15 +749,17 @@ export class WindowGpuCanvas {
   /** @internal */ _init() {
     if (this._w >= 0) return;
     const i = N.windowInfo();
-    this._w = i[0] || 300; this._h = i[1] || 150;
+    const dpr = g.devicePixelRatio || 1;
+    this._w = i[0] || Math.round((g.innerWidth || 300) * dpr);
+    this._h = i[1] || Math.round((g.innerHeight || 150) * dpr);
     N.canvasResize(this._id(), this._w, this._h);
   }
   get width() { this._init(); return this._w; }
   set width(v: number) { this._init(); this._w = Math.max(0, v >>> 0); N.canvasResize(this._id(), this._w, this._h); }
   get height() { this._init(); return this._h; }
   set height(v: number) { this._init(); this._h = Math.max(0, v >>> 0); N.canvasResize(this._id(), this._w, this._h); }
-  get clientWidth() { const i = N.windowInfo(); return i[2] || this.width / (g.devicePixelRatio || 1); }
-  get clientHeight() { const i = N.windowInfo(); return i[3] || this.height / (g.devicePixelRatio || 1); }
+  get clientWidth() { const i = N.windowInfo(); return i[2] || g.innerWidth || this.width / (g.devicePixelRatio || 1); }
+  get clientHeight() { const i = N.windowInfo(); return i[3] || g.innerHeight || this.height / (g.devicePixelRatio || 1); }
   get offsetWidth() { return this.clientWidth; }
   get offsetHeight() { return this.clientHeight; }
   get isConnected() { return true; }

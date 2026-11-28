@@ -342,7 +342,117 @@ mod system {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+mod system {
+    use std::process::Command;
+
+    use super::*;
+
+    fn gsettings(schema: &str, key: &str) -> Option<String> {
+        let out = Command::new("gsettings").args(["get", schema, key]).output().ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        String::from_utf8(out.stdout).ok().map(|s| s.trim().to_string())
+    }
+
+    pub(super) fn parse_gsettings_str(raw: &str) -> String {
+        let s = raw.trim();
+        s.strip_prefix('\'')
+            .and_then(|s| s.strip_suffix('\''))
+            .or_else(|| s.strip_prefix('"').and_then(|s| s.strip_suffix('"')))
+            .unwrap_or(s)
+            .to_string()
+    }
+
+    pub(super) fn parse_gsettings_list(raw: &str) -> Vec<String> {
+        let s = raw.trim();
+        let inner = s.strip_prefix('[').and_then(|s| s.strip_suffix(']')).unwrap_or(s);
+        inner
+            .split(',')
+            .map(|item| parse_gsettings_str(item).to_ascii_lowercase())
+            .filter(|item| !item.is_empty())
+            .collect()
+    }
+
+    fn url_host_and_tls(url: &str) -> Option<(String, bool)> {
+        let (scheme, rest) = url.split_once("://")?;
+        let tls = scheme.eq_ignore_ascii_case("https");
+        let authority = rest.split('/').next()?;
+        let hostport = authority.rsplit('@').next()?;
+        let host = if let Some(h) = hostport.strip_prefix('[') {
+            h.split_once(']')?.0
+        } else {
+            hostport.split(':').next().unwrap_or(hostport)
+        };
+        if host.is_empty() {
+            None
+        } else {
+            Some((host.to_ascii_lowercase(), tls))
+        }
+    }
+
+    pub(super) fn host_ignored(host: &str, patterns: &[String]) -> bool {
+        let host = host.to_ascii_lowercase();
+        for pat in patterns {
+            if pat == "*" {
+                return true;
+            }
+            if let Some(prefix) = pat.strip_suffix("/8") {
+                if let Some((a, _)) = prefix.split_once('.') {
+                    if host.starts_with(&format!("{a}.")) {
+                        return true;
+                    }
+                }
+            }
+            let clean = pat.split(':').next().unwrap_or("").trim_start_matches("*.").trim_start_matches('.');
+            if !clean.is_empty() && (host == clean || host.ends_with(&format!(".{clean}"))) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn manual_entry(schema: &str) -> Option<(String, u16)> {
+        let host = parse_gsettings_str(&gsettings(schema, "host")?);
+        let port: u16 = gsettings(schema, "port")?.parse().ok()?;
+        if host.is_empty() || port == 0 {
+            None
+        } else {
+            Some((host, port))
+        }
+    }
+
+    /// Resolve system proxy via GNOME/freedesktop `gsettings` (`org.gnome.system.proxy`),
+    /// which Clash Verge, Mihomo Party, FlClash, and GNOME Settings write on Linux desktops.
+    pub fn proxies_for(url: &str) -> Option<Vec<Proxy>> {
+        let mode = parse_gsettings_str(&gsettings("org.gnome.system.proxy", "mode")?);
+        if mode != "manual" {
+            return None;
+        }
+        let (host, tls) = url_host_and_tls(url)?;
+        if let Some(raw_ignore) = gsettings("org.gnome.system.proxy", "ignore-hosts") {
+            let ignored = parse_gsettings_list(&raw_ignore);
+            if host_ignored(&host, &ignored) {
+                return Some(vec![Proxy::Direct]);
+            }
+        }
+        let mut out = Vec::new();
+        if tls {
+            if let Some((h, p)) = manual_entry("org.gnome.system.proxy.https").or_else(|| manual_entry("org.gnome.system.proxy.http")) {
+                out.push(Proxy::Http(h, p));
+            }
+        } else if let Some((h, p)) = manual_entry("org.gnome.system.proxy.http") {
+            out.push(Proxy::Http(h, p));
+        }
+        if let Some((h, p)) = manual_entry("org.gnome.system.proxy.socks") {
+            out.push(Proxy::Socks(h, p));
+        }
+        if out.is_empty() { None } else { Some(out) }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod system {
     use super::*;
     pub fn proxies_for(_url: &str) -> Option<Vec<Proxy>> {
@@ -363,6 +473,17 @@ mod tests {
     #[test]
     fn system_lookup_does_not_crash() {
         let _ = system::proxies_for("https://example.com/");
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_gsettings_parsing_and_ignore_hosts() {
+        assert_eq!(system::parse_gsettings_str("'manual'"), "manual");
+        assert_eq!(system::parse_gsettings_str("'127.0.0.1'"), "127.0.0.1");
+        let list = system::parse_gsettings_list("['localhost', '127.0.0.0/8', '*.local', '::1']");
+        assert!(system::host_ignored("localhost", &list));
+        assert!(system::host_ignored("127.0.0.1", &list));
+        assert!(system::host_ignored("box.local", &list));
+        assert!(!system::host_ignored("pocket-agents-island.doodlewind.workers.dev", &list));
     }
     #[cfg(target_os = "macos")]
     #[test]
