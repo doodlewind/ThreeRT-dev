@@ -176,6 +176,7 @@ fn pool_take(prefix: &str) -> Option<(String, Stream)> {
 }
 
 /// Drop idle connections (the network changed under them).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn clear_pool() {
     POOL.lock().unwrap().clear();
 }

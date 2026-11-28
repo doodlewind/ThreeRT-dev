@@ -31,16 +31,7 @@ pub fn register() {
 }
 
 pub(crate) fn with_font_system<R>(f: impl FnOnce(&mut FontSystem) -> R) -> R {
-    let lock = FONT_SYSTEM.get_or_init(|| {
-        let mut fs = FontSystem::new();
-        if let Some(dir) = FONT_DIR.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-            if dir.is_dir() {
-                fs.db_mut().load_fonts_dir(&dir);
-                *LOADED_DIR.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir);
-            }
-        }
-        Mutex::new(fs)
-    });
+    let lock = FONT_SYSTEM.get_or_init(|| Mutex::new(FontSystem::new()));
     let mut fs = lock.lock().unwrap_or_else(|e| e.into_inner());
     f(&mut fs)
 }
@@ -239,5 +230,10 @@ mod tests {
         assert_eq!(p.size, 16.0);
         assert_eq!(p.families, vec!["Nunito", "sans-serif"]);
         assert!(parse_shorthand("not a font").is_none());
+    }
+    #[test]
+    fn set_dir_does_not_deadlock() {
+        set_dir(std::env::temp_dir());
+        register();
     }
 }

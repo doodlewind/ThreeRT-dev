@@ -1,3 +1,4 @@
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 //! The Web Audio subset the page uses: oscillators and gains with AudioParam automation, mixed into
 //! the default output device (AUHAL).
 //!

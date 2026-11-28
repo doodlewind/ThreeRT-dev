@@ -21,6 +21,7 @@ static CACHE: Mutex<Option<HashMap<String, (Instant, Vec<Proxy>)>>> = Mutex::new
 const CACHE_TTL: Duration = Duration::from_secs(300);
 
 /// Forget cached decisions (network or proxy settings changed).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn invalidate() {
     *CACHE.lock().unwrap() = None;
 }
