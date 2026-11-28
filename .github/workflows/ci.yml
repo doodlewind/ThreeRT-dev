@@ -218,7 +218,7 @@ jobs:
       - run: node tools/web-engine.ts
 
   webgpu:
-    name: "webgpu: runtime, release build, size & isolation gate"
+    name: "webgpu (macOS): runtime, release build, size & isolation gate"
     needs: changes
     if: needs.changes.outputs.webgpu == 'true'
     runs-on: macos-latest
@@ -240,9 +240,33 @@ jobs:
       - run: node tools/build.ts --renderer webgpu
       - run: node tools/check-webgpu-gate.ts --render
 
+  webgpu-linux:
+    name: "webgpu (Linux): runtime, release build, size & isolation gate"
+    needs: changes
+    if: needs.changes.outputs.webgpu == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libjavascriptcoregtk-4.1-dev pkg-config libssl-dev
+      - run: npm ci
+      - uses: ./.github/actions/cargo-cache
+        with:
+          workspaces: |
+            runtime
+            webgpu
+      - run: cd runtime && cargo test --release --locked
+      - run: cd webgpu && cargo test --release --locked
+      - run: node tools/build.ts --renderer webgpu
+      - run: node tools/check-webgpu-gate.ts --render
+
   # The check to read before merging (`gh pr checks <n>`: `threert`).
   threert:
-    needs: [changes, ts, renderer, voxel, physics, wasm, web, webgpu]
+    needs: [changes, ts, renderer, voxel, physics, wasm, web, webgpu, webgpu-linux]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5

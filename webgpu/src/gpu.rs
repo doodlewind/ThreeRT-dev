@@ -34,7 +34,7 @@ pub fn init(opts: &GpuOptions) -> Result<&'static Gpu, String> {
     }
     let debug = opts.debug || std::env::var_os("THREERT_WGPU_DEBUG").is_some() || std::env::var_os("POCKET_WGPU_DEBUG").is_some();
     let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::METAL,
+        backends: wgpu::Backends::PRIMARY,
         flags: if debug { wgpu::InstanceFlags::debugging() } else { wgpu::InstanceFlags::empty() },
         ..Default::default()
     });
@@ -43,7 +43,7 @@ pub fn init(opts: &GpuOptions) -> Result<&'static Gpu, String> {
         force_fallback_adapter: false,
         compatible_surface: None,
     }))
-    .map_err(|e| format!("no Metal adapter: {e}"))?;
+    .map_err(|e| format!("no GPU adapter: {e}"))?;
     let have = adapter.features();
     let mut want = opts.extra_features & have;
     let mut js_features = vec!["core-features-and-limits"];

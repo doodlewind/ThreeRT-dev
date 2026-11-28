@@ -18,12 +18,12 @@ jsc = { package = "threert-jsc", path = "crates/jsc" }
 rt = { package = "threert-rt", path = "crates/rt" }
 canvas2d = { package = "threert-canvas2d", path = "crates/canvas2d" }
 # PocketJS (pocket-nexus/pocketjs): the UI runtime, its JavaScriptCore guest and wgpu renderer.
-pocket-runtime = { git = "https://github.com/pocket-nexus/pocketjs", rev = "80ce26138f802232f5edf1f1850b811c23adb27a" }
-pocket-drivers = { git = "https://github.com/pocket-nexus/pocketjs", rev = "80ce26138f802232f5edf1f1850b811c23adb27a" }
-pocket-package = { git = "https://github.com/pocket-nexus/pocketjs", rev = "80ce26138f802232f5edf1f1850b811c23adb27a" }
-pocket-guest-jsc = { git = "https://github.com/pocket-nexus/pocketjs", rev = "80ce26138f802232f5edf1f1850b811c23adb27a" }
-pocket-wgpu-render = { git = "https://github.com/pocket-nexus/pocketjs", rev = "80ce26138f802232f5edf1f1850b811c23adb27a" }
-pocketjs-core = { git = "https://github.com/pocket-nexus/pocketjs", rev = "80ce26138f802232f5edf1f1850b811c23adb27a" }
+pocket-runtime = { git = "https://github.com/pocket-nexus/pocketjs", rev = "72b7d9a8521b7e1aac55c9f1358853ded2076bce" }
+pocket-drivers = { git = "https://github.com/pocket-nexus/pocketjs", rev = "72b7d9a8521b7e1aac55c9f1358853ded2076bce" }
+pocket-package = { git = "https://github.com/pocket-nexus/pocketjs", rev = "72b7d9a8521b7e1aac55c9f1358853ded2076bce" }
+pocket-guest-jsc = { git = "https://github.com/pocket-nexus/pocketjs", rev = "72b7d9a8521b7e1aac55c9f1358853ded2076bce" }
+pocket-wgpu-render = { git = "https://github.com/pocket-nexus/pocketjs", rev = "72b7d9a8521b7e1aac55c9f1358853ded2076bce" }
+pocketjs-core = { git = "https://github.com/pocket-nexus/pocketjs", rev = "72b7d9a8521b7e1aac55c9f1358853ded2076bce" }
 wgpu = "25"
 
 [profile.dev]

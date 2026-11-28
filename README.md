@@ -13,7 +13,7 @@
 
 <p align="center">
   One engine, two renderers: <b><code>path</code></b> traces every light on ray-tracing hardware at 60 fps,<br>
-  and <b><code>webgpu</code></b> (macOS, <a href="docs/RENDERING-METHODS.md">architecture</a>) runs standard three.js natively with zero path-tracer code.
+  and <b><code>webgpu</code></b> (macOS &amp; Linux, <a href="docs/RENDERING-METHODS.md">architecture</a>) runs standard three.js natively with zero path-tracer code.
 </p>
 
 <p align="center">

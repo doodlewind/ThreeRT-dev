@@ -1,107 +1,142 @@
-//! Content-Encoding decoding (gzip, deflate, br) with the system's Compression framework
-//! (`libcompression`), so no zlib or brotli decoder ships in the binary.
+//! Content-Encoding decoding (gzip, deflate, br): macOS uses the system Compression framework
+//! (`libcompression`), other platforms use pure-Rust `flate2` and `brotli`.
 
-use std::ffi::c_void;
+#[cfg(target_os = "macos")]
+mod imp {
+    use std::ffi::c_void;
 
-const ALG_ZLIB: i32 = 0x205; // raw DEFLATE (RFC 1951)
-const ALG_BROTLI: i32 = 0xB02; // macOS 12+
-const OP_DECODE: i32 = 1;
-const STATUS_OK: i32 = 0;
-const STATUS_END: i32 = 1;
-const FLAG_FINALIZE: i32 = 1;
+    const ALG_ZLIB: i32 = 0x205; // raw DEFLATE (RFC 1951)
+    const ALG_BROTLI: i32 = 0xB02; // macOS 12+
+    const OP_DECODE: i32 = 1;
+    const STATUS_OK: i32 = 0;
+    const STATUS_END: i32 = 1;
+    const FLAG_FINALIZE: i32 = 1;
 
-#[repr(C)]
-struct CompressionStream {
-    dst_ptr: *mut u8,
-    dst_size: usize,
-    src_ptr: *const u8,
-    src_size: usize,
-    state: *mut c_void,
-}
-
-#[link(name = "compression")]
-unsafe extern "C" {
-    fn compression_stream_init(s: *mut CompressionStream, op: i32, alg: i32) -> i32;
-    fn compression_stream_process(s: *mut CompressionStream, flags: i32) -> i32;
-    fn compression_stream_destroy(s: *mut CompressionStream) -> i32;
-}
-
-/// Decode one stream; returns the output and how many input bytes the stream used.
-fn inflate(alg: i32, input: &[u8]) -> Result<(Vec<u8>, usize), String> {
-    let mut s = CompressionStream { dst_ptr: std::ptr::null_mut(), dst_size: 0, src_ptr: std::ptr::null(), src_size: 0, state: std::ptr::null_mut() };
-    if unsafe { compression_stream_init(&mut s, OP_DECODE, alg) } != STATUS_OK {
-        return Err("decoder unavailable".into());
+    #[repr(C)]
+    struct CompressionStream {
+        dst_ptr: *mut u8,
+        dst_size: usize,
+        src_ptr: *const u8,
+        src_size: usize,
+        state: *mut c_void,
     }
-    let mut out: Vec<u8> = Vec::with_capacity((input.len() * 4).clamp(4096, 64 << 20));
-    s.src_ptr = input.as_ptr();
-    s.src_size = input.len();
-    let result = loop {
-        if out.capacity() - out.len() < 4096 {
-            out.reserve(out.capacity().max(4096));
-        }
-        let spare = out.capacity() - out.len();
-        s.dst_ptr = unsafe { out.as_mut_ptr().add(out.len()) };
-        s.dst_size = spare;
-        let st = unsafe { compression_stream_process(&mut s, FLAG_FINALIZE) };
-        let produced = spare - s.dst_size;
-        unsafe { out.set_len(out.len() + produced) };
-        match st {
-            STATUS_END => break Ok(input.len() - s.src_size),
-            STATUS_OK if produced == 0 && s.src_size == 0 => break Err("truncated stream".to_string()),
-            STATUS_OK => {}
-            _ => break Err("corrupt stream".to_string()),
-        }
-    };
-    unsafe { compression_stream_destroy(&mut s) };
-    result.map(|used| (out, used))
-}
 
-fn gunzip(mut data: &[u8]) -> Result<Vec<u8>, String> {
-    let mut out = Vec::new();
-    // A gzip body may hold several members back to back.
-    loop {
-        if data.len() < 18 || data[0] != 0x1f || data[1] != 0x8b || data[2] != 8 {
-            return if out.is_empty() { Err("not gzip".into()) } else { Ok(out) };
+    #[link(name = "compression")]
+    unsafe extern "C" {
+        fn compression_stream_init(s: *mut CompressionStream, op: i32, alg: i32) -> i32;
+        fn compression_stream_process(s: *mut CompressionStream, flags: i32) -> i32;
+        fn compression_stream_destroy(s: *mut CompressionStream) -> i32;
+    }
+
+    fn inflate(alg: i32, input: &[u8]) -> Result<(Vec<u8>, usize), String> {
+        let mut s = CompressionStream { dst_ptr: std::ptr::null_mut(), dst_size: 0, src_ptr: std::ptr::null(), src_size: 0, state: std::ptr::null_mut() };
+        if unsafe { compression_stream_init(&mut s, OP_DECODE, alg) } != STATUS_OK {
+            return Err("decoder unavailable".into());
         }
-        let flags = data[3];
-        let mut i = 10;
-        if flags & 4 != 0 {
-            let n = *data.get(i).ok_or("short header")? as usize | (*data.get(i + 1).ok_or("short header")? as usize) << 8;
-            i += 2 + n;
-        }
-        for bit in [8u8, 16] {
-            if flags & bit != 0 {
-                while *data.get(i).ok_or("short header")? != 0 {
+        let mut out: Vec<u8> = Vec::with_capacity((input.len() * 4).clamp(4096, 64 << 20));
+        s.src_ptr = input.as_ptr();
+        s.src_size = input.len();
+        let result = loop {
+            if out.capacity() - out.len() < 4096 {
+                out.reserve(out.capacity().max(4096));
+            }
+            let spare = out.capacity() - out.len();
+            s.dst_ptr = unsafe { out.as_mut_ptr().add(out.len()) };
+            s.dst_size = spare;
+            let st = unsafe { compression_stream_process(&mut s, FLAG_FINALIZE) };
+            let produced = spare - s.dst_size;
+            unsafe { out.set_len(out.len() + produced) };
+            match st {
+                STATUS_END => break Ok(input.len() - s.src_size),
+                STATUS_OK if produced == 0 && s.src_size == 0 => break Err("truncated stream".to_string()),
+                STATUS_OK => {}
+                _ => break Err("corrupt stream".to_string()),
+            }
+        };
+        unsafe { compression_stream_destroy(&mut s) };
+        result.map(|used| (out, used))
+    }
+
+    pub fn gunzip(mut data: &[u8]) -> Result<Vec<u8>, String> {
+        let mut out = Vec::new();
+        loop {
+            if data.len() < 18 || data[0] != 0x1f || data[1] != 0x8b || data[2] != 8 {
+                return if out.is_empty() { Err("not gzip".into()) } else { Ok(out) };
+            }
+            let flags = data[3];
+            let mut i = 10;
+            if flags & 4 != 0 {
+                let n = *data.get(i).ok_or("short header")? as usize | (*data.get(i + 1).ok_or("short header")? as usize) << 8;
+                i += 2 + n;
+            }
+            for bit in [8u8, 16] {
+                if flags & bit != 0 {
+                    while *data.get(i).ok_or("short header")? != 0 {
+                        i += 1;
+                    }
                     i += 1;
                 }
-                i += 1;
+            }
+            if flags & 2 != 0 {
+                i += 2;
+            }
+            let body = data.get(i..).ok_or("short header")?;
+            let (mut part, used) = inflate(ALG_ZLIB, body)?;
+            out.append(&mut part);
+            data = body.get(used + 8..).unwrap_or(&[]);
+            if data.is_empty() {
+                return Ok(out);
             }
         }
-        if flags & 2 != 0 {
-            i += 2;
+    }
+
+    pub fn inflate_http_deflate(data: &[u8]) -> Result<Vec<u8>, String> {
+        let zlib = data.len() >= 2 && data[0] & 0x0f == 8 && (u16::from(data[0]) << 8 | u16::from(data[1])) % 31 == 0;
+        if zlib {
+            if data[1] & 0x20 != 0 {
+                return Err("preset dictionary".into());
+            }
+            if let Ok((out, _)) = inflate(ALG_ZLIB, &data[2..]) {
+                return Ok(out);
+            }
         }
-        let body = data.get(i..).ok_or("short header")?;
-        let (mut part, used) = inflate(ALG_ZLIB, body)?;
-        out.append(&mut part);
-        data = body.get(used + 8..).unwrap_or(&[]);
-        if data.is_empty() {
-            return Ok(out);
-        }
+        inflate(ALG_ZLIB, data).map(|r| r.0)
+    }
+
+    pub fn inflate_brotli(data: &[u8]) -> Result<Vec<u8>, String> {
+        inflate(ALG_BROTLI, data).map(|r| r.0)
     }
 }
 
-fn inflate_http_deflate(data: &[u8]) -> Result<Vec<u8>, String> {
-    // "deflate" should be zlib-wrapped (RFC 1950) but some servers send raw DEFLATE.
-    let zlib = data.len() >= 2 && data[0] & 0x0f == 8 && (u16::from(data[0]) << 8 | u16::from(data[1])) % 31 == 0;
-    if zlib {
-        if data[1] & 0x20 != 0 {
-            return Err("preset dictionary".into());
-        }
-        if let Ok((out, _)) = inflate(ALG_ZLIB, &data[2..]) {
+#[cfg(not(target_os = "macos"))]
+mod imp {
+    use std::io::Read;
+
+    pub fn gunzip(data: &[u8]) -> Result<Vec<u8>, String> {
+        let mut dec = flate2::read::MultiGzDecoder::new(data);
+        let mut out = Vec::new();
+        dec.read_to_end(&mut out).map_err(|e| format!("gzip: {e}"))?;
+        Ok(out)
+    }
+
+    pub fn inflate_http_deflate(data: &[u8]) -> Result<Vec<u8>, String> {
+        let mut z = flate2::read::ZlibDecoder::new(data);
+        let mut out = Vec::new();
+        if z.read_to_end(&mut out).is_ok() {
             return Ok(out);
         }
+        out.clear();
+        let mut raw = flate2::read::DeflateDecoder::new(data);
+        raw.read_to_end(&mut out).map_err(|e| format!("deflate: {e}"))?;
+        Ok(out)
     }
-    inflate(ALG_ZLIB, data).map(|r| r.0)
+
+    pub fn inflate_brotli(data: &[u8]) -> Result<Vec<u8>, String> {
+        let mut dec = brotli::Decompressor::new(data, 4096);
+        let mut out = Vec::new();
+        dec.read_to_end(&mut out).map_err(|e| format!("brotli: {e}"))?;
+        Ok(out)
+    }
 }
 
 /// Undo a `Content-Encoding` header value (codings apply in order, so they are undone in reverse).
@@ -112,9 +147,9 @@ pub fn decode(encoding: &str, mut body: Vec<u8>) -> Result<Vec<u8>, String> {
             break;
         }
         body = match coding.as_str() {
-            "gzip" | "x-gzip" => gunzip(&body)?,
-            "deflate" => inflate_http_deflate(&body)?,
-            "br" => inflate(ALG_BROTLI, &body)?.0,
+            "gzip" | "x-gzip" => imp::gunzip(&body)?,
+            "deflate" => imp::inflate_http_deflate(&body)?,
+            "br" => imp::inflate_brotli(&body)?,
             _ => body,
         };
     }
