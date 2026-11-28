@@ -1,14 +1,15 @@
 # Renderers: Path Tracer (`path`) and WebGPU (`webgpu`)
 
-> Status: plan (2026-11-27). The `path` renderer is what this repository ships today. The `webgpu`
-> renderer already runs in `pocket-nexus/pocket-agents-island` (`apps/desktop`, #28), where it ships
-> the Pocket Island desktop app on PocketJS's JavaScriptCore guest and native text path
-> (`pocket-nexus/pocketjs#773`, `#774`). This document fixes the branding, naming, crate boundaries
-> and size-gate rules for bringing `webgpu` into ThreeRT.
+> Status: active (2026-11-28). Both the `path` renderer (`renderer/`) and the macOS `webgpu`
+> renderer (`runtime/` + `webgpu/`, built via `node tools/build.ts --renderer webgpu`, gated by
+> `node tools/check-webgpu-gate.ts`) live in this repository. `webgpu` runs three.js r187's
+> `WebGPURenderer` natively on PocketJS's JavaScriptCore guest (`pocket-nexus/pocketjs#773`, `#774`),
+> originally proven in `pocket-nexus/pocket-agents-island#28`. Windows/Linux JIT guest support
+> remains planned.
 
 ThreeRT is one engine and one runtime with **two renderers**, chosen per project and per build:
 
-| | **`path`** (Path Tracer, today) | **`webgpu`** (WebGPU, planned) |
+| | **`path`** (Path Tracer) | **`webgpu`** (WebGPU — macOS today) |
 |---|---|---|
 | What draws | ThreeRT's wgpu compute path tracer: hardware ray queries, OIDN, DLSS / MetalFX, the physical sky and post chain | three.js r187's own `WebGPURenderer`, running natively: `navigator.gpu` implemented over wgpu inside the engine's JavaScript guest |
 | Scene code | `@threert/scene` (physical units) | plain `three.js` + TSL node materials |
@@ -41,14 +42,18 @@ at a fraction of a browser's size and power:
   scene for `@threert/scene`, while keeping the same ThreeRT runtime and path to hardware ray tracing
   when a project wants `path`.
 
-## Code layout when `webgpu` lands
+## Code layout
 
 ```text
-renderer/                      threert-path     (today's path tracer crate; unchanged API)
-runtime/                       threert-runtime  guest (JavaScriptCore on Apple platforms), window and
-                                                frame pacing, input, audio, net, assets, PocketJS UI host
-webgpu/                        threert-webgpu   WebGPU (`navigator.gpu`) over wgpu for the guest,
-                                                the window canvas, Canvas 2D / OffscreenCanvas for textures
+renderer/                      threert-render        (path tracer crate; unchanged API)
+runtime/                       runtime/crates/*      threert-jsc, threert-rt, threert-canvas2d,
+                                                     threert-net, threert-pocket-host
+                               runtime/js/           web-platform globals (events, timers, window,
+                                                     Canvas 2D, net; never imports webgpu/ or renderer/)
+webgpu/                        threert-webgpu        WebGPU (`navigator.gpu`) over wgpu for JSC,
+                                                     window canvas + headless Offscreen (`webgpu-shot`)
+                               webgpu/js/            JS WebGPU binding + runtime entrypoint
+                               webgpu/sample/        threert-webgpu-sample (minimal three.js r187 + TSL)
 ```
 
 **Dependencies point one way: `threert-path → threert-runtime ← threert-webgpu`.**
@@ -58,8 +63,9 @@ webgpu/                        threert-webgpu   WebGPU (`navigator.gpu`) over wg
 - A build selects one renderer:
 
 ```bash
-threert build --renderer webgpu    # clean native three.js app: runtime + webgpu (zero path-tracer code)
-threert build --renderer path      # hardware ray tracing (today's default): runtime + path tracer
+node tools/build.ts --renderer webgpu    # clean native three.js app: runtime + webgpu (zero path-tracer code)
+node tools/build.ts --renderer path      # hardware ray tracing (default): runtime + path tracer
+node tools/check-webgpu-gate.ts --render # cargo tree isolation, JS layering, binary size & headless Metal check
 ```
 
 **Size and dependency gates hold `webgpu` clean.** CI builds the `webgpu` sample app (release, LTO,

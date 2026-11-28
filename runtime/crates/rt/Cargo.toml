@@ -1,0 +1,9 @@
+[package]
+name = "threert-rt"
+description = "Main-thread runtime services for ThreeRT: worker task posting, page lifecycle, monotonic clocks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+jsc.workspace = true

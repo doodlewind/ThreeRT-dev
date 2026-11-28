@@ -1,0 +1,9 @@
+[package]
+name = "threert-jsc"
+description = "JavaScriptCore bindings for ThreeRT runtime, shared with PocketJS's JavaScriptCore guest"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pocket-guest-jsc.workspace = true

@@ -1,0 +1,17 @@
+[package]
+name = "threert-webgpu-sample"
+description = "Minimal native three.js WebGPURenderer sample app on threert-runtime + threert-webgpu (zero path-tracer code)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "threert-webgpu-sample"
+path = "src/main.rs"
+
+[dependencies]
+jsc.workspace = true
+rt.workspace = true
+canvas2d.workspace = true
+threert-webgpu = { path = ".." }
+wgpu.workspace = true
