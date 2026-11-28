@@ -247,6 +247,9 @@ impl UiHost {
 
     /// Draw the UI into `view` (`size` device px) over what it holds, or over `clear`.
     pub fn present(&mut self, view: &wgpu::TextureView, size: (u32, u32), clear: Option<wgpu::Color>) -> Result<(), String> {
+        if self.display.borrow().size != size && size.0 > 0 && size.1 > 0 {
+            self.resize_physical([size.0, size.1], self.config.scale)?;
+        }
         self.display.borrow_mut().set_frame(view, size, self.config.scale, clear)?;
         self.runtime.present().map_err(err("present"))?;
         self.presenting = true;
@@ -284,15 +287,49 @@ impl UiHost {
         self.pending.set(None);
     }
 
-    /// The window changed size or scale.
+    /// The window changed size or scale (logical px). Supports both integer and fractional HiDPI scales.
     pub fn resize(&mut self, logical: [u32; 2], scale: f32) -> Result<(), String> {
+        let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+        let logical = [logical[0].max(1), logical[1].max(1)];
+        let physical = [
+            (logical[0] as f32 * scale).round().max(1.0) as u32,
+            (logical[1] as f32 * scale).round().max(1.0) as u32,
+        ];
+        self.resize_gpu([logical[0] as f32, logical[1] as f32], physical, scale)
+    }
+
+    /// The window changed physical surface size or scale (exact swapchain device px).
+    /// Preferred on Wayland / fractional HiDPI where physical dimensions may not equal `round(logical) * scale`.
+    pub fn resize_physical(&mut self, physical: [u32; 2], scale: f32) -> Result<(), String> {
+        let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+        let physical = [physical[0].max(1), physical[1].max(1)];
+        let logical = [
+            (physical[0] as f32 / scale).max(1.0),
+            (physical[1] as f32 / scale).max(1.0),
+        ];
+        self.resize_gpu(logical, physical, scale)
+    }
+
+    fn resize_gpu(&mut self, logical: [f32; 2], physical: [u32; 2], scale: f32) -> Result<(), String> {
         self.complete()?;
-        self.config.logical = logical;
+        let prev = {
+            let mut d = self.display.borrow_mut();
+            let prev = (d.size, d.scale);
+            d.size = (physical[0], physical[1]);
+            d.scale = scale;
+            prev
+        };
+        if let Err(e) = self.runtime.resize_embedded_gpu(logical, physical) {
+            let mut d = self.display.borrow_mut();
+            d.size = prev.0;
+            d.scale = prev.1;
+            return Err(format!("resize: {e:?}"));
+        }
+        self.config.logical = [logical[0].round().max(1.0) as u32, logical[1].round().max(1.0) as u32];
         self.config.scale = scale;
         self.shown = None;
         self.pending.set(None);
-        let physical = [(logical[0] as f32 * scale).round() as u32, (logical[1] as f32 * scale).round() as u32];
-        self.runtime.resize_embedded(logical, physical).map_err(err("resize"))
+        Ok(())
     }
 
     /// The CSS cursor the interface's hovered node asks for (`cursor-*` classes).
