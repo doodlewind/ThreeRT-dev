@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ThreeRT — Hardware ray-traced three.js</title>
-<meta name="description" content="ThreeRT is a real-time path tracer behind a three.js-style API: Bistro and Zero-Day fully path-traced at 60 fps. Open source, MIT. Apps and games made with it are published at threert.app; free clients for macOS, iPhone, Steam Deck and Android.">
+<title>ThreeRT — The native runtime for three.js</title>
+<meta name="description" content="ThreeRT is the native runtime for three.js with two renderers: a real-time GPU path tracer (path) at 60 fps and a clean native WebGPU renderer (webgpu) with zero ray-tracing overhead. Open source, MIT.">
 <link rel="canonical" href="https://threert.dev/">
 <meta name="theme-color" content="#060709">
 <meta property="og:site_name" content="ThreeRT">
 <meta property="og:type" content="website">
-<meta property="og:title" content="ThreeRT — Hardware ray-traced three.js">
-<meta property="og:description" content="A real-time path tracer behind a three.js-style API, open source. Apps and games made with it are published at threert.app.">
+<meta property="og:title" content="ThreeRT — The native runtime for three.js">
+<meta property="og:description" content="One native runtime for three.js: hardware path tracing at 60 fps (path) or a clean native WebGPU app (webgpu), open source. Apps and games live at threert.app.">
 <meta property="og:url" content="https://threert.dev/">
 <meta property="og:image" content="https://threert.dev/brand/card.jpg">
 <meta property="og:image:width" content="1200">
@@ -179,6 +179,14 @@
   .branch:last-child::after { content: ""; position: absolute; left: -48px; top: calc(50% + 1.5px); bottom: -4px; width: 8px; background: var(--ink-0); }
   .tier { border: 1px solid var(--line); border-radius: 22px; padding: 24px 24px 22px 30px; background: var(--ink-1); display: grid; grid-template-columns: 280px 1fr; gap: 24px; align-items: center; overflow: hidden; }
   .tier.rt-tier { border-color: color-mix(in srgb, var(--tungsten) 45%, transparent); background: radial-gradient(70% 90% at 70% 0%, var(--halo), transparent 70%), var(--ink-1); }
+  .tier.wg-tier { border-color: color-mix(in srgb, var(--c-three) 40%, transparent); background: radial-gradient(70% 90% at 70% 0%, color-mix(in srgb, var(--c-three) 10%, transparent), transparent 70%), var(--ink-1); }
+  .wg-panel { display: grid; gap: 14px; padding: 20px 22px; border-radius: 16px; border: 1px solid var(--line); background: #0a0b0e; min-width: 0; }
+  .wg-panel pre { margin: 0; font: 500 12.5px/1.75 var(--font-mono); color: var(--bone); overflow-x: auto; }
+  .wg-panel pre .c { color: var(--mute); }
+  .wg-panel .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .wg-panel .stats div b { display: block; font: 600 19px/1.15 var(--font-sans); letter-spacing: -.03em; color: var(--bone); }
+  .wg-panel .stats div span { display: block; margin-top: 4px; font: 500 11.5px/1.35 var(--font-mono); color: var(--mute); }
+  @media (max-width: 700px) { .wg-panel .stats { grid-template-columns: 1fr; } }
   .tier h3 { font: 600 28px var(--font-sans); letter-spacing: -.035em; }
   .tier .req { display: block; margin-top: 8px; font: 500 12px var(--font-mono); color: var(--mute); }
   .tier .sub { margin-top: 14px; color: var(--bone-2); font-size: 15px; }
@@ -241,7 +249,7 @@
   <div class="copy">
     <div class="wrap">
       <h1 class="h-display">Hardware<span class="l2">ray-traced</span><span class="l2 ray-text">three.js.</span></h1>
-      <p class="lede" style="max-width:52ch">ThreeRT is the first three.js-style engine to fully path-trace industry-standard scenes at 60 fps.<sup>1</sup></p>
+      <p class="lede" style="max-width:54ch">The native runtime for three.js: path-trace production scenes at 60 fps with <code>path</code>,<sup>1</sup> or ship a clean native three.js app with the planned <code>webgpu</code> renderer.</p>
       <div class="cta"><a class="btn primary" href="https://threert.app/" rel="noopener"><span>Explore apps</span></a><a class="btn ghost star" href="https://github.com/meshy-dev/ThreeRT" rel="noopener" aria-label="Star ThreeRT on GitHub"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .2a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.19c0 .21.15.46.55.38A8 8 0 0 0 8 .2Z"/></svg><span>Star<span class="w"> on GitHub</span></span><b data-stars hidden></b></a></div>
       <p class="plat"><a href="download/" data-dl>Download ThreeRT</a> · <span data-dl-others>macOS · iPhone · Steam&nbsp;Deck · Android</span></p>
     </div>
@@ -254,7 +262,7 @@
     <ol class="rv">
       <li><h3><b>R</b>ay <b>T</b>racing</h3><p>Every light is traced: shadows, bounce light, reflections and glowing surfaces that light the room. No shadow maps, no light probes, no baking.</p></li>
       <li><h3><b>R</b>eal <b>T</b>ime</h3><p>60 fps in production scenes, with the camera moving. Not a still that converges once you stop.</p></li>
-      <li><h3><b>R</b>un<b>t</b>ime</h3><p>A game runtime, not only a renderer. Scene code and game logic run inside the engine, and the same scene runs as three.js in any browser.</p></li>
+      <li><h3><b>R</b>un<b>t</b>ime</h3><p>A native runtime for three.js, not only a path tracer. Build with the <code>path</code> renderer for hardware ray tracing, the planned <code>webgpu</code> renderer for a clean native app with zero ray-tracing overhead, or run as three.js in any browser.</p></li>
     </ol>
   </div>
 </section>
@@ -314,7 +322,7 @@
 <section id="traced" style="padding-top:40px">
   <div class="wrap">
     <div class="sec-head rv">
-      <h2 class="h-1">What a ray finds<br><span class="mute">that a raster can’t.</span></h2>
+      <h2 class="h-1">What a ray finds<br><span class="mute">that approximations can’t.</span></h2>
       <p class="lede">Close-ups of the same frames. Left: three.js at its strongest. Right: ThreeRT.</p>
     </div>
     <div class="details">
@@ -347,7 +355,7 @@
     <div class="strip rv">
       <div>
         <h2>Open source. MIT.</h2>
-        <p>The path tracer (Rust and wgpu), the three.js-style scene API and the gameplay runtime are one repository, along with every comparison on this page and how it was measured. If it is useful to you, a star helps the next three.js developer find it.</p>
+        <p>The native runtime and path tracer (Rust and wgpu), the three.js-style scene API and the gameplay runtime are one repository, along with every comparison on this page, how it was measured, and the architecture for the <code>webgpu</code> renderer. If it is useful to you, a star helps the next three.js developer find it.</p>
       </div>
       <div class="act">
         <a class="btn ghost star" href="https://github.com/meshy-dev/ThreeRT" rel="noopener" aria-label="Star ThreeRT on GitHub"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .2a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.19c0 .21.15.46.55.38A8 8 0 0 0 8 .2Z"/></svg><span>Star on GitHub</span><b data-stars hidden></b></a>
@@ -360,27 +368,45 @@
 <section id="everywhere" style="padding-top:40px">
   <div class="wrap">
     <div class="sec-head rv" style="grid-template-columns:1fr;gap:24px">
-      <h2 class="h-1">Traced where it can be.<br><span class="mute">three.js everywhere else.</span></h2>
-      <p class="lede" style="justify-self:start">One scene, one game. On hardware with ray tracing, the native client traces every light. On every other screen, the same scene opens in the browser as three.js.</p>
+      <h2 class="h-1">One runtime.<br><span class="mute">Two renderers, every screen.</span></h2>
+      <p class="lede" style="justify-self:start">One engine and one brand — choose the <code>path</code> renderer for 60 fps hardware ray tracing, the planned <code>webgpu</code> renderer for a clean native three.js build with zero ray-tracing code, or open the same project in any browser.</p>
     </div>
     <div class="rv">
-      <div class="root"><img src="brand/mark-small.svg" alt="">game.ts · one scene, one codebase</div>
+      <div class="root"><img src="brand/mark-small.svg" alt="">ThreeRT · one runtime, chosen per build</div>
       <div class="rail">
         <div class="branch rt-b">
           <div class="tier rt-tier">
             <div>
-              <h3>Native client</h3><span class="req">hardware ray tracing</span>
+              <h3>Path Tracer</h3><span class="req">--renderer path · hardware ray tracing</span>
               <p class="sub">Every light path traced, at 60 fps.</p>
-              <ul><li>Dynamic resolution holds the frame rate</li><li><span>Installs like any game client: <a href="download/">macOS, iPhone, Steam Deck, Android</a></span></li></ul>
+              <ul><li>Dynamic resolution, MetalFX / DLSS and OIDN hold the frame rate</li><li><span>Installs like any game client: <a href="download/">macOS, iPhone, Steam Deck, Android</a></span></li></ul>
             </div>
             <div class="shelf3d" id="shelfNative"></div>
           </div>
         </div>
         <div class="branch">
+          <div class="tier wg-tier">
+            <div>
+              <h3>WebGPU</h3><span class="req">--renderer webgpu · planned · any GPU</span>
+              <p class="sub">Standard three.js <code>WebGPURenderer</code> over native <code>navigator.gpu</code> (wgpu), with zero path-tracer code linked.</p>
+              <ul><li>One-way crates: <code>path → runtime ← webgpu</code></li><li><span>Architecture &amp; size gate: <a href="https://github.com/meshy-dev/ThreeRT/blob/main/docs/RENDERING-METHODS.md" rel="noopener">RENDERING-METHODS.md</a></span></li></ul>
+            </div>
+            <div class="wg-panel">
+              <pre><span class="c">$</span> threert build --renderer webgpu  <span class="c"># clean native three.js, zero RT code</span>
+<span class="c">$</span> threert build --renderer path    <span class="c"># hardware ray tracing (default)</span></pre>
+              <div class="stats">
+                <div><b>9.9 MB</b><span>installed (vs 445 MB Electron)</span></div>
+                <div><b>4.5 MB</b><span>download (vs 170 MB Electron)</span></div>
+                <div><b>34.7 %</b><span>CPU on M5 (vs 64.8 % Electron)</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="branch">
           <div class="tier">
             <div>
-              <h3>WebView</h3><span class="req">any browser, any device</span>
-              <p class="sub">The same scene as three.js rasterization, in any browser or in-app WebView.</p>
+              <h3>Browser</h3><span class="req">any browser, any device</span>
+              <p class="sub">The same project running as three.js in any browser or in-app WebView.</p>
               <ul><li>A link instead of a download</li><li>Plain three.js, with its whole ecosystem</li></ul>
             </div>
             <div class="shelf3d" id="shelfWeb"></div>
@@ -389,8 +415,8 @@
       </div>
     </div>
     <div class="payoff rv" style="margin-top:72px">
-      <h3>AAA games, <span class="ray-text">one link away.</span></h3>
-      <p>The web version isn’t a port. It is the same game, running as three.js.</p>
+      <h3>From a 5 MB app <span class="ray-text">to 60 fps path tracing.</span></h3>
+      <p>Pick the renderer your project needs — clean native WebGPU, hardware ray tracing, or the browser — without splitting the engine or leaving three.js.</p>
     </div>
   </div>
 </section>
@@ -483,7 +509,7 @@ return { scene, camera };</pre></li>
   <div class="wrap cols">
     <div>
       <a class="logo" href="./" aria-label="ThreeRT home"><img src="brand/mark.svg" alt=""><span>Three<span class="rt">RT</span></span></a>
-      <p style="margin-top:14px">Hardware-accelerated ray tracing behind a three.js-style API.</p>
+      <p style="margin-top:14px">The native runtime for three.js — hardware path tracing and WebGPU.</p>
       <div class="site"><a href="https://threert.app/" rel="noopener">Apps</a><a href="download/">Download</a><a href="docs/">Docs</a><a class="star" href="https://github.com/meshy-dev/ThreeRT" rel="noopener" aria-label="Star ThreeRT on GitHub" title="Star ThreeRT on GitHub"><svg class="si" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .2a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 .2Z"/></svg><span>Star</span><b data-stars hidden></b></a><a class="ic" href="https://discord.gg/n7vsVmAKCK" rel="noopener" aria-label="ThreeRT on Discord" title="Discord"><svg class="si" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a><a class="ic" href="https://x.com/ThreeRT3D" rel="noopener" aria-label="ThreeRT on X" title="X"><svg class="si" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg></a></div>
       <p class="legal">A research project from <a href="https://meshy.ai/" rel="noopener">MeshyAI</a> · © 2026 MeshyAI · <a href="privacy/">Privacy</a></p>
     </div>

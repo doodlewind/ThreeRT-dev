@@ -88,8 +88,8 @@ the clients do not get buttons here.
 6. **What a ray finds:** four close-ups.
 7. **Open source. MIT.** A strip, where the comparisons end: what is in the repository, why a star helps, the Star
    button, the npm packages.
-8. **Traced where it can be, three.js everywhere else:** the native client on ray-tracing hardware and the same scene
-   as three.js in any browser or WebView, drawn as live three.js device models at real proportions.
+8. **One runtime, two renderers, every screen:** the `path` renderer on ray-tracing hardware, the planned `webgpu`
+   renderer for clean native three.js apps with zero ray-tracing code, and the same scene in any browser or WebView.
 9. **Play it with a friend:** OpenStrikeRT (`https://openstrike.threert.app/`), the platform's first multiplayer game:
    its cover with the words over it, two of its screenshots, three facts (rooms of up to 10, bots when alone, all of it
    game code). Its pictures are copies in `media/openstrike/`.

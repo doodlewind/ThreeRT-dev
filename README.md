@@ -9,11 +9,11 @@
 
 <h1 align="center">ThreeRT</h1>
 
-<p align="center"><b>Hardware ray-traced three.js.</b></p>
+<p align="center"><b>The native runtime for three.js — hardware path tracing at 60 fps, or a clean WebGPU app.</b></p>
 
 <p align="center">
-  A real-time path tracer behind a three.js-style API. Write the scene you would write in three.js,<br>
-  and every light in it is traced on the GPU's ray-tracing hardware, at 60 fps.
+  One engine, two renderers: <b><code>path</code></b> traces every light on ray-tracing hardware at 60 fps,<br>
+  and <b><code>webgpu</code></b> (planned, <a href="docs/RENDERING-METHODS.md">architecture</a>) runs standard three.js natively with zero path-tracer code.
 </p>
 
 <p align="center">
@@ -45,7 +45,18 @@
 
 - **Ray tracing.** Every light is traced: shadows, bounce light, reflections, and glowing surfaces that light the room. No shadow maps, no light probes, no lightmaps, no baking.
 - **Real time.** 60 fps in production scenes with the camera moving: Amazon Lumberyard Bistro and Beeple's Zero-Day, on a laptop. Not a still that converges once you stop.
-- **Runtime.** A game runtime, not only a renderer. Scene code and game logic run inside the engine, and the same file runs as plain three.js in any browser.
+- **Runtime.** A native runtime for three.js, not only a renderer. Scene code and game logic run inside the engine: choose the `path` renderer for hardware ray tracing, the planned `webgpu` renderer for a clean ~10 MB native app with zero ray-tracing overhead, or run as plain three.js in any browser.
+
+## Renderers: `path` and `webgpu`
+
+ThreeRT stays one engine and one runtime with two renderers selected at build time (`--renderer path` or `--renderer webgpu`). They share the native runtime (`threert-runtime`) with one-way dependencies (`threert-path → threert-runtime ← threert-webgpu`), so a `webgpu` build links no ray-tracing code at all.
+
+| | `path` (today) | `webgpu` (planned — [`docs/RENDERING-METHODS.md`](docs/RENDERING-METHODS.md)) |
+|---|---|---|
+| **Renderer** | Rust + wgpu compute path tracer (hardware ray queries, OIDN, DLSS / MetalFX) | Standard three.js `WebGPURenderer` over native `navigator.gpu` (wgpu) |
+| **Scene API** | `@threert/scene` (physical lighting units) | Plain `three.js` + TSL node materials (+ PocketJS UI) |
+| **GPU** | Ray-tracing hardware (Apple M-series, RTX, RDNA2+) | Any GPU wgpu supports (Metal, Vulkan, D3D12) |
+| **Footprint** | Full ThreeRT clients | Proven at **9.9 MB installed / 4.5 MB download** (vs 445 / 170 MB Electron) |
 
 ## Hello world looks right
 
@@ -194,6 +205,7 @@ npm run test:render                                                      # the r
 ## Documentation
 
 - [Getting started](https://threert.dev/docs/): the client, a first scene, the dev loop, packages
+- [`docs/RENDERING-METHODS.md`](docs/RENDERING-METHODS.md): one runtime, two renderers (`path` and `webgpu`), crate layout and size-gate rules
 - [`docs/RUNTIME.md`](docs/RUNTIME.md): how scene code runs in the engine: setup, handlers, world handlers, frame scripts, physics
 - [`docs/MATERIAL_FUNCTIONS.md`](docs/MATERIAL_FUNCTIONS.md): a WGSL body on a material, run by the path tracer at every hit
 - [`docs/VOXEL.md`](docs/VOXEL.md): the voxel engine, measured on a destructible level
