@@ -10,9 +10,15 @@ jsc.workspace = true
 rt.workspace = true
 libc = "0.2"
 httparse = "1.10"
-# System TLS (Security.framework) instead of bundling rustls + ring.
+# System TLS (Security.framework on macOS, OpenSSL on Linux) instead of bundling rustls + ring.
 native-tls = "0.2"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+flate2 = "1"
+brotli = { version = "7", default-features = false, features = ["std"] }

@@ -97,8 +97,8 @@ async function buildWebGpu(debug: boolean, jsOnly: boolean) {
   await bundleWebGpuJs();
   if (jsOnly) return;
 
-  if (process.platform !== "darwin") {
-    throw new Error("native --renderer webgpu currently requires macOS (JavaScriptCore + CoreText)");
+  if (process.platform !== "darwin" && process.platform !== "linux") {
+    throw new Error(`native --renderer webgpu is supported on macOS and Linux (got ${process.platform})`);
   }
   const cargoArgs = ["build", "--workspace", "--locked"];
   if (!debug) cargoArgs.push("--release");

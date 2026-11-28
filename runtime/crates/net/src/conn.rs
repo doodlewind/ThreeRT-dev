@@ -306,10 +306,18 @@ fn configure(tcp: &TcpStream) {
     let _ = tcp.set_nodelay(true);
     let _ = tcp.set_read_timeout(Some(READ_TIMEOUT));
     let _ = tcp.set_write_timeout(Some(WRITE_TIMEOUT));
-    let one: libc::c_int = 1;
+    // A write to a socket the peer closed must return EPIPE, not kill the process.
+    #[cfg(target_os = "macos")]
     unsafe {
-        // A write to a socket the peer closed must return EPIPE, not kill the process.
+        let one: libc::c_int = 1;
         libc::setsockopt(tcp.as_raw_fd(), libc::SOL_SOCKET, libc::SO_NOSIGPIPE, (&one as *const libc::c_int).cast(), 4);
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        static IGNORE_SIGPIPE: std::sync::Once = std::sync::Once::new();
+        IGNORE_SIGPIPE.call_once(|| unsafe {
+            libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+        });
     }
 }
 

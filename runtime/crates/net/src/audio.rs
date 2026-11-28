@@ -13,7 +13,6 @@
 //! `MIXER`, which only the render callback touches while the device runs.
 
 use std::collections::HashMap;
-use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
@@ -777,6 +776,7 @@ fn render_into(frames: usize, mut out: impl FnMut(&[f32])) {
 
 #[cfg(target_os = "macos")]
 mod device {
+    use std::ffi::c_void;
     use super::*;
 
     #[repr(C)]

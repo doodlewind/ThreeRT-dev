@@ -146,15 +146,20 @@ fn pct(v: &mut [f64], p: f64) -> f64 {
     v[((v.len() - 1) as f64 * p).round() as usize]
 }
 
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn pthread_set_qos_class_self_np(qos: u32, relative_priority: i32) -> i32;
 }
+#[cfg(target_os = "macos")]
 const QOS_CLASS_USER_INTERACTIVE: u32 = 0x21;
 
 fn main() {
     // The app's main thread (AppKit) runs at user-interactive QoS; without it an idle-between-frames
     // thread lands on efficiency cores and per-frame timings swing by 2x.
-    unsafe { pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) };
+    #[cfg(target_os = "macos")]
+    unsafe {
+        pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+    }
     let o = opts();
     let (pw, ph) = ((o.width as f64 * o.dpr).round() as u32, (o.height as f64 * o.dpr).round() as u32);
     if let Err(e) = webgpu::init(&webgpu::GpuOptions::default()) {

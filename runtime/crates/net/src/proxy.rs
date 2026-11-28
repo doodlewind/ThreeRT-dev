@@ -4,7 +4,6 @@
 //! Loopback never goes through a proxy (checked by the caller).
 
 use std::collections::HashMap;
-use std::ffi::c_void;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -92,6 +91,7 @@ fn parse_proxy_url(raw: &str) -> Option<Proxy> {
 
 #[cfg(target_os = "macos")]
 mod system {
+    use std::ffi::c_void;
     use super::*;
 
     type CFTypeRef = *const c_void;

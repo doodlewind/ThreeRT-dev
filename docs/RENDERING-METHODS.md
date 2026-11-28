@@ -1,15 +1,16 @@
 # Renderers: Path Tracer (`path`) and WebGPU (`webgpu`)
 
-> Status: active (2026-11-28). Both the `path` renderer (`renderer/`) and the macOS `webgpu`
-> renderer (`runtime/` + `webgpu/`, built via `node tools/build.ts --renderer webgpu`, gated by
-> `node tools/check-webgpu-gate.ts`) live in this repository. `webgpu` runs three.js r187's
-> `WebGPURenderer` natively on PocketJS's JavaScriptCore guest (`pocket-nexus/pocketjs#773`, `#774`),
-> originally proven in `pocket-nexus/pocket-agents-island#28`. Windows/Linux JIT guest support
-> remains planned.
+> Status: active (2026-11-28). Both the `path` renderer (`renderer/`) and the `webgpu` renderer
+> (`runtime/` + `webgpu/`, built via `node tools/build.ts --renderer webgpu`, gated by
+> `node tools/check-webgpu-gate.ts`) live in this repository on **macOS (Metal)** and **Linux
+> (Vulkan + WebKitGTK JavaScriptCore + pure-Rust `tiny-skia`/`cosmic-text`/`image`)**. `webgpu`
+> runs three.js r187's `WebGPURenderer` natively on PocketJS's JavaScriptCore guest
+> (`pocket-nexus/pocketjs#773`, `#774`, `#775`), originally proven in
+> `pocket-nexus/pocket-agents-island#28`, `#29`. Windows support remains planned.
 
 ThreeRT is one engine and one runtime with **two renderers**, chosen per project and per build:
 
-| | **`path`** (Path Tracer) | **`webgpu`** (WebGPU — macOS today) |
+| | **`path`** (Path Tracer) | **`webgpu`** (WebGPU — macOS & Linux) |
 |---|---|---|
 | What draws | ThreeRT's wgpu compute path tracer: hardware ray queries, OIDN, DLSS / MetalFX, the physical sky and post chain | three.js r187's own `WebGPURenderer`, running natively: `navigator.gpu` implemented over wgpu inside the engine's JavaScript guest |
 | Scene code | `@threert/scene` (physical units) | plain `three.js` + TSL node materials |
