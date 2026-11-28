@@ -1,0 +1,21 @@
+[package]
+name = "threert-pocket-host"
+description = "ThreeRT PocketJS UI host: runtime, JavaScriptCore guest, wgpu display and CoreText text"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pocket-runtime.workspace = true
+pocket-drivers.workspace = true
+pocket-package.workspace = true
+pocket-guest-jsc.workspace = true
+pocket-wgpu-render.workspace = true
+pocketjs-core.workspace = true
+wgpu.workspace = true
+canvas2d.workspace = true
+serde_json = "1"
+log = "0.4"
+
+[dev-dependencies]
+pollster = "0.4"

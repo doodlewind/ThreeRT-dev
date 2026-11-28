@@ -8,8 +8,10 @@
     "packages/*"
   ],
   "scripts": {
-    "typecheck": "tsc -p packages/scene && tsc -p packages/gameplay && tsc -p packages/voxel && tsc -p games && tsc -p tools && tsc -p tests && tsc -p renderer/web/www",
+    "typecheck": "tsc -p packages/scene && tsc -p packages/gameplay && tsc -p packages/voxel && tsc -p games && tsc -p tools && tsc -p tests && tsc -p renderer/web/www && tsc -p runtime/js && tsc -p webgpu/js && tsc -p webgpu/sample",
     "test": "node --test packages/*/test/*.test.ts tools/*/test/*.test.ts site/*.test.ts",
+    "build": "node tools/build.ts",
+    "check:webgpu": "node tools/check-webgpu-gate.ts",
     "scenes": "node tools/build-scenes.ts",
     "test:render": "node tools/test-render.ts",
     "test:layer-b": "node tools/test-layer-b.ts",

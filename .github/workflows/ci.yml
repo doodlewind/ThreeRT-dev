@@ -29,6 +29,7 @@ jobs:
       physics: ${{ steps.paths.outputs.physics }}
       wasm: ${{ steps.paths.outputs.wasm }}
       web: ${{ steps.paths.outputs.web }}
+      webgpu: ${{ steps.paths.outputs.webgpu }}
     steps:
       # Each job's inputs, as patterns on the paths a PR changes (the old and the new path of a rename). A change to the
       # workflows, a PR of 3,000 files or more (the most the API lists) and any event other than a PR run every job.
@@ -68,6 +69,8 @@ jobs:
           # The browser module (renderer/web, on the engine's library) and tools/web-engine.ts: the module in Node with
           # the physics hello world's bundle (games/, packages/, the bundler's and the build's tools, the npm manifests).
           job web '^(renderer/|presets/|games/|packages/|tools/(web-engine\.ts|bundle-game\.ts|lib/)|package(-lock)?\.json$|rust-toolchain\.toml$)'
+          # The native WebGPU renderer (webgpu/), shared runtime (runtime/), build CLI, and size/isolation gate.
+          job webgpu '^(runtime/|webgpu/|tools/(build\.ts|check-webgpu-gate\.ts)|package(-lock)?\.json$|rust-toolchain\.toml$)'
 
   ts:
     name: "ts: typecheck, tests"
@@ -214,9 +217,32 @@ jobs:
       # the game bundle the native runtime loads, the physics hello world's script and its checks (tools/web-engine.ts).
       - run: node tools/web-engine.ts
 
+  webgpu:
+    name: "webgpu: runtime, release build, size & isolation gate"
+    needs: changes
+    if: needs.changes.outputs.webgpu == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: ./.github/actions/cargo-cache
+        with:
+          workspaces: |
+            runtime
+            webgpu
+      - run: cd runtime && cargo test --release --locked
+      - run: cd webgpu && cargo test --release --locked
+      - run: node tools/build.ts --renderer webgpu
+      - run: node tools/check-webgpu-gate.ts --render
+
   # The check to read before merging (`gh pr checks <n>`: `threert`).
   threert:
-    needs: [changes, ts, renderer, voxel, physics, wasm, web]
+    needs: [changes, ts, renderer, voxel, physics, wasm, web, webgpu]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5

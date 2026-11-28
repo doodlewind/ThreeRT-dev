@@ -1,0 +1,18 @@
+[package]
+name = "threert-net"
+description = "fetch, WebSocket, system TLS, clipboard and audio for ThreeRT runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+jsc.workspace = true
+rt.workspace = true
+libc = "0.2"
+httparse = "1.10"
+# System TLS (Security.framework) instead of bundling rustls + ring.
+native-tls = "0.2"
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }

@@ -13,7 +13,7 @@
 
 <p align="center">
   One engine, two renderers: <b><code>path</code></b> traces every light on ray-tracing hardware at 60 fps,<br>
-  and <b><code>webgpu</code></b> (planned, <a href="docs/RENDERING-METHODS.md">architecture</a>) runs standard three.js natively with zero path-tracer code.
+  and <b><code>webgpu</code></b> (macOS, <a href="docs/RENDERING-METHODS.md">architecture</a>) runs standard three.js natively with zero path-tracer code.
 </p>
 
 <p align="center">
@@ -45,13 +45,13 @@
 
 - **Ray tracing.** Every light is traced: shadows, bounce light, reflections, and glowing surfaces that light the room. No shadow maps, no light probes, no lightmaps, no baking.
 - **Real time.** 60 fps in production scenes with the camera moving: Amazon Lumberyard Bistro and Beeple's Zero-Day, on a laptop. Not a still that converges once you stop.
-- **Runtime.** A native runtime for three.js, not only a renderer. Scene code and game logic run inside the engine: choose the `path` renderer for hardware ray tracing, the planned `webgpu` renderer for a clean ~10 MB native app with zero ray-tracing overhead, or run as plain three.js in any browser.
+- **Runtime.** A native runtime for three.js, not only a renderer. Scene code and game logic run inside the engine: choose the `path` renderer for hardware ray tracing, the `webgpu` renderer (`node tools/build.ts --renderer webgpu`) for a clean native app with zero ray-tracing overhead, or run as plain three.js in any browser.
 
 ## Renderers: `path` and `webgpu`
 
-ThreeRT stays one engine and one runtime with two renderers selected at build time (`--renderer path` or `--renderer webgpu`). They share the native runtime (`threert-runtime`) with one-way dependencies (`threert-path → threert-runtime ← threert-webgpu`), so a `webgpu` build links no ray-tracing code at all.
+ThreeRT stays one engine and one runtime with two renderers selected at build time (`node tools/build.ts --renderer path` or `--renderer webgpu`). They share the native runtime (`runtime/`) with one-way dependencies (`threert-path → threert-runtime ← threert-webgpu`), enforced by CI (`node tools/check-webgpu-gate.ts`) so a `webgpu` build links no ray-tracing code at all.
 
-| | `path` (today) | `webgpu` (planned — [`docs/RENDERING-METHODS.md`](docs/RENDERING-METHODS.md)) |
+| | `path` | `webgpu` ([`docs/RENDERING-METHODS.md`](docs/RENDERING-METHODS.md)) |
 |---|---|---|
 | **Renderer** | Rust + wgpu compute path tracer (hardware ray queries, OIDN, DLSS / MetalFX) | Standard three.js `WebGPURenderer` over native `navigator.gpu` (wgpu) |
 | **Scene API** | `@threert/scene` (physical lighting units) | Plain `three.js` + TSL node materials (+ PocketJS UI) |
