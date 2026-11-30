@@ -1,0 +1,202 @@
+{
+  "timestamp": "2026-11-30T11:15:56.126Z",
+  "host": {
+    "display": "2160x1350 @ 60Hz (logical 1440x900, scale 1.5)",
+    "threertBinaryMiB": 7.35,
+    "chromiumBinaryMiB": 316.6,
+    "demoBundleKiB": 854.1,
+    "runtimeBundleKiB": 112.4
+  },
+  "baseline": {
+    "wallMs": 8023.826027,
+    "gpuActivePct": 12.75,
+    "gpuAvgMhz": 23.4,
+    "battery": {
+      "status": "Not charging",
+      "watts": 0
+    }
+  },
+  "ttff": {
+    "threertRunsMs": [
+      562.1,
+      575.4,
+      574.8
+    ],
+    "threertMedianMs": 574.8,
+    "chromiumRunsMs": [
+      695,
+      704.9,
+      761.6
+    ],
+    "chromiumMedianMs": 704.9
+  },
+  "scenarios": {
+    "trt60": {
+      "label": "ThreeRT 60fps (2160x1350)",
+      "wallSec": 12.15,
+      "procCount": 1,
+      "threads": 19,
+      "pssMiB": 232.2,
+      "pssPeakMiB": 234.6,
+      "rssMiB": 247.7,
+      "cpuPct": 15.56,
+      "wakeupsPerSec": 95.8,
+      "gpuActivePct": 55.68,
+      "gpuAvgMhz": 444.8,
+      "extra": {
+        "achieved_fps": 58.068912115349555,
+        "active_ms": 16084.337832,
+        "backend": "Vulkan",
+        "blitted_frames": 0,
+        "direct_frames": 934,
+        "elapsed_ms": 16084.337832,
+        "frame_cpu_p50_ms": 2.164674,
+        "frame_cpu_p95_ms": 2.964893,
+        "frame_cpu_p99_ms": 3.608184,
+        "frames": 934,
+        "gpu": "Intel(R) Iris(R) Xe Graphics (TGL GT2)",
+        "logical": [
+          1440,
+          900
+        ],
+        "paused_ms": 0,
+        "physical": [
+          2160,
+          1350
+        ],
+        "scale": 1.5,
+        "target_fps": 60,
+        "ttff_ms": 588.1147410000001,
+        "webgpu_draws": 4706,
+        "webgpu_finish_ms": 3.31854,
+        "webgpu_submit_ms": 954.257328,
+        "webgpu_submits": 937,
+        "webgpu_write_ms": 246.957495
+      }
+    },
+    "chr60": {
+      "label": "Chromium 60fps (2160x1350)",
+      "wallSec": 12.12,
+      "procCount": 10,
+      "threads": 107,
+      "pssMiB": 483.7,
+      "pssPeakMiB": 485.1,
+      "rssMiB": 1266.8,
+      "cpuPct": 39.87,
+      "wakeupsPerSec": 909.3,
+      "gpuActivePct": 69.17,
+      "gpuAvgMhz": 522.3,
+      "extra": {
+        "backend": "WebGPU",
+        "pageTtffMs": 271.1,
+        "canvas": "2160x1350",
+        "achievedFps": 59.7
+      }
+    },
+    "trt30": {
+      "label": "ThreeRT 30fps Battery (1620x1012)",
+      "wallSec": 12.12,
+      "procCount": 1,
+      "threads": 19,
+      "pssMiB": 218.9,
+      "pssPeakMiB": 222.4,
+      "rssMiB": 234.3,
+      "cpuPct": 7.1,
+      "wakeupsPerSec": 36.5,
+      "gpuActivePct": 57.91,
+      "gpuAvgMhz": 438.5,
+      "extra": {
+        "achieved_fps": 28.14775141756919,
+        "active_ms": 15987.067433,
+        "backend": "Vulkan",
+        "blitted_frames": 0,
+        "direct_frames": 450,
+        "elapsed_ms": 15987.067433,
+        "frame_cpu_p50_ms": 1.6074119999999998,
+        "frame_cpu_p95_ms": 2.95158,
+        "frame_cpu_p99_ms": 4.903514,
+        "frames": 450,
+        "gpu": "Intel(R) Iris(R) Xe Graphics (TGL GT2)",
+        "logical": [
+          1440,
+          900
+        ],
+        "paused_ms": 0,
+        "physical": [
+          1620,
+          1012
+        ],
+        "scale": 1.125,
+        "target_fps": 30,
+        "ttff_ms": 1196.311436,
+        "webgpu_draws": 2286,
+        "webgpu_finish_ms": 1.21153,
+        "webgpu_submit_ms": 377.657113,
+        "webgpu_submits": 453,
+        "webgpu_write_ms": 89.720594
+      }
+    },
+    "chr30": {
+      "label": "Chromium 30fps (1620x1012)",
+      "wallSec": 12.03,
+      "procCount": 10,
+      "threads": 107,
+      "pssMiB": 481.2,
+      "pssPeakMiB": 482.4,
+      "rssMiB": 1253.5,
+      "cpuPct": 21.03,
+      "wakeupsPerSec": 654.4,
+      "gpuActivePct": 54.39,
+      "gpuAvgMhz": 256.4,
+      "extra": {
+        "backend": "WebGPU",
+        "pageTtffMs": 492.4,
+        "canvas": "1620x1012",
+        "achievedFps": 29.9
+      }
+    },
+    "trtPaused": {
+      "label": "ThreeRT Occluded (Auto-Paused 0fps)",
+      "wallSec": 12.14,
+      "procCount": 1,
+      "threads": 18,
+      "pssMiB": 207.9,
+      "pssPeakMiB": 207.9,
+      "rssMiB": 223.4,
+      "cpuPct": 0,
+      "wakeupsPerSec": 2.1,
+      "gpuActivePct": 3.04,
+      "gpuAvgMhz": 2.1,
+      "extra": {
+        "achieved_fps": 1.9038440452290417,
+        "active_ms": 525.2531069999986,
+        "backend": "Vulkan",
+        "blitted_frames": 0,
+        "direct_frames": 1,
+        "elapsed_ms": 16529.466722999998,
+        "frame_cpu_p50_ms": 383.68636200000003,
+        "frame_cpu_p95_ms": 383.68636200000003,
+        "frame_cpu_p99_ms": 383.68636200000003,
+        "frames": 1,
+        "gpu": "Intel(R) Iris(R) Xe Graphics (TGL GT2)",
+        "logical": [
+          1440,
+          900
+        ],
+        "paused_ms": 16004.213616,
+        "physical": [
+          2160,
+          1350
+        ],
+        "scale": 1.5,
+        "target_fps": 60,
+        "ttff_ms": 618.185353,
+        "webgpu_draws": 41,
+        "webgpu_finish_ms": 0.006431,
+        "webgpu_submit_ms": 22.033201,
+        "webgpu_submits": 4,
+        "webgpu_write_ms": 0.445906
+      }
+    }
+  }
+}
