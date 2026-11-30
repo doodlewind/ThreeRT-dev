@@ -16,12 +16,27 @@ pub struct Gpu {
 }
 
 /// Options for [`crate::init`].
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct GpuOptions {
     /// Extra wgpu features the host's own renderers need (requested only if the adapter has them).
     pub extra_features: wgpu::Features,
     /// `wgpu::InstanceFlags` debug/validation (default: off; `THREERT_WGPU_DEBUG=1` turns it on).
     pub debug: bool,
+    /// Adapter power preference (`HighPerformance` by default; `LowPower` for ambient/wallpaper hosts).
+    pub power_preference: wgpu::PowerPreference,
+    /// Memory allocation hint (`Performance` by default; `MemoryUsage` for low-footprint hosts).
+    pub memory_hints: wgpu::MemoryHints,
+}
+
+impl Default for GpuOptions {
+    fn default() -> Self {
+        Self {
+            extra_features: wgpu::Features::empty(),
+            debug: false,
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            memory_hints: wgpu::MemoryHints::Performance,
+        }
+    }
 }
 
 static GPU: OnceLock<Gpu> = OnceLock::new();
@@ -39,7 +54,7 @@ pub fn init(opts: &GpuOptions) -> Result<&'static Gpu, String> {
         ..Default::default()
     });
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::HighPerformance,
+        power_preference: opts.power_preference,
         force_fallback_adapter: false,
         compatible_surface: None,
     }))
@@ -57,7 +72,7 @@ pub fn init(opts: &GpuOptions) -> Result<&'static Gpu, String> {
         label: Some("threert-webgpu"),
         required_features: want,
         required_limits: adapter.limits(),
-        memory_hints: wgpu::MemoryHints::Performance,
+        memory_hints: opts.memory_hints.clone(),
         trace: wgpu::Trace::Off,
     }))
     .map_err(|e| format!("request_device: {e}"))?;

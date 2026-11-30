@@ -1,0 +1,35 @@
+[workspace]
+
+[package]
+name = "threert-wallpaper"
+description = "Low-power Wayland wlr-layer-shell live 3D wallpaper host for Omarchy on ThreeRT WebGPU"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[[bin]]
+name = "threert-wallpaper"
+path = "src/main.rs"
+
+[dependencies]
+jsc = { package = "threert-jsc", path = "../../runtime/crates/jsc" }
+rt = { package = "threert-rt", path = "../../runtime/crates/rt" }
+canvas2d = { package = "threert-canvas2d", path = "../../runtime/crates/canvas2d" }
+threert-webgpu = { path = ".." }
+wgpu = "25"
+serde_json = "1"
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+smithay-client-toolkit = { version = "0.19", default-features = false }
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+raw-window-handle = "0.6"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
