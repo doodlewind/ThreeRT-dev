@@ -750,12 +750,9 @@ impl Canvas {
         };
         let ascent = size * 0.85;
         let descent = size * 0.25;
-        let left = match self.state.align {
-            3 => width * 0.5, // center
-            4 | 1 => width,   // right / end (LTR)
-            _ => 0.0,
-        };
-        let right = width - left;
+        let dx = text_align_offset(self.state.align, self.state.rtl, width);
+        let left = -dx;
+        let right = width + dx;
         // [width, actualLeft, actualRight, fontAscent, fontDescent, actualAscent, actualDescent, emAscent, emDescent, hanging, alphabetic, ideographic]
         [width, left, right, ascent, descent, ascent, descent, ascent, descent, ascent * 0.8, 0.0, -descent]
     }
@@ -783,11 +780,7 @@ impl Canvas {
         }
         let metrics = self.measure_text(text_u16);
         let width_px = metrics[0];
-        let dx = match self.state.align {
-            3 => -width_px * 0.5, // center
-            4 | 1 => -width_px,   // right / end
-            _ => 0.0,
-        };
+        let dx = text_align_offset(self.state.align, self.state.rtl, width_px);
         let ascent = metrics[3];
         let descent = metrics[4];
         let dy = match self.state.baseline {
@@ -911,5 +904,65 @@ impl Canvas {
             }
         }
         self.dirty = true;
+    }
+}
+
+/// Horizontal offset for Canvas 2D `textAlign`, matching JS `ALIGN = ["start", "end", "left", "right", "center"]`.
+fn text_align_offset(align: u8, rtl: bool, width: f64) -> f64 {
+    match (align, rtl) {
+        (4, _) => -width * 0.5,                    // center
+        (3, _) | (1, false) | (0, true) => -width, // right / end (LTR) / start (RTL)
+        _ => 0.0,                                  // left / start (LTR) / end (RTL)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_align_matches_js_enum() {
+        // JS ALIGN = ["start", "end", "left", "right", "center"]
+        assert_eq!(text_align_offset(0, false, 100.0), 0.0);    // start (LTR)
+        assert_eq!(text_align_offset(0, true, 100.0), -100.0);  // start (RTL)
+        assert_eq!(text_align_offset(1, false, 100.0), -100.0); // end (LTR)
+        assert_eq!(text_align_offset(1, true, 100.0), 0.0);     // end (RTL)
+        assert_eq!(text_align_offset(2, false, 100.0), 0.0);    // left
+        assert_eq!(text_align_offset(2, true, 100.0), 0.0);     // left
+        assert_eq!(text_align_offset(3, false, 100.0), -100.0); // right
+        assert_eq!(text_align_offset(3, true, 100.0), -100.0);  // right
+        assert_eq!(text_align_offset(4, false, 100.0), -50.0);  // center
+        assert_eq!(text_align_offset(4, true, 100.0), -50.0);   // center
+    }
+
+    #[test]
+    fn draw_text_center_align_centers_pixels() {
+        let (w, h) = (128u32, 128u32);
+        let mut pixels = vec![0u8; (w * h * 4) as usize];
+        let mut cv = Canvas::new(w, h);
+        cv.state.font = Rc::new(fonts::parse_shorthand("32px sans-serif").unwrap());
+        cv.state.fill = Paint::color(1.0, 1.0, 1.0, 1.0);
+        cv.state.align = 4; // center
+        cv.state.baseline = 3; // middle
+        let txt: Vec<u16> = "HH".encode_utf16().collect();
+        let m = cv.measure_text(&txt);
+        assert!(m[0] > 0.0);
+        assert!((m[1] - m[0] * 0.5).abs() < 1e-6, "actualLeft should be half width for center align");
+        assert!((m[2] - m[0] * 0.5).abs() < 1e-6, "actualRight should be half width for center align");
+
+        cv.draw_text(&mut pixels, &txt, 64.0, 64.0, None, Use2::Fill);
+        let mut min_x = w;
+        let mut max_x = 0u32;
+        for y in 0..h {
+            for x in 0..w {
+                if pixels[((y * w + x) * 4 + 3) as usize] > 0 {
+                    min_x = min_x.min(x);
+                    max_x = max_x.max(x);
+                }
+            }
+        }
+        assert!(min_x < max_x, "expected rendered glyph pixels");
+        let mid = (min_x + max_x) as f64 * 0.5;
+        assert!((mid - 64.0).abs() <= 3.0, "expected centered glyph near x=64, got bounds {min_x}..={max_x} (mid={mid})");
     }
 }
