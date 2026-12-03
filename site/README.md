@@ -105,8 +105,8 @@ visitor's platform by `js/site.js`, `a[data-dl]`) and the docs.
    own (`threert publish`).
 6. **Bring your three.js.** The mark, the buttons, the line of links.
 
-Taken off this page in the rewrite, and still in the repository: the reel (`media/reel/`, `site/tools/reel.ts`; the
-README shows its still), the hello-world reel (`media/hello/`, `media/code/`), the camera moves (`media/bistro/hero*`,
+Taken off this page in the rewrite, and still in the repository: the reel (`media/reel/`, `site/tools/reel.ts`; its
+still is `docs/images/reel.webp`), the hello-world reel (`media/hello/`, `media/code/`), the camera moves (`media/bistro/hero*`,
 `media/*/move/`), the 3D device shelf (`js/devices.js`, `media/devices/`) and OpenStrikeRT's section
 (`media/openstrike/`, still written by `site/tools/platform.ts`).
 
@@ -233,7 +233,7 @@ where it is served:
 | `js/platform.js` | threert.app on the landing page: which apps are shown, and a tile's markup (shared with `tools/platform.ts`) |
 | `js/devices.js` | The 3D device rows (three.js), with a still fallback when WebGL is off (no page uses them now) |
 | `js/glass.js` | The landing page's background: a sheet of glass triangles over a flowing light, one WebGL2 fragment shader on a fixed canvas; adds `glass-on` to `<html>` when it draws |
-| `brand/card.jpg` | The share card (Open Graph, 1200 x 630): a screenshot of the hero, the headline and its three cards, with the nav's links and the buttons hidden |
+| `brand/card.jpg` | The share card (Open Graph, 1200 x 630): a screenshot of the hero (the headline, the line under it and the three cards; the nav's links, the buttons and the footnote marks hidden). The same screenshot is the README's picture (`docs/images/hero.webp`, at 2x) and GitHub's social preview (`docs/images/social-preview.jpg`, 1280 x 640, uploaded in the repository's settings: the API cannot set it) |
 | `brand/` | The mark ("Three bounces": the three.js triangle, tilted as three.js draws it, and the closed light path inside it, which is three.js's own inner triangle) and its variants. `js/mark.js` draws it live in the lockup and on the landing page, and turns the path on hover. `avatar.svg` is the profile picture (X, Discord): the mark on black for a round crop, its triangle concentric with the circle, heavier strokes (4.2 against 3.2) so it holds at 32 px |
 | `media/` | The renders, WebP, and the clips (the reel, the Bistro comparison), H.264. Generated; never retouched |
 | `serve.ts`, `tools/` | Local server, static build, deploy, media and device-still generators; `tools/platform.ts` bakes threert.app's apps and OpenStrikeRT's pictures into the landing page; `tools/vendor.ts` names the npm files the pages import (three.js, qrcode-generator) |
@@ -250,7 +250,7 @@ bun site/tools/media.ts            # out/ -> site/media (stills, camera-move fra
 bun site/tools/device-stills.ts    # the 3D device rows -> site/media/devices (headless Chrome, software WebGL)
 ```
 
-The landing page's reel is recorded on the machine at hand, a clip a demo (`node tools/site-reel.ts` lists them and
+The reel (off the landing page since the rewrite; kept for other uses) is recorded on the machine at hand, a clip a demo (`node tools/site-reel.ts` lists them and
 what each needs: Bistro and the Quaternius mannequin, the Tokyo tiles, `tools/voxel-level/generate.ts` at mesh,
 region and object granularity, Zero-Day), then laid out and encoded:
 
