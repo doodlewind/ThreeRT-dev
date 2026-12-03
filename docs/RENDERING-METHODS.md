@@ -1,4 +1,4 @@
-# Renderers: Path Tracer (`path`) and WebGPU (`webgpu`)
+# Renderers: Path Tracer (`path`), WebGPU (`webgpu`), and native scene-graph renderers
 
 > Status: active (2026-11-28). Both the `path` renderer (`renderer/`) and the `webgpu` renderer
 > (`runtime/` + `webgpu/`, built via `node tools/build.ts --renderer webgpu`, gated by
@@ -7,11 +7,19 @@
 > runs three.js r187's `WebGPURenderer` natively on PocketJS's JavaScriptCore guest
 > (`pocket-nexus/pocketjs#773`, `#774`, `#775`), originally proven in
 > `pocket-nexus/pocket-agents-island#28`, `#29`. Windows support remains planned.
+> A native renderer for three.js's scene graph runs, experimentally, on a **PlayStation 3** (2026-12-02).
+> It is built in PocketJS, not in this repository: [Native scene-graph renderers](#native-scene-graph-renderers).
 
-ThreeRT is one engine and one runtime with **two renderers**, chosen per project and per build:
+ThreeRT is one engine and one runtime with **two renderers** in this repository, chosen per project and
+per build. They differ in what they keep of three.js: `path` keeps its scene API and replaces the renderer;
+`webgpu` keeps three.js and its renderer and replaces the browser. A third way, for hardware with neither ray
+tracing nor WebGPU, keeps three.js's scene graph and replaces its renderer
+([below](#native-scene-graph-renderers)).
 
 | | **`path`** (Path Tracer) | **`webgpu`** (WebGPU — macOS & Linux) |
 |---|---|---|
+| Keeps of three.js | its scene API, as `@threert/scene` | three.js and its `WebGPURenderer`, unchanged |
+| Replaces | the renderer | the browser |
 | What draws | ThreeRT's wgpu compute path tracer: hardware ray queries, OIDN, DLSS / MetalFX, the physical sky and post chain | three.js r187's own `WebGPURenderer`, running natively: `navigator.gpu` implemented over wgpu inside the engine's JavaScript guest |
 | Scene code | `@threert/scene` (physical units) | plain `three.js` + TSL node materials |
 | GPU | ray-tracing hardware (Apple M-series, RTX, RDNA2+) | any GPU wgpu supports (Metal, Vulkan, D3D12) |
@@ -90,6 +98,50 @@ the `dlss` / `oidn` / `net` / `audio` features, and the default build stay as th
 
 The JavaScriptCore guest and native text path live in PocketJS (`pocket-guest-jsc`,
 `pocket-wgpu-render`'s `TextPainter`); ThreeRT depends on them rather than copying them.
+
+## Native scene-graph renderers
+
+`webgpu` needs two things from a device: a GPU that wgpu drives, and a JavaScript engine fast enough for
+`WebGPURenderer`'s per-frame work. A PlayStation 3 has neither: its RSX predates WebGPU's feature set, and
+homebrew has no JIT (PocketJS runs QuickJS on the Cell's PPU). There a native renderer draws three.js's scene
+graph instead of three.js's own renderer:
+
+- The scene code is unchanged three.js: it imports `three` (0.187.0) and builds `Object3D`s, geometries,
+  materials and lights.
+- Once a frame, `RSXRenderer` (TypeScript, about 800 lines) calls `updateMatrixWorld`, walks the graph, and
+  packs each object's matrix and material parameters into typed arrays. Geometry and textures are uploaded
+  once and cached by id.
+- Native code (`rsx3d.c`) draws them on the RSX with three hand-written shader pairs: PBR (metalness and
+  roughness, an environment map, a directional, a hemisphere and three point lights, fog), a sky dome, and
+  unlit points and lines. A planar mirror uses the stencil buffer.
+- PocketJS draws its UI into the same 1920 × 1080 frame after the 3D pass, without a clear.
+
+What it draws: `Mesh`, `InstancedMesh`, `Points`, `Line` and `LineSegments`; `MeshStandardMaterial`,
+`MeshPhysicalMaterial`, `MeshPhongMaterial`, `MeshLambertMaterial`, `MeshBasicMaterial` and
+`MeshNormalMaterial`, mapped onto the PBR or the unlit shader; ambient, hemisphere, directional and point
+lights; `Fog` and `FogExp2`; `PerspectiveCamera`. What lives in three.js's renderer does not carry over:
+**shadows, `ShaderMaterial`, `onBeforeCompile` and TSL, render targets and post-processing**. The mirror is
+the renderer's own option, not three.js's `Reflector`.
+
+Measured on a PlayStation 3 (CECH-2500, system software 4.81 with custom firmware), 1920 × 1080, from the
+demos' own counters. "Submit" is PPU time spent writing the 3D pass's commands, not GPU time.
+
+| Demo | Triangles | Draws | Submit | fps |
+|---|---:|---:|---:|---:|
+| Showroom: torus knot, PBR satellites, planar mirror | 25,990 | 26 | 0.1 ms | 20 |
+| Material grid: 20 spheres, metalness × roughness, mirror | 58,886 | 43 | 0.1 ms | 26 |
+| Galaxy: planet, rings, 2,400 point sprites | 5,678 | 7 | 0.1 ms | 30 |
+| Instanced wave: 196 instances | 2,362 | 199 | 28.9 ms | 16 |
+
+The RSX has no hardware instancing, so an `InstancedMesh` costs one draw and one constant upload an instance:
+that is the 28.9 ms. Where the other demos' frames go (QuickJS walking the graph, the RSX shading 1080p with
+a mirror pass, or waiting on vsync) is **not measured yet**, and the Cell's six SPUs are not used.
+
+It is not a `--renderer` of this repository. It shares no crate with `runtime/`: the PS3 build is PocketJS's
+(PSL1GHT, `ppu-gcc`, a C host program), and the code is in `pocket-nexus/pocketjs` (`platforms/ps3/`,
+`apps/ps3-three-showcase/`). A shared interface for scene-graph renderers waits for a second device that needs
+one. It sits between `webgpu`, which keeps all of three.js, and a [port](PORTS.md), which keeps a game's rules
+and replaces everything else.
 
 ## Open questions
 

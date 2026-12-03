@@ -9,11 +9,12 @@
 
 <h1 align="center">ThreeRT</h1>
 
-<p align="center"><b>The native runtime for three.js — hardware path tracing at 60 fps, or a clean WebGPU app.</b></p>
+<p align="center"><b>The native runtime for three.js. three.js, down to the metal.</b></p>
 
 <p align="center">
-  One engine, two renderers: <b><code>path</code></b> traces every light on ray-tracing hardware at 60 fps,<br>
-  and <b><code>webgpu</code></b> (macOS &amp; Linux, <a href="docs/RENDERING-METHODS.md">architecture</a>) runs standard three.js natively with zero path-tracer code.
+  <b>45× smaller:</b> <code>webgpu</code> ships three.js as a 9.9 MB app where Electron takes 445 MB (macOS &amp; Linux).<br>
+  <b>On a Sony PS3:</b> a native renderer draws three.js scenes on PlayStation 3 hardware from 2006 (<a href="#a-native-renderer-for-the-scene-graph">experimental</a>).<br>
+  <b>Ray-traced at 60 fps:</b> on GPUs with ray-tracing hardware, <code>path</code> traces every light in the scene.
 </p>
 
 <p align="center">
@@ -45,18 +46,24 @@
 
 - **Ray tracing.** Every light is traced: shadows, bounce light, reflections, and glowing surfaces that light the room. No shadow maps, no light probes, no lightmaps, no baking.
 - **Real time.** 60 fps in production scenes with the camera moving: Amazon Lumberyard Bistro and Beeple's Zero-Day, on a laptop. Not a still that converges once you stop.
-- **Runtime.** A native runtime for three.js, not only a renderer. Scene code and game logic run inside the engine: choose the `path` renderer for hardware ray tracing, the `webgpu` renderer (`node tools/build.ts --renderer webgpu`) for a clean native app with zero ray-tracing overhead, or run as plain three.js in any browser.
+- **Runtime.** A native runtime for three.js, not only a renderer. Scene code and game logic run inside the engine, and a build keeps as much of three.js as its device runs: the `path` renderer for hardware ray tracing, the `webgpu` renderer (`node tools/build.ts --renderer webgpu`) for three.js as written with zero ray-tracing code, a native renderer for three.js's scene graph on hardware with neither, or plain three.js in any browser.
 
-## Renderers: `path` and `webgpu`
+## Renderers: what each keeps of three.js
 
-ThreeRT stays one engine and one runtime with two renderers selected at build time (`node tools/build.ts --renderer path` or `--renderer webgpu`). They share the native runtime (`runtime/`) with one-way dependencies (`threert-path → threert-runtime ← threert-webgpu`), enforced by CI (`node tools/check-webgpu-gate.ts`) so a `webgpu` build links no ray-tracing code at all.
+Each way of running a three.js project keeps part of three.js and replaces the rest. In this repository, two renderers are selected at build time (`node tools/build.ts --renderer path` or `--renderer webgpu`). They share the native runtime (`runtime/`) with one-way dependencies (`threert-path → threert-runtime ← threert-webgpu`), enforced by CI (`node tools/check-webgpu-gate.ts`) so a `webgpu` build links no ray-tracing code at all. A third way, a native renderer for three.js's scene graph, runs on a PlayStation 3 and is built in PocketJS.
 
-| | `path` | `webgpu` ([`docs/RENDERING-METHODS.md`](docs/RENDERING-METHODS.md)) |
-|---|---|---|
-| **Renderer** | Rust + wgpu compute path tracer (hardware ray queries, OIDN, DLSS / MetalFX) | Standard three.js `WebGPURenderer` over native `navigator.gpu` (wgpu) |
-| **Scene API** | `@threert/scene` (physical lighting units) | Plain `three.js` + TSL node materials (+ PocketJS UI) |
-| **GPU** | Ray-tracing hardware (Apple M-series, RTX, RDNA2+) | Any GPU wgpu supports (Metal, Vulkan, D3D12) |
-| **Footprint** | Full ThreeRT clients | Proven at **9.9 MB installed / 4.5 MB download** (vs 445 / 170 MB Electron) |
+| | `path` | `webgpu` ([`docs/RENDERING-METHODS.md`](docs/RENDERING-METHODS.md)) | PlayStation 3 (experimental) |
+|---|---|---|---|
+| **Keeps of three.js** | Its scene API, as `@threert/scene` (physical lighting units) | three.js and its `WebGPURenderer`, unchanged, + TSL node materials | The scene graph: objects, geometry, materials, lights |
+| **Replaces** | The renderer, with a path tracer | The browser, with the native runtime | three.js's renderer, with a native one |
+| **Renderer** | Rust + wgpu compute path tracer (hardware ray queries, OIDN, DLSS / MetalFX) | three.js r187 `WebGPURenderer` over native `navigator.gpu` (wgpu) | C on the RSX, hand-written PBR, sky and unlit shaders; three.js r187 on QuickJS (no JIT) |
+| **GPU** | Ray-tracing hardware (Apple M-series, RTX, RDNA2+) | Any GPU wgpu supports (Metal, Vulkan, D3D12) | The PlayStation 3's RSX, 1920 × 1080 |
+| **UI** | The game HUD | PocketJS over the 3D frame | PocketJS in the same frame |
+| **Footprint** | Full ThreeRT clients | Proven at **9.9 MB installed / 4.5 MB download** (vs 445 / 170 MB Electron); also a Wayland wallpaper host (`webgpu/wallpaper`) | 16–30 fps in four demos, not yet profiled; in [PocketJS](https://github.com/pocket-nexus/pocketjs/tree/main/programs/ps3), not built by `tools/build.ts` |
+
+### A native renderer for the scene graph
+
+three.js's `WebGPURenderer` needs WebGPU, and it does its per-frame work in JavaScript, which runs several times slower without a JIT. A PlayStation 3 has neither WebGPU nor a JIT. There the scene code still imports `three` and builds a three.js scene graph; once a frame, a small renderer walks the graph, packs each object's transform and material into typed arrays, and hands them to native code that draws on the RSX. three.js's own renderer never runs, so what lives in it does not carry over: shadows, `ShaderMaterial` and TSL, post-processing. This sits between `webgpu`, which keeps all of three.js, and a [port](docs/PORTS.md), which keeps only a game's rules. [`docs/RENDERING-METHODS.md`](docs/RENDERING-METHODS.md) has what it draws and what it costs.
 
 ## Hello world looks right
 
@@ -205,7 +212,7 @@ npm run test:render                                                      # the r
 ## Documentation
 
 - [Getting started](https://threert.dev/docs/): the client, a first scene, the dev loop, packages
-- [`docs/RENDERING-METHODS.md`](docs/RENDERING-METHODS.md): one runtime, two renderers (`path` and `webgpu`), crate layout and size-gate rules
+- [`docs/RENDERING-METHODS.md`](docs/RENDERING-METHODS.md): what each way of running keeps of three.js: the `path` and `webgpu` renderers, native scene-graph renderers, crate layout and size-gate rules
 - [`docs/RUNTIME.md`](docs/RUNTIME.md): how scene code runs in the engine: setup, handlers, world handlers, frame scripts, physics
 - [`docs/MATERIAL_FUNCTIONS.md`](docs/MATERIAL_FUNCTIONS.md): a WGSL body on a material, run by the path tracer at every hit
 - [`docs/VOXEL.md`](docs/VOXEL.md): the voxel engine, measured on a destructible level
