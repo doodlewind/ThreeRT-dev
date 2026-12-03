@@ -48,10 +48,10 @@ Two things are asked of a visitor, on every page: **a star** on github.com/meshy
 a page for each app at `<name>.threert.app`, `threert publish`, multiplayer rooms). threert.dev says what the engine
 is and proves it; the apps live there. So the site has no catalogue of its own.
 
-Every page has the same nav, top right: **Apps** (threert.app, in the same tab and without an external-link arrow: the platform is the same product, its own nav leads back to Download and Docs here, and a new tab costs the back button on phones),
-**Download**, **Docs**, then **Star** (GitHub's mark, the word and the repository's star count: `a.star`, below),
+Every page has the same nav, top right: **Blog** (`blog/`), **Download**, **Docs**, then **Star** (GitHub's mark, the word and the repository's star count: `a.star`, below),
 Discord (discord.gg/n7vsVmAKCK) and X (x.com/ThreeRT3D) as their marks; on a phone Star is GitHub's mark alone. The
-footer has the same links, over the line that says whose it is: a research project from MeshyAI (meshy.ai), © MeshyAI.
+footer has the same links and **Apps** (threert.app, in the same tab and without an external-link arrow: the platform is
+the same product), over the line that says whose it is: a research project from MeshyAI (meshy.ai), © MeshyAI.
 The markup is repeated in each page; change it in all of them (the privacy page has the three words only).
 
 | Page | What is on it |
@@ -59,45 +59,56 @@ The markup is repeated in each page; change it in all of them (the privacy page 
 | `index.html` | The landing page (below). |
 | `download/` | The five clients, a card each (below), then how a client loads a game: `threert dev`, scan, traced and live. |
 | `docs/` | Getting started: install the client, open an example, write a scene, the dev loop with the `threert` CLI, the package format and publishing to threert.app, links to the reference documents in `docs/` on GitHub. |
+| `blog/` | The blog: an index (`blog/index.html`, a row per post, newest first) and a directory a post (`blog/ps3/`). A post is the docs article layout (contents on the left) with its own figures drawn in HTML and SVG, its own `og:image` and `og:type` article. The first: three.js on a Sony PS3. |
 | `privacy/` | What the apps and the site do with data, including the requests the pages make to other services (below). |
 | `showcase/` | Gone as a page: what it listed is published on threert.app. The Worker answers `/showcase`, `/showcase/` and `/showcase/index.html` with a 301 to `https://threert.app/` (old links: the npm packages' READMEs, the pages of packages built before, earlier apps); `showcase/index.html` is what is left for a host without the Worker, a page that sends the reader on. `showcase/community.json` stays where it is, served as before: ThreeRT for macOS before 0.4.0 reads it (and `play/index.json`) for its Showcase. Nothing is added to it any more: people publish with `threert publish`. |
 
 ### The landing page
 
-The buttons, in the hero and at the end, in this order of weight: **Explore apps** (filled, to threert.app), **Star on
-GitHub** (outlined, with the count), and under them a line with **Download** as a link, named for the visitor's
-platform by `js/site.js` (`a[data-dl]`), then the other clients in a word each (`[data-dl-others]`: "Download for
-macOS · iPhone · Steam Deck · Android"). One filled button a row; three equal buttons were the thing to avoid, and
-the clients do not get buttons here.
+One line and what it means: **three.js, down to the metal**, with no browser between three.js and the hardware. The page
+is short on purpose: the first screen
+says all of it, and each section after proves one card of it. Nothing on it is said twice.
 
-1. **Hero:** a reel behind the headline: a grid of short clips of this repository's demos (Bistro with a crowd,
-   Tokyo at dusk, Zero-Day, the voxel city demolished, the showreel's light-and-physics scenes, the showcase cases)
-   and of OpenStrike on its own map, all ThreeRT live, ray traced,
-   nothing compared (`media/reel/`: 4 x 3 clips for a wide screen, 2 x 4 for a phone held upright; 60 fps, an 8 s
-   loop). Nothing in it takes a touch, so a finger scrolling the page passes over it. Its first frame is what shows
-   until it plays, and where it does not: reduced motion, a data saver, autoplay refused. A button pauses it.
-   "Hardware ray-traced three.js."
-2. **ThreeRT = Three + RT:** Ray Tracing, Real Time, Runtime.
-3. **Hello world looks right:** an auto-advancing reel of three starter scenes, the ThreeRT source next to its output
-   (three.js as written | ThreeRT with every setting at its default).
-4. **Against three.js at full power:** Bistro night and Zero-Day; the left side picks three.js WebGL, three.js WebGPU
-   with SSGI, or the path-traced reference; the right side is ThreeRT live.
-5. **A camera move:** Bistro night as a clip under a divider (three.js | ThreeRT at 60 fps, `media/bistro/hero*.mp4`:
-   both sides in one file so they cannot drift; it was the Showcase page's opening) and Zero-Day's camera path, 60
-   poses of both engines in lockstep.
-6. **What a ray finds:** four close-ups.
-7. **Open source. MIT.** A strip, where the comparisons end: what is in the repository, why a star helps, the Star
-   button, the npm packages.
-8. **One runtime, two renderers, every screen:** the `path` renderer on ray-tracing hardware, the planned `webgpu`
-   renderer for clean native three.js apps with zero ray-tracing code, and the same scene in any browser or WebView.
-9. **Play it with a friend:** OpenStrikeRT (`https://openstrike.threert.app/`), the platform's first multiplayer game:
-   its cover with the words over it, two of its screenshots, three facts (rooms of up to 10, bots when alone, all of it
-   game code). Its pictures are copies in `media/openstrike/`.
-10. **Not only games. All on threert.app:** seven apps from the platform and an eighth cell that invites the reader's
-    own (next section).
-11. **One command puts yours online:** write three.js-style code, `threert publish`, the app's address. What it says
-    `threert publish` does is what https://threert.app/publish says; check there before changing it.
-12. **Just light.**
+**Light.** The page is unlit ink behind a sheet of glass, with light flowing under it (`js/glass.js`, one WebGL2
+fragment shader on a fixed canvas behind everything). The sheet is a low-poly mesh of irregular triangles, about 96 px
+each. Every triangle is a facet with its own tilt: it shows the light behind it shifted, shades across its thickness,
+and now and then catches a moving glint; its edges catch the light where there is any. The light is the hero's: a warm
+key behind the headline, a cool rim top right and a warm bounce under the cards, with a domain-warped flow running
+through them; it moves off slower than the page scrolls, and a little warm light follows a mouse. The shader draws at
+most 30 frames a second, below the screen's resolution, nothing while the tab is hidden, and one still frame under
+reduced motion. Without WebGL2 the hero keeps the same light in CSS (`html:not(.glass-on) .hx::before`, `::after`).
+Over the sheet: a highlight runs across "down to the metal." every 9 s; the cards have a specular top edge and glow in
+their own colour on hover; each section is lit in its answer's colour behind what it shows (`#light` silver-blue,
+`#far` the PlayStation 3's blue, `#traced` and the end tungsten). Warm light is tungsten, the one accent, and means
+light; nothing else uses it.
+
+The buttons, in the hero and at the end: **Explore apps** (filled, to threert.app) and **Star on GitHub** (outlined,
+with the count). One filled button a row. The end adds one line of links: the repository, **Download** (named for the
+visitor's platform by `js/site.js`, `a[data-dl]`) and the docs.
+
+1. **Hero:** "three.js, down to the metal." (the headline), under it what ThreeRT is ("ThreeRT is a native runtime for
+   three.js: no browser between your scene and the GPU."), the buttons, and three cards, each a picture, a few words
+   and a footnote: **45× smaller** (the `webgpu` wallpaper; footnote 1), **On a Sony PS3** (footnote 2), **Ray-traced,
+   60 fps** (Bistro path-traced, on GPUs with ray-tracing hardware; footnote 3). Say "Sony PS3" or "Sony PlayStation
+   3", never "a 2006 console"; and say where tracing happens (the path renderer, ray-tracing GPUs), never that
+   everything is traced. Each card leads to its section.
+2. **Ship it like a native app** (`#light`, `webgpu`): one paragraph, three numbers (installed size against Electron,
+   CPU against Chromium, CPU while covered), the Omarchy wallpaper (`media/webgpu/`, from doodlewind/ThreeRT-dev#8;
+   the Earth is NASA's Blue Marble and Black Marble).
+3. **No WebGPU. No JIT. It still runs.** (`#far`, the Sony PS3, experimental): one paragraph that says what it is and
+   what it can't do yet, two frames from the console (`media/ps3/`), a link to the blog post on the port
+   (`blog/ps3/`). The code is in PocketJS.
+4. **Ray-traced. At 60 fps.** (`#traced`, `path`): the one comparison with three.js at full power: Bistro night
+   or Zero-Day; the left side picks three.js WebGL, three.js WebGPU with SSGI, or the path-traced reference; the right
+   side is ThreeRT live. Under it one line of numbers and the clients it runs in.
+5. **Made with ThreeRT. On threert.app.** Seven apps from the platform and an eighth cell that invites the reader's
+   own (`threert publish`).
+6. **Bring your three.js.** The mark, the buttons, the line of links.
+
+Taken off this page in the rewrite, and still in the repository: the reel (`media/reel/`, `site/tools/reel.ts`; the
+README shows its still), the hello-world reel (`media/hello/`, `media/code/`), the camera moves (`media/bistro/hero*`,
+`media/*/move/`), the 3D device shelf (`js/devices.js`, `media/devices/`) and OpenStrikeRT's section
+(`media/openstrike/`, still written by `site/tools/platform.ts`).
 
 ### The Download page
 
@@ -220,8 +231,9 @@ where it is served:
 | `js/threert.js` | The wipe comparison (and the clip that can play over its two stills), the reel behind the landing page's headline, the synced camera-move player, the code highlighter. A divider follows a finger only once it moves sideways, so scrolling past one does not move it |
 | `js/site.js` | What the pages share: the visitor's platform (macOS, iPhone, Android, Linux x86_64), the clients released on this host, the Star buttons' count, QR codes |
 | `js/platform.js` | threert.app on the landing page: which apps are shown, and a tile's markup (shared with `tools/platform.ts`) |
-| `js/devices.js` | The 3D device rows (three.js), with a still fallback when WebGL is off |
-| `brand/card.jpg` | The share card (Open Graph, 1200 x 630): the hero's headline over the reel's still, a screenshot of the page with the nav's links, the lede and the buttons hidden |
+| `js/devices.js` | The 3D device rows (three.js), with a still fallback when WebGL is off (no page uses them now) |
+| `js/glass.js` | The landing page's background: a sheet of glass triangles over a flowing light, one WebGL2 fragment shader on a fixed canvas; adds `glass-on` to `<html>` when it draws |
+| `brand/card.jpg` | The share card (Open Graph, 1200 x 630): a screenshot of the hero, the headline and its three cards, with the nav's links and the buttons hidden |
 | `brand/` | The mark ("Three bounces": the three.js triangle, tilted as three.js draws it, and the closed light path inside it, which is three.js's own inner triangle) and its variants. `js/mark.js` draws it live in the lockup and on the landing page, and turns the path on hover. `avatar.svg` is the profile picture (X, Discord): the mark on black for a round crop, its triangle concentric with the circle, heavier strokes (4.2 against 3.2) so it holds at 32 px |
 | `media/` | The renders, WebP, and the clips (the reel, the Bistro comparison), H.264. Generated; never retouched |
 | `serve.ts`, `tools/` | Local server, static build, deploy, media and device-still generators; `tools/platform.ts` bakes threert.app's apps and OpenStrikeRT's pictures into the landing page; `tools/vendor.ts` names the npm files the pages import (three.js, qrcode-generator) |

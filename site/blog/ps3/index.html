@@ -1,0 +1,485 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>three.js on a Sony PS3 — ThreeRT Blog</title>
+<meta name="description" content="A WebGL developer’s tour of the Sony PS3’s RSX: two memories, a command FIFO you write yourself, fragment uniforms inside the program, and how a three.js r187 scene reached it at 1920 × 1080.">
+<link rel="canonical" href="https://threert.dev/blog/ps3/">
+<meta name="theme-color" content="#060709">
+<meta property="og:site_name" content="ThreeRT">
+<meta property="og:type" content="article">
+<meta property="og:title" content="three.js on a Sony PS3 — ThreeRT Blog">
+<meta property="og:description" content="A WebGL developer’s tour of the Sony PS3’s RSX: two memories, a command FIFO you write yourself, fragment uniforms inside the program, and how a three.js r187 scene reached it at 1920 × 1080.">
+<meta property="og:url" content="https://threert.dev/blog/ps3/">
+<meta property="og:image" content="https://threert.dev/media/ps3/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@ThreeRT3D">
+<link rel="icon" href="../../brand/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../css/threert.css">
+<style>
+  /* ---- A blog post: the docs article layout, plus figures drawn in HTML and SVG ---- */
+  :root { --c-ps: #7aa2f7; }
+  .doc { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 64px; align-items: start; padding-bottom: 112px; }
+  .toc { position: sticky; top: 96px; display: grid; gap: 2px; font-size: 14px; }
+  .toc a { text-decoration: none; color: var(--mute); padding: 6px 0 6px 14px; border-left: 1.5px solid var(--line); }
+  .toc a:hover { color: var(--bone); border-left-color: var(--bone-2); }
+  .prose { max-width: 860px; min-width: 0; }
+  .prose section { padding: 0 0 64px; scroll-margin-top: 88px; }
+  .prose section + section { padding-top: 56px; border-top: 1px solid var(--line); }
+  .prose .num { display: block; font: 500 12.5px/1 var(--font-mono); color: var(--tungsten); margin-bottom: 14px; }
+  .prose h2 { font: 620 clamp(28px, 3vw, 38px)/1.08 var(--font-sans); letter-spacing: -0.04em; }
+  .prose h3 { font: 600 18px/1.3 var(--font-sans); letter-spacing: -0.015em; margin-top: 34px; }
+  .prose p { margin-top: 16px; color: var(--bone-2); font-size: 16px; line-height: 1.65; max-width: 70ch; }
+  .prose p a, .prose li a { color: var(--bone); }
+  .prose ul { margin: 16px 0 0; padding-left: 20px; color: var(--bone-2); display: grid; gap: 10px; max-width: 70ch; line-height: 1.6; }
+  .prose li b { color: var(--bone); }
+  .prose .code { margin-top: 12px; font-size: 12px; line-height: 1.7; overflow-x: auto; }
+  .prose .acts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 26px; }
+  .fig { margin-top: 24px; }
+  .fig img { display: block; width: 100%; height: auto; border-radius: 14px; border: 1px solid var(--line); background: #000; }
+  .fig figcaption, .dg figcaption { margin-top: 12px; font-size: 13.5px; line-height: 1.5; color: var(--mute); max-width: 80ch; }
+  .post-head h1 { max-width: 18ch; }
+  .intro { margin-top: 36px; }
+  .intro p { font-size: 17.5px; line-height: 1.6; color: var(--bone); max-width: 66ch; }
+  .intro p + p { color: var(--bone-2); font-size: 16px; }
+  .intro a { color: var(--bone); }
+  .then-now { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 22px; max-width: 76ch; }
+  .then-now > div { padding: 18px 20px; border-radius: 14px; border: 1px solid var(--line); background: #10131a; }
+  .then-now > div.now { border-color: color-mix(in srgb, var(--c-ps) 55%, transparent); background: color-mix(in srgb, var(--c-ps) 9%, var(--ink-1)); }
+  .then-now span { font: 500 11.5px var(--font-mono); text-transform: uppercase; letter-spacing: .06em; color: var(--mute); }
+  .then-now .now span { color: var(--c-ps); }
+  .then-now p { margin-top: 8px !important; font-size: 15px !important; line-height: 1.55 !important; }
+  @media (max-width: 760px) { .then-now { grid-template-columns: 1fr; } }
+  .kr { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 22px 0 0; padding: 18px 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--ink-1); font-size: 14.5px; line-height: 1.55; max-width: 70ch; }
+  .kr dt { font: 500 11.5px/1.9 var(--font-mono); text-transform: uppercase; letter-spacing: .06em; color: var(--mute); }
+  .kr dd { margin: 0; color: var(--bone-2); }
+  .two { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: 12px; margin-top: 14px; }
+  .two .code { font-size: 11.5px; }
+  .two .lbl { display: block; font: 500 11.5px var(--font-mono); color: var(--mute); }
+  .two > div:last-child .lbl { color: var(--c-ps); }
+
+  /* A figure drawn in the page. */
+  .dg { margin: 28px 0 0; padding: 22px; border: 1px solid var(--line); border-radius: 18px; background: radial-gradient(80% 90% at 0% 0%, rgba(255, 140, 50, .05), transparent 60%), radial-gradient(70% 80% at 100% 100%, rgba(122, 162, 247, .06), transparent 60%), var(--ink-1); }
+  .dg .ttl { display: block; margin-bottom: 16px; font: 500 12px var(--font-mono); color: var(--bone-2); }
+  .dg code { font-size: .92em; }
+
+  /* The two stacks. */
+  .stacks { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .stk { display: grid; gap: 6px; align-content: start; }
+  .stk h4 { margin: 0 0 6px; font: 600 15px var(--font-sans); color: var(--bone); }
+  .stk h4 small { display: block; margin-top: 3px; font: 500 11.5px var(--font-mono); color: var(--mute); }
+  .ly { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: #12151c; font-size: 13.5px; line-height: 1.35; color: var(--bone-2); }
+  .ly small { display: block; margin-top: 3px; font: 500 11px var(--font-mono); color: var(--mute); }
+  .ly.same, .bx.same { border-color: var(--line-2); background: #171a22; color: var(--bone); }
+  .ly.ours, .bx.ours { border-color: color-mix(in srgb, var(--c-ps) 55%, transparent); background: color-mix(in srgb, var(--c-ps) 10%, var(--ink-1)); color: var(--bone); }
+  .ly.you { border-color: color-mix(in srgb, var(--ember) 55%, transparent); background: color-mix(in srgb, var(--ember) 10%, var(--ink-1)); color: var(--bone); }
+  .lg { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 16px !important; font: 500 11.5px var(--font-mono) !important; color: var(--mute) !important; }
+  .lg i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 7px; vertical-align: -1px; border: 1px solid var(--line-2); }
+  .lg i.same { background: #171a22; } .lg i.ours { background: color-mix(in srgb, var(--c-ps) 35%, var(--ink-1)); } .lg i.you { background: color-mix(in srgb, var(--ember) 35%, var(--ink-1)); }
+
+  /* The memories and the FIFO. */
+  svg.mem { display: block; width: 100%; height: auto; }
+  svg.mem text { font-family: var(--font-mono); }
+  svg.mem .box { fill: #10131a; stroke: rgba(236, 232, 225, .16); }
+  svg.mem .box.gpu { fill: color-mix(in srgb, #7aa2f7 8%, #0b0d11); stroke: color-mix(in srgb, #7aa2f7 45%, transparent); }
+  svg.mem .t1 { font-size: 15px; font-weight: 600; fill: #ece8e1; font-family: var(--font-sans); }
+  svg.mem .t2 { font-size: 11.5px; fill: #bdb8af; }
+  svg.mem .t3 { font-size: 11px; fill: #80858e; }
+  svg.mem .tape rect { stroke: rgba(236, 232, 225, .18); }
+  svg.mem .done { fill: #1a1d24; } svg.mem .pend { fill: rgba(255, 140, 50, .32); stroke: rgba(255, 140, 50, .6) !important; } svg.mem .free { fill: transparent; }
+  svg.mem .cell { fill: #141822; stroke: rgba(236, 232, 225, .14); }
+  svg.mem .cell.hot { stroke: rgba(255, 140, 50, .7); fill: rgba(255, 140, 50, .1); }
+  svg.mem .ptr { stroke: #bdb8af; stroke-width: 1.4; fill: none; }
+  svg.mem .loop { stroke: #80858e; stroke-width: 1.2; fill: none; stroke-dasharray: 4 4; }
+
+  /* A fragment constant, patched into the program. */
+  .patch { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+  .ucode { display: grid; gap: 4px; font: 500 12px/1.4 var(--font-mono); min-width: 0; }
+  .ucode .row { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 2px 10px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: #10131a; color: var(--bone-2); }
+  .ucode .off { color: var(--mute); grid-row: span 2; }
+  .ucode .hex { color: var(--mute); font-size: 11px; overflow-wrap: anywhere; }
+  .ucode .slot { border-color: color-mix(in srgb, var(--ember) 65%, transparent); background: color-mix(in srgb, var(--ember) 12%, var(--ink-1)); color: var(--bone); box-shadow: 0 0 30px -8px rgba(255, 140, 50, .45); }
+  .ucode .slot .hex { color: var(--tungsten); }
+  .ucode .where { margin-top: 4px; font-size: 11px; color: var(--mute); }
+  .steps2 { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; counter-reset: s; }
+  .steps2 li { counter-increment: s; position: relative; padding: 10px 12px 10px 40px; border-radius: 10px; border: 1px solid var(--line); background: #10131a; display: grid; gap: 4px; font-size: 13.5px; color: var(--bone); }
+  .steps2 li::before { content: counter(s); position: absolute; left: 12px; top: 10px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font: 600 11px var(--font-mono); color: #111; background: var(--tungsten); }
+  .steps2 code { font-size: 11px; color: var(--bone-2); background: none; padding: 0; overflow-wrap: anywhere; }
+
+  /* One frame, lane by lane. */
+  .lanes { display: grid; gap: 10px; }
+  .lane { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 14px; align-items: center; }
+  .ln { font: 500 11.5px/1.35 var(--font-mono); color: var(--mute); }
+  .flow { display: grid; grid-template-columns: minmax(0, 1fr) 20px minmax(0, 1fr) 20px minmax(0, 1fr); align-items: center; gap: 6px; }
+  .bx { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: #12151c; font-size: 13px; line-height: 1.35; min-width: 0; }
+  .bx b { display: block; font-weight: 600; color: var(--bone); }
+  .bx small { display: block; margin-top: 3px; font: 500 10.5px/1.4 var(--font-mono); color: var(--mute); }
+  .bx.gpu { border-color: color-mix(in srgb, var(--tungsten) 45%, transparent); background: color-mix(in srgb, var(--tungsten) 8%, var(--ink-1)); }
+  .ar { text-align: center; color: var(--mute); font-size: 15px; }
+
+  /* The four frames. */
+  .grid4 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 22px; }
+  .grid4 figure { margin: 0; }
+  .grid4 img { display: block; width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--line); background: #000; }
+  .grid4 figcaption { margin-top: 8px; font: 500 12px/1.5 var(--font-mono); color: var(--mute); }
+  .grid4 figcaption b { color: var(--bone); font-weight: 600; }
+  .grid4 figcaption b:first-child { display: block; font-family: var(--font-sans); font-size: 14px; }
+
+  @media (max-width: 960px) {
+    .doc { grid-template-columns: 1fr; gap: 28px; } .toc { position: static; display: flex; flex-wrap: wrap; gap: 6px 18px; } .toc a { padding: 2px 0; border-left: 0; }
+  }
+  @media (max-width: 760px) {
+    .stacks, .patch, .two, .grid4 { grid-template-columns: minmax(0, 1fr); }
+    .lane { grid-template-columns: 1fr; gap: 6px; } .flow { grid-template-columns: 1fr; } .ar { transform: rotate(90deg); }
+  }
+</style>
+</head>
+<body>
+
+<nav class="nav" aria-label="Site">
+  <div class="wrap">
+    <a class="logo" href="../../" aria-label="ThreeRT home"><img src="../../brand/mark.svg" alt=""><span>Three<span class="rt">RT</span></span></a>
+    <div class="links"><a href="../../blog/" aria-current="page">Blog</a><a href="../../download/">Download</a><a href="../../docs/">Docs</a><a class="star" href="https://github.com/meshy-dev/ThreeRT" rel="noopener" aria-label="Star ThreeRT on GitHub" title="Star ThreeRT on GitHub"><svg class="si" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .2a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 .2Z"/></svg><span>Star</span><b data-stars hidden></b></a><a class="ic" href="https://discord.gg/n7vsVmAKCK" rel="noopener" aria-label="ThreeRT on Discord" title="Discord"><svg class="si" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a><a class="ic" href="https://x.com/ThreeRT3D" rel="noopener" aria-label="ThreeRT on X" title="X"><svg class="si" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg></a></div>
+  </div>
+</nav>
+
+<header class="page-head post-head">
+  <div class="wrap">
+    <span class="eyebrow">Blog · December 3, 2026</span>
+    <h1 class="h-1">three.js on a Sony PS3.<br><span class="mute">A WebGL developer’s tour of the RSX.</span></h1>
+    <p class="lede">three.js now draws on a 2006 Sony PlayStation 3: a scene written against the <code>three</code> package from npm, lit with physically based materials and a planar mirror, at 1920 × 1080, with a PocketJS interface in the same frame. The PS3 has no WebGPU and no JIT, and three.js has never had a renderer for its GPU.</p>
+  </div>
+</header>
+
+<div class="wrap doc">
+  <nav class="toc" aria-label="On this page">
+    <a href="#premise">1 · The premise</a>
+    <a href="#ps3">2 · The PS3, seen from WebGL</a>
+    <a href="#triangle">3 · One triangle, five stages</a>
+    <a href="#bridge">4 · From three.js to the RSX</a>
+    <a href="#shaders">5 · Shaders for a 2006 GPU</a>
+    <a href="#bugs">6 · Five bugs</a>
+    <a href="#measured">7 · What it measured</a>
+    <a href="#threert">8 · What it means for ThreeRT</a>
+    <a href="../">← Blog</a>
+  </nav>
+
+  <main class="prose">
+    <figure class="fig" style="margin-top:0">
+      <img src="../../media/ps3/showroom.webp" srcset="../../media/ps3/showroom-800.webp 800w, ../../media/ps3/showroom.webp 1600w" sizes="(max-width: 960px) calc(100vw - 40px), 820px" width="1600" height="900" alt="A Sony PS3 frame at 1920 by 1080: a gold torus knot, PBR satellites and a mirrored floor, under a PocketJS overlay reading 20 fps, 25,990 triangles and 26 draws">
+      <figcaption>Read from the RSX’s front buffer over the network at 1920 × 1080: a <code>TorusKnotGeometry</code> in a <code>MeshPhysicalMaterial</code>, three coloured <code>PointLight</code>s, an environment map, 260 additive embers, a planar mirror drawn with the stencil buffer, and the PocketJS overlay.</figcaption>
+    </figure>
+
+    <div class="intro">
+      <p>Running JavaScript on old consoles is not new, and neither is three.js outside a browser tab: desktop apps have shipped it for years, with a browser inside them. What we believe is new is three.js itself on hardware where it could not run at all: the scene code you already write, unchanged, drawn by a GPU from 2006, with a small native runtime in place of a browser.</p>
+      <p>This post is how we got there: what three.js needs from a machine, how the PS3 draws when you look at it from WebGL, what we built in between, the five bugs that cost us the most, and what it measured. The work is part of <a href="../../">ThreeRT</a>, the native runtime for three.js.</p>
+    </div>
+
+    <section id="premise" style="margin-top:56px">
+      <span class="num">01</span>
+      <h2>The premise</h2>
+      <p>three.js has always come with a browser, and it is easy to think it needs one. It does not. Its scene graph, math, geometry generators, materials, lights and cameras are plain JavaScript with no DOM in them. Two things need the browser: the renderer, which speaks WebGL or WebGPU, and the JIT that keeps the renderer’s per-frame JavaScript fast.</p>
+      <div class="then-now">
+        <div><span>Until now</span><p>three.js ran where a browser ran. Outside the web you shipped one with it: Electron, a WebView. On a machine with no WebGL or WebGPU and no JIT, three.js did not run at all.</p></div>
+        <div class="now"><span>Now</span><p><code>three@0.187.0</code>, imported as it is, builds the scene on the PS3’s Cell; a renderer we wrote draws it on the RSX at 1920 × 1080; PocketJS draws the interface into the same frame. Four demos run at 16 to 30 fps.</p></div>
+      </div>
+      <p>So we split the two. We kept everything of three.js that is plain JavaScript and replaced one thing, the renderer: once a frame, <code>RSXRenderer</code> walks the three.js scene and hands it to C code that draws on the RSX. The JavaScript runs on QuickJS, an interpreter with no JIT, on the Cell’s PowerPC core.</p>
+      <p>The console is a PlayStation 3 Slim (CECH-2500) on system software 4.81 with custom firmware, which homebrew needs. What carries over, and what does not yet:</p>
+      <dl class="kr"><dt>keeps</dt><dd>the scene: <code>Mesh</code>, <code>InstancedMesh</code>, <code>Points</code>, <code>Line</code>; standard, physical, Phong, Lambert, basic and normal materials; ambient, hemisphere, directional and point lights; fog</dd><dt>replaces</dt><dd><code>WebGLRenderer</code>, with <code>RSXRenderer</code> and native code</dd><dt>not yet</dt><dd>what lives inside three.js’s renderer: shadows, <code>ShaderMaterial</code> and TSL, three.js’s post-processing</dd></dl>
+    </section>
+
+    <section id="ps3">
+      <span class="num">02</span>
+      <h2>The PS3, seen from WebGL</h2>
+      <p>If you know WebGL, you know how the PS3 rasterizes: vertex and index buffers, depth testing, fragment programs, blending. What changes is everything around them. In a browser, a driver places your memory, compiles your shaders and synchronizes with the GPU. On a PS3 there is no driver: that is your code.</p>
+
+      <figure class="dg">
+        <span class="ttl">Drawing a three.js scene, in a browser and on a PS3</span>
+        <div class="stacks">
+          <div class="stk">
+            <h4>In a browser<small>WebGL</small></h4>
+            <div class="ly same">Your three.js scene</div>
+            <div class="ly">three.js <code>WebGLRenderer</code></div>
+            <div class="ly">JavaScript, JIT-compiled<small>V8 or JavaScriptCore</small></div>
+            <div class="ly">WebGL → GPU process → ANGLE</div>
+            <div class="ly">The OS driver<small>compiles GLSL, places memory, synchronizes</small></div>
+            <div class="ly">A unified-shader GPU</div>
+            <div class="ly">The compositor → a window</div>
+          </div>
+          <div class="stk">
+            <h4>On a Sony PS3<small>RSX</small></h4>
+            <div class="ly same">Your three.js scene<small>three@0.187.0, as it is</small></div>
+            <div class="ly ours"><code>RSXRenderer</code><small>walks the scene, packs typed arrays</small></div>
+            <div class="ly">JavaScript, interpreted<small>QuickJS on the Cell PPU, big-endian</small></div>
+            <div class="ly ours">A C host writes the command FIFO<small>PSL1GHT, packets of 32-bit words</small></div>
+            <div class="ly you">Your code is the driver<small>allocates VRAM, fences, flips</small></div>
+            <div class="ly">The RSX<small>separate vertex and fragment units</small></div>
+            <div class="ly">HDMI scanout, no compositor</div>
+          </div>
+        </div>
+        <p class="lg"><span><i class="same"></i>the same on both</span><span><i class="ours"></i>what we wrote</span><span><i class="you"></i>the driver’s job in a browser, ours on a PS3</span></p>
+      </figure>
+
+      <h3>Two memories, and you manage both</h3>
+      <p>Memory is split in two: 256 MiB of XDR for the Cell, where QuickJS, three.js and PocketJS live, and 256 MiB of GDDR3 for the RSX. You allocate GPU memory yourself (<code>rsxMemalign</code>), turn CPU pointers into the offsets the RSX understands (<code>rsxAddressToOffset</code>), order your writes with a PowerPC barrier (<code>eieio</code>) and invalidate the RSX’s vertex and texture caches when you change what is in them. Two 1080p colour buffers and a depth-and-stencil buffer take about 25 MB; the rest is for meshes, textures and glyph atlases.</p>
+
+      <figure class="dg">
+        <span class="ttl">The two memories, and the command FIFO between them</span>
+        <svg class="mem" viewBox="0 0 760 300" role="img" aria-label="The Cell's XDR memory holds QuickJS, three.js, PocketJS and the command FIFO. The CPU writes packets at put; the RSX fetches them by DMA at get; the FIFO jumps back to its start when the RSX is idle. The RSX's GDDR3 holds vertex buffers, textures, fragment programs and framebuffers.">
+          <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#bdb8af"/></marker></defs>
+          <rect x="8" y="16" width="452" height="268" rx="16" class="box"/>
+          <text x="28" y="46" class="t1">Cell PPU · 3.2 GHz</text>
+          <text x="28" y="66" class="t2">256 MiB XDR · QuickJS · three.js · PocketJS</text>
+          <text x="28" y="122" class="t3">command FIFO · 2 MiB</text>
+          <g class="tape">
+            <rect x="28" y="134" width="28" height="34" class="done"/><rect x="57" y="134" width="28" height="34" class="done"/><rect x="86" y="134" width="28" height="34" class="done"/><rect x="115" y="134" width="28" height="34" class="done"/>
+            <rect x="144" y="134" width="28" height="34" class="pend"/><rect x="173" y="134" width="28" height="34" class="pend"/><rect x="202" y="134" width="28" height="34" class="pend"/><rect x="231" y="134" width="28" height="34" class="pend"/><rect x="260" y="134" width="28" height="34" class="pend"/>
+            <rect x="289" y="134" width="28" height="34" class="free"/><rect x="318" y="134" width="28" height="34" class="free"/><rect x="347" y="134" width="28" height="34" class="free"/><rect x="376" y="134" width="28" height="34" class="free"/><rect x="405" y="134" width="28" height="34" class="free"/>
+          </g>
+          <path d="M158 196 L158 174" class="ptr" marker-end="url(#ah)"/><text x="158" y="212" text-anchor="middle" class="t3">get · the RSX reads</text>
+          <path d="M303 104 L303 128" class="ptr" marker-end="url(#ah)"/><text x="303" y="96" text-anchor="middle" class="t3">put · the CPU writes</text>
+          <path d="M433 172 C 433 262, 28 262, 28 176" class="loop" marker-end="url(#ah)"/><text x="230" y="252" text-anchor="middle" class="t3">jump back to the start while the RSX is idle</text>
+          <path d="M440 151 L 498 151" class="ptr" marker-end="url(#ah)"/><text x="469" y="142" text-anchor="middle" class="t3">DMA</text>
+          <rect x="500" y="16" width="252" height="268" rx="16" class="box gpu"/>
+          <text x="520" y="46" class="t1">RSX · 500 MHz</text>
+          <text x="520" y="66" class="t2">256 MiB GDDR3</text>
+          <rect x="520" y="90" width="212" height="34" rx="8" class="cell"/><text x="534" y="112" class="t3">vertex and index buffers</text>
+          <rect x="520" y="132" width="212" height="34" rx="8" class="cell"/><text x="534" y="154" class="t3">textures, glyph atlases</text>
+          <rect x="520" y="174" width="212" height="34" rx="8" class="cell hot"/><text x="534" y="196" class="t3">fragment programs</text>
+          <rect x="520" y="216" width="212" height="34" rx="8" class="cell"/><text x="534" y="238" class="t3">2 × 1080p colour · Z24S8</text>
+        </svg>
+        <figcaption>Done words are grey, words the RSX has not reached yet are lit. The fragment programs live in GPU memory, which matters below.</figcaption>
+      </figure>
+
+      <h3>No driver: you write the command stream</h3>
+      <p>There is no <code>gl.drawElements()</code> on PS3 homebrew. The CPU and the RSX share a ring of 32-bit words, the command FIFO: every graphics call writes a method header and its arguments at <code>put</code>, and the RSX’s <code>get</code> chases it. Two things follow.</p>
+      <ul>
+        <li><b>You own synchronization.</b> Overwrite a buffer the RSX has not read yet, or rewind the ring while <code>get</code> is behind <code>put</code>, and it reads garbage and locks the console. You fence with <code>rsxFinish</code> and an increasing reference, and present with <code>gcmSetFlip</code>.</li>
+        <li><b>You own the ring’s end.</b> Write more in one frame than the segment holds without jumping back to its start (<code>rsxSetJumpCommand</code>) and you run off its end. An <code>InstancedMesh</code> taught us this; see bug 5.</li>
+      </ul>
+
+      <h3>Two shader units, and fragment constants live inside the program</h3>
+      <p>The RSX comes from NVIDIA’s G70, the GeForce 7800 generation, and PSL1GHT drives it with NV40-class registers and assembly. It is the last generation before unified shaders: vertex programs (<code>!!VP2.0</code>) and fragment programs (<code>!!FP2.0</code>) run on different units with different rules. Vertex programs read constants from a bank of <code>vec4</code> registers, <code>c[…]</code>, loaded through the FIFO. Fragment programs have no such bank.</p>
+      <p>A fragment “uniform” is a 16-byte slot in the program’s own machine code. The assembler leaves the slot and records where it is. To set it, you write the value into the program in GPU memory, with a DMA write ordered with your other commands (<code>rsxInlineTransfer</code>), and every 32-bit float has its two 16-bit halves swapped, because that is the order in which the fragment unit fetches words. Then you point the RSX at the program again so it does not run a stale copy.</p>
+
+      <figure class="dg">
+        <span class="ttl">Setting uTint = (1.0, 0.85, 0.4, 1.0) in a fragment program</span>
+        <div class="patch">
+          <div class="ucode">
+            <div class="row"><span class="off">+0x00</span><span class="ins">MOV R1, c[0]</span><span class="hex">9e011700 c8011c9d c8000001 c8003fe1</span></div>
+            <div class="row slot"><span class="off">+0x10</span><span class="ins">slot for <b>uTint</b></span><span class="hex">00003f80 999a3f59 cccd3ecc 00003f80</span></div>
+            <div class="row"><span class="off">+0x20</span><span class="ins">MULR o[COLR], f[COL0], R1</span><span class="hex">02011e81 c8011c9d c8000001 c8003fe1</span></div>
+            <div class="row"><span class="off">+0x30</span><span class="ins">END</span><span class="hex">…</span></div>
+            <span class="where">the program, in GPU memory</span>
+          </div>
+          <ol class="steps2">
+            <li><b>Swap halves</b><code>1.0 = 0x3f800000 → 0x00003f80</code><code>0.85 = 0x3f59999a → 0x999a3f59</code></li>
+            <li><b>Write it into the slot</b><code>rsxInlineTransfer(ctx, fp_offset + 0x10, …)</code></li>
+            <li><b>Point the RSX at the program again</b><code>rsxLoadFragmentProgramLocation(…)</code></li>
+          </ol>
+        </div>
+        <figcaption>The instruction words are illustrative; the slot’s bytes are the real swapped values. In a browser the same thing is <code>gl.uniform4f(loc, 1, 0.85, 0.4, 1)</code>.</figcaption>
+      </figure>
+
+      <h3>Big-endian on both sides</h3>
+      <p>The Cell is big-endian, and so is the RSX. QuickJS keeps a <code>Float32Array</code> in the CPU’s byte order, which is the order the RSX reads vertices and indices in. So when three.js fills a <code>BufferGeometry</code> or an <code>InstancedMesh</code>’s matrices, our bridge takes the array’s memory and copies it to the GPU as it is: no per-element conversion, no byte swapping.</p>
+    </section>
+
+    <section id="triangle">
+      <span class="num">03</span>
+      <h2>One triangle, five stages</h2>
+      <p>The same coloured triangle, drawn both ways. Every design choice in the three.js renderer comes out of these five differences.</p>
+
+      <h3>1 · Upload the vertices</h3>
+      <div class="two">
+        <div><span class="lbl">WebGL</span><pre class="code js">// The driver places and caches it.
+const vbo = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+gl.bufferData(gl.ARRAY_BUFFER, verts,
+              gl.STATIC_DRAW);</pre></div>
+        <div><span class="lbl">PS3</span><pre class="code">// Aligned GPU memory, a barrier, an offset, a cache flush.
+TriVert *vb = rsxMemalign(64, 3 * sizeof(TriVert));
+memcpy(vb, triangle, 3 * sizeof(TriVert));
+__asm__ volatile("eieio" ::: "memory");
+u32 vb_off; rsxAddressToOffset(vb, &amp;vb_off);
+rsxInvalidateVertexCache(ctx);</pre></div>
+      </div>
+
+      <h3>2 · Load the shaders</h3>
+      <p>GLSL compiles on the user’s machine. RSX programs are assembled before the build (<code>cgcomp -a</code>); the vertex program is sent through the FIFO, and the fragment program is copied into GPU memory, because the RSX fetches fragment instructions from there.</p>
+      <div class="two">
+        <div><span class="lbl">WebGL</span><pre class="code js">// GLSL, compiled at run time.
+gl_Position = uMVP * vec4(aPos, 1.0);
+vColor = aColor;
+// …
+gl_FragColor = vColor * uTint;</pre></div>
+        <div><span class="lbl">PS3</span><pre class="code"># !!VP2.0: c[0..3] are the rows of uMVP
+DP4 R0.x, v[0], c[0];   DP4 R0.y, v[0], c[1];
+DP4 R0.z, v[0], c[2];   DP4 R0.w, v[0], c[3];
+MOV o[HPOS], R0;        MOV o[COL0], v[3];
+# !!FP2.0: c[0] is the uTint slot
+MOV R1, c[0];
+MULR o[COLR], f[COL0], R1;</pre></div>
+      </div>
+
+      <h3>3 · Set the uniforms</h3>
+      <p>Here the two worlds part. A vertex constant is a block load through the FIFO, cheap enough for every draw. A fragment constant is a write into the program and a reload of it.</p>
+      <div class="two">
+        <div><span class="lbl">WebGL</span><pre class="code js">gl.uniformMatrix4fv(locMVP, false, mvp);
+gl.uniform4f(locTint, 1.0, 0.85, 0.4, 1.0);</pre></div>
+        <div><span class="lbl">PS3</span><pre class="code">// Vertex: four rows into c[0..3].
+rsxLoadVertexProgramParameterBlock(ctx, 0, 4, mvp_rows);
+// Fragment: into the program itself, halves swapped.
+for (u32 i = 0; i &lt; tab-&gt;num; i++)
+  rsxInlineTransfer(ctx, fp_off + tab-&gt;offset[i],
+                    swapped, 4, GCM_LOCATION_RSX);
+rsxLoadFragmentProgramLocation(ctx, fp, fp_off,
+                               GCM_LOCATION_RSX);</pre></div>
+      </div>
+
+      <h3>4 · Draw</h3>
+      <p>WebGL’s clip space has +Y up and the screen comes out right. The RSX scans out top-down with depth from 0 to 1, so a viewport with a negative Y scale maps three.js’s clip space onto it; attributes are bound by GPU offset.</p>
+      <div class="two">
+        <div><span class="lbl">WebGL</span><pre class="code js">gl.viewport(0, 0, 1920, 1080);
+gl.vertexAttribPointer(0, 3, gl.FLOAT,
+                       false, 28, 0);
+gl.drawArrays(gl.TRIANGLES, 0, 3);</pre></div>
+        <div><span class="lbl">PS3</span><pre class="code">f32 scale[4]  = { 960, -540, 0.5f, 0 };
+f32 offset[4] = { 960,  540, 0.5f, 0 };
+rsxSetViewport(ctx, 0, 0, 1920, 1080, 0, 1, scale, offset);
+rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_POS, 0,
+  vb_off, sizeof(TriVert), 3, GCM_VERTEX_DATA_TYPE_F32,
+  GCM_LOCATION_RSX);
+rsxDrawVertexArray(ctx, GCM_TYPE_TRIANGLES, 0, 3);</pre></div>
+      </div>
+
+      <h3>5 · Present</h3>
+      <p>In a browser you return from <code>requestAnimationFrame</code>. On a PS3 nothing reaches the TV until you flush the FIFO, fence the RSX, rewind the ring, wait for the last flip and queue the next.</p>
+      <div class="two">
+        <div><span class="lbl">WebGL</span><pre class="code js">requestAnimationFrame(loop);</pre></div>
+        <div><span class="lbl">PS3</span><pre class="code">rsxFlushBuffer(ctx);
+rsxFinish(ctx, ++ref);              // the RSX is done
+rsxSetJumpCommand(ctx, begin_off);  // rewind the ring
+while (gcmGetFlipStatus() != 0) usleep(200);
+gcmResetFlipStatus();
+while (gcmSetFlip(ctx, fb) != 0) usleep(200);
+rsxFlushBuffer(ctx);
+gcmSetWaitFlip(ctx);
+fb ^= 1;</pre></div>
+      </div>
+    </section>
+
+    <section id="bridge">
+      <span class="num">04</span>
+      <h2>From three.js to the RSX</h2>
+      <p>The showcase starts with <code>import * as THREE from "three"</code>. <code>RSXRenderer</code> (<code>platforms/ps3/three-rsx-renderer.ts</code>) walks that scene and talks to the C engine (<code>platforms/ps3/rsx3d.c</code>) through one global object, <code>globalThis.__rsx3d</code>, whose arguments are typed arrays.</p>
+
+      <figure class="dg">
+        <span class="ttl">One frame, from the three.js scene to the TV</span>
+        <div class="lanes">
+          <div class="lane"><span class="ln">QuickJS · Cell PPU</span>
+            <div class="flow"><div class="bx same"><b>three.js scene</b><small>Scene · Mesh · InstancedMesh · Points · lights</small></div><span class="ar">→</span><div class="bx ours"><b>RSXRenderer</b><small>walk · sort · pack Float32Array</small></div><span class="ar">+</span><div class="bx same"><b>PocketJS</b><small>Solid JSX + Tailwind, 3× density</small></div></div></div>
+          <div class="lane"><span class="ln">C host · PSL1GHT</span>
+            <div class="flow"><div class="bx ours"><b>__rsx3d</b><small>typed arrays, read where they are</small></div><span class="ar">→</span><div class="bx ours"><b>rsx3d</b><small>GPU memory pools · constants · mirror</small></div><span class="ar">→</span><div class="bx ours"><b>rsx_driver</b><small>Z24S8 surface · FIFO rewind · flip</small></div></div></div>
+          <div class="lane"><span class="ln">RSX · 1920 × 1080</span>
+            <div class="flow"><div class="bx gpu"><b>Pass 1 · 3D</b><small>sky · mirror · PBR · points</small></div><span class="ar">→</span><div class="bx gpu"><b>Pass 2 · UI</b><small>over the 3D, no clear</small></div><span class="ar">→</span><div class="bx gpu"><b>Front buffer</b><small>to HDMI, and over TCP :8623</small></div></div></div>
+        </div>
+        <figcaption>three.js and PocketJS share the CPU; one surface takes both passes, so there is no offscreen target and no extra full-screen copy.</figcaption>
+      </figure>
+
+      <h3>Scene-wide values once a pass, per-object values per draw</h3>
+      <p>A fragment constant costs a write into the program and a reload, so the renderer splits uniforms along that line. Values that are the same for the whole scene (the camera position and exposure, the directional light, three point lights, the hemisphere light, fog) are written into the PBR fragment program once a pass. Everything per object (its matrices, colour, emissive, roughness, metalness, UV transform) goes into vertex constants and reaches the fragment unit through interpolators. No fragment program is reloaded per mesh.</p>
+
+      <h3>One call for an <code>InstancedMesh</code>, and what it still costs</h3>
+      <p>QuickJS has no JIT, and calling into C once per instance with loose numbers would spend the frame on an in-order core. So for an <code>InstancedMesh</code> the renderer passes three.js’s own <code>instanceMatrix.array</code> and <code>instanceColor.array</code> to C in one call; C loads the shared material constants once and loops over the instances on the PPU.</p>
+      <p>That keeps JavaScript out of the loop, but the RSX has no hardware instancing: every instance is still a draw with its own constants. With 196 instances, writing those commands takes 28.9 ms of the PPU’s time a frame, and that demo is the slowest, at 16 fps. The Cell has six SPUs doing nothing; this loop is the first thing to move onto them.</p>
+
+      <h3>Two passes into one frame</h3>
+      <p><code>rsx_driver.c</code> binds one 1920 × 1080 colour surface with a 24-bit depth and 8-bit stencil buffer and calls the scene first. Pass 1 clears colour, depth and stencil and draws the 3D scene. Pass 2 clears nothing, resets the depth, stencil and cull state, and draws the PocketJS interface over it with alpha blending. PocketJS apps that draw no 3D do not change.</p>
+    </section>
+
+    <section id="shaders">
+      <span class="num">05</span>
+      <h2>Shaders for a 2006 GPU</h2>
+      <p>What makes a 2006 GPU look current is less how many triangles it draws than how materials answer light. Three things do most of that here.</p>
+      <ul>
+        <li><b>Per-pixel PBR.</b> Metalness and roughness, Schlick’s Fresnel without a <code>POW</code> (<code>x = 1 − N·V</code>, then <code>x²·x²·x</code>), a directional light with a roughness-scaled Blinn-Phong lobe and three point lights per pixel, then the ACES filmic curve, so highlights roll off instead of clipping.</li>
+        <li><b>An environment map without trigonometry.</b> A 256 × 128 studio panorama (a warm softbox overhead, a cool strip at the side, a ring at the zenith) sampled along the reflection vector with a projection that needs no <code>atan2</code>: <code>t = R.x / (|R.x| + |R.z|)</code>, <code>u = R.z &lt; 0 ? 0.75 − 0.25t : 0.25 + 0.25t</code>, <code>v = 0.5 − 0.48 R.y</code>. The two halves meet at <code>u = 0.5</code> and wrap at 0 and 1.</li>
+        <li><b>A planar mirror with the stencil buffer.</b> Draw the floor into the stencil only; draw the reflectable meshes flipped below it where the stencil is set, with the winding reversed; clear depth; draw the floor over them, partly transparent.</li>
+      </ul>
+    </section>
+
+    <section id="bugs">
+      <span class="num">06</span>
+      <h2>Five bugs</h2>
+      <p>The toolchain ran on an Apple-silicon Mac (PSL1GHT in a Docker image, Rust for <code>powerpc64</code>), and every one of these happened on the console. If you write for the RSX, they may save you some days.</p>
+
+      <h3>1 · Every fragment uniform was zero</h3>
+      <p>The first three.js frame showed a sharp PocketJS overlay over a black screen. Disassembling PSL1GHT’s prebuilt <code>rsxSetFragmentProgramParameter</code> in <code>librsx.a</code> showed the value argument copied into a register that is overwritten before it is used, and a zeroed 16-byte stack buffer passed to <code>rsxInlineTransfer</code> instead: every fragment uniform, exposure and every light included, was uploaded as zeros. Our reading is that GCC 13 optimized the copy away under strict aliasing. A twelve-line replacement that copies with <code>memcpy</code> and calls <code>rsxInlineTransfer</code> itself fixed it.</p>
+      <pre class="code">  48: mr   r28, r6        # r28 = the value
+  d0: mr   r28, r3        # overwritten before it is read
+ 104: addi r5, r1, 112    # the zeroed stack buffer
+ 110: bl   rsxInlineTransfer</pre>
+
+      <h3>2 · Every vertex landed on one point</h3>
+      <p>With uniforms fixed the sky appeared, and no triangle did. The vertex assembler (<code>cgcomp -a -v</code>) ignores write masks on output registers: four <code>DP4 o[HPOS].x/.y/.z/.w</code> each assembled to a full <code>.xyzw</code> write, so every vertex became <code>(w, w, w, w)</code>. Computing into <code>R0.x</code> to <code>R0.w</code> and ending with <code>MOV o[HPOS], R0</code> fixed it.</p>
+
+      <h3>3 · The fragment assembler drops what it does not know</h3>
+      <p><code>cgcomp -a -f</code>, used because NVIDIA’s Cg compiler does not run on ARM64 Linux, turned <code>SUB</code> into a 16-byte no-op (write <code>ADD R0, R1, -R2</code>), dropped <code>ABS</code> (write <code>MOV R0, |R1|</code>), read inline literals such as <code>{14.0}.x</code> as <code>R0</code> (put every number in a named constant), and crashed on a blank line.</p>
+
+      <h3>4 · The camera that never moved</h3>
+      <p><code>camera.updateMatrixWorld()</code> does not update <code>camera.matrixWorldInverse</code>; <code>WebGLRenderer.render()</code> does, with <code>matrixWorldInverse.copy(matrixWorld).invert()</code>. A custom renderer that skips that line draws from the origin, looking down −Z, wherever the camera is.</p>
+
+      <h3>5 · Off the end of the ring</h3>
+      <p>The instanced demo with 400 instances locked the RSX on its first frame. Each instance writes about 58 words (its constants and a draw), and 400 of them are about 92 KB, past the end of the FIFO segment. Two fixes: the driver rewinds the ring after every frame, and <code>rsx3d.c</code> checks for space before a batch and rewinds in the middle of a frame when it must. The demo also went to 196 instances (14 × 14), and the point lights’ <code>POW</code> became repeated squaring, which freed three registers in the PBR program.</p>
+    </section>
+
+    <section id="measured">
+      <span class="num">07</span>
+      <h2>What it measured</h2>
+      <p>Each frame below was read at 1920 × 1080 from the RSX’s front buffer over the DevShell, a TCP service on port 8623 that also reloads the app’s bundle in place and injects controller input, so we never went back to the console’s menu while working.</p>
+      <div class="grid4">
+        <figure><img src="../../media/ps3/showroom-800.webp" width="800" height="450" alt="The showroom: a gold torus knot over a mirrored floor" loading="lazy" decoding="async"><figcaption><b>Showroom</b> 25,990 triangles · 26 draws · planar mirror · <b>20 fps</b></figcaption></figure>
+        <figure><img src="../../media/ps3/instanced.webp" width="1600" height="900" alt="The instanced wave: 196 metallic pillars in a grid" loading="lazy" decoding="async"><figcaption><b>Instanced wave</b> 196 instances · 199 draws · 28.9 ms to write them · <b>16 fps</b></figcaption></figure>
+        <figure><img src="../../media/ps3/galaxy.webp" width="1600" height="900" alt="A planet with rings in front of a spiral galaxy of 2,400 points" loading="lazy" decoding="async"><figcaption><b>Galaxy</b> 5,678 triangles · 2,400 point sprites · 7 draws · <b>30 fps</b></figcaption></figure>
+        <figure><img src="../../media/ps3/pbr-grid.webp" width="1600" height="900" alt="Twenty spheres from smooth to rough and from dielectric to metal" loading="lazy" decoding="async"><figcaption><b>Material grid</b> 58,886 triangles · 43 draws · mirror · <b>26 fps</b></figcaption></figure>
+      </div>
+      <p>None of them reaches 60. In three of the four, writing the 3D commands takes 0.1 ms, so most of the frame goes somewhere we have not measured yet: QuickJS walking the scene on the PPU, the RSX shading two million pixels of PBR (twice, where there is a mirror), or waiting for vsync. That profile is the next piece of work, and then the SPUs.</p>
+      <p>With a DualShock 3: <code>L1</code> and <code>R1</code> change the scene, the sticks orbit and zoom, <code>△</code> shows wireframe, <code>○</code> turns the mirror off and on, <code>□</code> stops the orbit, <code>SELECT</code> hides the overlay.</p>
+    </section>
+
+    <section id="threert">
+      <span class="num">08</span>
+      <h2>What it means for ThreeRT</h2>
+      <p>ThreeRT is a native runtime for three.js: no browser between your scene and the GPU. How much of three.js stays depends on the machine. On macOS and Linux, <code>webgpu</code> keeps all of it, three.js and its own <code>WebGPURenderer</code>, and replaces only the browser: a 9.9 MB app where Electron takes 445 MB. On GPUs with ray-tracing hardware, <code>path</code> replaces the renderer with a path tracer at 60 fps. The PS3 is the third case. It has no WebGPU and no JIT, so three.js keeps its scene graph and a native renderer draws it.</p>
+      <p>The PS3 port is experimental, and it is built in PocketJS (<code>platforms/ps3</code>), not by ThreeRT’s tools. What it shows is how little a three.js scene needs from a machine once the browser is gone. How the three ways differ is in <a href="https://github.com/meshy-dev/ThreeRT/blob/main/docs/RENDERING-METHODS.md#native-scene-graph-renderers" rel="noopener">RENDERING-METHODS.md</a>.</p>
+      <div class="acts"><a class="btn primary" href="../../"><span>three.js, down to the metal</span></a><a class="btn ghost" href="https://github.com/meshy-dev/ThreeRT" rel="noopener"><span>ThreeRT on GitHub</span></a></div>
+    </section>
+  </main>
+</div>
+
+<footer class="foot">
+  <div class="wrap cols">
+    <div>
+      <a class="logo" href="../../" aria-label="ThreeRT home"><img src="../../brand/mark.svg" alt=""><span>Three<span class="rt">RT</span></span></a>
+      <p style="margin-top:14px">three.js, down to the metal.</p>
+      <div class="site"><a href="../../blog/">Blog</a><a href="https://threert.app/" rel="noopener">Apps</a><a href="../../download/">Download</a><a href="../../docs/">Docs</a><a class="star" href="https://github.com/meshy-dev/ThreeRT" rel="noopener" aria-label="Star ThreeRT on GitHub" title="Star ThreeRT on GitHub"><svg class="si" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .2a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 .2Z"/></svg><span>Star</span><b data-stars hidden></b></a><a class="ic" href="https://discord.gg/n7vsVmAKCK" rel="noopener" aria-label="ThreeRT on Discord" title="Discord"><svg class="si" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a><a class="ic" href="https://x.com/ThreeRT3D" rel="noopener" aria-label="ThreeRT on X" title="X"><svg class="si" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg></a></div>
+      <p class="legal">A research project from <a href="https://meshy.ai/" rel="noopener">MeshyAI</a> · © 2026 MeshyAI · <a href="../../privacy/">Privacy</a></p>
+    </div>
+    <div class="note">
+      <p>The engine, <code>@threert/scene</code> and <code>@threert/gameplay</code> are open source: <a href="https://github.com/meshy-dev/ThreeRT" rel="noopener">meshy-dev/ThreeRT</a>. The clients are free to use.</p>
+      <p>three.js is an independent open-source project; ThreeRT is not affiliated with it.</p>
+    </div>
+  </div>
+</footer>
+
+<script type="module">
+  import { $$, highlight } from "../../js/threert.js";
+  import { guard } from "../../js/site.js";
+  guard("code", () => { for (const el of $$(".code.js")) el.innerHTML = highlight(el.textContent); });
+</script>
+</body>
+</html>

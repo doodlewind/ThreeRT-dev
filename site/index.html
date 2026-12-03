@@ -4,78 +4,28 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ThreeRT — The native runtime for three.js</title>
-<meta name="description" content="ThreeRT is the native runtime for three.js with two renderers: a real-time GPU path tracer (path) at 60 fps and a clean native WebGPU renderer (webgpu) with zero ray-tracing overhead. Open source, MIT.">
+<meta name="description" content="ThreeRT is the native runtime for three.js: three.js, down to the metal. It ships 45 times smaller than Electron, runs on a Sony PlayStation 3, and path-traces at 60 fps on ray-tracing GPUs. Open source, MIT.">
 <link rel="canonical" href="https://threert.dev/">
 <meta name="theme-color" content="#060709">
 <meta property="og:site_name" content="ThreeRT">
 <meta property="og:type" content="website">
 <meta property="og:title" content="ThreeRT — The native runtime for three.js">
-<meta property="og:description" content="One native runtime for three.js: hardware path tracing at 60 fps (path) or a clean native WebGPU app (webgpu), open source. Apps and games live at threert.app.">
+<meta property="og:description" content="three.js, down to the metal: a native runtime for three.js. 45 times smaller than Electron, on a Sony PS3, and ray-traced at 60 fps where the GPU can. Open source.">
 <meta property="og:url" content="https://threert.dev/">
 <meta property="og:image" content="https://threert.dev/brand/card.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Hardware ray-traced three.js: the headline over a grid of scenes ThreeRT traces live">
+<meta property="og:image:alt" content="ThreeRT: three.js, down to the metal.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:site" content="@ThreeRT3D">
 <link rel="icon" href="brand/favicon.svg" type="image/svg+xml">
-<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","name":"ThreeRT","url":"https://threert.dev/","description":"Hardware ray-traced three.js: a real-time path tracer behind a three.js-style API. Apps and games made with it are published at threert.app.","publisher":{"@type":"Organization","name":"MeshyAI","url":"https://meshy.ai/"}},{"@type":"SoftwareSourceCode","name":"ThreeRT","description":"A real-time path tracer behind a three.js-style API: a Rust and wgpu engine, TypeScript scene and gameplay packages.","url":"https://threert.dev/","codeRepository":"https://github.com/meshy-dev/ThreeRT","license":"https://opensource.org/licenses/MIT","programmingLanguage":["Rust","TypeScript"]},{"@type":"SoftwareApplication","name":"ThreeRT","description":"The free clients that open ThreeRT apps and games and path-trace them on the device's own GPU.","url":"https://threert.dev/download/","applicationCategory":"GameApplication","operatingSystem":"macOS 14, iOS 17, SteamOS 3 and Linux x86_64, Android 10","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}]}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","name":"ThreeRT","url":"https://threert.dev/","description":"The native runtime for three.js: three.js, down to the metal. Apps and games made with it are published at threert.app.","publisher":{"@type":"Organization","name":"MeshyAI","url":"https://meshy.ai/"}},{"@type":"SoftwareSourceCode","name":"ThreeRT","description":"The native runtime for three.js: a JavaScript runtime with window, input, networking and UI; a Rust and wgpu path tracer behind a three.js-style scene API; a WebGPU renderer that runs three.js's own WebGPURenderer natively; TypeScript scene and gameplay packages.","url":"https://threert.dev/","codeRepository":"https://github.com/meshy-dev/ThreeRT","license":"https://opensource.org/licenses/MIT","programmingLanguage":["Rust","TypeScript"]},{"@type":"SoftwareApplication","name":"ThreeRT","description":"The free clients that open ThreeRT apps and games and path-trace them on the device's own GPU.","url":"https://threert.dev/download/","applicationCategory":"GameApplication","operatingSystem":"macOS 14, iOS 17, SteamOS 3 and Linux x86_64, Android 10","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}]}</script>
 <link rel="stylesheet" href="css/threert.css">
 <noscript><style>.rv { opacity: 1; transform: none; }</style></noscript>
-<script type="importmap">{ "imports": { "three": "./vendor/three/three.module.js", "three/addons/": "./vendor/three/addons/" } }</script>
 <style>
-  /* ---- Hero: a reel of what the engine draws, the words over its darker side ---- */
-  .hero { position: relative; height: min(100vh, 1000px); min-height: 640px; overflow: hidden; background: #000; }
-  .hero .backdrop .lab { top: auto; bottom: 32px; left: 32px; z-index: 6; }
-  .hero .backdrop .lab i { background: var(--tungsten); box-shadow: 0 0 8px var(--tungsten); }
-  .hero .backdrop::after { content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none; background: linear-gradient(90deg, rgba(6,7,9,.93) 0%, rgba(6,7,9,.8) 30%, rgba(6,7,9,.3) 58%, rgba(6,7,9,0) 76%), linear-gradient(180deg, rgba(6,7,9,.72) 0%, rgba(6,7,9,0) 16%), linear-gradient(0deg, rgba(6,7,9,.66) 0%, rgba(6,7,9,0) 16%); }
-  /* A screen held upright: the words run the width, so the reel darkens from the top instead. */
-  @media (max-aspect-ratio: 4/5) { .hero .backdrop::after { background: linear-gradient(180deg, rgba(6,7,9,.9) 0%, rgba(6,7,9,.78) 46%, rgba(6,7,9,.28) 74%, rgba(6,7,9,.5) 100%); } .hero .backdrop .lab { left: 20px; bottom: 22px; } .hero .backdrop .pp { right: 20px; bottom: 20px; } }
-  .hero .copy { position: absolute; z-index: 7; left: 0; right: 0; top: 132px; pointer-events: none; }
-  .hero .copy .wrap { display: grid; gap: 24px; }
-  .hero .copy a { pointer-events: auto; }
-  .hero h1 .l2 { display: block; }
-  .hero .cta { display: flex; gap: 12px; margin-top: 4px; flex-wrap: wrap; }
-  .hero .plat { margin-top: -10px; color: var(--bone-2); }
-  /* Over the reel, the outlined button keeps its words readable where a bright clip runs under it. */
-  .hero .btn.ghost { background: rgba(6, 7, 9, 0.45); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
-
   section { padding: 128px 0; }
   .sec-head { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; align-items: end; margin-bottom: 48px; }
   .sec-head .lede { justify-self: end; }
-
-  /* ---- RT ---- */
-  .rtx .big { display: flex; align-items: flex-end; justify-content: space-between; gap: 40px; }
-  .rtx .big h2 { font: 680 clamp(110px, 15vw, 220px)/0.8 var(--font-sans); letter-spacing: -0.07em; }
-  .rtx .big p { color: var(--bone-2); font-size: 17px; max-width: 32ch; padding-bottom: 10px; }
-  .rtx ol { list-style: none; margin: 64px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; }
-  .rtx li { padding: 28px 32px 0 0; border-top: 1px solid var(--line-2); }
-  .rtx li + li { padding-left: 32px; border-left: 1px solid var(--line); }
-  .rtx li h3 { font: 600 clamp(30px, 3vw, 42px)/1 var(--font-sans); letter-spacing: -.045em; color: var(--bone); }
-  .rtx li h3 b { font-weight: 700; background: var(--ray); -webkit-background-clip: text; background-clip: text; color: transparent; }
-  .rtx li p { margin-top: 14px; color: var(--bone-2); font-size: 15.5px; max-width: 40ch; }
-
-  /* ---- Hello world: an auto-advancing reel (code + output), story-style progress on top ---- */
-  .reel { border: 1px solid var(--line-2); border-radius: 18px; overflow: hidden; background: #08090c; box-shadow: 0 40px 120px rgba(0, 0, 0, .6); display: grid; grid-template-columns: 0.86fr 1.14fr; }
-  .reel .story { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, 1fr) auto; gap: 16px; align-items: end; padding: 16px 18px 14px; border-bottom: 1px solid var(--line); }
-  .reel .story .st { appearance: none; border: 0; background: none; padding: 0; text-align: left; cursor: pointer; display: grid; gap: 9px; color: var(--mute); }
-  .reel .story .st b { font: 600 14px var(--font-sans); letter-spacing: -.01em; color: var(--bone-2); transition: color .3s; }
-  .reel .story .st span { font: 500 11.5px var(--font-mono); margin-left: 8px; color: var(--mute); }
-  .reel .story .st i { display: block; height: 2px; border-radius: 2px; background: rgba(236, 232, 225, .14); overflow: hidden; }
-  .reel .story .st i::after { content: ""; display: block; height: 100%; width: var(--p, 0%); background: var(--ray); }
-  .reel .story .st[aria-current="true"] b { color: var(--bone); }
-  .reel .story .pp { appearance: none; border: 1px solid var(--line-2); background: none; color: var(--bone-2); width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; cursor: pointer; }
-  .reel .left { border-right: 1px solid var(--line); position: relative; min-width: 0; min-height: 320px; overflow: hidden; }
-  /* Long lines fade out before the edge and the bottom fades too: nothing is cut hard against the image. */
-  .reel .code { position: absolute; inset: 0 24px 0 0; border: 0; border-radius: 0; background: transparent; font-size: 11px; line-height: 1.7; padding: 18px 0 18px 20px; overflow: hidden;
-    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 96px), transparent), linear-gradient(to bottom, transparent 0, #000 20px, #000 calc(100% - 72px), transparent);
-    -webkit-mask-composite: source-in; mask-image: linear-gradient(to right, #000 calc(100% - 96px), transparent), linear-gradient(to bottom, transparent 0, #000 20px, #000 calc(100% - 72px), transparent); mask-composite: intersect; }
-  .reel .out { position: relative; display: grid; align-content: center; background: #000; }
-  .reel .out .cmp { border-radius: 0; transition: opacity .35s var(--ease); }
-  .reel .out .cmp.fade, .reel .code.fade { opacity: 0; }
-  .reel .code { transition: opacity .35s var(--ease); }
-
-  /* ---- Comparison ---- */
   .scene-tabs { display: flex; gap: 28px; margin-bottom: 18px; }
   .scene-tabs button { appearance: none; border: 0; background: none; padding: 0 0 10px; cursor: pointer; font: 600 22px var(--font-sans); letter-spacing: -.02em; color: var(--mute); border-bottom: 2px solid transparent; }
   .scene-tabs button[aria-pressed="true"] { color: var(--bone); border-bottom-color: var(--tungsten); }
@@ -86,55 +36,11 @@
   .pick button[aria-pressed="true"] { background: rgba(236, 232, 225, .14); color: #ece8e1; }
   .pick button[aria-pressed="true"]::before { opacity: 1; }
   .pick button[data-v="ref"]::before { background: #ece8e1; }
-
-  .motion { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
-  .motion .cap { margin-top: 12px; }
-
-  .details { display: grid; grid-template-columns: 1fr 1fr; gap: 28px 18px; }
-  .details h3 { margin: 18px 0 8px; }
-  .details p { color: var(--bone-2); font-size: 15px; max-width: 54ch; }
-
   .tricks { text-align: center; padding: 160px 0; position: relative; overflow: hidden; }
-  .tricks .no { font: 600 clamp(28px, 4vw, 56px)/1.14 var(--font-sans); letter-spacing: -.04em; color: #3a3e47; }
-  .tricks .no s { text-decoration-thickness: 2px; text-decoration-color: var(--ember); }
   .tricks .yes { margin-top: 26px; font: 640 clamp(56px, 8vw, 116px)/1 var(--font-sans); letter-spacing: -.055em; }
   .tricks svg.mark { width: 150px; height: 150px; margin: 0 auto 40px; display: block; overflow: visible; }
   @media (prefers-reduced-motion: reduce) { .tricks svg.mark .pulse { display: none; } }
-
-  /* ---- Open source: the reason to star, once the comparisons have been seen ---- */
-  .oss { padding: 0 0 128px; }
-  .oss .strip { display: grid; grid-template-columns: 1fr auto; gap: 28px 64px; align-items: center; padding: 36px 40px; border: 1px solid var(--line); border-radius: 22px; background: var(--ink-1); }
-  .oss h2 { font: 620 clamp(26px, 2.6vw, 34px)/1.08 var(--font-sans); letter-spacing: -.04em; }
-  .oss .strip p { margin-top: 12px; color: var(--bone-2); font-size: 15.5px; max-width: 66ch; }
-  .oss .act { display: grid; gap: 16px; justify-items: start; }
-  .oss .strip .pkgs { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font: 400 12.5px/1.5 var(--font-mono); color: var(--mute); max-width: none; }
-  .oss .pkgs a { color: var(--bone-2); text-decoration: none; }
-  .oss .pkgs a:hover { color: var(--bone); }
-
-  /* ---- OpenStrikeRT: the game's cover, the words over its darker side ---- */
-  .stage { position: relative; border-radius: var(--r-3); overflow: hidden; border: 1px solid var(--line); background: #000; isolation: isolate; }
-  .stage > img { width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; }
-  .stage::after { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: linear-gradient(90deg, rgba(6,7,9,.95) 0%, rgba(6,7,9,.88) 28%, rgba(6,7,9,.4) 50%, rgba(6,7,9,0) 66%), linear-gradient(0deg, rgba(6,7,9,.45) 0%, rgba(6,7,9,0) 24%); }
-  .stage .lab { top: 22px; left: 22px; }
-  .stage .lab i { background: var(--tungsten); box-shadow: 0 0 8px var(--tungsten); }
-  .stage .over { position: absolute; z-index: 2; left: 48px; bottom: 44px; width: min(470px, 44%); display: grid; gap: 20px; }
-  .stage .over .lede { font-size: clamp(15.5px, 1.3vw, 18px); }
-  .stage .cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 4px; }
-  .stage .plat { margin-top: -8px; color: var(--bone-2); }
-  .plat a { color: var(--bone); text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; transition: text-decoration-color 0.2s; }
-  .plat a:hover { text-decoration-color: var(--bone); }
-  .shots { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
-  .shots img { width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--r-2); border: 1px solid var(--line); background: #000; }
-  .facts { list-style: none; margin: 48px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); }
-  .facts li { padding: 26px 32px 0 0; border-top: 1px solid var(--line-2); min-width: 0; }
-  .facts li + li { padding-left: 32px; border-left: 1px solid var(--line); }
-  .facts h3 { font: 600 24px/1.1 var(--font-sans); letter-spacing: -0.03em; }
-  .facts p { margin-top: 12px; color: var(--bone-2); font-size: 15.5px; max-width: 42ch; }
-
-  /* ---- threert.app: what is published there (js/platform.js builds a tile; site/tools/platform.ts bakes them) ---- */
   .apps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
-  /* Every tile has the same box whatever its words (one line of title, two of summary), so a tile that changes when the
-     platform answers moves nothing. */
   .app { display: flex; flex-direction: column; min-width: 0; border-radius: var(--r-2); overflow: hidden; border: 1px solid var(--line); background: var(--ink-1); text-decoration: none; transition: border-color 0.2s; }
   .app:hover { border-color: var(--line-2); }
   .app .pic { position: relative; display: block; aspect-ratio: 16 / 9; overflow: hidden; background: #000; }
@@ -147,7 +53,6 @@
   .app .t em { display: block; margin-top: 12px; font: 400 11.5px/1 var(--font-mono); font-style: normal; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color 0.2s; }
   .app:hover .t em { color: var(--bone-2); }
   .app .now { position: absolute; top: 10px; left: 10px; padding: 5px 9px; border-radius: 7px; background: rgba(8, 9, 11, 0.66); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); font: 500 11.5px/1 var(--font-mono); font-style: normal; color: var(--bone); }
-  /* The eighth cell: the reader's own app, not there yet. */
   .app.yours { justify-content: flex-end; background: transparent; border: 1px dashed var(--line-2); }
   .app.yours:hover { border-color: var(--bone-2); }
   .app.yours .t small { color: var(--bone-2); }
@@ -156,300 +61,179 @@
   .more { margin-top: 28px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
   .more .txt { color: var(--bone-2); font-size: 15px; text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 4px; }
   .more .txt:hover { color: var(--bone); }
-
-  /* ---- Publish: three steps, each with the thing itself under it ---- */
-  /* The three things line up across the columns: a step's number, title, words and thing share the list's rows. */
-  .loop { grid-template-rows: repeat(4, auto); }
-  .loop > li { display: grid; grid-row: span 4; grid-template-rows: subgrid; align-content: start; }
-  .loop > li > :last-child { align-self: start; }
-  .loop .code { margin: 20px 0 0; font-size: 12px; line-height: 1.75; padding: 14px 16px; border-radius: 12px; }
-  .loop .code.sh { color: var(--bone); }
-  .loop .code.sh .c { font-style: normal; }
-  .loop .addr { margin-top: 20px; max-width: none; padding: 13px 16px; border: 1px solid var(--line); border-radius: 12px; background: #0a0b0e; font: 500 13.5px/1.5 var(--font-mono); color: var(--bone); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .loop .addr span { color: var(--mute); }
-
-  /* ---- Everywhere: one scene, a rail to two renderers, every screen ---- */
-  .root { display: inline-flex; align-items: center; gap: 10px; padding: 12px 18px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--ink-2); font: 500 13px var(--font-mono); color: var(--bone); position: relative; z-index: 1; }
-  .root img { width: 18px; height: 18px; }
-  .rail { margin-left: 26px; padding-left: 44px; border-left: 1.5px solid rgba(236, 232, 225, .22); padding-top: 22px; }
-  .branch { position: relative; }
-  .branch + .branch { margin-top: 18px; }
-  .branch::before { content: ""; position: absolute; left: -45.5px; top: 50%; width: 44px; height: 1.5px; background: rgba(236, 232, 225, .3); }
-  .branch.rt-b::before { background: var(--tungsten); box-shadow: 0 0 10px color-mix(in srgb, var(--tungsten) 60%, transparent); }
-  .branch:last-child::after { content: ""; position: absolute; left: -48px; top: calc(50% + 1.5px); bottom: -4px; width: 8px; background: var(--ink-0); }
-  .tier { border: 1px solid var(--line); border-radius: 22px; padding: 24px 24px 22px 30px; background: var(--ink-1); display: grid; grid-template-columns: 280px 1fr; gap: 24px; align-items: center; overflow: hidden; }
-  .tier.rt-tier { border-color: color-mix(in srgb, var(--tungsten) 45%, transparent); background: radial-gradient(70% 90% at 70% 0%, var(--halo), transparent 70%), var(--ink-1); }
-  .tier.wg-tier { border-color: color-mix(in srgb, var(--c-three) 40%, transparent); background: radial-gradient(70% 90% at 70% 0%, color-mix(in srgb, var(--c-three) 10%, transparent), transparent 70%), var(--ink-1); }
-  .wg-panel { display: grid; gap: 14px; padding: 20px 22px; border-radius: 16px; border: 1px solid var(--line); background: #0a0b0e; min-width: 0; }
-  .wg-panel pre { margin: 0; font: 500 12.5px/1.75 var(--font-mono); color: var(--bone); overflow-x: auto; }
-  .wg-panel pre .c { color: var(--mute); }
-  .wg-panel .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
-  .wg-panel .stats div b { display: block; font: 600 19px/1.15 var(--font-sans); letter-spacing: -.03em; color: var(--bone); }
-  .wg-panel .stats div span { display: block; margin-top: 4px; font: 500 11.5px/1.35 var(--font-mono); color: var(--mute); }
-  @media (max-width: 700px) { .wg-panel .stats { grid-template-columns: 1fr; } }
-  .tier h3 { font: 600 28px var(--font-sans); letter-spacing: -.035em; }
-  .tier .req { display: block; margin-top: 8px; font: 500 12px var(--font-mono); color: var(--mute); }
-  .tier .sub { margin-top: 14px; color: var(--bone-2); font-size: 15px; }
-  .tier ul { list-style: none; padding: 0; margin: 18px 0 0; display: grid; gap: 9px; }
-  .tier li { display: grid; grid-template-columns: 18px 1fr; gap: 6px; color: var(--bone-2); font-size: 14.5px; }
-  .tier li a { color: var(--bone); }
-  .tier li::before { content: ""; width: 7px; height: 7px; margin-top: 8px; border-radius: 50%; background: var(--c-three); }
-  .rt-tier li::before { background: var(--tungsten); box-shadow: 0 0 8px var(--tungsten); }
-  .shelf3d { position: relative; height: 300px; min-width: 0; }
-  .shelf3d canvas { display: block; width: 100%; height: calc(100% - 46px); }
-  .shelf3d.fallback img { display: block; width: 100%; height: 100%; object-fit: contain; }
-  .dev3d-cap { position: absolute; bottom: 0; transform: translateX(-50%); margin: 0; font: 500 11.5px/1.45 var(--font-mono); color: var(--mute); text-align: center; white-space: nowrap; pointer-events: none; }
-  .dev3d-cap b { display: block; font: 600 13px var(--font-sans); color: var(--bone-2); letter-spacing: -.01em; }
-  .payoff { margin-top: 64px; display: grid; grid-template-columns: 1.2fr 1fr; gap: 48px; align-items: end; padding-top: 40px; border-top: 1px solid var(--line); }
-  .payoff h3 { font: 620 clamp(30px, 3.4vw, 48px)/1.05 var(--font-sans); letter-spacing: -.045em; }
-  .payoff p { color: var(--bone-2); font-size: 16px; }
-
+  :root { --c-ps: #7aa2f7; }
   .tricks .cta { display: flex; justify-content: center; gap: 12px; margin-top: 44px; }
+  .kick { display: inline-flex; align-items: center; gap: 9px; font: 500 12.5px var(--font-mono); color: var(--bone-2); }
+  .kick i { width: 7px; height: 7px; border-radius: 50%; background: var(--acc, var(--tungsten)); box-shadow: 0 0 8px var(--acc, var(--tungsten)); }
 
+  /* ---- Hero: the premise, and the three things it gets you, on the first screen ---- */
+  .hx { padding: 104px 0 40px; }
+  .hx h1 { font-size: clamp(56px, 7.4vw, 112px); }
+  .hx h1 .l2 { display: block; }
+  .hx-sub { margin-top: 24px; font: 500 clamp(19px, 1.75vw, 25px)/1.4 var(--font-sans); letter-spacing: -.015em; color: var(--bone-2); max-width: 52ch; }
+  .hx .cta { display: flex; gap: 12px; margin-top: 30px; flex-wrap: wrap; }
+  .x3 { margin-top: 56px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .xc { --acc: var(--tungsten); position: relative; display: flex; flex-direction: column; justify-content: flex-end; min-height: 300px; padding: 22px 24px; border-radius: 20px; overflow: hidden; border: 1px solid var(--line); background: #000; color: inherit; text-decoration: none; isolation: isolate; }
+  .xc img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -2; transition: transform .7s var(--ease); }
+  .xc::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(0deg, rgba(6,7,9,.94) 0%, rgba(6,7,9,.6) 34%, rgba(6,7,9,0) 66%); }
+  .xc:hover img { transform: scale(1.04); }
+  .xc b { font: 640 clamp(28px, 2.6vw, 38px)/1.05 var(--font-sans); letter-spacing: -.04em; color: var(--bone); }
+  .xc b::before { content: ""; display: block; width: 24px; height: 2px; margin-bottom: 14px; background: var(--acc); box-shadow: 0 0 10px var(--acc); }
+  .xc span { margin-top: 8px; color: var(--bone-2); font-size: 15px; }
+
+  /* ---- The three sections: words on one side, the proof on the other ---- */
+  .ft { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 64px; align-items: center; }
+  .ft.flip { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .ft.flip > .tx { order: 2; }
+  .ft .tx h2 { margin-top: 18px; }
+  .ft .tx h2, .wide-head h2 { font-size: clamp(38px, 3.7vw, 56px); }
+  .ft .tx p { margin-top: 20px; color: var(--bone-2); font-size: 17px; max-width: 46ch; }
+  .ft .tx .go { display: inline-block; margin-top: 18px; font: 500 13px var(--font-mono); color: var(--bone); text-decoration: none; border-bottom: 1px solid var(--line-2); padding-bottom: 2px; }
+  .ft .tx .go:hover { border-color: var(--bone); }
+  .st3 { margin-top: 30px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding-top: 22px; border-top: 1px solid var(--line); }
+  .st3 b { display: block; font: 640 30px/1 var(--font-sans); letter-spacing: -.04em; color: var(--bone); }
+  .st3 span { display: block; margin-top: 8px; font: 500 11.5px/1.45 var(--font-mono); color: var(--mute); }
+  .pic1 { margin: 0; }
+  .pic1 img, .pic2 img { display: block; width: 100%; height: auto; border-radius: var(--r-2); border: 1px solid var(--line); background: #000; }
+  .pic2 { display: grid; gap: 12px; }
+  .wide-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 64px; align-items: end; margin-bottom: 40px; }
+  .wide-head p { color: var(--bone-2); font-size: 17px; max-width: 50ch; justify-self: end; }
+  .cmp-note { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 8px 28px; font: 500 12.5px var(--font-mono); color: var(--mute); }
+  .cmp-note b { color: var(--bone); font-weight: 600; }
+  .close .fine { margin-top: 18px; font: 500 13px var(--font-mono); color: var(--bone-2); }
+  .close .fine a { color: var(--bone-2); text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; }
+  .close .fine a:hover { color: var(--bone); }
   @media (max-width: 1100px) {
-    .sec-head, .motion, .details, .tier, .payoff, .rtx ol { grid-template-columns: 1fr; } .rtx li + li { padding-left: 0; border-left: 0; } .rtx .big { flex-direction: column; align-items: flex-start; }
-    .sec-head .lede { justify-self: start; }
-    .reel { grid-template-columns: 1fr; } .reel .left { border-right: 0; border-bottom: 1px solid var(--line); min-height: 300px; } .reel .story { grid-template-columns: 1fr 1fr 1fr auto; }
-    .shelf { flex-wrap: wrap; }
-    .oss .strip { grid-template-columns: 1fr; padding: 28px; }
-    .facts { grid-template-columns: 1fr; } .facts li { padding-right: 0; padding-bottom: 26px; } .facts li + li { padding-left: 0; border-left: 0; }
+    .x3 { grid-template-columns: 1fr; } .xc { min-height: 220px; }
+    .ft, .ft.flip, .wide-head { grid-template-columns: minmax(0, 1fr); gap: 32px; } .ft.flip > .tx { order: 0; } .wide-head p { justify-self: start; }
     .apps { grid-template-columns: repeat(2, 1fr); }
   }
-  /* A screen too narrow for the words to stay on the picture's darker side: they go under it. */
-  @media (max-width: 1100px) {
-    .stage::after { content: none; }
-    .stage .over { position: static; width: auto; max-width: 640px; padding: 30px 32px 34px; gap: 16px; }
-  }
   @media (max-width: 700px) {
-    .stage .over { padding: 26px 24px 28px; }
-    .stage .lab { top: 14px; left: 14px; }
+    .st3 { grid-template-columns: 1fr; } .pick { max-width: calc(100% - 28px); overflow-x: auto; scrollbar-width: none; }
+    .apps { gap: 10px; } .app .t { padding: 12px 12px 13px; } .app .t > span { display: none; } .btn .w { display: none; }
   }
-  /* A phone: nothing wider than the screen (the wordmark scales with it; the left-side picker scrolls in place). */
-  @media (max-width: 700px) {
-    .rtx .big h2 { font-size: 25vw; }
-    .pick { max-width: calc(100% - 28px); overflow-x: auto; scrollbar-width: none; }
-    .apps, .shots { gap: 10px; } .shots { margin-top: 10px; }
-    .app .t { padding: 12px 12px 13px; } .app .t small { font-size: 10.5px; margin-bottom: 7px; } .app .t b { font-size: 15.5px; } .app .t > span { display: none; } .app .t em { margin-top: 8px; font-size: 10.5px; }
-    .btn .w { display: none; }
-  }
-  @media (prefers-reduced-motion: reduce) { .app .pic img { transition: none; } .app:hover .pic img { transform: none; } }
+
+  /* ---- Light: the page is unlit ink, and light pools where something is shown, like metal under a lamp.
+     Warm light is tungsten (traced light, the brand's one accent); each answer adds its own colour. ---- */
+  .hx, #light, #far, #traced, #apps { position: relative; isolation: isolate; }
+  html:not(.glass-on) .hx::before { content: ""; position: absolute; inset: -12% -6% -4%; z-index: -2; pointer-events: none;
+    background:
+      radial-gradient(40% 52% at 18% 10%, rgba(255, 140, 50, .22), transparent 70%),
+      radial-gradient(26% 34% at 44% 0%, rgba(255, 235, 196, .08), transparent 70%),
+      radial-gradient(34% 46% at 92% 20%, rgba(122, 162, 247, .12), transparent 72%),
+      radial-gradient(64% 32% at 50% 100%, rgba(255, 180, 84, .08), transparent 72%);
+    animation: drift 26s ease-in-out infinite alternate; }
+  /* What the light falls on: a die-like grid and grain, seen only where it is lit. These two layers are the light
+     without WebGL2; with it, js/glass.js draws the sheet of glass behind the page instead. */
+  html:not(.glass-on) .hx::after { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+    background-image: linear-gradient(rgba(236, 232, 225, .05) 1px, transparent 1px), linear-gradient(90deg, rgba(236, 232, 225, .05) 1px, transparent 1px), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .06 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    background-size: 56px 56px, 56px 56px, 180px 180px; background-position: -1px -1px, -1px -1px, 0 0;
+    -webkit-mask-image: radial-gradient(ellipse 68% 78% at 24% 12%, #000 0%, rgba(0, 0, 0, .5) 42%, transparent 80%), linear-gradient(180deg, transparent 0, #000 120px);
+    -webkit-mask-composite: source-in;
+    mask-image: radial-gradient(ellipse 68% 78% at 24% 12%, #000 0%, rgba(0, 0, 0, .5) 42%, transparent 80%), linear-gradient(180deg, transparent 0, #000 120px);
+    mask-composite: intersect; }
+  @keyframes drift { from { transform: translate3d(-1.5%, -1%, 0); } to { transform: translate3d(1.5%, 1.5%, 0); } }
+  /* A highlight runs across the metal now and then. */
+  .hx h1 .ray-text { background: linear-gradient(100deg, transparent 42%, rgba(255, 249, 236, .92) 50%, transparent 58%) no-repeat, var(--ray);
+    background-size: 260% 100%, 100% 100%; background-position: 160% 0, 0 0; -webkit-background-clip: text; background-clip: text;
+    animation: sheen 9s var(--ease) 1.2s infinite; }
+  @keyframes sheen { 0% { background-position: 160% 0, 0 0; } 38%, 100% { background-position: -60% 0, 0 0; } }
+  /* The cards: a specular top edge, and their own light when pointed at. */
+  .xc { transition: box-shadow .5s var(--ease), border-color .5s var(--ease); }
+  .xc::before { content: ""; position: absolute; inset: 0; z-index: 1; border-radius: inherit; padding: 1px; pointer-events: none;
+    background: linear-gradient(180deg, rgba(255, 255, 255, .2), rgba(255, 255, 255, 0) 30%);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; }
+  .xc:hover { border-color: color-mix(in srgb, var(--acc) 50%, transparent); box-shadow: 0 44px 100px -44px color-mix(in srgb, var(--acc) 60%, transparent); }
+  /* Each answer, lit in its own colour behind what it shows. */
+  #light::before, #far::before, #traced::before, #apps::before, .tricks.close::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+  #light::before { background: radial-gradient(34% 56% at 76% 52%, rgba(154, 166, 184, .13), transparent 70%), radial-gradient(22% 38% at 72% 42%, rgba(122, 162, 247, .09), transparent 70%); }
+  #far::before { background: radial-gradient(38% 60% at 26% 50%, rgba(122, 162, 247, .14), transparent 70%); }
+  #traced::before { background: radial-gradient(54% 40% at 50% 36%, rgba(255, 140, 50, .12), transparent 70%), radial-gradient(28% 22% at 50% 12%, rgba(255, 235, 196, .05), transparent 70%); }
+  #apps::before { background: radial-gradient(50% 40% at 50% 62%, rgba(255, 180, 84, .05), transparent 70%); }
+  .tricks.close::before { background: radial-gradient(32% 44% at 50% 34%, rgba(255, 140, 50, .17), transparent 70%), radial-gradient(60% 28% at 50% 100%, rgba(255, 180, 84, .05), transparent 70%); }
+  .pic1 img, .pic2 img { box-shadow: 0 50px 120px -56px color-mix(in srgb, var(--acc, #7aa2f7) 70%, transparent); }
+  #light .pic1 { --acc: #9aa6b8; } #far .pic2 { --acc: var(--c-ps); }
+  #traced .cmp { box-shadow: 0 60px 150px -70px rgba(255, 140, 50, .55); }
+  /* The sheet of glass (js/glass.js): fixed behind everything, under each section's own light. */
+  .glass { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; display: block; pointer-events: none; }
+  @media (prefers-reduced-motion: reduce) { .hx::before, .hx h1 .ray-text { animation: none; } }
 </style>
 </head>
 <body>
 
-<nav class="nav overlay" aria-label="Site">
+<canvas class="glass" id="glass" aria-hidden="true"></canvas>
+
+<nav class="nav" aria-label="Site">
   <div class="wrap">
     <a class="logo" href="./" aria-label="ThreeRT home"><img src="brand/mark.svg" alt=""><span>Three<span class="rt">RT</span></span></a>
-    <div class="links"><a href="https://threert.app/" rel="noopener">Apps</a><a href="download/">Download</a><a href="docs/">Docs</a><a class="star" href="https://github.com/meshy-dev/ThreeRT" rel="noopener" aria-label="Star ThreeRT on GitHub" title="Star ThreeRT on GitHub"><svg class="si" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .2a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 .2Z"/></svg><span>Star</span><b data-stars hidden></b></a><a class="ic" href="https://discord.gg/n7vsVmAKCK" rel="noopener" aria-label="ThreeRT on Discord" title="Discord"><svg class="si" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a><a class="ic" href="https://x.com/ThreeRT3D" rel="noopener" aria-label="ThreeRT on X" title="X"><svg class="si" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg></a></div>
+    <div class="links"><a href="blog/">Blog</a><a href="download/">Download</a><a href="docs/">Docs</a><a class="star" href="https://github.com/meshy-dev/ThreeRT" rel="noopener" aria-label="Star ThreeRT on GitHub" title="Star ThreeRT on GitHub"><svg class="si" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .2a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 .2Z"/></svg><span>Star</span><b data-stars hidden></b></a><a class="ic" href="https://discord.gg/n7vsVmAKCK" rel="noopener" aria-label="ThreeRT on Discord" title="Discord"><svg class="si" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a><a class="ic" href="https://x.com/ThreeRT3D" rel="noopener" aria-label="ThreeRT on X" title="X"><svg class="si" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg></a></div>
   </div>
 </nav>
 
-<header class="hero">
-  <div class="backdrop" id="hero" data-poster="media/reel/reel.webp" data-video="media/reel/reel.mp4" data-poster-tall="media/reel/reel-tall.webp" data-video-tall="media/reel/reel-tall.mp4"><div class="lab"><i></i><span>ThreeRT, live<small>this repository’s demos and OpenStrike</small></span></div></div>
-  <div class="copy">
-    <div class="wrap">
-      <h1 class="h-display">Hardware<span class="l2">ray-traced</span><span class="l2 ray-text">three.js.</span></h1>
-      <p class="lede" style="max-width:54ch">The native runtime for three.js: path-trace production scenes at 60 fps with <code>path</code>,<sup>1</sup> or ship a clean native three.js app with the planned <code>webgpu</code> renderer.</p>
-      <div class="cta"><a class="btn primary" href="https://threert.app/" rel="noopener"><span>Explore apps</span></a><a class="btn ghost star" href="https://github.com/meshy-dev/ThreeRT" rel="noopener" aria-label="Star ThreeRT on GitHub"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .2a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.19c0 .21.15.46.55.38A8 8 0 0 0 8 .2Z"/></svg><span>Star<span class="w"> on GitHub</span></span><b data-stars hidden></b></a></div>
-      <p class="plat"><a href="download/" data-dl>Download ThreeRT</a> · <span data-dl-others>macOS · iPhone · Steam&nbsp;Deck · Android</span></p>
+<header class="hx">
+  <div class="wrap">
+    <h1 class="h-display">three.js,<span class="l2 ray-text">down to the metal.</span></h1>
+    <p class="hx-sub">ThreeRT is a native runtime for three.js: no browser between your scene and the GPU.</p>
+    <div class="cta"><a class="btn primary" href="https://threert.app/" rel="noopener"><span>Explore apps</span></a><a class="btn ghost star" href="https://github.com/meshy-dev/ThreeRT" rel="noopener" aria-label="Star ThreeRT on GitHub"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .2a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.19c0 .21.15.46.55.38A8 8 0 0 0 8 .2Z"/></svg><span>Star<span class="w"> on GitHub</span></span><b data-stars hidden></b></a></div>
+    <div class="x3">
+      <a class="xc" href="#light" style="--acc:#9aa6b8"><img src="media/webgpu/wallpaper-800.webp" alt="A three.js Earth as a desktop wallpaper"><b>45× smaller</b><span>A 9.9 MB desktop app. Electron: 445 MB.<sup>1</sup></span></a>
+      <a class="xc" href="#far" style="--acc:var(--c-ps)"><img src="media/ps3/showroom-800.webp" alt="three.js objects on a Sony PS3"><b>On a Sony PS3</b><span>three.js scenes on PlayStation 3 hardware from 2006.<sup>2</sup></span></a>
+      <a class="xc" href="#traced"><img src="media/bistro/live.webp" alt="Bistro at night, path-traced"><b>Ray-traced, 60 fps</b><span>On GPUs with ray-tracing hardware.<sup>3</sup></span></a>
     </div>
   </div>
 </header>
 
-<section id="rt">
-  <div class="wrap rtx">
-    <div class="big rv"><h2>Three<span class="ray-text">RT</span></h2><p>Three, for the API you already know. RT, for the three things it adds.</p></div>
-    <ol class="rv">
-      <li><h3><b>R</b>ay <b>T</b>racing</h3><p>Every light is traced: shadows, bounce light, reflections and glowing surfaces that light the room. No shadow maps, no light probes, no baking.</p></li>
-      <li><h3><b>R</b>eal <b>T</b>ime</h3><p>60 fps in production scenes, with the camera moving. Not a still that converges once you stop.</p></li>
-      <li><h3><b>R</b>un<b>t</b>ime</h3><p>A native runtime for three.js, not only a path tracer. Build with the <code>path</code> renderer for hardware ray tracing, the planned <code>webgpu</code> renderer for a clean native app with zero ray-tracing overhead, or run as three.js in any browser.</p></li>
-    </ol>
+<section id="light">
+  <div class="wrap ft">
+    <div class="tx rv">
+      <span class="kick" style="--acc:#9aa6b8"><i></i><code>webgpu</code> · macOS and Linux</span>
+      <h2 class="h-1">Ship it like<br><span class="mute">a native app.</span></h2>
+      <p>three.js r187 and its own <code>WebGPURenderer</code>, unchanged, on wgpu over Metal or Vulkan. The same pixels as Chrome, at a fraction of the weight, and it goes where apps go: down to the desktop wallpaper.</p>
+      <div class="st3">
+        <div><b>9.9 MB</b><span>installed<br>Electron: 445 MB<sup>1</sup></span></div>
+        <div><b>15.6 %</b><span>CPU at 60 fps<br>Chromium: 39.9 %<sup>1</sup></span></div>
+        <div><b>0 %</b><span>CPU while a window<br>covers it</span></div>
+      </div>
+    </div>
+    <figure class="pic1 rv"><img src="media/webgpu/wallpaper.webp" srcset="media/webgpu/wallpaper-800.webp 800w, media/webgpu/wallpaper.webp 1600w" sizes="(max-width: 1100px) calc(100vw - 40px), 640px" width="1600" height="1000" alt="A three.js Earth with clouds and an atmosphere, the desktop wallpaper on Omarchy" loading="lazy" decoding="async"></figure>
   </div>
 </section>
 
-<section id="hello" style="padding-top:40px">
-  <div class="wrap">
-    <div class="sec-head rv">
-      <h2 class="h-1">Hello world<br><span class="mute">looks right.</span></h2>
-      <p class="lede">Write a scene at tutorial size and leave every setting at its default. ThreeRT gives it sky light, soft shadows, bounce light and real reflections. Left: the same scene in three.js, as written.</p>
+<section id="far" style="padding-top:40px">
+  <div class="wrap ft flip">
+    <div class="tx rv">
+      <span class="kick" style="--acc:var(--c-ps)"><i></i>Sony PS3 · experimental</span>
+      <h2 class="h-1">No WebGPU. No JIT.<br><span class="mute">It still runs.</span></h2>
+      <p>On a Sony PlayStation 3 from 2006, the scene is still three.js r187. A native renderer draws it on the RSX at 1920 × 1080, with the PocketJS interface in the same frame. Early days: 16 to 30 fps, and no shadows, custom shaders or post-processing yet.<sup>2</sup></p>
+      <a class="go" href="blog/ps3/">How we ported it</a>
     </div>
-    <div class="reel rv" id="reel">
-      <div class="story" id="story">
-        <button class="st" data-i="0"><b>Material balls<span>material-grid.ts</span></b><i></i></button>
-        <button class="st" data-i="1"><b>Sunlit room<span>sun-room.ts</span></b><i></i></button>
-        <button class="st" data-i="2"><b>glTF model<span>glb-asset.ts</span></b><i></i></button>
-        <button class="pp" id="reelPP" aria-label="Pause"></button>
-      </div>
-      <div class="left"><pre class="code" id="helloCode"></pre></div>
-      <div class="out"><div class="cmp" id="helloCmp" data-x="92"></div></div>
-    </div>
-  </div>
-</section>
-
-<section id="compare" style="padding-top:40px">
-  <div class="wrap">
-    <div class="sec-head rv">
-      <h2 class="h-1">Against three.js<br><span class="mute">at full power.</span></h2>
-      <p class="lede">The same scene file, run by both engines. three.js gets everything it has: shadow maps, image-based lighting and, on WebGPU, its own SSGI, SSR and TRAA. ThreeRT gets the scene.</p>
-    </div>
-    <div class="scene-tabs rv" id="sceneTabs"><button data-v="bistro">Bistro night</button><button data-v="zero-day">Zero-Day</button></div>
-    <div class="rv" style="position:relative">
-      <div class="cmp" id="main" data-x="50"></div>
-      <div class="pick" id="leftPick" aria-label="Left side"><button data-v="tuned">three.js · WebGL</button><button data-v="strongest">three.js · WebGPU + SSGI</button><button data-v="ref">Path-traced reference</button></div>
-    </div>
-  </div>
-</section>
-
-<section id="motion" style="padding-top:40px">
-  <div class="wrap">
-    <div class="sec-head rv">
-      <h2 class="h-1">Not a still.<br><span class="mute">A camera move.</span></h2>
-      <p class="lede">Each scene’s own camera path, both engines in lockstep. ThreeRT holds 60 fps the whole way. Bistro is a recording of it doing so, every frame as it was drawn.<sup>2</sup></p>
-    </div>
-    <div class="motion rv">
-      <div>
-        <div class="cmp" data-a="media/bistro/hero-three.webp" data-b="media/bistro/hero-rt.webp" data-video="media/bistro/hero.mp4" data-video-sm="media/bistro/hero-720.mp4" data-la="three.js" data-lb="ThreeRT · 60 fps" data-x="50"></div>
-        <div class="cap"><b>Bistro night</b><span>a 60 fps clip: drag the divider</span></div>
-      </div>
-      <div>
-        <div class="seqp" data-scene="media/zero-day" data-la="three.js · 12 fps" data-lb="ThreeRT · 60 fps"></div>
-        <div class="cap"><b>Zero-Day</b><span>60 poses along the path</span></div>
-      </div>
+    <div class="pic2 rv">
+      <img src="media/ps3/showroom.webp" srcset="media/ps3/showroom-800.webp 800w, media/ps3/showroom.webp 1600w" sizes="(max-width: 1100px) calc(100vw - 40px), 640px" width="1600" height="900" alt="A Sony PS3 frame: a gold torus knot and PBR spheres over a mirrored floor" loading="lazy" decoding="async">
+      <img src="media/ps3/pbr-grid.webp" width="1600" height="900" alt="A Sony PS3 frame: twenty spheres from smooth to rough and from dielectric to metal" loading="lazy" decoding="async">
     </div>
   </div>
 </section>
 
 <section id="traced" style="padding-top:40px">
   <div class="wrap">
-    <div class="sec-head rv">
-      <h2 class="h-1">What a ray finds<br><span class="mute">that approximations can’t.</span></h2>
-      <p class="lede">Close-ups of the same frames. Left: three.js at its strongest. Right: ThreeRT.</p>
+    <div class="wide-head rv">
+      <div><span class="kick"><i></i><code>path</code> · ray-tracing GPUs</span><h2 class="h-1" style="margin-top:18px">Ray-traced.<br><span class="mute">At 60 fps.</span></h2></div>
+      <p>On GPUs with ray-tracing hardware, the path renderer traces every light in a three.js-style scene: shadows, bounce light and reflections from one method, nothing baked. Drag to compare it with three.js at full power.</p>
     </div>
-    <div class="details">
-      <div class="rv">
-        <div class="cmp zoom" style="--z:2;--o:78% 24%" data-a="media/bistro/strongest.webp" data-b="media/bistro/live.webp" data-la="three.js" data-lb="ThreeRT" data-x="50"></div>
-        <h3 class="h-3">Every emitter is a light</h3>
-        <p>Bistro’s string lights, shop signs and lamps light the square themselves, in their own colours.</p>
-      </div>
-      <div class="rv">
-        <div class="cmp zoom" style="--z:1.9;--o:36% 42%" data-a="media/bistro/strongest.webp" data-b="media/bistro/live.webp" data-la="three.js" data-lb="ThreeRT" data-x="50"></div>
-        <h3 class="h-3">Light that bounces</h3>
-        <p>The shop window and the wall lamp spill warm light across the facade and the pavement.</p>
-      </div>
-      <div class="rv">
-        <div class="cmp zoom" style="--z:1.8;--o:46% 94%" data-a="media/zero-day/strongest.webp" data-b="media/zero-day/live.webp" data-la="three.js" data-lb="ThreeRT" data-x="50"></div>
-        <h3 class="h-3">Reflections of the whole world</h3>
-        <p>Zero-Day’s floor mirrors the machines and their lights, including the parts the camera never sees.</p>
-      </div>
-      <div class="rv">
-        <div class="cmp zoom" style="--z:1.9;--o:48% 30%" data-a="media/zero-day/strongest.webp" data-b="media/zero-day/live.webp" data-la="three.js" data-lb="ThreeRT" data-x="50"></div>
-        <h3 class="h-3">Ten thousand small lights</h3>
-        <p>Each of Zero-Day’s small emitters adds its own light, highlight and shadow.</p>
-      </div>
+    <div class="scene-tabs rv" id="sceneTabs"><button data-v="bistro">Bistro night</button><button data-v="zero-day">Zero-Day</button></div>
+    <div class="rv" style="position:relative">
+      <div class="cmp" id="main" data-x="50"></div>
+      <div class="pick" id="leftPick" aria-label="Left side"><button data-v="tuned">three.js · WebGL</button><button data-v="strongest">three.js · WebGPU + SSGI</button><button data-v="ref">Path-traced reference</button></div>
     </div>
-  </div>
-</section>
-
-<section id="source" class="oss">
-  <div class="wrap">
-    <div class="strip rv">
-      <div>
-        <h2>Open source. MIT.</h2>
-        <p>The native runtime and path tracer (Rust and wgpu), the three.js-style scene API and the gameplay runtime are one repository, along with every comparison on this page, how it was measured, and the architecture for the <code>webgpu</code> renderer. If it is useful to you, a star helps the next three.js developer find it.</p>
-      </div>
-      <div class="act">
-        <a class="btn ghost star" href="https://github.com/meshy-dev/ThreeRT" rel="noopener" aria-label="Star ThreeRT on GitHub"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .2a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.19c0 .21.15.46.55.38A8 8 0 0 0 8 .2Z"/></svg><span>Star on GitHub</span><b data-stars hidden></b></a>
-        <p class="pkgs"><span>npm</span><a href="https://www.npmjs.com/package/@threert/scene" rel="noopener">@threert/scene</a><a href="https://www.npmjs.com/package/@threert/gameplay" rel="noopener">@threert/gameplay</a><a href="https://www.npmjs.com/package/@threert/voxel" rel="noopener">@threert/voxel</a></p>
-      </div>
-    </div>
-  </div>
-</section>
-
-<section id="everywhere" style="padding-top:40px">
-  <div class="wrap">
-    <div class="sec-head rv" style="grid-template-columns:1fr;gap:24px">
-      <h2 class="h-1">One runtime.<br><span class="mute">Two renderers, every screen.</span></h2>
-      <p class="lede" style="justify-self:start">One engine and one brand — choose the <code>path</code> renderer for 60 fps hardware ray tracing, the planned <code>webgpu</code> renderer for a clean native three.js build with zero ray-tracing code, or open the same project in any browser.</p>
-    </div>
-    <div class="rv">
-      <div class="root"><img src="brand/mark-small.svg" alt="">ThreeRT · one runtime, chosen per build</div>
-      <div class="rail">
-        <div class="branch rt-b">
-          <div class="tier rt-tier">
-            <div>
-              <h3>Path Tracer</h3><span class="req">--renderer path · hardware ray tracing</span>
-              <p class="sub">Every light path traced, at 60 fps.</p>
-              <ul><li>Dynamic resolution, MetalFX / DLSS and OIDN hold the frame rate</li><li><span>Installs like any game client: <a href="download/">macOS, iPhone, Steam Deck, Android</a></span></li></ul>
-            </div>
-            <div class="shelf3d" id="shelfNative"></div>
-          </div>
-        </div>
-        <div class="branch">
-          <div class="tier wg-tier">
-            <div>
-              <h3>WebGPU</h3><span class="req">--renderer webgpu · planned · any GPU</span>
-              <p class="sub">Standard three.js <code>WebGPURenderer</code> over native <code>navigator.gpu</code> (wgpu), with zero path-tracer code linked.</p>
-              <ul><li>One-way crates: <code>path → runtime ← webgpu</code></li><li><span>Architecture &amp; size gate: <a href="https://github.com/meshy-dev/ThreeRT/blob/main/docs/RENDERING-METHODS.md" rel="noopener">RENDERING-METHODS.md</a></span></li></ul>
-            </div>
-            <div class="wg-panel">
-              <pre><span class="c">$</span> threert build --renderer webgpu  <span class="c"># clean native three.js, zero RT code</span>
-<span class="c">$</span> threert build --renderer path    <span class="c"># hardware ray tracing (default)</span></pre>
-              <div class="stats">
-                <div><b>9.9 MB</b><span>installed (vs 445 MB Electron)</span></div>
-                <div><b>4.5 MB</b><span>download (vs 170 MB Electron)</span></div>
-                <div><b>34.7 %</b><span>CPU on M5 (vs 64.8 % Electron)</span></div>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div class="branch">
-          <div class="tier">
-            <div>
-              <h3>Browser</h3><span class="req">any browser, any device</span>
-              <p class="sub">The same project running as three.js in any browser or in-app WebView.</p>
-              <ul><li>A link instead of a download</li><li>Plain three.js, with its whole ecosystem</li></ul>
-            </div>
-            <div class="shelf3d" id="shelfWeb"></div>
-          </div>
-        </div>
-      </div>
-    </div>
-    <div class="payoff rv" style="margin-top:72px">
-      <h3>From a 5 MB app <span class="ray-text">to 60 fps path tracing.</span></h3>
-      <p>Pick the renderer your project needs — clean native WebGPU, hardware ray tracing, or the browser — without splitting the engine or leaving three.js.</p>
-    </div>
-  </div>
-</section>
-
-<section id="play" style="padding-top:40px">
-  <div class="wrap">
-    <div class="stage rv">
-      <img src="media/openstrike/cover.webp" srcset="media/openstrike/cover-800.webp 800w, media/openstrike/cover.webp 1600w" sizes="(max-width: 1304px) calc(100vw - 40px), 1176px" width="1600" height="900" alt="OpenStrikeRT: a first-person view down a foundry hall, a tracer crossing it, the lamps and the sky mirrored in the polished floor" loading="lazy" decoding="async">
-      <div class="lab"><i></i><span>OpenStrikeRT<small id="osNow">path-traced, live</small></span></div>
-      <div class="over">
-        <h2 class="h-1">Play it<br>with a friend.</h2>
-        <p class="lede">OpenStrikeRT is a team shooter with every light traced: sun through the skylights onto a polished floor, the furnace’s glow, a muzzle flash that lights the hall for a frame or two. It is our first multiplayer game on threert.app.</p>
-        <div class="cta"><a class="btn primary" href="https://openstrike.threert.app/" rel="noopener"><span>Play OpenStrikeRT</span></a></div>
-        <p class="plat">Plays in <a href="download/">ThreeRT 0.4.0 or newer</a> · the browser shows a preview</p>
-      </div>
-    </div>
-    <div class="shots rv">
-      <img src="media/openstrike/shot-3.webp" width="960" height="540" alt="OpenStrikeRT: three players of the two teams in the hall, lit by its skylights and lamps" loading="lazy" decoding="async">
-      <img src="media/openstrike/shot-6.webp" width="960" height="540" alt="OpenStrikeRT: the furnace, its opening lighting the floor around it" loading="lazy" decoding="async">
-    </div>
-    <ol class="facts rv">
-      <li><h3>Up to 10 in a room</h3><p>Open it and you are in a match: the public room with the most players and a free place. Or start a private room and send its link.</p></li>
-      <li><h3>Nobody around? Bots.</h3><p>Alone or offline, it is practice against bots on the same map.</p></li>
-      <li><h3>Game code, nothing else</h3><p>TypeScript against <code>@threert/scene</code>, <code>@threert/gameplay</code> and <code>@threert/net</code>. No engine changes, no native code.</p></li>
-    </ol>
+    <p class="cmp-note rv"><span>Bistro night, 1280 × 720</span><span><b>ThreeRT</b> 15.5 ms · ΔE 3.4</span><span>three.js, WebGPU + SSGI + SSR + TRAA: 34.7 ms · ΔE 10.1<sup>3</sup></span><span>In ThreeRT for macOS, iPhone, Steam Deck, Android</span></p>
   </div>
 </section>
 
 <section id="apps" style="padding-top:40px">
   <div class="wrap">
-    <div class="sec-head rv">
-      <h2 class="h-1">Not only games.<br><span class="mute">All on threert.app.</span></h2>
-      <p class="lede">threert.app is where ThreeRT apps and games are published and found. A physics lesson, a jeweller’s counter, a flat you might buy, a museum hall: each has its own address. Open it in ThreeRT, traced on your GPU, or, where it has a three.js page, play it in this browser.</p>
+    <div class="wide-head rv">
+      <h2 class="h-1">Made with ThreeRT.<br><span class="mute">On threert.app.</span></h2>
+      <p>Apps and games, each at its own address. Open one in ThreeRT, or publish yours with <code>threert publish</code>.</p>
     </div>
     <div class="apps rv" id="appGrid">
       <!-- apps:begin (site/tools/platform.ts) -->
@@ -460,35 +244,13 @@
       <a class="app" href="https://refraction.threert.app/" rel="noopener" data-name="refraction" data-cover="https://refraction.threert.app/v/0.2.0+1/cover.jpg"><span class="pic"><img src="media/apps/refraction.webp" width="640" height="360" alt="Refraction Bench, rendered by ThreeRT" loading="lazy" decoding="async"></span><span class="t"><small>App · education</small><b>Refraction Bench</b><span>A straw breaks in water; a glass ball flips the arrows</span><em>refraction.threert.app</em></span></a>
       <a class="app" href="https://moon-phases.threert.app/" rel="noopener" data-name="moon-phases" data-cover="https://moon-phases.threert.app/v/0.2.0+1/cover.jpg"><span class="pic"><img src="media/apps/moon-phases.webp" width="640" height="360" alt="Moon Phases, rendered by ThreeRT" loading="lazy" decoding="async"></span><span class="t"><small>App · education</small><b>Moon Phases</b><span>One Sun, one light: phases and eclipses, traced</span><em>moon-phases.threert.app</em></span></a>
       <!-- apps:end -->
-      <a class="app yours" href="#publish"><span class="pic"><span>$ threert publish</span></span><span class="t"><small>your-app.threert.app</small><b>Yours goes here</b><span>One command publishes a project.</span></span></a>
+      <a class="app yours" href="https://threert.app/publish" rel="noopener"><span class="pic"><span>$ threert publish</span></span><span class="t"><small>your-app.threert.app</small><b>Yours goes here</b><span>One command publishes a project.</span></span></a>
     </div>
-    <div class="more rv"><a class="btn primary" href="https://threert.app/" rel="noopener"><span>Explore threert.app</span></a><span class="plat">New, popular and playing now, with search.</span></div>
+    <div class="more rv"><a class="btn primary" href="https://threert.app/" rel="noopener"><span>Explore threert.app</span></a></div>
   </div>
 </section>
 
-<section id="publish" style="padding-top:40px">
-  <div class="wrap">
-    <div class="sec-head rv">
-      <h2 class="h-1">One command<br><span class="mute">puts yours online.</span></h2>
-      <p class="lede">Publishing gives a project an address, a page in the catalogue and a package ThreeRT opens directly. It needs a GitHub account and nothing else.</p>
-    </div>
-    <ol class="steps loop rv">
-      <li><h3>Write three.js-style code</h3><p>A scene is a TypeScript module against <code>@threert/scene</code>: meshes, <code>MeshStandardMaterial</code>, lights, glTF models. The light is traced, not configured.</p>
-        <pre class="code" id="loopCode" aria-label="A few lines of a scene">const ball = new Mesh(sphere, gold);
-ball.position.set(0, 0.42, 0);
-scene.add(ball);
-return { scene, camera };</pre></li>
-      <li><h3>Run <code>threert publish</code></h3><p>In the project’s directory. It packs the project, takes a cover from ThreeRT, uploads the files that changed and prints the address. In ThreeRT for macOS, Studio has a Publish button that does the same.</p>
-        <pre class="code sh" aria-label="Terminal"><span class="c">$</span> threert login
-<span class="c">$</span> threert publish</pre></li>
-      <li><h3>Share the address</h3><p>The first publish claims the name, first come, first served. Its address is the app’s page and the link ThreeRT opens. A game that uses <code>@threert/net</code> gets multiplayer rooms, and anyone can start their own project from yours with <code>threert remix</code>.</p>
-        <p class="addr"><span>https://</span>your-app<span>.threert.app</span></p></li>
-    </ol>
-    <div class="more rv"><a class="btn ghost" href="https://threert.app/publish" rel="noopener"><span>How publishing works</span></a><a class="txt" href="docs/">Getting started</a></div>
-  </div>
-</section>
-
-<section class="tricks">
+<section class="tricks close">
   <svg class="mark rv" viewBox="0 0 64 64" aria-hidden="true" data-mark>
     <defs><linearGradient id="ry" x1="11.59" y1="32" x2="32" y2="12.36" gradientUnits="userSpaceOnUse"><stop offset="0" style="stop-color:var(--ember)"/><stop offset=".5" style="stop-color:var(--tungsten)"/><stop offset="1" style="stop-color:var(--filament)"/></linearGradient><filter id="gl" x="-25%" y="-25%" width="150%" height="150%"><feGaussianBlur stdDeviation="1.4"/></filter></defs>
     <rect width="64" height="64" fill="none" pointer-events="all"/>
@@ -498,10 +260,9 @@ return { scene, camera };</pre></li>
     <path data-ray class="pulse" d="M11.59 32 L32 12.36 L38.81 39.86 Z" fill="none" style="stroke:var(--filament)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" pathLength="100" stroke-dasharray="9 91" filter="url(#gl)"><animate attributeName="stroke-dashoffset" from="100" to="0" dur="2.4s" repeatCount="indefinite"/></path>
   </svg>
   <div class="wrap">
-    <div class="no rv"><s>Shadow maps.</s> <s>Light probes.</s> <s>Lightmaps.</s><br><s>Screen-space GI.</s> <s>Baking.</s></div>
-    <div class="yes rv">Just <span class="ray-text">light</span>.</div>
+    <div class="yes rv">Bring your <span class="ray-text">three.js.</span></div>
     <div class="cta rv"><a class="btn primary" href="https://threert.app/" rel="noopener"><span>Explore apps</span></a><a class="btn ghost star" href="https://github.com/meshy-dev/ThreeRT" rel="noopener" aria-label="Star ThreeRT on GitHub"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .2a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.19c0 .21.15.46.55.38A8 8 0 0 0 8 .2Z"/></svg><span>Star<span class="w"> on GitHub</span></span><b data-stars hidden></b></a></div>
-    <p class="plat rv" style="margin-top:16px"><a href="download/" data-dl>Download ThreeRT</a> · <span data-dl-others>macOS · iPhone · Steam&nbsp;Deck · Android</span></p>
+    <p class="fine rv"><a href="https://github.com/meshy-dev/ThreeRT" rel="noopener">Open source, MIT</a> · <a href="download/" data-dl>Download ThreeRT</a> · <a href="docs/">Docs</a></p>
   </div>
 </section>
 
@@ -509,31 +270,31 @@ return { scene, camera };</pre></li>
   <div class="wrap cols">
     <div>
       <a class="logo" href="./" aria-label="ThreeRT home"><img src="brand/mark.svg" alt=""><span>Three<span class="rt">RT</span></span></a>
-      <p style="margin-top:14px">The native runtime for three.js — hardware path tracing and WebGPU.</p>
-      <div class="site"><a href="https://threert.app/" rel="noopener">Apps</a><a href="download/">Download</a><a href="docs/">Docs</a><a class="star" href="https://github.com/meshy-dev/ThreeRT" rel="noopener" aria-label="Star ThreeRT on GitHub" title="Star ThreeRT on GitHub"><svg class="si" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .2a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 .2Z"/></svg><span>Star</span><b data-stars hidden></b></a><a class="ic" href="https://discord.gg/n7vsVmAKCK" rel="noopener" aria-label="ThreeRT on Discord" title="Discord"><svg class="si" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a><a class="ic" href="https://x.com/ThreeRT3D" rel="noopener" aria-label="ThreeRT on X" title="X"><svg class="si" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg></a></div>
+      <p style="margin-top:14px">three.js, down to the metal.</p>
+      <div class="site"><a href="blog/">Blog</a><a href="https://threert.app/" rel="noopener">Apps</a><a href="download/">Download</a><a href="docs/">Docs</a><a class="star" href="https://github.com/meshy-dev/ThreeRT" rel="noopener" aria-label="Star ThreeRT on GitHub" title="Star ThreeRT on GitHub"><svg class="si" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .2a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 .2Z"/></svg><span>Star</span><b data-stars hidden></b></a><a class="ic" href="https://discord.gg/n7vsVmAKCK" rel="noopener" aria-label="ThreeRT on Discord" title="Discord"><svg class="si" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a><a class="ic" href="https://x.com/ThreeRT3D" rel="noopener" aria-label="ThreeRT on X" title="X"><svg class="si" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg></a></div>
       <p class="legal">A research project from <a href="https://meshy.ai/" rel="noopener">MeshyAI</a> · © 2026 MeshyAI · <a href="privacy/">Privacy</a></p>
     </div>
     <div class="note">
-      <p><sup>1</sup> To our knowledge. 60 fps measured on an Apple M5 MacBook at 1280 × 720 output with dynamic resolution, along each scene’s own camera path; three.js r187 in Chrome on the same machine. The reel at the top of this page is ThreeRT live on an Apple M3 Max: this repository’s demos and OpenStrike, a shooter built on the engine, each clip recorded frame by frame at 60 fps: the demos at 1280 × 720 output (render scale 0.5 to 0.75, taken to the output by the engine’s temporal upscaler), OpenStrike at 960 × 540 (render scale 0.8) with an earlier build.</p>
-      <p><sup>2</sup> The Bistro clip is ThreeRT live on an Apple M3 Max at 1920 × 1080 (render scale 0.5), every frame as it drew it: 14.4 ms of GPU time a frame at the median, 14.9 ms at the 95th percentile, none over 16.7 ms. three.js follows the same camera path.</p>
-      <p>Amazon Lumberyard Bistro: Amazon Lumberyard (2017). Zero-Day: Mike Winkelmann (Beeple) and Kate Anderson (2019). Both from NVIDIA’s Open Research Content Archive (ORCA), CC BY 4.0, converted from FBX to glTF. Damaged Helmet: Khronos glTF sample models. Tokyo: 3D city model, Project PLATEAU (MLIT Japan); elevation and aerial photos, GSI; roads and places © OpenStreetMap contributors. three.js is an independent open-source project; ThreeRT is not affiliated with it.</p>
-      <p>The pictures of OpenStrikeRT and of the apps are their covers and screenshots on <a href="https://threert.app/" rel="noopener">threert.app</a>, where each app’s page credits what it uses.</p>
+      <p><sup>1</sup> The desktop app is Pocket Island on an Apple M5 at 1200 × 800 (2×), in the foreground at 60 fps, the whole process tree, against its Electron build. The wallpaper is <code>webgpu/wallpaper</code> on a ThinkPad X1 Nano (Intel Iris Xe, Vulkan, Hyprland) against Chromium 155 with WebGPU on Vulkan: the same 854 KiB bundle and 4K textures, 2160 × 1350 at 60 fps, process-tree CPU and RSS from <code>/proc</code>. Method and data: <code>docs/RENDERING-METHODS.md</code>, <code>webgpu/wallpaper/REPORT.md</code>. With a window over it, the wallpaper pauses: 0.00 % CPU, the GPU asleep 97 % of the time.</p>
+      <p><sup>2</sup> A Sony PlayStation 3 (CECH-2500, system software 4.81 with custom firmware, which homebrew needs). three.js 0.187.0 runs on QuickJS on the Cell’s PPU; a native renderer draws its scene graph on the RSX at 1920 × 1080, with a PocketJS overlay in the same frame. The four demos run at 16 to 30 fps: the showroom (25,990 triangles in 26 draws, with a planar mirror) at 20, the material grid (58,886 triangles in 43 draws) at 26, 2,400 point sprites at 30, and 196 instances at 16, drawn one draw each, which costs 28.9 ms of PPU time a frame. Where the rest of a frame goes is not measured yet, and the Cell’s SPUs are not used.</p>
+      <p><sup>3</sup> To our knowledge. 60 fps measured on an Apple M5 MacBook at 1280 × 720 output with dynamic resolution, along each scene’s own camera path; three.js r187 in Chrome on the same machine. The Bistro and Zero-Day comparisons, and every scene: <code>docs/COMPARE.md</code>.</p>
+      <p>Amazon Lumberyard Bistro: Amazon Lumberyard (2017). Zero-Day: Mike Winkelmann (Beeple) and Kate Anderson (2019). Both from NVIDIA’s Open Research Content Archive (ORCA), CC BY 4.0, converted from FBX to glTF. The wallpaper’s Earth: NASA Blue Marble and Black Marble. three.js is an independent open-source project; ThreeRT is not affiliated with it.</p>
+      <p>The pictures of the apps are their covers on <a href="https://threert.app/" rel="noopener">threert.app</a>, where each app’s page credits what it uses.</p>
     </div>
   </div>
 </footer>
 
 <script type="module">
-  import { $, $$, backdrop, compare, sequence, seg, reveal, highlight } from "./js/threert.js";
+  import { $, $$, compare, seg, reveal } from "./js/threert.js";
   import { downloadButtons } from "./js/site.js";
   import { FEATURED, LIST, TILES, pick, tile } from "./js/platform.js";
 
-  // Sections fade in first, so a part that fails below (a missing three.js, a failed fetch) never blanks the page.
+  // Sections fade in first, so a part that fails below (a failed fetch) never blanks the page.
   reveal();
   const guard = (name, f) => { try { const r = f(); if (r?.catch) r.catch((e) => console.error(`${name}:`, e)); } catch (e) { console.error(`${name}:`, e); } };
   // threert.app's apps, as the platform lists them now. The tiles in the page (baked by site/tools/platform.ts) stand
   // until the answer comes and wherever it does not; a tile changes only when its app did, and every tile has the
-  // same box, so nothing on the page moves. A tile keeps this site's copy of a cover for as long as the app's cover
-  // is the one the copy was made from.
+  // same box, so nothing on the page moves.
   guard("apps", async () => {
     const r = await fetch(LIST, { signal: AbortSignal.timeout(8000) }).catch(() => null); // out of reach: the baked tiles
     if (!r?.ok) return;
@@ -541,7 +302,7 @@ return { scene, camera };</pre></li>
     const slots = $$("#appGrid .app[data-name]"), local = new Map(slots.map((el) => [el.dataset.cover, $("img", el).getAttribute("src")]));
     // The featured game says how many are in its rooms, when anyone is.
     const playing = items?.find?.((a) => a?.name === FEATURED)?.stats?.playing;
-    if (playing > 0) $("#osNow").textContent = `${playing} playing now`;
+    const now = $("#osNow"); if (playing > 0 && now) now.textContent = `${playing} playing now`;
     if (apps.length < Math.min(TILES, slots.length)) return; // a thin answer: the baked tiles say more
     slots.forEach((el, i) => {
       const html = tile(apps[i], local.get(apps[i].cover) ?? apps[i].cover);
@@ -551,16 +312,12 @@ return { scene, camera };</pre></li>
     });
   });
 
-  guard("publish", () => { const c = $("#loopCode"); c.innerHTML = highlight(c.textContent); });
 
-  // The download links name the visitor's platform (they lead to the download page either way).
+  // The download link names the visitor's platform.
   guard("download", () => downloadButtons());
 
-  guard("comparisons", () => {
-    backdrop($("#hero"));
-    for (const el of $$(".details .cmp, .motion .cmp")) compare(el);
-    for (const el of $$(".seqp")) sequence(el);
-  });
+  // The sheet of glass behind the page; without WebGL2 the CSS light stays.
+  guard("glass", () => import("./js/glass.js").then(({ glass }) => glass($("#glass"))));
 
   // Against three.js: scene tabs above, the left side picked on the left side.
   guard("against three.js", () => {
@@ -573,84 +330,6 @@ return { scene, camera };</pre></li>
     $("#leftPick").addEventListener("pointerdown", (e) => e.stopPropagation());
   });
 
-  // Everywhere: real-proportion 3D devices, each showing a real render (ThreeRT natively, three.js in the WebView).
-  // three.js loads on demand; if it can't, the rows show their stills.
-  const NATIVE = [
-    { kind: "monitor", img: "media/bistro/live.webp", name: "Desktop", req: "RTX 20 · RX 6000 and later", width: 3.3 },
-    { kind: "macbook", img: "media/zero-day/live.webp", name: "Mac", req: "M3 and later", width: 2.8 },
-    { kind: "deck", img: "media/bistro/live.webp", name: "Steam Deck", req: "all models", width: 3.3 },
-    { kind: "iphone", img: "media/zero-day/live.webp", name: "iPhone", req: "15 Pro and later", width: 2.3 },
-  ];
-  const WEB = [
-    { kind: "laptop", img: "media/bistro/tuned.webp", browser: true, name: "Any laptop", req: "WebGL · WebGPU", width: 3.0 },
-    { kind: "tablet", img: "media/zero-day/tuned.webp", name: "Any tablet", req: "browser or WebView", width: 2.4 },
-    { kind: "phone", img: "media/bistro/tuned.webp", name: "Any phone", req: "browser or WebView", width: 2.2 },
-  ];
-  const still = (el, src, list) => { el.classList.add("fallback"); el.innerHTML = `<img src="${src}" alt="${list.map((d) => d.name).join(", ")}">`; };
-  guard("devices", () => import("./js/devices.js").then(
-    ({ deviceShelf }) => {
-      deviceShelf($("#shelfNative"), NATIVE, { warm: true, fallback: "media/devices/native.webp" });
-      deviceShelf($("#shelfWeb"), WEB, { fallback: "media/devices/web.webp" });
-    },
-    (e) => { console.error("devices:", e); still($("#shelfNative"), "media/devices/native.webp", NATIVE); still($("#shelfWeb"), "media/devices/web.webp", WEB); },
-  ));
-
-  // Hello world: an auto-advancing reel. Each slide shows the scene's code and sweeps from three.js to ThreeRT.
-  guard("hello world", async () => {
-    const SLIDES = ["material-grid", "sun-room", "glb-asset"], DUR = 7000;
-    const helloCmp = compare($("#helloCmp"));
-    const code = {};
-    // A source that fails to load leaves its slide without code, not the reel without slides.
-    await Promise.all(SLIDES.map(async (id) => {
-      try { const r = await fetch(`media/code/${id}.threert.ts`); code[id] = r.ok ? highlight((await r.text()).trim()) : ""; } catch { code[id] = ""; }
-    }));
-    for (const id of SLIDES) for (const k of ["three", "rt"]) new Image().src = `media/hello/${id}-${k}.webp`;
-    const sts = $$("#story .st"), pp = $("#reelPP"), codeEl = $("#helloCode"), cmpEl = $("#helloCmp");
-    const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    let cur = -1, elapsed = 0, last = performance.now(), playing = !reduce, hover = false, visible = false, dragging = false, touched = false, swap = 0;
-    const icon = () => { pp.innerHTML = playing ? '<svg width="10" height="10" viewBox="0 0 10 10"><rect x="1" y="1" width="3" height="8" fill="currentColor"/><rect x="6" y="1" width="3" height="8" fill="currentColor"/></svg>' : '<svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 1v8l7-4z" fill="currentColor"/></svg>'; pp.setAttribute("aria-label", playing ? "Pause" : "Play"); };
-    const show = (i) => {
-      cur = (i + SLIDES.length) % SLIDES.length; elapsed = 0; touched = false;
-      const id = SLIDES[cur];
-      cmpEl.classList.add("fade"); codeEl.classList.add("fade");
-      clearTimeout(swap); // a newer slide supersedes a swap still waiting on the fade
-      swap = setTimeout(() => {
-        helloCmp.set({ a: `media/hello/${id}-three.webp`, b: `media/hello/${id}-rt.webp`, la: "three.js", lb: "ThreeRT", x: reduce ? 45 : 92 });
-        codeEl.innerHTML = code[id]; codeEl.scrollTop = 0;
-        cmpEl.classList.remove("fade"); codeEl.classList.remove("fade");
-      }, 280);
-      sts.forEach((b, k) => b.setAttribute("aria-current", String(k === cur)));
-    };
-    // Divider keyframes over a slide: hold on three.js, sweep to reveal ThreeRT, settle in the middle.
-    const ease = (t) => t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
-    const sweep = (p) => p < 0.1 ? 92 : p < 0.5 ? 92 - 82 * ease((p - 0.1) / 0.4) : p < 0.8 ? 10 + 36 * ease((p - 0.5) / 0.3) : 46;
-    const tick = (now) => {
-      const dt = now - last; last = now;
-      if (playing && !hover && !dragging && visible && cur >= 0) {
-        elapsed += dt;
-        const p = Math.min(1, elapsed / DUR);
-        if (!touched) helloCmp.setX(sweep(p)); // once the reader moves the divider, the slide keeps their position
-        const max = codeEl.scrollHeight - codeEl.clientHeight;
-        if (max > 0) codeEl.scrollTop = max * Math.min(1, Math.max(0, (p - 0.15) / 0.75));
-        if (elapsed >= DUR) show(cur + 1);
-      }
-      sts.forEach((b, k) => b.style.setProperty("--p", `${k < cur ? 100 : k === cur ? Math.min(100, (elapsed / DUR) * 100) : 0}%`));
-      requestAnimationFrame(tick);
-    };
-    sts.forEach((b) => b.addEventListener("click", () => show(+b.dataset.i)));
-    pp.addEventListener("click", () => { playing = !playing; icon(); });
-    $("#reel").addEventListener("pointerenter", () => (hover = true));
-    $("#reel").addEventListener("pointerleave", () => (hover = false));
-    // The divider captures the pointer while dragging, so a drag can leave the reel: pause until it ends. Only a press
-    // that ends in a release (a tap or a drag) keeps the reader's position for the slide; a touch the browser turns
-    // into a scroll ends in pointercancel instead, and the sweep goes on.
-    cmpEl.addEventListener("pointerdown", () => { dragging = true; });
-    cmpEl.addEventListener("keydown", (e) => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") touched = true; }); // keyboard slider
-    addEventListener("pointerup", () => { if (dragging) touched = true; dragging = false; });
-    addEventListener("pointercancel", () => (dragging = false));
-    new IntersectionObserver(([e]) => (visible = e.isIntersecting), { threshold: 0.35 }).observe($("#reel"));
-    icon(); show(0); requestAnimationFrame(tick);
-  });
 </script>
 </body>
 </html>
