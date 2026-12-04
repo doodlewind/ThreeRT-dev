@@ -1,0 +1,17 @@
+// PS Vita GXM Unlit Vertex Shader (Points with PSIZE & Lines / LineLoop).
+
+void main(
+    float3 aPos,
+    float4 aColor,
+    uniform float4x4 uMVP,
+    uniform float4 uColor,
+    uniform float4 uPointParams, // x = pointSize, y = useVertexColor
+    out float4 oPosition : POSITION,
+    out float4 oColor : COLOR0,
+    out float oPSize : PSIZE)
+{
+    oPosition = mul(uMVP, float4(aPos, 1.0));
+    float4 vc = lerp(float4(1.0, 1.0, 1.0, 1.0), aColor, uPointParams.y);
+    oColor = vc * uColor;
+    oPSize = uPointParams.x;
+}

@@ -91,6 +91,42 @@ the `dlss` / `oidn` / `net` / `audio` features, and the default build stay as th
 The JavaScriptCore guest and native text path live in PocketJS (`pocket-guest-jsc`,
 `pocket-wgpu-render`'s `TextPainter`); ThreeRT depends on them rather than copying them.
 
+## Native scene-graph renderers (`console/`)
+
+`webgpu` needs two things from a device: a GPU that wgpu drives, and a JavaScript engine fast enough for
+`WebGPURenderer`'s per-frame work. Consoles such as the **PlayStation 3** and **PlayStation Vita** have
+neither: their GPUs (RSX NV40 / PowerVR SGX543MP4+ GXM) predate WebGPU's feature set, and homebrew has no
+JIT (PocketJS runs QuickJS on Cell PPU / ARMv7 Cortex-A9). There a shared native scene-graph renderer draws
+three.js's scene graph instead of three.js's own renderer:
+
+- The scene code is unchanged three.js: it imports `three` (0.187.0) and builds `Object3D`s, geometries,
+  materials and lights (`console/showcase/demos.ts` runs unmodified on both PS3 and PS Vita).
+- Once a frame, `ConsoleRenderer` (`console/js/renderer.ts`, implementing `ThreeNativeBridge` in
+  `console/js/bridge.ts`) calls `updateMatrixWorld`, walks the graph, and packs each object's matrix and
+  material parameters into typed arrays handed to `globalThis.__rsx3d` (PS3) or `globalThis.__gxm3d` (Vita).
+  Geometry and textures are uploaded once and cached by id.
+- **PlayStation 3** (`console/ps3/`): native C (`rsx3d.c`) draws on the RSX at 1920 × 1080 with 15 NV40
+  VP4.0/FP2.0 shaders (PBR, Earth, atmosphere, sky dome, unlit points/lines, quarter-res HDR bloom, and
+  `.p3s` baked scenes), plus 6× Cell SPU workers (`spu_worker.c`) for marching cubes and 16K particles.
+- **PlayStation Vita** (`console/vita/`): standalone Rust (`threert-vita-console`) draws on SGX543MP4+ GXM at
+  960 × 544 with 12 Cg shaders compiled on-device via `libshacccg.suprx` (SHA-256 cached on `ux0:`), an `S8D24`
+  stenciled planar mirror, quarter-res Gaussian bloom, and a persistent 3-core Cortex-A9 compute worker pool
+  (`compute.rs`).
+- PocketJS composites its native UI into the same frame after the 3D pass, without a clear.
+
+### Measured on real hardware (4 shared showcase demos)
+
+| Showcase Demo | Triangles / Points | Draws | PS3 (1080p) | PS Vita (960×544) |
+|---|---:|---:|---:|---:|
+| 1 · Damaged Helmet (PBR + Normal + Emissive + 3 HDRIs + Bloom) | 15,452 tris | 1 | 20–26 fps | **37–42 fps** (22.1 MB VRAM) |
+| 2 · Liquid Metal (Marching Cubes + Stencil Mirror) | ~3.9K–5.8K tris | 5 | ~20–26 fps (6×SPU) | **16 fps** (`3×A9 16.0 ms`, 22.9 MB) |
+| 3 · Living Earth + 16K Cosmos (2K Day/Night + Clouds + Atmo + Moon) | 19,704 tris + 16,384 pts | 6 | ~30 fps (6×SPU) | **14 fps** (`3×A9 13.0 ms`, 40.1 MB) |
+| 4 · Instanced Kinetic Wave (196 dynamic PBR pillars + Ring + Core) | 2,360 tris | 198 | 16 fps | **20–21 fps** (40.1 MB VRAM) |
+
+`console/` is an isolated tier sibling to `renderer/` and `webgpu/`: it is not linked by `--renderer path` or
+`--renderer webgpu` (so desktop CI gates and binary-size budgets remain untouched), while consuming PocketJS
+(`pocket-nexus/pocketjs`) as its underlying console platform and UI host.
+
 ## Open questions
 
 - **The guest on Windows and Linux.** three.js's `WebGPURenderer` does per-frame work in JavaScript;

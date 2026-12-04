@@ -1,0 +1,14 @@
+// PS Vita GXM Unlit Fragment Shader (16K Cosmos Pinpoint Stars + Orbital Line Rings).
+
+uniform float4 uUnlitParams; // x = isSprite (1.0 for points, 0.0 for lines)
+
+float4 main(float4 vColor : COLOR0) : COLOR
+{
+    float4 col = vColor;
+    if (uUnlitParams.x >= 0.5) {
+        // Subtle cinematic star luminance for crisp pinpoint deep-space cosmos on 544p
+        col.rgb *= 0.55;
+        col.a *= 0.65;
+    }
+    return col;
+}
