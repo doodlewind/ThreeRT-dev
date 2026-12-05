@@ -109,6 +109,23 @@ function loadHelmetGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
+function inferRgbDimensions(
+  byteLen: number,
+  fallbackW: number,
+  fallbackH: number,
+): [number, number] {
+  if (byteLen === fallbackW * fallbackH * 3) return [fallbackW, fallbackH];
+  const pixels = Math.floor(byteLen / 3);
+  if (fallbackW === fallbackH) {
+    const s = Math.round(Math.sqrt(pixels));
+    if (s * s * 3 === byteLen) return [s, s];
+  } else if (fallbackW === fallbackH * 2) {
+    const h = Math.round(Math.sqrt(pixels / 2));
+    if (h * 2 * h * 3 === byteLen) return [h * 2, h];
+  }
+  return [fallbackW, fallbackH];
+}
+
 function loadPakRgbTexture(
   key: string,
   width: number,
@@ -116,7 +133,8 @@ function loadPakRgbTexture(
   clampV = false,
 ): THREE.DataTexture {
   const bytes = pakGet(key);
-  const tex = new THREE.DataTexture(bytes, width, height, THREE.RGBAFormat);
+  const [w, h] = inferRgbDimensions(bytes.length, width, height);
+  const tex = new THREE.DataTexture(bytes, w, h, THREE.RGBAFormat);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = clampV ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
   tex.magFilter = THREE.LinearFilter;
@@ -287,9 +305,10 @@ function createSpuMercuryDemo(renderer: RSXRenderer, presets: HdriPreset[]): Sho
   const ptRimB = new THREE.PointLight(0xf59e0b, 1.4, 16);
   scene.add(ptRimA, ptRimB);
 
-  // Dynamic RSX VRAM geometry written directly by 6 parallel Cell SPU threads every frame!
+  // Dynamic GPU geometry written directly by native compute (6xSPU / 3xA9 / ARM11) every frame!
+  const isPica = renderer.isHardwarePICA;
   const mcGeo = new THREE.BufferGeometry();
-  const mcGeoId = renderer.createSpuGeometry(mcGeo, 60000);
+  const mcGeoId = renderer.createSpuGeometry(mcGeo, isPica ? 18000 : 60000);
   const mcMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     metalness: 1.0,
@@ -384,7 +403,7 @@ function createSpuMercuryDemo(renderer: RSXRenderer, presets: HdriPreset[]): Sho
       }
 
       if (mcGeoId > 0) {
-        renderer.spuMarchingCubes(mcGeoId, 34, 2.35, 1.95, t, colorMode, balls);
+        renderer.spuMarchingCubes(mcGeoId, isPica ? 16 : 34, 2.35, 1.95, t, colorMode, balls);
       }
 
       ptRimA.position.set(Math.cos(t * 0.8) * 4.5, 2.8, Math.sin(t * 0.8) * 4.5);
@@ -412,9 +431,10 @@ function createSpuGalaxyDemo(renderer: RSXRenderer): ShowcaseDemo {
   earthTilt.rotation.x = THREE.MathUtils.degToRad(11.5);
   scene.add(earthTilt);
 
+  const isPica = renderer.isHardwarePICA;
   const EARTH_R = 1.82;
-  const earthGeo = new THREE.SphereGeometry(EARTH_R, 64, 64);
-  earthGeo.computeTangents();
+  const earthGeo = new THREE.SphereGeometry(EARTH_R, isPica ? 28 : 64, isPica ? 20 : 64);
+  if (!isPica) earthGeo.computeTangents();
 
   let earthMesh: THREE.Mesh;
   let cloudShadowMesh: THREE.Mesh | null = null;
@@ -445,7 +465,7 @@ function createSpuGalaxyDemo(renderer: RSXRenderer): ShowcaseDemo {
 
     // Elevated drifting NASA satellite cloud deck + synced soft ground drop-shadow shell
     const brcBytes = pakGet("earth:brc");
-    const cw = 1024, ch = 512;
+    const [cw, ch] = inferRgbDimensions(brcBytes.length, 1024, 512);
     const cloudRgba = new Uint8Array(cw * ch * 4);
     for (let i = 0; i < cw * ch; i++) {
       const c = brcBytes[i * 3 + 2]! / 255;
@@ -463,9 +483,11 @@ function createSpuGalaxyDemo(renderer: RSXRenderer): ShowcaseDemo {
     cloudTex.magFilter = THREE.LinearFilter;
     cloudTex.needsUpdate = true;
 
+    const cSegU = isPica ? 24 : 48;
+    const cSegV = isPica ? 18 : 36;
     // Soft drifting cloud shadow directly over continents & oceans (casts 3D altitude cue!)
     cloudShadowMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(EARTH_R * 1.005, 48, 36),
+      new THREE.SphereGeometry(EARTH_R * 1.005, cSegU, cSegV),
       new THREE.MeshBasicMaterial({
         color: 0x050914,
         map: cloudTex,
@@ -479,7 +501,7 @@ function createSpuGalaxyDemo(renderer: RSXRenderer): ShowcaseDemo {
 
     // High-altitude sunlit NASA cloud deck floating cleanly above continents & oceans
     cloudMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(EARTH_R * 1.018, 48, 36),
+      new THREE.SphereGeometry(EARTH_R * 1.018, cSegU, cSegV),
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
         map: cloudTex,
@@ -496,7 +518,7 @@ function createSpuGalaxyDemo(renderer: RSXRenderer): ShowcaseDemo {
 
     // Outer volumetric Rayleigh + Twilight atmospheric halo shell (BackSide additive)
     const atmoMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(EARTH_R * 1.074, 48, 32),
+      new THREE.SphereGeometry(EARTH_R * 1.074, isPica ? 24 : 48, isPica ? 16 : 32),
       new THREE.MeshBasicMaterial({
         color: 0x4cb4ff,
         side: THREE.BackSide,
@@ -512,7 +534,7 @@ function createSpuGalaxyDemo(renderer: RSXRenderer): ShowcaseDemo {
     // Real NASA LROC cratered Moon orbiting Earth
     const moonTex = loadPakRgbTexture("moon:albedo", 512, 256, true);
     moonMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.42, 36, 28),
+      new THREE.SphereGeometry(0.42, isPica ? 20 : 36, isPica ? 14 : 28),
       new THREE.MeshStandardMaterial({
         color: 0xd8dce4,
         map: moonTex,
@@ -544,10 +566,13 @@ function createSpuGalaxyDemo(renderer: RSXRenderer): ShowcaseDemo {
   if (cloudMesh) cloudMesh.rotation.y = CLOUD_LON;
   if (cloudShadowMesh) cloudShadowMesh.rotation.y = CLOUD_LON - 0.016;
 
-  // 16,384 live deep-space cosmos + subtle orbital nebula stars simulated across 6 Cell SPUs!
-  const PARTICLE_COUNT = 16384;
+  // Deep-space cosmos stars (16,384 on PS3/Vita; 1,024 camera-facing triangles on Old 3DS PICA200)
+  const PARTICLE_COUNT = isPica ? 1024 : 16384;
   const spuParticlesGeo = new THREE.BufferGeometry();
-  const spuPartGeoId = renderer.createSpuGeometry(spuParticlesGeo, PARTICLE_COUNT);
+  const spuPartGeoId = renderer.createSpuGeometry(
+    spuParticlesGeo,
+    isPica ? PARTICLE_COUNT * 3 : PARTICLE_COUNT,
+  );
   renderer.spuInitParticles(PARTICLE_COUNT, 7.5, 32.0);
 
   const nebulaPoints = new THREE.Points(
@@ -609,8 +634,9 @@ function createSpuGalaxyDemo(renderer: RSXRenderer): ShowcaseDemo {
   };
 }
 
-/** Demo 4: Classic Three.js InstancedMesh Kinetic Wave (196 Lit Metallic Pillars + Bloom). */
-function createInstancedDemo(): ShowcaseDemo {
+/** Demo 4: Classic Three.js InstancedMesh Kinetic Wave (Lit Metallic Pillars + Orbital Ring). */
+function createInstancedDemo(renderer: RSXRenderer): ShowcaseDemo {
+  const isPica = renderer.isHardwarePICA;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x060913);
   scene.fog = new THREE.FogExp2(0x070d1c, 0.026);
@@ -625,9 +651,9 @@ function createInstancedDemo(): ShowcaseDemo {
   const pt2 = new THREE.PointLight(0xa855f7, 2.8, 22);
   scene.add(pt0, pt1, pt2);
 
-  const GRID = 14;
+  const GRID = isPica ? 8 : 14;
   const COUNT = GRID * GRID;
-  const spacing = 0.68;
+  const spacing = isPica ? 1.05 : 0.68;
   const half = (GRID - 1) * 0.5 * spacing;
 
   const techTex = createTechPanelTexture(128);
@@ -749,6 +775,6 @@ export function createShowcaseDemos(renderer: RSXRenderer, presets: HdriPreset[]
     createDamagedHelmetDemo(presets),
     createSpuMercuryDemo(renderer, presets),
     createSpuGalaxyDemo(renderer),
-    createInstancedDemo(),
+    createInstancedDemo(renderer),
   ];
 }

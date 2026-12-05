@@ -170,8 +170,10 @@ declare global {
   var __rsx3d: ThreeNativeBridge | undefined;
   // eslint-disable-next-line no-var
   var __gxm3d: ThreeNativeBridge | undefined;
+  // eslint-disable-next-line no-var
+  var __pica3d: ThreeNativeBridge | undefined;
 }
 
 export function getNativeBridge(): ThreeNativeBridge | null {
-  return globalThis.__rsx3d ?? globalThis.__gxm3d ?? null;
+  return globalThis.__rsx3d ?? globalThis.__gxm3d ?? globalThis.__pica3d ?? null;
 }

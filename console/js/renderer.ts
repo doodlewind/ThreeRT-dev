@@ -135,6 +135,10 @@ export class ConsoleRenderer {
     return typeof globalThis.__gxm3d !== "undefined";
   }
 
+  public get isHardwarePICA(): boolean {
+    return typeof globalThis.__pica3d !== "undefined";
+  }
+
   public getRightStick(): [number, number] {
     const arr = this.native?.getRightStick?.();
     if (!arr || arr.length < 2) return [0, 0];

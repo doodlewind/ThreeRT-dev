@@ -1,0 +1,15 @@
+[
+  { "key": "helmet:mesh",     "file": "../../../out/console-3ds/assets/helmet.mesh.bin" },
+  { "key": "helmet:albedo",   "file": "../../../out/console-3ds/assets/helmet.albedo.png",   "format": "rgb" },
+  { "key": "helmet:mrao",     "file": "../../../out/console-3ds/assets/helmet.mrao.png",     "format": "rgb" },
+  { "key": "helmet:emissive", "file": "../../../out/console-3ds/assets/helmet.emissive.png", "format": "rgb" },
+  { "key": "helmet:normal",   "file": "../../../out/console-3ds/assets/helmet.normal.png",   "format": "rgb" },
+  { "key": "helmet:env",      "file": "../../../out/console-3ds/assets/helmet.env.png",      "format": "rgb" },
+  { "key": "env:sunset",      "file": "../../../out/console-3ds/assets/env.sunset.png",      "format": "rgb" },
+  { "key": "env:studio",      "file": "../../../out/console-3ds/assets/env.studio.png",      "format": "rgb" },
+  { "key": "earth:day",       "file": "../../../out/console-3ds/assets/earth.day.png",       "format": "rgb" },
+  { "key": "earth:night",     "file": "../../../out/console-3ds/assets/earth.night.png",     "format": "rgb" },
+  { "key": "earth:brc",       "file": "../../../out/console-3ds/assets/earth.brc.png",       "format": "rgb" },
+  { "key": "earth:normal",    "file": "../../../out/console-3ds/assets/earth.normal.png",    "format": "rgb" },
+  { "key": "moon:albedo",     "file": "../../../out/console-3ds/assets/moon.albedo.png",     "format": "rgb" }
+]

@@ -1,0 +1,35 @@
+; ThreeRT PICA200 fast unlit vertex shader (Sky Dome, 3D Stars, Orbital Lines)
+; Inputs:
+;   v0 = position (vec3)
+;   v1 = normal   (vec3, unused)
+;   v2 = texcoord (vec2, unused)
+;   v3 = color    (vec4)
+; Uniforms:
+;   mvp[4]   : projection * modelView
+;   matColor : tint RGBA
+
+.fvec mvp[4]
+.fvec matColor
+
+.constf myconst(0.0, 1.0, 0.0, 0.0)
+.alias ones myconst.yyyy
+
+.out outpos position
+.out outclr color
+
+.alias inpos v0
+.alias incol v3
+
+.proc main
+	mov r0.xyz, inpos
+	mov r0.w,   ones
+
+	dp4 outpos.x, mvp[0], r0
+	dp4 outpos.y, mvp[1], r0
+	dp4 outpos.z, mvp[2], r0
+	dp4 outpos.w, mvp[3], r0
+
+	mul outclr, matColor, incol
+
+	end
+.end

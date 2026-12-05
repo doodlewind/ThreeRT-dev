@@ -94,17 +94,18 @@ The JavaScriptCore guest and native text path live in PocketJS (`pocket-guest-js
 ## Native scene-graph renderers (`console/`)
 
 `webgpu` needs two things from a device: a GPU that wgpu drives, and a JavaScript engine fast enough for
-`WebGPURenderer`'s per-frame work. Consoles such as the **PlayStation 3** and **PlayStation Vita** have
-neither: their GPUs (RSX NV40 / PowerVR SGX543MP4+ GXM) predate WebGPU's feature set, and homebrew has no
-JIT (PocketJS runs QuickJS on Cell PPU / ARMv7 Cortex-A9). There a shared native scene-graph renderer draws
-three.js's scene graph instead of three.js's own renderer:
+`WebGPURenderer`'s per-frame work. Consoles such as the **PlayStation 3**, **PlayStation Vita**, and
+**Nintendo 3DS** have neither: their GPUs (RSX NV40 / PowerVR SGX543MP4+ GXM / DMP PICA200) predate
+WebGPU's feature set — and PICA200 has no programmable fragment shaders at all — and homebrew has no
+JIT (PocketJS runs QuickJS on Cell PPU / Cortex-A9 / 268 MHz ARM11). There a shared native scene-graph
+renderer draws three.js's scene graph instead of three.js's own renderer:
 
 - The scene code is unchanged three.js: it imports `three` (0.187.0) and builds `Object3D`s, geometries,
-  materials and lights (`console/showcase/demos.ts` runs unmodified on both PS3 and PS Vita).
+  materials and lights (`console/showcase/demos.ts` runs unmodified on PS3, PS Vita, and Nintendo 3DS).
 - Once a frame, `ConsoleRenderer` (`console/js/renderer.ts`, implementing `ThreeNativeBridge` in
   `console/js/bridge.ts`) calls `updateMatrixWorld`, walks the graph, and packs each object's matrix and
-  material parameters into typed arrays handed to `globalThis.__rsx3d` (PS3) or `globalThis.__gxm3d` (Vita).
-  Geometry and textures are uploaded once and cached by id.
+  material parameters into typed arrays handed to `globalThis.__rsx3d` (PS3), `globalThis.__gxm3d` (Vita),
+  or `globalThis.__pica3d` (3DS). Geometry and textures are uploaded once and cached by id.
 - **PlayStation 3** (`console/ps3/`): native C (`rsx3d.c`) draws on the RSX at 1920 × 1080 with 15 NV40
   VP4.0/FP2.0 shaders (PBR, Earth, atmosphere, sky dome, unlit points/lines, quarter-res HDR bloom, and
   `.p3s` baked scenes), plus 6× Cell SPU workers (`spu_worker.c`) for marching cubes and 16K particles.
@@ -112,16 +113,21 @@ three.js's scene graph instead of three.js's own renderer:
   960 × 544 with 12 Cg shaders compiled on-device via `libshacccg.suprx` (SHA-256 cached on `ux0:`), an `S8D24`
   stenciled planar mirror, quarter-res Gaussian bloom, and a persistent 3-core Cortex-A9 compute worker pool
   (`compute.rs`).
+- **Nintendo 3DS** (`console/3ds/`): native C (`pica3d.c`) over citro3d draws on DMP PICA200 at 400 × 240
+  (with native hardware stereoscopic 3D via the 3D slider and a 320 × 240 bottom touch console) using `picasso`
+  vertex shaders, hardware Fragment Lighting with precomputed Blinn-Phong + Fresnel LUTs, 6-stage fixed-function
+  TEV combiners (PBR + sphere-map HDRI reflection + emissive map, Day/Night Earth terminator, Fresnel halo),
+  hardware `DEPTH24_STENCIL8` planar mirror, and Morton-tiled `RGB565`/`RGBA4` textures fitting in ~3 MB RAM.
 - PocketJS composites its native UI into the same frame after the 3D pass, without a clear.
 
 ### Measured on real hardware (4 shared showcase demos)
 
-| Showcase Demo | Triangles / Points | Draws | PS3 (1080p) | PS Vita (960×544) |
-|---|---:|---:|---:|---:|
-| 1 · Damaged Helmet (PBR + Normal + Emissive + 3 HDRIs + Bloom) | 15,452 tris | 1 | 20–26 fps | **37–42 fps** (22.1 MB VRAM) |
-| 2 · Liquid Metal (Marching Cubes + Stencil Mirror) | ~3.9K–5.8K tris | 5 | ~20–26 fps (6×SPU) | **16 fps** (`3×A9 16.0 ms`, 22.9 MB) |
-| 3 · Living Earth + 16K Cosmos (2K Day/Night + Clouds + Atmo + Moon) | 19,704 tris + 16,384 pts | 6 | ~30 fps (6×SPU) | **14 fps** (`3×A9 13.0 ms`, 40.1 MB) |
-| 4 · Instanced Kinetic Wave (196 dynamic PBR pillars + Ring + Core) | 2,360 tris | 198 | 16 fps | **20–21 fps** (40.1 MB VRAM) |
+| Showcase Demo | PS3 (1080p) | PS Vita (960×544) | Old 3DS (400×240, 268 MHz) |
+|---|---:|---:|---:|
+| 1 · Damaged Helmet (15,452 tris, PBR + Env + Emissive) | 20–26 fps | **37–42 fps** | **29 fps** (2.2 MB) |
+| 2 · Liquid Metal (Marching Cubes + Stencil Mirror) | ~20–26 fps | **16 fps** | **23 fps** (2.4 MB) |
+| 3 · Living Earth + Cosmos (NASA Day/Night + Clouds + Halo + Moon) | ~30 fps | **14 fps** | **20 fps** (3.3 MB) |
+| 4 · Instanced Kinetic Wave (Dynamic PBR Pillars + Ring + Core) | 16 fps | **20–21 fps** | **15 fps** (64 pillars, 3.3 MB) |
 
 `console/` is an isolated tier sibling to `renderer/` and `webgpu/`: it is not linked by `--renderer path` or
 `--renderer webgpu` (so desktop CI gates and binary-size budgets remain untouched), while consuming PocketJS
