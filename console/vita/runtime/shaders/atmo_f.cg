@@ -1,0 +1,25 @@
+// PS Vita GXM Outer Volumetric Rayleigh + Twilight Atmosphere Halo (BackSide Additive).
+
+uniform float4 uCamPos;
+uniform float4 uDirDir;
+
+float4 main(
+    float3 vWorld : TEXCOORD1,
+    float3 vNormal : TEXCOORD2) : COLOR
+{
+    float3 N = normalize(vNormal);
+    float3 V = normalize(uCamPos.xyz - vWorld);
+
+    float rim = clamp(max(dot(V, -N), 0.0) * 2.55, 0.0, 1.0);
+    rim = rim * rim * rim;
+
+    float ndl = dot(N, uDirDir.xyz);
+    float dayMask = clamp((ndl + 0.30) * 1.45, 0.0, 1.0);
+    float twiMask = dayMask * (1.0 - dayMask) * 4.0;
+
+    float3 atmoDay = float3(0.26, 0.68, 1.00);
+    float3 atmoTwi = float3(1.00, 0.40, 0.16);
+    float3 col = lerp(atmoDay, atmoTwi, twiMask * 0.68);
+    float k = rim * dayMask * 1.45;
+    return float4(col * k, k);
+}

@@ -1,0 +1,21 @@
+// PS Vita GXM Sky Dome Fragment Shader (Zenith/Horizon/Ground + Sun Halo/Disc + sRGB gamma).
+
+uniform float4 uSkyZenith;
+uniform float4 uSkyHorizon;
+uniform float4 uSkyGround;
+uniform float4 uSunDir;
+uniform float4 uSunCol;
+
+float4 main(float3 vRay : TEXCOORD0) : COLOR
+{
+    float3 d = normalize(vRay);
+    float up = sqrt(clamp(d.y, 1e-4, 1.0));
+    float dn = sqrt(clamp(-d.y, 1e-4, 1.0));
+    float3 sky = (d.y >= 0.0) ? lerp(uSkyHorizon.rgb, uSkyZenith.rgb, up)
+                              : lerp(uSkyHorizon.rgb, uSkyGround.rgb, dn);
+    float s = max(dot(d, uSunDir.xyz), 1e-4);
+    float sunGlow = pow(s, 14.0) * 0.35 + pow(s, 180.0);
+    sky += uSunCol.rgb * sunGlow;
+    sky = sqrt(clamp(sky, 1e-4, 1.0));
+    return float4(sky, 1.0);
+}

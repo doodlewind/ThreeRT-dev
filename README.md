@@ -47,16 +47,16 @@
 - **Real time.** 60 fps in production scenes with the camera moving: Amazon Lumberyard Bistro and Beeple's Zero-Day, on a laptop. Not a still that converges once you stop.
 - **Runtime.** A native runtime for three.js, not only a renderer. Scene code and game logic run inside the engine: choose the `path` renderer for hardware ray tracing, the `webgpu` renderer (`node tools/build.ts --renderer webgpu`) for a clean native app with zero ray-tracing overhead, or run as plain three.js in any browser.
 
-## Renderers: `path` and `webgpu`
+## Renderers: `path`, `webgpu`, and `console`
 
-ThreeRT stays one engine and one runtime with two renderers selected at build time (`node tools/build.ts --renderer path` or `--renderer webgpu`). They share the native runtime (`runtime/`) with one-way dependencies (`threert-path → threert-runtime ← threert-webgpu`), enforced by CI (`node tools/check-webgpu-gate.ts`) so a `webgpu` build links no ray-tracing code at all.
+ThreeRT stays one engine and one runtime across three heterogeneous rendering tiers sharing three.js scene semantics: desktop builds select `path` or `webgpu` (`node tools/build.ts --renderer path|webgpu`) over a shared runtime (`threert-path → threert-runtime ← threert-webgpu`, enforced by `node tools/check-webgpu-gate.ts`); a third tier, [`console/`](console/README.md), shares a native scene-graph renderer across **PlayStation 3** (RSX NV40 + 6×SPU), **PlayStation Vita** (SGX543MP4+ GXM + 3×Cortex-A9), and **Nintendo 3DS** (Old 3DS 268 MHz ARM11 + DMP PICA200 fixed-function TEV + stereoscopic 3D) on PocketJS.
 
-| | `path` | `webgpu` ([`docs/RENDERING-METHODS.md`](docs/RENDERING-METHODS.md)) |
-|---|---|---|
-| **Renderer** | Rust + wgpu compute path tracer (hardware ray queries, OIDN, DLSS / MetalFX) | Standard three.js `WebGPURenderer` over native `navigator.gpu` (wgpu) |
-| **Scene API** | `@threert/scene` (physical lighting units) | Plain `three.js` + TSL node materials (+ PocketJS UI) |
-| **GPU** | Ray-tracing hardware (Apple M-series, RTX, RDNA2+) | Any GPU wgpu supports (Metal, Vulkan, D3D12) |
-| **Footprint** | Full ThreeRT clients | Proven at **9.9 MB installed / 4.5 MB download** (vs 445 / 170 MB Electron) |
+| | `path` | `webgpu` ([`docs/RENDERING-METHODS.md`](docs/RENDERING-METHODS.md)) | `console` ([`console/README.md`](console/README.md)) |
+|---|---|---|---|
+| **Renderer** | Rust + wgpu compute path tracer (hardware ray queries, OIDN, DLSS / MetalFX) | Standard three.js `WebGPURenderer` over native `navigator.gpu` (wgpu) | Shared native scene-graph bridge (`__rsx3d` / `__gxm3d` / `__pica3d`): PS3 RSX, PS Vita GXM, Nintendo 3DS PICA200 (no fragment shaders: 6-stage TEV + LUT lighting) |
+| **Scene API** | `@threert/scene` (physical lighting units) | Plain `three.js` + TSL node materials (+ PocketJS UI) | Vanilla `three@0.187.0` scene graph on QuickJS (+ PocketJS UI in the same frame) |
+| **GPU** | Ray-tracing hardware (Apple M-series, RTX, RDNA2+) | Any GPU wgpu supports (Metal, Vulkan, D3D12) | PS3 RSX (1080p), PS Vita GXM (960×544), Old 3DS PICA200 (400×240 stereo + 320×240 touch) |
+| **Footprint** | Full ThreeRT clients | Proven at **9.9 MB installed / 4.5 MB download** (vs 445 / 170 MB Electron) | 16–30 fps (PS3), 14–42 fps (Vita), **15–29 fps on 2011 Old 3DS** across 5 shared demos |
 
 ## Hello world looks right
 

@@ -8,6 +8,7 @@ dist/
 
 out/
 target/
+.pocket/
 # A game's store in `threert-render play` (`--store`, by default under the asset root).
 .threert/
 /assets

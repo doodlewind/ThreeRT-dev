@@ -1,0 +1,13 @@
+// PS Vita GXM Sky Dome Fullscreen Vertex Shader.
+
+void main(
+    float4 aPos,
+    uniform float4 uCamRight,
+    uniform float4 uCamUp,
+    uniform float4 uCamFwd,
+    out float4 oPosition : POSITION,
+    out float3 oRay : TEXCOORD0)
+{
+    oPosition = float4(aPos.xy, 0.9999, 1.0);
+    oRay = uCamFwd.xyz + uCamRight.xyz * aPos.x + uCamUp.xyz * aPos.y;
+}

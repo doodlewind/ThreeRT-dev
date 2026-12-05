@@ -1,0 +1,53 @@
+// PS Vita GXM PBR / Earth / Atmo Vertex Shader (matches PS3 pbr3d.vp attribute layout).
+// 64-byte interleaved Rsx3dVertex: pos(3), nrm(3), uv(2), col(4), tan(4).
+
+void main(
+    float3 aPos,
+    float3 aNormal,
+    float2 aUv,
+    float4 aColor,
+    float4 aTangent,
+    uniform float4x4 uMVP,
+    uniform float4x4 uModel,
+    uniform float4 uNormalMat[3],
+    uniform float4 uBaseColor,
+    uniform float4 uEmissive,
+    uniform float4 uMaterial,
+    uniform float4 uUvXform,
+    out float4 oPosition : POSITION,
+    out float2 oUv : TEXCOORD0,
+    out float3 oWorld : TEXCOORD1,
+    out float3 oNormal : TEXCOORD2,
+    out float4 oEmissive : TEXCOORD3,
+    out float4 oMaterial : TEXCOORD4,
+    out float3 oTangent : TEXCOORD5,
+    out float3 oBitangent : TEXCOORD6,
+    out float4 oColor : COLOR0)
+{
+    float4 pos4 = float4(aPos, 1.0);
+    oPosition = mul(uMVP, pos4);
+    oWorld = mul(uModel, pos4).xyz;
+
+    float3 nw = float3(
+        dot(aNormal, uNormalMat[0].xyz),
+        dot(aNormal, uNormalMat[1].xyz),
+        dot(aNormal, uNormalMat[2].xyz)
+    );
+    nw = normalize(nw + float3(0.0, 1e-6, 0.0));
+
+    float3 tw = float3(
+        dot(aTangent.xyz, uNormalMat[0].xyz),
+        dot(aTangent.xyz, uNormalMat[1].xyz),
+        dot(aTangent.xyz, uNormalMat[2].xyz)
+    );
+    tw = normalize(tw + float3(1e-6, 0.0, 0.0));
+    float3 bw = cross(nw, tw) * aTangent.w;
+
+    oNormal = nw;
+    oTangent = tw;
+    oBitangent = bw;
+    oColor = aColor * uBaseColor;
+    oEmissive = uEmissive;
+    oMaterial = uMaterial;
+    oUv = aUv * uUvXform.xy + uUvXform.zw;
+}
