@@ -62,7 +62,7 @@ function App() {
       activeHdri = 1;
       setHdriIndex(1);
       d.applyHdri?.(hdriPresets[1]!);
-    } else if (d.id === "helmet") {
+    } else if (d.id === "helmet" || d.id === "matgrid") {
       activeHdri = 0;
       setHdriIndex(0);
       d.applyHdri?.(hdriPresets[0]!);

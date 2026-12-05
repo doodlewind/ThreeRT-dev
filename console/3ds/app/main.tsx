@@ -183,8 +183,8 @@ function App() {
       if (!touchWasDown) {
         // Button tap zones on bottom 320x240 screen
         if (ty >= 36 && ty <= 72) {
-          // 4 demo tabs across width
-          const col = Math.min(3, Math.max(0, Math.floor(((tx - 8) / 304) * 4)));
+          // 5 demo tabs across width
+          const col = Math.min(demos.length - 1, Math.max(0, Math.floor(((tx - 8) / 304) * demos.length)));
           applyDemo(col);
         } else if (ty >= 78 && ty <= 108) {
           // 3 HDRI buttons on left + Mirror toggle on right
@@ -257,8 +257,9 @@ function App() {
     "Liquid Metal + Stencil Mirror",
     "Living Earth & 3D Cosmos",
     "Instanced Kinetic Wave (64 PBR)",
+    "PBR Material Grid (3x6)",
   ] as const;
-  const demoTabs = ["1 Helmet", "2 Metal", "3 Earth", "4 Wave"] as const;
+  const demoTabs = ["Helmet", "Metal", "Earth", "Wave", "Grid"] as const;
   const hdriTabs = ["Esplanade", "Sunset", "Studio"] as const;
 
   const currentDemo = () => demos[demoIndex()]!;
@@ -296,15 +297,15 @@ function App() {
             <Text class="text-[10px] text-[#38bdf8]">{`three r${THREE.REVISION} · ${fps()} fps`}</Text>
           </View>
 
-          {/* 4 Demo Switcher Tabs */}
-          <View class="flex flex-row gap-[4px]">
+          {/* 5 Demo Switcher Tabs */}
+          <View class="flex flex-row gap-[3px]">
             <For each={demoTabs}>
               {(label, i) => (
                 <View
                   class={
                     demoIndex() === i()
-                      ? "flex-1 bg-[#0284c7] py-[8px] px-[4px] rounded-[4px] items-center"
-                      : "flex-1 bg-[#1e293b] py-[8px] px-[4px] rounded-[4px] items-center"
+                      ? "flex-1 bg-[#0284c7] py-[8px] px-[2px] rounded-[4px] items-center"
+                      : "flex-1 bg-[#1e293b] py-[8px] px-[2px] rounded-[4px] items-center"
                   }
                 >
                   <Text class="text-[10px] font-bold text-[#f8fafc]">{label}</Text>

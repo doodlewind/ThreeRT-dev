@@ -102,7 +102,7 @@ const pkbPath = join(APP_OUT, "threert-3ds.pkb");
 if (!runtimeOnly) {
   console.log("ThreeRT 3DS: preparing Old-3DS-optimized POT showcase assets...");
   await prepare3dsAssets();
-  console.log("ThreeRT 3DS: compiling console/3ds/app (4-demo showcase)...");
+  console.log("ThreeRT 3DS: compiling console/3ds/app (5-demo showcase)...");
   mkdirSync(APP_OUT, { recursive: true });
   const proc = Bun.spawnSync(
     [

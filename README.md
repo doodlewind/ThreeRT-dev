@@ -56,7 +56,7 @@ ThreeRT stays one engine and one runtime across three heterogeneous rendering ti
 | **Renderer** | Rust + wgpu compute path tracer (hardware ray queries, OIDN, DLSS / MetalFX) | Standard three.js `WebGPURenderer` over native `navigator.gpu` (wgpu) | Shared native scene-graph bridge (`__rsx3d` / `__gxm3d` / `__pica3d`): PS3 RSX, PS Vita GXM, Nintendo 3DS PICA200 (no fragment shaders: 6-stage TEV + LUT lighting) |
 | **Scene API** | `@threert/scene` (physical lighting units) | Plain `three.js` + TSL node materials (+ PocketJS UI) | Vanilla `three@0.187.0` scene graph on QuickJS (+ PocketJS UI in the same frame) |
 | **GPU** | Ray-tracing hardware (Apple M-series, RTX, RDNA2+) | Any GPU wgpu supports (Metal, Vulkan, D3D12) | PS3 RSX (1080p), PS Vita GXM (960×544), Old 3DS PICA200 (400×240 stereo + 320×240 touch) |
-| **Footprint** | Full ThreeRT clients | Proven at **9.9 MB installed / 4.5 MB download** (vs 445 / 170 MB Electron) | 16–30 fps (PS3), 14–42 fps (Vita), **15–29 fps on 2011 Old 3DS** across 4 shared demos |
+| **Footprint** | Full ThreeRT clients | Proven at **9.9 MB installed / 4.5 MB download** (vs 445 / 170 MB Electron) | 16–30 fps (PS3), 14–42 fps (Vita), **15–29 fps on 2011 Old 3DS** across 5 shared demos |
 
 ## Hello world looks right
 

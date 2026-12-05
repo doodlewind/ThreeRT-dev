@@ -10,9 +10,9 @@ Scenes stay vanilla **`three@0.187.0`** (`Scene`, `PerspectiveCamera`, `Mesh`, `
 console/
 ├── js/                     Shared TypeScript scene-graph renderer (`ConsoleRenderer`)
 │                           and native bridge contract (`ThreeNativeBridge`: `__rsx3d` / `__gxm3d` / `__pica3d`)
-├── showcase/               Shared 4-scene Vanilla Three.js r187 Showcase (one codebase for PS3, Vita & 3DS)
+├── showcase/               Shared 5-scene Vanilla Three.js r187 Showcase (one codebase for PS3, Vita & 3DS)
 │   ├── assets/             Damaged Helmet glTF mesh + PBR maps, 3 HDRIs, 2K Blue/Black Marble Earth, Moon
-│   ├── demos.ts            4 demos: Damaged Helmet, Liquid Metal + Mirror, Living Earth + Cosmos, Instanced Wave
+│   ├── demos.ts            5 demos: Damaged Helmet, Liquid Metal + Mirror, Living Earth + Cosmos, Instanced Wave, PBR Material Grid (3×6)
 │   └── textures.ts         Procedural DataTexture generators
 ├── ps3/                    PlayStation 3 backend (Cell PPU + 6×SPU + RSX NV40, 1920×1080)
 │   ├── engine/             `rsx3d.{h,c}`, `rsx3d_js.{h,c}`, `spu_engine.{h,c}`, `spu_worker.c`, `p3s_format.h`
@@ -37,7 +37,7 @@ console/
     └── tools/              `build.ts` (auto-downscales assets + `.3dsx`) & `dev.ts` (FTP, 3dslink, TCP hot-reload & capture)
 ```
 
-## Real Hardware Results (4 Shared Showcase Demos)
+## Real Hardware Results (5 Shared Showcase Demos)
 
 | Demo | PlayStation 3 (RSX NV40 + 6×SPU, 1080p) | PlayStation Vita (SGX543MP4+ GXM + 3×A9, 960×544) | Old Nintendo 3DS (268 MHz ARM11 + PICA200, 400×240) |
 |---|---|---|---|
@@ -45,6 +45,7 @@ console/
 | **2 · Liquid Metal** (Marching Cubes + Hardware Stencil Mirror) | ~20–26 fps | **16 fps** (`3×A9 16.0 ms`, 5 draws) | **23 fps** (4 draws, 2.4 MB) |
 | **3 · Living Earth + Cosmos** (NASA Day/Night + Clouds + Halo + Moon + Stars) | ~30 fps | **14 fps** (`3×A9 13.0 ms`, 6 draws) | **20 fps** (6 draws, 3.3 MB) |
 | **4 · Instanced Kinetic Wave** (Dynamic PBR Pillars + Ring + Core) | 16 fps (196 pillars) | **20–21 fps** (196 pillars) | **15 fps** (64 pillars, 66 draws, 3.3 MB) |
+| **5 · PBR Material Grid (3×6)** (White, Red, Gold × 6 Roughness + Stencil Mirror + 3×HDRI) | Shared Three.js scene | Shared Three.js scene | **19 fps** (14,258 tris, 37 draws, 2.2 MB) |
 
 PS3 additionally runs ThreeRT's offline-baked **Amazon Lumberyard Bistro Night** and **Beeple Zero-Day** `.p3s` scenes at 29–30 fps (`console/ps3/apps/threert-scenes/`).
 Old 3DS natively supports **stereoscopic 3D** via the hardware 3D depth slider (`Mtx_PerspStereoTilt` into dual `C3D_RenderTarget`s).
@@ -56,7 +57,7 @@ Old 3DS natively supports **stereoscopic 3D** via the hardware 3D depth slider (
 Requires Docker (`devkitpro/devkitarm`), Rust nightly + `rust-src` (`armv6k-nintendo-3ds`), Bun, and a PocketJS checkout (`POCKETJS_ROOT`, defaults to `../pocketjs`):
 
 ```bash
-# Build Old-3DS-sized assets + 4-demo .pkb + .3dsx -> out/console-3ds/
+# Build Old-3DS-sized assets + 5-demo .pkb + .3dsx -> out/console-3ds/
 bun console/3ds/tools/build.ts
 
 # Deploy over FTP (FTPD on port 5000) or Homebrew Launcher NetLoader (Y key)

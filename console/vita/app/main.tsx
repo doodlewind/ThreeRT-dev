@@ -1,4 +1,4 @@
-// PlayStation Vita Three.js r187 Showcase (reusing all 4 PS3 ThreeRT showcase scenes):
+// PlayStation Vita Three.js r187 Showcase (reusing all 5 ThreeRT console showcase scenes):
 // Full hardware SGX543MP4+ GXM PBR + 3x Cortex-A9 Compute + Quarter-Res HDR Bloom + PocketJS 2x Retina HUD.
 import * as THREE from "three";
 import { createSignal, For, Show } from "solid-js";
@@ -73,7 +73,7 @@ function App() {
       activeHdri = 1;
       setHdriIndex(1);
       d.applyHdri?.(hdriPresets[1]!);
-    } else if (d.id === "helmet") {
+    } else if (d.id === "helmet" || d.id === "matgrid") {
       activeHdri = 0;
       setHdriIndex(0);
       d.applyHdri?.(hdriPresets[0]!);

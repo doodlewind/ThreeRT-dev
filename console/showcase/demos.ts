@@ -1,4 +1,4 @@
-// Four signature interactive Three.js r187 showcase scenes for ThreeRT console backends (PS3 RSX + PS Vita GXM).
+// Five signature interactive Three.js r187 showcase scenes for ThreeRT console backends (PS3 RSX + PS Vita GXM + 3DS PICA200).
 import * as THREE from "three";
 import { get as pakGet, hasPack } from "@pocketjs/framework/pak";
 import type {
@@ -770,11 +770,120 @@ function createInstancedDemo(renderer: RSXRenderer): ShowcaseDemo {
   };
 }
 
+/** Demo 5: Classic ThreeRT Hello World PBR Material Grid (3x6: White, Red, Gold x 6 Roughness + Mirror + 3x HDRI). */
+function createMaterialGridDemo(renderer: RSXRenderer, presets: HdriPreset[]): ShowcaseDemo {
+  const isPica = renderer.isHardwarePICA;
+  const initial = presets[0]!; // Esplanade daylight matches ThreeRT's outdoor material-grid reference
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x6e737b);
+  scene.environment = initial.tex;
+
+  const hemi = new THREE.HemisphereLight(initial.hemiSky, initial.hemiGnd, isPica ? 0.52 : initial.hemiInt * 1.05);
+  scene.add(hemi);
+
+  // Match ThreeRT Hello World sun angles: setSunAngles(32 deg azimuth, 35 deg elevation)
+  const sun = new THREE.DirectionalLight(initial.sunCol, isPica ? 1.15 : 1.35);
+  sun.position.set(4.35, 5.75, 6.95);
+  scene.add(sun);
+
+  // Subtle fill light from opposite side so matte shadows stay legible without washing out contrast
+  const rimLight = new THREE.PointLight(0x93c5fd, isPica ? 0.35 : 0.45, 22);
+  rimLight.position.set(-5.5, 3.2, -4.5);
+  scene.add(rimLight);
+
+  // Studio ground plane with optional hardware-stenciled planar mirror grounding all 18 spheres
+  const floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(44, 44),
+    new THREE.MeshStandardMaterial({
+      color: 0x73777f,
+      roughness: 0.85,
+      metalness: 0.04,
+      envMapIntensity: isPica ? 0.05 : 0.35,
+    }),
+  );
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.y = 0;
+  floor.userData.rsxReflectable = false;
+  scene.add(floor);
+
+  const rows = [
+    { color: new THREE.Color(0xe8e8e8), metalness: 0.0 },
+    { color: new THREE.Color(0xc81e1e), metalness: 0.0 },
+    { color: new THREE.Color().setRGB(1.0, 0.766, 0.336), metalness: 1.0 },
+  ];
+  const roughnessSteps = [0.05, 0.2, 0.35, 0.5, 0.7, 0.9];
+  const sphereGeo = new THREE.SphereGeometry(0.42, isPica ? 18 : 40, isPica ? 12 : 28);
+
+  const sphereMats: { mat: THREE.MeshStandardMaterial; metalness: number; roughness: number }[] = [];
+  rows.forEach((row, r) => {
+    roughnessSteps.forEach((roughness, c) => {
+      // On PICA200 fixed-function TEV, scale envMapIntensity by smoothness^1.8 so matte gold stays warm matte gold
+      // while mirror-smooth spheres show crisp HDRI sky reflections without washing out albedo tint.
+      const picaSmooth = Math.max(0, 1 - roughness);
+      const picaEnvScale = row.metalness > 0.5
+        ? Math.pow(picaSmooth, 1.7) * 0.78
+        : Math.pow(picaSmooth, 1.8) * 0.9;
+      const mat = new THREE.MeshStandardMaterial({
+        color: row.color,
+        metalness: row.metalness,
+        roughness,
+        envMapIntensity: isPica ? picaEnvScale : initial.envInt * 0.55,
+      });
+      sphereMats.push({ mat, metalness: row.metalness, roughness });
+
+      const ball = new THREE.Mesh(sphereGeo, mat);
+      ball.position.set((c - 2.5) * 1.05, 0.42, (r - 1) * 1.15);
+      scene.add(ball);
+    });
+  });
+
+  const demo: ShowcaseDemo = {
+    id: "matgrid",
+    shortName: "5 Grid",
+    title: "PBR Material Grid (3x6)",
+    subtitle: "ThreeRT Hello World: Dielectric, Red & Gold x 6 Roughness + Mirror + 3x HDRI",
+    badge: "PBR GRID",
+    usesSpu: false,
+    supportsHdri: true,
+    scene,
+    defaultYaw: 0.0,
+    defaultPitch: 0.40,
+    defaultDistance: 7.4,
+    targetY: 0.32,
+    sky: initial.sky,
+    mirror: {
+      enabled: true,
+      planeY: 0,
+      reflectivity: 0.28,
+      mesh: floor,
+    },
+    bloom: { enabled: true, threshold: 0.78, intensity: 0.38 },
+    applyHdri(preset) {
+      scene.environment = preset.tex;
+      hemi.color.setHex(preset.hemiSky);
+      hemi.groundColor.setHex(preset.hemiGnd);
+      hemi.intensity = isPica ? 0.52 : preset.hemiInt * 1.05;
+      sun.color.setHex(preset.sunCol);
+      for (const entry of sphereMats) {
+        if (!isPica) {
+          entry.mat.envMapIntensity = preset.envInt * 0.55;
+        }
+      }
+      demo.sky = preset.sky;
+    },
+    update() {
+      // Classic static calibration grid so every roughness & metalness step is easy to inspect.
+    },
+  };
+  return demo;
+}
+
 export function createShowcaseDemos(renderer: RSXRenderer, presets: HdriPreset[]): ShowcaseDemo[] {
   return [
     createDamagedHelmetDemo(presets),
     createSpuMercuryDemo(renderer, presets),
     createSpuGalaxyDemo(renderer),
     createInstancedDemo(renderer),
+    createMaterialGridDemo(renderer, presets),
   ];
 }
