@@ -10,6 +10,9 @@ import * as web from "./core/web.ts";
 import * as win from "./core/window.ts";
 import { installCanvas2D } from "./canvas2d.ts";
 import { installNet } from "./net.ts";
+import { installThreeRTCapabilities } from "./core/capabilities.ts";
+
+export * from "./core/capabilities.ts";
 
 let installed = false;
 
@@ -98,6 +101,7 @@ export function installRuntime() {
   // optional native subsystems (only mounted when the host installs them on __native)
   if (__native.c2d) installCanvas2D();
   if (__native.net) installNet();
+  installThreeRTCapabilities();
 
   // Minimal document surface for libraries (three.js, UI helpers) without a browser DOM.
   const documentTarget = new events.EventTarget() as events.EventTarget & { _hidden?: boolean };

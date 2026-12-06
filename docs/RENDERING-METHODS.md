@@ -143,6 +143,24 @@ It is not a `--renderer` of this repository. It shares no crate with `runtime/`:
 one. It sits between `webgpu`, which keeps all of three.js, and a [port](PORTS.md), which keeps a game's rules
 and replaces everything else.
 
+## Unified capability discovery & pluggable extensions
+
+Renderer backends (`path`, `webgpu`, and future console scene-graph renderers such as `rsx`, `gxm`,
+and `pica`) share the zero-dependency capability schema and plugin registry in
+`runtime/js/core/capabilities.ts` (see [`docs/CAPABILITIES.md`](CAPABILITIES.md)):
+
+- **`webgpu/` stays strictly zero-path-tracer:** the ~10 MB `--renderer webgpu` runtime only
+  installs the `webgpu` backend (`installed: true`) and links zero path-tracer crates. Unbundled
+  backends exist only in the schema (`installed: false` + `bundleId`) for future on-demand bundle
+  hosts.
+- **App intent over hardware assumptions:** `ThreeRT.resolveRenderer()` defaults to the
+  highest-priority installed backend (`"auto"`), while allowing stylized / NPR / custom-post-FX apps
+  to explicitly select `paradigm: "raster"` even on ray-tracing-capable hardware.
+- **Domain acceleration stays out of core renderers:** app-specific compute hotspots (e.g., native
+  compute/SPU traffic or physics kernels) and specialized render passes plug into `ThreeRT.compute`
+  (with automatic JS fallback) and `ThreeRT.extensions` instead of adding game-specific methods to
+  core renderers.
+
 ## Open questions
 
 - **The guest on Windows.** Linux uses JavaScriptCore from WebKitGTK. The Windows port still needs
