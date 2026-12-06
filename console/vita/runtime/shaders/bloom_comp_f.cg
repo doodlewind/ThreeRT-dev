@@ -1,0 +1,13 @@
+// PS Vita GXM Composite Scene + Optional Quarter-Res Bloom into Display Buffer.
+
+uniform sampler2D uScene;
+uniform sampler2D uBloom;
+uniform float4 uCompParams; // x = bloomStrength (0 when bloom disabled)
+
+float4 main(float2 vUv : TEXCOORD0) : COLOR
+{
+    float3 s = tex2D(uScene, vUv).rgb;
+    float3 b = tex2D(uBloom, vUv).rgb;
+    float3 col = clamp(s + b * uCompParams.x, 0.0, 1.0);
+    return float4(col, 1.0);
+}

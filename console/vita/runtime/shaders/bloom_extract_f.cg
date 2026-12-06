@@ -1,0 +1,20 @@
+// PS Vita GXM 4-Tap Downsample + Soft-Knee Bright-Pass Bloom Extract.
+
+uniform sampler2D uSrc;
+uniform float4 uParams; // xy = texel offset, z = threshold, w = intensity
+
+float4 main(float2 vUv : TEXCOORD0) : COLOR
+{
+    float2 o = uParams.xy;
+    float3 c = (
+        tex2D(uSrc, vUv + float2( o.x,  o.y)).rgb +
+        tex2D(uSrc, vUv + float2(-o.x,  o.y)).rgb +
+        tex2D(uSrc, vUv + float2( o.x, -o.y)).rgb +
+        tex2D(uSrc, vUv + float2(-o.x, -o.y)).rgb
+    ) * 0.25;
+    float3 lin = c * c;
+    float lum = dot(lin, float3(0.2126, 0.7152, 0.0722));
+    float contrib = max(lum - uParams.z, 0.0) / (lum + 0.001);
+    float3 bright = min(lin * contrib * uParams.w, float3(1.0, 1.0, 1.0));
+    return float4(bright, 1.0);
+}

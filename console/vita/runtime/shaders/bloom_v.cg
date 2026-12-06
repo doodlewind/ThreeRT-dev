@@ -1,0 +1,10 @@
+// PS Vita GXM Fullscreen Post-Process Vertex Shader (Bloom Extract / Blur / Composite).
+
+void main(
+    float4 aPos,
+    out float4 oPosition : POSITION,
+    out float2 oUv : TEXCOORD0)
+{
+    oPosition = float4(aPos.xy, 0.5, 1.0);
+    oUv = float2(aPos.x * 0.5 + 0.5, 0.5 - aPos.y * 0.5);
+}

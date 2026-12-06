@@ -1,0 +1,117 @@
+; ThreeRT PICA200 PBR / Earth / Atmo / Mirror vertex shader
+; Inputs:
+;   v0 = position (vec3)
+;   v1 = normal   (vec3)
+;   v2 = texcoord (vec2)
+;   v3 = color    (vec4)
+; Uniforms:
+;   projection[4] : PICA200 tilted (stereo) projection matrix
+;   modelView[4]  : view * model matrix
+;   matColor      : material base color RGBA (multiplied by v3)
+;   uvTransform   : (scaleX, scaleY, offX, offY)
+;   miscParams    : (flipV, tex1UseSurfUV, unused, unused)
+
+.fvec projection[4], modelView[4]
+.fvec matColor, uvTransform, miscParams
+
+.constf myconst(0.0, 1.0, -1.0, 0.5)
+.constf envconst(0.48, 0.5, 2.0, 0.0001)
+.alias zeros myconst.xxxx
+.alias ones  myconst.yyyy
+.alias half  myconst.wwww
+
+.out outpos  position
+.out outtc0  texcoord0
+.out outtc1  texcoord1
+.out outtc2  texcoord2
+.out outclr  color
+.out outview view
+.out outnq   normalquat
+
+.alias inpos v0
+.alias innrm v1
+.alias intex v2
+.alias incol v3
+
+.proc main
+	; r0 = (inpos.xyz, 1.0)
+	mov r0.xyz, inpos
+	mov r0.w,   ones
+
+	; r1 = modelView * r0 (view-space position)
+	dp4 r1.x, modelView[0], r0
+	dp4 r1.y, modelView[1], r0
+	dp4 r1.z, modelView[2], r0
+	dp4 r1.w, modelView[3], r0
+
+	; outview = -viewPos (fed into PICA200 hardware fragment lighting)
+	mov outview, -r1
+
+	; outpos = projection * r1
+	dp4 outpos.x, projection[0], r1
+	dp4 outpos.y, projection[1], r1
+	dp4 outpos.z, projection[2], r1
+	dp4 outpos.w, projection[3], r1
+
+	; Surface UV: r2.xy = intex * uvTransform.xy + uvTransform.zw (with optional V flip)
+	; Note: PICA200 ALU allows uniform/const register only in src1 (or mad src2/src3 depending on opcode).
+	mov r12, uvTransform
+	mov r13, miscParams
+	mul r2.xy, r12.xy, intex.xy
+	add r2.xy, r12.zw, r2.xy
+	add r3.y, ones, -r2.y
+	mul r3.x, r13.x, r3.y
+	add r3.z, ones, -r13.x
+	mad r2.y, r2.y, r3.z, r3.x
+	mov outtc0, r2
+	mov outtc2, r2
+
+	; Transform normal into view space: r14 = normalize(mat3(modelView) * innrm)
+	dp3 r14.x, modelView[0], innrm
+	dp3 r14.y, modelView[1], innrm
+	dp3 r14.z, modelView[2], innrm
+	dp3 r6.x, r14, r14
+	add r6.x, envconst.w, r6.x
+	rsq r6.x, r6.x
+	mul r14.xyz, r14.xyz, r6.x
+
+	; View-space reflection vector for real-time HDRI environment map on TEX1:
+	; V = normalize(r1.xyz), R = V - 2 * dot(V, N) * N
+	dp3 r7.x, r1, r1
+	add r7.x, envconst.w, r7.x
+	rsq r7.x, r7.x
+	mul r7.xyz, r1.xyz, r7.x
+	dp3 r8.x, r7, r14
+	mul r8.x, envconst.z, r8.x
+	mul r8.xyz, r14.xyz, r8.xxx
+	add r9.xyz, r7.xyz, -r8.xyz
+	; Sphere-map reflection UV in r10.xy
+	mov r15, envconst
+	mad r10.x, r9.x, r15.x, r15.y
+	mad r10.y, -r9.y, r15.x, r15.y
+	; Blend between reflection UV (r13.y=0) and surface UV (r13.y=1, e.g. Earth night map)
+	add r11.x, ones, -r13.y
+	mul r10.xy, r10.xy, r11.xx
+	mad r10.xy, r2.xy, r13.yy, r10.xy
+	mov outtc1, r10
+
+	; Compute normal quaternion from unit view-space normal r14 (canonical citro3d formula)
+	mov r0, myconst.yxxx
+	add r4, ones, r14.z
+	mul r4, half, r4
+	cmp zeros, ge, ge, r4.x
+	rsq r4, r4.x
+	mul r5, half, r14
+	jmpc cmp.x, degenerate
+
+	rcp r0.z, r4.x
+	mul r0.xy, r5, r4
+
+degenerate:
+	mov outnq, r0
+
+	; outclr = matColor * incol
+	mul outclr, matColor, incol
+
+	end
+.end

@@ -137,16 +137,19 @@ The RSX has no hardware instancing, so an `InstancedMesh` costs one draw and one
 that is the 28.9 ms. Where the other demos' frames go (QuickJS walking the graph, the RSX shading 1080p with
 a mirror pass, or waiting on vsync) is **not measured yet**, and the Cell's six SPUs are not used.
 
-It is not a `--renderer` of this repository. It shares no crate with `runtime/`: the PS3 build is PocketJS's
-(PSL1GHT, `ppu-gcc`, a C host program), and the code is in `pocket-nexus/pocketjs` (`platforms/ps3/`,
-`apps/ps3-three-showcase/`). A shared interface for scene-graph renderers waits for a second device that needs
-one. It sits between `webgpu`, which keeps all of three.js, and a [port](PORTS.md), which keeps a game's rules
-and replaces everything else.
+It is not a `--renderer` of `tools/build.ts` and shares no Rust crate with `runtime/`: the shared
+TypeScript scene-graph bridge (`console/js/`), showcase (`console/showcase/`), and platform hosts
+(`console/ps3/`, `console/vita/`, `console/3ds/`) live in [`console/`](../console/README.md) and build
+with each console's SDK toolchain (PSL1GHT, VitaSDK, devkitARM/citro3d) on top of PocketJS. All three
+console backends (`rsx`, `gxm`, `pica`) share the same `ConsoleRenderer` TypeScript front-end and
+`ThreeNativeBridge` contract (`__rsx3d` / `__gxm3d` / `__pica3d`), and register into the unified
+capability schema via `console/js/capabilities.ts`. It sits between `webgpu`, which keeps all of
+three.js, and a [port](PORTS.md), which keeps a game's rules and replaces everything else.
 
 ## Unified capability discovery & pluggable extensions
 
-Renderer backends (`path`, `webgpu`, and future console scene-graph renderers such as `rsx`, `gxm`,
-and `pica`) share the zero-dependency capability schema and plugin registry in
+Renderer backends (`path`, `webgpu`, and console scene-graph renderers `rsx`, `gxm`, and `pica` in
+`console/js/capabilities.ts`) share the zero-dependency capability schema and plugin registry in
 `runtime/js/core/capabilities.ts` (see [`docs/CAPABILITIES.md`](CAPABILITIES.md)):
 
 - **`webgpu/` stays strictly zero-path-tracer:** the ~10 MB `--renderer webgpu` runtime only

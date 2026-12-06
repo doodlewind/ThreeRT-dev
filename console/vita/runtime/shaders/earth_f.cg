@@ -1,0 +1,66 @@
+// PS Vita GXM "Living Earth" Fragment Shader (2K NASA Blue/Black Marble + Normal Map + Ocean Glint + Rayleigh/Twilight Limb).
+
+uniform sampler2D uAlbedo;      // day
+uniform sampler2D uMRAO;        // BRC (R=bathymetry/land, G=roughness, B=clouds)
+uniform sampler2D uEmissiveTex; // night city lights
+uniform sampler2D uNormalTex;   // Sobel mountain relief normal map
+
+uniform float4 uCamPos;  // xyz = camPos, w = exposure
+uniform float4 uDirDir;  // xyz = sun direction
+uniform float4 uDirCol;  // rgb = sun color * intensity
+
+float4 main(
+    float2 vUv : TEXCOORD0,
+    float3 vWorld : TEXCOORD1,
+    float3 vNormal : TEXCOORD2,
+    float3 vTangent : TEXCOORD5,
+    float3 vBitangent : TEXCOORD6) : COLOR
+{
+    float3 dayCol = tex2D(uAlbedo, vUv).rgb;
+    dayCol *= dayCol;
+    float3 brc = tex2D(uMRAO, vUv).rgb;
+
+    float3 geomN = normalize(vNormal);
+    float3 nSample = tex2D(uNormalTex, vUv).xyz * 2.0 - 1.0;
+    float3 N = normalize(geomN * nSample.z + vTangent * nSample.x + vBitangent * nSample.y);
+    float3 V = normalize(uCamPos.xyz - vWorld);
+    float3 L = uDirDir.xyz;
+
+    float ndlGeom = dot(geomN, L);
+    float ndl = max(dot(N, L), 0.0);
+
+    float dayMask = clamp((ndlGeom + 0.14) * 2.4, 0.0, 1.0);
+    float twiMask = dayMask * (1.0 - dayMask) * 4.0;
+    float nightMask = clamp((0.08 - ndlGeom) * 3.2, 0.0, 1.0);
+    nightMask *= nightMask;
+
+    float ndv = clamp(dot(geomN, V), 0.0, 1.0);
+    float limb = 1.0 - ndv;
+    float limb3 = limb * limb * limb;
+
+    // Ocean sun-glint specular
+    float3 H = normalize(L + V);
+    float ndh = max(dot(N, H), 1e-4);
+    float oceanMask = (1.0 - brc.y) * (1.0 - brc.y);
+    float glint = pow(ndh, 140.0) * oceanMask * ndl * 0.15;
+
+    float3 col = dayCol * ndl * uDirCol.rgb + uDirCol.rgb * glint + dayCol * 0.012;
+
+    // Black Marble night city lights
+    float3 night = tex2D(uEmissiveTex, vUv).rgb;
+    night *= night;
+    night *= float3(3.40, 2.15, 1.08);
+    col += night * nightMask;
+
+    // Atmospheric Rayleigh + Twilight rim
+    float3 atmoDay = float3(0.26, 0.68, 1.00);
+    float3 atmoTwi = float3(1.00, 0.40, 0.16);
+    float3 atmoCol = lerp(atmoDay, atmoTwi, twiMask * 0.92);
+    col += atmoCol * (limb3 * dayMask * 0.85);
+
+    // Exposure + ACES + gamma
+    col *= uCamPos.w;
+    col = (col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.1401);
+    col = sqrt(clamp(col, 1e-4, 1.0));
+    return float4(col, 1.0);
+}

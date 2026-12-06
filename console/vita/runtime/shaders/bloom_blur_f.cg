@@ -1,0 +1,13 @@
+// PS Vita GXM 9-Tap Separable Gaussian Bloom Blur (5 bilinear taps).
+
+uniform sampler2D uSrc;
+uniform float4 uStep; // xy = blur step in UV space
+
+float4 main(float2 vUv : TEXCOORD0) : COLOR
+{
+    float2 s = uStep.xy;
+    float3 c = tex2D(uSrc, vUv).rgb * 0.227027;
+    c += (tex2D(uSrc, vUv + s * 1.384615).rgb + tex2D(uSrc, vUv - s * 1.384615).rgb) * 0.316216;
+    c += (tex2D(uSrc, vUv + s * 3.230769).rgb + tex2D(uSrc, vUv - s * 3.230769).rgb) * 0.070270;
+    return float4(c, 1.0);
+}

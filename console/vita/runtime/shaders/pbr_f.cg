@@ -1,0 +1,138 @@
+// PS Vita GXM Per-Pixel PBR + Tangent-Space Normal Map + MRAO + Emissive + Equirect HDRI IBL + ACES + Exp2 Fog.
+// Matches PS3 pbr3d.fp shading equations for 1:1 visual parity across all 4 Showcase demos.
+
+uniform sampler2D uAlbedo;
+uniform sampler2D uEnvMap;
+uniform sampler2D uMRAO;
+uniform sampler2D uEmissiveTex;
+uniform sampler2D uNormalTex;
+
+uniform float4 uCamPos;  // xyz = camPos, w = exposure
+uniform float4 uDirDir;  // xyz = normalized dir toward light
+uniform float4 uDirCol;  // rgb = color * intensity
+uniform float4 uPt0Pos;  // xyz = pos, w = decay
+uniform float4 uPt0Col;  // rgb = color
+uniform float4 uPt1Pos;
+uniform float4 uPt1Col;
+uniform float4 uPt2Pos;
+uniform float4 uPt2Col;
+uniform float4 uHemiSky;
+uniform float4 uHemiGnd;
+uniform float4 uFogCol;  // rgb = fog color, w = exp2 density^2 * log2(e)
+
+float3 pointLight(float3 worldPos, float3 N, float3 V, float3 diffColor, float3 F, float specBoost, float4 pPos, float4 pCol)
+{
+    float3 L = pPos.xyz - worldPos;
+    float d2 = dot(L, L);
+    float invD = rsqrt(max(d2, 1e-4));
+    L *= invD;
+    float att = 1.0 / (d2 * pPos.w + 1.0);
+    float ndl = max(dot(N, L), 0.0);
+    float3 H = normalize(L + V);
+    float ndh = max(dot(N, H), 0.0);
+    float ndh2 = ndh * ndh;
+    float ndh4 = ndh2 * ndh2;
+    float ndh8 = ndh4 * ndh4;
+    float ndh16 = ndh8 * ndh8;
+    float spec = ndh16 * specBoost;
+    return (diffColor * ndl + F * spec) * att * pCol.rgb;
+}
+
+float4 main(
+    float2 vUv : TEXCOORD0,
+    float3 vWorld : TEXCOORD1,
+    float3 vNormal : TEXCOORD2,
+    float4 vEmissive : TEXCOORD3,
+    float4 vMaterial : TEXCOORD4,
+    float3 vTangent : TEXCOORD5,
+    float3 vBitangent : TEXCOORD6,
+    float4 vColor : COLOR0) : COLOR
+{
+    float4 base = tex2D(uAlbedo, vUv);
+    base.rgb *= base.rgb; // approximate sRGB -> linear
+    base *= vColor;
+
+    // Tangent-space normal map perturbation
+    float3 N = normalize(vNormal);
+    float3 nSample = tex2D(uNormalTex, vUv).xyz * 2.0 - 1.0;
+    N = normalize(N * nSample.z + vTangent * nSample.x + vBitangent * nSample.y);
+
+    float3 Vvec = uCamPos.xyz - vWorld;
+    float distSq = dot(Vvec, Vvec);
+    float3 V = Vvec * rsqrt(max(distSq, 1e-4));
+
+    // MRAO: r = AO, g = roughness, b = metalness
+    float3 mrao = tex2D(uMRAO, vUv).xyz;
+    float rough = clamp(vMaterial.x * mrao.y, 0.04, 1.0);
+    float metal = clamp(vMaterial.y * mrao.z, 0.0, 1.0);
+    float envInt = vMaterial.z;
+    float ao = mrao.x;
+    float oneMinusRough = 1.0 - rough;
+
+    float shininess = clamp(2.0 / (rough * rough) - 2.0, 2.0, 192.0);
+    float specNorm = (shininess + 8.0) * 0.0397887; // (s+8)/(8*pi)
+
+    float ndv = clamp(dot(N, V), 1e-4, 1.0);
+    float f1 = 1.0 - ndv;
+    float f2 = f1 * f1;
+    float fres = f2 * f2 * f1;
+
+    float3 F0 = lerp(float3(0.04, 0.04, 0.04), base.rgb, metal);
+    float3 F = lerp(F0, float3(1.0, 1.0, 1.0), fres);
+    float3 Fenv = lerp(F0, max(float3(oneMinusRough, oneMinusRough, oneMinusRough), F0), fres);
+    float3 diffColor = base.rgb * (1.0 - metal);
+
+    // Hemisphere ambient
+    float hemiT = N.y * 0.5 + 0.5;
+    float3 hemiCol = lerp(uHemiGnd.rgb, uHemiSky.rgb, hemiT);
+    float3 col = diffColor * hemiCol * ao;
+
+    // Equirectangular reflection HDRI IBL (matches PS3 octahedral/diamond azimuth mapping)
+    float3 R = N * (2.0 * ndv) - V;
+    float denom = abs(R.x) + abs(R.z) + 1e-4;
+    float rx = R.x / denom;
+    float eu = (R.z < 0.0) ? (-0.25 * rx + 0.75) : (0.25 * rx + 0.25);
+    float ev = -0.5 * R.y + 0.5;
+    float3 envSample = tex2D(uEnvMap, float2(eu, ev)).rgb;
+    envSample *= envSample;
+    envSample *= envInt;
+    float3 envLit = lerp(envSample, hemiCol, rough) * Fenv;
+    col += envLit * ao;
+
+    // Directional light
+    float ndl = max(dot(N, uDirDir.xyz), 0.0);
+    float3 H = normalize(uDirDir.xyz + V);
+    float ndh = max(dot(N, H), 1e-4);
+    float specD = pow(ndh, shininess) * specNorm * ndl;
+    col += (diffColor * ndl + F * specD) * uDirCol.rgb;
+
+    // 3 Point lights
+    float specBoost = oneMinusRough * oneMinusRough + 0.5;
+    col += pointLight(vWorld, N, V, diffColor, F, specBoost, uPt0Pos, uPt0Col);
+    col += pointLight(vWorld, N, V, diffColor, F, specBoost, uPt1Pos, uPt1Col);
+    col += pointLight(vWorld, N, V, diffColor, F, specBoost, uPt2Pos, uPt2Col);
+
+    // Emissive
+    float3 emTex = tex2D(uEmissiveTex, vUv).rgb;
+    emTex *= emTex;
+    col += vEmissive.rgb * emTex;
+
+    // Exposure + ACES Filmic Tone Mapping + gamma
+    col *= uCamPos.w;
+    col = (col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.1401);
+    col = sqrt(clamp(col, 1e-4, 1.0));
+
+    // Unlit / Normal-vis overrides
+    if (vEmissive.w >= 0.5) {
+        col = base.rgb + vEmissive.rgb;
+    }
+    if (vMaterial.w >= 0.5) {
+        col = N * 0.5 + 0.5;
+    }
+
+    // Exp2 fog
+    float fogFactor = clamp(exp2(-distSq * uFogCol.w), 0.0, 1.0);
+    col = lerp(uFogCol.rgb, col, fogFactor);
+
+    return float4(col, base.a);
+}
