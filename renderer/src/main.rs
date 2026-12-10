@@ -261,7 +261,7 @@ fn main() -> Result<()> {
             let load_ms = t0.elapsed().as_secs_f64() * 1000.0;
             let setup_ms = host.setup(&flag("--room").unwrap_or_else(|| "local".into()), flag("--seed").map(|v| v.parse()).transpose()?)?;
             let w = host.world.borrow();
-            println!("{}", serde_json::json!({ "engine": "quickjs", "bundle_load_ms": load_ms, "setup_ms": setup_ms, "objects": w.objects.len(), "geometries": w.geometries.len(), "materials": w.materials.len(), "textures": w.textures.len(), "info": host.info }));
+            println!("{}", serde_json::json!({ "engine": host.engine_name(), "bundle_load_ms": load_ms, "setup_ms": setup_ms, "objects": w.objects.len(), "geometries": w.geometries.len(), "materials": w.materials.len(), "textures": w.textures.len(), "info": host.info }));
         }
         "stats" => {
             // Scene characterisation without a GPU: the world is built in the embedded runtime, then the CPU
@@ -279,7 +279,7 @@ fn main() -> Result<()> {
             let prepare_ms = tb.elapsed().as_secs_f64() * 1000.0;
             // Same counts the render stats report (scene.rs `stats`).
             let triangles = sc.stats.get("triangles").map_or(0, |t| *t as u64);
-            println!("{}", serde_json::json!({ "engine": "quickjs", "bundle_load_ms": load_ms, "setup_ms": setup_ms, "prepare_ms": prepare_ms, "objects": w.objects.len(), "geometries": w.geometries.len(), "materials": w.materials.len(), "textures": w.textures.len(), "triangles": triangles, "instances": sc.instances.len(), "instanced_triangles": sc.stats.get("instanced_triangles").copied().unwrap_or(0.0) as u64, "emitters": prep.emitter_tris.len(), "info": host.info }));
+            println!("{}", serde_json::json!({ "engine": host.engine_name(), "bundle_load_ms": load_ms, "setup_ms": setup_ms, "prepare_ms": prepare_ms, "objects": w.objects.len(), "geometries": w.geometries.len(), "materials": w.materials.len(), "textures": w.textures.len(), "triangles": triangles, "instances": sc.instances.len(), "instanced_triangles": sc.stats.get("instanced_triangles").copied().unwrap_or(0.0) as u64, "emitters": prep.emitter_tris.len(), "info": host.info }));
         }
         "edit-check" => {
             // threert-render edit-check <bundle.js> [--assets DIR] --events '[{"type":..,"payload":..}, ..]'

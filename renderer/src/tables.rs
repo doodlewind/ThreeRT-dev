@@ -173,10 +173,11 @@ impl Tables {
             let old = &self.materials[mi as usize];
             let cutout = (gm.uv2[3] > 0.0) != (old.uv2[3] > 0.0);
             let other = (gm.tex1[3] != 0) != (old.tex1[3] != 0) || (gm.layer[0] > 0.0) != (old.layer[0] > 0.0);
+            let empty = scene::material_empty(&gm) != scene::material_empty(old);
             if (cutout || other) && self.moving_mats.contains(&mi) {
                 return Ok(None);
             }
-            if cutout || other {
+            if cutout || other || empty {
                 self.reclassed.push(mi);
                 d.reclassed = true;
             }

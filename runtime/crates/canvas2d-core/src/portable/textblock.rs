@@ -2,9 +2,9 @@
 //! (`text.layout.native`), backed by `cosmic-text` + `swash`.
 use std::cell::RefCell;
 
-use cosmic_text::{Attrs, Buffer, Color, Metrics, Shaping, SwashCache, SwashContent, Weight, Wrap};
+use cosmic_text::{Buffer, Color, Metrics, Shaping, SwashCache, SwashContent, Wrap};
 
-use super::fonts::{self, resolve_family, ParsedFont};
+use super::fonts::{self, ParsedFont};
 
 thread_local! {
     static SWASH: RefCell<SwashCache> = RefCell::new(SwashCache::new());
@@ -59,8 +59,8 @@ impl BlockFont {
         let size = self.parsed.size as f32;
         let lh = self.normal_line_height() as f32;
         let width = fonts::with_font_system(|fs| {
-            let fam = resolve_family(fs, &self.parsed.families);
-            let attrs = Attrs::new().family(fam).weight(Weight(self.parsed.weight.clamp(100, 900))).style(self.parsed.cosmic_style());
+            let Some(face) = fonts::pick_face(fs, &self.parsed) else { return 0.0 };
+            let attrs = face.attrs();
             let mut buf = Buffer::new(fs, Metrics::new(size, lh));
             buf.set_wrap(fs, Wrap::None);
             buf.set_text(fs, line, attrs, Shaping::Advanced);
@@ -85,8 +85,8 @@ impl BlockFont {
         let size = self.parsed.size as f32;
         let lh = self.normal_line_height() as f32;
         let byte_starts: Vec<usize> = fonts::with_font_system(|fs| {
-            let fam = resolve_family(fs, &self.parsed.families);
-            let attrs = Attrs::new().family(fam).weight(Weight(self.parsed.weight.clamp(100, 900))).style(self.parsed.cosmic_style());
+            let Some(face) = fonts::pick_face(fs, &self.parsed) else { return Vec::new() };
+            let attrs = face.attrs();
             let mut buf = Buffer::new(fs, Metrics::new(size, lh));
             buf.set_wrap(fs, Wrap::WordOrGlyph);
             buf.set_size(fs, Some(max_width as f32), None);
@@ -150,12 +150,9 @@ pub fn paint(font: &BlockFont, text: &str, color: [u8; 4], align: u8, box_width:
     let px_lh = (line_h * scale) as f32;
 
     fonts::with_font_system(|fs| {
-        let fam = resolve_family(fs, &font.parsed.families);
-        let attrs = Attrs::new()
-            .family(fam)
-            .weight(Weight(font.parsed.weight.clamp(100, 900)))
-            .style(font.parsed.cosmic_style())
-            .color(Color::rgba(color[0], color[1], color[2], color[3]));
+        // (No face installed: the block stays empty.)
+        let Some(face) = fonts::pick_face(fs, &font.parsed) else { return };
+        let attrs = face.attrs().color(Color::rgba(color[0], color[1], color[2], color[3]));
         SWASH.with(|sc| {
             let mut swash = sc.borrow_mut();
             for (row, (line, line_w)) in lines.iter().zip(&widths).enumerate() {
@@ -210,7 +207,7 @@ pub fn paint(font: &BlockFont, text: &str, color: [u8; 4], align: u8, box_width:
     Some(PaintedBlock { width, height, rgba: pixels, offset: [-pad_x as f32, -pad_y as f32] })
 }
 
-pub(crate) fn blit_glyph(dst: &mut [u8], w: u32, h: u32, gx: i32, gy: i32, img: &cosmic_text::SwashImage, color: [u8; 4]) {
+pub fn blit_glyph(dst: &mut [u8], w: u32, h: u32, gx: i32, gy: i32, img: &cosmic_text::SwashImage, color: [u8; 4]) {
     let gw = img.placement.width as i32;
     let gh = img.placement.height as i32;
     if gw <= 0 || gh <= 0 {

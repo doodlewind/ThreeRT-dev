@@ -139,6 +139,10 @@ export interface MaterialDesc {
   unlit?: boolean;
   /** three.js `vertexColors`: color x the geometry's vertex colours (its `color` attribute). */
   vertexColors?: boolean;
+  /** Architectural thin-walled single-sheet glass (`MeshPhysicalMaterial` `thickness: 0` or `thinWalled: true`). */
+  thinWalled?: boolean;
+  /** three.js `Material.toneMapped` (default true); false scales emission inversely with camera exposure. */
+  toneMapped?: boolean;
 }
 
 export interface TextureDesc {
@@ -311,7 +315,10 @@ interface Bound {
 interface BoundMaterial {
   id: number;
   hot: Float64Array;
-  shader: ShaderBinding | null;
+  shaderFn: MaterialFunction | null;
+  shaderParams: Float64Array;
+  shaderTexs: (Texture | null)[];
+  shaderTexVers: number[];
   maps: (Texture | null)[];
 }
 
@@ -372,6 +379,7 @@ export class SceneBinding {
   private settingsKey = "";
   private readonly trs = new Float32Array(10);
   private readonly scratch = new Float64Array(Math.max(HOT, LIGHT_VALUES));
+  private readonly shaderScratch = new Float64Array(SHADER_PARAMS);
   private readonly changes: SceneChanges = { objects: new Set(), structure: true, added: new Set(), removed: new Set() };
   /** In-place Matrix4 edits have no setter to report a change. Revisit only opted-in objects each sync. */
   private readonly manualWorld = new Set<Object3D>();
@@ -1232,7 +1240,7 @@ export class SceneBinding {
       this.textures.set(t, id);
       t.needsUpdate = false;
       const raw = t instanceof DataTexture;
-      const desc: TextureDesc = { ...(raw || t.data ? {} : { uri: t.uri }), ...(raw ? { size: [t.width, t.height] as Vec2 } : {}), ...(t instanceof StreamTexture ? { stream: t.stream } : {}), srgb: t.colorSpace === "srgb", wrap: t.wrap !== "clamp", repeat: [...t.repeat], offset: [...t.offset] };
+      const desc: TextureDesc = { ...(raw || t.data ? {} : { uri: t.uri }), ...(raw ? { size: [t.width, t.height] as Vec2 } : {}), ...(t instanceof StreamTexture ? { stream: t.stream } : {}), srgb: t.colorSpace === "srgb", wrap: t.wrap !== "clamp", repeat: [t.repeat[0], t.repeat[1]], offset: [t.offset[0], t.offset[1]] };
       this.engine.texture(id, desc, raw ? t.pixels : (t.data ?? null));
     }
     return id;
@@ -1241,15 +1249,51 @@ export class SceneBinding {
   private materialId(m: MeshStandardMaterial): number {
     let bm = this.materials.get(m);
     if (!bm) {
-      bm = { id: this.nextId++, hot: new Float64Array(HOT), shader: null, maps: [] };
+      bm = {
+        id: this.nextId++,
+        hot: new Float64Array(HOT),
+        shaderFn: null,
+        shaderParams: new Float64Array(SHADER_PARAMS),
+        shaderTexs: [],
+        shaderTexVers: [],
+        maps: [],
+      };
       this.materials.set(m, bm);
       this.engine.material(bm.id, this.materialDesc(m, bm));
     }
     return bm.id;
   }
 
+  /** A material function's parameters as the engine takes them (`layoutOf`: 8 vec4), written to `out`. */
+  private packShaderParams(b: ShaderBinding, out: Float64Array): Float64Array {
+    out.fill(0);
+    for (const [name, sl] of this.layoutOf(b.fn).slots) {
+      const v = b.params[name] ?? b.fn.params[name];
+      if (sl.vec) for (let k = 0; k < 4; k++) out[sl.slot * 4 + k] = (v as number[])[k] ?? 0;
+      else out[sl.slot * 4 + sl.comp] = v as number;
+    }
+    return out;
+  }
+
+  /** Whether a material's function binding differs from what the engine has: by the values sent, compared every sync
+   *  (a parameter may be a vector changed in place, which no setter sees), with nothing allocated. */
+  private shaderChanged(s: ShaderBinding | null, bm: BoundMaterial): boolean {
+    if ((s?.fn ?? null) !== bm.shaderFn) return true;
+    if (!s) return false;
+    const sp = this.packShaderParams(s, this.shaderScratch);
+    for (let k = 0; k < SHADER_PARAMS; k++) if (!Object.is(sp[k], bm.shaderParams[k])) return true;
+    const names = s.fn.textures;
+    for (let i = 0; i < names.length; i++) {
+      const t = s.textures[names[i]] ?? null;
+      if (t !== bm.shaderTexs[i] || (t?.version ?? -1) !== bm.shaderTexVers[i]) return true;
+    }
+    // (A texture under a name the function does not have: `shaderBinding` says so.)
+    for (const k in s.textures) if (!names.includes(k)) return true;
+    return false;
+  }
+
   private materialChanged(m: MeshStandardMaterial, bm: BoundMaterial): boolean {
-    if (m.needsUpdate || m.shader !== bm.shader) return true;
+    if (m.needsUpdate || this.shaderChanged(m.shader, bm)) return true;
     const h = hotValues(m, this.scratch);
     for (let k = 0; k < HOT; k++) if (h[k] !== bm.hot[k]) return true;
     for (let k = 0; k < MAP_SLOTS.length; k++) if ((m[MAP_SLOTS[k]] ?? null) !== bm.maps[k]) return true;
@@ -1260,7 +1304,22 @@ export class SceneBinding {
   private materialDesc(m: MeshStandardMaterial, bm: BoundMaterial): MaterialDesc {
     m.needsUpdate = false;
     bm.hot.set(hotValues(m, this.scratch).subarray(0, HOT));
-    bm.shader = m.shader;
+    if (m.shader) {
+      bm.shaderFn = m.shader.fn;
+      bm.shaderParams.set(this.packShaderParams(m.shader, this.shaderScratch));
+      const names = m.shader.fn.textures;
+      bm.shaderTexs.length = names.length;
+      bm.shaderTexVers.length = names.length;
+      for (let i = 0; i < names.length; i++) {
+        const t = m.shader.textures[names[i]] ?? null;
+        bm.shaderTexs[i] = t;
+        bm.shaderTexVers[i] = t?.version ?? -1;
+      }
+    } else {
+      bm.shaderFn = null;
+      bm.shaderTexs.length = 0;
+      bm.shaderTexVers.length = 0;
+    }
     bm.maps = MAP_SLOTS.map((k) => m[k] ?? null);
     if (m instanceof MeshPhysicalMaterial) bm.maps.push(m.transmissionMap);
     const d: MaterialDesc = {
@@ -1277,6 +1336,7 @@ export class SceneBinding {
     if (m.side === 1) compatNote("unsupported", "BackSide (drawn double-sided)");
     if (m.wireframe) compatNote("unsupported", "wireframe materials (drawn solid)");
     if (m.vertexColors) d.vertexColors = true;
+    if (!m.toneMapped) d.toneMapped = false;
     for (const k of MAP_SLOTS) {
       const tid = this.textureId(m[k]);
       if (tid !== undefined) d[k] = tid;
@@ -1287,6 +1347,7 @@ export class SceneBinding {
     if (m.shader) d.shader = this.shaderBinding(m.shader);
     if (m instanceof MeshPhysicalMaterial) {
       Object.assign(d, { clearcoat: m.clearcoat, clearcoatRoughness: m.clearcoatRoughness, transmission: m.transmission, ior: m.ior, specularIntensity: m.specularIntensity });
+      if (m.effectiveThinWalled) d.thinWalled = true;
       const tid = this.textureId(m.transmissionMap);
       if (tid !== undefined) d.transmissionMap = tid;
     }
@@ -1557,13 +1618,7 @@ export class SceneBinding {
   }
 
   private shaderBinding(b: ShaderBinding): MaterialDesc["shader"] {
-    const l = this.layoutOf(b.fn);
-    const params = new Array<number>(32).fill(0);
-    for (const [name, sl] of l.slots) {
-      const v = b.params[name] ?? b.fn.params[name];
-      if (sl.vec) (v as number[]).forEach((x, k) => (params[sl.slot * 4 + k] = x));
-      else params[sl.slot * 4 + sl.comp] = v as number;
-    }
+    const params = Array.from(this.packShaderParams(b, this.shaderScratch));
     for (const k of Object.keys(b.textures)) if (!b.fn.textures.includes(k)) throw new Error(`material function ${b.fn.name}: unknown texture ${k}`);
     return { id: b.fn.name, params, textures: b.fn.textures.map((t) => this.textureId(b.textures[t] ?? null) ?? null) };
   }
@@ -1690,16 +1745,20 @@ export class SceneBinding {
   }
 }
 
-const HOT = 11;
+const HOT = 13;
 /** Material parameters compared every sync (cheap; anything else needs `needsUpdate`), written to `out`. */
 function hotValues(m: MeshStandardMaterial, out: Float64Array): Float64Array {
   out[0] = m.color.r; out[1] = m.color.g; out[2] = m.color.b;
   out[3] = m.emissive.r; out[4] = m.emissive.g; out[5] = m.emissive.b;
   out[6] = m.emissiveIntensity; out[7] = m.roughness; out[8] = m.metalness; out[9] = m.opacity;
-  out[10] = m.side === "double" ? 1 : 0;
+  out[10] = m.doubleSided ? 1 : 0;
+  out[11] = m.toneMapped ? 1 : 0;
+  out[12] = m instanceof MeshPhysicalMaterial && m.effectiveThinWalled ? 1 : 0;
   return out;
 }
 
+/** A material function's parameters: 8 vec4 (`layoutOf`). */
+const SHADER_PARAMS = 32;
 const LIGHT_VALUES = 16;
 /** Everything `lightDesc` sends, as numbers (compared every sync), written to `out`. */
 function lightValues(l: Light, out: Float64Array): Float64Array {

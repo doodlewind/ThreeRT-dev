@@ -300,6 +300,14 @@ pub struct Material {
     /// three.js `vertexColors`: the color is multiplied by the geometry's vertex colours (F_VCOLOR).
     #[serde(default)]
     pub vertex_colors: bool,
+    /// Thin-walled glass (`MeshPhysicalMaterial` `thickness: 0` or `thinWalled: true`): dual-interface Air-Glass-Air
+    /// Fresnel reflectance without refraction bending (MAT_THIN_WALLED).
+    #[serde(default)]
+    pub thin_walled: bool,
+    /// three.js `Material.toneMapped` (default true): when false, emitted / unlit radiance is pre-divided by the
+    /// frame's exposure scale so display brightness stays constant across day/night auto-exposure (MAT_NO_TONEMAP).
+    #[serde(default = "yes")]
+    pub tone_mapped: bool,
 }
 
 // ------------------------------------------------------------------------------------------------

@@ -194,6 +194,23 @@ export interface GeometryGroup {
   materialIndex: number;
 }
 
+export type IndexArray = Uint32Array & {
+  readonly array: Uint32Array;
+  readonly count: number;
+  readonly itemSize: 1;
+};
+
+function asIndexArray(arr: Uint32Array): IndexArray {
+  if (!("itemSize" in arr)) {
+    Object.defineProperties(arr, {
+      array: { get(this: Uint32Array) { return this; } },
+      count: { get(this: Uint32Array) { return this.length; } },
+      itemSize: { value: 1 },
+    });
+  }
+  return arr as IndexArray;
+}
+
 export class BufferGeometry {
   readonly isBufferGeometry = true;
   readonly uuid = `geom${++geometryIds}`;
@@ -207,8 +224,14 @@ export class BufferGeometry {
   parameters: Record<string, number | boolean> = {};
   /** three.js: the vertex attributes by name (`position`, `normal`, `uv`; others are kept, not drawn). */
   attributes: Record<string, BufferAttribute> = {};
-  /** Triangle indices (the DSL's: a Uint32Array; three.js's `index` attribute is `getIndex()`). Empty: not indexed. */
-  index: Uint32Array = new Uint32Array();
+  private _index: IndexArray = asIndexArray(new Uint32Array());
+  /** Triangle indices (the DSL's: a Uint32Array; also carries `.array` / `.count` / `.itemSize` for three.js code). Empty: not indexed. */
+  get index(): IndexArray {
+    return this._index;
+  }
+  set index(v: Uint32Array) {
+    this._index = asIndexArray(v instanceof Uint32Array ? v : Uint32Array.from(v));
+  }
   groups: GeometryGroup[] = [];
   boundingBox: Box3 | null = null;
   boundingSphere: Sphere | null = null;
@@ -914,3 +937,97 @@ export class DodecahedronGeometry extends PolyhedronGeometry {
       [3, 11, 7, 3, 7, 15, 3, 15, 13, 7, 19, 17, 7, 17, 6, 7, 6, 15, 17, 4, 8, 17, 8, 10, 17, 10, 6, 8, 0, 16, 8, 16, 2, 8, 2, 10, 0, 12, 1, 0, 1, 18, 0, 18, 16, 6, 10, 2, 6, 2, 13, 6, 13, 15, 2, 16, 18, 2, 18, 3, 2, 3, 13, 18, 1, 9, 18, 9, 11, 18, 11, 3, 4, 14, 12, 4, 12, 0, 4, 0, 8, 11, 9, 5, 11, 5, 19, 11, 19, 7, 19, 5, 14, 19, 14, 4, 19, 4, 17, 1, 12, 14, 1, 14, 5, 1, 5, 9], radius, detail);
   }
 }
+
+/**
+ * Merges an array of `BufferGeometry` instances into one (three.js `BufferGeometryUtils.mergeGeometries`).
+ * Handles all-indexed, all-non-indexed, and mixed indexed/non-indexed inputs cleanly, auto-filling missing normals
+ * and zero UVs when combining heterogeneous primitives; when `useGroups` is true, creates one `GeometryGroup` per
+ * input geometry (`materialIndex = i`) for multi-material meshes.
+ */
+export function mergeGeometries(geometries: readonly BufferGeometry[], useGroups = false): BufferGeometry | null {
+  if (!geometries.length) return null;
+  let totalVerts = 0;
+  let anyIndexed = false;
+  let totalIndices = 0;
+  const attrMeta = new Map<string, { itemSize: number; normalized: boolean }>();
+
+  for (const g of geometries) {
+    if (!g.attributes.position) return null;
+    const vc = g.vertexCount;
+    totalVerts += vc;
+    if (g.index.length > 0) anyIndexed = true;
+    totalIndices += g.index.length > 0 ? g.index.length : vc - (vc % 3);
+    for (const [name, attr] of Object.entries(g.attributes)) {
+      const prev = attrMeta.get(name);
+      if (!prev) attrMeta.set(name, { itemSize: attr.itemSize, normalized: attr.normalized });
+      else if (prev.itemSize !== attr.itemSize) return null;
+    }
+  }
+
+  const out = new BufferGeometry();
+  const mergedAttrs = new Map<string, Float32Array>();
+  for (const [name, meta] of attrMeta) {
+    mergedAttrs.set(name, new Float32Array(totalVerts * meta.itemSize));
+  }
+  const mergedIndex = anyIndexed ? new Uint32Array(totalIndices) : null;
+
+  let vertOffset = 0;
+  let idxOffset = 0;
+  for (let gi = 0; gi < geometries.length; gi++) {
+    const g = geometries[gi];
+    const vc = g.vertexCount;
+    const needAutoNormal = attrMeta.has("normal") && !g.attributes.normal;
+    let fallbackNormals: Float32Array | null = null;
+    if (needAutoNormal) {
+      const tmp = new BufferGeometry();
+      tmp.positions = g.positions;
+      tmp.index = g.triangleIndices();
+      fallbackNormals = tmp.computeVertexNormals().normals;
+    }
+    for (const [name, meta] of attrMeta) {
+      const dst = mergedAttrs.get(name)!;
+      const src = g.attributes[name];
+      const base = vertOffset * meta.itemSize;
+      if (src) {
+        if (src.normalized && !(src.array instanceof Float32Array)) {
+          for (let v = 0; v < vc; v++) {
+            for (let k = 0; k < meta.itemSize; k++) dst[base + v * meta.itemSize + k] = src.getComponent(v, k);
+          }
+        } else {
+          dst.set(src.array.subarray(0, vc * meta.itemSize), base);
+        }
+      } else if (name === "normal" && fallbackNormals) {
+        dst.set(fallbackNormals.subarray(0, vc * 3), base);
+      } else if (name === "color" && meta.itemSize >= 3) {
+        for (let v = 0; v < vc; v++) {
+          for (let k = 0; k < meta.itemSize; k++) dst[base + v * meta.itemSize + k] = 1;
+        }
+      }
+    }
+
+    const triCount = g.index.length > 0 ? g.index.length : vc - (vc % 3);
+    if (mergedIndex) {
+      if (g.index.length > 0) {
+        for (let k = 0; k < g.index.length; k++) mergedIndex[idxOffset + k] = g.index[k] + vertOffset;
+      } else {
+        for (let k = 0; k < triCount; k++) mergedIndex[idxOffset + k] = vertOffset + k;
+      }
+    }
+    if (useGroups) {
+      out.groups.push({ start: anyIndexed ? idxOffset : vertOffset, count: triCount, materialIndex: gi });
+    }
+    vertOffset += vc;
+    idxOffset += triCount;
+  }
+
+  for (const [name, arr] of mergedAttrs) {
+    const meta = attrMeta.get(name)!;
+    out.setAttribute(name, new BufferAttribute(arr, meta.itemSize, false));
+  }
+  if (mergedIndex) out.index = mergedIndex;
+  out.needsUpdate = false;
+  return out;
+}
+
+/** Alias for three.js r125–r150 callers (`BufferGeometryUtils.mergeBufferGeometries`). */
+export const mergeBufferGeometries = mergeGeometries;

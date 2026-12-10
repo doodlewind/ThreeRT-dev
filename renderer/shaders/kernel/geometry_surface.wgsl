@@ -276,7 +276,7 @@ fn glass_tr(o_in: vec3<f32>, d: vec3<f32>, tmax: f32, sky: bool) -> vec3<f32> {
         let g = glass_hit(h, d, t0);
         if (g.share > 0.0) {
             tr *= g.share * g.tint;
-            odd = !odd;
+            if (!g.thin) { odd = !odd; }
         }
         o = offset_origin(o + d * h.t, select(g.ng, -g.ng, dot(g.ng, d) < 0.0));
         left -= h.t;
@@ -299,12 +299,12 @@ fn light_vis(shadows: bool, o: vec3<f32>, d: vec3<f32>, tmax: f32, rd: u32) -> v
 // transmission takes at that angle (transmission (x its texture) x (1 - a Schlick specular albedo); 0: not glass), its
 // tint (base colour x texture: what the transmission lobe passes), and whether a ray from that side is totally
 // reflected.
-struct GlassAt { ng: vec3<f32>, share: f32, tir: bool, tint: vec3<f32> };
+struct GlassAt { ng: vec3<f32>, share: f32, tir: bool, thin: bool, tint: vec3<f32> };
 
 // `glass_at` of any hit: procedural surfaces are opaque (`surface_proc`). (Kept out of glass_at itself: there, even
 // compiled out, it changed how Metal compiled the glass path, and glass scenes rendered 0.08 % of values differently.)
 fn glass_hit(h: Hit, d: vec3<f32>, t: f32) -> GlassAt {
-    if (is_proc(h)) { return GlassAt(proc_normal(h), 0.0, false, vec3<f32>(1.0)); }
+    if (is_proc(h)) { return GlassAt(proc_normal(h), 0.0, false, false, vec3<f32>(1.0)); }
     return glass_at(h, d, t);
 }
 
@@ -322,7 +322,7 @@ fn glass_at(h: Hit, d: vec3<f32>, t: f32) -> GlassAt {
         side = inst_sign(r);
     }
     let m = material_at(material_of(a, h.inst));
-    var g = GlassAt(normalize(cross(e1, e2)) * side, 0.0, false, vec3<f32>(1.0));
+    var g = GlassAt(normalize(cross(e1, e2)) * side, 0.0, false, (m.tex1.z & MAT_THIN_WALLED) != 0, vec3<f32>(1.0));
     var tr = clamp(m.layer.x, 0.0, 1.0) * (1.0 - clamp(m.params.x, 0.0, 1.0));
     if (tr <= 0.0) { return g; }
     g.tint = m.base_color.rgb;
@@ -338,15 +338,16 @@ fn glass_at(h: Hit, d: vec3<f32>, t: f32) -> GlassAt {
     let c = abs(dot(g.ng, d));
     let ior = max(m.layer.y, 1.0001);
     let eta = select(1.0 / ior, ior, dot(g.ng, d) > 0.0);
-    g.tir = eta * eta * (1.0 - c * c) >= 1.0;
+    g.tir = !g.thin && eta * eta * (1.0 - c * c) >= 1.0;
     // (Schlick from either side, no total reflection: the ray goes straight where the light it stands for refracts,
     // glass_tr. With the dielectric's own reflectance a surface seen past the critical angle let the whole sky
     // through: water/furnace 1.16.)
     let r = (ior - 1.0) / (ior + 1.0);
     let f0 = r * r;
+    let f0_eff = select(f0, (2.0 * f0) / (1.0 + f0), g.thin);
     // What the interface lets through: all but the specular lobe's directional albedo at this roughness and angle (as
     // `lobes` has it: `spec_terms`).
-    g.share = tr * (1.0 - spec_terms(vec3<f32>(f0), energy_lookup(clamp(m.params.y, 0.02, 1.0), c), P.misc.z).e.x);
+    g.share = tr * (1.0 - spec_terms(vec3<f32>(f0_eff), energy_lookup(clamp(m.params.y, 0.02, 1.0), c), P.misc.z).e.x);
     return g;
 }
 
@@ -478,9 +479,10 @@ struct Surface {
     card: bool,
     // Shading changes over time (animated emission, rain ripples): the live viewport keeps a short history here.
     anim: bool,
-    // Glass (transmission share, index of refraction) and clearcoat (amount, perceptual roughness).
+    // Glass (transmission share, index of refraction, thin-walled sheet) and clearcoat (amount, perceptual roughness).
     transmission: f32,
     ior: f32,
+    thin: bool,
     coat: f32,
     coat_rough: f32,
 };
@@ -637,6 +639,16 @@ fn mat_in_at(ti: u32, inst: u32, part: u32, u: f32, v: f32, view: vec3<f32>, lod
                  object_at(oi * OBJECT_STRIDE + 2u));
 }
 
+// three.js `toneMapped: false` (MAT_NO_TONEMAP): what such a material shows is a display value, so where the camera
+// sees it its emission is divided by the frame's exposure scale (P.misc.y) and the exposure that follows gives the
+// value back. Only there. The light it sheds is its emission as the scene states it, whether a bounce finds it or an
+// emitter sample does (the two are weighed against each other, and the emitter table's weights are made from the
+// same value): scaled, a sign would light a street by day as thousands of its own power.
+fn no_tonemap_scale(m: Material) -> f32 {
+    if ((m.tex1.z & MAT_NO_TONEMAP) != 0 && P.misc.y > 0.0) { return 1.0 / max(P.misc.y, 1e-6); }
+    return 1.0;
+}
+
 fn mat_base(m: Material) -> MatOut {
     return MatOut(m.base_color.rgb, m.params.y, m.params.x, m.params.z, m.emissive.rgb, vec3<f32>(0.0, 1.0, 0.0), m.base_color.a, false);
 }
@@ -750,7 +762,8 @@ fn surface(o: vec3<f32>, d: vec3<f32>, h: Hit, width: f32) -> Surface {
     var s: Surface;
     s.p = p;
     s.front = front;
-    s.card = m.tex1.z == MAT_EMITTER_CARD;
+    s.card = (m.tex1.z & MAT_EMITTER_CARD) != 0;
+    s.thin = false;
     var base = m.base_color.rgb;
     if (has(F_TINT)) { base *= obj_tint(object_of(a)); }
     if (has(F_VCOLOR) && m.uv.w > 0.0) { base *= vcolor(i, h.u, h.v); }
@@ -769,9 +782,13 @@ fn surface(o: vec3<f32>, d: vec3<f32>, h: Hit, width: f32) -> Surface {
         }
     }
     s.emissive = emission(m, uv, lod) * obj_power(a);
-    // three.js MeshBasicMaterial: its colour to camera rays and mirror-like paths, lit by nothing, lighting nothing.
-    if (has(F_UNLIT) && m.tex1.z == MAT_UNLIT) {
+    // Where what the surface shows is a display value (`no_tonemap_scale`): to the camera's own ray.
+    var shown = cur_depth == 0u;
+    // three.js MeshBasicMaterial: its colour to camera rays and mirror-like paths, lit by nothing, lighting nothing
+    // (so shown wherever it shows at all).
+    if (has(F_UNLIT) && (m.tex1.z & MAT_UNLIT) != 0) {
         s.emissive = select(vec3<f32>(0.0), base, cur_depth == 0u || mirror_path);
+        shown = true;
         base = vec3<f32>(0.0);
         spec = 0.0;
         metal = 0.0;
@@ -834,6 +851,7 @@ fn surface(o: vec3<f32>, d: vec3<f32>, h: Hit, width: f32) -> Surface {
             nvar_a2 *= clamp(length(n - ng) / max(pn_dev, 1e-4), 0.0, 1.0);
         }
     }
+    if (shown) { s.emissive *= no_tonemap_scale(m); }
     if (nvar_a2 > 0.0 && !(has(F_GLASS) && m.layer.x > 0.0 && rough < GLASS_DELTA)) {
         let rc = clamp(rough, 0.02, 1.0);
         let a2_new = min(rc * rc * rc * rc + nvar_a2, 0.25);
@@ -845,6 +863,7 @@ fn surface(o: vec3<f32>, d: vec3<f32>, h: Hit, width: f32) -> Surface {
         // glTF transmissionTexture (R), its index + 1 in uv.z.
         if (has(F_TEX) && m.uv.z > 0.5) { s.transmission *= tex(i32(m.uv.z) - 1, uv, lod).r; }
         s.ior = max(m.layer.y, 1.0001);
+        s.thin = (m.tex1.z & MAT_THIN_WALLED) != 0;
     }
     // After a non-mirror scattering bounce, bound secondary opaque non-delta microfacet lobes away from mirror
     // sharpness so glossy-after-rough bounces do not produce isolated 1-spp spikes (leaving transmissive glass and
@@ -883,6 +902,7 @@ fn surface_proc(o: vec3<f32>, d: vec3<f32>, h: Hit, width: f32) -> Surface {
     s.p = p;
     s.front = front;
     s.card = false;
+    s.thin = false;
     var base = m.base_color.rgb;
     if (has(F_TINT)) { base *= obj_tint(oi); }
     var rough = m.params.y;
@@ -906,6 +926,7 @@ fn surface_proc(o: vec3<f32>, d: vec3<f32>, h: Hit, width: f32) -> Surface {
         n = f.normal;
         s.anim = s.anim || any(f.emissive > vec3<f32>(0.0)) || f.animated;
     }
+    if (cur_depth == 0u) { s.emissive *= no_tonemap_scale(m); }
     if (LIVE && approx(A_PATH_REG) && cur_depth >= 1u && !mirror_path && !(metal >= 0.99 && rough < DELTA_ROUGHNESS)) {
         rough = max(rough, min(0.16 * f32(cur_depth), 0.42));
     }

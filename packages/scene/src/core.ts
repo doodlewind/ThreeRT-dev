@@ -1174,30 +1174,93 @@ export class PostFunction {
   }
   /** Binding for `scene.post.shader`: parameter overrides. */
   with(params: Partial<Record<string, number | Vec4Like>> = {}): PostBinding {
-    return { fn: this, params };
+    return makeParamBinding({ fn: this, params: { ...params } });
   }
+}
+
+export interface UniformSlot<T = number | Vec4Like> {
+  value: T;
 }
 
 export interface PostBinding {
   fn: PostFunction;
   params: Partial<Record<string, number | Vec4Like>>;
+  uniforms?: Record<string, UniformSlot>;
+  set?(params: Partial<Record<string, number | Vec4Like>>): PostBinding;
 }
 
 // ---------------------------------------------------------------------------------------------
 // Textures & materials
 
+export type TextureColorSpace = "srgb" | "linear" | "srgb-linear" | "";
+
+export type UVTuple = [number, number] & {
+  x: number;
+  y: number;
+  set(x: number, y: number): UVTuple;
+  copy(v: { x: number; y: number } | readonly [number, number]): UVTuple;
+};
+
+function uvPair(x: number, y: number): UVTuple {
+  const a = [x, y] as unknown as UVTuple;
+  Object.defineProperties(a, {
+    x: { get(this: number[]) { return this[0]; }, set(this: number[], v: number) { this[0] = v; } },
+    y: { get(this: number[]) { return this[1]; }, set(this: number[], v: number) { this[1] = v; } },
+    set: { value(this: UVTuple, nx: number, ny: number) { this[0] = nx; this[1] = ny; return this; } },
+    copy: {
+      value(this: UVTuple, v: { x: number; y: number } | readonly [number, number]) {
+        if (Array.isArray(v)) { this[0] = v[0]; this[1] = v[1]; }
+        else { this[0] = (v as { x: number }).x; this[1] = (v as { y: number }).y; }
+        return this;
+      },
+    },
+  });
+  return a;
+}
+
 export class Texture {
+  readonly isTexture = true;
   readonly uuid = `tex${++uid}`;
   uri: string;
-  colorSpace: "srgb" | "linear";
-  repeat: [number, number] = [1, 1];
-  offset: [number, number] = [0, 0];
+  colorSpace: TextureColorSpace;
+  private _repeat: UVTuple = uvPair(1, 1);
+  private _offset: UVTuple = uvPair(0, 0);
   wrap: "repeat" | "clamp" = "repeat";
+  magFilter = 1006;
+  minFilter = 1008;
+  anisotropy = 1;
+  flipY = true;
+  generateMipmaps = true;
   /** Raw bytes for generated textures (PNG); external textures are fetched from `uri`. */
   data?: Uint8Array;
   /** Number of times the texture was marked for upload, as in three.js. */
   version = 0;
   private dirty = false;
+  get repeat(): UVTuple {
+    return this._repeat;
+  }
+  set repeat(v: [number, number] | UVTuple) {
+    this._repeat = uvPair(v[0], v[1]);
+  }
+  get offset(): UVTuple {
+    return this._offset;
+  }
+  set offset(v: [number, number] | UVTuple) {
+    this._offset = uvPair(v[0], v[1]);
+  }
+  /** three.js `wrapS` / `wrapT` (1000 = RepeatWrapping, 1001 = ClampToEdgeWrapping). */
+  get wrapS(): number {
+    return this.wrap === "clamp" ? 1001 : 1000;
+  }
+  set wrapS(v: number | "repeat" | "clamp") {
+    this.wrap = v === 1001 || v === "clamp" ? "clamp" : "repeat";
+  }
+  get wrapT(): number {
+    return this.wrap === "clamp" ? 1001 : 1000;
+  }
+  set wrapT(v: number | "repeat" | "clamp") {
+    this.wrap = v === 1001 || v === "clamp" ? "clamp" : "repeat";
+  }
   /** Set after changing a texture the engine already has (new data / uri / repeat). */
   get needsUpdate(): boolean {
     return this.dirty;
@@ -1206,7 +1269,8 @@ export class Texture {
     if (value === true) this.version++;
     this.dirty = value;
   }
-  constructor(uri: string, colorSpace: "srgb" | "linear" = "srgb") {
+  dispose(): void {}
+  constructor(uri: string, colorSpace: TextureColorSpace = "srgb") {
     this.uri = uri;
     this.colorSpace = colorSpace;
   }
@@ -1237,6 +1301,9 @@ export interface MeshStandardMaterialParameters {
   flatShading?: boolean;
   wireframe?: boolean;
   vertexColors?: boolean;
+  /** three.js `Material.toneMapped` (default true). When false, emission compensates for camera exposure so brake lights,
+   *  neon signs, and 3D indicators maintain consistent perceptual brightness across day/night exposure ranges. */
+  toneMapped?: boolean;
 }
 
 /** three.js material sides (`material.side`). */
@@ -1276,8 +1343,10 @@ export class MeshStandardMaterial {
   flatShading = false;
   /** three.js; not drawn (noted `unsupported`). */
   wireframe = false;
-  /** three.js: the geometry's `color` attribute; not drawn yet (noted `unsupported`). */
+  /** three.js: the geometry's `color` attribute. */
   vertexColors = false;
+  /** three.js `Material.toneMapped`: when false, surface emission scales inversely with camera exposure. */
+  toneMapped = true;
   userData: Record<string, unknown> = {};
   /** Alpha cutout threshold on map alpha x opacity (0 = opaque), like three.js (material functions: their opacity). */
   alphaTest = 0;
@@ -1297,7 +1366,7 @@ export class MeshStandardMaterial {
   setValues(params: MeshPhysicalMaterialParameters): this {
     for (const [k, v] of Object.entries(params)) {
       if (v === undefined) continue;
-      if (k === "color" || k === "emissive" || k === "specular") (this as unknown as Record<string, Color>)[k] = new Color(v as ColorLike);
+      if (k === "color" || k === "emissive" || k === "specular" || k === "attenuationColor") (this as unknown as Record<string, Color>)[k] = new Color(v as ColorLike);
       else (this as unknown as Record<string, unknown>)[k] = v;
     }
     return this;
@@ -1362,6 +1431,13 @@ export interface MeshPhysicalMaterialParameters extends MeshStandardMaterialPara
   /** Sets `ior` (three.js): 0..1, 0.5 = ior 1.5. */
   reflectivity?: number;
   specularIntensity?: number;
+  /** three.js dielectric slab thickness (m). `thickness: 0` models architectural thin-walled single-sheet glass
+   *  (dual-interface Fresnel reflectance, unbent straight-through transmission); `thickness > 0` models a solid refractive volume. */
+  thickness?: number;
+  /** Explicit OpenPBR / PBRT thin-walled dielectric switch (overrides `thickness === 0` inference when set). */
+  thinWalled?: boolean;
+  attenuationColor?: ColorLike;
+  attenuationDistance?: number;
 }
 
 type Vec4Like = [number, number, number, number];
@@ -1389,7 +1465,7 @@ export class MaterialFunction {
   }
   /** Binding for a material: parameter overrides + textures by slot name. */
   with(params: Partial<Record<string, number | Vec4Like>> = {}, textures: Record<string, Texture> = {}): ShaderBinding {
-    return { fn: this, params, textures };
+    return makeShaderBinding(this, { ...params }, { ...textures });
   }
 }
 
@@ -1397,6 +1473,60 @@ export interface ShaderBinding {
   fn: MaterialFunction;
   params: Partial<Record<string, number | Vec4Like>>;
   textures: Record<string, Texture>;
+  uniforms?: Record<string, UniformSlot>;
+  set?(params: Partial<Record<string, number | Vec4Like>>, textures?: Record<string, Texture>): ShaderBinding;
+}
+
+function makeUniformProxy(fnParams: Record<string, number | Vec4Like>, overrides: Partial<Record<string, number | Vec4Like>>): Record<string, UniformSlot> {
+  const u: Record<string, UniformSlot> = {};
+  for (const key of Object.keys(fnParams)) {
+    const slot = {} as UniformSlot;
+    Object.defineProperty(slot, "value", {
+      enumerable: true,
+      get: () => (overrides[key] ?? fnParams[key]) as number | Vec4Like,
+      set: (v: number | Vec4Like) => {
+        overrides[key] = v;
+      },
+    });
+    u[key] = slot;
+  }
+  return u;
+}
+
+function makeParamBinding<T extends { fn: { params: Record<string, number | Vec4Like> }; params: Partial<Record<string, number | Vec4Like>> }>(
+  b: T,
+): T & { uniforms: Record<string, UniformSlot>; set(p: Partial<Record<string, number | Vec4Like>>): T } {
+  const uniforms = makeUniformProxy(b.fn.params, b.params);
+  Object.defineProperties(b, {
+    uniforms: { value: uniforms },
+    set: {
+      value(p: Partial<Record<string, number | Vec4Like>>) {
+        Object.assign(b.params, p);
+        return b;
+      },
+    },
+  });
+  return b as T & { uniforms: Record<string, UniformSlot>; set(p: Partial<Record<string, number | Vec4Like>>): T };
+}
+
+function makeShaderBinding(
+  fn: MaterialFunction,
+  params: Partial<Record<string, number | Vec4Like>>,
+  textures: Record<string, Texture>,
+): ShaderBinding {
+  const b: ShaderBinding = { fn, params, textures };
+  const uniforms = makeUniformProxy(fn.params, b.params);
+  Object.defineProperties(b, {
+    uniforms: { value: uniforms },
+    set: {
+      value(nextParams: Partial<Record<string, number | Vec4Like>> = {}, nextTextures?: Record<string, Texture>) {
+        Object.assign(b.params, nextParams);
+        if (nextTextures) Object.assign(b.textures, nextTextures);
+        return b;
+      },
+    },
+  });
+  return b;
 }
 
 export class MeshPhysicalMaterial extends MeshStandardMaterial {
@@ -1409,6 +1539,18 @@ export class MeshPhysicalMaterial extends MeshStandardMaterial {
   transmissionMap: Texture | null = null;
   ior = 1.5;
   specularIntensity = 1;
+  /** three.js slab thickness (m). Unset (the default here, where three.js has `0`): the mesh is the glass's volume and
+   *  rays refract through it, which is what a closed mesh needs. `0`: a single sheet standing for a thin pane
+   *  (`effectiveThinWalled`). A value above 0 is kept and reads as a volume, as unset does. */
+  thickness?: number;
+  /** Explicit thin-walled dielectric switch; overrides `thickness === 0` when defined. */
+  thinWalled?: boolean;
+  attenuationColor = new Color(0xffffff);
+  attenuationDistance = Infinity;
+  /** Effective thin-walled flag sent to the path tracer (`thinWalled ?? (thickness === 0)`). */
+  get effectiveThinWalled(): boolean {
+    return this.thinWalled ?? this.thickness === 0;
+  }
   /** The dielectric's reflectance as three.js has it: `ior` mapped to 0..1 (0.5 = ior 1.5); setting it sets `ior`. */
   get reflectivity(): number {
     return Math.min(Math.max((2.5 * (this.ior - 1)) / (this.ior + 1), 0), 1);
@@ -2627,17 +2769,191 @@ export function vec3(v: Vector3 | Color): Vec3 {
   return v instanceof Vector3 ? [v.x, v.y, v.z] : [v.r, v.g, v.b];
 }
 
-/** Texture generated in code: RGBA8 pixels, handed to the engine as they are. */
+export type RawPixelData = Uint8Array | Uint8ClampedArray | Float32Array;
+
+function normalizeRgbaPixels(raw: RawPixelData, width: number, height: number): Uint8Array {
+  const n = width * height;
+  if (raw instanceof Float32Array) {
+    let clamped = false;
+    const toByte = (v: number): number => {
+      if (!(v >= -1e-3 && v <= 1 + 1e-3)) clamped = true;
+      return Math.round(Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0)) * 255);
+    };
+    if (raw.length === n * 4) {
+      const out = new Uint8Array(n * 4);
+      for (let i = 0; i < raw.length; i++) out[i] = toByte(raw[i]);
+      if (clamped) compatNote("unsupported", "DataTexture Float32Array values outside 0..1 (clamped: a texture holds 8 bits a channel)");
+      return out;
+    }
+    if (raw.length === n * 3) {
+      const out = new Uint8Array(n * 4);
+      for (let p = 0; p < n; p++) {
+        out[p * 4] = toByte(raw[p * 3]);
+        out[p * 4 + 1] = toByte(raw[p * 3 + 1]);
+        out[p * 4 + 2] = toByte(raw[p * 3 + 2]);
+        out[p * 4 + 3] = 255;
+      }
+      if (clamped) compatNote("unsupported", "DataTexture Float32Array values outside 0..1 (clamped: a texture holds 8 bits a channel)");
+      return out;
+    }
+    throw new RangeError(`DataTexture: ${raw.length} floats are not ${width}x${height} RGBA/RGB pixels`);
+  }
+  const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+  if (bytes.length === n * 4) return bytes;
+  if (bytes.length === n * 3) {
+    const out = new Uint8Array(n * 4);
+    for (let p = 0; p < n; p++) {
+      out[p * 4] = bytes[p * 3];
+      out[p * 4 + 1] = bytes[p * 3 + 1];
+      out[p * 4 + 2] = bytes[p * 3 + 2];
+      out[p * 4 + 3] = 255;
+    }
+    return out;
+  }
+  throw new RangeError(`DataTexture: ${bytes.length} bytes are not ${width}x${height} RGBA8 pixels`);
+}
+
+/**
+ * Texture generated in code: RGBA8 pixels, handed to the engine as they are.
+ * Accepts both ThreeRT's `(width, height, data, colorSpace?)` signature and three.js's
+ * `(data, width, height, format?, type?, mapping?, wrapS?, wrapT?, magFilter?, minFilter?, anisotropy?, colorSpace?)`
+ * signature, with `Uint8Array`, `Uint8ClampedArray`, or `Float32Array` pixel arrays.
+ */
 export class DataTexture extends Texture {
-  readonly width: number;
-  readonly height: number;
-  readonly pixels: Uint8Array;
-  constructor(width: number, height: number, rgba: Uint8Array, colorSpace: "srgb" | "linear" = "srgb") {
-    super(`generated:${width}x${height}`, colorSpace);
-    if (rgba.length !== width * height * 4) throw new RangeError(`DataTexture: ${rgba.length} bytes are not ${width}x${height} RGBA8 pixels`);
+  readonly isDataTexture = true;
+  width: number;
+  height: number;
+  pixels: Uint8Array;
+  image: { data: Uint8Array; width: number; height: number };
+  constructor(width: number, height: number, rgba: RawPixelData, colorSpace?: TextureColorSpace);
+  constructor(
+    data: RawPixelData,
+    width: number,
+    height: number,
+    formatOrColorSpace?: number | TextureColorSpace,
+    type?: number,
+    mapping?: number,
+    wrapS?: number,
+    wrapT?: number,
+    magFilter?: number,
+    minFilter?: number,
+    anisotropy?: number,
+    colorSpace?: TextureColorSpace,
+  );
+  constructor(
+    a: number | RawPixelData,
+    b: number,
+    c: number | RawPixelData,
+    d?: number | TextureColorSpace,
+    _type?: number,
+    _mapping?: number,
+    wrapS?: number,
+    wrapT?: number,
+    magFilter?: number,
+    minFilter?: number,
+    anisotropy?: number,
+    colorSpace12?: TextureColorSpace,
+  ) {
+    let width: number;
+    let height: number;
+    let raw: RawPixelData;
+    let cs: TextureColorSpace;
+    if (typeof a === "number") {
+      width = a;
+      height = b;
+      raw = c as RawPixelData;
+      cs = typeof d === "string" ? d : "srgb";
+    } else {
+      raw = a;
+      width = b;
+      height = c as number;
+      cs = typeof colorSpace12 === "string" ? colorSpace12 : typeof d === "string" ? d : a instanceof Float32Array ? "linear" : "srgb";
+    }
+    super(`generated:${width}x${height}`, cs);
+    const pixels = normalizeRgbaPixels(raw, width, height);
     this.width = width;
     this.height = height;
-    this.pixels = rgba;
+    this.pixels = pixels;
+    this.image = { data: pixels, width, height };
+    if (wrapS !== undefined) this.wrapS = wrapS;
+    if (wrapT !== undefined) this.wrapT = wrapT;
+    if (magFilter !== undefined) this.magFilter = magFilter;
+    if (minFilter !== undefined) this.minFilter = minFilter;
+    if (anisotropy !== undefined) this.anisotropy = anisotropy;
+  }
+}
+
+/** Minimal 2D canvas surface accepted by `CanvasTexture` (`HTMLCanvasElement`, `OffscreenCanvas`, or raw pixel buffer). */
+export interface CanvasLike {
+  width: number;
+  height: number;
+  _readPixels?(): Uint8Array;
+  getContext?(kind: "2d"): { getImageData(sx: number, sy: number, sw: number, sh: number): { data: Uint8ClampedArray | Uint8Array } } | null;
+  data?: RawPixelData;
+  pixels?: RawPixelData;
+}
+
+function readCanvasPixels(canvas: CanvasLike): { width: number; height: number; pixels: Uint8Array } {
+  const width = Math.max(1, canvas.width | 0);
+  const height = Math.max(1, canvas.height | 0);
+  if (typeof canvas._readPixels === "function") {
+    const px = canvas._readPixels();
+    return { width, height, pixels: px.slice() };
+  }
+  if (typeof canvas.getContext === "function") {
+    const ctx = canvas.getContext("2d");
+    if (ctx && typeof ctx.getImageData === "function") {
+      const img = ctx.getImageData(0, 0, width, height);
+      return { width, height, pixels: normalizeRgbaPixels(img.data, width, height).slice() };
+    }
+  }
+  if (canvas.pixels) return { width, height, pixels: normalizeRgbaPixels(canvas.pixels, width, height).slice() };
+  if (canvas.data) return { width, height, pixels: normalizeRgbaPixels(canvas.data, width, height).slice() };
+  return { width, height, pixels: new Uint8Array(width * height * 4) };
+}
+
+/**
+ * three.js `CanvasTexture`: uploads RGBA8 pixels drawn onto a 2D `OffscreenCanvas` or `HTMLCanvasElement`
+ * (`document.createElement("canvas")`). Setting `texture.needsUpdate = true` after further 2D drawing refreshes
+ * the texture in place without rebuilding the scene.
+ */
+export class CanvasTexture extends DataTexture {
+  readonly isCanvasTexture = true;
+  declare canvas: CanvasLike;
+  constructor(
+    canvas: CanvasLike,
+    mappingOrColorSpace?: number | TextureColorSpace,
+    wrapS?: number,
+    wrapT?: number,
+    magFilter?: number,
+    minFilter?: number,
+    _format?: number,
+    _type?: number,
+    anisotropy?: number,
+  ) {
+    const snap = readCanvasPixels(canvas);
+    const cs: TextureColorSpace = typeof mappingOrColorSpace === "string" ? mappingOrColorSpace : "srgb";
+    super(snap.width, snap.height, snap.pixels, cs);
+    this.canvas = canvas;
+    if (wrapS !== undefined) this.wrapS = wrapS;
+    if (wrapT !== undefined) this.wrapT = wrapT;
+    if (magFilter !== undefined) this.magFilter = magFilter;
+    if (minFilter !== undefined) this.minFilter = minFilter;
+    if (anisotropy !== undefined) this.anisotropy = anisotropy;
+    super.needsUpdate = true;
+  }
+  override get needsUpdate(): boolean {
+    return super.needsUpdate;
+  }
+  override set needsUpdate(value: boolean) {
+    if (value === true && this.canvas) {
+      const snap = readCanvasPixels(this.canvas);
+      this.width = snap.width;
+      this.height = snap.height;
+      this.pixels = snap.pixels;
+      this.image = { data: snap.pixels, width: snap.width, height: snap.height };
+    }
+    super.needsUpdate = value;
   }
 }
 

@@ -3,14 +3,12 @@ use std::cell::RefCell;
 use std::f64::consts::{PI, TAU};
 use std::rc::Rc;
 
-use cosmic_text::{Attrs, Buffer, Color as CosmicColor, Metrics, Shaping, SwashCache, Weight, Wrap};
-use tiny_skia::{
-    BlendMode, Color, FillRule, FilterQuality, GradientStop, LineCap, LineJoin, LinearGradient, Mask, Paint as SkPaint, PathBuilder, Pattern as SkPattern,
-    PixmapMut, PixmapRef, Point, RadialGradient, Rect, Shader, SpreadMode, Stroke, StrokeDash, Transform,
-};
+use cosmic_text::{Buffer, CacheKey, Command, Metrics, Shaping, SwashCache, Wrap};
+use tiny_skia::{Color, FillRule, FilterQuality, GradientStop, LinearGradient, Mask, Paint as SkPaint, PathBuilder, Pattern as SkPattern, PixmapMut, PixmapRef, Point, RadialGradient, Rect, Shader, SpreadMode, Stroke, StrokeDash, Transform};
 
 use super::codec::{premul, unpremul};
-use super::fonts::{self, resolve_family, ParsedFont};
+use super::bitfont;
+use super::fonts::{self, ParsedFont};
 use super::textblock::blit_glyph;
 
 thread_local! {
@@ -28,6 +26,12 @@ pub struct Mat {
 }
 
 pub const IDENTITY: Mat = Mat { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: 0.0, ty: 0.0 };
+
+/// The names the other backend has for these (lib.rs: one face for both).
+pub use tiny_skia::{BlendMode, LineCap, LineJoin};
+/// What a canvas draws or tiles: a bitmap's pixels as they were when it was taken (`registry::snapshot`),
+/// premultiplied RGBA8.
+pub type Image = Vec<u8>;
 
 impl Mat {
     #[inline]
@@ -86,6 +90,13 @@ pub struct Gradient {
     pub stops: Vec<(f64, [f64; 4])>,
 }
 
+impl GradientKind {
+    /// A conic gradient from `angle` about (x, y). (This backend draws none: the kind is kept, nothing is painted.)
+    pub fn conic(_angle: f64, _x: f64, _y: f64) -> Self {
+        GradientKind::Conic
+    }
+}
+
 impl Gradient {
     pub fn new(kind: GradientKind) -> Self {
         Self { kind, stops: Vec::new() }
@@ -105,6 +116,17 @@ pub struct Pattern {
     pub repeat_x: bool,
     pub repeat_y: bool,
     pub transform: Mat,
+}
+
+impl Pattern {
+    /// `image` (width x height pixels) tiled along the axes it repeats on.
+    pub fn new(image: Image, width: u32, height: u32, repeat_x: bool, repeat_y: bool) -> Self {
+        Pattern { data: image, width, height, repeat_x, repeat_y, transform: IDENTITY }
+    }
+    /// The same pattern under another transform (`CanvasPattern.setTransform`).
+    pub fn with_transform(&self, transform: Mat) -> Self {
+        Pattern { transform, ..self.clone() }
+    }
 }
 
 #[derive(Clone)]
@@ -487,6 +509,15 @@ pub struct State {
     pub clip: Option<Mask>,
 }
 
+impl State {
+    pub fn set_font(&mut self, font: ParsedFont) {
+        self.font = Rc::new(font);
+    }
+    pub fn set_shadow_color(&mut self, rgba: [f64; 4]) {
+        self.shadow_color = Some(rgba);
+    }
+}
+
 impl Default for State {
     fn default() -> Self {
         Self {
@@ -737,10 +768,12 @@ impl Canvas {
         let lh = size * 1.25;
         let width = if s.is_empty() {
             0.0
+        } else if !fonts::has_faces() {
+            s.chars().count() as f64 * bitfont::ADVANCE * size
         } else {
             fonts::with_font_system(|fs| {
-                let fam = resolve_family(fs, &self.state.font.families);
-                let attrs = Attrs::new().family(fam).weight(Weight(self.state.font.weight.clamp(100, 900))).style(self.state.font.cosmic_style());
+                let Some(face) = fonts::pick_face(fs, &self.state.font) else { return 0.0 };
+                let attrs = face.attrs();
                 let mut buf = Buffer::new(fs, Metrics::new(size as f32, lh as f32));
                 buf.set_wrap(fs, Wrap::None);
                 buf.set_text(fs, &s, attrs, Shaping::Advanced);
@@ -757,8 +790,17 @@ impl Canvas {
         [width, left, right, ascent, descent, ascent, descent, ascent, descent, ascent * 0.8, 0.0, -descent]
     }
 
-    pub fn draw_text(&mut self, pixels: &mut [u8], text_u16: &[u16], x: f64, y: f64, _max_width: Option<f64>, use_: Use2) {
+    /// A line of text at (x, y), filled or stroked. Its glyphs are outlines in the canvas's own space, drawn as any
+    /// path is: under the whole transform (rotated and skewed with it), inside the clip, in the blend mode, with a
+    /// gradient or a pattern as with a colour, and stroked with the line's width, joins and dashes when stroked. A
+    /// line wider than `max_width` is condensed to it. A glyph that has no outline (a colour bitmap: an emoji) is
+    /// placed as its image, upright.
+    pub fn draw_text(&mut self, pixels: &mut [u8], text_u16: &[u16], x: f64, y: f64, max_width: Option<f64>, use_: Use2) {
         if !x.is_finite() || !y.is_finite() || text_u16.is_empty() || self.width == 0 || self.height == 0 {
+            return;
+        }
+        // (A maxWidth that is not above zero draws nothing; one that is not finite is none.)
+        if max_width.is_some_and(|m| m <= 0.0 || m.is_nan()) {
             return;
         }
         let s = String::from_utf16_lossy(text_u16);
@@ -766,6 +808,7 @@ impl Canvas {
             Use2::Fill => &self.state.fill,
             Use2::Stroke => &self.state.stroke,
         };
+        // (The colour of a glyph that is placed as an image; a paint that is not a colour gives it black.)
         let color = match paint {
             Paint::Color(c) => [
                 (c[0].clamp(0.0, 1.0) * 255.0).round() as u8,
@@ -779,8 +822,8 @@ impl Canvas {
             return;
         }
         let metrics = self.measure_text(text_u16);
-        let width_px = metrics[0];
-        let dx = text_align_offset(self.state.align, self.state.rtl, width_px);
+        let squeeze = max_width.filter(|m| m.is_finite() && metrics[0] > *m).map_or(1.0, |m| m / metrics[0]);
+        let dx = text_align_offset(self.state.align, self.state.rtl, metrics[0] * squeeze);
         let ascent = metrics[3];
         let descent = metrics[4];
         let dy = match self.state.baseline {
@@ -790,35 +833,76 @@ impl Canvas {
             4 | 5 => -descent,                  // ideographic / bottom
             _ => 0.0,                           // alphabetic
         };
-        let scale = ((self.state.ctm.a.hypot(self.state.ctm.b) + self.state.ctm.c.hypot(self.state.ctm.d)) * 0.5).max(0.1);
-        let (gx0, gy0) = self.state.ctm.apply(x + dx, y + dy);
-        let font_size = (self.state.font.size * scale).max(1.0) as f32;
-        let line_h = font_size * 1.25;
-
+        // The line's own space (x along it from its start, y down from its baseline, in px at the font's size) to
+        // the canvas's.
+        let place = Mat { a: squeeze, b: 0.0, c: 0.0, d: 1.0, tx: x + dx, ty: y + dy };
+        let size = self.state.font.size.max(1.0);
+        let mut outline = Path::default();
+        if !fonts::has_faces() {
+            // No font on this machine: the built-in dots.
+            let dot = size * bitfont::DOT;
+            for (k, ch) in s.chars().enumerate() {
+                let ch = if bitfont::glyph(ch) == bitfont::glyph('\u{0}') && ch.is_ascii_lowercase() { ch.to_ascii_uppercase() } else { ch };
+                for (row, bits) in bitfont::glyph(ch).iter().enumerate() {
+                    for col in (0..5).filter(|col| (bits >> (4 - col)) & 1 != 0) {
+                        outline.rect(&place, k as f64 * bitfont::ADVANCE * size + col as f64 * dot, -((7 - row) as f64) * dot, dot, dot);
+                    }
+                }
+            }
+            // (Dots are filled, with the stroke's paint when the text is stroked: an outline of a dot says nothing.)
+            let fill = self.state.fill.clone();
+            if matches!(use_, Use2::Stroke) {
+                self.state.fill = self.state.stroke.clone();
+            }
+            self.fill(pixels, Some(&outline), false);
+            self.state.fill = fill;
+            return;
+        }
+        let ctm = self.state.ctm;
+        let scale = ((ctm.a.hypot(ctm.b) + ctm.c.hypot(ctm.d)) * 0.5).max(0.1);
         fonts::with_font_system(|fs| {
-            let fam = resolve_family(fs, &self.state.font.families);
-            let attrs = Attrs::new()
-                .family(fam)
-                .weight(Weight(self.state.font.weight.clamp(100, 900)))
-                .style(self.state.font.cosmic_style())
-                .color(CosmicColor::rgba(color[0], color[1], color[2], color[3]));
-            let mut buf = Buffer::new(fs, Metrics::new(font_size, line_h));
+            let Some(face) = fonts::pick_face(fs, &self.state.font) else { return };
+            let mut buf = Buffer::new(fs, Metrics::new(size as f32, (size * 1.25) as f32));
             buf.set_wrap(fs, Wrap::None);
-            buf.set_text(fs, &s, attrs, Shaping::Advanced);
+            buf.set_text(fs, &s, face.attrs(), Shaping::Advanced);
             buf.shape_until_scroll(fs, false);
             SWASH.with(|sc| {
                 let mut swash = sc.borrow_mut();
                 for run in buf.layout_runs() {
                     for glyph in run.glyphs.iter() {
-                        let physical = glyph.physical((gx0 as f32, gy0 as f32), 1.0);
-                        let Some(img) = swash.get_image_uncached(fs, physical.cache_key) else { continue };
-                        let px = physical.x + img.placement.left;
-                        let py = physical.y - img.placement.top;
-                        blit_glyph(pixels, self.width, self.height, px, py, &img, color);
+                        // (The glyph's origin on the line.)
+                        let (gx, gy) = ((glyph.x + glyph.font_size * glyph.x_offset) as f64, -((glyph.font_size * glyph.y_offset) as f64));
+                        let (key, _, _) = CacheKey::new(glyph.font_id, glyph.glyph_id, glyph.font_size, (0.0, 0.0), glyph.cache_key_flags);
+                        match swash.get_outline_commands(fs, key) {
+                            // (An outline's y is up from the baseline.)
+                            Some(commands) => {
+                                let at = |x: f32, y: f32| (gx + x as f64, gy - y as f64);
+                                for c in commands {
+                                    match c {
+                                        Command::MoveTo(p) => outline.move_to(&place, at(p.x, p.y).0, at(p.x, p.y).1),
+                                        Command::LineTo(p) => outline.line_to(&place, at(p.x, p.y).0, at(p.x, p.y).1),
+                                        Command::QuadTo(c1, p) => outline.quad_to(&place, at(c1.x, c1.y).0, at(c1.x, c1.y).1, at(p.x, p.y).0, at(p.x, p.y).1),
+                                        Command::CurveTo(c1, c2, p) => outline.bezier_to(&place, at(c1.x, c1.y).0, at(c1.x, c1.y).1, at(c2.x, c2.y).0, at(c2.x, c2.y).1, at(p.x, p.y).0, at(p.x, p.y).1),
+                                        Command::Close => outline.close(),
+                                    }
+                                }
+                            }
+                            None => {
+                                let (px, py) = ctm.apply(place.tx + squeeze * gx, place.ty + gy);
+                                let (key, ix, iy) = CacheKey::new(glyph.font_id, glyph.glyph_id, glyph.font_size * scale as f32, (px as f32, py as f32), glyph.cache_key_flags);
+                                if let Some(img) = swash.get_image_uncached(fs, key) {
+                                    blit_glyph(pixels, self.width, self.height, ix + img.placement.left, iy - img.placement.top, &img, color);
+                                }
+                            }
+                        }
                     }
                 }
             });
         });
+        match use_ {
+            Use2::Fill => self.fill(pixels, Some(&outline), false),
+            Use2::Stroke => self.stroke(pixels, Some(&outline)),
+        }
         self.dirty = true;
     }
 

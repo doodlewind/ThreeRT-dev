@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/jsc",
     "crates/rt",
+    "crates/canvas2d-core",
     "crates/canvas2d",
     "crates/net",
     "crates/pocket-host",
@@ -18,6 +19,7 @@ license = "MIT"
 jsc = { package = "threert-jsc", path = "crates/jsc" }
 rt = { package = "threert-rt", path = "crates/rt" }
 canvas2d = { package = "threert-canvas2d", path = "crates/canvas2d" }
+canvas2d-core = { package = "threert-canvas2d-core", path = "crates/canvas2d-core" }
 # PocketJS (pocket-nexus/pocketjs): the UI runtime, its JavaScriptCore guest and wgpu renderer.
 pocket-runtime = { git = "https://github.com/pocket-nexus/pocketjs", rev = "72b7d9a8521b7e1aac55c9f1358853ded2076bce" }
 pocket-drivers = { git = "https://github.com/pocket-nexus/pocketjs", rev = "72b7d9a8521b7e1aac55c9f1358853ded2076bce" }

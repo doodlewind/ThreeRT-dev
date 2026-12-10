@@ -55,6 +55,8 @@ const VOL_RATE_MASK: u32 = 1u;
 const MAT_DOUBLE_SIDED: i32 = 1;
 const MAT_EMITTER_CARD: i32 = 2;
 const MAT_UNLIT: i32 = 4;
+const MAT_THIN_WALLED: i32 = 8;
+const MAT_NO_TONEMAP: i32 = 16;
 // Live (real-time) mode: write this frame's 1-spp sample + first-hit distance instead of accumulating.
 override LIVE: bool = false;
 // The live renderer's approximations (gpu::A_*; docs/RUNTIME.md "How live differs from offline"): what a live path
@@ -109,7 +111,7 @@ struct Params {
     size: vec4<u32>,      // width, height, sample index, seed
     counts: vec4<u32>,    // lights, emitters, max bounces, rr depth
     env: vec4<f32>,       // has env map, env width, env height, sun light index (-1 none)
-    misc: vec4<f32>,      // clamp (absolute radiance), - (the emitters' total weight is their table's: `emitter_totals`), env total weight, _
+    misc: vec4<f32>,      // clamp (absolute radiance), frame linear exposure scale (MAT_NO_TONEMAP), energy compensation, sample-in-frame index
     sky_color: vec4<f32>, // constant sky radiance when no env map
     counts2: vec4<u32>,   // directional lights (first in `lights`), environment NEE on, output height for texture LOD (0 = traced height), first shadowed local light
     time: vec4<f32>,      // scene time (s), wetness, rain, -
@@ -211,6 +213,7 @@ fn glass_energy_at(i: u32) -> vec4<f32> { return table_f(P.table_first[2].z + i)
 struct EmitterTri { v0: vec3<f32>, tri: u32, e1: vec3<f32>, inst: u32, e2: vec3<f32>, code: u32, part: u32, flags: u32 };
 const EMITTER_TRI_VEC4: u32 = 4u;
 const EMITTER_MOVES: u32 = 0x80000000u;
+const EMITTER_GONE: u32 = 2u;
 fn emitter_tri_at(i: u32) -> EmitterTri {
     let b = P.table_first[2].w + i * EMITTER_TRI_VEC4;
     let r0 = tables[b];

@@ -32,6 +32,9 @@ bevy_mikktspace = "1.0.0"
 # engine's library builds without them for wasm32 (docs/RUNTIME.md "The engine's library in a browser"): there the
 # page owns the window and the event loop, and scripts run in the browser's own engine.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The script host's 2D canvas and the HUD draw with the runtime's rasterizer (src/canvas2d.rs). It has no script engine
+# in it and nothing of wgpu: CoreGraphics / CoreText on macOS, tiny-skia + cosmic-text elsewhere.
+canvas2d-core = { package = "threert-canvas2d-core", path = "../runtime/crates/canvas2d-core" }
 # Natively the physics world is stepped by Rapier's parallel solver (ROADMAP § 6 step 8; decided 2026-11-11), in a
 # pool of its own (src/physics.rs: 4 threads or the performance cores when fewer; THREERT_PHYSICS_THREADS changes it,
 # 1 is sequential). It steps to the sequential build's bits, which are wasm32's (tools/physics-determinism.ts holds

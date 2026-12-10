@@ -54,14 +54,15 @@ at a fraction of a browser's size and power:
 ## Code layout
 
 ```text
-renderer/                      threert-render        (path tracer crate: BVH, kernels, HDRI/sky baker, LiveCore)
+renderer/                      threert-render        (path tracer crate: BVH, kernels, HDRI/sky baker, LiveCore;
+                                                     its scripts' 2D canvas and HUD draw with threert-canvas2d-core)
 packages/three/                @threert/three        (`ThreeRTRenderer` layer for vanilla Three.js scene graphs +
                                                       `PMREMGenerator`, `ThreeRTSkyAtmosphere`, `ThreeRTVolume`)
 path/                          threert-path          JavaScriptCore host bridging `runtime/` + `LiveCore` zero-copy
                                path/js/              JS path-tracer runtime entrypoint (`__engine`, `blob:`/`fetch`)
                                path/sample/          threert-path-sample (vanilla three.js r187 + `GLTFLoader` studio)
-runtime/                       runtime/crates/*      threert-jsc, threert-rt, threert-canvas2d,
-                                                     threert-net, threert-pocket-host
+runtime/                       runtime/crates/*      threert-jsc, threert-rt, threert-canvas2d-core,
+                                                     threert-canvas2d, threert-net, threert-pocket-host
                                runtime/js/           web-platform globals (events, timers, window,
                                                      Canvas 2D, net, Web Audio; never imports webgpu/, renderer/, or path/)
 webgpu/                        threert-webgpu        WebGPU (`navigator.gpu`) over wgpu for JSC,
@@ -71,6 +72,25 @@ webgpu/                        threert-webgpu        WebGPU (`navigator.gpu`) ov
 ```
 
 **Dependencies point one way: `threert-path → threert-runtime ← threert-webgpu`.**
+- **One Canvas 2D rasterizer.** `threert-canvas2d-core` rasterizes, decodes images and lays out text
+  (CoreGraphics / CoreText / ImageIO on macOS; `tiny-skia` + `cosmic-text` + `image` elsewhere) and has
+  no script engine in it. Its two backends have one face (the same types and signatures, and `Draw`),
+  so what binds an engine to it is written once: `threert-canvas2d` is the runtime's `__native.c2d`
+  for JavaScriptCore, and `renderer/src/canvas2d.rs` runs the command lists of the path tracer's
+  script host (QuickJS or JavaScriptCore) and draws the play window's HUD. The path tracer links the
+  core alone: nothing of `threert-jsc`, `threert-rt` or PocketJS. On a machine with no font at all
+  the portable backend draws text in built-in dots, and a font request the installed fonts cannot
+  answer (an italic where no face is italic) is turned into one they can, where the shaper would
+  otherwise end the process.
+  Text is drawn as glyph outlines on both backends, so it is stroked, condensed to a `maxWidth`,
+  turned with the transform and clipped as any path is. **Fonts**: the system's, and the font files
+  of a directory given with `add_font_dir`. The path tracer gives it the game's `<assets>/fonts` and
+  the host's `THREERT_FONTS`: text that names one of their families is drawn with the same font on a
+  Mac and on a Linux render node, which has whatever fonts its image has (none: the dots).
+  A script's canvas in the path tracer is kept by the host from one command list to the next
+  (`canvas2d.rs` `Canvases`: its pixels, state, path, gradients and patterns), so what is drawn after
+  a `getImageData` goes on from the state set before it; the script's side lets it go when the object
+  is collected, and the host keeps a bounded number.
 - A `webgpu` build **never links path-tracer code**: no ray-query kernels, OIDN, DLSS, MetalFX, sky
   baker, or voxel traversal.
 - A `path` build never links the WebGPU guest binding.
@@ -177,5 +197,4 @@ Renderer backends (`path`, `webgpu`, and console scene-graph renderers `rsx`, `g
 - **TSL coverage.** `webgpu` runs three.js `WebGPURenderer` as written; materials that rely on
   `onBeforeCompile` or GLSL `ShaderMaterial` need TSL equivalents (Pocket Island's port is the worked
   example).
-- **One scene, both renderers.** Whether `@threert/scene` scenes should also target `webgpu` (its
-  three.js fallback already runs in browsers) or `webgpu` stays plain three.js.
+- **One scene, both renderers.** Standalone apps can target both `--renderer path` and `--renderer webgpu` from the same `@threert/scene` + `@threert/gameplay` source via a thin three.js `WebGPURenderer` adapter, while plain three.js apps continue to target `--renderer webgpu` directly with zero path-tracer dependencies.

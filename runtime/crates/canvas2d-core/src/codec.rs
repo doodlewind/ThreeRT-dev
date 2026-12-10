@@ -21,7 +21,7 @@ pub struct Decoded {
     pub data: Vec<u8>,
 }
 
-pub(crate) fn srgb() -> CFRetained<CGColorSpace> {
+pub fn srgb() -> CFRetained<CGColorSpace> {
     thread_local! {
         static SRGB: CFRetained<CGColorSpace> = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB })).expect("sRGB color space");
     }
@@ -85,7 +85,7 @@ fn is_srgb_icc(icc: &[u8]) -> bool {
 
 /// Pixels of a CGImage as premultiplied sRGB RGBA, copying directly when the layout allows
 /// (exact: PNG round trips stay bit-identical), drawing through CoreGraphics otherwise.
-pub(crate) fn to_premultiplied_rgba(img: &CGImage) -> Option<Decoded> {
+pub fn to_premultiplied_rgba(img: &CGImage) -> Option<Decoded> {
     let w = CGImage::width(Some(img));
     let h = CGImage::height(Some(img));
     if w == 0 || h == 0 || w > 32767 || h > 32767 || w * h > 268_435_456 {
@@ -120,12 +120,12 @@ pub(crate) fn to_premultiplied_rgba(img: &CGImage) -> Option<Decoded> {
 }
 
 #[inline]
-pub(crate) fn premul(c: u8, a: u8) -> u8 {
+pub fn premul(c: u8, a: u8) -> u8 {
     ((c as u32 * a as u32 + 127) / 255) as u8
 }
 
 #[inline]
-pub(crate) fn unpremul(c: u8, a: u8) -> u8 {
+pub fn unpremul(c: u8, a: u8) -> u8 {
     if a == 0 {
         0
     } else if a == 255 {

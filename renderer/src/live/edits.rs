@@ -489,7 +489,7 @@ pub(super) fn place_instance(cx: &mut Placing, record: usize, inst: &mut scene::
         cx.gpu_instances.resize(record + 1, scene::GpuInstance::default());
     }
     cx.gpu_instances[record] = gpu;
-    cx.top.place(record, inst.mesh, inst.world, inst.cast_shadow, inst.hidden);
+    cx.top.place(record, inst.mesh, inst.world, inst.cast_shadow, inst.hidden || scene::rows_empty(mine, &cx.tables.materials));
     if cx.instances.len() <= record {
         cx.instances.resize(record + 1, scene::Instance { name: String::new(), hidden: true, ..inst.clone() });
     }
@@ -1441,7 +1441,8 @@ impl LiveCore {
                         return false;
                     }
                     (inst.hidden, inst.masked) = (unseen, unseen);
-                    top.moved(r, w, Some((inst.cast_shadow, unseen)));
+                    let empty = scene::instance_empty(inst, &self.sc.meshes, &self.sc.rows, &self.sc.tables.materials);
+                    top.moved(r, w, Some((inst.cast_shadow, unseen || empty)));
                     build.instances = true;
                     changes.powers.insert(k);
                     self.weigh_run(r as u32, false);
@@ -1462,7 +1463,8 @@ impl LiveCore {
                     for &r in &records {
                         let Some(inst) = self.sc.instances.get_mut(r as usize) else { return false };
                         (inst.hidden, inst.masked) = (unseen, unseen);
-                        top.moved(r as usize, inst.world, Some((inst.cast_shadow, unseen)));
+                        let empty = scene::instance_empty(inst, &self.sc.meshes, &self.sc.rows, &self.sc.tables.materials);
+                        top.moved(r as usize, inst.world, Some((inst.cast_shadow, unseen || empty)));
                     }
                     build.instances = true;
                     changes.powers.insert(k);
@@ -1521,7 +1523,8 @@ impl LiveCore {
             let unseen = gone || !world.shown(node);
             let flipped = inst.hidden != unseen;
             (inst.hidden, inst.masked) = (unseen, unseen);
-            top.moved(i as usize, w, Some((inst.cast_shadow, unseen)));
+            let empty = scene::instance_empty(inst, &self.sc.meshes, &self.sc.rows, &self.sc.tables.materials);
+            top.moved(i as usize, w, Some((inst.cast_shadow, unseen || empty)));
             self.inst_moving.push(i);
             if flipped {
                 self.flipped.push(node);
@@ -1906,7 +1909,7 @@ impl LiveCore {
                     more.set(more.get() | gpu::F_IFUNC);
                 }
             }
-            let (bits, cast) = (scene::rows_bits(mine), scene::rows_cast(mine, casts));
+            let (bits, cast, empty) = (scene::rows_bits(mine), scene::rows_cast(mine, casts), scene::rows_empty(mine, &tables.materials));
             if bits & scene::INST_CUTOUT != 0 && features & gpu::F_MASKED == 0 {
                 more.set(more.get() | gpu::F_MASKED);
             }
@@ -1922,7 +1925,7 @@ impl LiveCore {
             rec.p = old.p;
             gpu_instances[r] = rec;
             up.heap.write(q, Table::Instances, r as u64 * size, bytemuck::bytes_of(&rec));
-            top.moved(r, inst.world, Some((cast, inst.hidden)));
+            top.moved(r, inst.world, Some((cast, inst.hidden || empty)));
             build.instances = true;
         }
         Ok(())
@@ -2172,6 +2175,7 @@ impl LiveCore {
             }
             let t = world.instanced.get(&id).unwrap_or(&empty);
             let m = world.world_matrix(id);
+            let sw = n.sway.map(|s| (s, world.sway_time));
             // Past both the old and the new count every instance is hidden and stays so: left as it is.
             let (first, cap) = (place.first as usize, place.drawn.max(t.count).min(capacity) as usize);
             // (A procedural one's hidden instances are out of hardware traversal by their TLAS masks; software
@@ -2193,6 +2197,11 @@ impl LiveCore {
                     more.set(more.get() | gpu::F_MASKED);
                 }
                 let emits = scene::emissive(&gm);
+                let mut base_row = scene::row_of(mat, &sc.tables.materials);
+                let mesh0 = sc.instances[first].mesh;
+                if !sc.edit.remade.contains(&mesh0) {
+                    crate::cutout::adopt_runs(std::slice::from_mut(&mut base_row), mesh0, &sc.instances, &sc.rows);
+                }
                 let mut w_rows = Gather::default();
                 for r in first..first + capacity as usize {
                     let run = emitter_run(&sc.tables.emitter_tris, &sc.instances, r as u32);
@@ -2200,11 +2209,11 @@ impl LiveCore {
                     sc.tables.retire(run);
                     let inst = &mut sc.instances[r];
                     let mesh = sc.meshes[inst.mesh as usize];
-                    let mut row = scene::row_of(mat, &sc.tables.materials);
+                    let mut row = base_row;
                     row[1] = sc.rows[inst.rows as usize][1];
                     (inst.bits, inst.first_emitter) = (scene::rows_bits(&[row]), 0);
                     // (Where this update places the copy: its emitters are made there, as the records below have it.)
-                    (inst.world, inst.hidden) = scene::instance_world(m, t, r - first);
+                    (inst.world, inst.hidden) = scene::instance_world_swayed(m, t, r - first, sw);
                     if emits {
                         let at = sc.tables.emitter_tris.len();
                         (inst.first_emitter, row[2]) = (at as u32, at as u32);
@@ -2228,9 +2237,9 @@ impl LiveCore {
             // (A procedural copy's record: the first procedural one + its index.)
             let rec0 = if procedural { sc.proc_first + first } else { first };
             for i in 0..cap {
-                let (wm, hidden) = scene::instance_world(m, t, i);
+                let (wm, hidden) = scene::instance_world_swayed(m, t, i, sw);
                 let old = sc.gpu_instances[rec0 + i];
-                let (mut emits, mut casts) = (false, n.cast_shadow);
+                let (mut emits, mut casts, mut empty) = (false, n.cast_shadow, false);
                 let (mut rec, entry) = if procedural {
                     let p = &mut sc.procs[first + i];
                     (p.world, p.hidden) = (wm, hidden);
@@ -2245,6 +2254,7 @@ impl LiveCore {
                     let mine = &sc.rows[inst.rows as usize..][..im.sect_count as usize];
                     emits = scene::rows_emitters(im.sections(&sc.sections), mine, &sc.tables.materials) > 0;
                     casts = scene::rows_cast(mine, n.cast_shadow);
+                    empty = scene::rows_empty(mine, &sc.tables.materials);
                     let (lo, hi) = im.placed_bounds(wm);
                     let row = scene::object_row(wm.transform_point3(glam::Vec3::ZERO), n.power, hi - lo, t.custom(i, n.custom), t.color(i));
                     if emits {
@@ -2271,7 +2281,7 @@ impl LiveCore {
                 let edited = if e[0][3] != entry[0][3] { now } else { e[1][3] };
                 e.copy_from_slice(&entry[..st]);
                 e[1][3] = edited;
-                top.moved(rec0 + i, wm, Some((casts, hidden)));
+                top.moved(rec0 + i, wm, Some((casts, hidden || empty)));
             }
             let q = &self.g.queue;
             sc.up.heap.write(q, Table::Instances, (rec0 * size) as u64, bytemuck::cast_slice(&sc.gpu_instances[rec0..rec0 + cap]));
@@ -2395,7 +2405,8 @@ impl LiveCore {
                 r.p = old.m;
                 self.sc.gpu_instances[i as usize] = r;
                 (ilo, ihi) = (ilo.min(i as usize), ihi.max(i as usize + 1));
-                top.moved(i as usize, w, Some((inst.cast_shadow, gone || inst.hidden)));
+                let empty = scene::instance_empty(inst, &self.sc.meshes, &self.sc.rows, &self.sc.tables.materials);
+                top.moved(i as usize, w, Some((inst.cast_shadow, gone || inst.hidden || empty)));
                 // (Rigid models' instances are theirs alone: no other update this commit placed them.)
                 self.inst_moving.push(i);
             }
@@ -3213,7 +3224,8 @@ impl LiveCore {
                         if t.colors.is_some() && features & gpu::F_TINT == 0 {
                             return Err("the scene's first instance colours (kernel feature)".into());
                         }
-                        let placed: Vec<(glam::Mat4, bool)> = (0..cap).map(|i| scene::instance_world(m, t, i)).collect();
+                        let sw = o.sway.map(|s| (s, world.sway_time));
+                        let placed: Vec<(glam::Mat4, bool)> = (0..cap).map(|i| scene::instance_world_swayed(m, t, i, sw)).collect();
                         // (An entry a copy, below: not the one an object has.)
                         edit.objects.give(object, 1);
                         let r0 = match edit.records.take(cap) {
@@ -3274,7 +3286,8 @@ impl LiveCore {
                             let rec = top.record(inst.gpu(im.first), mesh, inst.cast_shadow);
                             w_records.put(((r0 + i) * size) as u64, bytemuck::bytes_of(&rec));
                             gpu_instances[r0 + i] = rec;
-                            top.place(r0 + i, mesh, wm, inst.cast_shadow, hidden);
+                            let empty = tables.materials.get(mat as usize).is_some_and(scene::material_empty);
+                            top.place(r0 + i, mesh, wm, inst.cast_shadow, hidden || empty);
                             let (lo, hi) = im.placed_bounds(wm);
                             let entry = scene::copy_row(scene::object_row(wm.transform_point3(glam::Vec3::ZERO), o.power, hi - lo, t.custom(i, o.custom), t.color(i)), emits && hidden);
                             w_objects.put(((o0 + i) * st * 16) as u64, bytemuck::cast_slice(&entry[..st]));

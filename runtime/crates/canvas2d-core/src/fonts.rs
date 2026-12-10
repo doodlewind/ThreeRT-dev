@@ -14,6 +14,8 @@
 //! * Bundled fonts (`<bundle>/fonts`, Nunito 600/800 and ZCOOL KuaiLe, the game's Google Fonts)
 //!   take precedence over installed fonts of the same family name, as @font-face rules do.
 use std::cell::RefCell;
+pub use crate::css::fmt_num;
+use crate::css::{is_generic, is_identifier_sequence};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::ptr::NonNull;
@@ -240,67 +242,12 @@ pub struct ParsedFont {
 impl ParsedFont {
     /// Chrome's serialization of `ctx.font` (style, weight, variant, size, families).
     pub fn to_css(&self) -> String {
-        let mut s = String::new();
-        if self.italic {
-            s.push_str(if self.oblique { "oblique " } else { "italic " });
-        }
-        match self.weight {
-            400 => {}
-            700 => s.push_str("bold "),
-            w => {
-                s.push_str(&w.to_string());
-                s.push(' ');
-            }
-        }
-        if self.small_caps {
-            s.push_str("small-caps ");
-        }
-        s.push_str(&fmt_num(self.size));
-        s.push_str("px ");
-        for (i, f) in self.families.iter().enumerate() {
-            if i > 0 {
-                s.push_str(", ");
-            }
-            if is_generic(f) || (is_identifier_sequence(f) && !f.contains(' ')) {
-                s.push_str(f);
-            } else {
-                s.push('"');
-                s.push_str(&f.replace('\\', "\\\\").replace('"', "\\\""));
-                s.push('"');
-            }
-        }
-        s
+        crate::css::font_shorthand(self.italic, self.oblique, self.weight as u16, self.small_caps, self.size, &self.families)
     }
 }
 
-/// Shortest decimal for a CSS number (Chrome prints up to 6 significant digits).
-pub fn fmt_num(v: f64) -> String {
-    if v == v.trunc() && v.abs() < 1e15 {
-        return format!("{}", v as i64);
-    }
-    let s = format!("{:.6}", v);
-    let s = s.trim_end_matches('0').trim_end_matches('.');
-    s.to_string()
-}
 
-fn is_generic(f: &str) -> bool {
-    matches!(f, "serif" | "sans-serif" | "monospace" | "cursive" | "fantasy" | "system-ui" | "math" | "emoji" | "fangsong" | "ui-serif" | "ui-sans-serif" | "ui-monospace" | "ui-rounded")
-}
 
-fn is_identifier_sequence(f: &str) -> bool {
-    f.split(' ').all(|w| {
-        let mut ch = w.chars();
-        match ch.next() {
-            None => false,
-            Some(c) if c.is_ascii_digit() => false,
-            Some('-') => {
-                let rest: Vec<char> = w.chars().skip(1).collect();
-                !rest.is_empty() && !rest[0].is_ascii_digit() && rest.iter().all(|c| c.is_alphanumeric() || *c == '-' || *c == '_' || !c.is_ascii())
-            }
-            Some(c) => (c.is_alphabetic() || c == '_' || !c.is_ascii()) && ch.all(|c| c.is_alphanumeric() || c == '-' || c == '_' || !c.is_ascii()),
-        }
-    })
-}
 
 /// Parse a CSS `font` shorthand (as accepted by `ctx.font` and the `font` property). Relative
 /// sizes resolve against the canvas default (10px); keywords use Chrome's defaults (medium 16px).
@@ -546,12 +493,35 @@ static FONT_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 static REGISTER: Once = Once::new();
 static FONT_FILES: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
-pub(crate) fn set_dir(dir: PathBuf) {
+pub fn set_dir(dir: PathBuf) {
     *FONT_DIR.lock().unwrap() = Some(dir);
 }
 
 /// Register the bundled fonts with CoreText for this process (idempotent, any thread).
-pub(crate) fn register() {
+/// The fonts of `dir` (`.ttf`, `.otf`, `.ttc`) beside the ones there are: text can then ask for their families by
+/// name. Once a directory. (Registered for the process, as the bundle's are.)
+pub fn add_dir(dir: &std::path::Path) {
+    static ADDED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    let mut added = ADDED.lock().unwrap();
+    if added.iter().any(|d| d == dir) {
+        return;
+    }
+    added.push(dir.to_path_buf());
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut files: Vec<PathBuf> = rd
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| matches!(p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref(), Some("ttf" | "otf" | "ttc")))
+        .collect();
+    files.sort();
+    for f in &files {
+        if let Some(url) = CFURL::from_file_path(f) {
+            // (False for a font that is registered already: fine.)
+            let _ = unsafe { CTFontManagerRegisterFontsForURL(&url, CTFontManagerScope::Process, std::ptr::null_mut()) };
+        }
+    }
+}
+
+pub fn register() {
     REGISTER.call_once(|| {
         let Some(dir) = FONT_DIR.lock().unwrap().clone() else { return };
         let Ok(rd) = std::fs::read_dir(&dir) else { return };
@@ -920,13 +890,42 @@ pub fn resolve(q: &FontQuery) -> Rc<Font> {
 }
 
 /// Resolve a parsed shorthand.
+/// What a CSS font resolves to for `text` (UTF-16), as JSON: the font, its metrics, the runs with their fallback
+/// fonts (the binding's `_fontInfo` test hook). None when the shorthand does not parse.
+pub fn debug_info(css_font: &str, text: &[u16]) -> Option<String> {
+    let p = parse_shorthand(css_font)?;
+    let font = resolve_parsed(&p);
+    let runs: Vec<String> = font
+        .runs(text)
+        .iter()
+        .map(|r| format!("{{\"start\":{},\"end\":{},\"family\":{:?},\"ps\":{:?},\"bold\":{},\"italic\":{}}}", r.start, r.end, r.font.family, unsafe { r.font.plain.post_script_name() }.to_string(), r.font.synthetic_bold, r.font.synthetic_italic))
+        .collect();
+    let lm = font.line_metrics();
+    let (ea, ed) = font.em_ascent_descent();
+    Some(format!(
+        "{{\"family\":{:?},\"ps\":{:?},\"syntheticBold\":{},\"ascent\":{},\"descent\":{},\"lineGap\":{},\"blink\":[{},{},{}],\"em\":[{},{}],\"runs\":[{}]}}",
+        font.family,
+        unsafe { font.plain.post_script_name() }.to_string(),
+        font.synthetic_bold,
+        font.ascent,
+        font.descent,
+        font.line_gap,
+        lm.ascent,
+        lm.descent,
+        lm.line_gap,
+        ea,
+        ed,
+        runs.join(",")
+    ))
+}
+
 pub fn resolve_parsed(p: &ParsedFont) -> Rc<Font> {
     resolve(&FontQuery { families: &p.families, weight: p.weight, italic: p.italic, size: p.size })
 }
 
 // ------------------------------------------------------------------------------- text helpers
 
-pub(crate) fn cfstring_utf16(text: &[u16]) -> CFRetained<CFString> {
+pub fn cfstring_utf16(text: &[u16]) -> CFRetained<CFString> {
     unsafe { CFString::with_characters(None, text.as_ptr(), text.len() as isize) }.unwrap_or_else(|| CFString::from_str(""))
 }
 
@@ -949,7 +948,7 @@ fn has_glyphs(ct: &CTFont, cluster: &[u16]) -> bool {
     true
 }
 
-pub(crate) fn decode_utf16_at(s: &[u16], i: usize) -> (u32, usize) {
+pub fn decode_utf16_at(s: &[u16], i: usize) -> (u32, usize) {
     let c = s[i] as u32;
     if (0xD800..0xDC00).contains(&c) && i + 1 < s.len() {
         let d = s[i + 1] as u32;

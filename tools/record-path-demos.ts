@@ -105,7 +105,7 @@ async function bundleScene(code: string, outJs: string) {
 }
 
 function makeGifPreview(mp4Path: string, gifPath: string) {
-  // Compact 15 fps 512w palettegen/paletteuse GIF (< 4.5 MB) for inline Lody chat preview
+  // Compact 15 fps 512w palettegen/paletteuse GIF (< 4.5 MB) for inline preview
   const filter = "fps=15,scale=512:-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=128:stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=5";
   const res = spawnSync("ffmpeg", ["-y", "-loglevel", "error", "-i", mp4Path, "-vf", filter, "-loop", "0", gifPath], {
     cwd: root,

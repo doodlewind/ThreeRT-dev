@@ -1,5 +1,5 @@
 // A round character running over a sunlit plank floor, seen from above and behind as a third-person game sees it
-// (Mochi Party, made on threert/native-app-template): its hard sun shadow sweeps over the floor, its body over the
+// (Mochi Party): its hard sun shadow sweeps over the floor, its body over the
 // planks. The driver (bench-object-ghosting.ts) moves it with `{t: "pose", x, y, z}` host messages, one per frame.
 import { BoxGeometry, DataTexture, DirectionalLight, Group, Mesh, MeshPhysicalMaterial, MeshStandardMaterial, PerspectiveCamera, Scene, SkyAtmosphere, SphereGeometry } from "@threert/scene";
 import { defineGame, host } from "@threert/gameplay";

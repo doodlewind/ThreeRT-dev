@@ -270,6 +270,7 @@ pub struct LiveCore {
     sc: LoadedScene,
     /// How a frame is taken and shown, and the environment: beside the scene's data (state.rs).
     view: ViewState,
+    adapted_exposure: f32,
     env: Environment,
     presets: PathBuf,
     /// Asset root (models, file textures).
@@ -457,6 +458,10 @@ pub struct LiveCore {
     /// Frame of the last lighting edit (power, light / material parameters, environment): the temporal pass looks
     /// for changed lighting (anti-lag) only shortly after one.
     lit_changed: u32,
+    /// Frame at which the radiance cache was last empty (the view's first, or a new world's, `open`): `adaptive_cache`
+    /// counts the cache's settling from it, as it does from a lighting edit. A history reset is not one: the cache
+    /// keeps what it holds, and a lighting edit that came just before it is still being followed.
+    cache_born: u32,
     /// The scene has light-sampled particles (emitter table entries with a nominal area).
     spark_lights: bool,
     /// Samples per pixel of the last frame rendered (the kernel's sample buffer holds their sums).
@@ -616,6 +621,7 @@ impl LiveCore {
         let targets = Targets::new(&g, &passes, w, h, &vec![0u16; (LUT * LUT * LUT * 4) as usize], if cache_on { gpu::CACHE_SIZE } else { 1 });
         let (sc, view, env) = load_scene(&g, world, assets, presets, w, h, &targets)?;
         let cam = view.camera;
+        let adapted_exposure = view.exposure;
         let (triangles, scene_name) = (sc.triangles, sc.name.clone());
         let profile = (g.timestamps && std::env::var("THREERT_PROFILE").is_ok()).then(|| {
             // trace, the post passes, cache resolve, then the particle pass, the BLAS rebuild, the translucency pass and
@@ -673,7 +679,7 @@ impl LiveCore {
         let mut core = LiveCore {
             kernel: None,
             more_features: Default::default(),
-            reconstructor, frame_gen, quality: Quality::Native, latency: Latency::Auto, rendering_control: None, pending_emitters: vec![], weights_dirty: true, weights: None, slot_used: false, flipped: vec![], top_builds: 0, particle_spawns: Default::default(), grid_sources: Default::default(), g, passes, targets, sc, view, env, presets: presets.to_path_buf(), assets: assets.to_path_buf(), w, h, seq: 0, aspect: w as f32 / h as f32, cam, prev_cam: cam, prev_cam_vel: glam::Vec3::ZERO, prev_cam_ang_vel: glam::Vec3::ZERO, prev_cam_zoom_vel: 0.0, prev_cam_dt: 0.0, prev_cam_time: 0.0, frame: 0, history_len: 0.0, reset: true, bloom: Default::default(), vignette: 0.0, post: [0.0; 4], lens: [0.0; 4], lens2: [0.0; 4], lens3: [1.0, 1.0, 1.0, 0.0], post_fx: None, post_shaders: vec![], blur: (0.0, 0.0), inflight: Default::default(), gpu_ms: 0.0, gpu_frame: 0, gpu_trace_ms: 0.0, gpu_fg_ms: 0.0, edit_ms: 0.0, instanced_ms: 0.0, build_ms: 0.0, edit_split: EditSplit::default(), rebuild_ms: 0.0, fallback: None, fallbacks: 0, bounces: 4, rays: true, direct_pass: std::env::var("THREERT_DIRECT_PASS").map_or(true, |v| v != "0"), light_reuse: std::env::var("THREERT_LIGHT_REUSE").map_or(true, |v| v != "0"), indirect_reuse: std::env::var("THREERT_INDIRECT_REUSE").map_or(true, |v| v != "0"), adaptive_cache: std::env::var("THREERT_ADAPTIVE_CACHE").map_or(true, |v| v != "0"), adaptive_guides: std::env::var("THREERT_ADAPTIVE_GUIDES").map_or(true, |v| v != "0"), adaptive_direct: std::env::var("THREERT_ADAPTIVE_DIRECT").map_or(true, |v| v != "0"), adaptive_finish: std::env::var("THREERT_ADAPTIVE_FINISH").map_or(true, |v| v != "0"), fast_bounce: std::env::var("THREERT_FAST_BOUNCE").map_or(true, |v| v != "0"), adaptive_indirect: std::env::var("THREERT_ADAPTIVE_INDIRECT").map_or(true, |v| v != "0"), lreuse_cap: 0, lreuse_fresh: true, ireuse_fresh: true, view_mode: std::env::var("THREERT_VIEW_MODE").ok().and_then(|v| v.parse().ok()).unwrap_or(0), fixed_dt: None, triangles, scene_name, time: 0.0, frame_dt: 1.0 / 60.0, last_frame: Instant::now(), post_key: String::new(), render_scale: 1.0, dynamic_res: false, min_scale: MIN_SCALE, display_scale: 1.0, over_budget: (0, 0), born: Instant::now(), governed: Instant::now(), profile, timer, cache, kernel_bg, tl_kernel_bg, emitters_moved: false, emitters_reweigh: false,  pose_spans: vec![], pose_reposed: false, inst_moving: vec![], inst_moved: false, prev_isz: (0, 0), prev_decoupled: false, light_tiles: None, lit_changed: 0, spark_lights: false, shown_spp: 1, cpu_skin_ms: 0.0, cpu_upload_ms: 0.0, gpu_blas_ms: 0.0, cpu_wait_ms: 0.0, pending_wait_ms: 0.0, guard_trips: guard_read.as_ref().map(|_| 0), guard_read };
+            reconstructor, frame_gen, quality: Quality::Native, latency: Latency::Auto, rendering_control: None, pending_emitters: vec![], weights_dirty: true, weights: None, slot_used: false, flipped: vec![], top_builds: 0, particle_spawns: Default::default(), grid_sources: Default::default(), g, passes, targets, sc, view, adapted_exposure, env, presets: presets.to_path_buf(), assets: assets.to_path_buf(), w, h, seq: 0, aspect: w as f32 / h as f32, cam, prev_cam: cam, prev_cam_vel: glam::Vec3::ZERO, prev_cam_ang_vel: glam::Vec3::ZERO, prev_cam_zoom_vel: 0.0, prev_cam_dt: 0.0, prev_cam_time: 0.0, frame: 0, history_len: 0.0, reset: true, bloom: Default::default(), vignette: 0.0, post: [0.0; 4], lens: [0.0; 4], lens2: [0.0; 4], lens3: [1.0, 1.0, 1.0, 0.0], post_fx: None, post_shaders: vec![], blur: (0.0, 0.0), inflight: Default::default(), gpu_ms: 0.0, gpu_frame: 0, gpu_trace_ms: 0.0, gpu_fg_ms: 0.0, edit_ms: 0.0, instanced_ms: 0.0, build_ms: 0.0, edit_split: EditSplit::default(), rebuild_ms: 0.0, fallback: None, fallbacks: 0, bounces: 4, rays: true, direct_pass: std::env::var("THREERT_DIRECT_PASS").map_or(true, |v| v != "0"), light_reuse: std::env::var("THREERT_LIGHT_REUSE").map_or(true, |v| v != "0"), indirect_reuse: std::env::var("THREERT_INDIRECT_REUSE").map_or(true, |v| v != "0"), adaptive_cache: std::env::var("THREERT_ADAPTIVE_CACHE").map_or(true, |v| v != "0"), adaptive_guides: std::env::var("THREERT_ADAPTIVE_GUIDES").map_or(true, |v| v != "0"), adaptive_direct: std::env::var("THREERT_ADAPTIVE_DIRECT").map_or(true, |v| v != "0"), adaptive_finish: std::env::var("THREERT_ADAPTIVE_FINISH").map_or(true, |v| v != "0"), fast_bounce: std::env::var("THREERT_FAST_BOUNCE").map_or(true, |v| v != "0"), adaptive_indirect: std::env::var("THREERT_ADAPTIVE_INDIRECT").map_or(true, |v| v != "0"), lreuse_cap: 0, lreuse_fresh: true, ireuse_fresh: true, view_mode: std::env::var("THREERT_VIEW_MODE").ok().and_then(|v| v.parse().ok()).unwrap_or(0), fixed_dt: None, triangles, scene_name, time: 0.0, frame_dt: 1.0 / 60.0, last_frame: Instant::now(), post_key: String::new(), render_scale: 1.0, dynamic_res: false, min_scale: MIN_SCALE, display_scale: 1.0, over_budget: (0, 0), born: Instant::now(), governed: Instant::now(), profile, timer, cache, kernel_bg, tl_kernel_bg, emitters_moved: false, emitters_reweigh: false,  pose_spans: vec![], pose_reposed: false, inst_moving: vec![], inst_moved: false, prev_isz: (0, 0), prev_decoupled: false, light_tiles: None, lit_changed: 0, cache_born: 0, spark_lights: false, shown_spp: 1, cpu_skin_ms: 0.0, cpu_upload_ms: 0.0, gpu_blas_ms: 0.0, cpu_wait_ms: 0.0, pending_wait_ms: 0.0, guard_trips: guard_read.as_ref().map(|_| 0), guard_read };
         core.spark_lights = core.sc.tables.emitter_tris.iter().any(|e| e.nominal);
         core.apply_post();
         core.sync_post_fx(world);
@@ -888,11 +894,7 @@ impl LiveCore {
     pub fn open(&mut self, world: &World, assets: &Path) -> Result<()> {
         self.assets = assets.to_path_buf();
         self.rebuild(world)?;
-        if let Some(c) = &self.cache {
-            let mut e = self.g.device.create_command_encoder(&Default::default());
-            c.bufs.clear(&mut e);
-            self.g.queue.submit([e.finish()]);
-        }
+        self.empty_cache();
         self.cam = self.view.camera;
         self.prev_cam = self.cam;
         self.reset_history();
@@ -925,6 +927,18 @@ impl LiveCore {
         if s > 0.0 {
             self.render_scale = s.clamp(SCALE_FLOOR, 1.0);
         }
+    }
+
+    /// The radiance cache emptied (another world's, `open`). It settles as a new view's does, from this frame; and
+    /// with nothing of the lights before in it, no lighting edit is left to follow.
+    pub(super) fn empty_cache(&mut self) {
+        if let Some(c) = &self.cache {
+            let mut e = self.g.device.create_command_encoder(&Default::default());
+            c.bufs.clear(&mut e);
+            self.g.queue.submit([e.finish()]);
+        }
+        self.cache_born = self.frame;
+        self.lit_changed = 0;
     }
 
     pub fn reset_history(&mut self) {

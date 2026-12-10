@@ -93,6 +93,12 @@ fn fresnel_dielectric(c: f32, eta: f32) -> f32 {
     return 0.5 * a * a * (1.0 + b * b);
 }
 
+// Thin-walled Air->Glass->Air slab reflectance with infinite internal inter-reflections: R = 2 F / (1 + F).
+fn fresnel_dielectric_thin(c: f32, ior: f32) -> f32 {
+    let f = fresnel_dielectric(c, ior);
+    return (2.0 * f) / (1.0 + f);
+}
+
 // Smith's Lambda (GGX) at |cosine| c: g1 = 1 / (1 + Lambda).
 fn lambda_ggx(a2: f32, c: f32) -> f32 {
     let c2 = c * c;
@@ -137,6 +143,13 @@ fn two_sided(lb: Lobes) -> bool { return has(F_GLASS) && lb.rough_t; }
 // side. `h` = the microfacet normal that refracts v to l, on the shading normal's side.
 fn dielectric_t(s: Surface, lb: Lobes, v: vec3<f32>, l: vec3<f32>, nov: f32, nol: f32) -> vec3<f32> {
     if (!lb.rough_t) { return vec3<f32>(0.0); }
+    if (s.thin) {
+        let lr = l - 2.0 * dot(l, s.n) * s.n;
+        let h = normalize(v + lr);
+        let noh = max(dot(s.n, h), 0.0);
+        let voh = max(dot(v, h), 0.0);
+        return lb.tint * ((1.0 - fresnel_dielectric_thin(voh, s.ior)) * d_ggx(lb.a2, noh) * vis_smith_joint_approx(lb.a2, nov, nol) * nol);
+    }
     var h = normalize(v + lb.eta * l);
     if (dot(h, s.n) < 0.0) { h = -h; }
     let voh = dot(v, h);
@@ -154,10 +167,17 @@ fn pdf_dielectric(s: Surface, lb: Lobes, v: vec3<f32>, l: vec3<f32>) -> f32 {
     if (dot(s.n, l) > 0.0) {
         let h = normalize(v + l);
         let voh = max(dot(v, h), 1e-6);
-        let f = fresnel_dielectric(select(nov, voh, lb.rough_t), lb.eta);
+        let c = select(nov, voh, lb.rough_t);
+        let f = select(fresnel_dielectric(c, lb.eta), fresnel_dielectric_thin(c, s.ior), s.thin);
         return lb.p_trans * f * g1(lb.a2, nov) * d_ggx(lb.a2, max(dot(s.n, h), 0.0)) / (4.0 * nov);
     }
     if (!lb.rough_t) { return 0.0; }
+    if (s.thin) {
+        let lr = l - 2.0 * dot(l, s.n) * s.n;
+        let h = normalize(v + lr);
+        let voh = max(dot(v, h), 1e-6);
+        return lb.p_trans * (1.0 - fresnel_dielectric_thin(voh, s.ior)) * g1(lb.a2, nov) * d_ggx(lb.a2, max(dot(s.n, h), 0.0)) / (4.0 * nov);
+    }
     var h = normalize(v + lb.eta * l);
     if (dot(h, s.n) < 0.0) { h = -h; }
     let voh = dot(v, h);
@@ -175,16 +195,18 @@ fn lobes(s: Surface, nov: f32) -> Lobes {
     // Disney", SIGGRAPH 2012 course notes, section 5.4: 0.5 is the 4 % of common dielectrics, ior 1.5).
     var f0 = 0.08 * s.specular;
     if (t > 0.0) {
-        // Glass: F0 from the index of refraction.
+        // Glass: F0 from the index of refraction (dual-interface 2 F0 / (1 + F0) when thin-walled).
         let r = (s.ior - 1.0) / (s.ior + 1.0);
         f0 = r * r;
+        if (s.thin) { f0 = (2.0 * f0) / (1.0 + f0); }
     }
     l.f0 = mix(vec3<f32>(f0), s.base, s.metallic);
     // The specular lobe's grazing reflectance, its multiple-scattering scale (P.misc.z of it) and its directional
     // albedo (`spec_terms`); the diffuse under it gets what the lobe does not reflect toward the view, 1 - E_spec
     // (the specular's missing energy modulates the diffuse: Kulla & Conty 2017, "Microfacet Dielectrics - Diffuse
     // Term"; here by the view's albedo alone, not theirs of both directions).
-    let st = spec_terms(l.f0, energy_lookup(s.roughness, nov), P.misc.z);
+    let el = energy_lookup(s.roughness, nov);
+    let st = spec_terms(l.f0, el, P.misc.z);
     l.f90 = vec3<f32>(st.f90);
     l.w = st.w;
     l.e_spec = st.e;
@@ -211,13 +233,16 @@ fn lobes(s: Surface, nov: f32) -> Lobes {
     let under = 1.0 - l.e_coat;
     var wt = 0.0;
     if (has(F_GLASS) && t > 0.0) {
-        l.eta = select(1.0 / s.ior, s.ior, s.front);
+        l.eta = select(select(1.0 / s.ior, s.ior, s.front), s.ior, s.thin);
         l.rough_t = s.roughness > GLASS_DELTA && abs(s.ior - 1.0) > 1e-3;
         var comp = 1.0;
-        if (l.rough_t) { comp = mix(1.0, 1.0 / glass_energy(nov, s.roughness, s.ior, !s.front), P.misc.z); }
+        if (l.rough_t) {
+            let ge = select(glass_energy(nov, s.roughness, s.ior, !s.front), max(el.x + el.y, 1e-3), s.thin);
+            comp = mix(1.0, 1.0 / ge, P.misc.z);
+        }
         l.t = t * under * comp;
         l.tint = s.base * l.t;
-        l.e_glass = t * fresnel_dielectric(nov, l.eta);
+        l.e_glass = t * select(fresnel_dielectric(nov, l.eta), fresnel_dielectric_thin(nov, s.ior), s.thin);
         wt = under * (l.e_glass + (t - l.e_glass) * dot(s.base, vec3<f32>(0.3, 0.6, 0.1)));
     }
     let total = (ws + wd) * under + l.e_coat + wt;
@@ -273,7 +298,10 @@ fn eval_bsdf_k(s: Surface, lb: Lobes, v: vec3<f32>, l: vec3<f32>, k: f32) -> vec
     var spec = dv * f_schlick(lb.f0, lb.f90, voh) * lb.w * k;
     // (The dielectric's reflection: lb.t holds the coat's share already, so it joins after the coat's layering.)
     var glass = 0.0;
-    if (has(F_GLASS) && lb.t > 0.0) { glass = lb.t * fresnel_dielectric(voh, lb.eta) * dv * k; }
+    if (has(F_GLASS) && lb.t > 0.0) {
+        let fg = select(fresnel_dielectric(voh, lb.eta), fresnel_dielectric_thin(voh, s.ior), s.thin);
+        glass = lb.t * fg * dv * k;
+    }
     var diff = lb.diffuse * (1.0 / PI) * lb.kd;
     if (has(F_COAT) && lb.coat > 0.0) {
         let ca2 = lb.coat_alpha * lb.coat_alpha;
@@ -385,16 +413,27 @@ fn sample_bsdf(s: Surface, lb: Lobes, v: vec3<f32>) -> vec3<f32> {
         }
         if (u < lb.p_coat + lb.p_trans) {
             // The dielectric: a visible microfacet normal; reflected off it, or refracted through it (smooth glass:
-            // through the shading normal), by the Fresnel reflectance there.
+            // through the shading normal; thin-walled glass: straight through or mirrored across s.n without bending).
             let h = sample_vndf(v, tbn, s.roughness * s.roughness, r.z, r.w);
             var m = s.n;
             if (lb.rough_t) { m = h; }
+            let cm = max(dot(v, m), 1e-4);
+            let rl = reflect(-v, h);
+            if (s.thin) {
+                let fm = fresnel_dielectric_thin(cm, s.ior);
+                sampled_spec = u - lb.p_coat < fm * lb.p_trans;
+                if (sampled_spec) {
+                    return select(rl, vec3<f32>(0.0), dot(rl, s.n) <= 0.0);
+                }
+                sampled_trans = true;
+                let tl = select(-v, rl - 2.0 * dot(rl, s.n) * s.n, lb.rough_t);
+                return select(tl, vec3<f32>(0.0), dot(tl, s.n) >= 0.0);
+            }
             let t = refract(-v, m, 1.0 / lb.eta);
-            sampled_spec = u - lb.p_coat < fresnel_dielectric(max(dot(v, m), 1e-4), lb.eta) * lb.p_trans || all(t == vec3<f32>(0.0));
+            sampled_spec = u - lb.p_coat < fresnel_dielectric(cm, lb.eta) * lb.p_trans || all(t == vec3<f32>(0.0));
             // A ray reflected under the surface, or refracted and still above it, is one the microfacets' masking
             // stops: no sample.
             if (sampled_spec) {
-                let rl = reflect(-v, h);
                 return select(rl, vec3<f32>(0.0), dot(rl, s.n) <= 0.0);
             }
             sampled_trans = true;
@@ -907,6 +946,7 @@ struct EmitCand {
 };
 
 fn emit_target_ph_em(p: vec3<f32>, n: vec3<f32>, ng: vec3<f32>, v: vec3<f32>, base_lum: f32, rough: f32, metal: f32, spec: f32, two_side: bool, em: EmitterTri, cr: vec3<f32>, a2: f32, bb: vec2<f32>) -> f32 {
+    if ((em.flags & EMITTER_GONE) != 0u) { return 0.0; }
     let ox = offset_origin(p, ng);
     let lp = em.v0 + em.e1 * bb.x + em.e2 * bb.y;
     let dl = lp - ox;

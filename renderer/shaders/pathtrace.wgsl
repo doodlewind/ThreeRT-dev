@@ -30,7 +30,7 @@ fn glass_chain_possible(m: Material) -> bool {
         && (m.params.y < GLASS_DELTA || (has(F_TEX) && m.tex0.z >= 0))
         && (m.params.x <= 0.01 || (has(F_TEX) && m.tex0.w >= 0))
         && m.layer.z <= 0.01 && m.tex1.w == 0 && m.tex0.y < 0 && m.tex1.x < 0
-        && m.tex1.z != MAT_EMITTER_CARD && m.tex1.z != MAT_UNLIT;
+        && (m.tex1.z & (MAT_EMITTER_CARD | MAT_UNLIT)) == 0;
 }
 fn glass_pane_surface(o: vec3<f32>, d: vec3<f32>, h: Hit, m: Material, width: f32) -> Surface {
     let td = tri_data(h.tri, h.inst, h.part);
@@ -81,12 +81,13 @@ fn glass_pane_surface(o: vec3<f32>, d: vec3<f32>, h: Hit, m: Material, width: f3
     s.metallic = clamp(metal, 0.0, 1.0);
     s.roughness = clamp(rough, 0.02, 1.0);
     s.specular = m.params.z;
-    s.emissive = m.emissive.rgb * object_at(oi * OBJECT_STRIDE).w;
+    s.emissive = m.emissive.rgb * no_tonemap_scale(m) * object_at(oi * OBJECT_STRIDE).w;
     s.front = front;
     s.card = false;
     s.anim = P.time.x - object_at(oi * OBJECT_STRIDE + 1u).w < 0.5;
     s.transmission = trans;
     s.ior = max(m.layer.y, 1.0001);
+    s.thin = (m.tex1.z & MAT_THIN_WALLED) != 0;
     s.coat = 0.0;
     s.coat_rough = 1.0;
     return s;
@@ -112,7 +113,7 @@ fn glass_refl_shade(o: vec3<f32>, d: vec3<f32>, h: Hit, width: f32) -> vec3<f32>
         rng = proc_normal(h);
         if (dot(rng, d) >= 0.0) { rng = -rng; }
         base = m.base_color.rgb;
-        em = m.emissive.rgb * object_at(r.info.y * OBJECT_STRIDE).w;
+        em = m.emissive.rgb * no_tonemap_scale(m) * object_at(r.info.y * OBJECT_STRIDE).w;
     } else {
         let td = tri_data(h.tri, h.inst, h.part);
         var e1 = td.e1;
@@ -130,13 +131,13 @@ fn glass_refl_shade(o: vec3<f32>, d: vec3<f32>, h: Hit, width: f32) -> vec3<f32>
         front = dot(rng, d) < 0.0;
         if (!front) { rng = -rng; }
         let m = material_at(material_of(a, h.inst));
-        card = m.tex1.z == MAT_EMITTER_CARD;
+        card = (m.tex1.z & MAT_EMITTER_CARD) != 0;
         let uv = mesh_uv(a, m, h.u, h.v);
         let lod = mesh_lod(mesh_density(e1, e2, a, m), max(width * width, 1e-14), max(abs(dot(rng, d)), 1e-3)) - LOD_BIAS;
         base = m.base_color.rgb;
         if (has(F_TINT)) { base *= obj_tint(object_of(a)); }
         if (has(F_TEX) && m.tex0.x >= 0) { base *= srgb_to_linear(tex(m.tex0.x, uv, lod).rgb); }
-        em = emission(m, uv, lod) * obj_power(a);
+        em = emission(m, uv, lod) * no_tonemap_scale(m) * obj_power(a);
     }
     var rad = vec3<f32>(0.0);
     if (any(em > vec3<f32>(0.0)) && (front || !card)) { rad += em; }
@@ -305,18 +306,27 @@ fn follow_mirrors(o: vec3<f32>, d: vec3<f32>, hit: Hit, longest: u32) -> Followe
         var next_d = reflect(sd, s.n);
         var f_diel = 0.0;
         if (is_gls) {
-            let eta = select(1.0 / s.ior, s.ior, s.front);
-            f_diel = fresnel_dielectric(nov, eta);
-            next_d = refract(sd, s.n, 1.0 / eta);
-            // Entering a slab (`s.front`) may refract up to grazing (`dot >= 0.72`, up to ~85 deg incidence in ior 1.5)
-            // because a parallel exit face un-bends the ray back to `d`. Exiting a strongly curved solid (`dot(s.n, slab_n) < 0.92`
-            // or `dot(next_d, d) < 0.90`) or hitting total internal reflection rolls back the whole glass chain so `main`
-            // runs multi-bounce BSDF refraction from the front surface.
-            let bad_exit = !s.front && in_slab && (dot(s.n, slab_n) < 0.92 || dot(next_d, d) < 0.90);
-            let bad_enter = s.front && dot(next_d, d) < 0.72;
-            if (all(next_d == vec3<f32>(0.0)) || f_diel >= 0.98 || bad_exit || bad_enter) {
-                glass_abort = glass_chain || in_slab;
-                break;
+            if (s.thin) {
+                f_diel = fresnel_dielectric_thin(nov, s.ior);
+                next_d = sd;
+                if (f_diel >= 0.98) {
+                    glass_abort = glass_chain || in_slab;
+                    break;
+                }
+            } else {
+                let eta = select(1.0 / s.ior, s.ior, s.front);
+                f_diel = fresnel_dielectric(nov, eta);
+                next_d = refract(sd, s.n, 1.0 / eta);
+                // Entering a slab (`s.front`) may refract up to grazing (`dot >= 0.72`, up to ~85 deg incidence in ior 1.5)
+                // because a parallel exit face un-bends the ray back to `d`. Exiting a strongly curved solid (`dot(s.n, slab_n) < 0.92`
+                // or `dot(next_d, d) < 0.90`) or hitting total internal reflection rolls back the whole glass chain so `main`
+                // runs multi-bounce BSDF refraction from the front surface.
+                let bad_exit = !s.front && in_slab && (dot(s.n, slab_n) < 0.92 || dot(next_d, d) < 0.90);
+                let bad_enter = s.front && dot(next_d, d) < 0.72;
+                if (all(next_d == vec3<f32>(0.0)) || f_diel >= 0.98 || bad_exit || bad_enter) {
+                    glass_abort = glass_chain || in_slab;
+                    break;
+                }
             }
         }
         // Atmospheric fog and sky haze apply across air segments (`!in_slab`), never inside solid glass thickness.
@@ -356,7 +366,7 @@ fn follow_mirrors(o: vec3<f32>, d: vec3<f32>, hit: Hit, longest: u32) -> Followe
             let f_base = 0.08 * s.specular;
             let r_face = t_share * f_diel + (1.0 - t_share) * (f_base + (1.0 - f_base) * pow(1.0 - nov, 5.0));
             let t_face = s.base * (t_share * (1.0 - f_diel));
-            if (!s.front && in_slab) {
+            if (!s.thin && !s.front && in_slab) {
                 // Exiting a solid slab: fold the exact geometric series `1 / (1 - R1 * R2)` of internal inter-reflections
                 // into both the transmitted throughput and the front-escaping reflection when faces are parallel.
                 let par_slab = dot(s.n, slab_n) > 0.98;
@@ -372,7 +382,7 @@ fn follow_mirrors(o: vec3<f32>, d: vec3<f32>, hit: Hit, longest: u32) -> Followe
                 weight *= t_face * interrefl;
                 in_slab = false;
             } else {
-                // Entering a pane (single-sheet or front face of a solid slab, possibly behind an earlier pane).
+                // Entering a pane (thin-walled sheet or front face of a solid slab, possibly behind an earlier pane).
                 let r_esc = dot(weight * weight, luma) * r_face;
                 let r_dir = reflect(sd, s.n);
                 let g_len = length(glass_refl);
@@ -381,11 +391,13 @@ fn follow_mirrors(o: vec3<f32>, d: vec3<f32>, hit: Hit, longest: u32) -> Followe
                 } else if (dot(glass_refl, r_dir) > 0.0) {
                     glass_refl = (glass_refl / g_len) * min(g_len + r_esc, 1.0);
                 }
-                slab_w0 = weight;
-                slab_r1 = t_share * f_diel;
-                slab_c1 = t_face;
-                slab_n = s.n;
-                in_slab = s.front;
+                if (!s.thin) {
+                    slab_w0 = weight;
+                    slab_r1 = t_share * f_diel;
+                    slab_c1 = t_face;
+                    slab_n = s.n;
+                    in_slab = s.front;
+                }
                 weight *= t_face;
             }
             so = offset_origin(s.p, select(-s.ng, s.ng, dot(next_d, s.ng) > 0.0));
@@ -1302,7 +1314,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         thr *= wgt;
         if (through && dot(l, s.ng) < 0.0) {
             behind_glass = true;
-            bent = !bent;
+            if (!s.thin) { bent = !bent; }
         } else if (through) {
             // (A refracted direction the geometric normal keeps on this side: a specular vertex.)
             last_pdf = 0.0;

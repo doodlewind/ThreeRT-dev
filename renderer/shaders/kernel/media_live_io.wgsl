@@ -875,6 +875,7 @@ const SURF_FRONT: u32 = 2u;
 const SURF_ANIM: u32 = 4u;
 const SURF_CHAIN: u32 = 8u;
 const SURF_ODD: u32 = 16u;
+const SURF_THIN: u32 = 32u;
 fn surf_at(pix: u32) -> u32 { return (2u + select(0u, CHAIN_VECS, has_chain_room())) * P.size.x * P.size.y + pix * SURF_VECS; }
 // (Where the frame says it runs the pass, `P.jitter.w`, and there are such lights now: emitters that are on, more
 // shadow-casting local lights than a camera hit sums exactly. Else the paths leave no surface and the pass has
@@ -919,7 +920,7 @@ fn surf_store(pix: u32, s: Surface, thr: vec3<f32>, chain: u32) {
     first_vec_store(at + 1u, vec4<f32>(s.base, dir_pack(s.ng)));
     // (The list's first entry is a multiple of LT_LIST, its length under it: one number, as `finish`'s record has it.)
     first_vec_store(at + 2u, vec4<f32>(thr, f32(lt_list + lt_list_n)));
-    let fl = SURF_LIT | select(0u, SURF_FRONT, s.front) | select(0u, SURF_ANIM, s.anim) | select(0u, SURF_CHAIN, chain > 0u) | select(0u, SURF_ODD, (chain & 1u) == 1u);
+    let fl = SURF_LIT | select(0u, SURF_FRONT, s.front) | select(0u, SURF_ANIM, s.anim) | select(0u, SURF_CHAIN, chain > 0u) | select(0u, SURF_ODD, (chain & 1u) == 1u) | select(0u, SURF_THIN, s.thin);
     first_vec_store(at + 3u, vec4<f32>(pair_pack(s.roughness, s.metallic, 8u), pair_pack(s.specular, s.transmission, 12u), pair_pack(s.coat_rough, s.coat, 8u),
                                          f32(fl) * 65536.0 + round(saturate((s.ior - 1.0) * 0.25) * 65535.0)));
 }
@@ -946,6 +947,7 @@ fn surf_load(pix: u32) -> Lit {
     s.coat_rough = cc.x;
     s.coat = cc.y;
     s.ior = 1.0 + 4.0 * (d.w - f32(fl) * 65536.0) / 65535.0;
+    s.thin = (fl & SURF_THIN) != 0u;
     s.emissive = vec3<f32>(0.0);
     s.front = (fl & SURF_FRONT) != 0u;
     s.card = false;

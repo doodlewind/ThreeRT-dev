@@ -15,6 +15,10 @@ pub const MAT_DOUBLE_SIDED: i32 = 1;
 pub const MAT_EMITTER_CARD: i32 = 2;
 /// three.js MeshBasicMaterial (`desc::Material::unlit`; the kernel's F_UNLIT).
 pub const MAT_UNLIT: i32 = 4;
+/// Thin-walled architectural glass (`desc::Material::thin_walled`).
+pub const MAT_THIN_WALLED: i32 = 8;
+/// Exposure-compensated display-referred emission / unlit (`!desc::Material::tone_mapped`).
+pub const MAT_NO_TONEMAP: i32 = 16;
 pub const TRI_NO_SHADOW: u32 = 1;
 /// Alpha-tested triangle (cutout material): traversal runs an any-hit test.
 pub const TRI_MASKED: u32 = 2;
@@ -127,6 +131,23 @@ pub fn row_material(r: &Row) -> u32 {
 /// (such an instance is out of a shadow ray's way by its mask; glass among other sections is passed at the hit).
 pub fn rows_cast(rows: &[Row], cast_shadow: bool) -> bool {
     cast_shadow && !rows.iter().all(|r| r[0] & ROW_GLASS != 0)
+}
+
+/// Whether nothing of `m` passes its alpha test anywhere (cutoff above opacity, no base texture and no material
+/// function).
+pub fn material_empty(m: &GpuMaterial) -> bool {
+    m.uv2[3] > 0.0 && m.base_color[3] < m.uv2[3] && m.tex0[0] < 0 && m.tex1[3] <= 0
+}
+
+/// Whether every section in `rows` names an empty cutout material (`material_empty`), so no ray can ever hit it.
+pub fn rows_empty(rows: &[Row], materials: &[GpuMaterial]) -> bool {
+    !rows.is_empty() && rows.iter().all(|r| materials.get(row_material(r) as usize).is_some_and(material_empty))
+}
+
+/// Whether `inst`'s sections are all empty cutouts (`rows_empty`).
+pub fn instance_empty(inst: &Instance, meshes: &[InstMesh], rows: &[Row], materials: &[GpuMaterial]) -> bool {
+    let n = meshes.get(inst.mesh as usize).map_or(0, |m| m.sect_count as usize);
+    rows.get(inst.rows as usize..inst.rows as usize + n).is_some_and(|r| rows_empty(r, materials))
 }
 
 /// The bits of an instance's record for its rows: which classes are among them.
@@ -343,8 +364,27 @@ pub fn proc_object(w: &World, id: u32, m: Mat4, object: u32, materials: &HashMap
 /// hidden instance is placed at a point (scale 1e-6, at its translation when finite), so it costs the trace nothing,
 /// keeps the TLAS free of non-finite numbers, and can come back in place.
 pub fn instance_world(m: Mat4, t: &world::InstanceTable, i: usize) -> (Mat4, bool) {
-    let w = m * t.matrix(i);
+    instance_world_swayed(m, t, i, None)
+}
+
+/// Like `instance_world`, leaning each drawn copy around its own world pivot `w.w_axis` with its own world-position
+/// phase when the `InstancedMesh` has wind `sway` (`world::Sway`).
+pub fn instance_world_swayed(m: Mat4, t: &world::InstanceTable, i: usize, sway: Option<(world::Sway, f32)>) -> (Mat4, bool) {
+    let mut w = m * t.matrix(i);
     if i < t.count as usize {
+        if let Some((sw, time)) = sway {
+            if w.w_axis.is_finite() {
+                let pivot = w.w_axis.truncate();
+                let phase = sw.phase.unwrap_or_else(|| world::sway_phase(pivot));
+                let rm = glam::Mat3::from_quat(sw.rotation(time, phase));
+                w = Mat4::from_cols(
+                    (rm * w.x_axis.truncate()).extend(w.x_axis.w),
+                    (rm * w.y_axis.truncate()).extend(w.y_axis.w),
+                    (rm * w.z_axis.truncate()).extend(w.z_axis.w),
+                    w.w_axis,
+                );
+            }
+        }
         return placed_world(w, m.w_axis.truncate());
     }
     (at_point(if w.w_axis.is_finite() { w.w_axis.truncate() } else { m.w_axis.truncate() }), true)
@@ -1327,12 +1367,15 @@ pub fn build_material(id: u32, m: &desc::Material, textures: &HashMap<u32, world
     let first_tex = [m.map, m.normal_map, m.roughness_map, m.emissive_map].into_iter().flatten().find_map(|t| textures.get(&t));
     let repeat = first_tex.map(|t| t.repeat).unwrap_or([1.0, 1.0]);
     let offset = first_tex.map(|t| t.offset).unwrap_or([0.0, 0.0]);
+    let flags = (if m.unlit { MAT_UNLIT } else if m.double_sided { MAT_DOUBLE_SIDED } else { 0 })
+        | (if m.thin_walled { MAT_THIN_WALLED } else { 0 })
+        | (if !m.tone_mapped { MAT_NO_TONEMAP } else { 0 });
     let mut gm = GpuMaterial {
         base_color: [m.color[0], m.color[1], m.color[2], m.opacity],
         emissive: [m.emissive[0] * m.emissive_intensity, m.emissive[1] * m.emissive_intensity, m.emissive[2] * m.emissive_intensity, 0.0],
         params: [m.metalness, m.roughness, 0.5 * m.specular_intensity.unwrap_or(1.0), m.normal_scale.map(|s| s[0]).unwrap_or(1.0)],
         tex0: [slot(&m.map, true)?, slot(&m.normal_map, false)?, slot(&m.roughness_map, false)?, slot(&m.metalness_map, false)?],
-        tex1: [slot(&m.emissive_map, true)?, slot(&m.ao_map, false)?, if m.unlit { MAT_UNLIT } else if m.double_sided { MAT_DOUBLE_SIDED } else { 0 }, 0],
+        tex1: [slot(&m.emissive_map, true)?, slot(&m.ao_map, false)?, flags, 0],
         uv: [repeat[0], repeat[1], slot(&m.transmission_map, false)? as f32 + 1.0, if m.vertex_colors { 1.0 } else { 0.0 }],
         uv2: [offset[0], offset[1], 0.0, m.alpha_test.unwrap_or(0.0)],
         layer: [m.transmission.unwrap_or(0.0).clamp(0.0, 1.0), m.ior.unwrap_or(1.5).max(1.0), m.clearcoat.unwrap_or(0.0).clamp(0.0, 1.0), m.clearcoat_roughness.unwrap_or(0.0).clamp(0.0, 1.0)],
@@ -1741,7 +1784,8 @@ pub fn build(w: &World, assets: &Path, presets_dir: &Path, overrides: Option<&se
                 // the mesh (`INST_MIRRORED`).
                 let empty = world::InstanceTable::default();
                 let t = w.instanced.get(id).unwrap_or(&empty);
-                let placed: Vec<(Mat4, bool)> = (0..*capacity as usize).map(|i| instance_world(m, t, i)).collect();
+                let sw = n.sway.map(|s| (s, w.sway_time));
+                let placed: Vec<(Mat4, bool)> = (0..*capacity as usize).map(|i| instance_world_swayed(m, t, i, sw)).collect();
                 let entry = |i: usize, wm: Mat4, size: Vec3| object_row(wm.transform_point3(Vec3::ZERO), n.power, size, t.custom(i, n.custom), t.color(i));
                 if *procedural {
                     let object = (objects.len() / stride) as u32;
@@ -3206,5 +3250,60 @@ mod instance_tests {
         // Hidden by their own `visible`, they keep a place while there is room after those shown (shown in place).
         let b = build_with(MAX_MEDIA as u32 - 2, 4).unwrap();
         assert_eq!((b.media.len(), b.media.iter().filter(|m| m.a[1] == MEDIUM_HIDDEN).count()), (MAX_MEDIA, 2));
+    }
+
+    #[test]
+    fn instanced_mesh_sway_rotates_each_instance_around_its_own_pivot() {
+        let mut w = World::default();
+        w.set_geometry(
+            1,
+            world::Geometry {
+                positions: vec![0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 4.0, 0.0],
+                normals: vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0],
+                uvs: vec![0.0; 6],
+                indices: vec![0, 1, 2],
+                groups: vec![],
+                colors: vec![],
+            },
+        )
+        .unwrap();
+        let mat: desc::Material = serde_json::from_value(serde_json::json!({
+            "name": "palm", "color": [0.2, 0.6, 0.2], "opacity": 1.0, "metalness": 0.0, "roughness": 0.8,
+            "emissive": [0.0, 0.0, 0.0], "emissiveIntensity": 0.0, "doubleSided": true
+        }))
+        .unwrap();
+        w.set_material(1, mat);
+        w.set_object(
+            10,
+            "palms".into(),
+            None,
+            Kind::Instanced { geometry: 1, procedural: false, materials: vec![1], capacity: 2 },
+            true,
+            false,
+        )
+        .unwrap();
+        let p0 = Vec3::new(240.0, 0.0, -180.0);
+        let p1 = Vec3::new(-310.0, 0.0, 420.0);
+        let mut matrices = Vec::with_capacity(32);
+        matrices.extend_from_slice(&Mat4::from_translation(p0).to_cols_array());
+        matrices.extend_from_slice(&Mat4::from_translation(p1).to_cols_array());
+        w.set_instances(10, 2, Some(matrices), None, None).unwrap();
+        w.take_changes();
+
+        let sway = world::Sway { direction: 0.4, strength: 0.35, frequency: 0.9, stiffness: 0.4, phase: None };
+        w.set_sway(10, Some(sway)).unwrap();
+        assert!(w.apply_sway(1.25));
+        assert!(w.changes.instanced.contains(&10), "swaying InstancedMesh schedules in-place instance update");
+        assert_eq!(w.world_matrix(10), Mat4::IDENTITY, "parent InstancedMesh node must not orbit around world origin");
+
+        let t = &w.instanced[&10];
+        let (w0, h0) = instance_world_swayed(w.world_matrix(10), t, 0, Some((sway, w.sway_time)));
+        let (w1, h1) = instance_world_swayed(w.world_matrix(10), t, 1, Some((sway, w.sway_time)));
+        assert!(!h0 && !h1);
+        assert_eq!(w0.w_axis.truncate(), p0, "instance 0 pivot stays anchored at its exact world position");
+        assert_eq!(w1.w_axis.truncate(), p1, "instance 1 pivot stays anchored at its exact world position");
+        assert!(w0.y_axis.truncate().distance(Vec3::Y) > 0.05, "instance 0 leans in the wind");
+        assert!(w1.y_axis.truncate().distance(Vec3::Y) > 0.05, "instance 1 leans in the wind");
+        assert!(w0.y_axis.truncate().distance(w1.y_axis.truncate()) > 1e-3, "distant instances sway out of phase");
     }
 }

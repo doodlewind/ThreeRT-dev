@@ -10,7 +10,7 @@ use objc2_core_graphics::{CGBitmapInfo, CGColorRenderingIntent, CGDataProvider, 
 use crate::canvas::{Canvas, Gradient, Path, Pattern};
 use crate::codec::srgb;
 
-pub(crate) struct Surface {
+pub struct Surface {
     pub width: u32,
     pub height: u32,
     /// Some for 2D canvases (declared before `data`: the CG context draws into it)
@@ -24,13 +24,13 @@ pub(crate) struct Surface {
 
 thread_local! {
     static NEXT_ID: Cell<u32> = const { Cell::new(1) };
-    pub(crate) static SURFACES: RefCell<HashMap<u32, Surface>> = RefCell::new(HashMap::new());
-    pub(crate) static PATHS: RefCell<HashMap<u32, Path>> = RefCell::new(HashMap::new());
-    pub(crate) static GRADIENTS: RefCell<HashMap<u32, Rc<RefCell<Gradient>>>> = RefCell::new(HashMap::new());
-    pub(crate) static PATTERNS: RefCell<HashMap<u32, Rc<Pattern>>> = RefCell::new(HashMap::new());
+    pub static SURFACES: RefCell<HashMap<u32, Surface>> = RefCell::new(HashMap::new());
+    pub static PATHS: RefCell<HashMap<u32, Path>> = RefCell::new(HashMap::new());
+    pub static GRADIENTS: RefCell<HashMap<u32, Rc<RefCell<Gradient>>>> = RefCell::new(HashMap::new());
+    pub static PATTERNS: RefCell<HashMap<u32, Rc<Pattern>>> = RefCell::new(HashMap::new());
 }
 
-pub(crate) fn next_id() -> u32 {
+pub fn next_id() -> u32 {
     NEXT_ID.with(|n| {
         let v = n.get();
         n.set(if v == u32::MAX { 1 } else { v + 1 });
@@ -55,17 +55,25 @@ fn alloc_pixels(w: u32, h: u32) -> (u32, u32, Vec<u8>) {
     (w, h, v)
 }
 
-pub(crate) fn create_canvas(w: u32, h: u32) -> u32 {
+impl Surface {
+    /// A 2D canvas of its own, in no page's table: transparent, the default state. (Without pixels when it is empty
+    /// or too large to allocate: every draw on it is then a no-op.)
+    pub fn canvas(w: u32, h: u32) -> Surface {
+        let (w, h, mut data) = alloc_pixels(w, h);
+        let ptr = if data.is_empty() { std::ptr::null_mut() } else { data.as_mut_ptr() };
+        let canvas = Canvas::new(ptr, if data.is_empty() { 0 } else { w }, if data.is_empty() { 0 } else { h });
+        Surface { width: w, height: h, canvas: Some(Box::new(canvas)), image: None, version: 1, data }
+    }
+}
+
+pub fn create_canvas(w: u32, h: u32) -> u32 {
     let id = next_id();
-    let (w, h, mut data) = alloc_pixels(w, h);
-    let ptr = if data.is_empty() { std::ptr::null_mut() } else { data.as_mut_ptr() };
-    let canvas = Canvas::new(ptr, if data.is_empty() { 0 } else { w }, if data.is_empty() { 0 } else { h });
-    SURFACES.with(|s| s.borrow_mut().insert(id, Surface { width: w, height: h, canvas: Some(Box::new(canvas)), image: None, version: 1, data }));
+    SURFACES.with(|s| s.borrow_mut().insert(id, Surface::canvas(w, h)));
     id
 }
 
 /// Reallocate a canvas (pixels cleared, state reset — like setting canvas.width).
-pub(crate) fn resize_canvas(id: u32, w: u32, h: u32) -> bool {
+pub fn resize_canvas(id: u32, w: u32, h: u32) -> bool {
     SURFACES.with(|s| {
         let mut s = s.borrow_mut();
         let Some(surf) = s.get_mut(&id) else { return false };
@@ -84,13 +92,13 @@ pub(crate) fn resize_canvas(id: u32, w: u32, h: u32) -> bool {
     })
 }
 
-pub(crate) fn insert_image(width: u32, height: u32, data: Vec<u8>) -> u32 {
+pub fn insert_image(width: u32, height: u32, data: Vec<u8>) -> u32 {
     let id = next_id();
     SURFACES.with(|s| s.borrow_mut().insert(id, Surface { width, height, canvas: None, image: None, version: 1, data }));
     id
 }
 
-pub(crate) fn release(id: u32) {
+pub fn release(id: u32) {
     // Drop outside the borrow (dropping CG objects never re-enters, but keep it tidy).
     let a = SURFACES.with(|s| s.borrow_mut().remove(&id));
     let b = PATHS.with(|s| s.borrow_mut().remove(&id));
@@ -99,7 +107,7 @@ pub(crate) fn release(id: u32) {
     drop((a, b, c, d));
 }
 
-pub(crate) fn reset() {
+pub fn reset() {
     let a = SURFACES.with(|s| std::mem::take(&mut *s.borrow_mut()));
     let b = PATHS.with(|s| std::mem::take(&mut *s.borrow_mut()));
     let c = GRADIENTS.with(|s| std::mem::take(&mut *s.borrow_mut()));
@@ -108,7 +116,7 @@ pub(crate) fn reset() {
 }
 
 /// Run `f` on a canvas; bumps the bitmap version when pixels may have changed.
-pub(crate) fn with_canvas<R>(id: u32, f: impl FnOnce(&mut Canvas, &mut Vec<u8>) -> R) -> Option<R> {
+pub fn with_canvas<R>(id: u32, f: impl FnOnce(&mut Canvas, &mut Vec<u8>) -> R) -> Option<R> {
     SURFACES.with(|s| {
         let mut s = s.borrow_mut();
         let surf = s.get_mut(&id)?;
@@ -122,13 +130,13 @@ pub(crate) fn with_canvas<R>(id: u32, f: impl FnOnce(&mut Canvas, &mut Vec<u8>) 
     })
 }
 
-pub(crate) fn surface_size(id: u32) -> Option<(u32, u32)> {
+pub fn surface_size(id: u32) -> Option<(u32, u32)> {
     SURFACES.with(|s| s.borrow().get(&id).map(|s| (s.width, s.height)))
 }
 
 /// An immutable CGImage of a bitmap's current pixels (canvases are copied: the image must not
 /// change when the canvas is drawn to later).
-pub(crate) fn snapshot(id: u32) -> Option<(CFRetained<CGImage>, u32, u32)> {
+pub fn snapshot(id: u32) -> Option<(CFRetained<CGImage>, u32, u32)> {
     SURFACES.with(|s| {
         let mut s = s.borrow_mut();
         let surf = s.get_mut(&id)?;
@@ -145,7 +153,7 @@ pub(crate) fn snapshot(id: u32) -> Option<(CFRetained<CGImage>, u32, u32)> {
     })
 }
 
-pub(crate) fn image_from_premul(w: u32, h: u32, data: &[u8]) -> Option<CFRetained<CGImage>> {
+pub fn image_from_premul(w: u32, h: u32, data: &[u8]) -> Option<CFRetained<CGImage>> {
     let cf = CFData::from_bytes(data);
     let provider = CGDataProvider::with_cf_data(Some(&cf))?;
     unsafe {

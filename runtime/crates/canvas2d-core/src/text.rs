@@ -14,7 +14,7 @@ use objc2_core_text::{kCTFontAttributeName, kCTKernAttributeName, CTFont, CTFont
 use crate::canvas::{apply, apply_line_state, concat, fill_clip_with, invert, Paint, State, IDENTITY};
 use crate::fonts::{self, Font};
 
-pub(crate) struct GlyphRun {
+pub struct GlyphRun {
     pub ct: CFRetained<CTFont>,
     pub font: Rc<Font>,
     pub glyphs: Vec<u16>,
@@ -22,13 +22,13 @@ pub(crate) struct GlyphRun {
     pub pos: Vec<(f64, f64)>,
 }
 
-pub(crate) struct Layout {
+pub struct Layout {
     pub runs: Vec<GlyphRun>,
     pub width: f64,
 }
 
 /// Lay out `text` on one line (canvas text never wraps; ASCII whitespace becomes spaces).
-pub(crate) fn layout(font: &Rc<Font>, text: &[u16], letter_spacing: f64, word_spacing: f64, kerning: bool) -> Layout {
+pub fn layout(font: &Rc<Font>, text: &[u16], letter_spacing: f64, word_spacing: f64, kerning: bool) -> Layout {
     let text: Vec<u16> = text.iter().map(|&c| if matches!(c, 0x09 | 0x0A | 0x0C | 0x0D) { 0x20 } else { c }).collect();
     if text.is_empty() {
         return Layout { runs: Vec::new(), width: 0.0 };
@@ -111,7 +111,7 @@ pub(crate) fn layout(font: &Rc<Font>, text: &[u16], letter_spacing: f64, word_sp
 }
 
 /// Offset from the `y` passed to fillText to the alphabetic baseline (Blink's GetFontBaseline).
-pub(crate) fn baseline_offset(font: &Font, baseline: u8) -> f64 {
+pub fn baseline_offset(font: &Font, baseline: u8) -> f64 {
     let (em_a, em_d) = font.em_ascent_descent();
     let m = font.line_metrics();
     match baseline {
@@ -125,7 +125,7 @@ pub(crate) fn baseline_offset(font: &Font, baseline: u8) -> f64 {
 }
 
 /// Union of glyph ink rects in text space (y down): (left, top, right, bottom).
-pub(crate) fn ink_bounds(layout: &Layout) -> Option<(f64, f64, f64, f64)> {
+pub fn ink_bounds(layout: &Layout) -> Option<(f64, f64, f64, f64)> {
     let mut b: Option<(f64, f64, f64, f64)> = None;
     for run in &layout.runs {
         let mut rects = vec![CGRect::default(); run.glyphs.len()];
@@ -173,7 +173,7 @@ fn quantize(x: f64, y: f64, axis_aligned: bool, as_paths: bool) -> (f64, f64) {
 
 /// Draw a laid-out line. `m` maps text space to device pixels; the context CTM on entry is the
 /// device (canvas pixel) space.
-pub(crate) fn draw(cg: &CGContext, s: &State, layout: &Layout, m: &CGAffineTransform, paint: &Paint, stroke: bool) {
+pub fn draw(cg: &CGContext, s: &State, layout: &Layout, m: &CGAffineTransform, paint: &Paint, stroke: bool) {
     // Chrome (Skia on macOS) renders ordinary glyphs as CoreGraphics coverage masks; fake-bold,
     // stroked and very large text go through outlines, color glyphs through bitmaps.
     let scale = (m.a * m.d - m.b * m.c).abs().sqrt();
@@ -411,7 +411,7 @@ fn draw_direct(cg: &CGContext, s: &State, layout: &Layout, m: &CGAffineTransform
 /// fontBoundingBoxAscent, fontBoundingBoxDescent, actualBoundingBoxAscent,
 /// actualBoundingBoxDescent, emHeightAscent, emHeightDescent, hangingBaseline,
 /// alphabeticBaseline, ideographicBaseline.
-pub(crate) fn measure(font: &Rc<Font>, s: &State, text: &[u16]) -> [f64; 12] {
+pub fn measure(font: &Rc<Font>, s: &State, text: &[u16]) -> [f64; 12] {
     let layout = layout(font, text, s.letter_spacing, s.word_spacing, s.kerning);
     let width = layout.width;
     let m = font.line_metrics();

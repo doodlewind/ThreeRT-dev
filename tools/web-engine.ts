@@ -31,9 +31,11 @@ const wasm = (await import(pathToFileURL(join(build.dir, "pkg/threert_web.js")).
 wasm.initSync({ module: readFileSync(join(build.dir, "pkg/threert_web_bg.wasm")) });
 const engine = webEngine(wasm);
 (globalThis as { __engine?: unknown }).__engine = engine;
-// One for one: what the native runtime installs as `__engine` (script.rs `install_engine`), the page's `__engine`,
-// the module's exports.
-const natives = [...readFileSync(join(repoRoot, "renderer/src/script.rs"), "utf8").matchAll(/\be\.set\("(\w+)"/g)].map((m) => m[1]).sort();
+// One for one: what the native runtime installs as `__engine` (hostfn.rs `engine`, whose names are its
+// `ENGINE_FUNCTIONS`), the page's `__engine`, the module's exports.
+const nativeList = /pub const ENGINE_FUNCTIONS: \[&str; \d+\] = \[([^\]]*)\]/.exec(readFileSync(join(repoRoot, "renderer/src/hostfn.rs"), "utf8"));
+if (!nativeList) throw new Error("renderer/src/hostfn.rs: no ENGINE_FUNCTIONS");
+const natives = [...nativeList[1].matchAll(/"(\w+)"/g)].map((m) => m[1]).sort();
 const here = Object.keys(engine).sort();
 const exported = here.filter((k) => typeof (wasm as unknown as Record<string, unknown>)[k] === "function");
 

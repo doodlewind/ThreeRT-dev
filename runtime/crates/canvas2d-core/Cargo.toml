@@ -1,0 +1,19 @@
+[package]
+name = "threert-canvas2d-core"
+description = "Canvas 2D rasterizer, image decoding/encoding and text layout, with no script engine in it (CoreGraphics/CoreText on macOS; pure-Rust tiny-skia/cosmic-text/image elsewhere): the runtime's `__native.c2d` binding and the path tracer's canvas both draw with it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFBase", "CFString", "CFArray", "CFDictionary", "CFNumber", "CFData", "CFURL", "CFAttributedString", "CFCGTypes", "CFCharacterSet", "CFError", "CFLocale"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGAffineTransform", "CGBase", "CGBitmapContext", "CGColor", "CGColorSpace", "CGContext", "CGDataProvider", "CGFont", "CGGeometry", "CGGradient", "CGImage", "CGPath"] }
+objc2-core-text = { version = "0.3", default-features = false, features = ["std", "CTFont", "CTFontDescriptor", "CTFontManager", "CTFontTraits", "CTLine", "CTRun", "CTStringAttributes", "CTTypesetter", "objc2-core-graphics"] }
+objc2-image-io = { version = "0.3", default-features = false, features = ["std", "CGImageSource", "CGImageDestination", "CGImageProperties", "objc2-core-graphics"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+tiny-skia = "0.11"
+cosmic-text = "0.12"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }

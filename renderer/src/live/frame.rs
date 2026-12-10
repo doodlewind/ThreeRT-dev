@@ -72,7 +72,7 @@ impl FrameTimer {
             // a provider (Metal writes a pass's timestamps in pairs).
             queries: d.create_query_set(&wgpu::QuerySetDescriptor { label: Some("frame timer"), ty: wgpu::QueryType::Timestamp, count: n as u32 * TIMER_QUERIES }),
             resolve: d.create_buffer(&wgpu::BufferDescriptor { label: None, size: n * (TIMER_QUERIES as u64 / 2) * wgpu::QUERY_RESOLVE_BUFFER_ALIGNMENT, usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
-            reads: (0..n).map(|_| (d.create_buffer(&wgpu::BufferDescriptor { label: None, size: TIMER_QUERIES as u64 * 8, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }), Arc::default())).collect(),
+            reads: (0..n).map(|_| (d.create_buffer(&wgpu::BufferDescriptor { label: None, size: TIMER_QUERIES as u64 * 8 + 16, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }), Arc::default())).collect(),
             frames: [0; TIMER_SLOTS],
             spps: [1; TIMER_SLOTS],
             ran: [0; TIMER_SLOTS],
@@ -80,16 +80,24 @@ impl FrameTimer {
         }
     }
 
-    /// Latest finished measurement (frame ms, the frame it timed, its trace pass ms, its frame-generation ms), and a
-    /// free slot for this frame (None: all readbacks still pending, skip).
-    pub(super) fn harvest(&mut self, period_ns: f32) -> (Option<(f32, u32, f32, f32)>, Option<usize>) {
+    /// Latest finished measurement (frame ms, the frame it timed, its trace pass ms, its frame-generation ms), the
+    /// latest adapted auto-exposure scale (`ae_state[0].x`), and a free slot for this frame (None: all readbacks still
+    /// pending, skip).
+    pub(super) fn harvest(&mut self, period_ns: f32) -> (Option<(f32, u32, f32, f32)>, Option<f32>, Option<usize>) {
         let mut latest: Option<(f32, u32, f32, f32)> = None;
+        let mut latest_ae: Option<(u32, f32)> = None;
         for (k, (buf, state)) in self.reads.iter().enumerate() {
             if state.load(Ordering::Acquire) == 2 {
-                let t: [u64; 12] = bytemuck::pod_read_unaligned(&buf.slice(..).get_mapped_range().unwrap()[..96]);
+                let mapped = buf.slice(..).get_mapped_range().unwrap();
+                let t: [u64; 12] = bytemuck::pod_read_unaligned(&mapped[..96]);
+                let ae: [f32; 4] = bytemuck::pod_read_unaligned(&mapped[96..112]);
+                drop(mapped);
                 buf.unmap();
                 state.store(0, Ordering::Release);
                 let frame = self.frames[k];
+                if ae[3] > 0.5 && ae[0].is_finite() && ae[0] > 0.0 && latest_ae.is_none_or(|(f, _)| frame.wrapping_sub(f) as i32 > 0) {
+                    latest_ae = Some((frame, ae[0]));
+                }
                 if let Some(ms) = frame_gpu_ms(&t, self.spps[k], period_ns).filter(|_| latest.is_none_or(|(_, f, ..)| frame.wrapping_sub(f) as i32 > 0)) {
                     latest = Some((ms, frame, t[1].saturating_sub(t[0]) as f32 * period_ns * 1e-6, fg_gpu_ms(&t, period_ns)));
                 }
@@ -99,18 +107,19 @@ impl FrameTimer {
         if let Some(k) = slot {
             self.slot = (k + 1) % TIMER_SLOTS;
         }
-        (latest, slot)
+        (latest, latest_ae.map(|(_, e)| e), slot)
     }
 
     /// The slots whose frames are over (state 3) resolved into their readbacks, a frame after their passes: the
     /// slots to map once this encoder is submitted.
-    pub(super) fn resolve_written(&self, e: &mut wgpu::CommandEncoder) -> Vec<usize> {
+    pub(super) fn resolve_written(&self, e: &mut wgpu::CommandEncoder, ae_state: &gpu::Buf) -> Vec<usize> {
         let mut out = vec![];
         for k in 0..TIMER_SLOTS {
             if self.reads[k].1.load(Ordering::Acquire) == 3 {
                 for pair in 0..TIMER_QUERIES / 2 {
                     self.resolve_pair(e, k, pair, self.ran[k] >> pair & 1 != 0);
                 }
+                e.copy_buffer_to_buffer(&ae_state.buffer, ae_state.offset, &self.reads[k].0, TIMER_QUERIES as u64 * 8, 16);
                 out.push(k);
             }
         }
@@ -403,12 +412,18 @@ impl LiveCore {
         }
         // GPU time drives adaptive resolution / samples per frame: timestamps when available (no stall), else twice a
         // second a frame timed in isolation (idle GPU -> submit -> wait).
+        if self.reset || self.view.exposure_settings.ae2[3] <= 0.5 {
+            self.adapted_exposure = self.view.exposure;
+        }
         let period = g.queue.get_timestamp_period();
         let timed = match &mut self.timer {
             Some(t) => {
-                let (latest, slot) = t.harvest(period);
+                let (latest, latest_ae, slot) = t.harvest(period);
                 if let Some((ms, frame, trace, fg)) = latest {
                     (self.gpu_ms, self.gpu_frame, self.gpu_trace_ms, self.gpu_fg_ms) = (ms, frame, trace, fg);
+                }
+                if let Some(ae) = latest_ae.filter(|_| !self.reset && self.view.exposure_settings.ae2[3] > 0.5) {
+                    self.adapted_exposure = ae;
                 }
                 if !self.frame_gen.is_active() {
                     self.gpu_fg_ms = 0.0;
@@ -583,7 +598,7 @@ impl LiveCore {
                     let settled = if self.lit_changed > 0 {
                         self.frame.wrapping_sub(self.lit_changed)
                     } else {
-                        self.frame
+                        self.frame.wrapping_sub(self.cache_born)
                     };
                     let calm = ((settled.saturating_sub(20)) as f32 / 60.0).clamp(0.0, 1.0);
                     let lit_cap = if self.lit_changed > 0 && settled < 8 { 2.0 } else { CACHE_FRAMES_LIT };
@@ -602,6 +617,7 @@ impl LiveCore {
             p.cam_up = [cam.up.x, cam.up.y, cam.up.z, 1.0];
             p.size = [iw, ih, self.frame.wrapping_mul(16).wrapping_add(k), crate::rng_seed()];
             p.counts2[2] = if ih < h { h } else { 0 };
+            p.misc[1] = if self.view.exposure_settings.ae2[3] > 0.5 { self.adapted_exposure } else { self.view.exposure };
             p.misc[3] = k as f32;
             p.counts[2] = p.counts[2].min(self.bounces);
             p.counts[3] = p.counts[3].min(2);
@@ -1052,7 +1068,8 @@ impl LiveCore {
             }
             drop(pass);
             if let Some(t) = &self.timer {
-                mapping = t.resolve_written(&mut e);
+                let ae_buf = self.targets.buf("ae_state");
+                mapping = t.resolve_written(&mut e, &ae_buf);
             }
         }
         #[cfg(metalfx)]

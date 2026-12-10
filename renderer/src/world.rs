@@ -220,9 +220,19 @@ pub struct Object {
 
 impl Object {
     pub fn local(&self) -> Mat4 {
+        let instanced = matches!(self.kind, Kind::Instanced { .. });
         match self.matrix {
-            Some(m) => m * Mat4::from_quat(self.sway_rot),
-            None => Mat4::from_scale_rotation_translation(self.scale, self.sway_rot * self.rotation, self.position),
+            Some(m) => {
+                if instanced {
+                    m
+                } else {
+                    m * Mat4::from_quat(self.sway_rot)
+                }
+            }
+            None => {
+                let rot = if instanced { self.rotation } else { self.sway_rot * self.rotation };
+                Mat4::from_scale_rotation_translation(self.scale, rot, self.position)
+            }
         }
     }
 }
@@ -415,6 +425,9 @@ pub struct World {
     pub proc_geometries: HashMap<u32, Arc<ProcGeometry>>,
     /// The instances of each `Kind::Instanced` object.
     pub instanced: HashMap<u32, InstanceTable>,
+    /// Current scene time applied by `apply_sway`, used to lean each copy of a swaying `Kind::Instanced` object around
+    /// its own world pivot (`scene::instance_world_swayed`).
+    pub sway_time: f32,
     pub environment: desc::Environment,
     pub settings: Settings,
     pub changes: Changes,
@@ -444,6 +457,7 @@ impl Default for World {
             geometry_fns: BTreeMap::new(),
             proc_geometries: HashMap::new(),
             instanced: HashMap::new(),
+            sway_time: 0.0,
             environment: desc::Environment { sky: desc::Sky::Color { color: [0.0; 3], intensity: 0.0, sky_light_intensity: 1.0 }, fog: None, background: None, wetness: 0.0, rain: 0.0, cloud_cover: 0.0 },
             settings: Settings::default(),
             changes: Changes { structural: true, ..Default::default() },
@@ -772,8 +786,15 @@ impl World {
         if o.sway == sway {
             return Ok(());
         }
+        let was_some = o.sway.is_some();
+        let is_instanced = matches!(o.kind, Kind::Instanced { .. });
         o.sway = sway;
-        if sway.is_none() && o.sway_rot != Quat::IDENTITY {
+        if is_instanced {
+            if was_some || sway.is_some() {
+                o.sway_rot = Quat::IDENTITY;
+                self.note_move(id);
+            }
+        } else if sway.is_none() && o.sway_rot != Quat::IDENTITY {
             o.sway_rot = Quat::IDENTITY;
             self.note_move(id);
         }
@@ -782,17 +803,25 @@ impl World {
 
     /// Leans every swaying object for scene time t (`Sway`). Returns whether any moved.
     pub fn apply_sway(&mut self, t: f32) -> bool {
+        let time_changed = (self.sway_time - t).abs() > 1e-7;
+        self.sway_time = t;
         let ids: Vec<u32> = self.objects.iter().filter(|(_, o)| o.sway.is_some()).map(|(k, _)| *k).collect();
         let mut moved = false;
         for id in ids {
-            let (sway, parent, position) = {
+            let (sway, parent, position, is_instanced) = {
                 let o = &self.objects[&id];
-                (o.sway.unwrap(), o.parent, o.position)
+                (o.sway.unwrap(), o.parent, o.position, matches!(o.kind, Kind::Instanced { .. }))
             };
             let phase = sway.phase.unwrap_or_else(|| sway_phase(parent.map_or(Mat4::IDENTITY, |p| self.world_matrix(p)).transform_point3(position)));
             let r = sway.rotation(t, phase);
             let o = self.objects.get_mut(&id).unwrap();
-            if o.sway_rot != r {
+            if is_instanced {
+                if o.sway_rot != r || time_changed {
+                    o.sway_rot = r;
+                    self.note_move(id);
+                    moved = true;
+                }
+            } else if o.sway_rot != r {
                 o.sway_rot = r;
                 self.note_move(id);
                 moved = true;

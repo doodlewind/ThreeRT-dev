@@ -18,10 +18,19 @@ use crate::codec::{premul, srgb, unpremul};
 use crate::fonts::{self, Font, ParsedFont};
 use crate::text;
 
-pub(crate) const IDENTITY: CGAffineTransform = CGAffineTransform { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: 0.0, ty: 0.0 };
+/// The names the other backend has for these (lib.rs: one face for both).
+pub type Mat = CGAffineTransform;
+pub type LineCap = CGLineCap;
+pub type LineJoin = CGLineJoin;
+/// (A CGBlendMode's number.)
+pub type BlendMode = i32;
+/// What a canvas draws or tiles: a bitmap's pixels as they were when it was taken (`registry::snapshot`).
+pub type Image = CFRetained<CGImage>;
+
+pub const IDENTITY: CGAffineTransform = CGAffineTransform { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: 0.0, ty: 0.0 };
 
 /// `t1` then `t2`.
-pub(crate) fn concat(t1: &CGAffineTransform, t2: &CGAffineTransform) -> CGAffineTransform {
+pub fn concat(t1: &CGAffineTransform, t2: &CGAffineTransform) -> CGAffineTransform {
     CGAffineTransform {
         a: t1.a * t2.a + t1.b * t2.c,
         b: t1.a * t2.b + t1.b * t2.d,
@@ -32,11 +41,11 @@ pub(crate) fn concat(t1: &CGAffineTransform, t2: &CGAffineTransform) -> CGAffine
     }
 }
 
-pub(crate) fn apply(t: &CGAffineTransform, x: f64, y: f64) -> (f64, f64) {
+pub fn apply(t: &CGAffineTransform, x: f64, y: f64) -> (f64, f64) {
     (t.a * x + t.c * y + t.tx, t.b * x + t.d * y + t.ty)
 }
 
-pub(crate) fn invert(t: &CGAffineTransform) -> Option<CGAffineTransform> {
+pub fn invert(t: &CGAffineTransform) -> Option<CGAffineTransform> {
     let det = t.a * t.d - t.b * t.c;
     if det == 0.0 || !det.is_finite() {
         return None;
@@ -55,7 +64,7 @@ fn rect(x: f64, y: f64, w: f64, h: f64) -> CGRect {
 // ----------------------------------------------------------------------------------- paths
 
 /// A path under construction, in its own coordinate space.
-pub(crate) struct Path {
+pub struct Path {
     pub cg: CFRetained<CGMutablePath>,
     /// a subpath is open (there is a current point)
     pub has_current: bool,
@@ -64,6 +73,12 @@ pub(crate) struct Path {
 impl Default for Path {
     fn default() -> Self {
         Path { cg: CGMutablePath::new(), has_current: false }
+    }
+}
+
+impl Clone for Path {
+    fn clone(&self) -> Self {
+        Path { cg: CGMutablePath::new_copy(Some(&self.cg)).unwrap(), has_current: self.has_current }
     }
 }
 
@@ -253,9 +268,9 @@ impl Path {
         let full = concat(&local, m);
         unsafe { CGMutablePath::add_relative_arc(Some(&self.cg), &full, 0.0, 0.0, 1.0, start, std::f64::consts::FRAC_PI_2) };
     }
-    pub fn add_path(&mut self, other: &CGPath, m: &CGAffineTransform) {
-        unsafe { CGMutablePath::add_path(Some(&self.cg), m, Some(other)) };
-        if !CGPath::is_empty(Some(other)) {
+    pub fn add_path(&mut self, other: &Path, m: &CGAffineTransform) {
+        unsafe { CGMutablePath::add_path(Some(&self.cg), m, Some(&other.cg)) };
+        if !CGPath::is_empty(Some(&other.cg)) {
             self.has_current = true;
         }
     }
@@ -289,17 +304,24 @@ fn canonical_angles(start: f64, end: f64, ccw: bool) -> (f64, f64) {
 
 // ----------------------------------------------------------------------------------- paint
 
-pub(crate) struct Gradient {
+pub struct Gradient {
     pub kind: GradientKind,
     pub stops: Vec<(f64, [f64; 4])>,
     pub cg: Option<CFRetained<CGGradient>>,
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum GradientKind {
+pub enum GradientKind {
     Linear(f64, f64, f64, f64),
     Radial(f64, f64, f64, f64, f64, f64),
     Conic(f64, f64, f64),
+}
+
+impl GradientKind {
+    /// A conic gradient from `angle` about (x, y).
+    pub fn conic(angle: f64, x: f64, y: f64) -> Self {
+        GradientKind::Conic(angle, x, y)
+    }
 }
 
 impl Gradient {
@@ -333,7 +355,7 @@ impl Gradient {
     }
 }
 
-pub(crate) struct Pattern {
+pub struct Pattern {
     pub image: CFRetained<CGImage>,
     pub width: f64,
     pub height: f64,
@@ -342,8 +364,19 @@ pub(crate) struct Pattern {
     pub transform: CGAffineTransform,
 }
 
+impl Pattern {
+    /// `image` (width x height pixels) tiled along the axes it repeats on.
+    pub fn new(image: Image, width: u32, height: u32, repeat_x: bool, repeat_y: bool) -> Self {
+        Pattern { image, width: width as f64, height: height as f64, repeat_x, repeat_y, transform: IDENTITY }
+    }
+    /// The same pattern under another transform (`CanvasPattern.setTransform`).
+    pub fn with_transform(&self, transform: Mat) -> Self {
+        Pattern { image: self.image.clone(), width: self.width, height: self.height, repeat_x: self.repeat_x, repeat_y: self.repeat_y, transform }
+    }
+}
+
 #[derive(Clone)]
-pub(crate) enum Paint {
+pub enum Paint {
     Color(CFRetained<CGColor>, f64),
     Gradient(Rc<std::cell::RefCell<Gradient>>),
     Pattern(Rc<Pattern>),
@@ -360,7 +393,7 @@ impl Paint {
 
 const UNBOUNDED: [i32; 5] = [17, 18, 19, 22, 24]; // copy, source-in, source-out, destination-in, destination-atop
 
-pub(crate) fn composite_from_name(name: &str) -> Option<i32> {
+pub fn composite_from_name(name: &str) -> Option<i32> {
     Some(match name {
         "source-over" => 0,
         "source-in" => 18,
@@ -393,7 +426,7 @@ pub(crate) fn composite_from_name(name: &str) -> Option<i32> {
 }
 
 #[derive(Clone)]
-pub(crate) struct State {
+pub struct State {
     pub ctm: CGAffineTransform,
     pub fill: Paint,
     pub stroke: Paint,
@@ -470,6 +503,13 @@ impl State {
         }
         self.resolved.clone().unwrap()
     }
+    pub fn set_font(&mut self, font: ParsedFont) {
+        self.font = Rc::new(font);
+        self.resolved = None;
+    }
+    pub fn set_shadow_color(&mut self, [r, g, b, a]: [f64; 4]) {
+        self.shadow_color = Some((CGColor::new_srgb(r, g, b, a), a));
+    }
 }
 
 /// What a draw call paints with.
@@ -481,7 +521,7 @@ enum Use {
 
 // ----------------------------------------------------------------------------------- canvas
 
-pub(crate) struct Canvas {
+pub struct Canvas {
     pub cg: Option<CFRetained<CGContext>>,
     pub width: u32,
     pub height: u32,
@@ -879,15 +919,15 @@ impl Canvas {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) enum Use2 {
+pub enum Use2 {
     Fill,
     Stroke,
 }
 
 /// CG's shadow blur parameter for a canvas `shadowBlur` (Chrome: Gaussian σ = blur / 2).
-pub(crate) const SHADOW_BLUR_SCALE: f64 = 1.0;
+pub const SHADOW_BLUR_SCALE: f64 = 1.0;
 
-pub(crate) fn apply_line_state(cg: &CGContext, s: &State) {
+pub fn apply_line_state(cg: &CGContext, s: &State) {
     CGContext::set_line_width(Some(cg), s.line_width);
     CGContext::set_line_cap(Some(cg), s.cap);
     CGContext::set_line_join(Some(cg), s.join);
@@ -899,7 +939,7 @@ pub(crate) fn apply_line_state(cg: &CGContext, s: &State) {
 
 /// Paint a gradient or pattern over the current clip. The CTM on entry is canvas pixels (device);
 /// paint coordinates are in user space (`ctm`).
-pub(crate) fn fill_clip_with(cg: &CGContext, paint: &Paint, ctm: &CGAffineTransform) {
+pub fn fill_clip_with(cg: &CGContext, paint: &Paint, ctm: &CGAffineTransform) {
     CGContext::concat_ctm(Some(cg), *ctm);
     match paint {
         Paint::Color(c, _) => {

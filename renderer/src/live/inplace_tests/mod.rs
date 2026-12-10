@@ -117,11 +117,7 @@ fn rows_free(c: &LiveCore, at: u32, n: u32) -> bool {
 
 /// The view without its histories (the radiance cache emptied, the frames' histories reset), as a new view is.
 fn forget(core: &mut LiveCore) {
-    if let Some(c) = &core.cache {
-        let mut e = core.g.device.create_command_encoder(&Default::default());
-        c.bufs.clear(&mut e);
-        core.g.queue.submit([e.finish()]);
-    }
+    core.empty_cache();
     core.reset = true;
 }
 

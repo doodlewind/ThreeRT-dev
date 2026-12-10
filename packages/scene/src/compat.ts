@@ -20,6 +20,19 @@ export const NoColorSpace = "";
 export const RepeatWrapping = 1000;
 export const ClampToEdgeWrapping = 1001;
 export const MirroredRepeatWrapping = 1002;
+export const NearestFilter = 1003;
+export const NearestMipmapNearestFilter = 1004;
+export const NearestMipmapLinearFilter = 1005;
+export const LinearFilter = 1006;
+export const LinearMipmapNearestFilter = 1007;
+export const LinearMipmapLinearFilter = 1008;
+export const UnsignedByteType = 1009;
+export const FloatType = 1015;
+export const HalfFloatType = 1016;
+export const RGBFormat = 1022;
+export const RGBAFormat = 1023;
+export const UVMapping = 300;
+export const EquirectangularReflectionMapping = 303;
 
 /** three.js WebGLRenderer: every setting accepted and ignored (`shadowMap.*` included); `render` does nothing. */
 export class WebGLRenderer {

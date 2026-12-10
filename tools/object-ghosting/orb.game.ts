@@ -1,5 +1,5 @@
-// A glowing orb thrown across a dark room with a polished floor (the Atrium of threert/native-app-template, at
-// night): a moving light, seen directly and in the floor's reflection, lighting the floor and wall as it goes. The
+// A glowing orb thrown across a dark room with a polished floor (an atrium scene at night):
+// a moving light, seen directly and in the floor's reflection, lighting the floor and wall as it goes. The
 // driver (bench-object-ghosting.ts) moves it with `{t: "pose", x, y, z}` host messages, one per frame.
 import { BoxGeometry, Mesh, MeshStandardMaterial, PerspectiveCamera, PlaneGeometry, Scene, SkyGradient, SphereGeometry } from "@threert/scene";
 import { defineGame, host } from "@threert/gameplay";

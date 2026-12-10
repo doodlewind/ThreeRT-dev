@@ -13,6 +13,7 @@
 //! running the promise jobs it left (a `.then` callback, the code after an `await`), within the entry's budget, as a
 //! browser does when a script returns. docs/RUNTIME.md "Promises".
 
+use crate::hostfn;
 use crate::world::World;
 use anyhow::{anyhow, Result};
 use rquickjs::{CatchResultExt, Coerced, Context, Ctx, Exception, Function, Module, Object, Persistent, Runtime, TypedArray, Value};
@@ -22,8 +23,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
-/// Web APIs the runtime and games use that QuickJS lacks (all pure).
-const PRELUDE: &str = r#"
+/// Web APIs the runtime and games use that embedded JS engines lack (console, performance, TextEncoder, atob/btoa,
+/// ImageData, OffscreenCanvas / HTMLCanvasElement / document.createElement("canvas") 2D context).
+pub(crate) const PRELUDE: &str = r##"
 globalThis.console = {
   log: (...a) => __host_log("info", a.map(String).join(" ")),
   info: (...a) => __host_log("info", a.map(String).join(" ")),
@@ -64,7 +66,321 @@ globalThis.atob = (s) => {
   }
   return out;
 };
-"#;
+globalThis.btoa = (s) => {
+  s = String(s);
+  const bytes = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c > 255) throw new Error("btoa: character out of Latin1 range");
+    bytes[i] = c;
+  }
+  return __host_base64_encode(bytes);
+};
+// Canvas 2D for scripts: `OffscreenCanvas` (and `document.createElement("canvas")`) with a 2D context whose calls are
+// recorded and run by the host when the canvas's pixels are wanted (`_readPixels`: getImageData, a CanvasTexture's
+// upload). The host keeps the canvas between lists by its number, with its state (renderer/src/canvas2d.rs
+// `Canvases`); this side keeps what a getter returns, and the canvas's pixels as last returned.
+(() => {
+  let nextId = 1;
+  // (A canvas the script has dropped is let go by the host too, where the engine tells when an object is collected.)
+  const gone = typeof FinalizationRegistry === "function" ? new FinalizationRegistry((id) => __host_canvas2d_release(id)) : null;
+  class ImageData {
+    constructor(a, b, c) {
+      if (typeof a === "number") {
+        this.width = Math.max(1, a | 0);
+        this.height = Math.max(1, b | 0);
+        this.data = new Uint8ClampedArray(this.width * this.height * 4);
+      } else if (a instanceof Uint8ClampedArray || a instanceof Uint8Array) {
+        this.data = a instanceof Uint8ClampedArray ? a : new Uint8ClampedArray(a.buffer, a.byteOffset, a.byteLength);
+        this.width = Math.max(1, b | 0);
+        this.height = c !== undefined ? Math.max(1, c | 0) : Math.max(1, (this.data.length / (4 * this.width)) | 0);
+      } else {
+        throw new TypeError("ImageData: expected (width, height) or (data, width, height?)");
+      }
+    }
+  }
+  // A gradient or a pattern: defined to a canvas's host side the first time that canvas uses it, and again when it
+  // has changed since (`_ver`).
+  class CanvasGradient {
+    constructor(kind, coords) {
+      this._id = nextId++;
+      this._kind = kind;
+      this._coords = coords;
+      this._stops = [];
+      this._ver = 0;
+    }
+    addColorStop(offset, color) {
+      this._stops.push([+offset, String(color)]);
+      this._ver++;
+    }
+    _define() { return [this._kind, this._id, ...this._coords, this._stops.slice()]; }
+    _style() { return { grad: this._id }; }
+  }
+  class CanvasPattern {
+    constructor(width, height, pixels, repetition) {
+      this._id = nextId++;
+      this._image = [width, height, __host_base64_encode(pixels), repetition];
+      this._matrix = null;
+      this._ver = 0;
+    }
+    setTransform(m) {
+      this._matrix = m && typeof m === "object" ? [+(m.a ?? 1), +(m.b ?? 0), +(m.c ?? 0), +(m.d ?? 1), +(m.e ?? 0), +(m.f ?? 0)] : null;
+      this._ver++;
+    }
+    _define() { return ["pattern", this._id, ...this._image, this._matrix]; }
+    _style() { return { pattern: this._id }; }
+  }
+  // The pixels of what drawImage and createPattern take: a canvas of this kind, an ImageData, or pixels with a size.
+  const sourceOf = (src) => {
+    if (!src) return null;
+    const px = typeof src._readPixels === "function" ? src._readPixels() : (src.pixels || src.data);
+    const w = src.width | 0, h = src.height | 0;
+    if (!px || w <= 0 || h <= 0 || px.length < w * h * 4) return null;
+    return { w, h, px: px instanceof Uint8Array || px instanceof Uint8ClampedArray ? px : new Uint8Array(px.buffer, px.byteOffset, px.byteLength) };
+  };
+  const STATE = { fillStyle: "#000000", strokeStyle: "#000000", globalAlpha: 1, globalCompositeOperation: "source-over", lineWidth: 1, lineCap: "butt",
+    lineJoin: "miter", miterLimit: 10, lineDashOffset: 0, shadowColor: "rgba(0, 0, 0, 0)", shadowBlur: 0, shadowOffsetX: 0, shadowOffsetY: 0,
+    font: "10px sans-serif", textAlign: "start", textBaseline: "alphabetic", imageSmoothingEnabled: true };
+  class Canvas2DContext {
+    constructor(canvas) {
+      this.canvas = canvas;
+      this._resetState();
+    }
+    _resetState() {
+      this._s = { ...STATE, lineDash: [], m: [1, 0, 0, 1, 0, 0] };
+      this._stack = [];
+    }
+    _push(cmd) { this.canvas._cmds.push(cmd); }
+    // A style as the host takes it: a CSS colour, or a gradient's or pattern's number (defined to this canvas first).
+    _style(v) {
+      if (!(v instanceof CanvasGradient || v instanceof CanvasPattern)) return String(v);
+      if (this.canvas._defs.get(v._id) !== v._ver) {
+        this.canvas._defs.set(v._id, v._ver);
+        this._push(v._define());
+      }
+      return v._style();
+    }
+    // (A gradient may have gained stops since it was set as the style: sent again before it paints.)
+    _prep(key) {
+      const v = this._s[key];
+      if ((v instanceof CanvasGradient || v instanceof CanvasPattern) && this.canvas._defs.get(v._id) !== v._ver) this._push([key, this._style(v)]);
+    }
+    get fillStyle() { return this._s.fillStyle; }
+    set fillStyle(v) { if (v != null) { this._s.fillStyle = v; this._push(["fillStyle", this._style(v)]); } }
+    get strokeStyle() { return this._s.strokeStyle; }
+    set strokeStyle(v) { if (v != null) { this._s.strokeStyle = v; this._push(["strokeStyle", this._style(v)]); } }
+    save() {
+      this._stack.push({ ...this._s, lineDash: this._s.lineDash.slice(), m: this._s.m.slice() });
+      this._push(["save"]);
+    }
+    restore() {
+      const p = this._stack.pop();
+      if (p) { this._s = p; this._push(["restore"]); }
+    }
+    reset() {
+      this._resetState();
+      this.canvas._clear();
+    }
+    _mul(a, b, c, d, e, f) {
+      const m = this._s.m;
+      this._s.m = [m[0] * a + m[2] * b, m[1] * a + m[3] * b, m[0] * c + m[2] * d, m[1] * c + m[3] * d, m[0] * e + m[2] * f + m[4], m[1] * e + m[3] * f + m[5]];
+    }
+    scale(x, y) { this._mul(+x, 0, 0, +y, 0, 0); this._push(["scale", +x, +y]); }
+    rotate(a) { const s = Math.sin(+a), c = Math.cos(+a); this._mul(c, s, -s, c, 0, 0); this._push(["rotate", +a]); }
+    translate(x, y) { this._mul(1, 0, 0, 1, +x, +y); this._push(["translate", +x, +y]); }
+    transform(a, b, c, d, e, f) { this._mul(+a, +b, +c, +d, +e, +f); this._push(["transform", +a, +b, +c, +d, +e, +f]); }
+    setTransform(a, b, c, d, e, f) {
+      const m = a && typeof a === "object" ? [+(a.a ?? 1), +(a.b ?? 0), +(a.c ?? 0), +(a.d ?? 1), +(a.e ?? 0), +(a.f ?? 0)] : a === undefined ? [1, 0, 0, 1, 0, 0] : [+a, +b, +c, +d, +e, +f];
+      if (m.every(Number.isFinite)) { this._s.m = m; this._push(["setTransform", ...m]); }
+    }
+    resetTransform() { this.setTransform(1, 0, 0, 1, 0, 0); }
+    getTransform() {
+      const [a, b, c, d, e, f] = this._s.m;
+      return { a, b, c, d, e, f, m11: a, m12: b, m21: c, m22: d, m41: e, m42: f, is2D: true, isIdentity: a === 1 && b === 0 && c === 0 && d === 1 && e === 0 && f === 0 };
+    }
+    setLineDash(seg) {
+      const d = Array.isArray(seg) ? seg.map(Number) : [];
+      if (d.every((v) => Number.isFinite(v) && v >= 0)) { this._s.lineDash = d.length % 2 ? d.concat(d) : d; this._push(["setLineDash", this._s.lineDash]); }
+    }
+    getLineDash() { return this._s.lineDash.slice(); }
+    createLinearGradient(x0, y0, x1, y1) { return new CanvasGradient("linearGrad", [+x0, +y0, +x1, +y1]); }
+    createRadialGradient(x0, y0, r0, x1, y1, r1) { return new CanvasGradient("radialGrad", [+x0, +y0, +r0, +x1, +y1, +r1]); }
+    createConicGradient(angle, x, y) { return new CanvasGradient("conicGrad", [+angle, +x, +y]); }
+    createPattern(image, repetition) {
+      const src = sourceOf(image);
+      const rep = repetition == null || repetition === "" ? "repeat" : String(repetition);
+      if (!["repeat", "repeat-x", "repeat-y", "no-repeat"].includes(rep)) throw new SyntaxError(`createPattern: '${rep}' is not a repetition`);
+      return src ? new CanvasPattern(src.w, src.h, src.px, rep) : null;
+    }
+    clearRect(x, y, w, h) { this._push(["clearRect", +x, +y, +w, +h]); }
+    fillRect(x, y, w, h) { this._prep("fillStyle"); this._push(["fillRect", +x, +y, +w, +h]); }
+    strokeRect(x, y, w, h) { this._prep("strokeStyle"); this._push(["strokeRect", +x, +y, +w, +h]); }
+    beginPath() { this._push(["beginPath"]); }
+    closePath() { this._push(["closePath"]); }
+    moveTo(x, y) { this._push(["moveTo", +x, +y]); }
+    lineTo(x, y) { this._push(["lineTo", +x, +y]); }
+    quadraticCurveTo(cx, cy, x, y) { this._push(["quadraticCurveTo", +cx, +cy, +x, +y]); }
+    bezierCurveTo(c1x, c1y, c2x, c2y, x, y) { this._push(["bezierCurveTo", +c1x, +c1y, +c2x, +c2y, +x, +y]); }
+    arcTo(x1, y1, x2, y2, r) { this._push(["arcTo", +x1, +y1, +x2, +y2, +r]); }
+    rect(x, y, w, h) { this._push(["rect", +x, +y, +w, +h]); }
+    roundRect(x, y, w, h, radii = 0) {
+      let r;
+      const val = (v) => (v && typeof v === "object" ? [+(v.x ?? 0), +(v.y ?? 0)] : [+v, +v]);
+      if (Array.isArray(radii)) {
+        const a = radii.map(val);
+        if (a.length === 1) r = [a[0][0], a[0][1], a[0][0], a[0][1], a[0][0], a[0][1], a[0][0], a[0][1]];
+        else if (a.length === 2) r = [a[0][0], a[0][1], a[1][0], a[1][1], a[0][0], a[0][1], a[1][0], a[1][1]];
+        else if (a.length === 3) r = [a[0][0], a[0][1], a[1][0], a[1][1], a[2][0], a[2][1], a[1][0], a[1][1]];
+        else r = [a[0][0], a[0][1], a[1][0], a[1][1], a[2][0], a[2][1], a[3][0], a[3][1]];
+      } else {
+        const p = val(radii);
+        r = [p[0], p[1], p[0], p[1], p[0], p[1], p[0], p[1]];
+      }
+      this._push(["roundRect", +x, +y, +w, +h, r]);
+    }
+    arc(x, y, r, s, e, ccw = false) { this._push(["arc", +x, +y, +r, +s, +e, !!ccw]); }
+    ellipse(x, y, rx, ry, rot, s, e, ccw = false) { this._push(["ellipse", +x, +y, +rx, +ry, +rot, +s, +e, !!ccw]); }
+    fill(rule) { this._prep("fillStyle"); this._push(typeof rule === "string" ? ["fill", rule] : ["fill"]); }
+    stroke() { this._prep("strokeStyle"); this._push(["stroke"]); }
+    clip(rule) { this._push(typeof rule === "string" ? ["clip", rule] : ["clip"]); }
+    fillText(text, x, y, maxW) {
+      this._prep("fillStyle");
+      this._push(maxW === undefined ? ["fillText", String(text), +x, +y] : ["fillText", String(text), +x, +y, +maxW]);
+    }
+    strokeText(text, x, y, maxW) {
+      this._prep("strokeStyle");
+      this._push(maxW === undefined ? ["strokeText", String(text), +x, +y] : ["strokeText", String(text), +x, +y, +maxW]);
+    }
+    measureText(text) {
+      const v = JSON.parse(__host_text_metrics(this._s.font, String(text), this._s.textAlign));
+      return { width: v[0], actualBoundingBoxLeft: v[1], actualBoundingBoxRight: v[2], fontBoundingBoxAscent: v[3], fontBoundingBoxDescent: v[4],
+        actualBoundingBoxAscent: v[5], actualBoundingBoxDescent: v[6], emHeightAscent: v[7], emHeightDescent: v[8],
+        hangingBaseline: v[9], alphabeticBaseline: v[10], ideographicBaseline: v[11] };
+    }
+    createImageData(w, h) {
+      return typeof w === "object" && w ? new ImageData(w.width, w.height) : new ImageData(w, h);
+    }
+    getImageData(sx, sy, sw, sh) {
+      const px = this.canvas._readPixels();
+      const cw = this.canvas.width, ch = this.canvas.height;
+      const x0 = sx | 0, y0 = sy | 0, w = Math.max(1, sw | 0), h = Math.max(1, sh | 0);
+      const out = new Uint8ClampedArray(w * h * 4);
+      for (let row = 0; row < h; row++) {
+        const yy = y0 + row;
+        if (yy < 0 || yy >= ch) continue;
+        for (let col = 0; col < w; col++) {
+          const xx = x0 + col;
+          if (xx < 0 || xx >= cw) continue;
+          const si = (yy * cw + xx) * 4, di = (row * w + col) * 4;
+          out[di] = px[si]; out[di + 1] = px[si + 1]; out[di + 2] = px[si + 2]; out[di + 3] = px[si + 3];
+        }
+      }
+      return new ImageData(out, w, h);
+    }
+    putImageData(img, dx, dy, dirtyX = 0, dirtyY = 0, dirtyW, dirtyH) {
+      const px = this.canvas._readPixels();
+      const cw = this.canvas.width, ch = this.canvas.height;
+      const sw = img.width | 0, sh = img.height | 0;
+      const xStart = dirtyX | 0, yStart = dirtyY | 0;
+      const w = dirtyW === undefined ? sw - xStart : (dirtyW | 0);
+      const h = dirtyH === undefined ? sh - yStart : (dirtyH | 0);
+      for (let row = 0; row < h; row++) {
+        const sy = yStart + row, ty = (dy | 0) + sy;
+        if (sy < 0 || sy >= sh || ty < 0 || ty >= ch) continue;
+        for (let col = 0; col < w; col++) {
+          const sx = xStart + col, tx = (dx | 0) + sx;
+          if (sx < 0 || sx >= sw || tx < 0 || tx >= cw) continue;
+          const si = (sy * sw + sx) * 4, di = (ty * cw + tx) * 4;
+          px[di] = img.data[si]; px[di + 1] = img.data[si + 1]; px[di + 2] = img.data[si + 2]; px[di + 3] = img.data[si + 3];
+        }
+      }
+      // (Written here: the host's canvas takes these pixels before its next commands.)
+      this.canvas._written = true;
+    }
+    drawImage(image, a, b, c, d, e, f, g, h) {
+      const src = sourceOf(image);
+      if (!src) return;
+      let sx = 0, sy = 0, sW = src.w, sH = src.h, dx = +a, dy = +b, dw = src.w, dh = src.h;
+      if (e !== undefined) { sx = +a; sy = +b; sW = +c; sH = +d; dx = +e; dy = +f; dw = +g; dh = +h; }
+      else if (c !== undefined) { dw = +c; dh = +d; }
+      this._push(["drawImage", src.w, src.h, __host_base64_encode(src.px), sx, sy, sW, sH, dx, dy, dw, dh]);
+    }
+  }
+  // The scalar state: each a property that is kept for its getter and sent as a command of its name.
+  for (const [key, valid] of Object.entries({
+    globalAlpha: (v) => typeof v === "number" && v >= 0 && v <= 1, globalCompositeOperation: (v) => typeof v === "string",
+    lineWidth: (v) => Number.isFinite(v) && v > 0, lineCap: (v) => ["butt", "round", "square"].includes(v), lineJoin: (v) => ["miter", "round", "bevel"].includes(v),
+    miterLimit: (v) => Number.isFinite(v) && v > 0, lineDashOffset: Number.isFinite, shadowColor: (v) => typeof v === "string",
+    shadowBlur: (v) => Number.isFinite(v) && v >= 0, shadowOffsetX: Number.isFinite, shadowOffsetY: Number.isFinite,
+    textAlign: (v) => ["start", "end", "left", "right", "center"].includes(v), textBaseline: (v) => ["alphabetic", "top", "hanging", "middle", "ideographic", "bottom"].includes(v),
+    imageSmoothingEnabled: (v) => typeof v === "boolean",
+  })) {
+    Object.defineProperty(Canvas2DContext.prototype, key, {
+      get() { return this._s[key]; },
+      // (A value the property does not take is ignored, as a canvas does.)
+      set(v) { if (valid(v)) { this._s[key] = v; this._push([key, v]); } },
+    });
+  }
+  // (The font: kept as the host serializes it, and ignored when the host says it is no CSS font.)
+  Object.defineProperty(Canvas2DContext.prototype, "font", {
+    get() { return this._s.font; },
+    set(v) {
+      const font = __host_font(String(v));
+      if (font != null) { this._s.font = font; this._push(["font", font]); }
+    },
+  });
+  class OffscreenCanvas {
+    constructor(width = 300, height = 150) {
+      this._id = nextId++;
+      this._w = Math.max(1, width | 0);
+      this._h = Math.max(1, height | 0);
+      this._ctx = null;
+      this._clear();
+      gone?.register(this, this._id);
+    }
+    // A new canvas's pixels and state, on this side and (with the next commands) the host's.
+    _clear() {
+      this._cmds = [];
+      this._pixels = null;
+      this._fresh = true;
+      this._written = false;
+      this._defs = new Map();
+    }
+    get width() { return this._w; }
+    set width(v) { this._w = Math.max(1, v | 0); this._clear(); this._ctx?._resetState(); }
+    get height() { return this._h; }
+    set height(v) { this._h = Math.max(1, v | 0); this._clear(); this._ctx?._resetState(); }
+    getContext(kind) {
+      if (kind === "2d") return (this._ctx ??= new Canvas2DContext(this));
+      return null;
+    }
+    _readPixels() {
+      if (this._cmds.length > 0 || !this._pixels || this._written) {
+        const json = this._cmds.length > 0 ? JSON.stringify(this._cmds) : "";
+        let px = __host_canvas2d(this._id, this._w, this._h, this._fresh, this._written ? this._pixels : null, json);
+        // (The host did not keep the canvas: sent anew with the pixels held here. Its state is a new canvas's.)
+        if (px == null) px = __host_canvas2d(this._id, this._w, this._h, true, this._pixels, json);
+        this._cmds = [];
+        this._fresh = this._written = false;
+        this._pixels = px;
+      }
+      return this._pixels;
+    }
+  }
+  globalThis.ImageData = ImageData;
+  globalThis.OffscreenCanvas = OffscreenCanvas;
+  globalThis.HTMLCanvasElement = OffscreenCanvas;
+  if (!globalThis.document) {
+    globalThis.document = {
+      createElement(tag) {
+        if (String(tag).toLowerCase() === "canvas") return new OffscreenCanvas(300, 150);
+        return { tagName: String(tag).toUpperCase(), style: {}, setAttribute() {}, getAttribute() { return null; }, appendChild(c) { return c; }, remove() {} };
+      },
+      body: { style: {}, appendChild(c) { return c; } },
+    };
+  }
+})();
+"##;
 
 /// Where the game's `console.*` lines go besides stderr (the client's log panel and dev server): `set_log_sink`.
 static LOG_SINK: std::sync::RwLock<Option<fn(&str, &str)>> = std::sync::RwLock::new(None);
@@ -84,17 +400,17 @@ pub enum GameCode<'a> {
 }
 
 /// Time budgets per entry point (ms): building a scene may take a while, events and frames may not.
-const SETUP_MS: u64 = 120_000;
-const EVENT_MS: u64 = 1_000;
-const FRAME_MS: u64 = 50;
+pub(crate) const SETUP_MS: u64 = 120_000;
+pub(crate) const EVENT_MS: u64 = 1_000;
+pub(crate) const FRAME_MS: u64 = 50;
 
 /// The host channel's queue (`__host_post`): the most messages it holds until the app takes them (a session nobody
 /// drains, a render node's, keeps the first of them and drops the rest), and the most bytes of one.
 const MAX_POSTS: usize = 1024;
-const MAX_POST_BYTES: usize = 1 << 20;
+pub(crate) const MAX_POST_BYTES: usize = 1 << 20;
 /// A `store.write` carries a file (docs/RUNTIME.md "Files": at most 64 MiB, in base64): the most bytes of one, and of
 /// the whole queue.
-const MAX_STORE_WRITE_BYTES: usize = 96 << 20;
+pub(crate) const MAX_STORE_WRITE_BYTES: usize = 96 << 20;
 const MAX_QUEUE_BYTES: usize = 192 << 20;
 
 /// The asset root scene code may read files under (`__engine.readAsset`): set by the host before a game loads.
@@ -103,11 +419,17 @@ static ASSET_ROOT: std::sync::RwLock<Option<std::path::PathBuf>> = std::sync::Rw
 /// Where `__engine.readAsset` reads (the host's `--assets`).
 pub fn set_asset_root(root: &std::path::Path) {
     *ASSET_ROOT.write().unwrap() = Some(root.to_path_buf());
+    // Fonts for the script's canvases and the HUD: the game's (`<assets>/fonts/*.ttf|otf|ttc`) and the host's
+    // (`THREERT_FONTS`, a directory). Text that names one of their families is drawn with it on every platform, so a
+    // sign reads the same in a window on a Mac and from a render node that has no fonts of its own.
+    for dir in [Some(root.join("fonts")), std::env::var_os("THREERT_FONTS").map(std::path::PathBuf::from)].into_iter().flatten().filter(|d| d.is_dir()) {
+        crate::canvas2d::add_fonts(&dir);
+    }
 }
 
 /// `__engine.readAsset(path)`: a file under the asset root, whole, as an ArrayBuffer (a streamed city's tiles, baked data
 /// a game reads as it goes). Relative paths only, no `..`: nothing outside the root.
-fn read_asset(path: &str, range: Option<(u64, usize)>) -> anyhow::Result<Vec<u8>> {
+pub(crate) fn read_asset(path: &str, range: Option<(u64, usize)>) -> anyhow::Result<Vec<u8>> {
     use std::io::{Read, Seek, SeekFrom};
     let p = std::path::Path::new(path);
     anyhow::ensure!(p.is_relative() && !p.components().any(|c| matches!(c, std::path::Component::ParentDir)), "readAsset: {path}: a relative path under the asset root");
@@ -126,21 +448,6 @@ fn read_asset(path: &str, range: Option<(u64, usize)>) -> anyhow::Result<Vec<u8>
     }
 }
 
-/// `__host_base64_encode(bytes: Uint8Array): string`.
-fn base64_encode<'js>(ctx: Ctx<'js>, bytes: Value<'js>) -> rquickjs::Result<String> {
-    use base64::Engine;
-    let a = TypedArray::<u8>::from_value(bytes).ok();
-    let b = a.as_ref().and_then(|a| a.as_bytes()).ok_or_else(|| Exception::throw_type(&ctx, "__host_base64_encode: a Uint8Array"))?;
-    Ok(base64::engine::general_purpose::STANDARD.encode(b))
-}
-
-/// `__host_base64_decode(text: string): Uint8Array`.
-fn base64_decode<'js>(ctx: Ctx<'js>, text: String) -> rquickjs::Result<TypedArray<'js, u8>> {
-    use base64::Engine;
-    let bytes = base64::engine::general_purpose::STANDARD.decode(text.as_bytes()).map_err(|e| Exception::throw_type(&ctx, &format!("__host_base64_decode: {e}")))?;
-    TypedArray::new(ctx, bytes)
-}
-
 /// The type of a message's JSON text, read without building the rest of it.
 fn post_type(text: &str) -> Option<String> {
     #[derive(serde::Deserialize)]
@@ -150,12 +457,52 @@ fn post_type(text: &str) -> Option<String> {
     serde_json::from_str::<Typed>(text).ok().map(|m| m.t)
 }
 
+/// Validates and enqueues a `host.post` JSON text onto `posts`; returns `Err(most_allowed_bytes)` when oversized.
+pub(crate) fn engine_post_allowed(posts: &Rc<RefCell<Vec<String>>>, text: String) -> std::result::Result<bool, usize> {
+    if text.len() > MAX_POST_BYTES && (text.len() > MAX_STORE_WRITE_BYTES || post_type(&text).as_deref() != Some("store.write")) {
+        let most = if text.len() > MAX_STORE_WRITE_BYTES { MAX_STORE_WRITE_BYTES } else { MAX_POST_BYTES };
+        return Err(most);
+    }
+    let mut q = posts.borrow_mut();
+    let room = q.len() < MAX_POSTS && q.iter().map(String::len).sum::<usize>() + text.len() <= MAX_QUEUE_BYTES;
+    if room {
+        q.push(text);
+    }
+    Ok(room)
+}
+
+/// Worker-thread GLB parse + triangle preparation (`__engine.preloadModel`).
+pub(crate) fn preload_model(uri: &str, sets_json: Option<&str>) -> bool {
+    let p = std::path::Path::new(uri);
+    if !p.is_relative() || p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return false;
+    }
+    let sets: Vec<Option<Vec<String>>> = match sets_json {
+        Some(j) => match serde_json::from_str(j) {
+            Ok(v) => v,
+            Err(_) => return false,
+        },
+        None => vec![],
+    };
+    let root = ASSET_ROOT.read().unwrap().clone().unwrap_or_else(|| std::path::PathBuf::from("."));
+    let uri = uri.to_string();
+    rayon::spawn(move || {
+        if crate::scene::model_gltf(&uri, &root).is_err() {
+            return;
+        }
+        for nodes in sets {
+            let _ = crate::scene::prepare_triangles(&uri, &root, nodes);
+        }
+    });
+    true
+}
+
 /// The most engine time one entry into the script (a frame, an event, setup) is lent, µs: past it the time the engine
 /// spends in voxel calls counts against the script's budget again. 250 ms: the largest single edit measured on the
 /// benchmark level, the 30 x 30 m cut, takes 115 ms of engine time, so two of those fit; a frame that spends more in
 /// the engine than that is a hitch of a quarter of a second whatever the script does, and a script that keeps asking
 /// is then ended at its budget like one that spins.
-const LEND_US: u64 = 250_000;
+pub(crate) const LEND_US: u64 = 250_000;
 
 /// The script's clock for one entry: its deadline in µs since the host's epoch (0: none), checked by the interrupt
 /// handler, and the engine time lent to it so far.
@@ -224,7 +571,7 @@ pub fn engine_log(level: &str, msg: &str) {
 }
 
 /// A game log line (`console.*`, an unhandled rejection): stderr, and the sink if there is one.
-fn game_log(level: &str, msg: &str) {
+pub(crate) fn game_log(level: &str, msg: &str) {
     eprintln!("[game{}] {msg}", if level == "info" { String::new() } else { format!(" {level}") });
     if let Some(sink) = LOG_SINK.read().ok().and_then(|s| *s) {
         sink(level, msg);
@@ -249,12 +596,31 @@ fn reason_text<'js>(ctx: &Ctx<'js>, reason: &Value<'js>) -> String {
     }
 }
 
-pub struct ScriptHost {
+struct QuickJsHost {
     rt: Runtime,
     ctx: Context,
     /// The deadline of the entry running now and the engine time lent to it (`Budget`).
     budget: Arc<Budget>,
     epoch: Instant,
+    /// The promises rejected with no handler in the entry running now (`Rejected`); empty between entries.
+    rejected: Rejected,
+}
+
+impl Drop for QuickJsHost {
+    fn drop(&mut self) {
+        // (Values of the script engine must be gone before its runtime is.)
+        self.rejected.borrow_mut().list.clear();
+    }
+}
+
+enum Backend {
+    QuickJs(QuickJsHost),
+    #[cfg(target_os = "macos")]
+    Jsc(crate::jsc_host::JscHost),
+}
+
+pub struct ScriptHost {
+    backend: Backend,
     /// `describe()`: handlers, keys, whether the game has a frame script.
     pub info: serde_json::Value,
     /// The engine's world the scene code edits through `__engine`.
@@ -266,15 +632,6 @@ pub struct ScriptHost {
     rendering: crate::live::RenderingControl,
     /// What the game posted for the app (`host.post`: JSON texts), until `take_posts`.
     posts: Rc<RefCell<Vec<String>>>,
-    /// The promises rejected with no handler in the entry running now (`Rejected`); empty between entries.
-    rejected: Rejected,
-}
-
-impl Drop for ScriptHost {
-    fn drop(&mut self) {
-        // (Values of the script engine must be gone before its runtime is.)
-        self.rejected.borrow_mut().list.clear();
-    }
 }
 
 pub struct EventOut {
@@ -315,207 +672,114 @@ fn to_json(v: &Value) -> rquickjs::Result<serde_json::Value> {
     })
 }
 
-fn parse<T: serde::de::DeserializeOwned>(ctx: &Ctx, what: &str, v: &Value) -> rquickjs::Result<T> {
-    serde_json::from_value(to_json(v)?).map_err(|e| Exception::throw_type(ctx, &format!("engine.{what}: {e}")))
-}
-
 fn fail(ctx: &Ctx, e: anyhow::Error) -> rquickjs::Error {
     Exception::throw_message(ctx, &format!("{e:#}"))
 }
 
-/// A failed engine call as the exception scene code catches (`api::Error`).
-fn thrown(ctx: &Ctx, e: crate::api::Error) -> rquickjs::Error {
-    match e {
-        crate::api::Error::Type(m) => Exception::throw_type(ctx, &m),
-        crate::api::Error::Other(e) => fail(ctx, e),
+/// One call's arguments out of QuickJS (hostfn.rs `Args`), and whether a typed array's memory has been handed out
+/// (after which no descriptor is read: that may run script).
+struct QjsArgs<'a, 'js>(&'a [Value<'js>], std::cell::Cell<bool>);
+
+impl<'js> QjsArgs<'_, 'js> {
+    fn get(&self, i: usize, what: &'static str) -> hostfn::Result<&Value<'js>> {
+        self.0.get(i).ok_or(hostfn::Error::Arg(i, what))
+    }
+
+}
+
+/// `QjsArgs::$name(i, what)`: the elements of typed array `i` (a `TypedArray<$t>`) as the call may read them: the
+/// array's own memory, which the argument keeps alive. (Nothing moves it while a function holds it: a function reads
+/// its descriptors, which may run a getter of the script's, before its arrays. hostfn.rs `Args`.)
+macro_rules! typed_array {
+    ($name:ident, $t:ty) => {
+        fn $name(&self, i: usize, what: &'static str) -> hostfn::Result<&[$t]> {
+            let a = TypedArray::<$t>::from_value(self.get(i, what)?.clone()).map_err(|_| hostfn::Error::Arg(i, what))?;
+            self.1.set(true);
+            let s: &[$t] = a.as_ref();
+            // SAFETY: the slice is the array's buffer, owned by the value in `self.0` for as long as `self` is borrowed.
+            Ok(unsafe { std::slice::from_raw_parts(s.as_ptr(), s.len()) })
+        }
+    };
+}
+
+impl QjsArgs<'_, '_> {
+    typed_array!(f32_array, f32);
+    typed_array!(u32_array, u32);
+    typed_array!(u8_array, u8);
+}
+
+impl hostfn::Args for QjsArgs<'_, '_> {
+    fn absent(&self, i: usize) -> bool {
+        self.0.get(i).is_none_or(|v| v.is_undefined() || v.is_null())
+    }
+    fn num(&self, i: usize) -> hostfn::Result<f64> {
+        self.get(i, "a number")?.as_number().ok_or(hostfn::Error::Arg(i, "a number"))
+    }
+    fn bool(&self, i: usize) -> hostfn::Result<bool> {
+        self.get(i, "a boolean")?.as_bool().ok_or(hostfn::Error::Arg(i, "a boolean"))
+    }
+    fn string(&self, i: usize) -> hostfn::Result<String> {
+        self.get(i, "a string")?.as_string().and_then(|s| s.to_string().ok()).ok_or(hostfn::Error::Arg(i, "a string"))
+    }
+    fn json(&self, i: usize) -> hostfn::Result<serde_json::Value> {
+        if self.1.get() {
+            return Err(hostfn::Error::Other(anyhow!("a descriptor read after a typed array (hostfn.rs `Args`)")));
+        }
+        self.0.get(i).map_or(Ok(serde_json::Value::Null), |v| to_json(v).map_err(|_| hostfn::Error::Arg(i, "a descriptor")))
+    }
+    fn f32s(&self, i: usize) -> hostfn::Result<&[f32]> {
+        self.f32_array(i, "a Float32Array")
+    }
+    fn u32s(&self, i: usize) -> hostfn::Result<&[u32]> {
+        self.u32_array(i, "a Uint32Array")
+    }
+    fn bytes(&self, i: usize) -> hostfn::Result<&[u8]> {
+        const WHAT: &str = "a Uint8Array";
+        if let Ok(whole) = self.u8_array(i, WHAT) {
+            return Ok(whole);
+        }
+        // (A Uint8ClampedArray, `ImageData.data`: by its buffer and the part of it that is the array's.)
+        let part = self.get(i, WHAT)?.as_object().and_then(|o| {
+            let (buf, off, len) = (o.get::<_, rquickjs::ArrayBuffer>("buffer").ok()?, o.get::<_, usize>("byteOffset").ok()?, o.get::<_, usize>("byteLength").ok()?);
+            let raw = buf.as_bytes()?;
+            self.1.set(true);
+            // SAFETY: as `typed_array`: the buffer is the argument's.
+            (off.saturating_add(len) <= raw.len()).then(|| unsafe { std::slice::from_raw_parts(raw.as_ptr().add(off), len) })
+        });
+        part.ok_or(hostfn::Error::Arg(i, WHAT))
     }
 }
 
-/// The engine API (`globalThis.__engine`), see packages/scene/src/engine.ts: each call's arguments out of QuickJS,
-/// then what the call does (api.rs: the same code a browser's exports run, renderer/web).
-fn install_engine<'js>(ctx: &Ctx<'js>, world: &Rc<RefCell<World>>, voxels: &Rc<RefCell<crate::voxel::VoxelWorld>>, physics: &Rc<RefCell<Option<crate::physics::PhysicsWorld>>>, budget: &Arc<Budget>, rendering: &crate::live::RenderingControl) -> rquickjs::Result<()> {
-    use crate::api;
-    let e = Object::new(ctx.clone())?;
-    // Rendering settings (live/rendering.rs): a request as JSON, applied from the next frame; the last frame's status.
-    let control = rendering.clone();
-    e.set("setRendering", Function::new(ctx.clone(), move |ctx: Ctx, json: String| -> rquickjs::Result<()> {
-        let r = serde_json::from_str(&json).map_err(anyhow::Error::from).and_then(|v| crate::live::RenderingRequest::from_json(&v))
-            .map_err(|e| Exception::throw_type(&ctx, &format!("{e:#}")))?;
-        control.request(r);
-        Ok(())
-    })?)?;
-    let control = rendering.clone();
-    e.set("renderingStatus", Function::new(ctx.clone(), move || control.status().to_string())?)?;
-    // Physics (renderer/src/physics.rs): one call, `physics(op, args)`, answering in JSON. The world is made by the
-    // first call; the engine steps it, scene code cannot.
-    let (p, w) = (physics.clone(), world.clone());
-    e.set("physics", Function::new(ctx.clone(), move |ctx: Ctx<'js>, op: String, args: Value<'js>| -> rquickjs::Result<String> {
-        let a: serde_json::Value = if args.is_undefined() || args.is_null() { serde_json::Value::Null } else { parse(&ctx, "physics", &args)? };
-        api::physics(&mut p.borrow_mut(), &mut w.borrow_mut(), &op, &a).map_err(|e| thrown(&ctx, e))
-    })?)?;
-    // The poses of the objects that bodies drive, by the slot the binding gave each body (7 floats: position, rotation
-    // xyzw, as scene code reads an object's): one copy for all a frame reads. Empty without a world.
-    let p = physics.clone();
-    e.set("physicsPoses", Function::new(ctx.clone(), move |ctx: Ctx<'js>| -> rquickjs::Result<TypedArray<'js, f32>> { TypedArray::new(ctx, api::physics_poses(&p.borrow()).to_vec()) })?)?;
-    // The voxel engine's level and explosions (renderer/src/voxel.rs): the level is loaded natively once the session
-    // knows the asset root; an explosion returns what it did as JSON.
-    let v = voxels.clone();
-    e.set("voxelLevel", Function::new(ctx.clone(), move |ctx: Ctx, d: Value| -> rquickjs::Result<()> { let json = to_json(&d)?; api::voxel_level(&mut v.borrow_mut(), &json).map_err(|e| thrown(&ctx, e)) })?)?;
-    let (v, w, p, d) = (voxels.clone(), world.clone(), physics.clone(), budget.clone());
-    e.set("voxelExplode", Function::new(ctx.clone(), move |ctx: Ctx, x: f64, y: f64, z: f64, r: f64, push: rquickjs::function::Opt<f64>| -> rquickjs::Result<String> { let _lent = Lent::new(&ctx, &d)?; api::voxel_explode(&mut v.borrow_mut(), &mut w.borrow_mut(), &mut p.borrow_mut(), x, y, z, r, push.0).map_err(|e| thrown(&ctx, e)) })?)?;
-    // An edit of the level (`voxelEdit({ op, sphere | box | capsule, material })`; voxel.rs `EditOp`), and the level's
-    // hash (16 hex digits; "" before a level): the same commands give the same hash.
-    let (v, w, p, dl) = (voxels.clone(), world.clone(), physics.clone(), budget.clone());
-    e.set("voxelEdit", Function::new(ctx.clone(), move |ctx: Ctx<'js>, d: Value<'js>| -> rquickjs::Result<String> { let json = to_json(&d)?; let _lent = Lent::new(&ctx, &dl)?; api::voxel_edit(&mut v.borrow_mut(), &mut w.borrow_mut(), &mut p.borrow_mut(), &json).map_err(|e| thrown(&ctx, e)) })?)?;
-    // The voxel bodies (ROADMAP § 6 step 8), as JSON: [{ body, collider, voxels, asleep, position, rotation }]. `body`
-    // is the physics world's id: `physics("impulse", { body, ... })` and the other calls take it.
-    let (v, p) = (voxels.clone(), physics.clone());
-    e.set("voxelBodies", Function::new(ctx.clone(), move || -> String { api::voxel_bodies(&v.borrow(), &p.borrow()) })?)?;
-    // One voxel body's edit (its object's `add` / `paint` / `carve`), its contacts on or off, the bodies gone since
-    // the last call (step 10: voxel bodies as objects).
-    let (v, w, p, d) = (voxels.clone(), world.clone(), physics.clone(), budget.clone());
-    e.set("voxelBodyEdit", Function::new(ctx.clone(), move |ctx: Ctx<'js>, body: f64, d2: Value<'js>| -> rquickjs::Result<String> { let json = to_json(&d2)?; let _lent = Lent::new(&ctx, &d)?; api::voxel_body_edit(&mut v.borrow_mut(), &mut w.borrow_mut(), &mut p.borrow_mut(), body, &json).map_err(|e| thrown(&ctx, e)) })?)?;
-    let (v, p) = (voxels.clone(), physics.clone());
-    e.set("voxelContacts", Function::new(ctx.clone(), move |ctx: Ctx, body: f64, on: bool| -> rquickjs::Result<()> { api::voxel_contacts(&mut v.borrow_mut(), &mut p.borrow_mut(), body, on).map_err(|e| thrown(&ctx, e)) })?)?;
-    let v = voxels.clone();
-    e.set("voxelGone", Function::new(ctx.clone(), move || -> String { api::voxel_gone(&mut v.borrow_mut()) })?)?;
-    // The world's anchor (step 10 c1: a fixed body with no collider; a joint to the level holds to it), -1 before a level
-    // that collides.
-    let v = voxels.clone();
-    e.set("voxelLevelBody", Function::new(ctx.clone(), move || -> f64 { v.borrow().level_body().map_or(-1.0, |b| b as f64) })?)?;
-    let v = voxels.clone();
-    e.set("voxelHash", Function::new(ctx.clone(), move || -> String { api::voxel_hash(&v.borrow()) })?)?;
-    let v = voxels.clone();
-    e.set("voxelDebris", Function::new(ctx.clone(), move |ctx: Ctx<'js>| -> rquickjs::Result<TypedArray<'js, f32>> { TypedArray::new(ctx, v.borrow_mut().take_debris()) })?)?;
-    let (v, w, d) = (voxels.clone(), world.clone(), budget.clone());
-    e.set("voxelFrame", Function::new(ctx.clone(), move |ctx: Ctx, dt: f64| -> rquickjs::Result<String> { let _lent = Lent::new(&ctx, &d)?; api::voxel_frame(&mut v.borrow_mut(), &mut w.borrow_mut(), dt).map_err(|e| thrown(&ctx, e)) })?)?;
-    // readAsset(path, offset?, length?): the file, or `length` bytes of it from `offset`
-    e.set("readAsset", Function::new(ctx.clone(), move |ctx: Ctx<'js>, path: String, offset: rquickjs::function::Opt<f64>, length: rquickjs::function::Opt<f64>| -> rquickjs::Result<rquickjs::ArrayBuffer<'js>> {
-        let range = offset.0.zip(length.0).map(|(o, l)| (o as u64, l as usize));
-        let bytes = read_asset(&path, range).map_err(|e| fail(&ctx, e))?;
-        rquickjs::ArrayBuffer::new(ctx, bytes)
-    })?)?;
-    // preloadModel(uri, nodeSets?): the model file parsed on a worker thread into the process's parse cache (its
-    // buffers, images and tangents), and the triangles of each node set (JSON: [["a", "b"], ...]; null: the whole
-    // model) read, so a still GLTFModel of them added later in place does neither in that frame's commit (a streamed
-    // city's far tiles: ~30-90 ms each). False for a path outside the asset root or node sets that are no such list.
-    e.set("preloadModel", Function::new(ctx.clone(), move |uri: String, sets: rquickjs::function::Opt<String>| -> bool {
-        let p = std::path::Path::new(&uri);
-        if !p.is_relative() || p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
-            return false;
-        }
-        let sets: Vec<Option<Vec<String>>> = match sets.0 {
-            Some(j) => match serde_json::from_str(&j) {
-                Ok(v) => v,
-                Err(_) => return false,
-            },
-            None => vec![],
+/// A host function's failure as the exception the script catches.
+fn thrown(ctx: &Ctx, name: &str, e: hostfn::Error) -> rquickjs::Error {
+    match e.describe(name) {
+        (Some("TypeError"), m) => Exception::throw_type(ctx, &m),
+        (Some(_), m) => Exception::throw_range(ctx, &m),
+        (None, m) => Exception::throw_message(ctx, &m),
+    }
+}
+
+/// The host's functions (hostfn.rs) as QuickJS's: `fns` set on `target`, each named `prefix` + its name in what it
+/// throws. One that lends its time does so here (`Lent`), whichever function it is.
+fn install<'js>(ctx: &Ctx<'js>, target: &Object<'js>, prefix: &'static str, fns: Vec<hostfn::HostFn>, budget: &Arc<Budget>) -> rquickjs::Result<()> {
+    use rquickjs::IntoJs;
+    for f in fns {
+        let (name, budget) = (f.name, budget.clone());
+        let call = move |ctx: Ctx<'js>, args: rquickjs::function::Rest<Value<'js>>| -> rquickjs::Result<Value<'js>> {
+            let _lent = if f.lends { Some(Lent::new(&ctx, &budget)?) } else { None };
+            match (f.call)(&QjsArgs(&args.0, Default::default())).map_err(|e| thrown(&ctx, &format!("{prefix}{}", f.name), e))? {
+                hostfn::Ret::None => Ok(Value::new_undefined(ctx)),
+                hostfn::Ret::Bool(b) => b.into_js(&ctx),
+                hostfn::Ret::Num(n) => n.into_js(&ctx),
+                hostfn::Ret::Str(s) => s.into_js(&ctx),
+                hostfn::Ret::F32s(v) => TypedArray::<f32>::new(ctx, v).map(TypedArray::into_value),
+                hostfn::Ret::Bytes(v) => TypedArray::<u8>::new(ctx, v).map(TypedArray::into_value),
+                hostfn::Ret::Buffer(v) => rquickjs::ArrayBuffer::new(ctx, v).map(rquickjs::ArrayBuffer::into_value),
+            }
         };
-        let root = ASSET_ROOT.read().unwrap().clone().unwrap_or_else(|| std::path::PathBuf::from("."));
-        rayon::spawn(move || {
-            if crate::scene::model_gltf(&uri, &root).is_err() {
-                return;
-            }
-            for nodes in sets {
-                let _ = crate::scene::prepare_triangles(&uri, &root, nodes);
-            }
-        });
-        true
-    })?)?;
-    let w = world.clone();
-    // (…, groups?, colors?): the optional arguments as the rest (rquickjs takes seven parameters at most).
-    e.set("geometry", Function::new(ctx.clone(), move |ctx: Ctx<'js>, id: u32, p: TypedArray<f32>, n: TypedArray<f32>, uv: TypedArray<f32>, idx: TypedArray<u32>, rest: rquickjs::function::Rest<Value<'js>>| -> rquickjs::Result<()> {
-        let opt = |k: usize| rest.0.get(k).filter(|v| !v.is_null() && !v.is_undefined());
-        let groups = opt(0).map(|v| TypedArray::<u32>::from_value(v.clone())).transpose()?;
-        let colors = opt(1).map(|v| TypedArray::<f32>::from_value(v.clone())).transpose()?;
-        api::geometry(&mut w.borrow_mut(), id, p.as_ref(), n.as_ref(), uv.as_ref(), idx.as_ref(), groups.as_ref().map(|g| g.as_ref()), colors.as_ref().map(|c| c.as_ref())).map_err(|e| thrown(&ctx, e))
-    })?)?;
-    let w = world.clone();
-    e.set("texture", Function::new(ctx.clone(), move |ctx: Ctx, id: u32, d: Value, data: Option<TypedArray<u8>>| -> rquickjs::Result<()> {
-        let json = to_json(&d)?;
-        api::texture(&mut w.borrow_mut(), id, &json, data.as_ref().map(|d| d.as_ref())).map_err(|e| thrown(&ctx, e))
-    })?)?;
-    let w = world.clone();
-    e.set("shader", Function::new(ctx.clone(), move |name: String, code: String, helpers: String| w.borrow_mut().set_shader(&name, code, helpers))?)?;
-    let w = world.clone();
-    e.set("particleFunction", Function::new(ctx.clone(), move |name: String, code: String, helpers: String| w.borrow_mut().set_particle_fn(&name, code, helpers))?)?;
-    let w = world.clone();
-    e.set("particleProgram", Function::new(ctx.clone(), move |name: String, emit: String, update: String, helpers: String| w.borrow_mut().set_particle_program(&name, emit, update, helpers))?)?;
-    let w = world.clone();
-    e.set("particlesSpawn", Function::new(ctx.clone(), move |ctx: Ctx, id: u32, data: TypedArray<f32>| -> rquickjs::Result<()> { w.borrow_mut().spawn_particles(id, data.as_ref()).map_err(|e| fail(&ctx, e)) })?)?;
-    // Density grids (ROADMAP § 6 step 5b): a grid program's WGSL, a grid (its size, channels, program and data), and
-    // the sources the game gives a volume's grid program.
-    let w = world.clone();
-    e.set("gridProgram", Function::new(ctx.clone(), move |name: String, code: String, helpers: String| w.borrow_mut().set_grid_program(&name, code, helpers))?)?;
-    let w = world.clone();
-    e.set("densityGrid", Function::new(ctx.clone(), move |ctx: Ctx<'js>, id: u32, d: Value<'js>, data: Value<'js>| -> rquickjs::Result<()> {
-        let j: serde_json::Value = parse(&ctx, "densityGrid", &d)?;
-        let data = if data.is_null() || data.is_undefined() { None } else { Some(TypedArray::<f32>::from_value(data)?) };
-        api::density_grid(&mut w.borrow_mut(), id, &j, data.as_ref().map(|d| d.as_ref())).map_err(|e| thrown(&ctx, e))
-    })?)?;
-    let w = world.clone();
-    e.set("gridSources", Function::new(ctx.clone(), move |ctx: Ctx, id: u32, data: TypedArray<f32>| -> rquickjs::Result<()> { w.borrow_mut().add_grid_sources(id, data.as_ref()).map_err(|e| fail(&ctx, e)) })?)?;
-    let w = world.clone();
-    e.set("volumeFunction", Function::new(ctx.clone(), move |name: String, code: String, helpers: String| w.borrow_mut().set_volume_fn(&name, code, helpers))?)?;
-    let w = world.clone();
-    e.set("postFunction", Function::new(ctx.clone(), move |name: String, code: String, helpers: String| w.borrow_mut().set_post_fn(&name, code, helpers))?)?;
-    let w = world.clone();
-    e.set("geometryFunction", Function::new(ctx.clone(), move |name: String, code: String, helpers: String| w.borrow_mut().set_geometry_fn(&name, code, helpers))?)?;
-    let w = world.clone();
-    e.set("procedural", Function::new(ctx.clone(), move |ctx: Ctx, id: u32, function: String, boxes: TypedArray<f32>, data: TypedArray<u32>| -> rquickjs::Result<()> {
-        w.borrow_mut().set_proc_geometry(id, function, AsRef::<[f32]>::as_ref(&boxes).to_vec(), AsRef::<[u32]>::as_ref(&data).to_vec()).map_err(|e| fail(&ctx, e))
-    })?)?;
-    let w = world.clone();
-    e.set("proceduralAsset", Function::new(ctx.clone(), move |ctx: Ctx, id: u32, function: String, uri: String| -> rquickjs::Result<()> {
-        w.borrow_mut().set_proc_asset(id, function, uri).map_err(|e| fail(&ctx, e))
-    })?)?;
-    let w = world.clone();
-    e.set("material", Function::new(ctx.clone(), move |ctx: Ctx, id: u32, d: Value| -> rquickjs::Result<()> { let json = to_json(&d)?; api::material(&mut w.borrow_mut(), id, &json).map_err(|e| thrown(&ctx, e)) })?)?;
-    let w = world.clone();
-    e.set("object", Function::new(ctx.clone(), move |ctx: Ctx, id: u32, d: Value| -> rquickjs::Result<()> { let json = to_json(&d)?; api::object(&mut w.borrow_mut(), id, &json).map_err(|e| thrown(&ctx, e)) })?)?;
-    let w = world.clone();
-    e.set("transform", Function::new(ctx.clone(), move |ctx: Ctx, id: u32, t: TypedArray<f32>| -> rquickjs::Result<()> { api::transform(&mut w.borrow_mut(), id, t.as_ref()).map_err(|e| thrown(&ctx, e)) })?)?;
-    let w = world.clone();
-    e.set("matrix", Function::new(ctx.clone(), move |ctx: Ctx, id: u32, m: TypedArray<f32>| -> rquickjs::Result<()> { api::matrix(&mut w.borrow_mut(), id, m.as_ref()).map_err(|e| thrown(&ctx, e)) })?)?;
-    // An instanced mesh's instances: count drawn, then matrices (16 numbers each), colours (3) and per-instance data
-    // (4) for its whole capacity, each null to keep what it had (world.rs `set_instances` checks them).
-    let w = world.clone();
-    e.set("instances", Function::new(ctx.clone(), move |ctx: Ctx, id: u32, count: u32, m: Option<TypedArray<f32>>, c: Option<TypedArray<f32>>, d: Option<TypedArray<f32>>| -> rquickjs::Result<()> {
-        let v = |a: Option<TypedArray<f32>>| a.map(|a| AsRef::<[f32]>::as_ref(&a).to_vec());
-        w.borrow_mut().set_instances(id, count, v(m), v(c), v(d)).map_err(|e| fail(&ctx, e))
-    })?)?;
-    let w = world.clone();
-    e.set("visible", Function::new(ctx.clone(), move |ctx: Ctx, id: u32, v: bool| w.borrow_mut().set_visible(id, v).map_err(|e| fail(&ctx, e)))?)?;
-    let w = world.clone();
-    e.set("power", Function::new(ctx.clone(), move |ctx: Ctx, id: u32, p: f64| w.borrow_mut().set_power(id, p as f32).map_err(|e| fail(&ctx, e)))?)?;
-    let w = world.clone();
-    e.set("customData", Function::new(ctx.clone(), move |ctx: Ctx, id: u32, v: Vec<f64>| api::custom_data(&mut w.borrow_mut(), id, &v).map_err(|e| thrown(&ctx, e)))?)?;
-    let w = world.clone();
-    e.set("sway", Function::new(ctx.clone(), move |ctx: Ctx, id: u32, d: Value| -> rquickjs::Result<()> {
-        let j = if d.is_null() || d.is_undefined() { None } else { Some(to_json(&d)?) };
-        api::sway(&mut w.borrow_mut(), id, j.as_ref()).map_err(|e| thrown(&ctx, e))
-    })?)?;
-    let w = world.clone();
-    e.set("light", Function::new(ctx.clone(), move |ctx: Ctx, id: u32, d: Value| -> rquickjs::Result<()> { let json = to_json(&d)?; api::light(&mut w.borrow_mut(), id, &json).map_err(|e| thrown(&ctx, e)) })?)?;
-    let w = world.clone();
-    e.set("camera", Function::new(ctx.clone(), move |ctx: Ctx, id: u32, d: Value| -> rquickjs::Result<()> { let json = to_json(&d)?; api::camera(&mut w.borrow_mut(), id, &json).map_err(|e| thrown(&ctx, e)) })?)?;
-    let w = world.clone();
-    e.set("animation", Function::new(ctx.clone(), move |ctx: Ctx, id: u32, d: Value| -> rquickjs::Result<()> {
-        let j = if d.is_null() || d.is_undefined() { None } else { Some(to_json(&d)?) };
-        api::animation(&mut w.borrow_mut(), id, j.as_ref()).map_err(|e| thrown(&ctx, e))
-    })?)?;
-    let w = world.clone();
-    let p = physics.clone();
-    e.set("remove", Function::new(ctx.clone(), move |id: u32| api::remove(&mut w.borrow_mut(), &mut p.borrow_mut(), id))?)?;
-    let w = world.clone();
-    e.set("environment", Function::new(ctx.clone(), move |ctx: Ctx, d: Value| -> rquickjs::Result<()> { let json = to_json(&d)?; api::environment(&mut w.borrow_mut(), &json).map_err(|e| thrown(&ctx, e)) })?)?;
-    let w = world.clone();
-    e.set("settings", Function::new(ctx.clone(), move |d: Value| -> rquickjs::Result<()> {
-        let json = to_json(&d)?;
-        api::settings(&mut w.borrow_mut(), &json);
-        Ok(())
-    })?)?;
-    ctx.globals().set("__engine", e)
+        target.set(name, Function::new(ctx.clone(), call)?)?;
+    }
+    Ok(())
 }
 
 /// Entry of a game given as ES modules: the game (or a scene module) on the node host of the runtime module.
@@ -527,8 +791,45 @@ installNodeHost(typeof game === "function" ? defineGame({ state: {}, setup: () =
 
 impl ScriptHost {
     /// Loads a game bundle: one script, game + runtime (tools/bundle-game.ts); it installs `globalThis.__threert`.
+    /// On macOS, runs on Apple's system JavaScriptCore JIT (`JavaScriptCore.framework`) by default; set
+    /// `THREERT_JS=quickjs` for the sandboxed QuickJS interpreter.
     pub fn new(bundle: &str) -> Result<ScriptHost> {
+        #[cfg(target_os = "macos")]
+        if std::env::var("THREERT_JS").ok().as_deref() != Some("quickjs") {
+            let jsc = crate::jsc_host::JscHost::new(bundle)?;
+            let info = jsc.info.clone();
+            let world = jsc.world.clone();
+            let voxels = jsc.voxels.clone();
+            let physics = jsc.physics.clone();
+            let rendering = jsc.rendering.clone();
+            let posts = jsc.posts.clone();
+            return Ok(ScriptHost { backend: Backend::Jsc(jsc), info, world, voxels, physics, rendering, posts });
+        }
+        Self::new_quickjs(bundle)
+    }
+
+    /// Loads a game bundle explicitly in the sandboxed QuickJS runtime (time-budgeted interrupt handler, memory cap).
+    pub fn new_quickjs(bundle: &str) -> Result<ScriptHost> {
         Self::load(|ctx| ctx.eval::<(), _>(bundle))
+    }
+
+    /// (Tests: the cap on the script's memory, MB; `THREERT_SCRIPT_MB` outside them.)
+    #[cfg(test)]
+    fn set_memory_cap_mb(&self, mb: usize) {
+        match &self.backend {
+            Backend::QuickJs(q) => q.rt.set_memory_limit(mb << 20),
+            #[cfg(target_os = "macos")]
+            Backend::Jsc(j) => j.set_heap_cap_mb(mb as u64),
+        }
+    }
+
+    /// Active JavaScript engine identifier (`"jsc"` or `"quickjs"`).
+    pub fn engine_name(&self) -> &'static str {
+        match &self.backend {
+            Backend::QuickJs(_) => "quickjs",
+            #[cfg(target_os = "macos")]
+            Backend::Jsc(_) => "jsc",
+        }
     }
 
     /// Loads a game as ES modules: `game.js` (agent code, importing `./threert-runtime.js`) and the runtime module
@@ -575,31 +876,16 @@ impl ScriptHost {
         let ctx = Context::full(&rt)?;
         let world = Rc::new(RefCell::new(World::default()));
         let voxels = Rc::new(RefCell::new(crate::voxel::VoxelWorld::default()));
-        let mut h = ScriptHost { rt, ctx, budget, epoch, info: serde_json::Value::Null, world, voxels, physics: Default::default(), rendering: Default::default(), posts: Default::default(), rejected };
-        let (w, v, ph, d2, posts) = (h.world.clone(), h.voxels.clone(), h.physics.clone(), h.budget.clone(), h.posts.clone());
+        let qjs = QuickJsHost { rt, ctx, budget: budget.clone(), epoch, rejected };
+        let mut h = ScriptHost { backend: Backend::QuickJs(qjs), info: serde_json::Value::Null, world, voxels, physics: Default::default(), rendering: Default::default(), posts: Default::default() };
+        let state = hostfn::State { world: h.world.clone(), voxels: h.voxels.clone(), physics: h.physics.clone(), rendering: h.rendering.clone(), posts: h.posts.clone(), epoch };
+        let d2 = budget;
         let (info, rejections) = h.enter(SETUP_MS, |ctx| {
-            let g = ctx.globals();
-            g.set("__host_log", Function::new(ctx.clone(), |level: String, msg: String| game_log(&level, &msg))?)?;
-            g.set("__host_now", Function::new(ctx.clone(), move || epoch.elapsed().as_secs_f64() * 1000.0)?)?;
-            // The host channel, script to app: a message's JSON text onto the queue the app drains. False when the
-            // queue is full (nobody drains it); a message past the size bound is the script's error.
-            g.set("__host_post", Function::new(ctx.clone(), move |ctx: Ctx, text: String| -> rquickjs::Result<bool> {
-                if text.len() > MAX_POST_BYTES && (text.len() > MAX_STORE_WRITE_BYTES || post_type(&text).as_deref() != Some("store.write")) {
-                    let most = if text.len() > MAX_STORE_WRITE_BYTES { MAX_STORE_WRITE_BYTES } else { MAX_POST_BYTES };
-                    return Err(Exception::throw_range(&ctx, &format!("host.post: a message of {} bytes (at most {most}; a store.write {MAX_STORE_WRITE_BYTES})", text.len())));
-                }
-                let mut q = posts.borrow_mut();
-                let room = q.len() < MAX_POSTS && q.iter().map(String::len).sum::<usize>() + text.len() <= MAX_QUEUE_BYTES;
-                if room {
-                    q.push(text);
-                }
-                Ok(room)
-            })?)?;
-            // Bytes as base64 and back, natively: what the host channel carries a file as (docs/RUNTIME.md "Files"),
-            // tens of megabytes that the script would take seconds over. packages/gameplay/src/files.ts uses them.
-            g.set("__host_base64_encode", Function::new(ctx.clone(), base64_encode)?)?;
-            g.set("__host_base64_decode", Function::new(ctx.clone(), base64_decode)?)?;
-            install_engine(ctx, &w, &v, &ph, &d2, &h.rendering)?;
+            // The host's globals and the engine API (hostfn.rs: each function once, for this engine and the other).
+            install(ctx, &ctx.globals(), "", hostfn::globals(&state), &d2)?;
+            let engine = Object::new(ctx.clone())?;
+            install(ctx, &engine, "engine.", hostfn::engine(&state), &d2)?;
+            ctx.globals().set("__engine", engine)?;
             ctx.eval::<(), _>(PRELUDE)?;
             code(ctx)?;
             host(ctx)?.get::<_, Function>("describe")?.call::<_, String>(())
@@ -611,6 +897,14 @@ impl ScriptHost {
         }
         h.info = serde_json::from_str(&info)?;
         Ok(h)
+    }
+
+    fn qjs(&self) -> &QuickJsHost {
+        match &self.backend {
+            Backend::QuickJs(q) => q,
+            #[cfg(target_os = "macos")]
+            Backend::Jsc(_) => panic!("QuickJS internal entry called on a JavaScriptCore host"),
+        }
     }
 
     /// Runs `f` in the engine under a time budget, then the promise jobs it left (`enter`); JS exceptions become
@@ -632,12 +926,13 @@ impl ScriptHost {
     /// fails when its time is up with jobs still to run, as it does when `f` overruns) and the entry's unhandled
     /// rejections as lines for its log.
     fn enter<T>(&self, budget_ms: u64, f: impl for<'js> FnOnce(&Ctx<'js>) -> rquickjs::Result<T>) -> (Result<T>, Vec<String>) {
-        self.budget.lent.store(0, Ordering::Relaxed);
-        self.budget.deadline.store(self.epoch.elapsed().as_micros() as u64 + budget_ms * 1000, Ordering::Relaxed);
-        let r = self.ctx.with(|ctx| f(&ctx).catch(&ctx).map_err(|e| anyhow!("{e}")));
+        let q = self.qjs();
+        q.budget.lent.store(0, Ordering::Relaxed);
+        q.budget.deadline.store(q.epoch.elapsed().as_micros() as u64 + budget_ms * 1000, Ordering::Relaxed);
+        let r = q.ctx.with(|ctx| f(&ctx).catch(&ctx).map_err(|e| anyhow!("{e}")));
         let jobs = self.run_jobs();
         let rejections = self.take_rejections();
-        self.budget.deadline.store(0, Ordering::Relaxed);
+        q.budget.deadline.store(0, Ordering::Relaxed);
         (r.and_then(|v| jobs.map(|()| v)), rejections)
     }
 
@@ -649,16 +944,17 @@ impl ScriptHost {
     /// The entry's deadline holds: a job that spins is interrupted like any script, and a chain that queues itself
     /// for ever is ended here when the time is up. The jobs not run stay queued, and run after the next entry.
     fn run_jobs(&self) -> Result<()> {
+        let q = self.qjs();
         loop {
             let mut ran = false;
-            while self.rt.is_job_pending() {
-                if self.budget.up() {
+            while q.rt.is_job_pending() {
+                if q.budget.up() {
                     return Err(anyhow!("interrupted (the script's time is up with promise jobs still to run)"));
                 }
                 // (A job fails only on what a script cannot catch, the interrupt: what a callback throws rejects its
                 // promise.)
-                if self.rt.execute_pending_job().is_err() {
-                    return Err(self.ctx.with(|ctx| match Err::<(), _>(rquickjs::Error::Exception).catch(&ctx) {
+                if q.rt.execute_pending_job().is_err() {
+                    return Err(q.ctx.with(|ctx| match Err::<(), _>(rquickjs::Error::Exception).catch(&ctx) {
                         Err(e) => anyhow!("{e}"),
                         Ok(()) => anyhow!("a promise job failed"),
                     }));
@@ -669,7 +965,7 @@ impl ScriptHost {
                 return Ok(());
             }
             // (Bundles built before `sync` existed, the scripts of tests, and a bundle still loading have none.)
-            self.ctx.with(|ctx| {
+            q.ctx.with(|ctx| {
                 let sync = || -> rquickjs::Result<()> {
                     let Some(host) = ctx.globals().get::<_, Option<Object>>("__threert")? else { return Ok(()) };
                     match host.get::<_, Option<Function>>("sync")? {
@@ -685,11 +981,12 @@ impl ScriptHost {
     /// The entry's unhandled rejections (promises rejected that no `then`, `catch` or `await` had taken up when the
     /// entry's jobs had run), each once, as error lines naming their reasons.
     fn take_rejections(&self) -> Vec<String> {
-        let Rejections { list, more } = std::mem::take(&mut *self.rejected.borrow_mut());
+        let q = self.qjs();
+        let Rejections { list, more } = std::mem::take(&mut *q.rejected.borrow_mut());
         if list.is_empty() {
             return Vec::new();
         }
-        self.ctx.with(|ctx| {
+        q.ctx.with(|ctx| {
             let more = more + list.len().saturating_sub(MAX_REJECTIONS);
             let mut lines: Vec<String> = Vec::new();
             for (k, (_promise, reason)) in list.into_iter().enumerate() {
@@ -727,6 +1024,11 @@ impl ScriptHost {
     /// the frame script, the others go to their `host.on` listeners. Bundles built before the channel have no such
     /// entry: nothing to do then.
     pub fn host_messages(&self, messages: &[serde_json::Value]) -> Result<()> {
+        match &self.backend {
+            #[cfg(target_os = "macos")]
+            Backend::Jsc(j) => return j.host_messages(messages),
+            Backend::QuickJs(_) => {}
+        }
         if messages.is_empty() {
             return Ok(());
         }
@@ -759,6 +1061,11 @@ impl ScriptHost {
 
     /// Builds and binds the scene (deterministic for a room id / seed); returns the time it took, ms.
     pub fn setup(&self, room: &str, seed: Option<u32>) -> Result<f64> {
+        match &self.backend {
+            #[cfg(target_os = "macos")]
+            Backend::Jsc(j) => return j.setup(room, seed),
+            Backend::QuickJs(_) => {}
+        }
         let t = Instant::now();
         let _: String = self.call_host(SETUP_MS, "setup", (room, seed))?;
         Ok(t.elapsed().as_secs_f64() * 1000.0)
@@ -766,6 +1073,11 @@ impl ScriptHost {
 
     /// One client event on this node's own store (local play: the node is the authority).
     pub fn event(&self, kind: &str, payload: &serde_json::Value) -> Result<EventOut> {
+        match &self.backend {
+            #[cfg(target_os = "macos")]
+            Backend::Jsc(j) => return j.event(kind, payload),
+            Backend::QuickJs(_) => {}
+        }
         let t = Instant::now();
         let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_millis() as f64);
         let (json, rejections) = self.enter(EVENT_MS, |ctx| host(ctx)?.get::<_, Function>("event")?.call::<_, String>((kind, payload.to_string(), ts)));
@@ -787,16 +1099,31 @@ impl ScriptHost {
 
     /// State writes another authority (the room) committed.
     pub fn commit(&self, writes: &serde_json::Value, seq: i64) -> Result<()> {
+        match &self.backend {
+            #[cfg(target_os = "macos")]
+            Backend::Jsc(j) => return j.commit(writes, seq),
+            Backend::QuickJs(_) => {}
+        }
         self.call_host::<()>(EVENT_MS, "commit", (writes.to_string(), seq))
     }
 
     /// Replaces the game state (a render of a room's current state).
     pub fn set_state(&self, state: &serde_json::Value, seq: i64) -> Result<()> {
+        match &self.backend {
+            #[cfg(target_os = "macos")]
+            Backend::Jsc(j) => return j.set_state(state, seq),
+            Backend::QuickJs(_) => {}
+        }
         self.call_host::<()>(EVENT_MS, "setState", (state.to_string(), seq))
     }
 
     /// The committed game state and its sequence number.
     pub fn state(&self) -> Result<(serde_json::Value, i64)> {
+        match &self.backend {
+            #[cfg(target_os = "macos")]
+            Backend::Jsc(j) => return j.state(),
+            Backend::QuickJs(_) => {}
+        }
         let s: String = self.call_host(EVENT_MS, "state", ())?;
         let v: serde_json::Value = serde_json::from_str(&s)?;
         Ok((v["state"].clone(), v["seq"].as_i64().unwrap_or(0)))
@@ -808,6 +1135,11 @@ impl ScriptHost {
     /// Under setup's budget, not a frame's: it is no frame anyone waits on, and its entry also syncs all that setup
     /// made (a streamed city's hundred cells at the radii an offline render asks for take more than a frame's 50 ms).
     pub fn seek(&self, t: f32) -> Result<()> {
+        match &self.backend {
+            #[cfg(target_os = "macos")]
+            Backend::Jsc(j) => return j.seek(t),
+            Backend::QuickJs(_) => {}
+        }
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_millis() as f64);
         self.call(SETUP_MS, |ctx| match host(ctx)?.get::<_, Option<Function>>("seek")? {
             Some(f) => f.call((t as f64, now)),
@@ -828,22 +1160,42 @@ impl ScriptHost {
 
     /// Runs the frame script for one rendered frame.
     pub fn frame(&self, dt: f32) -> Result<()> {
+        match &self.backend {
+            #[cfg(target_os = "macos")]
+            Backend::Jsc(j) => return j.frame(dt),
+            Backend::QuickJs(_) => {}
+        }
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_millis() as f64);
         self.call_host::<()>(FRAME_MS, "frame", (dt as f64, now))
     }
 
     /// The live scene's objects (editor outliner), JSON.
     pub fn outline(&self) -> Result<String> {
+        match &self.backend {
+            #[cfg(target_os = "macos")]
+            Backend::Jsc(j) => return j.outline(),
+            Backend::QuickJs(_) => {}
+        }
         self.call_host(EVENT_MS, "outline", ())
     }
 
     /// One object's editable properties, JSON.
     pub fn inspect(&self, name: &str) -> Result<String> {
+        match &self.backend {
+            #[cfg(target_os = "macos")]
+            Backend::Jsc(j) => return j.inspect(name),
+            Backend::QuickJs(_) => {}
+        }
         self.call_host(EVENT_MS, "inspect", (name,))
     }
 
     /// Edits one property of a live object (`value` JSON).
     pub fn edit(&self, name: &str, prop: &str, value: &serde_json::Value) -> Result<()> {
+        match &self.backend {
+            #[cfg(target_os = "macos")]
+            Backend::Jsc(j) => return j.edit(name, prop, value),
+            Backend::QuickJs(_) => {}
+        }
         self.call_host::<()>(EVENT_MS, "edit", (name, prop, value.to_string()))
     }
 }
@@ -1231,9 +1583,13 @@ mod tests {
             }
             let bundle = std::env::temp_dir().join(format!("threert-no-frame-script-{}-{physics}.js", std::process::id()));
             std::fs::write(&bundle, game).unwrap();
-            let started = GameSession::start(&bundle, "room", std::path::Path::new("."), g, &crate::default_presets_dir(), 64, 36);
+            let code = std::fs::read_to_string(&bundle).unwrap();
             std::fs::remove_file(&bundle).ok();
-            let (mut s, mut core) = started.unwrap();
+            let host = ScriptHost::new_quickjs(&code).unwrap();
+            let setup_ms = host.setup("room", None).unwrap();
+            host.world.borrow_mut().take_changes();
+            let s = GameSession { host, seq: 0, setup_ms, frame_ms: 0.0, js_ms: 0.0, commit_ms: 0.0, status: String::new(), clock: GameClock::default(), clicked: None, rebuilt: false };
+            let (mut s, mut core) = s.start_loaded(std::path::Path::new("."), g, &crate::default_presets_dir(), 64, 36).unwrap();
             for _ in 0..3 {
                 s.frame(&mut core, 1.0 / 60.0).unwrap();
             }
@@ -1250,7 +1606,7 @@ mod tests {
     /// (three times its budget) goes on to its end, and one that spins after its edits is still ended.
     #[test]
     fn the_engines_time_in_a_voxel_call_is_not_the_scripts() {
-        let h = ScriptHost::new(GAME).unwrap();
+        let h = ScriptHost::new_quickjs(GAME).unwrap();
         *h.voxels.borrow_mut() = crate::voxel::VoxelWorld::of_blocks(&[([0, 0, 0], [64, 16, 64], Some((0, 0)), true)], &mut h.world.borrow_mut(), &mut h.physics.borrow_mut());
         let edits = "let t = __host_now(), n = 0; while (__host_now() - t < 150) { __engine.voxelEdit({ op: 'carve', box: [0.5, 0.5, 0.5, 5.5, 1.5, 5.5] }); __engine.voxelEdit({ op: 'add', box: [0.5, 0.5, 0.5, 5.5, 1.5, 5.5], material: 1 }); n++; }";
         let n: i32 = h.call(FRAME_MS, |ctx| ctx.eval(format!("{edits} let s = 0; for (let i = 0; i < 100000; i++) s += i; n"))).unwrap();
@@ -1266,7 +1622,7 @@ mod tests {
     /// that throw, ran for ever). Each loop is ended within its budget, and real edits past what may be lent are too.
     #[test]
     fn a_script_looping_on_voxel_calls_is_ended() {
-        let h = ScriptHost::new(GAME).unwrap();
+        let h = ScriptHost::new_quickjs(GAME).unwrap();
         // Without a level: voxelFrame does nothing, voxelEdit and voxelExplode throw.
         for body in ["__engine.voxelFrame(0)", "try { __engine.voxelEdit({}) } catch (e) {}", "try { __engine.voxelExplode(0, 0, 0, 1) } catch (e) {}"] {
             let t = Instant::now();
@@ -1288,7 +1644,7 @@ mod tests {
     /// none panics, and the gone list names it with its reason.
     #[test]
     fn calls_on_a_voxel_body_the_level_carved_away_throw_cleanly() {
-        let h = ScriptHost::new(GAME).unwrap();
+        let h = ScriptHost::new_quickjs(GAME).unwrap();
         *h.voxels.borrow_mut() = crate::voxel::VoxelWorld::of_blocks(&[([0, 0, 0], [64, 4, 64], Some((0, 0)), true), ([28, 4, 28], [4, 24, 4], None, false)], &mut h.world.borrow_mut(), &mut h.physics.borrow_mut());
         h.voxels.borrow_mut().edit(&mut h.world.borrow_mut(), &mut h.physics.borrow_mut(), &crate::voxel::EditOp::parse(&serde_json::json!({ "op": "carve", "box": [2.7, 0.5, 2.7, 3.3, 0.7, 3.3] })).unwrap()).unwrap();
         let out: String = h
@@ -1322,7 +1678,7 @@ mod tests {
     /// it first. None panics; each answers or throws a script error.
     #[test]
     fn a_getter_in_a_descriptor_that_calls_the_engine_does_not_panic_it() {
-        let h = ScriptHost::new(GAME).unwrap();
+        let h = ScriptHost::new_quickjs(GAME).unwrap();
         *h.voxels.borrow_mut() = crate::voxel::VoxelWorld::of_blocks(&[([0, 0, 0], [64, 4, 64], Some((0, 0)), true), ([28, 4, 28], [4, 24, 4], None, false)], &mut h.world.borrow_mut(), &mut h.physics.borrow_mut());
         h.voxels.borrow_mut().edit(&mut h.world.borrow_mut(), &mut h.physics.borrow_mut(), &crate::voxel::EditOp::parse(&serde_json::json!({ "op": "carve", "box": [2.7, 0.5, 2.7, 3.3, 0.7, 3.3] })).unwrap()).unwrap();
         // (Every getter calls into the voxel world, the physics and the scene's world: whichever one the entry borrows.)
@@ -1351,7 +1707,7 @@ mod tests {
     /// the bridge reads a whole number as the id it is.)
     #[test]
     fn an_id_a_script_read_from_a_hit_goes_into_a_call() {
-        let h = ScriptHost::new(GAME).unwrap();
+        let h = ScriptHost::new_quickjs(GAME).unwrap();
         // A slab and a bar standing on it, cut loose: 336 voxels of 1,000 kg/m³.
         let mut v = crate::voxel::VoxelWorld::of_blocks(&[([0, 0, 0], [64, 4, 64], Some((0, 0)), true), ([28, 4, 28], [4, 24, 4], None, false)], &mut h.world.borrow_mut(), &mut h.physics.borrow_mut());
         v.edit(&mut h.world.borrow_mut(), &mut h.physics.borrow_mut(), &crate::voxel::EditOp::parse(&serde_json::json!({ "op": "carve", "box": [2.7, 0.5, 2.7, 3.3, 0.7, 3.3] })).unwrap()).unwrap();
@@ -1373,7 +1729,7 @@ mod tests {
     fn the_host_channel_queues_posts_and_delivers_batches() {
         let game = GAME.replace("frame: (dt) => { frames++; },", "frame: (dt) => { frames++; }, hostMessages: (list, ts) => { for (const m of JSON.parse(list)) __host_post(JSON.stringify({ t: 'echo', of: m, timed: ts > 0 })); },");
         assert!(game.contains("hostMessages"));
-        let h = ScriptHost::new(&game).unwrap();
+        let h = ScriptHost::new_quickjs(&game).unwrap();
         assert!(h.take_posts().is_empty());
         h.host_messages(&[serde_json::json!({ "t": "net.opened", "id": "a" }), serde_json::json!({ "t": "input", "keys": ["W"] })]).unwrap();
         assert_eq!(h.take_posts(), vec![serde_json::json!({ "t": "echo", "of": { "t": "net.opened", "id": "a" }, "timed": true }), serde_json::json!({ "t": "echo", "of": { "t": "input", "keys": ["W"] }, "timed": true })]);
@@ -1406,7 +1762,7 @@ mod tests {
             "frame: (dt) => { frames++; },",
             "frame: (dt) => { frames++; }, hostMessages: (list, ts) => { for (const m of JSON.parse(list)) if (m.t === 'files.data') { const b = __host_base64_decode(m.data); __host_post(JSON.stringify({ t: 'got', n: b.length, first: b[0], last: b[b.length - 1] })); } },",
         );
-        let h = ScriptHost::new(&game).unwrap();
+        let h = ScriptHost::new_quickjs(&game).unwrap();
         let text: String = h.call(1000, |ctx| ctx.eval("__host_base64_encode(new Uint8Array([9, 0, 1, 2, 255]).subarray(1))")).unwrap();
         assert_eq!(text, "AAEC/w==", "a view's own bytes");
         let back: Vec<u8> = h.call(1000, |ctx| ctx.eval::<TypedArray<u8>, _>("__host_base64_decode('AAEC/w==')").map(|a| a.as_bytes().unwrap().to_vec())).unwrap();
@@ -1458,7 +1814,7 @@ mod tests {
     "#;
 
     fn promises() -> ScriptHost {
-        let h = ScriptHost::new(&format!("{GAME}{PROMISES}")).unwrap();
+        let h = ScriptHost::new_quickjs(&format!("{GAME}{PROMISES}")).unwrap();
         h.setup("room", None).unwrap();
         h.world.borrow_mut().take_changes();
         h
@@ -1496,7 +1852,7 @@ mod tests {
         assert_eq!(took(&h), (vec![], 3));
         assert_eq!(power(&h), (0.0625, false));
         // The loading of a bundle is an entry too (a module's top-level code, a library that starts with a promise).
-        let h = ScriptHost::new(&format!("{GAME} globalThis.loaded = 0; Promise.resolve().then(() => {{ loaded = 1; }});")).unwrap();
+        let h = ScriptHost::new_quickjs(&format!("{GAME} globalThis.loaded = 0; Promise.resolve().then(() => {{ loaded = 1; }});")).unwrap();
         assert_eq!(h.call(100, |ctx| ctx.eval::<i32, _>("loaded")).unwrap(), 1);
     }
 
@@ -1545,7 +1901,7 @@ mod tests {
             h.frame(1.0 / 60.0).unwrap();
         }
         // An `async` function that never gets past its loop of awaits, left by a frame script.
-        let h = ScriptHost::new(&format!("{GAME}{PROMISES}").replace("frame: (dt) => left(\"frame\"),", "frame: (dt) => { (async () => { for (;;) await null; })(); },")).unwrap();
+        let h = ScriptHost::new_quickjs(&format!("{GAME}{PROMISES}").replace("frame: (dt) => left(\"frame\"),", "frame: (dt) => { (async () => { for (;;) await null; })(); },")).unwrap();
         h.setup("room", None).unwrap();
         let t = Instant::now();
         let err = h.frame(1.0 / 60.0).unwrap_err();
@@ -1603,7 +1959,7 @@ mod tests {
 
     #[test]
     fn budgets_and_errors() {
-        let h = ScriptHost::new(GAME).unwrap();
+        let h = ScriptHost::new_quickjs(GAME).unwrap();
         let t = Instant::now();
         let err = h.call(100, |ctx| ctx.eval::<(), _>("spin()")).unwrap_err();
         assert!(t.elapsed().as_millis() < 2000, "interrupted");
@@ -1614,5 +1970,304 @@ mod tests {
         assert!(format!("{err}").contains("engine.material"), "{err}");
         // still usable afterwards
         assert!(h.setup("r", None).is_ok());
+    }
+
+    /// The host a game gets by default (JavaScriptCore on macOS, QuickJS elsewhere) keeps the budgets, whichever
+    /// engine it is: a frame script that spins is ended and the host goes on; one that spends 150 ms in voxel edits,
+    /// three times its budget, runs to its end (the engine's time is lent); one that spins after its edits is ended.
+    #[test]
+    fn the_default_host_keeps_the_budgets() {
+        let bundle = r#"
+            let mode = "";
+            const box = [0.5, 0.5, 0.5, 5.5, 1.5, 5.5];
+            globalThis.__threert = {
+                describe: () => JSON.stringify({ handlers: [], frame: true, keys: {} }),
+                setup: (room) => { mode = room; return "{}"; },
+                frame: () => {
+                    if (mode.startsWith("edits")) {
+                        for (const t = __host_now(); __host_now() - t < 150; ) {
+                            __engine.voxelEdit({ op: "carve", box });
+                            __engine.voxelEdit({ op: "add", box, material: 1 });
+                        }
+                    }
+                    if (mode.endsWith("spin")) for (;;) {}
+                },
+            };
+        "#;
+        let h = ScriptHost::new(bundle).unwrap();
+        *h.voxels.borrow_mut() = crate::voxel::VoxelWorld::of_blocks(&[([0, 0, 0], [64, 16, 64], Some((0, 0)), true)], &mut h.world.borrow_mut(), &mut h.physics.borrow_mut());
+        h.setup("edits", None).unwrap();
+        h.frame(0.016).unwrap();
+        for mode in ["spin", "edits-spin"] {
+            h.setup(mode, None).unwrap();
+            let t = Instant::now();
+            let err = h.frame(0.016).unwrap_err();
+            assert!(format!("{err}").contains("interrupted"), "{} {mode}: {err}", h.engine_name());
+            assert!(t.elapsed().as_millis() < 2000, "{} {mode}: ended after {} ms", h.engine_name(), t.elapsed().as_millis());
+        }
+        h.setup("", None).unwrap();
+        h.frame(0.016).unwrap();
+    }
+
+    /// A script that holds more memory than its cap is ended, in either engine (QuickJS refuses the allocation;
+    /// JavaScriptCore's heap is looked at as the script runs), and the host goes on.
+    #[test]
+    fn a_script_over_its_memory_cap_is_ended() {
+        let bundle = r#"
+            let mode = "";
+            globalThis.__threert = {
+                describe: () => JSON.stringify({ handlers: [], frame: true, keys: {} }),
+                setup: (room) => { mode = room; return "{}"; },
+                frame: () => {
+                    if (mode === "arrays" || mode === "objects") {
+                        const keep = [];
+                        for (let i = 0; i < 40; i++) keep.push(mode === "arrays" ? new Uint8Array(1 << 20).fill(1) : Array.from({ length: 1 << 17 }, (_, k) => ({ k })));
+                        for (;;) {}
+                    }
+                },
+            };
+        "#;
+        for h in [ScriptHost::new(bundle).unwrap(), ScriptHost::new_quickjs(bundle).unwrap()] {
+            h.set_memory_cap_mb(16);
+            for mode in ["arrays", "objects"] {
+                h.setup(mode, None).unwrap();
+                let t = Instant::now();
+                let err = format!("{:#}", h.frame(0.016).unwrap_err());
+                // (QuickJS at its limit may not have the memory to make the error that says so: the entry fails with
+                // an exception that is null.)
+                assert!(err.to_lowercase().contains("memory") || (h.engine_name() == "quickjs" && err.contains("Null")), "{} {mode}: {err}", h.engine_name());
+                assert!(t.elapsed().as_millis() < 2000, "{} {mode}: {} ms", h.engine_name(), t.elapsed().as_millis());
+            }
+            h.setup("", None).unwrap();
+            h.frame(0.016).unwrap();
+        }
+    }
+
+    /// The host's functions are one table (hostfn.rs), and a script engine is how their arguments are read: the two
+    /// engines read alike. The same calls, right and wrong, in each: the same results, and the same exceptions by
+    /// their kind and their text.
+    #[test]
+    fn both_engines_read_a_calls_arguments_alike() {
+        let bundle = r##"
+            const probe = [];
+            const tri = [new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), new Float32Array(6), new Uint32Array([0, 1, 2])];
+            const calls = {
+                now: () => typeof __host_now(),
+                levelBody: () => __engine.voxelLevelBody(),
+                gone: () => __engine.voxelGone(),
+                poses: () => { const p = __engine.physicsPoses(); return p.constructor.name + " " + p.length; },
+                preload: () => __engine.preloadModel("../outside.glb", null),
+                geometry: () => __engine.geometry(5, ...tri),
+                geometryWithParts: () => __engine.geometry(6, ...tri, null, new Float32Array(9)),
+                geometryOfArrays: () => __engine.geometry(7, [0, 0, 0], tri[1], tri[2], tri[3]),
+                geometryShort: () => __engine.geometry(8, tri[0]),
+                geometryEmpty: () => __engine.geometry(9, new Float32Array(0), new Float32Array(0), new Float32Array(0), new Uint32Array(0), new Uint32Array(0)),
+                proceduralEmpty: () => __engine.procedural(10, "f", new Float32Array(0), new Uint32Array(0)),
+                partOfABuffer: () => __engine.geometry(11, new Float32Array(new ArrayBuffer(64), 4, 9).fill(0.5), tri[1], tri[2], new Uint32Array(new ArrayBuffer(32), 8, 3).fill(0)),
+                texture: () => __engine.texture(3, { size: [1, 1], srgb: true, wrap: true, repeat: [1, 1], offset: [0, 0] }, new Uint8ClampedArray([1, 2, 3, 4])),
+                textureOfFloats: () => __engine.texture(4, { size: [1, 1], srgb: true, wrap: true, repeat: [1, 1], offset: [0, 0] }, [1, 2, 3, 4]),
+                material: () => __engine.material(1, { name: "m", color: [1, 1, 1], opacity: 1, metalness: 0, roughness: 1, emissive: [0, 0, 0], emissiveIntensity: 0, doubleSided: false, extra: undefined }),
+                materialBad: () => __engine.material(1, { color: "red" }),
+                materialId: () => __engine.material(1.5, {}),
+                materialIdText: () => __engine.material("1", {}),
+                materialNone: () => __engine.material(),
+                transformNoObject: () => __engine.transform(99, new Float32Array(10)),
+                transformOfArray: () => __engine.transform(99, [0, 0, 0, 0, 0, 0, 1, 1, 1, 1]),
+                visibleOfNumber: () => __engine.visible(1, 1),
+                shaderShort: () => __engine.shader("a", "b"),
+                customData: () => __engine.customData(99, "no"),
+                swayOff: () => __engine.sway(99, null),
+                readOutside: () => __engine.readAsset("../x"),
+                renderingBad: () => __engine.setRendering("{"),
+                encode: () => __host_base64_encode(new Uint8Array([9, 0, 1, 2, 255]).subarray(1)),
+                encodeClamped: () => __host_base64_encode(new Uint8ClampedArray([0, 1, 2, 300])),
+                encodeOfArray: () => __host_base64_encode([1, 2]),
+                decode: () => Array.from(__host_base64_decode("AAEC/w==")).join(),
+                decodeBad: () => __host_base64_decode("**"),
+                decodeOfNumber: () => __host_base64_decode(5),
+                post: () => __host_post(JSON.stringify({ t: "hello" })),
+                canvas: () => Array.from(__host_canvas2d(900, 1, 1, true, null, JSON.stringify([["fillStyle", "#102040"], ["fillRect", 0, 0, 1, 1]]))).join(),
+                canvasWritten: () => Array.from(__host_canvas2d(900, 1, 1, false, new Uint8ClampedArray([9, 8, 7, 255]), "")).join(),
+                canvasNotKept: () => __host_canvas2d(901, 1, 1, false, null, ""),
+                canvasReleased: () => { __host_canvas2d_release(900); return __host_canvas2d(900, 1, 1, false, null, ""); },
+                metrics: () => { const m = JSON.parse(__host_text_metrics("20px sans-serif", "abc", "start")); return m.length === 12 && m[0] > 10; },
+                finalization: () => typeof FinalizationRegistry,
+                font: () => __host_font("italic   12px serif") + " | " + __host_font("12 pixels"),
+            };
+            for (const [name, call] of Object.entries(calls)) {
+                try {
+                    const r = call();
+                    probe.push(`${name} = ${r === undefined ? "undefined" : JSON.stringify(r)}`);
+                } catch (e) {
+                    probe.push(`${name} ! ${e.name}: ${String(e.message).split("\n")[0]}`);
+                }
+            }
+            globalThis.__threert = {
+                describe: () => JSON.stringify({ handlers: [], frame: false, keys: {}, probe }),
+                setup: () => "{}",
+            };
+        "##;
+        let probe = |h: ScriptHost| -> Vec<String> { serde_json::from_value(h.info["probe"].clone()).unwrap() };
+        let quickjs = probe(ScriptHost::new_quickjs(bundle).unwrap());
+        let default = probe(ScriptHost::new(bundle).unwrap());
+        assert_eq!(quickjs.len(), default.len());
+        for (a, b) in quickjs.iter().zip(&default) {
+            assert_eq!(a, b, "QuickJS and the default engine");
+        }
+        let has = |line: &str| assert!(quickjs.iter().any(|l| l == line), "{line:?} in {quickjs:#?}");
+        has("levelBody = -1");
+        has("poses = \"Float32Array 0\"");
+        has("preload = false");
+        has("geometry = undefined");
+        has("geometryWithParts = undefined");
+        has("geometryOfArrays ! TypeError: engine.geometry: argument 2 is not a Float32Array");
+        has("geometryShort ! TypeError: engine.geometry: argument 3 is not a Float32Array");
+        has("texture = undefined");
+        has("textureOfFloats ! TypeError: engine.texture: argument 3 is not a Uint8Array");
+        has("material = undefined");
+        has("materialId ! TypeError: engine.material: argument 1 is not an unsigned integer");
+        has("materialIdText ! TypeError: engine.material: argument 1 is not a number");
+        has("materialNone ! TypeError: engine.material: argument 1 is not a number");
+        has("transformOfArray ! TypeError: engine.transform: argument 2 is not a Float32Array");
+        has("visibleOfNumber ! TypeError: engine.visible: argument 2 is not a boolean");
+        has("shaderShort ! TypeError: engine.shader: argument 3 is not a string");
+        has("customData ! TypeError: engine.customData: argument 2 is not an array of numbers");
+        has("encode = \"AAEC/w==\"");
+        has("encodeClamped = \"AAEC/w==\"");
+        has("encodeOfArray ! TypeError: __host_base64_encode: argument 1 is not a Uint8Array");
+        has("decode = \"0,1,2,255\"");
+        has("decodeOfNumber ! TypeError: __host_base64_decode: argument 1 is not a string");
+        has("post = true");
+        has("canvas = \"16,32,64,255\"");
+        has("canvasWritten = \"9,8,7,255\"");
+        has("canvasNotKept = undefined");
+        has("canvasReleased = undefined");
+        has("metrics = true");
+        has("finalization = \"function\"");
+        has("font = \"italic 12px serif | undefined\"");
+        assert!(quickjs.iter().any(|l| l.starts_with("materialBad ! TypeError: engine.material")), "{quickjs:#?}");
+        assert!(quickjs.iter().any(|l| l.starts_with("transformNoObject ! Error: ")), "{quickjs:#?}");
+        assert!(quickjs.iter().any(|l| l.starts_with("readOutside ! Error: readAsset")), "{quickjs:#?}");
+        assert!(quickjs.iter().any(|l| l.starts_with("decodeBad ! TypeError: __host_base64_decode")), "{quickjs:#?}");
+        assert!(quickjs.iter().any(|l| l.starts_with("renderingBad ! TypeError")), "{quickjs:#?}");
+    }
+
+    /// A canvas in a script goes on after its pixels were read, as a canvas does: the style, the transform, the clip
+    /// and a gradient set before the read still hold for what is drawn after it. With that: a gradient on a second
+    /// canvas, a pattern, pixels put and drawn over, a resize that starts the canvas over, the transform read back,
+    /// a text's metrics. The same in both engines.
+    #[test]
+    fn a_scripts_canvas_goes_on_after_a_read_back() {
+        let bundle = r##"
+            const px = (ctx, x, y) => Array.from(ctx.getImageData(x, y, 1, 1).data).join();
+            const c = new OffscreenCanvas(8, 8), ctx = c.getContext("2d");
+            const g = ctx.createLinearGradient(0, 0, 8, 0);
+            g.addColorStop(0, "#ff0000");
+            g.addColorStop(1, "#ff0000");
+            ctx.translate(4, 0);
+            ctx.beginPath();
+            ctx.rect(0, 0, 2, 8);
+            ctx.clip();
+            ctx.fillStyle = "#00ff00";
+            ctx.fillRect(-4, 0, 8, 4);
+            const probe = { first: px(ctx, 4, 1) };
+            ctx.fillRect(-4, 4, 8, 2);
+            probe.styleKept = px(ctx, 5, 5);
+            probe.clipKept = px(ctx, 1, 5);
+            ctx.fillStyle = g;
+            ctx.fillRect(-4, 6, 8, 2);
+            probe.gradient = px(ctx, 5, 7);
+            probe.transform = ctx.getTransform().e;
+            // The same gradient on another canvas, which becomes a pattern on a third.
+            const c2 = new OffscreenCanvas(2, 2), x2 = c2.getContext("2d");
+            x2.fillStyle = g;
+            x2.fillRect(0, 0, 1, 2);
+            probe.gradientElsewhere = px(x2, 0, 1);
+            const c3 = new OffscreenCanvas(4, 4), x3 = c3.getContext("2d");
+            x3.fillStyle = x3.createPattern(c2, "repeat");
+            x3.fillRect(0, 0, 4, 4);
+            probe.pattern = [px(x3, 0, 0), px(x3, 1, 0), px(x3, 2, 3)].join(" ");
+            // Pixels put, then drawn over: both are there.
+            const img = x3.createImageData(1, 1);
+            img.data.set([9, 8, 7, 255]);
+            x3.putImageData(img, 3, 3);
+            x3.fillStyle = "#0000ff";
+            x3.fillRect(0, 0, 1, 1);
+            probe.putThenDrawn = [px(x3, 3, 3), px(x3, 0, 0)].join(" ");
+            // A resize starts the canvas over: cleared, the state a new canvas's.
+            c.width = 8;
+            const again = c.getContext("2d");
+            again.fillRect(0, 0, 1, 1);
+            probe.resized = [px(again, 0, 0), px(again, 4, 1), again.getTransform().e, again.fillStyle].join(" ");
+            again.font = "bold  20px   sans-serif";
+            again.font = "not a font value";
+            const m = again.measureText("Mg");
+            probe.metrics = [again.font, m.width > 10, m.fontBoundingBoxAscent > 0, m.actualBoundingBoxDescent > 0].join(" ");
+            again.globalAlpha = 7;
+            again.lineCap = "pointy";
+            probe.ignored = [again.globalAlpha, again.lineCap].join(" ");
+            globalThis.__threert = { describe: () => JSON.stringify({ handlers: [], frame: false, keys: {}, probe }), setup: () => "{}" };
+        "##;
+        let quickjs = ScriptHost::new_quickjs(bundle).unwrap().info["probe"].clone();
+        let default = ScriptHost::new(bundle).unwrap().info["probe"].clone();
+        assert_eq!(quickjs, default, "QuickJS and the default engine");
+        assert_eq!(
+            quickjs,
+            serde_json::json!({
+                "first": "0,255,0,255",
+                "styleKept": "0,255,0,255",
+                "clipKept": "0,0,0,0",
+                "gradient": "255,0,0,255",
+                "transform": 4,
+                "gradientElsewhere": "255,0,0,255",
+                "pattern": "255,0,0,255 0,0,0,0 255,0,0,255",
+                "putThenDrawn": "9,8,7,255 0,0,255,255",
+                "resized": "0,0,0,255 0,0,0,0 0 #000000",
+                "metrics": "bold 20px sans-serif true true true",
+                "ignored": "1 butt",
+            })
+        );
+    }
+
+    #[test]
+    fn headless_canvas2d_draws_procedural_textures_in_default_and_quickjs_hosts() {
+        let bundle = r##"
+            globalThis.__threert = {
+                describe: () => JSON.stringify({ handlers: [], frame: false, keys: {} }),
+                setup: () => {
+                    const c = document.createElement("canvas");
+                    c.width = 64;
+                    c.height = 32;
+                    const ctx = c.getContext("2d");
+                    ctx.fillStyle = "#123456";
+                    ctx.fillRect(0, 0, 64, 32);
+                    ctx.font = "bold 18px sans-serif";
+                    ctx.fillStyle = "#00ffcc";
+                    ctx.textAlign = "center";
+                    ctx.textBaseline = "middle";
+                    ctx.fillText("海风CAFE", 32, 16);
+                    const img = ctx.getImageData(0, 0, 64, 32);
+                    __engine.texture(10, { size: [64, 32], srgb: true, wrap: true, repeat: [1, 1], offset: [0, 0] }, img.data);
+                    return "{}";
+                },
+            };
+        "##;
+        for h in [ScriptHost::new(bundle).unwrap(), ScriptHost::new_quickjs(bundle).unwrap()] {
+            h.setup("local", None).unwrap();
+            let w = h.world.borrow();
+            match &w.textures[&10].source {
+                TextureSource::Pixels { width, height, rgba } => {
+                    assert_eq!((*width, *height, rgba.len()), (64, 32, 64 * 32 * 4));
+                    assert_eq!(&rgba[0..4], &[0x12, 0x34, 0x56, 0xff]);
+                    let bright = rgba.chunks_exact(4).filter(|p| p[1] > 180).count();
+                    assert!(bright > 15, "engine {}: expected text pixels, got {bright}", h.engine_name());
+                }
+                other => panic!("expected Pixels, got {other:?}"),
+            }
+        }
+        #[cfg(target_os = "macos")]
+        if std::env::var("THREERT_JS").ok().as_deref() != Some("quickjs") {
+            assert_eq!(ScriptHost::new(bundle).unwrap().engine_name(), "jsc");
+        }
     }
 }

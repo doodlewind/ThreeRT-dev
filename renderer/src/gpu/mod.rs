@@ -732,6 +732,7 @@ impl Params {
         self.counts[2] = native.max_bounces;
         self.counts[3] = native.russian_roulette_depth;
         self.misc[0] = native.firefly_clamp(exposure);
+        self.misc[1] = exposure.start();
         self.misc[2] = native.energy_compensation;
     }
 }
@@ -794,7 +795,7 @@ pub fn features_of(ms: &[crate::scene::GpuMaterial], environment: u32, textures:
     if ms.iter().any(|m| m.layer[2] > 0.0) {
         f |= F_COAT;
     }
-    if ms.iter().any(|m| m.tex1[2] == crate::scene::MAT_UNLIT) {
+    if ms.iter().any(|m| (m.tex1[2] & crate::scene::MAT_UNLIT) != 0) {
         f |= F_UNLIT;
     }
     if ms.iter().any(mirror_possible) {

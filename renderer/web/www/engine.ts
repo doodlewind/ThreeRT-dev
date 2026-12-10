@@ -1,6 +1,6 @@
 // The engine API in a browser: `globalThis.__engine` (packages/scene/src/engine.ts `Engine`, and the voxel calls of
 // packages/voxel/src/native.ts) made of the wasm module's exports (renderer/web/src/lib.rs). One export for each
-// function the native runtime installs (renderer/src/script.rs `install_engine`), under the same name; this file only
+// function the native runtime installs (renderer/src/hostfn.rs `engine`), under the same name; this file only
 // turns a descriptor into JSON text, the one thing an export cannot take as it is. Typed arrays cross as they are
 // (copied into the module's memory by wasm-bindgen's glue).
 import type { Engine } from "@threert/scene";

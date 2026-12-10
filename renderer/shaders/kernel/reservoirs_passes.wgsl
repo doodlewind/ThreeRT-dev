@@ -23,6 +23,7 @@ fn load_emit_target(idx: u32) -> EmitTarget {
     z.ok = false;
     if (idx >= P.counts.y) { return z; }
     let em = emitter_tri_at(idx);
+    if ((em.flags & EMITTER_GONE) != 0u) { return z; }
     let cr = cross(em.e1, em.e2);
     let a2 = length(cr);
     if (!(a2 > 0.0)) { return z; }

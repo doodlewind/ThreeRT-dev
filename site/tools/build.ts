@@ -3,8 +3,7 @@
 //
 // Two directories are generated elsewhere and copied when they are there (site/README.md):
 //   site/releases/   latest.json and the clients' files it names (the Download page), appcast.xml (the Macs' update feed)
-//   site/play/       index.json and the example packages (what clients before 0.4.0 list in their Showcase; the
-//                    apps themselves are published on threert.app now)
+//   site/play/       index.json and the example packages (for local dev and standalone playback)
 // Without releases/ the Download page says that no build is published on this host; the build warns. --require-release makes that
 // (and a file latest.json names that is not there, or a file over the host's size limit) an error: what the deploy
 // uses. A client latest.json does not name is not an error: the page says it is not published here. The clients'
@@ -99,10 +98,9 @@ if (existsSync(index)) {
   problems.push("no site/play/index.json: clients before 0.4.0 will have no examples to list in their Showcase");
 }
 
-// The landing page's own pictures (the baked tiles of threert.app's apps, OpenStrikeRT's: site/tools/platform.ts):
-// a tile whose copy of the cover is missing would be a hole in the page wherever the platform does not answer.
-for (const [, ref] of readFileSync(join(site, "index.html"), "utf8").matchAll(/(?:src|srcset)="(media\/(?:apps|openstrike)\/[^" ]+)/g)) {
-  if (!existsSync(join(site, ref))) problems.push(`site/index.html shows ${ref}, which is not in site/media (bun site/tools/platform.ts)`);
+// Verify any local media references on the landing page exist.
+for (const [, ref] of readFileSync(join(site, "index.html"), "utf8").matchAll(/(?:src|srcset)="(media\/[^" ]+)/g)) {
+  if (!existsSync(join(site, ref))) problems.push(`site/index.html shows ${ref}, which is not in site/media`);
 }
 
 const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]));

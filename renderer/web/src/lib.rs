@@ -4,8 +4,8 @@
 //! the voxels, the physics, and the live view, on WebGPU.
 //!
 //! Two sets of exports:
-//!  - The engine API, one export for each native function of `globalThis.__engine` (renderer/src/script.rs
-//!    `install_engine`), under the same name, doing the same thing (renderer/src/api.rs is the code of both). A
+//!  - The engine API, one export for each native function of `globalThis.__engine` (renderer/src/hostfn.rs
+//!    `engine`), under the same name, doing the same thing (renderer/src/api.rs is the code of both). A
 //!    descriptor crosses as JSON text, an array as a typed array copied into the module's memory. www/engine.js makes
 //!    `__engine` of them.
 //!  - The session, what `GameSession` and the native window do around the script: `start` (the GPU, the view of the
@@ -81,7 +81,7 @@ fn engine<T>(f: impl FnOnce(&mut Engine) -> T) -> T {
     ENGINE.with_borrow_mut(f)
 }
 
-// ---- The engine API (script.rs `install_engine`, one for one) ----
+// ---- The engine API (hostfn.rs `engine`, one for one) ----
 
 #[wasm_bindgen]
 pub fn physics(op: &str, args: &str) -> Result<String, JsValue> {

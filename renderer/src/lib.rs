@@ -6,6 +6,8 @@ pub mod api;
 pub mod audio;
 pub mod bvh;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod canvas2d;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod compare;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod denoise;
@@ -25,6 +27,10 @@ pub mod merged;
 pub mod post;
 pub mod procasset;
 pub mod scene;
+#[cfg(all(target_os = "macos", not(target_arch = "wasm32")))]
+mod jsc_host;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod hostfn;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod script;
 pub mod skin;
@@ -115,7 +121,7 @@ pub struct EmitterTri {
 }
 
 fn is_card(m: &scene::GpuMaterial) -> bool {
-    m.tex1[2] == scene::MAT_EMITTER_CARD
+    (m.tex1[2] & scene::MAT_EMITTER_CARD) != 0
 }
 
 /// No instance (pathtrace.wgsl `NO_INST`).
