@@ -144,8 +144,12 @@ export interface MaterialDesc {
 export interface TextureDesc {
   /** Path relative to the asset root (absent for generated textures, whose bytes come with the call). */
   uri?: string;
-  /** The bytes are RGBA8 pixels of this size (DataTexture), not an encoded image. */
+  /** The bytes are RGBA8 (or `format`) pixels of this size (DataTexture), not an encoded image. */
   size?: Vec2;
+  /** Optional pixel format when `size` is set: `"rgba8"` (default), `"rgba16f"`, or `"rgba32f"`. */
+  format?: "rgba8" | "rgba16f" | "rgba32f";
+  /** Row 0 of `data` is the bottom of the image (three.js `Texture.flipY`). */
+  flipY?: boolean;
   /** The app replaces the pixels while the scene runs, under this name (StreamTexture). */
   stream?: string;
   srgb: boolean;
@@ -240,6 +244,8 @@ export interface Engine extends RenderingBinding {
   object(id: number, desc: ObjectDesc): void;
   /** Local position xyz, rotation quaternion xyzw, scale xyz. */
   transform(id: number, trs: Float32Array): void;
+  /** Explicit column-major 4x4 local affine matrix (16 numbers), supporting sheared / non-TRS transforms. */
+  matrix?(id: number, elements: Float32Array): void;
   visible(id: number, visible: boolean): void;
   power(id: number, power: number): void;
   /** Per-instance data (`Object3D.customData`), read by material functions as `i.custom`. */

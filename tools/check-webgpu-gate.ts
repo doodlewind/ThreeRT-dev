@@ -62,7 +62,7 @@ function checkJsLayering() {
     const src = readFileSync(f, "utf8");
     for (const m of src.matchAll(importRe)) {
       const spec = m[1];
-      if (spec.includes("/webgpu/") || spec.includes("/renderer/")) {
+      if (spec.includes("/webgpu/") || spec.includes("/renderer/") || spec.includes("/path/")) {
         violations.push(`${f.slice(root.length + 1)}: forbidden import "${spec}"`);
       }
     }
@@ -70,7 +70,7 @@ function checkJsLayering() {
   if (violations.length > 0) {
     throw new Error(`runtime/js layering violations:\n  ${violations.join("\n  ")}`);
   }
-  console.log(`[gate] JS layering OK (${files.length} files in runtime/js; zero webgpu/renderer imports)`);
+  console.log(`[gate] JS layering OK (${files.length} files in runtime/js; zero webgpu/renderer/path imports)`);
 }
 
 function checkCargoTreeIsolation() {

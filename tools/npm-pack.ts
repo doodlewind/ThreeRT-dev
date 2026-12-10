@@ -18,7 +18,7 @@
 // file that uses them typechecked without skipLibCheck (what a user's tsc reads of the declarations), with a bundler's
 // module resolution and with Node's.
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = join(import.meta.dirname, "..");
@@ -27,7 +27,8 @@ const args = process.argv.slice(2);
 const opt = (k: string) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
 const version: string = opt("--version") ?? JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
 if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version ?? "")) throw new Error(`version ${version}: the root package.json's "version" (or --version) is x.y.z`);
-const NAMES = ["scene", "gameplay", "voxel"]; // scene first: the others are built against its declarations
+const SDK_NAMES = ["scene", "gameplay", "voxel"]; // scene first: the others are built against its declarations
+const NAMES = [...SDK_NAMES, "three"];
 const REPO = "https://github.com/meshy-dev/ThreeRT";
 const run = (cmd: string, argv: string[], cwd: string, stdio: "inherit" | "pipe" = "inherit") => execFileSync(cmd, argv, { cwd, stdio: stdio === "pipe" ? ["ignore", "pipe", "pipe"] : "inherit", encoding: "utf8" });
 /** A step whose own output says what went wrong: no stack on top of it. */
@@ -61,12 +62,14 @@ function build(name: string): string {
 
   writeFileSync(join(dir, "tsconfig.json"), JSON.stringify({
     compilerOptions: {
-      target: "es2023", module: "esnext", moduleResolution: "bundler", lib: ["es2023"], types: ["node"], // console, TextEncoder, structuredClone: every host has them
+      target: "es2023", module: "esnext", moduleResolution: "bundler",
+      lib: name === "three" ? ["es2023", "dom"] : ["es2023"],
+      types: ["node"], // console, TextEncoder, structuredClone: every host has them
       strict: true, skipLibCheck: true, verbatimModuleSyntax: true, erasableSyntaxOnly: true, isolatedModules: true,
       allowImportingTsExtensions: true, rewriteRelativeImportExtensions: true,
       declaration: true, rootDir: "src", outDir: "dist",
-      // The other packages: against the scene package as published (built before them).
-      paths: name === "scene" ? undefined : { "@threert/scene": ["../scene/dist/index.d.ts"] },
+      // The other SDK packages: against the scene package as published (built before them).
+      paths: name === "scene" || name === "three" ? undefined : { "@threert/scene": ["../scene/dist/index.d.ts"] },
     },
     include: ["src"],
   }, null, 2));
@@ -83,6 +86,10 @@ function build(name: string): string {
   const own = JSON.parse(readFileSync(join(src, "package.json"), "utf8"));
   const peers = Object.keys(own.dependencies ?? {});
   for (const p of peers) if (!NAMES.includes(p.replace("@threert/", ""))) throw new Error(`${own.name} depends on ${p}: only the packages released with it are handled here`);
+  const peerDeps: Record<string, string> = {
+    ...(own.peerDependencies ?? {}),
+    ...Object.fromEntries(peers.map((p) => [p, `^${version}`])),
+  };
   const pkg = {
     name: own.name,
     version,
@@ -97,7 +104,7 @@ function build(name: string): string {
     main: "./dist/index.js",
     types: "./dist/index.d.ts",
     files: ["dist"],
-    peerDependencies: peers.length ? Object.fromEntries(peers.map((p) => [p, `^${version}`])) : undefined,
+    peerDependencies: Object.keys(peerDeps).length ? peerDeps : undefined,
     publishConfig: { access: "public" },
   };
   for (const k of ["description", "keywords", "license"] as const) if (!pkg[k]) throw new Error(`packages/${name}/package.json has no ${k}`);
@@ -163,8 +170,77 @@ if (!about.handlers.includes("click") || about.pointer !== "look" || host.post({
   console.log("check: the tarballs install, typecheck (strict, no skipLibCheck, no Node or DOM types) and build a scene and a game (with input, a HUD and the host channel) in Node");
 }
 
+function checkThree(threeDir: string): void {
+  const project = join(out, "check-three");
+  rmSync(project, { recursive: true, force: true });
+  mkdirSync(project, { recursive: true });
+  const tarball = join(project, run("npm", ["pack", threeDir, "--pack-destination", project, "--silent"], project, "pipe").trim().split("\n").pop()!);
+  writeFileSync(join(project, "package.json"), JSON.stringify({ name: "check-three", private: true, type: "module" }));
+  run("npm", ["install", "--silent", "--no-audit", "--no-fund", "--ignore-scripts", "--legacy-peer-deps", tarball], project);
+  // Link peer `three` and `@types/three` from root/node_modules so offline strict typechecking & execution run cleanly.
+  symlinkSync(join(root, "node_modules/three"), join(project, "node_modules/three"), "dir");
+  mkdirSync(join(project, "node_modules/@types"), { recursive: true });
+  symlinkSync(join(root, "node_modules/@types/three"), join(project, "node_modules/@types/three"), "dir");
+  writeFileSync(join(project, "use-three.ts"), `import * as THREE from "three";
+import { ThreeRTRenderer, ThreeRTSkyAtmosphere, PMREMGenerator } from "@threert/three";
+
+const calls: string[] = [];
+const engine = {
+  geometry() { calls.push("geometry"); },
+  material() { calls.push("material"); },
+  texture() { calls.push("texture"); },
+  shader() { calls.push("shader"); },
+  volumeFunction() { calls.push("volumeFunction"); },
+  object() { calls.push("object"); },
+  remove() { calls.push("remove"); },
+  transform() { calls.push("transform"); },
+  matrix() { calls.push("matrix"); },
+  visible() { calls.push("visible"); },
+  power() { calls.push("power"); },
+  customData() { calls.push("customData"); },
+  instances() { calls.push("instances"); },
+  camera() { calls.push("camera"); },
+  light() { calls.push("light"); },
+  environment() { calls.push("environment"); },
+  settings() { calls.push("settings"); },
+};
+
+const renderer = new ThreeRTRenderer({ engine });
+renderer.setSize(640, 360);
+const pmrem = new PMREMGenerator(renderer);
+pmrem.dispose();
+
+const scene = new THREE.Scene();
+const sun = new THREE.DirectionalLight(0xffffff, 50000);
+sun.position.set(3, 6, 4);
+scene.add(sun);
+scene.add(new ThreeRTSkyAtmosphere({ sun }));
+scene.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0x4488ff })));
+
+const camera = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 100);
+camera.position.set(0, 1, 4);
+renderer.render(scene, camera);
+if (!calls.includes("geometry") || !calls.includes("material") || !calls.includes("environment") || !calls.includes("settings")) {
+  throw new Error("@threert/three tarball did not drive engine as expected");
+}
+`);
+  for (const [module, moduleResolution] of [["esnext", "bundler"], ["nodenext", "nodenext"]]) {
+    writeFileSync(join(project, "tsconfig.json"), JSON.stringify({
+      compilerOptions: {
+        target: "es2023", module, moduleResolution, lib: ["es2023", "dom"], types: [],
+        strict: true, noEmit: true, skipLibCheck: true, erasableSyntaxOnly: true,
+      },
+      include: ["use-three.ts"],
+    }));
+    step(`@threert/three check's typecheck (${moduleResolution})`, process.execPath, [tsc, "-p", project], project);
+  }
+  step("@threert/three check's run", process.execPath, ["use-three.ts"], project);
+  console.log("check-three: @threert/three tarball installs, typechecks (bundler + nodenext) and renders a THREE.Scene in Node");
+}
+
 const dirs = NAMES.map(build);
-check(dirs);
+check(dirs.slice(0, SDK_NAMES.length));
+checkThree(dirs[SDK_NAMES.length]);
 
 if (args.includes("--publish")) {
   const tag = opt("--tag") ?? "latest";

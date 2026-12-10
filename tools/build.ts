@@ -1,9 +1,9 @@
 // Unified ThreeRT build CLI: selects one renderer (`path` or `webgpu`).
 //   node tools/build.ts --renderer webgpu [--debug] [--js-only]
-//   node tools/build.ts --renderer path   [--debug]
+//   node tools/build.ts --renderer path   [--debug] [--js-only]
 //
 // `--renderer webgpu` builds the clean native runtime + WebGPU renderer (linking zero path-tracer code).
-// `--renderer path`   builds the hardware path tracer (`renderer/`, today's default).
+// `--renderer path`   builds the hardware path tracer (`renderer/` + native Three.js host `path/`).
 import { spawnSync } from "node:child_process";
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -114,7 +114,49 @@ async function buildWebGpu(debug: boolean, jsOnly: boolean) {
   );
 }
 
-function buildPath(debug: boolean) {
+async function bundlePathJs() {
+  const outDir = join(root, "out", "path");
+  mkdirSync(outDir, { recursive: true });
+
+  const rtRes = await build({
+    entryPoints: [join(root, "path", "js", "index.ts")],
+    bundle: true,
+    format: "iife",
+    platform: "neutral",
+    target: "es2022",
+    minify: true,
+    legalComments: "none",
+    write: false,
+    logLevel: "warning",
+  });
+  const rtPath = join(outDir, "runtime.js");
+  writeFileSync(rtPath, rtRes.outputFiles[0].text);
+
+  const sampleRes = await build({
+    entryPoints: [join(root, "path", "sample", "scene.ts")],
+    bundle: true,
+    format: "iife",
+    platform: "browser",
+    target: "es2022",
+    mainFields: ["module", "main"],
+    minify: true,
+    legalComments: "none",
+    write: false,
+    logLevel: "warning",
+  });
+  const samplePath = join(outDir, "sample.js");
+  writeFileSync(samplePath, sampleRes.outputFiles[0].text);
+
+  console.log(
+    `[build --renderer path] JS bundles: runtime.js (${(rtRes.outputFiles[0].contents.length / 1024).toFixed(1)} KiB), ` +
+      `sample.js (${(sampleRes.outputFiles[0].contents.length / 1024).toFixed(1)} KiB)`
+  );
+}
+
+async function buildPath(debug: boolean, jsOnly: boolean) {
+  await bundlePathJs();
+  if (jsOnly) return;
+
   run("node", [join(root, "tools", "build-runtime.ts")], root);
   const cargoArgs = ["build", "--locked"];
   if (!debug) cargoArgs.push("--release");
@@ -123,11 +165,19 @@ function buildPath(debug: boolean) {
   const profileDir = debug ? "debug" : "release";
   const bin = join(root, "renderer", "target", profileDir, process.platform === "win32" ? "threert-render.exe" : "threert-render");
   console.log(`[build --renderer path] binary (${profileDir}): threert-render=${formatMiB(statSync(bin).size)}`);
+
+  if (process.platform === "darwin" || process.platform === "linux") {
+    const pathArgs = ["build", "--workspace", "--locked"];
+    if (!debug) pathArgs.push("--release");
+    run("cargo", pathArgs, join(root, "path"));
+    const pathSampleBin = join(root, "path", "target", profileDir, "threert-path-sample");
+    console.log(`[build --renderer path] host binary (${profileDir}): threert-path-sample=${formatMiB(statSync(pathSampleBin).size)}`);
+  }
 }
 
 const opts = parseArgs(process.argv.slice(2));
 if (opts.renderer === "webgpu") {
   await buildWebGpu(opts.debug, opts.jsOnly);
 } else {
-  buildPath(opts.debug);
+  await buildPath(opts.debug, opts.jsOnly);
 }

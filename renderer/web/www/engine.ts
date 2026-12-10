@@ -41,6 +41,7 @@ export interface EngineExports {
   material(id: number, d: string): void;
   object(id: number, d: string): void;
   transform(id: number, trs: Float32Array): void;
+  matrix(id: number, m: Float32Array): void;
   instances(id: number, count: number, m?: Float32Array | null, c?: Float32Array | null, d?: Float32Array | null): void;
   visible(id: number, v: boolean): void;
   power(id: number, p: number): void;
@@ -110,6 +111,7 @@ export function webEngine(w: EngineExports): WebEngine {
     material: (id, d) => w.material(id, json(d)),
     object: (id, d) => w.object(id, json(d)),
     transform: (id, trs) => w.transform(id, trs),
+    matrix: (id, m) => w.matrix(id, m),
     instances: (id, count, m, c, d) => w.instances(id, count, m, c, d),
     visible: (id, v) => w.visible(id, v),
     power: (id, p) => w.power(id, p),

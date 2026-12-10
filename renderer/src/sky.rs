@@ -996,6 +996,79 @@ pub fn bake_gradient(g: &Gradient, width: u32, height: u32) -> SkyBake {
     SkyBake { width, height, texels, sun_illuminance: Vec3::ZERO, horizon_v: 0.0 }
 }
 
+/// Equirectangular HDRI environment input (`desc::Sky::Hdri` / three.js `scene.environment`).
+#[derive(Clone, Debug)]
+pub struct HdriMap {
+    pub key: String,
+    pub width: u32,
+    pub height: u32,
+    pub flip_y: bool,
+    pub texels: std::sync::Arc<Vec<[f32; 4]>>,
+    pub scale: f32,
+    pub rotation: f32,
+}
+
+impl PartialEq for HdriMap {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+            && self.width == other.width
+            && self.height == other.height
+            && self.flip_y == other.flip_y
+            && self.scale.to_bits() == other.scale.to_bits()
+            && self.rotation.to_bits() == other.rotation.to_bits()
+    }
+}
+
+/// Bakes an equirectangular HDRI map into the kernel's `SkyBake` layout (matching three.js `EquirectangularReflectionMapping`).
+pub fn bake_hdri(h: &HdriMap, width: u32, height: u32) -> SkyBake {
+    let sw = h.width.max(1) as usize;
+    let sh = h.height.max(1) as usize;
+    let (rot_s, rot_c) = h.rotation.sin_cos();
+    let scale = if h.scale.is_finite() { h.scale.max(0.0) } else { 0.0 };
+    let clean = |v: f32| if v.is_finite() { (v * scale).max(0.0) } else { 0.0 };
+    let fetch = |ix: usize, iy: usize| -> [f32; 3] {
+        let p = h.texels.get(iy * sw + ix).copied().unwrap_or([0.0, 0.0, 0.0, 1.0]);
+        [clean(p[0]), clean(p[1]), clean(p[2])]
+    };
+    let texels = (0..(width * height) as usize)
+        .into_par_iter()
+        .map(|i| {
+            let (x, y) = ((i as u32 % width) as f32 + 0.5, (i as u32 / width) as f32 + 0.5);
+            let theta = y / height as f32 * PI;
+            let phi = (x / width as f32 - 0.5) * 2.0 * PI;
+            let d = Vec3::new(theta.sin() * phi.sin(), theta.cos(), -theta.sin() * phi.cos());
+            let dr = Vec3::new(rot_c * d.x - rot_s * d.z, d.y, rot_s * d.x + rot_c * d.z);
+            let u = (dr.z.atan2(dr.x) / (2.0 * PI) + 0.5).rem_euclid(1.0);
+            let v_top = (dr.y.clamp(-1.0, 1.0).acos() / PI).clamp(0.0, 1.0);
+            let v = if h.flip_y { 1.0 - v_top } else { v_top };
+
+            let fx = u * sw as f32 - 0.5;
+            let fy = (v * sh as f32 - 0.5).clamp(0.0, (sh - 1) as f32);
+            let x0 = fx.floor() as isize;
+            let tx = fx - x0 as f32;
+            let ix0 = x0.rem_euclid(sw as isize) as usize;
+            let ix1 = (ix0 + 1) % sw;
+            let iy0 = (fy.floor() as usize).min(sh - 1);
+            let iy1 = (iy0 + 1).min(sh - 1);
+            let ty = fy - iy0 as f32;
+
+            let c00 = fetch(ix0, iy0);
+            let c10 = fetch(ix1, iy0);
+            let c01 = fetch(ix0, iy1);
+            let c11 = fetch(ix1, iy1);
+            let mut out = [0.0f32; 4];
+            for c in 0..3 {
+                let top = c00[c] + (c10[c] - c00[c]) * tx;
+                let bot = c01[c] + (c11[c] - c01[c]) * tx;
+                out[c] = top + (bot - top) * ty;
+            }
+            out[3] = 1.0;
+            out
+        })
+        .collect();
+    SkyBake { width, height, texels, sun_illuminance: Vec3::ZERO, horizon_v: 0.0 }
+}
+
 #[cfg(test)]
 mod overcast_tests {
     use super::*;
@@ -1749,5 +1822,52 @@ mod atmosphere_tests {
             let small = best(300, &|| { bake_atmosphere_tables(&a, &t, sun_at(10.0), Vec3::ONE, 0.0, 64, 32, Glow::default(), 0.0, Horizon::Level); });
             println!("one thread: 64 x 32 {small:.3} ms, so 256 x 128 is {:.1} ms of one core and 1024 x 512 {:.0} ms; tables {:.0} ms of one core", small * 16.0, small * 256.0, best(5, &|| { SkyTables::new(&a); }));
         });
+    }
+
+    #[test]
+    fn bake_hdri_aligns_equirectangular_azimuth_rotation_and_flipy() {
+        // 4x3 equirectangular HDR map: top row (zenith) is blue, equator row has a green marker at col 0, bottom row (nadir) is red.
+        let mut rgba = vec![[0.0f32, 0.0, 1.0, 1.0]; 12];
+        for col in 0..4 {
+            rgba[4 + col] = [0.0, if col == 0 { 8.0 } else { 0.0 }, 0.0, 1.0];
+            rgba[8 + col] = [1.0, 0.0, 0.0, 1.0];
+        }
+
+        let src = HdriMap {
+            key: "test_hdr".into(),
+            width: 4,
+            height: 3,
+            flip_y: false,
+            texels: std::sync::Arc::new(rgba.clone()),
+            scale: 2.0,
+            rotation: 0.0,
+        };
+        let baked = bake_hdri(&src, 16, 8);
+        assert_eq!((baked.width, baked.height, baked.texels.len()), (16, 8, 128));
+        // Zenith row (y=0) sees scaled blue (2.0); nadir row (y=7) sees scaled red (2.0).
+        assert!((baked.texels[0][2] - 2.0).abs() < 1e-4 && baked.texels[0][0] < 1e-4);
+        assert!((baked.texels[7 * 16][0] - 2.0).abs() < 1e-4 && baked.texels[7 * 16][2] < 1e-4);
+
+        // Rotating by PI around +Y shifts the equator row horizontally by half the baked width (8 columns).
+        let rot_pi = HdriMap { rotation: PI, ..src.clone() };
+        let baked_rot = bake_hdri(&rot_pi, 16, 8);
+        for col in 0..16usize {
+            let a = baked.texels[4 * 16 + col][1];
+            let b = baked_rot.texels[4 * 16 + ((col + 8) % 16)][1];
+            assert!((a - b).abs() < 1e-4, "equator col {col}: {a} vs {b}");
+        }
+
+        // Flipping Y swaps zenith and nadir rows.
+        let flipped = HdriMap {
+            key: "test_hdr_flip".into(),
+            width: 4,
+            height: 3,
+            flip_y: true,
+            texels: std::sync::Arc::new(rgba),
+            scale: 1.0,
+            rotation: 0.0,
+        };
+        let baked_flip = bake_hdri(&flipped, 16, 8);
+        assert!((baked_flip.texels[0][0] - 1.0).abs() < 1e-4, "flipped row 0 reads nadir red");
     }
 }

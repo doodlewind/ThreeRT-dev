@@ -1,0 +1,19 @@
+[package]
+name = "threert-path-sample"
+description = "Native Three.js path-tracing host & sample app on threert-runtime + threert-path + @threert/three"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "threert-path-sample"
+path = "src/main.rs"
+
+[dependencies]
+jsc.workspace = true
+rt.workspace = true
+canvas2d.workspace = true
+net.workspace = true
+threert-path = { path = ".." }
+winit.workspace = true
+serde_json.workspace = true

@@ -475,6 +475,8 @@ fn install_engine<'js>(ctx: &Ctx<'js>, world: &Rc<RefCell<World>>, voxels: &Rc<R
     e.set("object", Function::new(ctx.clone(), move |ctx: Ctx, id: u32, d: Value| -> rquickjs::Result<()> { let json = to_json(&d)?; api::object(&mut w.borrow_mut(), id, &json).map_err(|e| thrown(&ctx, e)) })?)?;
     let w = world.clone();
     e.set("transform", Function::new(ctx.clone(), move |ctx: Ctx, id: u32, t: TypedArray<f32>| -> rquickjs::Result<()> { api::transform(&mut w.borrow_mut(), id, t.as_ref()).map_err(|e| thrown(&ctx, e)) })?)?;
+    let w = world.clone();
+    e.set("matrix", Function::new(ctx.clone(), move |ctx: Ctx, id: u32, m: TypedArray<f32>| -> rquickjs::Result<()> { api::matrix(&mut w.borrow_mut(), id, m.as_ref()).map_err(|e| thrown(&ctx, e)) })?)?;
     // An instanced mesh's instances: count drawn, then matrices (16 numbers each), colours (3) and per-instance data
     // (4) for its whole capacity, each null to keep what it had (world.rs `set_instances` checks them).
     let w = world.clone();

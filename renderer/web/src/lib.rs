@@ -260,6 +260,11 @@ pub fn transform(id: u32, t: &[f32]) -> Result<(), JsValue> {
 }
 
 #[wasm_bindgen]
+pub fn matrix(id: u32, m: &[f32]) -> Result<(), JsValue> {
+    engine(|e| api::matrix(&mut e.world, id, m)).map_err(thrown)
+}
+
+#[wasm_bindgen]
 pub fn instances(id: u32, count: u32, m: Option<Vec<f32>>, c: Option<Vec<f32>>, d: Option<Vec<f32>>) -> Result<(), JsValue> {
     engine(|e| e.world.set_instances(id, count, m, c, d)).map_err(failed)
 }

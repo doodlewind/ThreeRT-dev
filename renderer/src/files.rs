@@ -109,6 +109,154 @@ pub fn image(path: &Path) -> Result<image::RgbaImage> {
     return Ok(image::load_from_memory(&read(path)?)?.to_rgba8());
 }
 
+/// Decodes a Radiance RGBE (`.hdr`) image from bytes into top-down linear RGBA32F texels.
+pub fn decode_rgbe_hdr(bytes: &[u8]) -> Result<(u32, u32, Vec<[f32; 4]>)> {
+    use anyhow::{anyhow, bail};
+    let mut pos = 0usize;
+    let mut exposure = 1.0f32;
+    // Read ASCII header lines until an empty line.
+    loop {
+        let Some(nl) = bytes[pos..].iter().position(|&b| b == b'\n') else {
+            bail!("RGBE HDR: truncated header");
+        };
+        let line = std::str::from_utf8(&bytes[pos..pos + nl]).unwrap_or("").trim_end_matches('\r');
+        pos += nl + 1;
+        if line.is_empty() {
+            break;
+        }
+        if let Some(rest) = line.strip_prefix("EXPOSURE=") {
+            if let Ok(e) = rest.trim().parse::<f32>() {
+                if e.is_finite() && e > 0.0 {
+                    exposure *= e;
+                }
+            }
+        }
+    }
+    // Resolution line: typically "-Y <height> +X <width>"
+    let Some(nl) = bytes[pos..].iter().position(|&b| b == b'\n') else {
+        bail!("RGBE HDR: missing resolution line");
+    };
+    let res = std::str::from_utf8(&bytes[pos..pos + nl]).map_err(|_| anyhow!("RGBE HDR: invalid resolution line"))?.trim();
+    pos += nl + 1;
+    let parts: Vec<&str> = res.split_whitespace().collect();
+    if parts.len() != 4 || (parts[0] != "-Y" && parts[0] != "+Y") || (parts[2] != "+X" && parts[2] != "-X") {
+        bail!("RGBE HDR: unsupported orientation {res:?}");
+    }
+    let flip_y = parts[0] == "+Y";
+    let flip_x = parts[2] == "-X";
+    let height: usize = parts[1].parse().map_err(|_| anyhow!("RGBE HDR: invalid height"))?;
+    let width: usize = parts[3].parse().map_err(|_| anyhow!("RGBE HDR: invalid width"))?;
+    if width == 0 || height == 0 || width > 16384 || height > 16384 {
+        bail!("RGBE HDR: dimensions {width}x{height} out of bounds");
+    }
+    let inv_exp = 1.0 / exposure;
+    let rgbe_to_f32 = |r: u8, g: u8, b: u8, e: u8| -> [f32; 4] {
+        if e == 0 {
+            [0.0, 0.0, 0.0, 1.0]
+        } else {
+            let f = 2.0f32.powi(e as i32 - 128 - 8) * inv_exp;
+            [(r as f32 + 0.5) * f, (g as f32 + 0.5) * f, (b as f32 + 0.5) * f, 1.0]
+        }
+    };
+    let mut out = vec![[0.0f32; 4]; width * height];
+    let mut scanline = vec![[0u8; 4]; width];
+    for y in 0..height {
+        if pos + 4 > bytes.len() {
+            bail!("RGBE HDR: unexpected EOF at row {y}");
+        }
+        let h0 = bytes[pos];
+        let h1 = bytes[pos + 1];
+        let h2 = bytes[pos + 2];
+        let h3 = bytes[pos + 3];
+        if (8..=0x7fff).contains(&width) && h0 == 2 && h1 == 2 && (((h2 as usize) << 8) | (h3 as usize)) == width {
+            pos += 4;
+            for ch in 0..4 {
+                let mut x = 0usize;
+                while x < width {
+                    if pos >= bytes.len() {
+                        bail!("RGBE HDR: truncated RLE stream");
+                    }
+                    let code = bytes[pos] as usize;
+                    pos += 1;
+                    if code > 128 {
+                        let count = code - 128;
+                        if pos >= bytes.len() || x + count > width {
+                            bail!("RGBE HDR: RLE run overrun");
+                        }
+                        let val = bytes[pos];
+                        pos += 1;
+                        for k in 0..count {
+                            scanline[x + k][ch] = val;
+                        }
+                        x += count;
+                    } else {
+                        let count = code;
+                        if count == 0 || pos + count > bytes.len() || x + count > width {
+                            bail!("RGBE HDR: RLE literal overrun");
+                        }
+                        for k in 0..count {
+                            scanline[x + k][ch] = bytes[pos + k];
+                        }
+                        pos += count;
+                        x += count;
+                    }
+                }
+            }
+        } else {
+            if pos + width * 4 > bytes.len() {
+                bail!("RGBE HDR: truncated uncompressed scanline");
+            }
+            for x in 0..width {
+                let p = pos + x * 4;
+                scanline[x] = [bytes[p], bytes[p + 1], bytes[p + 2], bytes[p + 3]];
+            }
+            pos += width * 4;
+        }
+        let dst_y = if flip_y { height - 1 - y } else { y };
+        for x in 0..width {
+            let dst_x = if flip_x { width - 1 - x } else { x };
+            let [r, g, b, e] = scanline[x];
+            out[dst_y * width + dst_x] = rgbe_to_f32(r, g, b, e);
+        }
+    }
+    Ok((width as u32, height as u32, out))
+}
+
+/// Decodes an HDR or LDR image buffer (`.hdr` RGBE, `.exr`, `.png`, `.jpg`) into top-down linear RGBA32F texels.
+pub fn hdr_from_bytes(bytes: &[u8]) -> Result<(u32, u32, Vec<[f32; 4]>)> {
+    if bytes.starts_with(b"#?RADIANCE") || bytes.starts_with(b"#?RGBE") || bytes.starts_with(b"FORMAT=32-bit_rle_rgbe") {
+        return decode_rgbe_hdr(bytes);
+    }
+    let dyn_img = image::load_from_memory(bytes)?;
+    let is_hdr = matches!(
+        dyn_img,
+        image::DynamicImage::ImageRgb32F(_) | image::DynamicImage::ImageRgba32F(_)
+    );
+    let img = dyn_img.to_rgba32f();
+    let (w, h) = img.dimensions();
+    let srgb_to_linear = |c: f32| -> f32 {
+        let c = c.max(0.0);
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    let texels: Vec<[f32; 4]> = img
+        .pixels()
+        .map(|p| {
+            let [r, g, b, a] = p.0;
+            if is_hdr {
+                [r, g, b, a]
+            } else {
+                [srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b), a]
+            }
+        })
+        .collect();
+    Ok((w, h, texels))
+}
+
+/// Reads and decodes an HDR or LDR image file into top-down linear RGBA32F texels.
+pub fn hdr_image(path: &Path) -> Result<(u32, u32, Vec<[f32; 4]>)> {
+    hdr_from_bytes(&read(path)?)
+}
+
 /// A glTF / GLB file: its document, and the binary chunk of a GLB. (The buffers and images it names beside it are
 /// read by `gltf_base`.)
 pub fn gltf(path: &Path) -> gltf::Result<gltf::Gltf> {
@@ -195,5 +343,40 @@ mod tests {
         }
         set_user_root(None);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn rgbe_hdr_decodes_uncompressed_and_rle_scanlines() {
+        // 1. Uncompressed 4x2 RGBE with EXPOSURE=2.0 (divides stored radiance by 2.0)
+        let mut raw = Vec::new();
+        raw.extend_from_slice(b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\nEXPOSURE=2.0\n\n-Y 2 +X 4\n");
+        for i in 0..8u8 {
+            // R = 128 * 2^(130-128)/256 = 2.0 -> divided by exposure 2.0 => 1.0
+            raw.extend_from_slice(&[128, 64, 32, if i == 7 { 0 } else { 130 }]);
+        }
+        let (w, h, px) = decode_rgbe_hdr(&raw).unwrap();
+        assert_eq!((w, h, px.len()), (4, 2, 8));
+        assert!((px[0][0] - 128.5 / 128.0).abs() < 1e-6);
+        assert!((px[0][1] - 64.5 / 128.0).abs() < 1e-6);
+        assert!((px[0][2] - 32.5 / 128.0).abs() < 1e-6);
+        assert_eq!(px[7], [0.0, 0.0, 0.0, 1.0]);
+
+        // 2. New-style per-channel RLE scanline (width = 8)
+        let mut rle = Vec::new();
+        rle.extend_from_slice(b"#?RGBE\n\n-Y 1 +X 8\n");
+        rle.extend_from_slice(&[2, 2, 0, 8]); // new-style RLE marker for width=8
+        // Channel R: run of 8 values = 128 (code 128 + 8 = 136, val 128)
+        rle.extend_from_slice(&[136, 128]);
+        // Channel G: literal 8 values = 0, 10, ..., 70
+        rle.extend_from_slice(&[8, 0, 10, 20, 30, 40, 50, 60, 70]);
+        // Channel B: run of 8 values = 64
+        rle.extend_from_slice(&[136, 64]);
+        // Channel E: run of 8 values = 129 (scale = 2^(1)/256 = 1/128)
+        rle.extend_from_slice(&[136, 129]);
+        let (rw, rh, rpx) = decode_rgbe_hdr(&rle).unwrap();
+        assert_eq!((rw, rh, rpx.len()), (8, 1, 8));
+        assert!((rpx[0][0] - 128.5 / 128.0).abs() < 1e-6);
+        assert!((rpx[4][1] - 40.5 / 128.0).abs() < 1e-6);
+        assert!((rpx[7][2] - 64.5 / 128.0).abs() < 1e-6);
     }
 }

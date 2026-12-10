@@ -1192,6 +1192,30 @@ impl LiveCore {
         }
     }
 
+    /// Output sRGB BGRA8 storage buffer (`w * h * 4` bytes) written by `LiveCore::render`.
+    pub fn out_buffer(&self) -> &wgpu::Buffer {
+        &self.targets.out
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    /// Reads back the last rendered frame's sRGB BGRA8 pixels (`w * h * 4` bytes). Waits for the GPU.
+    pub fn read_bgra(&self) -> Result<Vec<u8>> {
+        let d = &self.g.device;
+        let size = self.targets.out.size();
+        let read = d.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("bgra read"),
+            size,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut e = d.create_command_encoder(&Default::default());
+        e.copy_buffer_to_buffer(&self.targets.out, 0, &read, 0, size);
+        self.g.queue.submit([e.finish()]);
+        read.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        d.poll(wgpu::PollType::wait_indefinitely())?;
+        Ok(read.slice(..).get_mapped_range()?.to_vec())
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     /// The last frame's generated midpoint image (sRGB BGRA8 per output pixel) when `has_generated_frame()` is true.
     pub fn read_interpolated_bgra(&self) -> Result<Option<Vec<u8>>> {

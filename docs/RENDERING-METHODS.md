@@ -18,10 +18,10 @@ tracing nor WebGPU, keeps three.js's scene graph and replaces its renderer
 
 | | **`path`** (Path Tracer) | **`webgpu`** (WebGPU rasterization on macOS and Linux) |
 |---|---|---|
-| Keeps of three.js | its scene API, as `@threert/scene` | three.js and its `WebGPURenderer`, unchanged |
-| Replaces | the renderer | the browser |
-| What draws | ThreeRT's wgpu compute path tracer: hardware ray queries, OIDN, DLSS / MetalFX, the physical sky and post chain | three.js r187's own `WebGPURenderer`, running natively: `navigator.gpu` implemented over wgpu inside the engine's JavaScript guest |
-| Scene code | `@threert/scene` (physical units) | plain `three.js` + TSL node materials |
+| Keeps of three.js | unmodified `three.js` scene graph + loaders/addons via `@threert/three` (`ThreeRTRenderer`), **or** `@threert/scene` | three.js and its `WebGPURenderer`, unchanged |
+| Replaces | three.js's raster renderer (`WebGLRenderer` / `WebGPURenderer`) | the browser |
+| What draws | ThreeRT's wgpu compute path tracer: hardware ray queries, OIDN, DLSS / MetalFX, the physical sky, equirectangular HDRI MIS, and post chain | three.js r187's own `WebGPURenderer`, running natively: `navigator.gpu` implemented over wgpu inside the engine's JavaScript guest |
+| Scene code | plain `three.js` (`GLTFLoader`, `HDRLoader`, `OrbitControls`, `SkinnedMesh`, `InstancedMesh`) with `ThreeRTRenderer`, or `@threert/scene` | plain `three.js` + TSL node materials |
 | GPU | ray-tracing hardware (Apple M-series, RTX, RDNA2+) | any GPU wgpu supports (Metal, Vulkan, D3D12) |
 | Interface | the game HUD (`docs/RUNTIME.md` "HUD") | PocketJS (Solid JSX + Tailwind) drawn by PocketJS's wgpu renderer over the 3D frame |
 | Footprint | the ThreeRT clients | 9.9 MB installed, 4.5 MB to download (Pocket Island desktop app, measured below) |
@@ -54,11 +54,16 @@ at a fraction of a browser's size and power:
 ## Code layout
 
 ```text
-renderer/                      threert-render        (path tracer crate; unchanged API)
+renderer/                      threert-render        (path tracer crate: BVH, kernels, HDRI/sky baker, LiveCore)
+packages/three/                @threert/three        (`ThreeRTRenderer` layer for vanilla Three.js scene graphs +
+                                                      `PMREMGenerator`, `ThreeRTSkyAtmosphere`, `ThreeRTVolume`)
+path/                          threert-path          JavaScriptCore host bridging `runtime/` + `LiveCore` zero-copy
+                               path/js/              JS path-tracer runtime entrypoint (`__engine`, `blob:`/`fetch`)
+                               path/sample/          threert-path-sample (vanilla three.js r187 + `GLTFLoader` studio)
 runtime/                       runtime/crates/*      threert-jsc, threert-rt, threert-canvas2d,
                                                      threert-net, threert-pocket-host
                                runtime/js/           web-platform globals (events, timers, window,
-                                                     Canvas 2D, net, Web Audio; never imports webgpu/ or renderer/)
+                                                     Canvas 2D, net, Web Audio; never imports webgpu/, renderer/, or path/)
 webgpu/                        threert-webgpu        WebGPU (`navigator.gpu`) over wgpu for JSC,
                                                      window canvas + headless Offscreen (`webgpu-shot`)
                                webgpu/js/            JS WebGPU binding + runtime entrypoint
@@ -73,8 +78,9 @@ webgpu/                        threert-webgpu        WebGPU (`navigator.gpu`) ov
 
 ```bash
 node tools/build.ts --renderer webgpu    # clean native three.js app: runtime + webgpu (zero path-tracer code)
-node tools/build.ts --renderer path      # hardware ray tracing (default): runtime + path tracer
+node tools/build.ts --renderer path      # hardware ray tracing (default): runtime + path tracer + threert-path host
 node tools/check-webgpu-gate.ts --render # cargo tree isolation, JS layering, binary size & headless Metal check
+node tools/check-path-three.ts           # end-to-end vanilla Three.js path-tracing GPU verification suite
 ```
 
 **Size and dependency gates hold `webgpu` clean.** CI builds the `webgpu` sample app (release, LTO,

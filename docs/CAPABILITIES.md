@@ -1,8 +1,9 @@
 # Capabilities, Renderer Negotiation & Pluggable Extensions
 
 > Status: active. Implementation lives in `runtime/js/core/capabilities.ts`, wired into
-> `runtime/js/index.ts` and `webgpu/js/index.ts`, and verified by
-> `tools/runtime/test/capabilities.test.ts` plus `node tools/check-webgpu-gate.ts`.
+> `runtime/js/index.ts`, `webgpu/js/index.ts`, and `path/js/index.ts`, and verified by
+> `tools/runtime/test/capabilities.test.ts`, `node tools/check-webgpu-gate.ts`, and
+> `node tools/check-path-three.ts`.
 
 ThreeRT spans five heterogeneous backends across two decades of hardware — hardware path tracing
 (`path`), native WebGPU rasterization (`webgpu`), PlayStation 3 (`rsx`), PlayStation Vita (`gxm`),

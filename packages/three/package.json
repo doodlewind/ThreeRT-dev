@@ -1,0 +1,14 @@
+{
+  "name": "@threert/three",
+  "private": true,
+  "license": "MIT",
+  "description": "Native hardware path-tracing renderer layer for vanilla Three.js: run unmodified THREE.Scene graphs on ThreeRT.",
+  "keywords": ["threert", "three.js", "threejs", "path tracing", "ray tracing", "renderer", "webgpu", "pbr"],
+  "type": "module",
+  "peerDependencies": {
+    "three": ">=0.155.0"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

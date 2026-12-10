@@ -1000,6 +1000,21 @@ pub fn bake_sky(sky: &scene::SkyData, cloud_cover: f32, altitude: f32) -> SkyBak
             };
             SkyBaked { env: gpu::EnvMap { width: bake.width, height: bake.height, texels: bake.texels.clone() }, color: Vec3::ZERO, has_env: true, sun: None, horizon_v: 0.0 }
         }
+        scene::SkyData::Hdri(hdri) => {
+            static LAST: std::sync::Mutex<Option<(sky::HdriMap, std::sync::Arc<sky::SkyBake>)>> = std::sync::Mutex::new(None);
+            let mut last = LAST.lock().unwrap();
+            let bake = match last.as_ref() {
+                Some((k, b)) if k == hdri => b.clone(),
+                _ => {
+                    let bw = hdri.width.clamp(64, 2048);
+                    let bh = hdri.height.clamp(32, 1024);
+                    let b = std::sync::Arc::new(sky::bake_hdri(hdri, bw, bh));
+                    *last = Some((hdri.clone(), b.clone()));
+                    b
+                }
+            };
+            SkyBaked { env: gpu::EnvMap { width: bake.width, height: bake.height, texels: bake.texels.clone() }, color: Vec3::ZERO, has_env: true, sun: None, horizon_v: 0.0 }
+        }
         scene::SkyData::Color(c) => SkyBaked { env: gpu::EnvMap { width: 1, height: 1, texels: vec![[c.x, c.y, c.z, 1.0]] }, color: *c, has_env: false, sun: None, horizon_v: 0.0 },
         scene::SkyData::None => SkyBaked { env: gpu::EnvMap { width: 1, height: 1, texels: vec![[0.0; 4]] }, color: Vec3::ZERO, has_env: false, sun: None, horizon_v: 0.0 },
     }

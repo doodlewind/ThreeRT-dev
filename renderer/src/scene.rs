@@ -566,6 +566,7 @@ pub enum SkyData {
     /// `altitude`: a planet's viewer altitude (m, `desc::Sky::Atmosphere::altitude`), or a flat world's sky.
     Atmosphere { sun_dir: Vec3, sun_lux: Vec3, rayleigh: f32, mie: f32, g: f32, ground: Vec3, dynamic: bool, glow: crate::sky::Glow, altitude: Option<f32> },
     Gradient(crate::sky::Gradient),
+    Hdri(crate::sky::HdriMap),
 }
 
 /// The atmosphere's sun as the scene sees it now: the direction toward it (Y up) and its illuminance above the
@@ -1194,6 +1195,81 @@ pub fn texture_image(t: &world::Texture, assets: &Path) -> Result<(String, Arc<i
             let image = image::RgbaImage::from_raw(*width, *height, rgba.to_vec()).context("stream texture: size does not match the pixels")?;
             Ok((crate::texpack::stream_key(name, *width, *height), Arc::new(image)))
         }
+        world::TextureSource::HdrPixels { width, height, flip_y, rgba } => {
+            let raw_bytes: &[u8] = bytemuck::cast_slice(rgba.as_slice());
+            let key = bytes_key(&format!("hdr{width}x{height}f{flip_y}"), raw_bytes);
+            Ok((
+                key.clone(),
+                cached_image(&key, || {
+                    let w = *width as usize;
+                    let h = *height as usize;
+                    let mut buf = vec![0u8; w * h * 4];
+                    let to_u8 = |v: f32, srgb: bool| -> u8 {
+                        let c = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+                        let e = if srgb {
+                            if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
+                        } else {
+                            c
+                        };
+                        (e * 255.0 + 0.5).clamp(0.0, 255.0) as u8
+                    };
+                    for y in 0..h {
+                        let sy = if *flip_y { h - 1 - y } else { y };
+                        for x in 0..w {
+                            let p = rgba[sy * w + x];
+                            let o = (y * w + x) * 4;
+                            buf[o] = to_u8(p[0], t.srgb);
+                            buf[o + 1] = to_u8(p[1], t.srgb);
+                            buf[o + 2] = to_u8(p[2], t.srgb);
+                            buf[o + 3] = to_u8(p[3], false);
+                        }
+                    }
+                    image::RgbaImage::from_raw(*width, *height, buf).context("hdr texture: size does not match the pixels")
+                })?,
+            ))
+        }
+    }
+}
+
+/// Decoded linear HDR RGBA32F texels + dimensions + flip_y + cache identity for `Sky::Hdri`.
+pub fn texture_hdr(t: &world::Texture, assets: &Path) -> Result<(String, u32, u32, bool, Arc<Vec<[f32; 4]>>)> {
+    let srgb_to_linear = |u: u8, is_srgb: bool| -> f32 {
+        let c = u as f32 / 255.0;
+        if !is_srgb {
+            c
+        } else if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    match &t.source {
+        world::TextureSource::HdrPixels { width, height, flip_y, rgba } => {
+            let raw_bytes: &[u8] = bytemuck::cast_slice(rgba.as_slice());
+            let key = bytes_key(&format!("hdr{width}x{height}f{flip_y}"), raw_bytes);
+            Ok((key, *width, *height, *flip_y, rgba.clone()))
+        }
+        world::TextureSource::File(uri) => {
+            let path = crate::files::asset_path(assets, uri);
+            let key = file_key(&path);
+            let (w, h, texels) = crate::files::hdr_image(&path).with_context(|| format!("hdri {uri}"))?;
+            Ok((key, w, h, false, Arc::new(texels)))
+        }
+        world::TextureSource::Encoded(bytes) => {
+            let key = bytes_key("hdri_encoded", bytes);
+            let (w, h, texels) = crate::files::hdr_from_bytes(bytes).context("encoded hdri")?;
+            Ok((key, w, h, false, Arc::new(texels)))
+        }
+        world::TextureSource::Pixels { width, height, rgba } | world::TextureSource::Stream { width, height, rgba, .. } => {
+            let key = bytes_key(&format!("hdri_px{width}x{height}s{}", t.srgb as u8), rgba);
+            let count = (*width as usize) * (*height as usize);
+            anyhow::ensure!(rgba.len() == count * 4, "hdri pixels: expected {} bytes, got {}", count * 4, rgba.len());
+            let texels: Vec<[f32; 4]> = rgba
+                .chunks_exact(4)
+                .map(|p| [srgb_to_linear(p[0], t.srgb), srgb_to_linear(p[1], t.srgb), srgb_to_linear(p[2], t.srgb), p[3] as f32 / 255.0])
+                .collect();
+            Ok((key, *width, *height, false, Arc::new(texels)))
+        }
     }
 }
 
@@ -1420,7 +1496,16 @@ pub fn sky_data(w: &World, assets: &Path, matrix: &dyn Fn(u32) -> Mat4) -> Resul
         }
         Sky::Color { color, intensity, .. } if *intensity > 0.0 => SkyData::Color(Vec3::from(*color) * *intensity),
         Sky::Color { .. } => SkyData::None,
-        Sky::Hdri { .. } => return Err(anyhow!("hdri environments are not supported by the native renderer yet")),
+        Sky::Hdri { texture, intensity, rotation, sky_light_intensity } => {
+            let scale = *intensity * *sky_light_intensity;
+            if !(scale > 0.0) {
+                SkyData::None
+            } else {
+                let t = w.textures.get(texture).ok_or_else(|| anyhow!("unknown hdri texture {texture}"))?;
+                let (key, width, height, flip_y, texels) = texture_hdr(t, assets)?;
+                SkyData::Hdri(crate::sky::HdriMap { key, width, height, flip_y, texels, scale, rotation: *rotation })
+            }
+        }
         Sky::Gradient { zenith, horizon, ground, intensity, horizon_exponent, glow, clouds, .. } => {
             let cloud_map = match clouds.as_ref().and_then(|c| c.map.map(|m| (c, m))) {
                 Some((c, tid)) => {

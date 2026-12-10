@@ -138,16 +138,62 @@ pub fn geometry(w: &mut World, id: u32, p: &[f32], n: &[f32], uv: &[f32], idx: &
 
 pub fn texture(w: &mut World, id: u32, j: &Value, data: Option<&[u8]>) -> Result<()> {
     let pair = |k: &str, def: f32| -> [f32; 2] { [0, 1].map(|i| j[k][i].as_f64().map_or(def, |x| x as f32)) };
+    let flip_y = j["flipY"].as_bool().unwrap_or(false);
     let source = match (data, j["uri"].as_str()) {
         (Some(bytes), _) if j["size"].is_array() => {
             let (width, height) = (j["size"][0].as_u64().unwrap_or(0) as u32, j["size"][1].as_u64().unwrap_or(0) as u32);
-            if bytes.len() != width as usize * height as usize * 4 {
-                return Err(Error::Type(format!("engine.texture: {} bytes are not {width}x{height} RGBA8 pixels", bytes.len())));
-            }
-            match j["stream"].as_str() {
-                Some(name) if !name.is_empty() && name.len() <= 64 && !name.contains('|') => TextureSource::Stream { name: name.to_string(), width, height, rgba: Arc::new(bytes.to_vec()) },
-                Some(name) => return Err(Error::Type(format!("engine.texture: a stream's name is 1 to 64 characters without '|', not {name:?}"))),
-                None => TextureSource::Pixels { width, height, rgba: Arc::new(bytes.to_vec()) },
+            let pixels = width as usize * height as usize;
+            match j["format"].as_str() {
+                Some("rgba32f") => {
+                    if bytes.len() != pixels * 16 {
+                        return Err(Error::Type(format!("engine.texture: {} bytes are not {width}x{height} RGBA32F pixels", bytes.len())));
+                    }
+                    let rgba: Vec<[f32; 4]> = bytes
+                        .chunks_exact(16)
+                        .map(|c| [
+                            f32::from_le_bytes([c[0], c[1], c[2], c[3]]),
+                            f32::from_le_bytes([c[4], c[5], c[6], c[7]]),
+                            f32::from_le_bytes([c[8], c[9], c[10], c[11]]),
+                            f32::from_le_bytes([c[12], c[13], c[14], c[15]]),
+                        ])
+                        .collect();
+                    TextureSource::HdrPixels { width, height, flip_y, rgba: Arc::new(rgba) }
+                }
+                Some("rgba16f") => {
+                    if bytes.len() != pixels * 8 {
+                        return Err(Error::Type(format!("engine.texture: {} bytes are not {width}x{height} RGBA16F pixels", bytes.len())));
+                    }
+                    let rgba: Vec<[f32; 4]> = bytes
+                        .chunks_exact(8)
+                        .map(|c| [
+                            half::f16::from_le_bytes([c[0], c[1]]).to_f32(),
+                            half::f16::from_le_bytes([c[2], c[3]]).to_f32(),
+                            half::f16::from_le_bytes([c[4], c[5]]).to_f32(),
+                            half::f16::from_le_bytes([c[6], c[7]]).to_f32(),
+                        ])
+                        .collect();
+                    TextureSource::HdrPixels { width, height, flip_y, rgba: Arc::new(rgba) }
+                }
+                _ => {
+                    if bytes.len() != pixels * 4 {
+                        return Err(Error::Type(format!("engine.texture: {} bytes are not {width}x{height} RGBA8 pixels", bytes.len())));
+                    }
+                    let rgba = if flip_y && height > 1 {
+                        let row = width as usize * 4;
+                        let mut flipped = vec![0u8; bytes.len()];
+                        for y in 0..height as usize {
+                            flipped[y * row..(y + 1) * row].copy_from_slice(&bytes[(height as usize - 1 - y) * row..(height as usize - y) * row]);
+                        }
+                        Arc::new(flipped)
+                    } else {
+                        Arc::new(bytes.to_vec())
+                    };
+                    match j["stream"].as_str() {
+                        Some(name) if !name.is_empty() && name.len() <= 64 && !name.contains('|') => TextureSource::Stream { name: name.to_string(), width, height, rgba },
+                        Some(name) => return Err(Error::Type(format!("engine.texture: a stream's name is 1 to 64 characters without '|', not {name:?}"))),
+                        None => TextureSource::Pixels { width, height, rgba },
+                    }
+                }
             }
         }
         (Some(bytes), _) => TextureSource::Encoded(Arc::new(bytes.to_vec())),
@@ -242,6 +288,17 @@ pub fn transform(w: &mut World, id: u32, t: &[f32]) -> Result<()> {
     }
     let q = Quat::from_xyzw(t[3], t[4], t[5], t[6]);
     Ok(w.set_transform(id, Vec3::new(t[0], t[1], t[2]), if q.length_squared() > 0.0 { q.normalize() } else { Quat::IDENTITY }, Vec3::new(t[7], t[8], t[9]))?)
+}
+
+/// (Sixteen numbers: column-major 4x4 affine matrix, e.g. `THREE.Matrix4.elements`.)
+pub fn matrix(w: &mut World, id: u32, m: &[f32]) -> Result<()> {
+    if m.len() < 16 {
+        return Err(Error::Type("engine.matrix: needs 16 numbers".into()));
+    }
+    if !m[..16].iter().all(|x| x.is_finite()) {
+        return Err(Error::Type("engine.matrix: elements must be finite numbers".into()));
+    }
+    Ok(w.set_matrix(id, glam::Mat4::from_cols_slice(&m[..16]))?)
 }
 
 pub fn custom_data(w: &mut World, id: u32, v: &[f64]) -> Result<()> {
