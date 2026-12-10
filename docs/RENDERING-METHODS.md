@@ -191,5 +191,4 @@ Renderer backends (`path`, `webgpu`, and console scene-graph renderers `rsx`, `g
 - **TSL coverage.** `webgpu` runs three.js `WebGPURenderer` as written; materials that rely on
   `onBeforeCompile` or GLSL `ShaderMaterial` need TSL equivalents (Pocket Island's port is the worked
   example).
-- **One scene, both renderers.** Whether `@threert/scene` scenes should also target `webgpu` (its
-  three.js fallback already runs in browsers) or `webgpu` stays plain three.js.
+- **One scene, both renderers.** Standalone apps can target both `--renderer path` and `--renderer webgpu` from the same `@threert/scene` + `@threert/gameplay` source via a thin three.js `WebGPURenderer` adapter, while plain three.js apps continue to target `--renderer webgpu` directly with zero path-tracer dependencies.

@@ -37,3 +37,29 @@ test("the site validates and uploads all three Windows artifacts", () => {
   const windows = { file: "a.exe", portable: { file: "a.zip" }, checksums: { file: "a-SHA256SUMS.txt" } };
   assert.deepEqual(releaseArtifacts({ windows }).filter(a => a.key.startsWith("windows")).map(a => a.entry.file), ["a.exe", "a.zip", "a-SHA256SUMS.txt"]);
 });
+
+test("/showcase serves static assets instead of redirecting, while www redirects to apex", async () => {
+  const seen: string[] = [];
+  const env = {
+    ASSETS: {
+      fetch: async (req: Request) => {
+        seen.push(new URL(req.url).pathname);
+        return new Response("ok", { status: 200 });
+      },
+    },
+    RELEASES: {
+      head: async () => null,
+      get: async () => null,
+    },
+  };
+  for (const path of ["/showcase", "/showcase/", "/showcase/index.html"]) {
+    const res = await worker.fetch(new Request(`https://threert.dev${path}`), env);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("location"), null);
+  }
+  assert.deepEqual(seen, ["/showcase", "/showcase/", "/showcase/index.html"]);
+
+  const www = await worker.fetch(new Request("https://www.threert.dev/docs/"), env);
+  assert.equal(www.status, 301);
+  assert.equal(www.headers.get("location"), "https://threert.dev/docs/");
+});

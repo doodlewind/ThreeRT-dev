@@ -20,7 +20,7 @@ bun site/tools/deploy.ts    # build out/site (strict, see below), then wrangler 
 ```
 
 It is a Cloudflare Worker, `threert-site`: static assets from `out/site` on the custom domains threert.dev and
-www.threert.dev; `site/worker.ts` redirects www to the apex and the old Showcase page to threert.app, serves the clients' files
+www.threert.dev; `site/worker.ts` redirects www to the apex, serves the clients' files
 from R2 and hands everything else to the assets.
 Workers static assets take **25 MiB a file**, and the macOS disk image is about 34 MiB (it carries the `threert`
 command line). So the clients' files are not static assets: the disk image (`.dmg`), the Linux tarball (`.tar.gz`)
@@ -43,26 +43,22 @@ site/releases/<file> --local --config site/wrangler.jsonc`, then `bunx wrangler@
 
 ## Pages
 
-Two things are asked of a visitor, on every page: **a star** on github.com/meshy-dev/ThreeRT and **a visit to
-[threert.app](https://threert.app)**, the platform where ThreeRT apps and games are published and found (a catalogue,
-a page for each app at `<name>.threert.app`, `threert publish`, multiplayer rooms). threert.dev says what the engine
-is and proves it; the apps live there. So the site has no catalogue of its own.
+Every page links visitors to the docs, downloads, and **a star** on github.com/meshy-dev/ThreeRT.
 
 Every page has the same nav, top right: **Blog** (`blog/`), **Download**, **Docs**, then **Star** (GitHub's mark, the word and the repository's star count: `a.star`, below),
 Discord (discord.gg/n7vsVmAKCK) and X (x.com/ThreeRT3D) as their marks; on a phone Star is GitHub's mark alone. The
-footer has the same links and **Apps** (threert.app, in the same tab and without an external-link arrow: the platform is
-the same product), over the line that says whose it is: a research project from MeshyAI (meshy.ai), © MeshyAI.
+footer has the same links, over the line that says whose it is: a research project from MeshyAI (meshy.ai), © MeshyAI.
 The markup is repeated in each page; change it in all of them (the privacy page has the three words only).
 
 | Page | What is on it |
 |---|---|
 | `index.html` | The landing page (below). |
 | `download/` | The five clients, a card each (below), then how a client loads a game: `threert dev`, scan, traced and live. |
-| `docs/` | Getting started: install the client, open an example, write a scene, the dev loop with the `threert` CLI, the package format and publishing to threert.app, links to the reference documents in `docs/` on GitHub. |
+| `docs/` | Getting started: install the client, open an example, write a scene, the dev loop with the `threert` CLI, the package format and building standalone native apps, links to the reference documents in `docs/` on GitHub. |
 | `docs/desktop/` | Desktop apps: desk pets, screensavers and overlays in three.js as native Mac apps on the desktop host of [threert/examples](https://github.com/threert/examples). Written from that repository's code (`hosts/desktop/src/{lib,bridge,mac}.rs`, `build.mjs`, the apps, `bench/README.md`) and ThreeRT's `docs/OS-ASSETS.md` and `docs/WEB-AUDIO.md`: window kinds, the bridge as reference tables, frames on demand, `ThreeRT.os`, Web Audio, Rapier, three recipes (each built and run headless against the examples' commit the page names), tests and recordings, signing, sizes, the Electron numbers, the examples. Re-check it when the host's bridge changes. |
 | `blog/` | The blog: an index (`blog/index.html`, a row per post, newest first) and a directory a post (`blog/ps3/`). A post is the docs article layout (contents on the left) with its own figures drawn in HTML and SVG, its own `og:image` and `og:type` article. The first: three.js on a Sony PS3. |
 | `privacy/` | What the apps and the site do with data, including the requests the pages make to other services (below). |
-| `showcase/` | Gone as a page: what it listed is published on threert.app. The Worker answers `/showcase`, `/showcase/` and `/showcase/index.html` with a 301 to `https://threert.app/` (old links: the npm packages' READMEs, the pages of packages built before, earlier apps); `showcase/index.html` is what is left for a host without the Worker, a page that sends the reader on. `showcase/community.json` stays where it is, served as before: ThreeRT for macOS before 0.4.0 reads it (and `play/index.json`) for its Showcase. Nothing is added to it any more: people publish with `threert publish`. |
+| `showcase/` | Points readers to standalone examples on GitHub (`threert/examples`), the desktop apps guide, and the comparisons on the front page. `showcase/community.json` stays where it is for backwards compatibility. |
 
 ### The landing page
 
@@ -83,9 +79,9 @@ their own colour on hover; each section is lit in its answer's colour behind wha
 `#far` the PlayStation 3's blue, `#traced` and the end tungsten, `#desktop` a teal, `--c-desk`, the keychain pet's). Warm light is tungsten, the one accent, and means
 light; nothing else uses it.
 
-The buttons, in the hero and at the end: **Explore apps** (filled, to threert.app) and **Star on GitHub** (outlined,
+The buttons, in the hero and at the end: **Read the docs** (filled, to `docs/`) and **Star on GitHub** (outlined,
 with the count). One filled button a row. The end adds one line of links: the repository, **Download** (named for the
-visitor's platform by `js/site.js`, `a[data-dl]`) and the docs.
+visitor's platform by `js/site.js`, `a[data-dl]`), the docs, and desktop apps.
 
 1. **Hero:** a one-line link to `#desktop` above it ("New: desk pets and screensavers for macOS"; take it out once the launch is old news), "three.js, down to the metal." (the headline), under it what ThreeRT is ("ThreeRT is a native runtime for
    three.js: no browser between your scene and the GPU."), the buttons, and three cards, each a picture, a few words
@@ -103,14 +99,12 @@ visitor's platform by `js/site.js`, `a[data-dl]`) and the docs.
 5. **Ray-traced. At 60 fps.** (`#traced`, `path`): the one comparison with three.js at full power: Bistro night
    or Zero-Day; the left side picks three.js WebGL, three.js WebGPU with SSGI, or the path-traced reference; the right
    side is ThreeRT live. Under it one line of numbers and the clients it runs in.
-6. **Made with ThreeRT. On threert.app.** Seven apps from the platform and an eighth cell that invites the reader's
-   own (`threert publish`).
+6. **Standalone native apps.** Links to standalone examples (`threert/examples`), the desktop apps guide, and the getting started docs.
 7. **Bring your three.js.** The mark, the buttons, the line of links (which has the desktop docs too).
 
 Taken off this page in the rewrite, and still in the repository: the reel (`media/reel/`, `site/tools/reel.ts`; its
 still is `docs/images/reel.webp`), the hello-world reel (`media/hello/`, `media/code/`), the camera moves (`media/bistro/hero*`,
-`media/*/move/`), the 3D device shelf (`js/devices.js`, `media/devices/`) and OpenStrikeRT's section
-(`media/openstrike/`, still written by `site/tools/platform.ts`).
+`media/*/move/`), and the 3D device shelf (`js/devices.js`, `media/devices/`).
 
 ### The Download page
 
@@ -133,24 +127,6 @@ says Linux too, so it is asked first; `Linux x86_64` is what a Steam Deck's brow
 Mode); the QR codes show from 1241 px up, and never for the device the visitor is on. A client `latest.json` has no
 entry for gets a disabled button and "No … build is published on this host yet."
 
-### threert.app's apps on the landing page
-
-`js/platform.js` decides which apps are shown and builds a tile; it has no DOM and no imports, so the page and the
-tool below run the same code. The apps are the platform's "popular" list
-(`GET https://threert.app/api/v1/apps?sort=top&limit=24`, CORS-open) without the starters (tag `starter`: the hello
-world above already shows them) and without OpenStrikeRT (it has the section above), the first seven.
-
-- **Baked:** `bun site/tools/platform.ts` asks the platform, writes the seven tiles into `index.html` between the two
-  `apps:` comments, a 640 x 360 WebP of each cover into `media/apps/`, and OpenStrikeRT's pictures into
-  `media/openstrike/`. That is the page without JavaScript, for a crawler, and whenever the platform does not answer:
-  never an empty grid. Run it when the catalogue has moved on, and commit. `build.ts` stops a deploy whose page names
-  a picture that is not there.
-- **Live:** when the page loads it asks the same list and replaces the tiles that differ. Every tile has the same
-  box (one line of title, two of summary), so nothing moves. A tile keeps this site's small copy of a cover as long
-  as the app's cover is the one the copy was made from (`data-cover`); a new app, or a new cover, shows the
-  platform's own picture. An answer with fewer than seven apps leaves the baked tiles alone. If OpenStrikeRT is in
-  the answer with players in its rooms, its label says how many.
-
 ### The Star buttons
 
 Every `a.star` has a `<b data-stars hidden>`; `js/site.js` (which every page but the privacy page imports) fills them
@@ -162,9 +138,7 @@ every count.
 ## The two generated directories
 
 `site/releases/` and `site/play/` are not committed (.gitignore): the first holds a build of the closed-source
-client, the second packages built with it. The client repository's release script writes both, whole. No page reads
-`play/` any more (the apps are on threert.app); it is still deployed because ThreeRT for macOS before 0.4.0 lists it
-in its Showcase and opens its packages. Without `releases/` the Download page says that no build is published on this host.
+client, the second packages built with it. The client repository's release script writes both, whole. Without `releases/` the Download page says that no build is published on this host.
 `serve.ts` and `build.ts` warn; `build.ts --require-release` (what `deploy.ts` runs) stops instead, so a deploy never
 puts up a Download button with nothing behind it.
 
@@ -228,18 +202,17 @@ where it is served:
 | Path | What |
 |---|---|
 | `index.html`, `download/`, `docs/`, `privacy/` | The pages (sections, their styles and their script) |
-| `showcase/` | The page that sends old links on to threert.app, and `community.json` for clients before 0.4.0 |
-| `css/threert.css` | The visual system: ink, bone and tungsten tokens, type, the nav and footer (with the Star button and the arrow of a link to threert.app), the comparison and player components, the cards, steps and QR tiles of the inner pages |
+| `showcase/` | Points to standalone examples on GitHub (`threert/examples`), plus `community.json` |
+| `css/threert.css` | The visual system: ink, bone and tungsten tokens, type, the nav and footer (with the Star button), the comparison and player components, the cards, steps and QR tiles of the inner pages |
 | `js/threert.js` | The wipe comparison (and the clip that can play over its two stills), the reel behind the landing page's headline, the film player of `#desktop` (`film`), the synced camera-move player, the code highlighter. A divider follows a finger only once it moves sideways, so scrolling past one does not move it |
 | `js/site.js` | What the pages share: the visitor's platform (macOS, iPhone, Android, Linux x86_64), the clients released on this host, the Star buttons' count, QR codes |
-| `js/platform.js` | threert.app on the landing page: which apps are shown, and a tile's markup (shared with `tools/platform.ts`) |
 | `js/devices.js` | The 3D device rows (three.js), with a still fallback when WebGL is off (no page uses them now) |
 | `js/glass.js` | The landing page's background: a sheet of glass triangles over a flowing light, one WebGL2 fragment shader on a fixed canvas; adds `glass-on` to `<html>` when it draws |
 | `brand/card.jpg` | The share card (Open Graph, 1200 x 630): a screenshot of the hero (the headline, the line under it and the three cards; the nav's links, the buttons and the footnote marks hidden). The same screenshot is the README's picture (`docs/images/hero.webp`, at 2x) and GitHub's social preview (`docs/images/social-preview.jpg`, 1280 x 640, uploaded in the repository's settings: the API cannot set it) |
 | `brand/` | The mark ("Three bounces": the three.js triangle, tilted as three.js draws it, and the closed light path inside it, which is three.js's own inner triangle) and its variants. `js/mark.js` draws it live in the lockup and on the landing page, and turns the path on hover. `avatar.svg` is the profile picture (X, Discord): the mark on black for a round crop, its triangle concentric with the circle, heavier strokes (4.2 against 3.2) so it holds at 32 px |
 | `media/` | The renders, WebP, and the clips (the reel, the Bistro comparison), H.264. Generated; never retouched |
-| `serve.ts`, `tools/` | Local server, static build, deploy, media and device-still generators; `tools/platform.ts` bakes threert.app's apps and OpenStrikeRT's pictures into the landing page; `tools/vendor.ts` names the npm files the pages import (three.js, qrcode-generator) |
-| `worker.ts`, `wrangler.jsonc` | The Cloudflare Worker (www redirect, the old Showcase page to threert.app, the clients' files from R2 as downloads, byte ranges for the clips, static assets) and its config (threert.dev) |
+| `serve.ts`, `tools/` | Local server, static build, deploy, media and device-still generators; `tools/vendor.ts` names the npm files the pages import (three.js, qrcode-generator) |
+| `worker.ts`, `wrangler.jsonc` | The Cloudflare Worker (www redirect, the clients' files from R2 as downloads, byte ranges for the clips, static assets) and its config (threert.dev) |
 | `releases/`, `play/` | Generated, not committed (above) |
 
 ## Media

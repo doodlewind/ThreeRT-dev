@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ThreeRT Docs — getting started</title>
-<meta name="description" content="Install the ThreeRT client (macOS, iPhone, Steam Deck, Android), open an example, write a scene with a three.js-style API, run it on a Mac and an iPhone with threert dev, and publish it to threert.app.">
+<meta name="description" content="Install the ThreeRT client (macOS, iPhone, Steam Deck, Android), write a scene with a three.js-style API, run it with threert dev, and build standalone native apps.">
 <meta property="og:site_name" content="ThreeRT">
 <meta property="og:type" content="website">
 <meta property="og:title" content="ThreeRT Docs — getting started">
-<meta property="og:description" content="Install the ThreeRT client (macOS, iPhone, Steam Deck, Android), open an example, write a scene with a three.js-style API, run it on a Mac and an iPhone with threert dev, and publish it to threert.app.">
+<meta property="og:description" content="Install the ThreeRT client (macOS, iPhone, Steam Deck, Android), write a scene with a three.js-style API, run it with threert dev, and build standalone native apps.">
 <meta property="og:url" content="https://threert.dev/docs/">
 <meta property="og:image" content="https://threert.dev/brand/card.jpg">
 <meta property="og:image:width" content="1200">
@@ -84,7 +84,7 @@
     <a href="#open">2 · Open an example</a>
     <a href="#scene">3 · Write a scene</a>
     <a href="#dev">4 · The dev loop</a>
-    <a href="#package">5 · Packages, publishing</a>
+    <a href="#package">5 · Packages, standalone apps</a>
     <a href="#reference">6 · Reference</a>
     <a href="rendering/">Rendering settings →</a>
     <a href="desktop/">Desktop apps →</a>
@@ -95,14 +95,14 @@
     <section id="install">
       <span class="num">01</span>
       <h2>Install the client</h2>
-      <p>The client is the runtime: it fetches a game’s code, runs it and traces it on the device’s own GPU. There is one for macOS (macOS 14 or later, Apple silicon), one for iPhone and iPad (iOS 17 or later), one for the Steam Deck and Linux (x86_64) and one for Android (arm64, Android 10 or later); the last two play what is on threert.app. The macOS one also carries the <code>threert</code> command line you develop with (<a href="#dev">step 4</a>).</p>
+      <p>The client is the runtime: it fetches a game’s code, runs it and traces it on the device’s own GPU. There is one for macOS (macOS 14 or later, Apple silicon), one for iPhone and iPad (iOS 17 or later), one for the Steam Deck and Linux (x86_64) and one for Android (arm64, Android 10 or later). The macOS one also carries the <code>threert</code> command line you develop with (<a href="#dev">step 4</a>).</p>
       <div class="acts"><a class="btn primary sm" href="../download/" data-dl><span>Download</span></a></div>
     </section>
 
     <section id="open">
       <span class="num">02</span>
       <h2>Open an example</h2>
-      <p>ThreeRT for macOS opens on its library: the dev servers running on your machine, the games you opened recently and a set of examples. <a href="https://threert.app/" rel="noopener">threert.app</a> hosts the same examples, next to what others published: on an app’s page, <b>Open in ThreeRT</b> hands its link to the client.</p>
+      <p>ThreeRT for macOS opens on its library: the dev servers running on your machine, the games you opened recently and a set of examples. You can also build standalone native examples directly from source in <a href="https://github.com/threert/examples" rel="noopener">threert/examples</a> (see <a href="desktop/">Desktop apps</a>).</p>
       <p>A client opens three kinds of link: <code>threert://host:port/path</code> (plain HTTP, what a dev server on your network uses), <code>threerts://host/path</code> (HTTPS) and an ordinary <code>https://</code> URL of a package.</p>
       <p>In a game: drag to orbit, right-drag and <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to fly, scroll or pinch to zoom, click to play. On a phone, one finger orbits, two pan and a tap plays.</p>
     </section>
@@ -199,11 +199,10 @@ export default defineGame({
       </table></div>
       <p>Game code runs in the engine’s embedded JavaScript runtime with no file system, network or timers of its own, and the files it reads stay inside the package.</p>
 
-      <h3 id="publish">Publish to threert.app</h3>
-      <p><a href="https://threert.app/" rel="noopener">threert.app</a> hosts packages for you. One command gives a project its own address, a page in the catalogue and, for a game that uses <code>@threert/net</code>, multiplayer rooms. It needs a GitHub account.</p>
-      <pre class="code sh" aria-label="Terminal"><span class="c">$</span> threert login        <span class="c"># once: it prints a code, you approve it with your GitHub account</span>
-<span class="c">$</span> threert publish      <span class="c"># packs the project, takes a cover, uploads what changed, prints the address</span></pre>
-      <p>The first publish claims the app’s name, first come, first served, and the name is its address: <code>your-app.threert.app</code>. Publishing again adds a version. In ThreeRT for macOS, Studio’s <b>Publish</b> does the same. Names, covers and limits are on <a href="https://threert.app/publish" rel="noopener">threert.app/publish</a>.</p>
+      <h3 id="standalone">Build standalone native apps</h3>
+      <p>You can also package any ThreeRT scene or plain three.js app as an independent, self-contained native macOS <code>.app</code> directly from source — with no browser and no external platform dependency — using <a href="https://github.com/threert/examples" rel="noopener">threert/examples</a> (walk-through in <a href="desktop/">Desktop apps</a>):</p>
+      <pre class="code sh" aria-label="Terminal"><span class="c">$</span> node build.mjs smart-room --renderer path --app --release    <span class="c"># standalone ray-traced .app</span>
+<span class="c">$</span> node build.mjs smart-room --renderer webgpu --app --release  <span class="c"># same scene on native three.js WebGPU</span></pre>
     </section>
 
     <section id="reference">
@@ -230,7 +229,7 @@ export default defineGame({
     <div>
       <a class="logo" href="../" aria-label="ThreeRT home"><img src="../brand/mark.svg" alt=""><span>Three<span class="rt">RT</span></span></a>
       <p style="margin-top:14px">three.js, down to the metal.</p>
-      <div class="site"><a href="../blog/">Blog</a><a href="https://threert.app/" rel="noopener">Apps</a><a href="../download/">Download</a><a href="../docs/">Docs</a><a class="star" href="https://github.com/meshy-dev/ThreeRT" rel="noopener" aria-label="Star ThreeRT on GitHub" title="Star ThreeRT on GitHub"><svg class="si" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .2a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 .2Z"/></svg><span>Star</span><b data-stars hidden></b></a><a class="ic" href="https://discord.gg/n7vsVmAKCK" rel="noopener" aria-label="ThreeRT on Discord" title="Discord"><svg class="si" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a><a class="ic" href="https://x.com/ThreeRT3D" rel="noopener" aria-label="ThreeRT on X" title="X"><svg class="si" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg></a></div>
+      <div class="site"><a href="../blog/">Blog</a><a href="../download/">Download</a><a href="../docs/">Docs</a><a class="star" href="https://github.com/meshy-dev/ThreeRT" rel="noopener" aria-label="Star ThreeRT on GitHub" title="Star ThreeRT on GitHub"><svg class="si" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .2a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 .2Z"/></svg><span>Star</span><b data-stars hidden></b></a><a class="ic" href="https://discord.gg/n7vsVmAKCK" rel="noopener" aria-label="ThreeRT on Discord" title="Discord"><svg class="si" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a><a class="ic" href="https://x.com/ThreeRT3D" rel="noopener" aria-label="ThreeRT on X" title="X"><svg class="si" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg></a></div>
       <p class="legal">A research project from <a href="https://meshy.ai/" rel="noopener">MeshyAI</a> · © 2026 MeshyAI · <a href="../privacy/">Privacy</a></p>
     </div>
     <div class="note">

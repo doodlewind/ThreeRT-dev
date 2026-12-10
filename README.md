@@ -24,7 +24,6 @@
 <p align="center">
   <a href="https://threert.dev"><b>Website</b></a> ·
   <a href="https://threert.dev/blog/">Blog</a> ·
-  <a href="https://threert.app">Apps</a> ·
   <a href="https://threert.dev/download/">Download</a> ·
   <a href="https://threert.dev/docs/">Docs</a> ·
   <a href="https://discord.gg/n7vsVmAKCK">Discord</a> ·
@@ -95,32 +94,21 @@ The sample is plain three.js and TSL ([`webgpu/sample/scene.ts`](webgpu/sample/s
 
 The PS3 runtime and its three.js renderer are built in [PocketJS](https://github.com/pocket-nexus/pocketjs/tree/main/programs/ps3), with PSL1GHT, for a console with custom firmware. How it works and what it measured: [three.js on a Sony PS3](https://threert.dev/blog/ps3/).
 
-### Play and make games (`path`)
+### Build standalone native apps (`path` and `webgpu`)
 
-1. **[Download ThreeRT](https://threert.dev/download/)** for macOS (14 or later, Apple silicon), iPhone and iPad (iOS 17 or later), Steam Deck or Android. The client fetches a game's code and traces it on the device's own GPU.
-2. Open an example from the app's library or from [threert.app](https://threert.app), where ThreeRT apps and games are published.
-3. Write your own with the `threert` command line that ships inside the Mac app:
+Build independent, self-contained native desktop `.app` binaries directly from source — zero browser, zero platform store dependency — using the unified standalone app builder in [`threert/examples`](https://github.com/threert/examples):
 
-```bash
-threert create my-game
-cd my-game
-threert dev        # bundles on save, serves every client on your network, prints a QR code for your phone
-```
-
-The same address in any browser shows the game as three.js. The full walk-through is at [threert.dev/docs](https://threert.dev/docs/).
-
-### Build your own app on the engine
-
-To put ThreeRT inside a native app of your own, start from the **[native app templates](https://github.com/threert/native-app-template)**: one repository with an app per platform in its own UI framework, macOS (SwiftUI) first. It is the recommended way to embed the engine, and it is set up for building with a coding agent:
-
-- a SwiftUI app whose window is a live path-traced view (the engine's `LiveCore` on a `CAMetalLayer`, behind a small C ABI), with a sample scene that uses physics, glass, metal and moving lights;
-- the Claude Code or Codex already on the machine, in a side panel over the [Agent Client Protocol](https://agentclientprotocol.com): ask for a change and the agent edits the scene's TypeScript, which the view hot-reloads within a second;
-- a code viewer with syntax highlighting that follows the agent's edits, a console, and a `scene check` / `scene shot` command line the agent uses to verify its own work.
+- **`--renderer path`**: links `threert-render` (`LiveCore` + `GameSession` + `winit`) into a standalone hardware ray-traced macOS `.app` bundle.
+- **`--renderer webgpu`**: links `threert-jsc` + `threert-webgpu` into a lightweight native three.js macOS `.app` bundle with zero path-tracer code.
 
 ```bash
-git clone --recursive https://github.com/threert/native-app-template my-app
-cd my-app && bun tools/macos.ts --run
+# In the threert/examples repository:
+node build.mjs smart-room --renderer path --app --release     # standalone hardware ray-traced .app
+node build.mjs smart-room --renderer webgpu --app --release   # same scene on native three.js WebGPU
+node build.mjs helmet-three --app --release                   # plain three.js WebGPU desktop app
 ```
+
+The same `@threert/scene` + `@threert/gameplay` app source can target both `--renderer path` and `--renderer webgpu`, or a plain `three.js` app can target `--renderer webgpu` directly. See the [desktop apps guide](https://threert.dev/docs/desktop/), or run scenes directly from the engine CLI (`threert-render play` / `threert-render render`, below).
 
 ### Packages
 
@@ -187,7 +175,7 @@ npm run test:render                                                      # the r
 | [`tools/`](tools) | Bundling, benches and gates, the three.js comparison, the Tokyo pipeline |
 | [`compare/`](compare) | Hello-world scenes side by side in three.js and ThreeRT |
 | [`ue5/`](ue5) | UE5 reference captures (Lumen and the Path Tracer): the ground truth the renderer is measured against |
-| [`site/`](site) | [threert.dev](https://threert.dev): the landing page, the blog, Download and Docs (the apps themselves are on [threert.app](https://threert.app)) |
+| [`site/`](site) | [threert.dev](https://threert.dev): the landing page, the blog, Download and Docs |
 
 ## Documentation
 
@@ -202,7 +190,7 @@ npm run test:render                                                      # the r
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/REPORT.md`](docs/REPORT.md): the serverless gameplay and rendering runtime the engine was built for
 - [`docs/ROADMAP.md`](docs/ROADMAP.md): the goal, the plan, and what each step measured
 - [Scene authoring skill](.claude/skills/threert-scene-authoring/SKILL.md): photo-referenced scenes with a coding agent
-- [Native app templates](https://github.com/threert/native-app-template): the engine embedded in a native app (macOS/SwiftUI first), with a local coding agent that edits the scene live; start here to build an app on ThreeRT
+- [Standalone examples](https://github.com/threert/examples): independent native macOS apps built directly with `--renderer path` and `--renderer webgpu` (see also [Desktop apps](https://threert.dev/docs/desktop/))
 
 ## Contributing
 

@@ -1,8 +1,8 @@
 // Ghosting of moving objects in the live viewport. bench-ghosting moves the camera; here the camera holds still and one
 // object moves, the way an app's drag or a physics body moves it: a pose a frame, by host message. Two scenes:
 //   device: a device dragged over a workbench (object-ghosting/device.game.ts, Pocket Bench's Tab5 made of boxes);
-//   orb:    a glowing orb thrown across a dark room with a polished floor (object-ghosting/orb.game.ts, the Atrium of
-//           threert/native-app-template at night): a moving light, seen directly and in the floor's reflection;
+//   orb:    a glowing orb thrown across a dark room with a polished floor (object-ghosting/orb.game.ts, an atrium
+//           scene at night): a moving light, seen directly and in the floor's reflection;
 //   walker: a round character running over a sunlit plank floor (object-ghosting/walker.game.ts, Mochi Party's
 //           mochi seen as the game sees it): its hard sun shadow sweeping over a still floor. What the moving object leaves behind (copies
 // of its edges where it was, its screen smeared over the wall) is measured against a converged frame of the same pose
