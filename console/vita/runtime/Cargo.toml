@@ -16,11 +16,14 @@ pocket-vita-gxm = { git = "https://github.com/pocket-nexus/pocketjs", rev = "e0b
 pocketjs-core = { git = "https://github.com/pocket-nexus/pocketjs", rev = "e0bccccd52a91d2b80d5295fbd98bfff9b5aeec1" }
 pocket-package = { git = "https://github.com/pocket-nexus/pocketjs", rev = "e0bccccd52a91d2b80d5295fbd98bfff9b5aeec1" }
 libquickjs-sys = { git = "https://github.com/pocket-nexus/quickjs-rs.git", rev = "ba5bdd0dc013518768e76cd9e05cd30ed53dd35b" }
-vitasdk-sys = { version = "0.3.3", features = ["SceCtrl_stub", "SceGxm_stub", "SceKernelModulemgr_stub", "SceKernelThreadMgr_stub", "SceLibKernel_stub", "ScePower_stub", "SceSysmem_stub"] }
+vitasdk-sys = { version = "0.3.3", features = ["SceCtrl_stub", "SceDisplay_stub", "SceGxm_stub", "SceHttp_stub", "SceKernelModulemgr_stub", "SceKernelThreadMgr_stub", "SceLibKernel_stub", "SceNet_stub", "SceNetCtl_stub", "ScePower_stub", "SceSsl_stub", "SceSysmem_stub", "SceSysmodule_stub"] }
 vita2d-sys = "0.1.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+png = "0.17"
+zune-jpeg = "0.4"
+image-webp = "0.2"
 
 [features]
 runtime = ["pocketjs-vita/runtime"]

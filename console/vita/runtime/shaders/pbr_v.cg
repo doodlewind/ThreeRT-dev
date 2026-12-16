@@ -49,5 +49,6 @@ void main(
     oColor = aColor * uBaseColor;
     oEmissive = uEmissive;
     oMaterial = uMaterial;
-    oUv = aUv * uUvXform.xy + uUvXform.zw;
+    float2 rawUv = (uMaterial.w < -0.5) ? oWorld.xz : aUv;
+    oUv = rawUv * uUvXform.xy + uUvXform.zw;
 }

@@ -1,0 +1,202 @@
+// PS Vita GXM Parameterized Procedural Architectural / Urban Surface Fragment Shader.
+// Driven solely by generic material uniform parameters `uProcA` / `uProcB` (zero game-name coupling):
+//   uProcA.x < 1.5 -> Procedural Lit Facade (uProcA.yzw = floorHeight, columnWidth, groundHeight; uProcB.x = glowIntensity)
+//   uProcA.x < 2.5 -> Procedural Urban Grid Road (uProcA.yzw = blockX, blockZ, halfWidth; uProcB.xy = offsetX, offsetZ)
+//   uProcA.x >= 2.5 -> Procedural Animated Coastal Water (uProcA.y = shoreX, uProcA.z = timeSec)
+
+uniform sampler2D uEnvMap;
+uniform float4 uCamPos;  // xyz = camPos, w = exposure
+uniform float4 uDirDir;
+uniform float4 uDirCol;
+uniform float4 uPt0Pos;
+uniform float4 uPt0Col;
+uniform float4 uHemiSky;
+uniform float4 uHemiGnd;
+uniform float4 uFogCol;
+uniform float4 uProcA;
+uniform float4 uProcB;
+
+float coverageAA(float v, float halfGap, float aa)
+{
+    float d = abs(frac(v) - 0.5) - halfGap;
+    return clamp(0.5 - d / max(aa, 0.025), 0.0, 1.0);
+}
+
+float4 main(
+    float2 vUv : TEXCOORD0,
+    float3 vWorld : TEXCOORD1,
+    float3 vNormal : TEXCOORD2,
+    float4 vEmissive : TEXCOORD3,
+    float4 vMaterial : TEXCOORD4,
+    float4 vColor : COLOR0) : COLOR
+{
+    float3 N = normalize(vNormal);
+    float3 Vvec = uCamPos.xyz - vWorld;
+    float distSq = dot(Vvec, Vvec);
+    float invDist = rsqrt(max(distSq, 1e-4));
+    float dist = distSq * invDist;
+    float3 V = Vvec * invDist;
+
+    float3 baseCol = vColor.rgb;
+    float3 emissive = vEmissive.rgb;
+    float rough = clamp(vMaterial.x, 0.05, 1.0);
+    float metal = clamp(vMaterial.y, 0.0, 1.0);
+    float envInt = vMaterial.z;
+    float alpha = vColor.a;
+
+    if (uProcA.x < 1.5) {
+        // Mode 1: Procedural Multi-Story Facade + Street-Level Shopfronts (matches tuning/facade.ts)
+        float floorH = max(uProcA.y, 0.5);
+        float colW = max(uProcA.z, 0.5);
+        float groundH = max(uProcA.w, 0.5);
+        float glowMul = uProcB.x;
+
+        float x = (vWorld.x + vWorld.z) / colW;
+        float y = (vWorld.y - groundH) / floorH;
+        float aa = clamp(dist * 0.0032, 0.03, 0.42);
+        float fade = clamp(1.35 - dist * 0.0022, 0.0, 1.0);
+        float side = clamp(1.0 - abs(N.y), 0.0, 1.0);
+
+        float panes = coverageAA(x, 0.315, aa) * coverageAA(y, 0.28, aa) * step(0.0, y) * side * fade;
+        float h = frac(floor(x) * 0.1031 + floor(y) * 0.11369);
+        float lights = frac(h * (h + 17.17));
+
+        float3 paint = vColor.rgb * vColor.rgb;
+        float3 amber = paint * 0.36 + float3(0.64, 0.51, 0.34);
+
+        float street = (1.0 - step(0.365, abs(vWorld.y / groundH - 0.45))) * side * fade;
+        float glass = coverageAA(x * 2.0, 0.46, aa * 1.6) * street;
+        float interior = coverageAA(vWorld.y * 1.2, 0.45, aa * 1.5) * glass;
+        float tintBias = frac(floor(x * 0.25) * 0.38197);
+        float shelves = frac(floor(x * 9.0) * 0.173 + floor(vWorld.y * 1.2) * 0.37);
+        float shade = (shelves * 0.42 + 0.38) * clamp(vWorld.y * 0.35, 0.0, 1.0);
+        float3 shop = (paint * 0.075 + float3(0.042, 0.021, 0.01)) * (tintBias * 1.8 + 0.16) * interior * shade;
+
+        baseCol = paint * clamp(1.0 - (panes * 0.77 + glass * 0.87), 0.08, 1.0);
+        float litMask = step(0.76, lights) * (lights * 0.42 + 0.10);
+        emissive += (amber * litMask * panes + shop * 2.2) * glowMul;
+        rough = lerp(0.72, 0.18, clamp(panes + glass, 0.0, 1.0));
+        envInt = max(envInt, 0.55);
+    } else if (uProcA.x < 2.5) {
+        // Mode 2: Procedural Urban Grid Asphalt + Double Yellow + White Lane Dashes + Crosswalks + Wet Puddles
+        float bx = max(uProcA.y, 10.0);
+        float bz = max(uProcA.z, 10.0);
+        float hw = max(uProcA.w, 2.0);
+
+        float rx = abs(frac(vWorld.x / bx + 0.5) - 0.5) * bx;
+        float rz = abs(frac(vWorld.z / bz + 0.5) - 0.5) * bz;
+        float nsRoad = step(rx, hw) * step(hw, rz);
+        float ewRoad = step(rz, hw) * step(hw, rx);
+        float inter = step(rx, hw) * step(rz, hw);
+        float onRoad = clamp(nsRoad + ewRoad + inter, 0.0, 1.0);
+
+        float aa = clamp(dist * 0.0022, 0.02, 0.35);
+
+        // Double yellow center lines
+        float yN = (1.0 - smoothstep(0.05, 0.05 + aa, abs(rx - 0.17))) * step(13.2, rz) * nsRoad;
+        float yE = (1.0 - smoothstep(0.05, 0.05 + aa, abs(rz - 0.17))) * step(13.2, rx) * ewRoad;
+        float yellowMask = clamp(yN + yE, 0.0, 1.0);
+
+        // White dashed lane dividers (3.5m from center, 8m period)
+        float dashZ = step(0.5, frac((vWorld.z - uProcB.y) / 8.0));
+        float dashX = step(0.5, frac((vWorld.x - uProcB.x) / 8.0));
+        float wN = (1.0 - smoothstep(0.055, 0.055 + aa, abs(rx - 3.5))) * dashZ * step(13.2, rz) * nsRoad;
+        float wE = (1.0 - smoothstep(0.055, 0.055 + aa, abs(rz - 3.5))) * dashX * step(13.2, rx) * ewRoad;
+
+        // Crosswalks (8.4..11.4m from intersection center) & stop bars (12.2..12.6m)
+        float cwN = step(8.4, rz) * step(rz, 11.4) * step(rx, 6.3) * step(0.45, frac(vWorld.x / 1.1));
+        float cwE = step(8.4, rx) * step(rx, 11.4) * step(rz, 6.3) * step(0.45, frac(vWorld.z / 1.1));
+        float sbN = step(12.2, rz) * step(rz, 12.65) * step(rx, 6.5);
+        float sbE = step(12.2, rx) * step(rx, 12.65) * step(rz, 6.5);
+        float whiteMask = clamp(wN + wE + (cwN + cwE + sbN + sbE) * clamp(1.2 - dist * 0.004, 0.0, 1.0), 0.0, 1.0);
+
+        // Wet puddle variation
+        float puddle = sin(vWorld.x * 0.11 + sin(vWorld.z * 0.07) * 1.5) * cos(vWorld.z * 0.09 - vWorld.x * 0.05);
+        float wet = smoothstep(0.05, 0.55, puddle) * onRoad;
+
+        float3 asphalt = lerp(float3(0.055, 0.058, 0.068), float3(0.022, 0.025, 0.034), wet);
+        float3 blockApron = float3(0.085, 0.082, 0.078);
+        baseCol = lerp(blockApron, asphalt, onRoad);
+        baseCol = lerp(baseCol, float3(0.86, 0.62, 0.09), yellowMask * 0.92);
+        baseCol = lerp(baseCol, float3(0.82, 0.85, 0.90), whiteMask * 0.88);
+
+        rough = lerp(0.56, 0.11, wet);
+        rough = lerp(rough, 0.65, clamp(yellowMask + whiteMask, 0.0, 1.0));
+        metal = lerp(0.05, 0.22, wet);
+        envInt = lerp(0.45, 1.35, wet);
+    } else {
+        // Mode 3: Procedural Animated Coastal Ocean + Shoreline Foam
+        float shoreX = uProcA.y;
+        float t = uProcA.z;
+        float shoreDist = shoreX - vWorld.x;
+        float wave1 = sin(vWorld.x * 0.18 + vWorld.z * 0.09 + t * 1.7);
+        float wave2 = cos(vWorld.x * 0.37 - vWorld.z * 0.23 + t * 2.3);
+        float ripple = (wave1 + wave2) * 0.5;
+        N = normalize(float3(ripple * 0.08, 1.0, wave2 * 0.06));
+
+        float shallow = clamp(1.0 - shoreDist * 0.018, 0.0, 1.0);
+        baseCol = lerp(float3(0.008, 0.045, 0.095), float3(0.025, 0.16, 0.19), shallow);
+
+        float surfCycle = frac(shoreDist / 16.0 + t * 0.12 + sin(vWorld.z * 0.04) * 0.25);
+        float foamBand = smoothstep(0.0, 0.06, surfCycle) * (1.0 - smoothstep(0.08, 0.28, surfCycle));
+        float nearShore = smoothstep(1.5, 7.0, shoreDist) * (1.0 - smoothstep(32.0, 75.0, shoreDist));
+        float foam = clamp(foamBand * nearShore + (1.0 - smoothstep(0.0, 3.2, abs(shoreDist - 1.5))) * 0.65, 0.0, 1.0);
+
+        baseCol = lerp(baseCol, float3(0.78, 0.86, 0.92), foam);
+        rough = lerp(0.07, 0.65, foam);
+        metal = 0.12 * (1.0 - foam);
+        envInt = lerp(1.35, 0.25, foam);
+        alpha = clamp(lerp(0.88, 0.98, foam), 0.0, 1.0);
+    }
+
+    float oneMinusRough = 1.0 - rough;
+    float ndv = clamp(dot(N, V), 1e-4, 1.0);
+    float f1 = 1.0 - ndv;
+    float fres = (f1 * f1) * (f1 * f1);
+
+    float3 F0 = lerp(float3(0.04, 0.04, 0.04), baseCol, metal);
+    float3 F = lerp(F0, float3(1.0, 1.0, 1.0), fres);
+    float3 diffColor = baseCol * (1.0 - metal);
+
+    float hemiT = N.y * 0.5 + 0.5;
+    float3 hemiCol = lerp(uHemiGnd.rgb, uHemiSky.rgb, hemiT);
+    float3 col = diffColor * hemiCol;
+
+    if (envInt > 0.02) {
+        float3 R = N * (2.0 * ndv) - V;
+        float denom = abs(R.x) + abs(R.z) + 1e-4;
+        float rx = R.x / denom;
+        float eu = (R.z < 0.0) ? (-0.25 * rx + 0.75) : (0.25 * rx + 0.25);
+        float ev = -0.5 * R.y + 0.5;
+        float3 envSample = tex2D(uEnvMap, float2(eu, ev)).rgb;
+        envSample = envSample * envSample * envInt;
+        float3 Fenv = lerp(F0, max(float3(oneMinusRough, oneMinusRough, oneMinusRough), F0), fres);
+        col += lerp(envSample, hemiCol, rough) * Fenv;
+    }
+
+    float ndl = max(dot(N, uDirDir.xyz), 0.0);
+    float3 H = normalize(uDirDir.xyz + V);
+    float ndh = max(dot(N, H), 0.0);
+    float s2 = ndh * ndh;
+    float s4 = s2 * s2;
+    float s16 = (s4 * s4) * (s4 * s4);
+    float specD = lerp(s4 * 0.35, s16 * 2.6, oneMinusRough * oneMinusRough) * ndl;
+    col += (diffColor * ndl + F * specD) * uDirCol.rgb;
+
+    float3 L0 = uPt0Pos.xyz - vWorld;
+    float d2 = dot(L0, L0);
+    float att = 1.0 / (d2 * uPt0Pos.w + 1.0);
+    float ndl0 = max(dot(N, L0 * rsqrt(max(d2, 1e-4))), 0.0);
+    col += diffColor * (ndl0 * att) * uPt0Col.rgb;
+
+    col += emissive;
+
+    col *= uCamPos.w;
+    col = (col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.1401);
+    col = sqrt(clamp(col, 1e-4, 1.0));
+
+    float fogFactor = clamp(exp2(-distSq * uFogCol.w), 0.0, 1.0);
+    col = lerp(uFogCol.rgb, col, fogFactor);
+
+    return float4(col, alpha);
+}

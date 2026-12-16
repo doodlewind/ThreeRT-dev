@@ -1,16 +1,19 @@
-// PS Vita GXM 4-Tap Downsample + Soft-Knee Bright-Pass Bloom Extract.
+// PS Vita GXM 4-Tap Downsample + Soft-Knee Bright-Pass Bloom Extract (supports dynamic scene sub-rect).
 
 uniform sampler2D uSrc;
-uniform float4 uParams; // xy = texel offset, z = threshold, w = intensity
+uniform float4 uParams;   // xy = texel offset, z = threshold, w = intensity
+uniform float4 uSrcScale; // xy = active render scale (rw/960, rh/544), zw = max clamped UV
 
 float4 main(float2 vUv : TEXCOORD0) : COLOR
 {
     float2 o = uParams.xy;
+    float2 baseUv = vUv * uSrcScale.xy;
+    float2 maxUv = uSrcScale.zw;
     float3 c = (
-        tex2D(uSrc, vUv + float2( o.x,  o.y)).rgb +
-        tex2D(uSrc, vUv + float2(-o.x,  o.y)).rgb +
-        tex2D(uSrc, vUv + float2( o.x, -o.y)).rgb +
-        tex2D(uSrc, vUv + float2(-o.x, -o.y)).rgb
+        tex2D(uSrc, min(baseUv + float2( o.x,  o.y), maxUv)).rgb +
+        tex2D(uSrc, min(baseUv + float2(-o.x,  o.y), maxUv)).rgb +
+        tex2D(uSrc, min(baseUv + float2( o.x, -o.y), maxUv)).rgb +
+        tex2D(uSrc, min(baseUv + float2(-o.x, -o.y), maxUv)).rgb
     ) * 0.25;
     float3 lin = c * c;
     float lum = dot(lin, float3(0.2126, 0.7152, 0.0722));

@@ -1,0 +1,26 @@
+// PS Vita GXM Fast Unlit Textured / Emissive Fragment Shader (MeshBasicMaterial, Sprites, Neon Signs, Glows).
+// Zero lighting math and zero `discard` instructions.
+
+uniform sampler2D uAlbedo;
+uniform float4 uCamPos; // xyz = camPos, w = exposure
+uniform float4 uFogCol; // rgb = fog color, w = exp2 density
+
+float4 main(
+    float2 vUv : TEXCOORD0,
+    float3 vWorld : TEXCOORD1,
+    float4 vEmissive : TEXCOORD3,
+    float4 vColor : COLOR0) : COLOR
+{
+    float4 base = tex2D(uAlbedo, vUv);
+    float3 col = base.rgb * vColor.rgb + vEmissive.rgb;
+    // Soft highlight shoulder for HDR emissive values > 1.0 while keeping LDR crisp
+    col = col / (1.0 + max(col - float3(1.0, 1.0, 1.0), float3(0.0, 0.0, 0.0)) * 0.35);
+    col = clamp(col, 0.0, 1.0);
+
+    float3 Vvec = uCamPos.xyz - vWorld;
+    float distSq = dot(Vvec, Vvec);
+    float fogFactor = clamp(exp2(-distSq * uFogCol.w), 0.0, 1.0);
+    col = lerp(uFogCol.rgb, col, fogFactor);
+
+    return float4(col, clamp(base.a * vColor.a, 0.0, 1.0));
+}

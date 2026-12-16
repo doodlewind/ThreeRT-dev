@@ -1,0 +1,43 @@
+// PS Vita GXM Dedicated Alpha-Cutout Fragment Shader (foliage, fences, crowd sprites).
+// Isolates `discard` to a dedicated GXP so opaque PBR meshes retain 100% SGX543 ISP HSR.
+
+uniform sampler2D uAlbedo;
+uniform float4 uCamPos;
+uniform float4 uDirDir;
+uniform float4 uDirCol;
+uniform float4 uHemiSky;
+uniform float4 uHemiGnd;
+uniform float4 uFogCol;
+
+float4 main(
+    float2 vUv : TEXCOORD0,
+    float3 vWorld : TEXCOORD1,
+    float3 vNormal : TEXCOORD2,
+    float4 vEmissive : TEXCOORD3,
+    float4 vColor : COLOR0) : COLOR
+{
+    float4 base = tex2D(uAlbedo, vUv);
+    float alpha = base.a * vColor.a;
+    if (alpha < 0.35) {
+        discard;
+    }
+    base.rgb *= base.rgb;
+    float3 diff = base.rgb * vColor.rgb;
+
+    float3 N = normalize(vNormal);
+    float hemiT = N.y * 0.5 + 0.5;
+    float3 col = diff * lerp(uHemiGnd.rgb, uHemiSky.rgb, hemiT);
+    float ndl = max(dot(N, uDirDir.xyz), 0.0);
+    col += diff * ndl * uDirCol.rgb + vEmissive.rgb;
+
+    col *= uCamPos.w;
+    col = (col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.1401);
+    col = sqrt(clamp(col, 1e-4, 1.0));
+
+    float3 Vvec = uCamPos.xyz - vWorld;
+    float distSq = dot(Vvec, Vvec);
+    float fogFactor = clamp(exp2(-distSq * uFogCol.w), 0.0, 1.0);
+    col = lerp(uFogCol.rgb, col, fogFactor);
+
+    return float4(col, 1.0);
+}

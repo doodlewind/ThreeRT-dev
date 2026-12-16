@@ -1,12 +1,15 @@
-// PS Vita GXM Composite Scene + Optional Quarter-Res Bloom into Display Buffer.
+// PS Vita GXM Composite Dynamic-Resolution 3D Scene + Quarter-Res Bloom into 960x544 Display Buffer.
 
 uniform sampler2D uScene;
 uniform sampler2D uBloom;
-uniform float4 uCompParams; // x = bloomStrength (0 when bloom disabled)
+uniform float4 uCompParams; // x = bloomStrength, yz = sceneScale (rw/960, rh/544)
 
 float4 main(float2 vUv : TEXCOORD0) : COLOR
 {
-    float3 s = tex2D(uScene, vUv).rgb;
+    float2 scale = uCompParams.yz;
+    float2 maxUv = scale - float2(0.5 / 960.0, 0.5 / 544.0);
+    float2 sceneUv = min(vUv * scale, maxUv);
+    float3 s = tex2D(uScene, sceneUv).rgb;
     float3 b = tex2D(uBloom, vUv).rgb;
     float3 col = clamp(s + b * uCompParams.x, 0.0, 1.0);
     return float4(col, 1.0);

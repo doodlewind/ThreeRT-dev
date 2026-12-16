@@ -1,8 +1,9 @@
 //! ThreeRT PlayStation Vita Hardware GXM 3D Runtime (`threert-vita-console`).
 //!
 //! Combines:
-//! - `pocketjs-vita`: QuickJS guest + 2x Retina (960x544) PocketJS SolidJS HUD
-//! - `gxm3d`: SGX543MP4+ PBR + Earth + Atmo + Sky + Stenciled Planar Mirror + Bloom
+//! - `pocketjs-vita`: QuickJS guest + 2x Retina (960x544) PocketJS SolidJS UI & In-Game HUD
+//! - `gxm3d`: SGX543MP4+ TBDR PBR + Spatial Clusters + Retained Instances/Skinning + Dynamic Res + Bloom
+//! - `meshopt` & `net_cache`: Native ARMv7 glTF meshopt decompression, 3-tier cache & multi-core texture decode
 //! - `compute`: 3x Cortex-A9 parallel Marching Cubes & 16K Orbital Cosmos particles
 //! - `dev`: Pocket Devkit USB loop (`status`, `capture`, `push`, `native`, `control.json`)
 #![allow(static_mut_refs)]
@@ -11,7 +12,7 @@ use std::sync::Arc;
 
 use pocketjs_core::spec;
 use pocketjs_vita::{embedded, graphics, input, profile, vita_log, Runtime};
-use serde_json::json;
+use serde_json::{json, Value};
 
 mod compute;
 mod dev;
@@ -21,6 +22,8 @@ mod devmenu;
 mod gxm3d;
 mod gxm3d_js;
 mod mc_tables;
+mod meshopt;
+mod net_cache;
 mod shaders;
 
 use dev_protocol::{Bundle, Op};
@@ -28,11 +31,11 @@ use devmenu::Action;
 
 #[no_mangle]
 #[used]
-pub static sceUserMainThreadStackSize: u32 = 2 * 1024 * 1024;
+pub static sceUserMainThreadStackSize: u32 = 4 * 1024 * 1024;
 
 #[no_mangle]
 #[used]
-pub static _newlib_heap_size_user: u32 = 128 * 1024 * 1024;
+pub static _newlib_heap_size_user: u32 = 228 * 1024 * 1024;
 
 static mut GLOBAL_FRAME: u32 = 0;
 
@@ -100,7 +103,6 @@ unsafe fn run_app(dev: &mut dev::Host) -> ! {
     dev.engine = json!({ "backend": "vita-gxm3d", "stage": "init-gxm" });
     dev.publish(0, embedded::OUTPUT);
 
-    // Initialize vita2d / GXM before allocating our 3D render targets & shaders.
     if let Err(e) = graphics::init() {
         dev.error = format!("graphics::init: {e}");
     }
@@ -143,6 +145,7 @@ unsafe fn run_app(dev: &mut dev::Host) -> ! {
         })
         .ok();
     let mut pending: Option<(Option<dev::Request>, Option<Arc<Bundle>>, String)> = None;
+    let mut last_flip_us = vitasdk_sys::sceKernelGetProcessTimeWide();
 
     loop {
         let current_frame = GLOBAL_FRAME;
@@ -177,6 +180,9 @@ unsafe fn run_app(dev: &mut dev::Host) -> ! {
             pocketjs_vita::frame_timing::add(0, pocketjs_vita::frame_timing::now_us() - advance_at);
             if let Err(error) = result {
                 runtime.take().unwrap().shutdown();
+                if let Some(eng) = engine.as_mut() {
+                    eng.reset_resources();
+                }
                 if let Some((request, previous, hash)) = pending.take() {
                     active = previous;
                     dev.active_hash = hash;
@@ -196,7 +202,7 @@ unsafe fn run_app(dev: &mut dev::Host) -> ! {
             if let Err(e) = eng.render_offscreen() {
                 dev.engine["renderError"] = json!(e);
             }
-            if current_frame % 30 == 0 {
+            if current_frame % 15 == 0 {
                 let st = eng.get_stats();
                 let spu = eng.compute.stats;
                 dev.engine["stats"] = json!({
@@ -205,9 +211,20 @@ unsafe fn run_app(dev: &mut dev::Host) -> ! {
                     "points": st.points,
                     "lines": st.lines,
                     "vramBytes": st.vram_bytes,
+                    "renderWidth": st.tv_width,
+                    "renderHeight": st.tv_height,
+                    "targetFps": gxm3d_js::target_fps(),
                     "renderMs": st.render_ms,
                     "computeMs": spu.last_ms,
+                    "culledObjects": st.culled_objects,
+                    "culledClusters": st.culled_clusters,
+                    "culledInstances": st.culled_instances,
                 });
+                if let Some(guest_str) = gxm3d_js::take_guest_telemetry() {
+                    if let Ok(val) = serde_json::from_str::<Value>(&guest_str) {
+                        dev.engine["guest"] = val;
+                    }
+                }
             }
         }
 
@@ -230,6 +247,16 @@ unsafe fn run_app(dev: &mut dev::Host) -> ! {
         pocketjs_vita::frame_timing::add(1, render_t1 - render_t0);
         pocketjs_vita::frame_timing::add(2, pocketjs_vita::frame_timing::now_us() - render_t1);
 
+        // Hardware 2-vblank (30.00 Hz = 33.333 ms) frame pacing when locked to 30 fps:
+        // eliminates 16.7ms / 33.3ms alternating judder on light frames!
+        let now_flip_us = vitasdk_sys::sceKernelGetProcessTimeWide();
+        if gxm3d_js::target_fps() == 30 && now_flip_us.saturating_sub(last_flip_us) < 25_000 {
+            let _ = vitasdk_sys::sceDisplayWaitVblankStart();
+            last_flip_us = vitasdk_sys::sceKernelGetProcessTimeWide();
+        } else {
+            last_flip_us = now_flip_us;
+        }
+
         if pending.is_some() {
             vita2d_sys::vita2d_wait_rendering_done();
         }
@@ -247,6 +274,23 @@ unsafe fn run_app(dev: &mut dev::Host) -> ! {
         }
         pocketjs_vita::frame_timing::end_frame();
         dev.publish(GLOBAL_FRAME, embedded::OUTPUT);
+
+        if gxm3d_js::take_vm_reboot_requested() {
+            if let Some(guest) = runtime.take() {
+                guest.shutdown();
+            }
+            if let Some(eng) = engine.as_mut() {
+                eng.reset_resources();
+            }
+            match boot_guest(&active) {
+                Ok(guest) => {
+                    runtime = Some(guest);
+                }
+                Err(error) => {
+                    dev.error = format!("VM reboot failed: {error}");
+                }
+            }
+        }
 
         let mut request = dev.poll();
         let op = request.as_ref().map(|r| r.command.op).or(match action {
@@ -288,6 +332,9 @@ unsafe fn run_app(dev: &mut dev::Host) -> ! {
                 if let Some(guest) = runtime.take() {
                     guest.shutdown();
                 }
+                if let Some(eng) = engine.as_mut() {
+                    eng.reset_resources();
+                }
                 match boot_guest(&active) {
                     Ok(guest) => {
                         runtime = Some(guest);
@@ -319,6 +366,9 @@ unsafe fn run_app(dev: &mut dev::Host) -> ! {
                 let req = request.take().unwrap();
                 if let Some(guest) = runtime.take() {
                     guest.shutdown();
+                }
+                if let Some(eng) = engine.as_mut() {
+                    eng.reset_resources();
                 }
                 let result = dev::exec_native(req.native_path.as_ref().unwrap());
                 runtime = boot_guest(&active).ok();

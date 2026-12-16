@@ -1,0 +1,96 @@
+// PS Vita GXM High-Throughput Single-Albedo / Vertex-Color PBR Fragment Shader.
+// Zero `discard` instructions so SGX543MP4+ ISP executes full hardware Hidden Surface Removal (HSR).
+// Skips unused Normal/MRAO/Emissive texture fetches (~2.5x faster USSE2 throughput).
+
+uniform sampler2D uAlbedo;
+uniform sampler2D uEnvMap;
+
+uniform float4 uCamPos;  // xyz = camPos, w = exposure
+uniform float4 uDirDir;  // xyz = normalized dir toward light
+uniform float4 uDirCol;  // rgb = color * intensity
+uniform float4 uPt0Pos;  // xyz = pos, w = decay
+uniform float4 uPt0Col;  // rgb = color
+uniform float4 uHemiSky;
+uniform float4 uHemiGnd;
+uniform float4 uFogCol;  // rgb = fog color, w = exp2 density^2 * log2(e)
+
+float4 main(
+    float2 vUv : TEXCOORD0,
+    float3 vWorld : TEXCOORD1,
+    float3 vNormal : TEXCOORD2,
+    float4 vEmissive : TEXCOORD3,
+    float4 vMaterial : TEXCOORD4,
+    float4 vColor : COLOR0) : COLOR
+{
+    float4 base = tex2D(uAlbedo, vUv);
+    base.rgb *= base.rgb;
+    base *= vColor;
+
+    float3 N = normalize(vNormal);
+    float3 Vvec = uCamPos.xyz - vWorld;
+    float distSq = dot(Vvec, Vvec);
+    float3 V = Vvec * rsqrt(max(distSq, 1e-4));
+
+    float rough = clamp(vMaterial.x, 0.05, 1.0);
+    float metal = clamp(vMaterial.y, 0.0, 1.0);
+    float envInt = vMaterial.z;
+    float oneMinusRough = 1.0 - rough;
+
+    float ndv = clamp(dot(N, V), 1e-4, 1.0);
+    float f1 = 1.0 - ndv;
+    float f2 = f1 * f1;
+    float fres = f2 * f2;
+
+    float3 F0 = lerp(float3(0.04, 0.04, 0.04), base.rgb, metal);
+    float3 F = lerp(F0, float3(1.0, 1.0, 1.0), fres);
+    float3 diffColor = base.rgb * (1.0 - metal);
+
+    // Hemisphere ambient
+    float hemiT = N.y * 0.5 + 0.5;
+    float3 hemiCol = lerp(uHemiGnd.rgb, uHemiSky.rgb, hemiT);
+    float3 col = diffColor * hemiCol;
+
+    // Fast octahedral/azimuth IBL reflection
+    if (envInt > 0.02) {
+        float3 R = N * (2.0 * ndv) - V;
+        float denom = abs(R.x) + abs(R.z) + 1e-4;
+        float rx = R.x / denom;
+        float eu = (R.z < 0.0) ? (-0.25 * rx + 0.75) : (0.25 * rx + 0.25);
+        float ev = -0.5 * R.y + 0.5;
+        float3 envSample = tex2D(uEnvMap, float2(eu, ev)).rgb;
+        envSample = envSample * envSample * envInt;
+        float3 Fenv = lerp(F0, max(float3(oneMinusRough, oneMinusRough, oneMinusRough), F0), fres);
+        col += lerp(envSample, hemiCol, rough) * Fenv;
+    }
+
+    // Directional light (fast power-of-2 specular)
+    float ndl = max(dot(N, uDirDir.xyz), 0.0);
+    float3 H = normalize(uDirDir.xyz + V);
+    float ndh = max(dot(N, H), 0.0);
+    float s2 = ndh * ndh;
+    float s4 = s2 * s2;
+    float s16 = (s4 * s4) * (s4 * s4);
+    float specD = lerp(s4 * 0.35, s16 * 2.4, oneMinusRough * oneMinusRough) * ndl;
+    col += (diffColor * ndl + F * specD) * uDirCol.rgb;
+
+    // Primary local point light
+    float3 L0 = uPt0Pos.xyz - vWorld;
+    float d2 = dot(L0, L0);
+    float att = 1.0 / (d2 * uPt0Pos.w + 1.0);
+    float ndl0 = max(dot(N, L0 * rsqrt(max(d2, 1e-4))), 0.0);
+    col += diffColor * (ndl0 * att) * uPt0Col.rgb;
+
+    // Emissive
+    col += vEmissive.rgb;
+
+    // Exposure + ACES Filmic Tone Mapping + gamma
+    col *= uCamPos.w;
+    col = (col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.1401);
+    col = sqrt(clamp(col, 1e-4, 1.0));
+
+    // Exp2 fog
+    float fogFactor = clamp(exp2(-distSq * uFogCol.w), 0.0, 1.0);
+    col = lerp(uFogCol.rgb, col, fogFactor);
+
+    return float4(col, base.a);
+}

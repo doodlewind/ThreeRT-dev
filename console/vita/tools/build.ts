@@ -3,8 +3,10 @@
 //   bun console/vita/tools/build.ts [--title=P25BFE5E2] [--debug] [--pocketjs=/path/to/pocketjs]
 import { createHash } from "node:crypto";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -60,10 +62,18 @@ mkdirSync(DIST_DIR, { recursive: true });
 // the PocketJS checkout so the PocketJS compiler resolves them without adding
 // PocketJS-specific dependencies to ThreeRT's root package.json.
 const consoleNodeModules = resolve(THREERT_ROOT, "console/node_modules");
-for (const [pkg, target] of [
+const androidNodeModules = resolve(THREERT_ROOT, "android/node_modules");
+const symlinks: Array<[string, string]> = [
   ["@pocketjs/framework", POCKETJS_ROOT],
   ["solid-js", join(POCKETJS_ROOT, "node_modules/solid-js")],
-] as const) {
+];
+if (existsSync(androidNodeModules)) {
+  for (const entry of readdirSync(androidNodeModules)) {
+    if (entry.startsWith(".")) continue;
+    symlinks.push([entry, join(androidNodeModules, entry)]);
+  }
+}
+for (const [pkg, target] of symlinks) {
   if (!existsSync(target)) {
     throw new Error(`Missing ${target}; run 'bun install' inside ${POCKETJS_ROOT}`);
   }
@@ -105,6 +115,21 @@ const application = prepareApplication(
   BUILD_DIR,
 );
 
+const defaultDevkit = existsSync(resolve(THREERT_ROOT, "../pocket-devkit/vita/tools/vita-usb.ts"))
+  ? resolve(THREERT_ROOT, "../pocket-devkit")
+  : resolve(THREERT_ROOT, "../../pocket-devkit");
+const DEVKIT_ROOT = resolve(
+  args.find((a) => a.startsWith("--devkit="))?.slice("--devkit=".length) ??
+    process.env.POCKET_DEVKIT_ROOT ??
+    defaultDevkit,
+);
+const { prepareVitaUsb } = await import(join(DEVKIT_ROOT, "vita/tools/vita-usb.ts"));
+const usb = await prepareVitaUsb();
+const VPK_ASSETS_DIR = join(BUILD_DIR, "vpk-assets");
+rmSync(VPK_ASSETS_DIR, { recursive: true, force: true });
+mkdirSync(VPK_ASSETS_DIR, { recursive: true });
+cpSync(usb.driver, join(VPK_ASSETS_DIR, "pocket-usb.skprx"));
+
 const nativeBuild = createHash("sha256")
   .update("threert-vita-console:")
   .update(String(Date.now()))
@@ -116,10 +141,12 @@ const built = await buildVitaProgram({
     directory: PROGRAM_DIR,
     package: "threert-vita-console",
     unsafe: true,
+    assets: VPK_ASSETS_DIR,
     env: {
       POCKETJS_VITA_PLAN: application.planPath,
       POCKETJS_VITA_TITLE_ID: titleArg,
       POCKETJS_NATIVE_BUILD: nativeBuild,
+      POCKETJS_VITA_USB_STUB_DIR: usb.stubDir,
     },
   },
   profile,
@@ -130,6 +157,23 @@ const built = await buildVitaProgram({
   outputDirectory: BUILD_DIR,
   packageDirectory: DIST_DIR,
 });
+
+const vitasdk = process.env.VITASDK || `${process.env.HOME ?? ""}/vitasdk`;
+const velfPath = join(
+  PROGRAM_DIR,
+  "target/armv7-sony-vita-newlibeabihf",
+  release ? "release" : "debug",
+  "threert-vita-console.velf",
+);
+if (existsSync(velfPath) && existsSync(join(vitasdk, "bin/vita-make-fself"))) {
+  const fself = Bun.spawnSync(
+    [join(vitasdk, "bin/vita-make-fself"), "-c", velfPath, built.self],
+    { stdout: "inherit", stderr: "inherit" },
+  );
+  if (fself.exitCode !== 0) {
+    throw new Error("vita-make-fself -c compression failed");
+  }
+}
 
 const selfBytes = readFileSync(built.self);
 const selfSha256 = createHash("sha256").update(selfBytes).digest("hex");

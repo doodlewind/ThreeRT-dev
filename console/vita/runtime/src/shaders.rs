@@ -12,6 +12,10 @@ const CACHE_DIR: &str = "ux0:/data/vita-three/gxp";
 pub struct ShaderBinaries {
     pub pbr_v: Vec<u8>,
     pub pbr_f: Vec<u8>,
+    pub pbr_fast_f: Vec<u8>,
+    pub unlit_tex_f: Vec<u8>,
+    pub cutout_f: Vec<u8>,
+    pub proc_surface_f: Vec<u8>,
     pub earth_f: Vec<u8>,
     pub atmo_f: Vec<u8>,
     pub sky_v: Vec<u8>,
@@ -29,6 +33,10 @@ pub struct ShaderBinaries {
 
 const PBR_V_SRC: &str = include_str!("../shaders/pbr_v.cg");
 const PBR_F_SRC: &str = include_str!("../shaders/pbr_f.cg");
+const PBR_FAST_F_SRC: &str = include_str!("../shaders/pbr_fast_f.cg");
+const UNLIT_TEX_F_SRC: &str = include_str!("../shaders/unlit_tex_f.cg");
+const CUTOUT_F_SRC: &str = include_str!("../shaders/cutout_f.cg");
+const PROC_SURFACE_F_SRC: &str = include_str!("../shaders/proc_surface_f.cg");
 const EARTH_F_SRC: &str = include_str!("../shaders/earth_f.cg");
 const ATMO_F_SRC: &str = include_str!("../shaders/atmo_f.cg");
 const SKY_V_SRC: &str = include_str!("../shaders/sky_v.cg");
@@ -46,7 +54,7 @@ const BLOOM_COMP_F_SRC: &str = include_str!("../shaders/bloom_comp_f.cg");
 
 fn source_hash(name: &str, src: &str) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(b"vita-three-v1:");
+    hasher.update(b"vita-three-v2:");
     hasher.update(name.as_bytes());
     hasher.update(b":");
     hasher.update(src.as_bytes());
@@ -93,6 +101,10 @@ pub fn load_all() -> Result<ShaderBinaries, String> {
 
     let pbr_v = compile_or_load(&mut compiler, "pbr_v.cg", Stage::Vertex, PBR_V_SRC, &mut cache_hits, &mut compiled_count)?;
     let pbr_f = compile_or_load(&mut compiler, "pbr_f.cg", Stage::Fragment, PBR_F_SRC, &mut cache_hits, &mut compiled_count)?;
+    let pbr_fast_f = compile_or_load(&mut compiler, "pbr_fast_f.cg", Stage::Fragment, PBR_FAST_F_SRC, &mut cache_hits, &mut compiled_count)?;
+    let unlit_tex_f = compile_or_load(&mut compiler, "unlit_tex_f.cg", Stage::Fragment, UNLIT_TEX_F_SRC, &mut cache_hits, &mut compiled_count)?;
+    let cutout_f = compile_or_load(&mut compiler, "cutout_f.cg", Stage::Fragment, CUTOUT_F_SRC, &mut cache_hits, &mut compiled_count)?;
+    let proc_surface_f = compile_or_load(&mut compiler, "proc_surface_f.cg", Stage::Fragment, PROC_SURFACE_F_SRC, &mut cache_hits, &mut compiled_count)?;
     let earth_f = compile_or_load(&mut compiler, "earth_f.cg", Stage::Fragment, EARTH_F_SRC, &mut cache_hits, &mut compiled_count)?;
     let atmo_f = compile_or_load(&mut compiler, "atmo_f.cg", Stage::Fragment, ATMO_F_SRC, &mut cache_hits, &mut compiled_count)?;
     let sky_v = compile_or_load(&mut compiler, "sky_v.cg", Stage::Vertex, SKY_V_SRC, &mut cache_hits, &mut compiled_count)?;
@@ -115,6 +127,10 @@ pub fn load_all() -> Result<ShaderBinaries, String> {
     Ok(ShaderBinaries {
         pbr_v,
         pbr_f,
+        pbr_fast_f,
+        unlit_tex_f,
+        cutout_f,
+        proc_surface_f,
         earth_f,
         atmo_f,
         sky_v,
