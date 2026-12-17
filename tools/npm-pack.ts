@@ -1,5 +1,6 @@
-// The npm packages: @threert/scene, @threert/gameplay and @threert/voxel as they are published, in out/npm/<name>/.
-//   node tools/npm-pack.ts                      build and check all three
+// The npm packages: @threert/scene, @threert/gameplay, @threert/voxel and @threert/three as they are published, in
+// out/npm/<name>/.
+//   node tools/npm-pack.ts                      build and check all four
 //   node tools/npm-pack.ts --publish [--tag t]  then publish the ones whose version npm does not have yet (the npm
 //                                               workflow does; from a terminal npm asks for the account's second factor)
 //   node tools/npm-pack.ts --version x.y.z      another version than the root package.json's (a trial; not written back)

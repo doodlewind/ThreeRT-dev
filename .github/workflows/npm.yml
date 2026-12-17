@@ -1,11 +1,13 @@
-# Publishes @threert/scene, @threert/gameplay and @threert/voxel to npm, when asked (Actions -> npm -> Run workflow),
-# from main: the version in the root package.json, built and checked by tools/npm-pack.ts. A package whose version npm
-# already has is skipped, so a run after a failed one finishes it, and a second run changes nothing. To release:
-# raise "version" in the root package.json in a PR, merge it, run this.
+# Publishes @threert/scene, @threert/gameplay, @threert/voxel and @threert/three to npm, when asked (Actions -> npm
+# -> Run workflow), from main: the version in the root package.json, built and checked by tools/npm-pack.ts. A
+# package whose version npm already has is skipped, so a run after a failed one finishes it, and a second run changes
+# nothing. To release: raise "version" in the root package.json in a PR, merge it, run this.
 #
 # No token: npm trusts this workflow of this repository (each package's Settings -> Trusted publishing on npmjs.com:
 # meshy-dev/ThreeRT, npm.yml), and signs what it publishes with where it was built (provenance). That needs a
-# GitHub-hosted runner and `id-token: write`.
+# GitHub-hosted runner and `id-token: write`. npm sets up trusted publishing only for a package it already has: a new
+# package's first version is published from a terminal (node tools/npm-pack.ts, then npm publish in out/npm/<name>),
+# and this workflow skips it.
 name: npm
 
 on:
