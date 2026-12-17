@@ -15,7 +15,7 @@ export const MATERIAL_SHADER_KEY = "__threertShader";
  * Path-tracing compatible `PMREMGenerator` replacement for Three.js.
  *
  * - `fromEquirectangular(tex)` returns a `WebGLRenderTarget` whose `.texture` points back to `tex`,
- *   allowing `ThreeRTRenderer` to feed the full-resolution equirectangular HDRI directly into the path tracer's
+ *   allowing `PathTracedRenderer` to feed the full-resolution equirectangular HDRI directly into the path tracer's
  *   multiple-importance-sampled (MIS) sky table without pre-convolving or clamping it.
  * - `fromScene(envScene)` (e.g. `new RoomEnvironment()`) analytically raycasts `envScene`'s meshes and lights into
  *   a linear HDR `FloatType` equirectangular `DataTexture`, giving authentic studio softbox reflections and GI.
@@ -312,7 +312,7 @@ export interface SkyAtmosphereOptions {
 
 /**
  * Physical Earth clear-sky & aerial-perspective atmosphere node for Three.js scenes
- * (Bruneton & Neyret 2008 / Hillaire 2020), evaluated natively by `ThreeRTRenderer`.
+ * (Bruneton & Neyret 2008 / Hillaire 2020), evaluated natively by `PathTracedRenderer`.
  */
 export class ThreeRTSkyAtmosphere extends THREE.Object3D {
   override readonly type: string = "ThreeRTSkyAtmosphere";
@@ -364,7 +364,7 @@ export interface VolumeOptions {
 
 /**
  * Bounded participating medium (`box` or `sphere` in local `[-0.5, 0.5]^3` scaled by `object.scale`)
- * delta-tracked natively by `ThreeRTRenderer`.
+ * delta-tracked natively by `PathTracedRenderer`.
  */
 export class ThreeRTVolume extends THREE.Object3D {
   override readonly type: string = "ThreeRTVolume";
@@ -418,7 +418,7 @@ export interface AttachedMaterialShader {
 
 /**
  * Attaches a ThreeRT WGSL `MaterialFunction` to any `THREE.Material` (`MeshStandardMaterial` / `MeshPhysicalMaterial`).
- * Standard Three.js renderers ignore `userData`, while `ThreeRTRenderer` compiles and evaluates the WGSL at every ray hit.
+ * Standard Three.js renderers ignore `userData`, while `PathTracedRenderer` compiles and evaluates the WGSL at every ray hit.
  */
 export function attachMaterialFunction<T extends THREE.Material>(material: T, spec: MaterialFunctionSpec): T {
   const params = new Array<number>(32).fill(0);

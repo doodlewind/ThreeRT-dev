@@ -19,10 +19,10 @@ The desktop `webgpu` build stays independent of both native scene renderers. Run
 
 | | **`path`** (Path Tracer) | **`webgpu`** (WebGPU rasterization on macOS, Linux and the Windows development host) |
 |---|---|---|
-| Keeps of three.js | unmodified `three.js` scene graph + loaders/addons via `@threert/three` (`ThreeRTRenderer`), **or** `@threert/scene` | three.js and its `WebGPURenderer`, unchanged |
+| Keeps of three.js | unmodified `three.js` scene graph + loaders/addons via `@threert/three/path` (`PathTracedRenderer`), **or** `@threert/scene` | three.js and its `WebGPURenderer`, unchanged |
 | Replaces | three.js's raster renderer (`WebGLRenderer` / `WebGPURenderer`) | the browser |
 | What draws | ThreeRT's wgpu compute path tracer: hardware ray queries, OIDN, DLSS / MetalFX, the physical sky, equirectangular HDRI MIS, and post chain | three.js r187's own `WebGPURenderer`, running natively: `navigator.gpu` implemented over wgpu inside the engine's JavaScript guest |
-| Scene code | plain `three.js` (`GLTFLoader`, `HDRLoader`, `OrbitControls`, `SkinnedMesh`, `InstancedMesh`) with `ThreeRTRenderer`, or `@threert/scene` | plain `three.js` + TSL node materials |
+| Scene code | plain `three.js` (`GLTFLoader`, `HDRLoader`, `OrbitControls`, `SkinnedMesh`, `InstancedMesh`) with `PathTracedRenderer`, or `@threert/scene` | plain `three.js` + TSL node materials |
 | GPU | ray-tracing hardware (Apple M-series, RTX, RDNA2+) | any GPU wgpu supports (Metal, Vulkan, D3D12) |
 | Interface | the game HUD (`docs/RUNTIME.md` "HUD") | PocketJS (Solid JSX + Tailwind) drawn by PocketJS's wgpu renderer over the 3D frame |
 | Footprint | the ThreeRT clients | 9.9 MB installed, 4.5 MB to download (Pocket Island desktop app, measured below) |
@@ -57,7 +57,7 @@ at a fraction of a browser's size and power:
 ```text
 renderer/                      threert-render        (path tracer crate: BVH, kernels, HDRI/sky baker, LiveCore;
                                                      its scripts' 2D canvas and HUD draw with threert-canvas2d-core)
-packages/three/                @threert/three        (`ThreeRTRenderer` layer for vanilla Three.js scene graphs +
+packages/three/                @threert/three        (`PathTracedRenderer` layer for vanilla Three.js scene graphs +
                                                       `PMREMGenerator`, `ThreeRTSkyAtmosphere`, `ThreeRTVolume`)
 path/                          threert-path          JavaScriptCore host bridging `runtime/` + `LiveCore` zero-copy
                                path/js/              JS path-tracer runtime entrypoint (`__engine`, `blob:`/`fetch`)

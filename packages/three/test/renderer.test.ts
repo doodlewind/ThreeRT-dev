@@ -12,7 +12,7 @@ import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import {
   PMREMGenerator,
-  ThreeRTRenderer,
+  PathTracedRenderer,
   ThreeRTSkyAtmosphere,
   ThreeRTVolume,
   attachMaterialFunction,
@@ -179,7 +179,7 @@ class RecordingPathEngine implements PathEngine {
 
 test("incremental THREE.Scene sync sends zero updates on stationary second frame", () => {
   const engine = new RecordingPathEngine();
-  const renderer = new ThreeRTRenderer({ engine });
+  const renderer = new PathTracedRenderer({ engine });
   renderer.setSize(800, 600);
   renderer.toneMappingExposure = 1.25;
 
@@ -243,7 +243,7 @@ test("incremental THREE.Scene sync sends zero updates on stationary second frame
 
 test("sheared hierarchy dispatches explicit 4x4 engine.matrix without decomposition error", () => {
   const engine = new RecordingPathEngine();
-  const renderer = new ThreeRTRenderer({ engine });
+  const renderer = new PathTracedRenderer({ engine });
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 50);
@@ -270,7 +270,7 @@ test("sheared hierarchy dispatches explicit 4x4 engine.matrix without decomposit
 
 test("SkinnedMesh and morph targets deform vertices and update in place", () => {
   const engine = new RecordingPathEngine();
-  const renderer = new ThreeRTRenderer({ engine });
+  const renderer = new PathTracedRenderer({ engine });
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
 
@@ -332,7 +332,7 @@ test("SkinnedMesh and morph targets deform vertices and update in place", () => 
 
 test("InstancedMesh, Points, LineSegments, HDRI PMREMGenerator, and ThreeRT addons sync cleanly", () => {
   const engine = new RecordingPathEngine();
-  const renderer = new ThreeRTRenderer({ engine });
+  const renderer = new PathTracedRenderer({ engine });
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 100);
 
@@ -396,7 +396,7 @@ test("InstancedMesh, Points, LineSegments, HDRI PMREMGenerator, and ThreeRT addo
 
 test("the sprites of a material are one particle system, a row each that the sprite keeps", () => {
   const engine = new RecordingPathEngine();
-  const renderer = new ThreeRTRenderer({ engine });
+  const renderer = new PathTracedRenderer({ engine });
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 100);
   camera.position.set(0, 0, 5);
@@ -496,7 +496,7 @@ test("the sprites of a material are one particle system, a row each that the spr
 
 test("a THREE.Points is one particle system: a quad a point of three.js's size, where the points are and which are drawn in place", () => {
   const engine = new RecordingPathEngine();
-  const renderer = new ThreeRTRenderer({ engine });
+  const renderer = new PathTracedRenderer({ engine });
   renderer.setSize(800, 400, false);
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(60, 2, 0.1, 100);
@@ -600,7 +600,7 @@ test("a THREE.Points is one particle system: a quad a point of three.js's size, 
 
 test("a fat line whose width is in pixels is one particle system: a quad a segment that the view places, cut to the segment where it is shaded", () => {
   const engine = new RecordingPathEngine();
-  const renderer = new ThreeRTRenderer({ engine });
+  const renderer = new PathTracedRenderer({ engine });
   renderer.setSize(800, 400, false);
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(60, 2, 0.1, 100);
@@ -727,7 +727,7 @@ test("a fat line whose width is in pixels is one particle system: a quad a segme
 
 test("a THREE.Line, a LineSegments and a LineLoop are particle systems of the lines' function: a quad a segment between its vertices, one pixel of the picture wide", () => {
   const engine = new RecordingPathEngine();
-  const renderer = new ThreeRTRenderer({ engine });
+  const renderer = new PathTracedRenderer({ engine });
   renderer.setPixelRatio(2);
   renderer.setSize(800, 400, false);
   const scene = new THREE.Scene();
@@ -885,7 +885,7 @@ test("a THREE.Line, a LineSegments and a LineLoop are particle systems of the li
 
 test("a fat line whose width is in the world's units is round tubes that stand; a dashed one is bands the view places", () => {
   const engine = new RecordingPathEngine();
-  const renderer = new ThreeRTRenderer({ engine });
+  const renderer = new PathTracedRenderer({ engine });
   renderer.setSize(800, 400, false);
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(60, 2, 0.1, 100);
@@ -969,7 +969,7 @@ test("a fat line whose width is in the world's units is round tubes that stand; 
 
 test("an object made again as another kind keeps what the engine keeps of it: shown the frame it changes", () => {
   const engine = new RecordingPathEngine();
-  const renderer = new ThreeRTRenderer({ engine });
+  const renderer = new PathTracedRenderer({ engine });
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 100);
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial());
@@ -1004,7 +1004,7 @@ test("an object made again as another kind keeps what the engine keeps of it: sh
 
 test("the picture's look is three.js's renderer properties unless the preset's is asked for", () => {
   const engine = new RecordingPathEngine();
-  const renderer = new ThreeRTRenderer({ engine });
+  const renderer = new PathTracedRenderer({ engine });
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 100);
   scene.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial()));
@@ -1062,7 +1062,7 @@ test("the picture's look is three.js's renderer properties unless the preset's i
 
   // The application's own overrides are over that: a bloom it asks for, with three.js's tone mapping.
   const bloomEngine = new RecordingPathEngine();
-  const bloom = new ThreeRTRenderer({ engine: bloomEngine, presetOverrides: { native: { maxBounces: 6 }, post: { bloom: { intensity: 0.4 } } } });
+  const bloom = new PathTracedRenderer({ engine: bloomEngine, presetOverrides: { native: { maxBounces: 6 }, post: { bloom: { intensity: 0.4 } } } });
   bloom.toneMapping = THREE.AgXToneMapping;
   bloom.render(scene, camera);
   assert.deepEqual(bloomEngine.lastSettings!.overrides, { native: { maxBounces: 6 }, post: { tonemapper: { type: "agx" }, bloom: { intensity: 0.4 }, vignette: 0 } });
@@ -1080,7 +1080,7 @@ test("the picture's look is three.js's renderer properties unless the preset's i
 
   // `look: "preset"`: the preset's post chain as it is. `toneMapping` is not read; the exposure is.
   const filmEngine = new RecordingPathEngine();
-  const film = new ThreeRTRenderer({ engine: filmEngine, look: "preset" });
+  const film = new PathTracedRenderer({ engine: filmEngine, look: "preset" });
   film.toneMapping = THREE.AgXToneMapping;
   film.toneMappingExposure = 2;
   film.render(scene, camera);

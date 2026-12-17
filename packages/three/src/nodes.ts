@@ -4,7 +4,7 @@
 //   water.colorNode = mix(deep, white, rayTraced(foamFromSceneDepth, foamFromHeight));
 //
 // This entry loads three.js's node system and nothing of this package's renderer: the same source is drawn by
-// three.js's own `WebGPURenderer` (a preview in a browser) and path traced by `ThreeRTRenderer`.
+// three.js's own `WebGPURenderer` (a preview in a browser) and path traced by `PathTracedRenderer`.
 //
 // Where a rasterizer evaluates a material there is a pixel: the scene's depth and colour behind it, derivatives
 // across the screen. A ray's hit has none of them, and no node can be compiled from what is not there. What stands
@@ -54,7 +54,7 @@ export class RayTracedNode extends Node {
 
 /**
  * `raster` where a rasterizer draws the material (three.js's `WebGPURenderer`), `traced` where the path tracer
- * does (`ThreeRTRenderer`). Both are needed, and of the same type: where one of them has nothing to add, a value
+ * does (`PathTracedRenderer`). Both are needed, and of the same type: where one of them has nothing to add, a value
  * that changes nothing (`float(0)`, `positionLocal`).
  *
  * For what a ray's hit does not have (the scene's depth and colour, `screenUV`, `dFdx` / `fwidth`): the compiler

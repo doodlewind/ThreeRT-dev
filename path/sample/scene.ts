@@ -1,18 +1,18 @@
 // Authentic vanilla Three.js r187 path-traced studio showcase for ThreeRT (`--renderer path`).
 // Uses unmodified `three`, official `GLTFLoader`, `RoomEnvironment`, `OrbitControls`, `InstancedMesh`,
 // `MeshPhysicalMaterial` (transmission glass & clearcoat metal), `RectAreaLight`, and live `CanvasTexture`,
-// rendered natively on hardware ray tracing via `ThreeRTRenderer` (`@threert/three`).
+// rendered natively on hardware ray tracing via `PathTracedRenderer` (`@threert/three/path`).
 
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { PMREMGenerator, ThreeRTRenderer } from "@threert/three";
+import { PMREMGenerator, PathTracedRenderer } from "@threert/three/path";
 
 declare const __threertGpuCanvas: HTMLCanvasElement;
 
 async function main() {
-  const renderer = new ThreeRTRenderer({
+  const renderer = new PathTracedRenderer({
     canvas: __threertGpuCanvas,
     antialias: true,
     preset: "cinematic",

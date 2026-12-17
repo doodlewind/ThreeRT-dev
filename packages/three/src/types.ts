@@ -330,7 +330,7 @@ export interface SyncStats {
   removed: number;
 }
 
-export interface ThreeRTRendererParameters {
+export interface PathTracedRendererParameters {
   /** Target canvas (`globalThis.__threertGpuCanvas` in native ThreeRT hosts, or a browser `<canvas>`). */
   canvas?: HTMLCanvasElement | OffscreenCanvas | null;
   /** Accepted for `THREE.WebGLRenderer` / `THREE.WebGPURenderer` constructor compatibility. */
@@ -507,3 +507,6 @@ export interface NodeMaterialContext {
 }
 
 export type NodeMaterialCompiler = (material: import("three").Material, context?: NodeMaterialContext) => CompiledNodeMaterial;
+
+/** @deprecated The former name of `PathTracedRendererParameters`. */
+export type ThreeRTRendererParameters = PathTracedRendererParameters;

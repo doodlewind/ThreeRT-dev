@@ -1,4 +1,4 @@
-// `ThreeRTRenderer` (`PathTracingRenderer`): drop-in native hardware path-tracing renderer layer
+// `PathTracedRenderer` (`@threert/three/path`): drop-in native hardware path-tracing renderer layer
 // for vanilla Three.js (`import * as THREE from "three"`).
 //
 // Keeps the full Three.js scene graph, loaders (`GLTFLoader`, `HDRLoader`, `EXRLoader`, `TextureLoader`),
@@ -40,7 +40,7 @@ import type {
   SettingsDesc,
   SkyDesc,
   SyncStats,
-  ThreeRTRendererParameters,
+  PathTracedRendererParameters,
   Vec2,
   Vec3,
 } from "./types.ts";
@@ -102,7 +102,7 @@ const ON_POINT_SPRITE: NodeMaterialContext = { particles: { center: false, rect:
 const LINE_NODE_SLOTS = ["colorNode", "opacityNode", "offsetNode", "dashScaleNode", "dashSizeNode", "gapSizeNode", "positionNode", "fragmentNode", "outputNode"] as const;
 
 /**
- * What an object that is drawn as quads of its own particle system is made with (`ThreeRTRenderer.quadSystem`,
+ * What an object that is drawn as quads of its own particle system is made with (`PathTracedRenderer.quadSystem`,
  * `pointSystem`). `element`, `version`: which element of the geometry's attributes a particle is, where it is not
  * the one of its number (the points of an indexed geometry), and what changes when that does.
  */
@@ -192,7 +192,7 @@ function resolveDefaultEngine(): PathEngine {
   const g = globalThis as { __engine?: PathEngine };
   if (!g.__engine) {
     throw new Error(
-      "ThreeRTRenderer: globalThis.__engine is not installed. Run inside ThreeRT's path runtime (`threert-path`), load `renderer/web` wasm, or pass `{ engine }` explicitly.",
+      "PathTracedRenderer: globalThis.__engine is not installed. Run inside ThreeRT's path runtime (`threert-path`), load `renderer/web` wasm, or pass `{ engine }` explicitly.",
     );
   }
   return g.__engine;
@@ -217,7 +217,9 @@ function mergeOverrides(base: Record<string, unknown>, over: Record<string, unkn
   return out;
 }
 
-export class ThreeRTRenderer {
+export class PathTracedRenderer {
+  readonly isPathTracedRenderer = true as const;
+  /** Set by ThreeRT's other renderers too (Android's raster one): a renderer of ThreeRT's, of either kind. */
   readonly isThreeRTRenderer = true as const;
   readonly domElement: HTMLCanvasElement | OffscreenCanvas;
 
@@ -237,7 +239,7 @@ export class ThreeRTRenderer {
   exposureMode: "manual" | "auto";
   preset: PresetName;
   presetOverrides: Record<string, unknown> | undefined;
-  /** Where the picture's look comes from (`ThreeRTRendererParameters.look`). */
+  /** Where the picture's look comes from (`PathTracedRendererParameters.look`). */
   look: "three" | "preset";
 
   /** Accepted for `THREE.WebGLRenderer` / `THREE.WebGPURenderer` compatibility; path tracing always traces shadows. */
@@ -322,7 +324,7 @@ export class ThreeRTRenderer {
   private readonly trsBuf = new Float32Array(10);
   private readonly matHotScratch = new Float64Array(HOT_MATERIAL_FLOATS);
 
-  constructor(parameters: ThreeRTRendererParameters = {}) {
+  constructor(parameters: PathTracedRendererParameters = {}) {
     this.engine = parameters.engine ?? resolveDefaultEngine();
     this.alpha = parameters.alpha ?? false;
     this.clearAlpha = this.alpha ? 0.0 : 1.0;
@@ -627,7 +629,7 @@ export class ThreeRTRenderer {
     if (!this.warnedToneMapping) {
       this.warnedToneMapping = true;
       const custom = this.toneMapping === THREE.CustomToneMapping;
-      console.warn(`ThreeRTRenderer: ${custom ? "CustomToneMapping is a GLSL function of the application's, which is not translated" : `toneMapping ${this.toneMapping} is not one this renderer knows`}; drawn as NoToneMapping`);
+      console.warn(`PathTracedRenderer: ${custom ? "CustomToneMapping is a GLSL function of the application's, which is not translated" : `toneMapping ${this.toneMapping} is not one this renderer knows`}; drawn as NoToneMapping`);
     }
     return "linear";
   }
@@ -1447,7 +1449,7 @@ export class ThreeRTRenderer {
     const vertexFn = moves ? (nodeShader?.vertex ?? null) : null;
     if (nodeShader?.vertex && !moves && !this.unmovedWarned.has(mat.uuid)) {
       this.unmovedWarned.add(mat.uuid);
-      console.warn(`ThreeRTRenderer: positionNode of the node material "${mat.name || mat.type}" moves the vertices of a plain mesh only: an instanced, skinned or morphed mesh, points and lines are drawn where their geometry is.`);
+      console.warn(`PathTracedRenderer: positionNode of the node material "${mat.name || mat.type}" moves the vertices of a plain mesh only: an instanced, skinned or morphed mesh, points and lines are drawn where their geometry is.`);
     }
     if (vertexFn) {
       this.ensureVertexShader(vertexFn);
@@ -1550,14 +1552,14 @@ export class ThreeRTRenderer {
       try {
         compiled = this.nodeMaterials(mat, on);
       } catch (err) {
-        console.warn(`ThreeRTRenderer: the node material "${mat.name || mat.type}" could not be compiled (${String((err as Error)?.message ?? err)}): its standard material is drawn.`);
+        console.warn(`PathTracedRenderer: the node material "${mat.name || mat.type}" could not be compiled (${String((err as Error)?.message ?? err)}): its standard material is drawn.`);
       }
       for (const d of compiled?.dropped ?? []) {
         // (What a slot's nodes read and a hit does not have is the material's to stand in for: the warning names the way.)
         const way = d.alternative === true ? ` Where the path tracer is to have a node of its own in its place: rayTraced(raster, traced) of "@threert/three/nodes".` : "";
         // (A slot that says where quads are is their particle function's: without it they are placed as a plain sprite is.)
         const without = compiled?.particle && /^(position|scale|rotation|size)Node$/.test(d.slot) ? "the quads are placed without it" : "the standard material shows there";
-        console.warn(`ThreeRTRenderer: ${d.slot} of the node material "${mat.name || mat.type}" is not compiled (it needs ${d.needs.join("; ")}): ${without}.${way}`);
+        console.warn(`PathTracedRenderer: ${d.slot} of the node material "${mat.name || mat.type}" is not compiled (it needs ${d.needs.join("; ")}): ${without}.${way}`);
       }
       bound = { version: mat.version, compiled: compiled !== null && compiled.used.length > 0 ? compiled : null, report: compiled };
       this.nodeShaders.set(key, bound);
@@ -1705,7 +1707,7 @@ export class ThreeRTRenderer {
     const set = LINE_NODE_SLOTS.filter((slot) => (mat as unknown as Record<string, unknown>)[slot] != null);
     if (set.length === 0) return;
     this.lineNodesWarned.add(mat.uuid);
-    console.warn(`ThreeRTRenderer: ${set.join(", ")} of the line material "${mat.name || mat.type}" ${set.length > 1 ? "are" : "is"} not compiled: a line is drawn by its material's properties (color, ${fat ? "linewidth, " : ""}the dashes, vertexColors, opacity).`);
+    console.warn(`PathTracedRenderer: ${set.join(", ")} of the line material "${mat.name || mat.type}" ${set.length > 1 ? "are" : "is"} not compiled: a line is drawn by its material's properties (color, ${fat ? "linewidth, " : ""}the dashes, vertexColors, opacity).`);
   }
 
   /**
@@ -2051,4 +2053,11 @@ export class ThreeRTRenderer {
   }
 }
 
-export { ThreeRTRenderer as PathTracingRenderer };
+/** @deprecated The former name of `PathTracedRenderer`, kept so that code written for it still runs. */
+export const ThreeRTRenderer = PathTracedRenderer;
+/** @deprecated The former name of `PathTracedRenderer`, kept so that code written for it still runs. */
+export type ThreeRTRenderer = PathTracedRenderer;
+/** @deprecated An earlier name of `PathTracedRenderer`. */
+export const PathTracingRenderer = PathTracedRenderer;
+/** @deprecated An earlier name of `PathTracedRenderer`. */
+export type PathTracingRenderer = PathTracedRenderer;

@@ -1,16 +1,26 @@
 # @threert/three
 
-Hardware path-tracing renderer layer (`ThreeRTRenderer`) for unmodified vanilla [Three.js](https://threejs.org/) (`three >= 0.155.0`).
+Hardware path-tracing renderer layer (`PathTracedRenderer`) for unmodified vanilla [Three.js](https://threejs.org/) (`three >= 0.155.0`).
 
 [![license](https://img.shields.io/npm/l/@threert/three)](https://github.com/meshy-dev/ThreeRT/blob/main/LICENSE)
 
-Instead of rewriting a scene against a custom scene graph, import standard `three` and its official addons (`GLTFLoader`, `HDRLoader`, `EXRLoader`, `OrbitControls`, `RoomEnvironment`, `AnimationMixer`) and hand `scene` and `camera` to `ThreeRTRenderer`. ThreeRT diffs the live `THREE.Scene` into its hardware-accelerated BVH (`TLAS` / `BLAS`) and path-traces indirect bounce light, soft area shadows, glossy/mirror reflections, dielectric glass refraction, skeletal deformations, and physical sky atmospheres in real time.
+Instead of rewriting a scene against a custom scene graph, import standard `three` and its official addons (`GLTFLoader`, `HDRLoader`, `EXRLoader`, `OrbitControls`, `RoomEnvironment`, `AnimationMixer`) and hand `scene` and `camera` to `PathTracedRenderer`. ThreeRT diffs the live `THREE.Scene` into its hardware-accelerated BVH (`TLAS` / `BLAS`) and path-traces indirect bounce light, soft area shadows, glossy/mirror reflections, dielectric glass refraction, skeletal deformations, and physical sky atmospheres in real time.
 
 ## Install
 
 ```bash
 npm install three @threert/three
 ```
+
+## Entry points
+
+| Import | What it is |
+|---|---|
+| `@threert/three/path` | `PathTracedRenderer`: the full path tracer, in place of `THREE.WebGLRenderer`. `@threert/three` exports the same. |
+| `@threert/three/tsl` | The same renderer with three.js node materials (TSL) compiled. |
+| `@threert/three/hybrid` | Ray-traced lighting added to three.js's own `WebGPURenderer`. |
+
+`PathTracedRenderer` was called `ThreeRTRenderer` before. The old name still works and is marked deprecated.
 
 ## Native WebGPU hybrid pass
 
@@ -47,9 +57,9 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { ThreeRTRenderer, PMREMGenerator } from "@threert/three";
+import { PathTracedRenderer, PMREMGenerator } from "@threert/three/path";
 
-const renderer = new ThreeRTRenderer({ antialias: true });
+const renderer = new PathTracedRenderer({ antialias: true });
 renderer.setPixelRatio(window.devicePixelRatio);
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping; // as with three.js: none unless one is set
@@ -88,10 +98,10 @@ renderer.toneMapping = THREE.AgXToneMapping;   // as in three.js
 renderer.toneMappingExposure = 1.2;
 
 // Lens effects are the engine's, asked for by the preset's settings:
-new ThreeRTRenderer({ presetOverrides: { post: { bloom: { intensity: 0.4 }, vignette: 0.3 } } });
+new PathTracedRenderer({ presetOverrides: { post: { bloom: { intensity: 0.4 }, vignette: 0.3 } } });
 
 // The engine's own film look (its filmic tone curve, bloom, a vignette), as its presets have it:
-new ThreeRTRenderer({ look: "preset" });
+new PathTracedRenderer({ look: "preset" });
 ```
 
 With `look: "preset"` the post chain is the preset's as it is: `toneMapping` is not read, and `toneMappingExposure`
@@ -229,9 +239,9 @@ node materials and their renderer in `three/webgpu`:
 ```ts
 import * as THREE from "three/webgpu";
 import { texture, uv, time, vec2, uniform, wgslFn, positionWorld, float, mix } from "three/tsl";
-import { ThreeRTRenderer } from "@threert/three/tsl";   // in place of THREE.WebGPURenderer
+import { PathTracedRenderer } from "@threert/three/tsl";   // in place of THREE.WebGPURenderer
 
-const renderer = new ThreeRTRenderer();
+const renderer = new PathTracedRenderer();
 
 const speed = uniform(0.1);
 const sign = new THREE.MeshStandardNodeMaterial();
@@ -246,7 +256,7 @@ speed.value = 0.25;   // a uniform's change is sent as a parameter: nothing is c
 
 It is the same renderer as `@threert/three`'s, with the compiler; that one goes without, so an application of
 standard materials does not load three.js's node system (433 KiB of 785, minified, in a one-box scene). The compiler
-can also be given by hand: `new ThreeRTRenderer({ nodeMaterials: compileNodeMaterial })`.
+can also be given by hand: `new PathTracedRenderer({ nodeMaterials: compileNodeMaterial })`.
 
 The same materials draw in three.js's own `WebGPURenderer`, so one scene can be previewed by a rasterizer and path
 traced here. Custom shading is TSL and WGSL only: GLSL (`ShaderMaterial`, `RawShaderMaterial`, `onBeforeCompile`) is
@@ -286,7 +296,7 @@ import { rayTraced } from "@threert/three/nodes";
 water.colorNode = mix(deep, white, rayTraced(foamFromSceneDepth, foamFromHeight));
 ```
 
-`rayTraced(raster, traced)` is its first node in three.js's own renderers and its second under `ThreeRTRenderer`.
+`rayTraced(raster, traced)` is its first node in three.js's own renderers and its second under `PathTracedRenderer`.
 Which one is decided when the material is compiled, as Unreal's `RayTracingQualitySwitchReplace` and Unity's
 Raytracing Quality keyword are, so the node not taken is not built: it costs nothing, and no slot is left to the
 standard material for what it reads. Both nodes are needed, of the same type; it goes anywhere in any slot, a
@@ -299,7 +309,7 @@ for the hits of rays; a function of the application's own can read it too:
 
 ## Architectural Boundaries
 
-Because `ThreeRTRenderer` evaluates global illumination over a unified hardware ray-tracing BVH rather than a rasterization draw-call pipeline:
+Because `PathTracedRenderer` evaluates global illumination over a unified hardware ray-tracing BVH rather than a rasterization draw-call pipeline:
 
 - Raster vertex/fragment shaders (`THREE.ShaderMaterial`, `THREE.RawShaderMaterial`, `onBeforeCompile`) are not executed. Custom shading is a node material (TSL, with `wgslFn` for WGSL by hand), whose surface slots are compiled into a material function ([above](#node-materials-tsl-and-wgsl)), or `attachMaterialFunction()` for a function written for the path tracer alone.
 - Multi-pass offscreen raster ping-pong targets (`THREE.WebGLRenderTarget` screen-space reflection/refraction/shadow-map passes) are unnecessary and treated as no-ops because shadows, reflections, refractions, and indirect bounce lighting are solved natively by the path tracer.

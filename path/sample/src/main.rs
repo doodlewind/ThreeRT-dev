@@ -1,6 +1,6 @@
 //! Native ThreeRT `--renderer path` Three.js host:
 //! Runs unmodified vanilla Three.js scenes (`import * as THREE from "three"`) rendered by
-//! `ThreeRTRenderer` (`@threert/three`) inside a JavaScriptCore realm over `threert-render` (`LiveCore`).
+//! `PathTracedRenderer` (`@threert/three/path`) inside a JavaScriptCore realm over `threert-render` (`LiveCore`).
 //!
 //! Supports both headless screenshot rendering (`--shot <out.png>`) and an interactive native window
 //! (`--window`, or default when `--shot` is omitted) with live mouse / wheel / keyboard forwarding for `OrbitControls`.

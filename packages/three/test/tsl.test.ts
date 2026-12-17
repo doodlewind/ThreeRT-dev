@@ -9,8 +9,8 @@ import {
   normalWorld, oneMinus, output, positionLocal, instanceIndex, modelViewMatrix, modelPosition, modelScale, modelWorldMatrixInverse, modelNormalMatrix, positionViewDirection, positionWorld, pow, range, reflectVector, screenUV, sin, step, texture, time, uniform, userData, uv, vec2, vec3,
   vec4, vertexColor, wgslFn,
 } from "three/tsl";
-import { ThreeRTRenderer, type MaterialDesc, type NodeMaterialContext, type NodeMaterialFrame, type ObjectDesc, type PathEngine } from "../src/index.ts";
-import { ThreeRTRenderer as NodeRenderer, compileNodeMaterial, hasNodeSlots } from "../src/tsl.ts";
+import { PathTracedRenderer, type MaterialDesc, type NodeMaterialContext, type NodeMaterialFrame, type ObjectDesc, type PathEngine } from "../src/index.ts";
+import { PathTracedRenderer as NodeRenderer, compileNodeMaterial, hasNodeSlots } from "../src/tsl.ts";
 import { RayTracedNode, rayTraced } from "../src/nodes.ts";
 import { readFileSync } from "node:fs";
 
@@ -385,7 +385,7 @@ test("the renderer compiles a node material once, sends its function and emissio
   const calls: { op: string; args: unknown[] }[] = [];
   const engine = new Proxy({}, { get: (_t, op) => (op === "then" ? undefined : (...args: unknown[]) => { calls.push({ op: String(op), args }); }) }) as unknown as PathEngine;
   let compiles = 0;
-  const renderer = new ThreeRTRenderer({ engine, nodeMaterials: (m) => { compiles++; return compileNodeMaterial(m); } });
+  const renderer = new PathTracedRenderer({ engine, nodeMaterials: (m) => { compiles++; return compileNodeMaterial(m); } });
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera();
   const power = uniform(3);
@@ -439,7 +439,7 @@ test("the renderer compiles a node material once, sends its function and emissio
 
   // Without a compiler a node material is the standard material it extends.
   calls.length = 0;
-  const plain = new ThreeRTRenderer({ engine });
+  const plain = new PathTracedRenderer({ engine });
   plain.render(scene, camera);
   assert.equal(calls.filter((c) => c.op === "shader").length, 0);
   assert.equal(plain.getNodeMaterialReport(material), null);
@@ -450,7 +450,7 @@ test("the renderer compiles a node material once, sends its function and emissio
   flatRed.colorNode = vec4(1, 0, 0, 1);
   const shownScene = new THREE.Scene();
   shownScene.add(new THREE.Mesh(new THREE.BoxGeometry(), flatRed));
-  new ThreeRTRenderer({ engine, nodeMaterials: compileNodeMaterial }).render(shownScene, camera);
+  new PathTracedRenderer({ engine, nodeMaterials: compileNodeMaterial }).render(shownScene, camera);
   const flatSent = calls.filter((c) => c.op === "material").map((c) => c.args[1] as MaterialDesc).find((d) => d.shader)!;
   assert.equal(flatSent.unlit, true);
   assert.deepEqual(flatSent.color, [1, 1, 1]);
@@ -463,7 +463,7 @@ test("the renderer compiles a node material once, sends its function and emissio
   painted.setAttribute("color", new THREE.BufferAttribute(new Float32Array(painted.getAttribute("position").count * 3).fill(0.5), 3));
   const colourScene = new THREE.Scene();
   colourScene.add(new THREE.Mesh(painted, reading), new THREE.Mesh(new THREE.BoxGeometry(), reading));
-  new ThreeRTRenderer({ engine, nodeMaterials: compileNodeMaterial }).render(colourScene, camera);
+  new PathTracedRenderer({ engine, nodeMaterials: compileNodeMaterial }).render(colourScene, camera);
   const colourSent = calls.filter((c) => c.op === "material").map((c) => c.args[1] as MaterialDesc).filter((d) => d.shader);
   assert.deepEqual(colourSent.map((d) => [d.vertexColorData === true, d.vertexColors === true]), [[true, false], [false, false]]);
 
@@ -478,7 +478,7 @@ test("the renderer compiles a node material once, sends its function and emissio
   for (let k = 0; k < 3; k++) crowd.setMatrixAt(k, new THREE.Matrix4().makeTranslation(k * 2, 0, 0));
   const crowdScene = new THREE.Scene();
   crowdScene.add(crowd);
-  const crowdRenderer = new ThreeRTRenderer({ engine, nodeMaterials: compileNodeMaterial });
+  const crowdRenderer = new PathTracedRenderer({ engine, nodeMaterials: compileNodeMaterial });
   crowdRenderer.render(crowdScene, camera);
   assert.match(String(calls.find((c) => c.op === "shader")!.args[1]), /hit\.custom\.xyz/);
   const sentInstances = calls.filter((c) => c.op === "instances");
@@ -499,7 +499,7 @@ test("the renderer compiles a node material once, sends its function and emissio
   const waving = standard((m) => { m.positionNode = positionLocal.add(vec3(0, lift, 0)); });
   const wavingScene = new THREE.Scene();
   wavingScene.add(new THREE.Mesh(new THREE.BoxGeometry(), waving));
-  const wavingRenderer = new ThreeRTRenderer({ engine, nodeMaterials: compileNodeMaterial });
+  const wavingRenderer = new PathTracedRenderer({ engine, nodeMaterials: compileNodeMaterial });
   wavingRenderer.render(wavingScene, camera);
   const vertexShaders = calls.filter((c) => c.op === "shader");
   assert.equal(vertexShaders.length, 1);
@@ -530,7 +530,7 @@ test("the renderer compiles a node material once, sends its function and emissio
   calls.length = 0;
   const nodes = new NodeRenderer({ engine });
   assert.equal(nodes.nodeMaterials, compileNodeMaterial);
-  assert.ok(nodes instanceof ThreeRTRenderer);
+  assert.ok(nodes instanceof PathTracedRenderer);
   console.warn = () => {};
   try { nodes.render(scene, camera); } finally { console.warn = warn; }
   assert.equal(calls.filter((c) => c.op === "shader").length, 1);
@@ -844,7 +844,7 @@ test("on a THREE.Points a quad is a vertex: where it is and every attribute a ro
 test("the renderer draws an object of a sprite node material as quads: a particle system of its own, parameters and data in place", () => {
   const calls: { op: string; args: unknown[] }[] = [];
   const engine = new Proxy({}, { get: (_t, op) => (op === "then" ? undefined : (...args: unknown[]) => { calls.push({ op: String(op), args }); }) }) as unknown as PathEngine;
-  const renderer = new ThreeRTRenderer({ engine, nodeMaterials: compileNodeMaterial });
+  const renderer = new PathTracedRenderer({ engine, nodeMaterials: compileNodeMaterial });
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera();
   const objects = () => calls.filter((c) => c.op === "object" && (c.args[1] as ObjectDesc).kind === "particles").map((c) => ({ id: c.args[0] as number, desc: c.args[1] as Extract<ObjectDesc, { kind: "particles" }> }));

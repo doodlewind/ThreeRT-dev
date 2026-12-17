@@ -2,7 +2,7 @@
 //!
 //! Connects the shared web-platform runtime (`threert-jsc`, `threert-rt`, `threert-canvas2d`, `threert-net`)
 //! directly to `threert-render`'s `World` and `LiveCore` path tracer so unmodified Three.js scenes
-//! rendered through `@threert/three` (`ThreeRTRenderer`) run natively with hardware ray tracing,
+//! rendered through `@threert/three/path` (`PathTracedRenderer`) run natively with hardware ray tracing,
 //! MetalFX / DLSS / OIDN reconstruction, and zero browser overhead.
 
 use std::cell::RefCell;

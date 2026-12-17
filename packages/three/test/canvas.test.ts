@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ThreeRTRenderer } from "../src/index.ts";
+import { PathTracedRenderer } from "../src/index.ts";
 import type { PathEngine } from "../src/index.ts";
 
 test("the canvas the renderer makes in a page is a block, as three.js's renderers make theirs; one it is given is left as it is", () => {
@@ -16,7 +16,7 @@ test("the canvas the renderer makes in a page is a block, as three.js's renderer
     },
   };
   try {
-    const renderer = new ThreeRTRenderer({ engine: {} as PathEngine });
+    const renderer = new PathTracedRenderer({ engine: {} as PathEngine });
     assert.equal(made.length, 1);
     assert.equal(made[0]!.tag, "canvas");
     assert.equal(renderer.domElement, made[0] as unknown);
@@ -26,7 +26,7 @@ test("the canvas the renderer makes in a page is a block, as three.js's renderer
     renderer.dispose();
 
     const given = { width: 0, height: 0, style: { display: "inline-block" } as Record<string, string> };
-    const own = new ThreeRTRenderer({ engine: {} as PathEngine, canvas: given as unknown as HTMLCanvasElement });
+    const own = new PathTracedRenderer({ engine: {} as PathEngine, canvas: given as unknown as HTMLCanvasElement });
     assert.equal(made.length, 1);
     assert.equal(given.style.display, "inline-block");
     own.dispose();

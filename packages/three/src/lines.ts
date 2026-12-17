@@ -383,7 +383,7 @@ export const LINES: readonly [CompiledParticleFunction, CompiledParticleFunction
 export const THIN_LINES: readonly [CompiledParticleFunction, CompiledParticleFunction] = [linesFunction(false, THIN), linesFunction(true, THIN)];
 
 /**
- * A material function of this layer's own, attached to a material that has none (`ThreeRTRenderer.syncMaterial`).
+ * A material function of this layer's own, attached to a material that has none (`PathTracedRenderer.syncMaterial`).
  * `cutout`: its opacity is where the surface is and is not: a material that does not blend is alpha-tested against
  * it.
  */

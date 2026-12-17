@@ -1,4 +1,4 @@
-// End-to-end GPU verification gate for `@threert/three` (`ThreeRTRenderer`) on the native JSC host (`path/`).
+// End-to-end GPU verification gate for `@threert/three/path` (`PathTracedRenderer`) on the native JSC host (`path/`).
 //   node tools/check-path-three.ts [--build]
 //
 // Verifies unmodified vanilla Three.js (`three` + `GLTFLoader` + `HDRLoader` + `RoomEnvironment` + `AnimationMixer`)
@@ -225,10 +225,10 @@ function makeSkinnedSceneCode(poseTime: number): string {
   return `
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { ThreeRTRenderer, ThreeRTSkyAtmosphere, attachMaterialFunction } from "@threert/three";
+import { PathTracedRenderer, ThreeRTSkyAtmosphere, attachMaterialFunction } from "@threert/three/path";
 
 async function main() {
-  const renderer = new ThreeRTRenderer({ antialias: true });
+  const renderer = new PathTracedRenderer({ antialias: true });
   renderer.setPixelRatio(window.devicePixelRatio || 1);
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.toneMappingExposure = 1.0;
@@ -364,10 +364,10 @@ await bundleScript(
   `
 import * as THREE from "three";
 import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
-import { ThreeRTRenderer } from "@threert/three";
+import { PathTracedRenderer } from "@threert/three/path";
 
 async function main() {
-  const renderer = new ThreeRTRenderer({ antialias: true });
+  const renderer = new PathTracedRenderer({ antialias: true });
   renderer.setPixelRatio(1);
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.toneMappingExposure = 1.0;
@@ -425,10 +425,10 @@ await bundleScript(
   `
 import * as THREE from "three/webgpu";
 import { texture, uv, vec2, vec3, vec4, float, uniform, wgslFn, screenUV, step, positionLocal, positionWorld, normalLocal, modelWorldMatrix, modelWorldMatrixInverse, modelNormalMatrix, mix, time } from "three/tsl";
-import { ThreeRTRenderer } from "@threert/three/tsl";
+import { PathTracedRenderer } from "@threert/three/tsl";
 import { rayTraced } from "@threert/three/nodes";
 
-const renderer = new ThreeRTRenderer({ antialias: true });
+const renderer = new PathTracedRenderer({ antialias: true });
 renderer.setPixelRatio(1);
 renderer.setSize(window.innerWidth, window.innerHeight);
 
@@ -611,9 +611,9 @@ await bundleScript(
   `
 import * as THREE from "three/webgpu";
 import { vec3, vec4, float, mix, step, instanceIndex, attribute, vertexColor } from "three/tsl";
-import { ThreeRTRenderer } from "@threert/three/tsl";
+import { PathTracedRenderer } from "@threert/three/tsl";
 
-const renderer = new ThreeRTRenderer({ antialias: true });
+const renderer = new PathTracedRenderer({ antialias: true });
 renderer.setPixelRatio(1);
 renderer.setSize(window.innerWidth, window.innerHeight);
 const scene = new THREE.Scene();
@@ -684,9 +684,9 @@ tslShot = join(outDir, "sprites.png");
 await bundleScript(
   `
 import * as THREE from "three";
-import { ThreeRTRenderer } from "@threert/three";
+import { PathTracedRenderer } from "@threert/three/path";
 
-const renderer = new ThreeRTRenderer({ antialias: true });
+const renderer = new PathTracedRenderer({ antialias: true });
 renderer.setPixelRatio(1);
 renderer.setSize(window.innerWidth, window.innerHeight);
 const scene = new THREE.Scene();
@@ -796,9 +796,9 @@ await bundleScript(
   `
 import * as THREE from "three/webgpu";
 import { vec2, vec3, vec4, float, step, uniform, uv, instanceIndex, instancedBufferAttribute, attribute, userData, range } from "three/tsl";
-import { ThreeRTRenderer } from "@threert/three/tsl";
+import { PathTracedRenderer } from "@threert/three/tsl";
 
-const renderer = new ThreeRTRenderer({ antialias: true });
+const renderer = new PathTracedRenderer({ antialias: true });
 renderer.setPixelRatio(1);
 renderer.setSize(window.innerWidth, window.innerHeight);
 const scene = new THREE.Scene();
@@ -951,9 +951,9 @@ await bundleScript(
   `
 import * as THREE from "three/webgpu";
 import { vec2, vec3, vec4, float, step, uniform, instanceIndex, attribute, positionLocal } from "three/tsl";
-import { ThreeRTRenderer } from "@threert/three/tsl";
+import { PathTracedRenderer } from "@threert/three/tsl";
 
-const renderer = new ThreeRTRenderer({ antialias: true });
+const renderer = new PathTracedRenderer({ antialias: true });
 renderer.setPixelRatio(1);
 renderer.setSize(window.innerWidth, window.innerHeight);
 const scene = new THREE.Scene();
@@ -1096,7 +1096,7 @@ tslShot = join(outDir, "lines.png");
 await bundleScript(
   `
 import * as THREE from "three/webgpu";
-import { ThreeRTRenderer } from "@threert/three/tsl";
+import { PathTracedRenderer } from "@threert/three/tsl";
 import { Line2 } from "three/examples/jsm/lines/Line2.js";
 import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
@@ -1104,7 +1104,7 @@ import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import { LineSegments2 as NodeLineSegments2 } from "three/examples/jsm/lines/webgpu/LineSegments2.js";
 
-const renderer = new ThreeRTRenderer({ antialias: true });
+const renderer = new PathTracedRenderer({ antialias: true });
 renderer.setPixelRatio(1);
 renderer.setSize(window.innerWidth, window.innerHeight);
 const scene = new THREE.Scene();
@@ -1283,9 +1283,9 @@ tslShot = join(outDir, "thin-lines.png");
 await bundleScript(
   `
 import * as THREE from "three";
-import { ThreeRTRenderer } from "@threert/three";
+import { PathTracedRenderer } from "@threert/three/path";
 
-const renderer = new ThreeRTRenderer({ antialias: true });
+const renderer = new PathTracedRenderer({ antialias: true });
 renderer.setPixelRatio(2);
 renderer.setSize(window.innerWidth, window.innerHeight);
 const scene = new THREE.Scene();
@@ -1442,9 +1442,9 @@ if (tslPng.width !== 1280 || tslPng.height !== 720) throw new Error(`${tslShot}:
   const encoded = (v: number) => Math.round(255 * (v < 0.0031308 ? v * 12.92 : 1.055 * Math.min(v, 1) ** (1 / 2.4) - 0.055));
   const script = (scale: number, running: string) => `
 import * as THREE from "three";
-import { ThreeRTRenderer } from "@threert/three";
+import { PathTracedRenderer } from "@threert/three/path";
 
-const renderer = new ThreeRTRenderer({ antialias: true });
+const renderer = new PathTracedRenderer({ antialias: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMappingExposure = 3;
 const scene = new THREE.Scene();

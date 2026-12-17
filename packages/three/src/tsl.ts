@@ -1,12 +1,12 @@
 // three.js node materials (TSL) on the path tracer: a material's slots compiled into a ThreeRT material function
 // (docs/MATERIAL_FUNCTIONS.md), by three.js's own WGSL node builder.
 //
-//   import { ThreeRTRenderer } from "@threert/three/tsl";   // in place of three.js's WebGPURenderer
-//   const renderer = new ThreeRTRenderer();
+//   import { PathTracedRenderer } from "@threert/three/tsl";   // in place of three.js's WebGPURenderer
+//   const renderer = new PathTracedRenderer();
 //
 // three.js has its node materials and their renderer in `three/webgpu`, apart from `three`; this entry is the same
-// split. The renderer of `@threert/three` is the same class without the compiler (it can be given one:
-// `new ThreeRTRenderer({ nodeMaterials: compileNodeMaterial })`), so an application of standard materials does not
+// split. The renderer of `@threert/three/path` (and `@threert/three`) is the same class without the compiler (it can be given one:
+// `new PathTracedRenderer({ nodeMaterials: compileNodeMaterial })`), so an application of standard materials does not
 // load three.js's node system (433 KiB of 785, minified, in a one-box scene).
 //
 // A rasterizer runs a material's nodes in a vertex and a fragment shader and lights the result itself. The path
@@ -37,10 +37,10 @@
 // This module is the only one of the package that loads three.js's WebGPU build.
 import * as THREE from "three/webgpu";
 import * as TSL from "three/tsl";
-import { ThreeRTRenderer as PathRenderer } from "./renderer.ts";
+import { PathTracedRenderer as PathRenderer } from "./renderer.ts";
 import { pointLens, pointSize, pointsDrawn } from "./points.ts";
 import { spriteQuad } from "./sprites.ts";
-import type { HybridAttribute, CompiledNodeMaterial, CompiledParticleFunction, NodeMaterialContext, NodeMaterialFrame, ThreeRTRendererParameters } from "./types.ts";
+import type { HybridAttribute, CompiledNodeMaterial, CompiledParticleFunction, NodeMaterialContext, NodeMaterialFrame, PathTracedRendererParameters } from "./types.ts";
 
 // three.js types neither the builder's internals nor every node: they are used as it uses them itself.
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -1136,7 +1136,7 @@ export function hasNodeSlots(material: THREE.Material): boolean {
 
 /**
  * Compiles a node material's surface slots into a material function. Pass it to the renderer
- * (`new ThreeRTRenderer({ nodeMaterials: compileNodeMaterial })`), which compiles each node material once, again
+ * (`new PathTracedRenderer({ nodeMaterials: compileNodeMaterial })`), which compiles each node material once, again
  * when `material.needsUpdate` is set, and sends the parameters a frame as its uniforms change.
  *
  * Materials with the same nodes get the same function (its name is a hash of its code), each with its own
@@ -1413,11 +1413,16 @@ function compileSurface(material: THREE.Material, on: NodeMaterialContext, combi
 }
 
 /**
- * `ThreeRTRenderer` with node materials compiled: what an application written for three.js's `WebGPURenderer`
+ * `PathTracedRenderer` with node materials compiled: what an application written for three.js's `WebGPURenderer`
  * (`three/webgpu`) makes in its place. `nodeMaterials: null` in its parameters turns the compiler off.
  */
-export class ThreeRTRenderer extends PathRenderer {
-  constructor(parameters: ThreeRTRendererParameters = {}) {
+export class PathTracedRenderer extends PathRenderer {
+  constructor(parameters: PathTracedRendererParameters = {}) {
     super({ nodeMaterials: compileNodeMaterial, ...parameters });
   }
 }
+
+/** @deprecated The former name of `PathTracedRenderer`, kept so that code written for it still runs. */
+export const ThreeRTRenderer = PathTracedRenderer;
+/** @deprecated The former name of `PathTracedRenderer`, kept so that code written for it still runs. */
+export type ThreeRTRenderer = PathTracedRenderer;

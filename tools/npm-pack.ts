@@ -109,9 +109,10 @@ function build(name: string): string {
     type: "module",
     exports: {
       ".": { types: "./dist/index.d.ts", default: "./dist/index.js" },
-      // @threert/three/tsl: node materials (the renderer with their compiler). @threert/three/nodes: the nodes an
+      // @threert/three/path: the path tracer (the same as "."). @threert/three/tsl: node materials (the renderer with their compiler). @threert/three/nodes: the nodes an
       // application's materials use (three.js's node system and nothing of the renderer: a browser preview loads it).
       ...(name === "three" ? {
+        "./path": { types: "./dist/path.d.ts", default: "./dist/path.js" },
         "./tsl": { types: "./dist/tsl.d.ts", default: "./dist/tsl.js" },
         "./nodes": { types: "./dist/nodes.d.ts", default: "./dist/nodes.js" },
         "./hybrid": { types: "./dist/hybrid.d.ts", default: "./dist/hybrid.js" },
@@ -199,13 +200,15 @@ function checkThree(threeDir: string): void {
   mkdirSync(join(project, "node_modules/@types"), { recursive: true });
   symlinkSync(join(root, "node_modules/@types/three"), join(project, "node_modules/@types/three"), dirLink);
   writeFileSync(join(project, "use-three.ts"), `import * as THREE from "three";
-import { ThreeRTRenderer, ThreeRTSkyAtmosphere, PMREMGenerator } from "@threert/three";
+import { PathTracedRenderer, ThreeRTSkyAtmosphere, PMREMGenerator } from "@threert/three/path";
+import { PathTracedRenderer as RootRenderer, ThreeRTRenderer } from "@threert/three";
 import { MeshStandardNodeMaterial } from "three/webgpu";
 import { float, fwidth, positionWorld, sin, uv } from "three/tsl";
 import { compileNodeMaterial } from "@threert/three/tsl";
 import { rayTraced } from "@threert/three/nodes";
 import { createHybridPass, enableRayTracing, rayTracingOptions } from "@threert/three/hybrid";
 
+if (RootRenderer !== PathTracedRenderer || ThreeRTRenderer !== PathTracedRenderer) throw new Error("@threert/three and its ./path entry export different renderers");
 if (typeof createHybridPass !== "function" || typeof enableRayTracing !== "function" || rayTracingOptions({ quality: "ultra" }).rayScale !== 1) throw new Error("Missing @threert/three/hybrid entry point");
 
 const calls: string[] = [];
@@ -231,7 +234,7 @@ const engine = {
   settings() { calls.push("settings"); },
 };
 
-const renderer = new ThreeRTRenderer({ engine });
+const renderer = new PathTracedRenderer({ engine });
 renderer.setSize(640, 360);
 const pmrem = new PMREMGenerator(renderer);
 pmrem.dispose();
@@ -255,7 +258,7 @@ if (calls.includes("shader")) throw new Error("@threert/three sent a material fu
 const banded = new MeshStandardNodeMaterial();
 banded.roughnessNode = sin(positionWorld.y.mul(8)).mul(0.4).add(0.5);
 scene.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), banded));
-const nodes = new ThreeRTRenderer({ engine, nodeMaterials: compileNodeMaterial });
+const nodes = new PathTracedRenderer({ engine, nodeMaterials: compileNodeMaterial });
 nodes.render(scene, camera);
 if (!calls.includes("shader")) throw new Error("@threert/three/tsl did not compile a node material into a material function");
 

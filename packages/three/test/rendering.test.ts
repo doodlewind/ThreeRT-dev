@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type * as Scene from "../../scene/src/rendering.ts";
-import { ThreeRTRenderer } from "../src/index.ts";
+import { PathTracedRenderer } from "../src/index.ts";
 import type { PathEngine, RenderingRequest, RenderingStatus } from "../src/index.ts";
 
 // The layer's rendering types are the engine's (`@threert/scene`'s `rendering`: the same wire), member for member:
@@ -23,7 +23,7 @@ test("a rendering request goes to the engine as it is typed, and the status come
   const engine = { setRendering: (json: string) => void sent.push(json), renderingStatus: () => JSON.stringify(status) } as unknown as PathEngine;
   // A scale is a number, as the engine reads one (an object with a `scale` it refuses).
   const request: RenderingRequest = { quality: 0.5, reconstruction: ["metalfx-denoised", "builtin"], frameGeneration: "auto", latency: "auto" };
-  const renderer = new ThreeRTRenderer({ engine, rendering: request });
+  const renderer = new PathTracedRenderer({ engine, rendering: request });
   assert.deepEqual(sent.map((s) => JSON.parse(s)), [request]);
   renderer.setRendering({ quality: "balanced" });
   assert.deepEqual(JSON.parse(sent[1]!), { quality: "balanced" });
