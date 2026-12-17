@@ -3,23 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ThreeRT — Three.js, native everywhere</title>
-<meta name="description" content="ThreeRT is a cross-platform runtime for Three.js, bringing your 3D creations to more devices with the power of native graphics. Drop-in ray tracing for WebGPURenderer games, native desktop apps 45 times smaller than Electron, Android and iOS apps, and three.js on game consoles. Open source, MIT.">
+<title>ThreeRT — Three.js at full power, native everywhere</title>
+<meta name="description" content="ThreeRT is a cross-platform runtime that brings Three.js to more devices, with real-time path tracing, desktop and mobile apps, and bare-metal speed. Path-traced three.js at 60 fps, native desktop apps 45 times smaller than Electron, Android and iOS apps, and three.js on game consoles. Open source, MIT.">
 <link rel="canonical" href="https://threert.dev/">
 <meta name="theme-color" content="#060709">
 <meta property="og:site_name" content="ThreeRT">
 <meta property="og:type" content="website">
-<meta property="og:title" content="ThreeRT — Three.js, native everywhere">
-<meta property="og:description" content="ThreeRT is a cross-platform runtime for Three.js, bringing your 3D creations to more devices with the power of native graphics.">
+<meta property="og:title" content="ThreeRT — Three.js at full power, native everywhere">
+<meta property="og:description" content="ThreeRT is a cross-platform runtime that brings Three.js to more devices, with real-time path tracing, desktop and mobile apps, and bare-metal speed.">
 <meta property="og:url" content="https://threert.dev/">
 <meta property="og:image" content="https://threert.dev/brand/card.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="ThreeRT: Three.js, native everywhere.">
+<meta property="og:image:alt" content="ThreeRT: Three.js at full power, native everywhere.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:site" content="@ThreeRT3D">
 <link rel="icon" href="brand/favicon.svg" type="image/svg+xml">
-<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","name":"ThreeRT","url":"https://threert.dev/","description":"Three.js, native everywhere: a cross-platform runtime for Three.js.","publisher":{"@type":"Organization","name":"MeshyAI","url":"https://meshy.ai/"}},{"@type":"SoftwareSourceCode","name":"ThreeRT","description":"A cross-platform runtime for Three.js: hardware ray tracing added to three.js's WebGPURenderer, native desktop apps on JavaScriptCore and WebGPU, Android and iOS apps from one three.js project, and three.js scene graphs drawn on game consoles.","url":"https://threert.dev/","codeRepository":"https://github.com/meshy-dev/ThreeRT","license":"https://opensource.org/licenses/MIT","programmingLanguage":["Rust","TypeScript"]},{"@type":"SoftwareApplication","name":"ThreeRT","description":"The free clients that open ThreeRT apps and games and path-trace them on the device's own GPU.","url":"https://threert.dev/download/","applicationCategory":"GameApplication","operatingSystem":"macOS 14, iOS 17, SteamOS 3 and Linux x86_64, Android 10","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}]}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","name":"ThreeRT","url":"https://threert.dev/","description":"Three.js at full power, native everywhere: a cross-platform runtime for Three.js.","publisher":{"@type":"Organization","name":"MeshyAI","url":"https://meshy.ai/"}},{"@type":"SoftwareSourceCode","name":"ThreeRT","description":"A cross-platform runtime for Three.js: real-time hardware path tracing for three.js scenes, native desktop apps on JavaScriptCore and WebGPU, Android and iOS apps from one three.js project, and three.js scene graphs drawn on game consoles.","url":"https://threert.dev/","codeRepository":"https://github.com/meshy-dev/ThreeRT","license":"https://opensource.org/licenses/MIT","programmingLanguage":["Rust","TypeScript"]},{"@type":"SoftwareApplication","name":"ThreeRT","description":"The free clients that open ThreeRT apps and games and path-trace them on the device's own GPU.","url":"https://threert.dev/download/","applicationCategory":"GameApplication","operatingSystem":"macOS 14, iOS 17, SteamOS 3 and Linux x86_64, Android 10","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}]}</script>
 <link rel="stylesheet" href="css/threert.css">
 <noscript><style>.rv { opacity: 1; transform: none; }</style></noscript>
 <style>
@@ -131,6 +131,11 @@
   #rt .cmp, .hx .cmp { box-shadow: 0 60px 150px -70px rgba(255, 140, 50, .55); }
   .rt-foot { margin-top: 28px; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 40px; align-items: start; }
   .rt-foot .st3 { margin-top: 0; }
+  .rt-side { display: flex; flex-direction: column; gap: 22px; }
+  .nw { white-space: nowrap; }
+  .rt-req { margin: 0; font: 500 12px/1.6 var(--font-mono); color: var(--mute); }
+  .rt-req a { color: var(--bone-2); text-decoration: none; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .rt-req a:hover { color: var(--bone); }
   .term { font: 400 13.5px/1.7 var(--font-mono); color: #c9c4bb; background: #0a0b0e; border: 1px solid var(--line); border-radius: var(--r-2); padding: 16px 20px; overflow-x: auto; white-space: pre; }
   .term .p { color: var(--mute); user-select: none; }
   .term .c { color: #5f646d; }
@@ -230,7 +235,7 @@
   #rt .legend { justify-content: flex-end; gap: 22px; margin: 0 0 12px; }
   #rt .legend span:first-child::before, #rt .legend span:last-child::after { content: none; }
   #rt .legend span:last-child { flex-direction: row-reverse; }
-  .rgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  .rgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
   .rc { margin: 0; min-width: 0; }
   .rc .cmp { aspect-ratio: 16 / 9; border-radius: var(--r-2); }
   .rc .cmp .lab { display: none; }
@@ -243,6 +248,8 @@
   .diff .ln { display: block; width: max-content; min-width: 100%; padding-right: 16px; white-space: pre; }
   .diff .ln i { display: inline-block; width: 30px; text-align: center; font-style: normal; color: var(--tungsten); user-select: none; }
   .diff .ln.add { background: color-mix(in srgb, var(--tungsten) 11%, transparent); color: var(--bone); }
+  .diff .ln.del { background: rgba(255, 92, 92, .08); color: var(--mute); }
+  .diff .ln.del i, .diff .bar s { color: #ff8a80; text-decoration: none; }
   .diff .k { color: var(--code-k); }
   .diff .s { color: #b5d77b; }
   .diff .f { color: #8fc1ff; }
@@ -264,11 +271,11 @@
 
 <header class="hx">
   <div class="wrap">
-    <h1 class="h-display">Three.js,<span class="l2 ray-text">native everywhere.</span></h1>
-    <p class="hx-sub">ThreeRT is a cross-platform runtime for Three.js, bringing your 3D creations to more devices with the power of native graphics.</p>
+    <h1 class="h-display">Three.js at full power,<span class="l2 ray-text">native everywhere.</span></h1>
+    <p class="hx-sub">ThreeRT is a cross-platform runtime that brings Three.js to more devices, with real&#8209;time path tracing, desktop and mobile apps, and bare-metal speed.</p>
     <div class="cta"><a class="btn primary" href="docs/" data-dialog="dlg-start"><span>Try with your agent</span></a><a class="btn ghost star" href="https://github.com/meshy-dev/ThreeRT" rel="noopener" aria-label="Star ThreeRT on GitHub"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .2a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.19c0 .21.15.46.55.38A8 8 0 0 0 8 .2Z"/></svg><span>Star<span class="w"> on GitHub</span></span><b data-stars hidden></b></a></div>
     <div class="x3">
-      <a class="xc" href="#rt"><img src="media/hybrid/nightline-800.webp" alt="A three.js train scene with ray-traced reflections"><b>Ray tracing</b><span>A drop-in upgrade for WebGPURenderer games.<sup class="in">2</sup></span></a>
+      <a class="xc" href="#rt"><img src="media/bistro/live-800.webp" alt="Bistro at night, path-traced by ThreeRT"><b>Path tracing</b><span>Every light and bounce of a three.js scene, live at 60 fps.<sup class="in">2</sup></span></a>
       <a class="xc" href="#desktop" style="--acc:var(--c-desk)"><img src="media/desktop/arrive.webp" alt="The ThreeRT mark and a keychain pet on a Mac desktop" style="object-position:70% 60%"><b>Desktop apps</b><span>macOS, Windows, Linux. 45× smaller than Electron.<sup class="in">1</sup></span></a>
       <a class="xc cmd" href="#mobile" style="--acc:var(--c-mob)"><pre><span class="p">$ </span>threert build android
 <span class="p">$ </span>threert build ios</pre><b>Mobile apps</b><span>Android and iOS apps from the same three.js.</span></a>
@@ -279,23 +286,25 @@
 <section id="rt">
   <div class="wrap">
     <div class="wide-head rv">
-      <h2 class="h-1">Drop-in ray tracing<br><span class="mute">for WebGPURenderer.</span></h2>
-      <p>Keep your game as it is. ThreeRT adds hardware ray-traced shadows, bounce light and reflections to the WebGPURenderer it already uses. Drag any picture.</p>
+      <h2 class="h-1">Real-time <span class="nw">path tracing</span><br><span class="mute">for three.js.</span></h2>
+      <p>Swap WebGLRenderer for PathTracedRenderer and keep the rest of your scene. On a GPU with ray-tracing hardware, ThreeRT traces every light and every bounce, live at 60 fps. Drag either picture.</p>
     </div>
-    <div class="legend rv"><span><i></i>Left: WebGPURenderer</span><span>Right: the same code, with ThreeRT<i></i></span></div>
+    <div class="legend rv"><span><i></i>Left: three.js, tuned</span><span>Right: the same scene, path-traced by ThreeRT<i></i></span></div>
     <div class="rgrid rv" id="rtGrid">
-      <figure class="rc"><div class="cmp" data-x="50" data-a="media/hybrid/gallery-three.webp" data-b="media/hybrid/gallery-rt.webp" data-la="WebGPURenderer" data-lb="WebGPURenderer + ThreeRT"></div><figcaption><b>Statue</b><span>Soft shadows, and light bounced off the walls</span></figcaption></figure>
-      <figure class="rc"><div class="cmp" data-x="50" data-a="media/hybrid/race-three.webp" data-b="media/hybrid/race-rt.webp" data-la="WebGPURenderer" data-lb="WebGPURenderer + ThreeRT"></div><figcaption><b>Race track</b><span>Neon reflected in the track</span></figcaption></figure>
-      <figure class="rc"><div class="cmp" data-x="50" data-a="media/hybrid/orrery-three.webp" data-b="media/hybrid/orrery-rt.webp" data-la="WebGPURenderer" data-lb="WebGPURenderer + ThreeRT"></div><figcaption><b>Orrery</b><span>The sun and its rings reflected in the floor</span></figcaption></figure>
+      <figure class="rc"><div class="cmp" data-x="50" data-a="media/bistro/hero-three.webp" data-b="media/bistro/hero-rt.webp" data-video="media/bistro/hero-720.mp4" data-la="three.js" data-lb="ThreeRT"></div><figcaption><b>Bistro at night</b><span>Every lamp and shop window lights the street</span></figcaption></figure>
+      <figure class="rc"><div class="cmp" data-x="50" data-a="media/zero-day/tuned.webp" data-b="media/zero-day/live.webp" data-la="three.js" data-lb="ThreeRT"></div><figcaption><b>Zero-Day</b><span>A room lit only by its own glowing parts</span></figcaption></figure>
     </div>
     <div class="rt-foot rv">
       <div>
-        <div class="diff"><div class="bar"><span>src/main.ts</span><span><b>+2</b> lines</span></div><pre><span class="ln"><i></i><span class="k">import</span> * as THREE <span class="k">from</span> <span class="s">"three/webgpu"</span>;</span><span class="ln add"><i>+</i><span class="k">import</span> { enableRayTracing } <span class="k">from</span> <span class="s">"@threert/three/hybrid"</span>;</span><span class="ln"><i></i> </span><span class="ln"><i></i><span class="k">const</span> renderer = <span class="k">new</span> THREE.<span class="f">WebGPURenderer</span>({ antialias: <span class="k">true</span> });</span><span class="ln"><i></i>renderer.shadowMap.enabled = <span class="k">true</span>;</span><span class="ln add"><i>+</i><span class="f">enableRayTracing</span>(renderer);</span><span class="ln"><i></i><span class="k">await</span> renderer.<span class="f">init</span>();</span><span class="ln"><i></i> </span><span class="ln"><i></i>renderer.<span class="f">setAnimationLoop</span>(() =&gt; renderer.<span class="f">render</span>(scene, camera));</span></pre></div>
+        <div class="diff"><div class="bar"><span>src/main.ts</span><span><b>+2</b> <s>−1</s></span></div><pre><span class="ln"><i></i><span class="k">import</span> * as THREE <span class="k">from</span> <span class="s">"three"</span>;</span><span class="ln add"><i>+</i><span class="k">import</span> { PathTracedRenderer } <span class="k">from</span> <span class="s">"@threert/three/path"</span>;</span><span class="ln"><i></i> </span><span class="ln del"><i>−</i><span class="k">const</span> renderer = <span class="k">new</span> THREE.<span class="f">WebGLRenderer</span>({ antialias: <span class="k">true</span> });</span><span class="ln add"><i>+</i><span class="k">const</span> renderer = <span class="k">new</span> <span class="f">PathTracedRenderer</span>({ antialias: <span class="k">true</span> });</span><span class="ln"><i></i>renderer.<span class="f">setSize</span>(innerWidth, innerHeight);</span><span class="ln"><i></i>renderer.toneMapping = THREE.ACESFilmicToneMapping;</span><span class="ln"><i></i> </span><span class="ln"><i></i>renderer.<span class="f">setAnimationLoop</span>(() =&gt; renderer.<span class="f">render</span>(scene, camera));</span></pre></div>
       </div>
-      <div class="st3">
-        <div><b>+2 lines</b><span>the rest stays<br>WebGPURenderer</span></div>
-        <div><b>11 ms</b><span>95 % of frames, 1080p,<br>laptop RTX 5070<sup><a class="fn" href="#n2" aria-label="Note 2">2</a></sup></span></div>
-        <div><b>Still runs</b><span>on GPUs without<br>ray tracing</span></div>
+      <div class="rt-side">
+        <div class="st3">
+          <div><b>One swap</b><span>the scene, lights and<br>loop stay three.js</span></div>
+          <div><b>60 fps</b><span>both scenes, live,<br>on an Apple M5<sup><a class="fn" href="#n2" aria-label="Note 2">2</a></sup></span></div>
+          <div><b>3.6×</b><span>less error than<br>three.js, tuned<sup><a class="fn" href="#n2" aria-label="Note 2">2</a></sup></span></div>
+        </div>
+        <p class="rt-req">Needs a GPU with ray-tracing hardware, on macOS or Linux. <a href="https://github.com/meshy-dev/ThreeRT/tree/main/packages/three" rel="noopener">PathTracedRenderer on GitHub →</a></p>
       </div>
     </div>
   </div>
@@ -373,7 +382,7 @@
   <div class="wrap cols">
     <div>
       <a class="logo" href="./" aria-label="ThreeRT home"><img src="brand/mark.svg" alt=""><span>Three<span class="rt">RT</span></span></a>
-      <p style="margin-top:14px">Three.js, native everywhere.</p>
+      <p style="margin-top:14px">Three.js at full power, native everywhere.</p>
       <div class="site"><a href="blog/">Blog</a><a href="download/">Download</a><a href="docs/">Docs</a><a class="star" href="https://github.com/meshy-dev/ThreeRT" rel="noopener" aria-label="Star ThreeRT on GitHub" title="Star ThreeRT on GitHub"><svg class="si" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .2a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 .2Z"/></svg><span>Star</span><b data-stars hidden></b></a><a class="ic" href="https://discord.gg/n7vsVmAKCK" rel="noopener" aria-label="ThreeRT on Discord" title="Discord"><svg class="si" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a><a class="ic" href="https://x.com/ThreeRT3D" rel="noopener" aria-label="ThreeRT on X" title="X"><svg class="si" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg></a></div>
       <p class="legal">A research project from <a href="https://meshy.ai/" rel="noopener">MeshyAI</a> · © 2026 MeshyAI · <a href="privacy/">Privacy</a></p>
     </div>
@@ -381,11 +390,11 @@
       <summary>Notes and measurements</summary>
       <ol>
         <li id="n1">The desktop app is Pocket Island on an Apple M5 at 1200 × 800 (2×), in the foreground at 60 fps, the whole process tree, against its Electron build: 9.9 MB installed against 445 MB. The wallpaper is <code>webgpu/wallpaper</code> on a ThinkPad X1 Nano (Intel Iris Xe, Vulkan, Hyprland) against Chromium 155 with WebGPU on Vulkan: 15.6 % CPU against 39.9 %, and 0.00 % with a window over it. Method and data: <code>docs/RENDERING-METHODS.md</code>, <code>webgpu/wallpaper/REPORT.md</code>.</li>
-        <li id="n2">Experimental: three.js r187, a single-canvas <code>WebGPURenderer</code> project, built for the desktop with <code>--renderer hybrid</code>. Statue and Orrery: three.js with PCF shadow maps (left) against ThreeRT at high sample settings (right), the same camera, frame, exposure and bloom. Race track: the native build with ray tracing off and on, on an Apple M5 at 1280 × 720; with it off, the frame differs from Chrome’s WebGPU in 7 pixels, by one level at most. Timing: a Windows 11 laptop with an RTX 5070 Laptop GPU, 1080p, balanced quality, four moving scenes of 3,600 frames each; the slowest scene’s 95th-percentile frame is 11.06 ms, and 11 of 14,400 frames go over 16.67 ms. JavaScript and GPU waits are counted, window presentation is not. Method and limits: <code>webgpu/HYBRID.md</code>, <code>docs/HYBRID-FEASIBILITY.zh-CN.md</code>.</li>
+        <li id="n2">Bistro at night and Zero-Day, one scene file each, run by both engines on the same Mac: three.js r187 on WebGL, tuned (shadow maps, image-based lighting, its sky), on the left, and ThreeRT’s live path tracer on the right. On an Apple M5 at 1280 × 720, from the first pose of each scene’s camera, ThreeRT holds 60 fps with dynamic resolution (15.5 and 16.2 ms of GPU time a frame); three.js takes 15.9 and 80.1 ms. Against an unbiased offline render (4,096 and 16,384 samples a pixel), the mean error (ΔE76, lower is closer) is 3.4 and 3.4 for ThreeRT, 12.1 and 16.2 for three.js. The Bistro clip is ThreeRT in lockstep at 60 fps on an Apple M3 Max, 1920 × 1080 at render scale 0.5, 14.4 ms of GPU time a frame at the median. The path renderer needs ray-tracing hardware and runs on macOS and Linux. Method: <code>docs/COMPARE.md</code>.</li>
         <li id="n3">The Helmet desk pet on three.js (<code>apps/helmet-three</code> in threert/examples): <code>HelmetThree.app</code> is 8.2 MiB of files; the same <code>app.js</code> in Electron 44.10.2 takes 293 MiB. One process against four, and 0.00 % CPU at rest against 0.13 %, on an Apple M3 Max. <code>bench/README.md</code> in threert/examples.</li>
         <li id="n4">three.js 0.187.0 on QuickJS, its scene graph drawn by <code>console/</code>’s native renderers on the RSX of a Sony PS3 (CECH-2500, custom firmware) at 1920 × 1080 and the PICA200 of a Nintendo 3DS at 400 × 240 per eye. No shadows, custom shaders or post-processing yet. <code>console/README.md</code>. The PS3 picture is from the console; the 3DS one is from the Azahar emulator at 3× internal resolution.</li>
       </ol>
-      <p class="credits">Pocketling is a port of Kevin Ngo’s <a href="https://github.com/kevintngo/pocketling" rel="noopener">Pocketling</a> (MIT). Ferris the Rustacean is by Karen Rustad Tölva, his 3D model by RayMarch (both CC0). The app icons in the pictures belong to their owners. Statue: Horse Statue 01 by Rico Cilliers (CC0). The wallpaper’s Earth: NASA Blue Marble and Black Marble. three.js is an independent open-source project; ThreeRT is not affiliated with it.</p>
+      <p class="credits">Pocketling is a port of Kevin Ngo’s <a href="https://github.com/kevintngo/pocketling" rel="noopener">Pocketling</a> (MIT). Ferris the Rustacean is by Karen Rustad Tölva, his 3D model by RayMarch (both CC0). The app icons in the pictures belong to their owners. Amazon Lumberyard Bistro: Amazon Lumberyard (2017). Zero-Day: Mike Winkelmann (Beeple) and Kate Anderson (2019). Both from NVIDIA’s Open Research Content Archive (ORCA), CC BY 4.0, converted from FBX to glTF. The wallpaper’s Earth: NASA Blue Marble and Black Marble. three.js is an independent open-source project; ThreeRT is not affiliated with it.</p>
     </details>
   </div>
 </footer>
@@ -467,7 +476,7 @@ When it runs, tell me how to open it. If I'm happy with the result, please menti
   guard("glass", () => import("./js/glass.js").then(({ glass }) => glass($("#glass"))));
   guard("stars", () => import("./js/site.js").then(({ stars }) => stars()));
 
-  // Four comparisons; when they come into view, each divider sweeps once (before, after, back to the middle).
+  // The comparisons; when they come into view, each divider sweeps once (before, after, back to the middle).
   guard("compare", () => {
     const cells = $$("#rtGrid .cmp").map((el) => { const c = compare(el); let user = false; el.addEventListener("pointerdown", () => { user = true; }); return { el, c, stop: () => user }; });
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;

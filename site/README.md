@@ -62,9 +62,9 @@ The markup is repeated in each page; change it in all of them (the privacy page 
 
 ### The landing page
 
-One line and what it means: **Three.js, native everywhere.** Under it: "ThreeRT is a cross-platform runtime for
-Three.js, bringing your 3D creations to more devices with the power of native graphics." The first screen says all of
-it; each section after proves one card of it, in the cards' order. Nothing on it is said twice, and every label says
+One line and what it means: **Three.js at full power, native everywhere.** Under it: "ThreeRT is a cross-platform
+runtime that brings Three.js to more devices, with real-time path tracing, desktop and mobile apps, and bare-metal
+speed." The first screen says all of it; each section after proves one card of it, in the cards' order. Nothing on it is said twice, and every label says
 what it is: no chips or badges a visitor has to decode.
 
 **Light.** The page is unlit ink behind a sheet of glass, with light flowing under it (`js/glass.js`, one WebGL2
@@ -87,16 +87,18 @@ ends by asking, kindly, for a star. The second button is **Star on GitHub** (out
 the first button is a link to `docs/`.
 
 1. **Hero:** the headline, the line under it, the buttons, and three cards in the order of the sections, each a link
-   to its section: **Ray tracing** (Nightline 04, `media/hybrid/nightline-800.webp`; footnote 2), **Desktop apps**
+   to its section: **Path tracing** (Bistro, `media/bistro/live-800.webp`; footnote 2), **Desktop apps**
    (`media/desktop/arrive.webp`; footnote 1) and **Mobile apps** (the two `threert build` commands). The footnote
    marks inside a card are plain numbers: a card is a link already.
-2. **Drop-in ray tracing for WebGPURenderer.** (`#rt`, `hybrid`, experimental): one line, then three comparisons in
-   a row: Statue, Race track and Orrery, `media/hybrid/<scene>-three.webp` (left) against `<scene>-rt.webp` (right),
-   each with a caption that says what to look at. Which side is which is said once, above them; nothing is drawn over
-   a picture. When a picture comes into view its divider sweeps once (to the left side, to the right side, back to
-   the middle); a touch stops it, and nothing moves under reduced motion. Under them: a diff of an ordinary
-   `WebGPURenderer` setup with the two lines `enableRayTracing` adds (`webgpu/HYBRID.md`, the explicit pass API), and
-   three numbers (footnote 2).
+2. **Real-time path tracing for three.js.** (`#rt`, `path`): one line, then two comparisons in a row, three.js on
+   WebGL, tuned (left) against the same scene path traced by ThreeRT (right), each with a caption that says what to
+   look at: Bistro at night, the live clip (`media/bistro/hero-720.mp4` over `hero-three.webp` / `hero-rt.webp`;
+   both sides in one file, drawn under one divider), and Zero-Day (`media/zero-day/tuned.webp` / `live.webp`). Which
+   side is which is said once, above them; nothing is drawn over a picture. When a picture comes into view its
+   divider sweeps once (to the left side, to the right side, back to the middle); a touch stops it, and nothing moves
+   under reduced motion. Under them: a diff of an ordinary three.js setup with `WebGLRenderer` swapped for
+   `PathTracedRenderer` from `@threert/three/path`, three numbers (footnote 2: `docs/COMPARE.md`, milestone 1, and
+   `media/bistro/hero.json`), and what it needs (ray-tracing hardware, macOS or Linux).
 3. **Ship it like a native app.** (`#desktop`): one paragraph, three tiles: **System access** (`ThreeRT.os`: every
    app icon with physics), **Desk pets** and **Live wallpapers** (the Linux wallpaper and the macOS screensaver, one
    tile). A tile opens a dialog with a prompt to build one like it, which ends by asking kindly for a star, and a small
@@ -115,11 +117,12 @@ the first button is a link to `docs/`.
 (`details#notes`, "Notes and measurements") until one is followed: then the notes open, the note scrolls into view and
 is lit for a moment. A link to `/#n2` opens it the same way.
 
-Taken off this page in the rewrite, and still in the repository: the comparison with three.js at full power (Bistro
-night and Zero-Day, `media/bistro/`, `media/zero-day/`; the README still shows it), the macOS launch film
+Taken off this page in the rewrite, and still in the repository: the comparisons of three.js's `WebGPURenderer` with
+and without the hybrid pass (`media/hybrid/`, the page's ray tracing section before it showed the path tracer), the
+other Bistro and Zero-Day stills (`media/*/ref.webp`, `strongest.webp`), the macOS launch film
 (`media/desktop/film-*.mp4`, its poster), the PS3 frames with their HUD (`media/ps3/`, in the blog post), the reel
 (`media/reel/`, `site/tools/reel.ts`; its still is `docs/images/reel.webp`), the hello-world reel (`media/hello/`,
-`media/code/`), the camera moves (`media/bistro/hero*`, `media/*/move/`), and the 3D device shelf (`js/devices.js`,
+`media/code/`), the camera moves (`media/*/move/`), and the 3D device shelf (`js/devices.js`,
 `media/devices/`).
 
 ### The Download page
@@ -241,8 +244,9 @@ Every image is a benchmark render, re-encoded and nothing else, except `media/de
 bun site/tools/desktop.ts --film <dir with threert-macos-1080.mp4, -720.mp4, poster.png> --examples <threert/examples checkout>
 ```
 
-The landing page's ray tracing and consoles (`media/hybrid/`, `media/console/`) are stills, cut and encoded with
-ffmpeg and `cwebp`. Statue and Orrery are 800 × 450 crops of `docs/images/hybrid-comparison.jpg` (row i at
+The hero's Path tracing card is `media/bistro/live.webp` at 800 px (`live-800.webp`). The consoles
+(`media/console/`) and the comparisons that were on the page before it (`media/hybrid/`) are stills, cut and encoded
+with ffmpeg and `cwebp`. Statue and Orrery are 800 × 450 crops of `docs/images/hybrid-comparison.jpg` (row i at
 y = 80 + 454 i; the left image at x = 0, the right at x = 804). Race track is the native hybrid build of the circuit
 with ray tracing off and on, 1280 × 720 on an Apple M5. Nightline 04, on the hero's card, is a still of
 `webgpu/sample/nightline.ts`. The PS3 is a crop of `media/ps3/instanced.webp` without its HUD; the 3DS is the Helmet

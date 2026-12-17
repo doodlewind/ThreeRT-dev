@@ -9,9 +9,9 @@
 
 <h1 align="center">ThreeRT</h1>
 
-<p align="center"><b>Three.js, native everywhere.</b></p>
+<p align="center"><b>Three.js at full power, native everywhere.</b></p>
 
-<p align="center">ThreeRT is a cross-platform runtime for Three.js, bringing your 3D creations to more devices with the power of native graphics.</p>
+<p align="center">ThreeRT is a cross-platform runtime that brings Three.js to more devices, with real-time path tracing, desktop and mobile apps, and bare-metal speed.</p>
 
 <p align="center">
   <a href="https://github.com/meshy-dev/ThreeRT/actions/workflows/ci.yml"><img src="https://github.com/meshy-dev/ThreeRT/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
@@ -31,7 +31,7 @@
 </p>
 
 <p align="center">
-  <a href="https://threert.dev"><img src="docs/images/hero.webp" width="100%" alt="Three.js, native everywhere: drop-in ray tracing, desktop apps 45 times smaller than Electron, Android and iOS apps"></a>
+  <a href="https://threert.dev"><img src="docs/images/hero.webp" width="100%" alt="Three.js at full power, native everywhere: real-time path tracing, desktop apps 45 times smaller than Electron, Android and iOS apps"></a>
 </p>
 
 ## Try it with your agent
@@ -47,13 +47,14 @@ The demos it chooses from:
 
 | On | Demo | Run |
 |---|---|---|
+| A Mac with Apple silicon, or Linux with a ray-tracing GPU | A three.js studio, path traced live with `PathTracedRenderer` | In a clone of this repository: `npm ci && node tools/build.ts --renderer path && path/target/release/threert-path-sample --window` |
 | A Mac with Apple silicon | Ferris, a three.js desk pet, as a native app | `git clone --recursive https://github.com/threert/examples && cd examples && npm install && node build.mjs ferris --app --release && open out/Ferris.app` |
 | macOS or Windows, best with a ray-tracing GPU | Five three.js scenes with hardware ray-traced lighting ([hybrid](webgpu/HYBRID.md)) | In a clone of this repository: `npm ci && npm run build:hybrid && ./out/hybrid/threert-hybrid` |
 | An Android phone on USB | A new three.js game, reloaded on every save | After the [Android setup](android/SETUP.md), in a clone of this repository: `npm ci && npm install --global ./cli && threert init hello && cd hello && threert dev android` |
 
 ## Native everywhere
 
-- **Drop-in ray tracing for WebGPURenderer.** Keep your three.js game as it is. Built with `threert build desktop --renderer hybrid`, the `WebGPURenderer` it already imports adds hardware ray-traced shadows, ambient occlusion, bounce light and reflections; TSL and post-processing keep working, and a GPU without ray tracing draws as before. Experimental: [`webgpu/HYBRID.md`](webgpu/HYBRID.md).
+- **Real-time path tracing for three.js.** Swap `THREE.WebGLRenderer` for `PathTracedRenderer` from `@threert/three/path` and keep the rest: the scene graph, loaders, controls and loop stay three.js, and every light and every bounce is traced live at 60 fps on ray-tracing hardware, on macOS and Linux. [Against three.js](#path-traced-against-threejs-at-its-strongest). For a game on `WebGPURenderer`, the experimental [hybrid pass](webgpu/HYBRID.md) adds ray-traced lighting to the renderer it already uses.
 - **Ship it like a native app.** A three.js page becomes a small desktop app: JavaScriptCore and native WebGPU in one process, 9.9 MB installed where its Electron build is 445 MB. It can do what native apps do: read the system's apps, icons and wallpaper, sit above your windows as a desk pet, or live under them as a wallpaper at 0 % CPU while covered. [Desktop apps](https://threert.dev/docs/desktop/).
 - **Android and iOS apps, straight from three.js.** The [`threert` CLI](cli/README.md) builds one three.js r187 project into an app with its own name, icon and id, drawn on Vulkan or Metal by ThreeRT's native renderer.
 - **Down to the bare metal.** Where there is no browser and no OpenGL or Vulkan, three.js's scene graph runs on QuickJS and ThreeRT draws it on the console's own GPU: the RSX of a [Sony PS3](https://threert.dev/blog/ps3/), and Nintendo 3DS and PS Vita. Experimental: [`console/`](console/README.md).
@@ -83,7 +84,7 @@ See [Android setup](android/SETUP.md), the [example project](android/examples/kn
 
 three.js's `WebGPURenderer` needs WebGPU, and it does its per-frame work in JavaScript, which runs several times slower without a JIT. Consoles such as the PlayStation 3, PlayStation Vita, and Nintendo 3DS have neither WebGPU nor a JIT. There the scene code still imports `three` and builds a three.js scene graph; once a frame, `ConsoleRenderer` (`console/js/`) walks the graph, packs each object's transform and material into typed arrays, and hands them to native code that draws on RSX, GXM, or PICA200. three.js's own renderer never runs, so what lives in it does not carry over: shadows, `ShaderMaterial` and TSL, three.js's post-processing. This sits between `webgpu`, which keeps all of three.js, and a [port](docs/PORTS.md), which keeps only a game's rules. [`console/README.md`](console/README.md) and [`docs/RENDERING-METHODS.md`](docs/RENDERING-METHODS.md) have what it draws and what it costs.
 
-## Ray-traced: against three.js at full power
+## Path-traced: against three.js at its strongest
 
 On GPUs with ray-tracing hardware: the same scene file, run by both engines on the same Mac. three.js gets everything it has: shadow maps, image-based lighting and, on WebGPU, its own SSGI, SSR and TRAA.
 
