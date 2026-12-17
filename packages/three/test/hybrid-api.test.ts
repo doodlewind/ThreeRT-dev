@@ -3,7 +3,7 @@ import test from "node:test";
 import * as T from "three/webgpu";
 import { context, Discard, float, Fn, lights, mrt, normalView, output, pass, positionGeometry, positionWorld,
   screenUV, texture, uniform, uv, vec2, vec3, vec4, wgsl, wgslFn } from "three/tsl";
-import { enableRayTracing, HybridViews } from "@threert/three/hybrid";
+import { enableHybridRayTracing, HybridViews } from "@threert/three/hybrid";
 import { hasBeautyOutput, isRayTracingView } from "../src/hybrid-views.ts";
 import { VisibilityPipelines } from "../src/hybrid-pipelines.ts";
 import { MaterialLights } from "../src/hybrid-lights.ts";
@@ -347,7 +347,7 @@ test("instance installation forwards compile arguments, rejections, termination 
   const r:T.WebGPURenderer=Object.create(host);
   const prototype = T.WebGPURenderer.prototype;
   const instance = Object.create(prototype) as T.WebGPURenderer;
-  const handle = enableRayTracing(instance);
+  const handle = enableHybridRayTracing(instance);
   assert.equal(instance.compile,instance.compileAsync);
   for (const method of ["compileAsync","render","dispose"] as const) {
     assert.equal(instance[method].length,prototype[method].length,method);
@@ -355,12 +355,12 @@ test("instance installation forwards compile arguments, rejections, termination 
   handle.dispose();
   const original=r.compileAsync;
   const progress=()=>{};
-  const first=enableRayTracing(r);
+  const first=enableHybridRayTracing(r);
   assert.notEqual(r.compileAsync,original);
   await r.compileAsync(scene,camera,target,progress);
   assert.deepEqual(events[0],[scene,camera,target,progress]);
   await assert.rejects(r.compileAsync(target,camera),/application compile error/);
-  const second=enableRayTracing(r);
+  const second=enableHybridRayTracing(r);
   await assert.rejects(first.compileAsync(scene,camera),/disposed/);
   await second.compileAsync(scene,camera);
   assert.equal(events.length,3);
@@ -370,10 +370,10 @@ test("instance installation forwards compile arguments, rejections, termination 
   assert.ok(!Object.hasOwn(r,"compileAsync"));
   const own=async()=>{};
   r.compileAsync=own;
-  enableRayTracing(r).dispose();
+  enableHybridRayTracing(r).dispose();
   assert.equal(r.compileAsync,own);
   assert.ok(Object.hasOwn(r,"compileAsync"));
-  const third=enableRayTracing(r);
+  const third=enableHybridRayTracing(r);
   const wrapped=async()=>{};
   r.compileAsync=wrapped;
   third.dispose();

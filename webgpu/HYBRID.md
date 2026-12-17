@@ -1,4 +1,4 @@
-# Hybrid rendering for three.js WebGPURenderer
+# Hybrid ray tracing for three.js WebGPURenderer
 
 [中文可行性分析与实测](../docs/HYBRID-FEASIBILITY.zh-CN.md) · [JS 传输、光追成本与参考代码](../docs/HYBRID-COSTS.zh-CN.md) · [Shared GPU services](../gpu/README.md) · [Sample](sample/hybrid.ts)
 
@@ -63,7 +63,7 @@ node cli/threert.ts build desktop --renderer hybrid --project ../my-game --entry
 Entry and asset paths are relative to the project. The CLI defaults to `.threert/desktop` under the project, with a separate `desktop-vendor` directory for opted-in SDKs. An explicit `--out` is relative to the shell's current directory. A JS-only build refreshes the bundles for a previously built host. The alternate command `npm run build:hybrid -- --entry webgpu/sample/circuit-app.ts` uses `out/hybrid-app`.
 
 - The [bundler](../tools/hybrid-entry.ts) substitutes the [WebGPURenderer export](entry/renderer.ts) and shares the pinned three.js modules with the pass. It recognizes scene draws to a single native canvas and the scene behind a supported presentation pass. Omit the canvas, use `document.querySelector("canvas")`, or pass a fresh `document.createElement("canvas")` before it acquires another context. Existing event listeners stay on that element. Separate scratch canvases can hold 2D or offscreen WebGPU contexts. Nested draws and auxiliary targets remain under three.js control.
-- The entry adapter and `enableRayTracing` follow a unique current color `pass(scene, camera)` or its `getTextureNode("output")` inside a presented `RenderPipeline`. For a manually drawn full-size HDR target sampled by the final quad, detection takes one successful presentation. The next draw must use the same target, scene and camera. Multiple candidate sources, a hidden TSL closure, previous-frame reads or depth alone do not designate a unique main view.
+- The entry adapter and `enableHybridRayTracing` follow a unique current color `pass(scene, camera)` or its `getTextureNode("output")` inside a presented `RenderPipeline`. For a manually drawn full-size HDR target sampled by the final quad, detection takes one successful presentation. The next draw must use the same target, scene and camera. Multiple candidate sources, a hidden TSL closure, previous-frame reads or depth alone do not designate a unique main view.
 - To opt into the first draw or disambiguate sources, set `target.texture.userData.threeRTMainView = true`. Set it to `false` to keep a target on raster. For a second overlay draw into the same target, set the hint to `false` before the overlay, keep the depth attachment and disable automatic clearing. Use an ordinary colour pass without reconstruction when later draws need its original scene depth. With the same attachment formats, two cameras that see different light sets can evict each other's render objects in Three.js r187. ThreeRT gives the tagged main view its own draw ID for both hybrid lighting and raster fallback. It preserves any custom render hook. In a browser a mirror pass can supply its own stable ID via `renderer.setRenderObjectFunction` and the last argument of `renderer.renderObject`. Restore the previous hook after the draw.
 - Source assets can be inlined by importing a GLB as bytes or a PNG, JPEG or WebP as a data URL. `--assets` packs a dedicated project directory as opaque SHA-256 files. The host resolves local relative URLs, `new URL(path, import.meta.url)` in source modules, data URLs and blobs. The [loader fixture](sample/loader-test.ts) exercises a glTF file, texture maps, controls and resizing. Decoders, external services, workers and remote URLs need application-specific support.
 - Application shortcuts are **F6** for tracing, **F7** for ray resolution, **F8** for reflections, **F9** for sampling and **Esc** to exit. The host forwards other keys, mouse pointers, wheel events and viewport changes. Handle `resize` and update your camera and renderer as on the web. OrbitControls works with the window canvas.
@@ -144,7 +144,7 @@ On secondary hits, `lights([...])` accepts directional, point, spot, hemisphere 
 
 Use `await renderer.compileAsync(scene, camera)` before the first draw. For a `PassNode`, finish configuring its attachments and texture nodes first, then call `await scenePass.compileAsync(renderer)`. The original Three compile handles initialization, progress and its normal arguments. The same request also prepares the applicable RT compute pipelines. The native host queues device pipeline creation on a worker. Scene traversal, shader module creation, later draw variants and acceleration structure builds can still cost main-thread time. `stats.pipelineSource` is `"compileAsync"` on a prepared first use, `"cache"` on reuse, `"render"` on synchronous creation and `null` when no RT pipeline ran. The pass retains the current variant and one prepared variant.
 
-Add `--prewarm` to a desktop entry build or pass `{ prewarm:true }` to the hybrid API to prepare eligible node materials on the first real draw for each scene, camera and newly enabled layers. The renderer submits zero vertices in the actual view. `prewarmedDraws` counts these submissions for the hybrid main view. Auxiliary cameras have their own preparation through the entry adapter or `enableRayTracing`. This can increase first-frame time and GPU memory. The default is off. Measure `firstUs` and the post-warmup frame series separately with `tools/profile-hybrid-cpu.ts`.
+Add `--prewarm` to a desktop entry build or pass `{ prewarm:true }` to the hybrid API to prepare eligible node materials on the first real draw for each scene, camera and newly enabled layers. The renderer submits zero vertices in the actual view. `prewarmedDraws` counts these submissions for the hybrid main view. Auxiliary cameras have their own preparation through the entry adapter or `enableHybridRayTracing`. This can increase first-frame time and GPU memory. The default is off. Measure `firstUs` and the post-warmup frame series separately with `tools/profile-hybrid-cpu.ts`.
 
 Preparation skips custom draw callbacks, clipped subtrees, indirect, skinned, batched, instanced, displaced, transmissive and custom-position meshes. Node updates and texture uploads can still run. Set `userData.threeRTPrewarm = false` on a material, mesh or parent to exclude it. Objects loaded later and new variants can compile on demand.
 
@@ -171,10 +171,10 @@ For billboard effects, keep the opaque scene depth and composite transparent dra
 When packaging your own runtime bundle, install the pass on a renderer instance. Keep the application's existing draw calls.
 
 ```ts
-import { enableRayTracing } from "@threert/three/hybrid";
+import { enableHybridRayTracing } from "@threert/three/hybrid";
 
 await renderer.init();
-const rt = enableRayTracing(renderer, {
+const rt = enableHybridRayTracing(renderer, {
   quality: "balanced", shadows: true, ambientOcclusion: true,
   reflections: true, globalIllumination: true, denoiser: "temporal",
 });
@@ -248,7 +248,7 @@ The benchmark runs five rotated orders with separate processes for GPU timestamp
 
 ## Reflection paths
 
-Use `--reflection-mode` when building or launching a desktop application. A launch override takes precedence over the bundled setting. F8 recreates the pass and resets history. The same options work with `enableRayTracing` and `createHybridPass`. Keep the scene, camera, quality and bounce count fixed for a comparison.
+Use `--reflection-mode` when building or launching a desktop application. A launch override takes precedence over the bundled setting. F8 recreates the pass and resets history. The same options work with `enableHybridRayTracing` and `createHybridPass`. Keep the scene, camera, quality and bounce count fixed for a comparison.
 
 | Mode | First specular segment | Cost that remains |
 | --- | --- | --- |

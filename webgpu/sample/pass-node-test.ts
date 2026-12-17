@@ -2,7 +2,7 @@
 // The reference on the right is the game's normal buffer, not the RT prepass.
 import * as T from "three/webgpu";
 import { mrt, normalView, output, pass, screenUV, vec4, texture } from "three/tsl";
-import { enableRayTracing } from "@threert/three/hybrid";
+import { enableHybridRayTracing } from "@threert/three/hybrid";
 declare const __threertGpuCanvas: HTMLCanvasElement;
 declare const __THREERT_SHOT_DIR__: string;
 declare const __native: { sys: {exit(code:number):void; shot(path:string):void} };
@@ -27,7 +27,7 @@ async function main() {
   const floor = new T.Mesh(new T.BoxGeometry(9,.2,6),new T.MeshStandardMaterial({color:0x97d0df,roughness:.18,metalness:.45}));
   floor.receiveShadow=true;
   scene.add(sun,ball,twin,floor,new T.AmbientLight(0x99ccff,.65));
-  const rt = enableRayTracing(r,{ quality:"balanced",diagnostics:true,denoiser:"off",shadowSamples:1,
+  const rt = enableHybridRayTracing(r,{ quality:"balanced",diagnostics:true,denoiser:"off",shadowSamples:1,
     reflectionMode:"hardware",rayScale:1,reflectionSamples:1,diffuseSamples:0,aoSamples:0 });
   const draw = async (pipeline:T.RenderPipeline, name:string) => {
     await next();

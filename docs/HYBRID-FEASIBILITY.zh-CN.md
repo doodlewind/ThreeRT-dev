@@ -65,7 +65,7 @@ node cli/threert.ts build --renderer hybrid --entry webgpu/sample/circuit-app.ts
 node cli/threert.ts build desktop --renderer hybrid --project ../my-game --entry src/main.ts --assets assets --quality balanced
 ```
 
-[构建器](../tools/hybrid-entry.ts)将 `three/webgpu` 的渲染器导出替换成[原生适配类](../webgpu/entry/renderer.ts)，让应用和混合通道使用同一份 Three.js 模块。资源可内联或按 SHA-256 内容标识放入 `_assets`。测试覆盖本地相对路径、嵌套模块的 `import.meta.url`、GLB、纹理与离线加载。默认入口只拦截单画布的主绘制。自定义合成器可用 [enableRayTracing 和 createHybridPass](../webgpu/HYBRID.md#explicit-pass-api) 显式接入。
+[构建器](../tools/hybrid-entry.ts)将 `three/webgpu` 的渲染器导出替换成[原生适配类](../webgpu/entry/renderer.ts)，让应用和混合通道使用同一份 Three.js 模块。资源可内联或按 SHA-256 内容标识放入 `_assets`。测试覆盖本地相对路径、嵌套模块的 `import.meta.url`、GLB、纹理与离线加载。默认入口只拦截单画布的主绘制。自定义合成器可用 [enableHybridRayTracing 和 createHybridPass](../webgpu/HYBRID.md#explicit-pass-api) 显式接入。
 
 ### 桌面 DOM 遮罩
 

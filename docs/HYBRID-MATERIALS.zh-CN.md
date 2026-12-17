@@ -77,7 +77,7 @@ node cli/threert.ts build webgpu/sample/spectral-bloom.ts --renderer hybrid --ou
 
 `materialPrograms` 是本次使用的二次命中函数数，`programmedMaterials` 是使用这些函数的参数记录数。两项都不包含 Three.js 自己的光栅管线总数。`prewarmedDraws` 只统计混合主视图当帧提交的预热绘制。诊断开销和 GPU 时间要分开测。
 
-构建加 `--prewarm`，或程序里用 `enableRayTracing(renderer, { prewarm: true })`。每个场景和相机第一次实际绘制时准备，后来新打开的相机图层也可触发准备。自动入口与安装接口还会单独处理辅助相机。原应用的渲染钩子仍接收实际绘制。预热跳过间接绘制、实例、批处理、蒙皮、顶点变形、透射、剪裁子树和带自定义绘制回调的对象。节点更新、图片上传和着色器创建仍可执行，有副作用的对象、父级或材质可设 `userData.threeRTPrewarm = false`。晚加载的资源仍会按需编译。
+构建加 `--prewarm`，或程序里用 `enableHybridRayTracing(renderer, { prewarm: true })`。每个场景和相机第一次实际绘制时准备，后来新打开的相机图层也可触发准备。自动入口与安装接口还会单独处理辅助相机。原应用的渲染钩子仍接收实际绘制。预热跳过间接绘制、实例、批处理、蒙皮、顶点变形、透射、剪裁子树和带自定义绘制回调的对象。节点更新、图片上传和着色器创建仍可执行，有副作用的对象、父级或材质可设 `userData.threeRTPrewarm = false`。晚加载的资源仍会按需编译。
 
 ## 物理通道和光线输入
 
@@ -147,10 +147,10 @@ node cli/threert.ts build webgpu/sample/material-lab.ts --renderer hybrid --out 
 在使用显式 [混合渲染接口](../packages/three/src/hybrid.ts) 的游戏内，可以临时检查一帧。自动打包的游戏直接使用命令行诊断即可，无需再次安装渲染接口。
 
 ```ts
-import { enableRayTracing } from "@threert/three/hybrid";
+import { enableHybridRayTracing } from "@threert/three/hybrid";
 
 await renderer.init();
-const lighting = enableRayTracing(renderer, { quality: "balanced" });
+const lighting = enableHybridRayTracing(renderer, { quality: "balanced" });
 lighting.setDiagnostics("report");
 renderer.render(scene, camera);
 console.table(lighting.diagnostics?.draws.filter(d => d.coverage !== "full"));

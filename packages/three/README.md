@@ -16,21 +16,21 @@ npm install three @threert/three
 
 | Import | What it is |
 |---|---|
-| `@threert/three/path` | `PathTracedRenderer`: the full path tracer, in place of `THREE.WebGLRenderer`. `@threert/three` exports the same. |
+| `@threert/three/path` | Path tracing: `PathTracedRenderer` takes the place of `THREE.WebGLRenderer`, and ThreeRT draws every pixel. `@threert/three` exports the same. |
 | `@threert/three/tsl` | The same renderer with three.js node materials (TSL) compiled. |
-| `@threert/three/hybrid` | Ray-traced lighting added to three.js's own `WebGPURenderer`. |
+| `@threert/three/hybrid` | Hybrid ray tracing: `enableHybridRayTracing(renderer)` keeps three.js's own `WebGPURenderer` drawing the image and adds ray-traced lighting. |
 
-`PathTracedRenderer` was called `ThreeRTRenderer` before. The old name still works and is marked deprecated.
+`PathTracedRenderer` was called `ThreeRTRenderer` before, and `enableHybridRayTracing` was `enableRayTracing` (0.2.0). The old names still work and are marked deprecated.
 
-## Native WebGPU hybrid pass
+## Hybrid ray tracing for WebGPURenderer
 
 For three.js **r187** applications using `three/webgpu`, the optional `@threert/three/hybrid` entry adds ray-traced lighting to the main view. The ThreeRT hybrid host exposes native ray queries. With an ordinary WebGPU device the pass forwards the draw to the existing renderer.
 
 ```ts
-import { enableRayTracing } from "@threert/three/hybrid";
+import { enableHybridRayTracing } from "@threert/three/hybrid";
 
 await renderer.init();
-const hybrid = enableRayTracing(renderer, { quality: "balanced", denoiser: "temporal" });
+const hybrid = enableHybridRayTracing(renderer, { quality: "balanced", denoiser: "temporal" });
 await renderer.compileAsync(scene, camera);
 renderer.setAnimationLoop(() => renderer.render(scene, camera));
 // Set hybrid.enabled = false to bypass the pass, or call hybrid.dispose() to detach it.
@@ -46,7 +46,7 @@ The hybrid pass can share GPU-computed positions from a supported `positionNode`
 
 [Spectral Bloom](https://github.com/meshy-dev/ThreeRT/blob/main/webgpu/sample/spectral-bloom.ts) uses physical layers, named vertex and instance attributes, TSL coverage and bounded media. Ray hits can follow texture UV channels 0–3, custom scalar or vector attributes, per-object parameters and a separate coat normal. The hybrid pass shares generated hit functions while keeping each record's parameters and textures independent. Compare `stats.programmedMaterials` with `stats.materialPrograms`.
 
-To shift eligible node builds to the first draw of each view, opt into `enableRayTracing(renderer, { prewarm:true })`. This can increase startup time. Set `object.userData.threeRTPrewarm = false` on subtrees with side effects. To place a homogeneous local medium with secondary lighting enabled, add an Object3D with `field.userData.threeRTVolume = {shape:"box", density:0.08, color:0xe0f2ff}`. Its transform scales the unit half-extents. The pass reports `volumes` and `skippedVolumes`.
+To shift eligible node builds to the first draw of each view, opt into `enableHybridRayTracing(renderer, { prewarm:true })`. This can increase startup time. Set `object.userData.threeRTPrewarm = false` on subtrees with side effects. To place a homogeneous local medium with secondary lighting enabled, add an Object3D with `field.userData.threeRTVolume = {shape:"box", density:0.08, color:0xe0f2ff}`. Its transform scales the unit half-extents. The pass reports `volumes` and `skippedVolumes`.
 
 Use `light.castShadow`, `mesh.castShadow` and `mesh.receiveShadow` as in three.js. Check `hybrid.available` and `hybrid.stats` for the actual render size, traced geometry and reconstruction provider. Use `hybrid.resetHistory()` on cuts. `reflectionMode` defaults to `"hardware"`. `"screen-first"` attempts a screen intersection before the hardware query. `"hit-reuse"` keeps the hardware intersection and tries to reuse previous color for the hit. Both require hardware ray queries and a valid previous image to skip work. For explicit HDR targets and custom compositors use `createHybridPass` directly. See [presets and supported geometry](https://github.com/meshy-dev/ThreeRT/blob/main/webgpu/HYBRID.md).
 

@@ -1,7 +1,7 @@
 // Test native compileAsync through the real Three renderer and ray device.
 import * as T from "three/webgpu";
 import { lights, positionWorld, uniform, vec3 } from "three/tsl";
-import { createHybridPass, enableRayTracing } from "@threert/three/hybrid";
+import { createHybridPass, enableHybridRayTracing } from "@threert/three/hybrid";
 declare const __threertGpuCanvas: HTMLCanvasElement;
 declare const __THREERT_SHOT_DIR__: string;
 declare const __native: {sys:{exit(code:number):void;shot(path:string):void}};
@@ -32,7 +32,7 @@ async function main(){
   const opts={denoiser:"temporal",rayScale:0.5,reflectionSamples:1,aoSamples:0,
     diffuseSamples:0,lightRadius:0,shadowSamples:1,diagnostics:true} as const;
   const original=r.compileAsync;
-  const rt=enableRayTracing(r,opts);
+  const rt=enableHybridRayTracing(r,opts);
   let callbacks=0,reported=0,total=0;
   scene.onBeforeRender=()=>{ callbacks++; };
   // init must still be owned by Three, including the compile() alias.

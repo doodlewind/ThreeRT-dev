@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as THREE from "three/webgpu";
-import { createHybridPass, enableRayTracing, rayTracingOptions, renderRasterView } from "@threert/three/hybrid";
+import { createHybridPass, enableHybridRayTracing, rayTracingOptions, renderRasterView } from "@threert/three/hybrid";
 import { RayGeometry } from "../src/hybrid-geometry.ts";
 import { CHANGED, InstanceTracker } from "../src/hybrid-instances.ts";
 import { HitNormals } from "../src/hybrid-normals.ts";
@@ -419,7 +419,7 @@ test("reflection shortcuts and GPU diagnostics are opt-in and independent", asyn
   }
 });
 
-test("enableRayTracing wraps a single renderer before init and restores its methods", () => {
+test("enableHybridRayTracing wraps a single renderer before init and restores its methods", () => {
   class Mock {
     initialized = false;
     backend = { device: {} };
@@ -433,7 +433,7 @@ test("enableRayTracing wraps a single renderer before init and restores its meth
   const r = new Mock(), base = Mock.prototype.render;
   const renderer = r as unknown as THREE.WebGPURenderer;
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
-  const first = enableRayTracing(renderer);
+  const first = enableHybridRayTracing(renderer);
   assert.equal(first.available, false);
   assert.equal(new Mock().render, base);
   assert.notEqual(r.render, base);
@@ -453,7 +453,7 @@ test("enableRayTracing wraps a single renderer before init and restores its meth
   r.render(scene, camera);
   assert.equal(first.stats.active, false);
   assert.equal(r.draws, 5);
-  const second = enableRayTracing(renderer, { quality: "ultra" });
+  const second = enableHybridRayTracing(renderer, { quality: "ultra" });
   assert.equal(first.enabled, false);
   first.dispose();
   assert.notEqual(r.render, base);
@@ -465,7 +465,7 @@ test("enableRayTracing wraps a single renderer before init and restores its meth
   assert.equal(Object.hasOwn(r, "dispose"), false);
   r.render = base.bind(r);
   const bound = r.render;
-  enableRayTracing(renderer).dispose();
+  enableHybridRayTracing(renderer).dispose();
   assert.equal(r.render, bound);
 });
 

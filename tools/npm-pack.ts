@@ -207,10 +207,10 @@ import { MeshStandardNodeMaterial } from "three/webgpu";
 import { float, fwidth, positionWorld, sin, uv } from "three/tsl";
 import { compileNodeMaterial } from "@threert/three/tsl";
 import { rayTraced } from "@threert/three/nodes";
-import { createHybridPass, enableRayTracing, rayTracingOptions } from "@threert/three/hybrid";
+import { createHybridPass, enableHybridRayTracing, enableRayTracing, rayTracingOptions } from "@threert/three/hybrid";
 
 if (RootRenderer !== PathTracedRenderer || ThreeRTRenderer !== PathTracedRenderer) throw new Error("@threert/three and its ./path entry export different renderers");
-if (typeof createHybridPass !== "function" || typeof enableRayTracing !== "function" || rayTracingOptions({ quality: "ultra" }).rayScale !== 1) throw new Error("Missing @threert/three/hybrid entry point");
+if (typeof createHybridPass !== "function" || typeof enableHybridRayTracing !== "function" || enableRayTracing !== enableHybridRayTracing || rayTracingOptions({ quality: "ultra" }).rayScale !== 1) throw new Error("Missing @threert/three/hybrid entry point");
 
 const calls: string[] = [];
 const engine = {

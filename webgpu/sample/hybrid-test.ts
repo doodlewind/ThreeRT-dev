@@ -2,7 +2,7 @@
 // before the next shot, so these also test deferred queue submission.
 import * as THREE from "three/webgpu";
 import { texture, uniform } from "three/tsl";
-import { createHybridPass, enableRayTracing } from "@threert/three/hybrid";
+import { createHybridPass, enableHybridRayTracing } from "@threert/three/hybrid";
 import { createStudio } from "./studio.ts";
 
 declare const __THREERT_SHOT_DIR__: string;
@@ -356,7 +356,7 @@ async function main() {
     },
     () => {
       const render = renderer.render;
-      const handle = enableRayTracing(renderer, { quality: "balanced", upscaler: "fsr", denoiser: "temporal" });
+      const handle = enableHybridRayTracing(renderer, { quality: "balanced", upscaler: "fsr", denoiser: "temporal" });
       check(handle.available, "installed renderer lost ray capability");
       const target = new THREE.RenderTarget(120, 90);
       renderer.setRenderTarget(target);

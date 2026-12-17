@@ -359,7 +359,7 @@ export function renderRasterView(renderer: THREE.WebGPURenderer, draw: () => voi
 /** Install on one renderer, leaving auxiliary targets, nested renders, and
  * its prototype untouched. Can be installed before init(). Reinstall to replace
  * settings. Dispose the handle to restore the original methods. */
-export function enableRayTracing(renderer: THREE.WebGPURenderer, options: RayTracingOptions = {}) {
+export function enableHybridRayTracing(renderer: THREE.WebGPURenderer, options: RayTracingOptions = {}) {
   const settings = rayTracingOptions(options);
   installed.get(renderer)?.dispose();
   const releaseSources = retainShadowSources(renderer);
@@ -1603,3 +1603,6 @@ class VisibilityPass {
     this.filterGroup = undefined;
   }
 }
+
+/** @deprecated The former name of `enableHybridRayTracing`, kept so that code written for it still runs. */
+export const enableRayTracing = enableHybridRayTracing;
