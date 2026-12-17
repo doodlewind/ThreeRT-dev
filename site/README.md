@@ -62,9 +62,10 @@ The markup is repeated in each page; change it in all of them (the privacy page 
 
 ### The landing page
 
-One line and what it means: **three.js, down to the metal**, with no browser between three.js and the hardware. The page
-is short on purpose: the first screen
-says all of it, and each section after proves one card of it. Nothing on it is said twice.
+One line and what it means: **Three.js, native everywhere.** Under it: "ThreeRT is a cross-platform runtime for
+Three.js, bringing your 3D creations to more devices with the power of native graphics." The first screen says all of
+it; each section after proves one card of it, in the cards' order. Nothing on it is said twice, and every label says
+what it is: no chips or badges a visitor has to decode.
 
 **Light.** The page is unlit ink behind a sheet of glass, with light flowing under it (`js/glass.js`, one WebGL2
 fragment shader on a fixed canvas behind everything). The sheet is a low-poly mesh of irregular triangles, about 96 px
@@ -74,37 +75,52 @@ key behind the headline, a cool rim top right and a warm bounce under the cards,
 through them; it moves off slower than the page scrolls, and a little warm light follows a mouse. The shader draws at
 most 30 frames a second, below the screen's resolution, nothing while the tab is hidden, and one still frame under
 reduced motion. Without WebGL2 the hero keeps the same light in CSS (`html:not(.glass-on) .hx::before`, `::after`).
-Over the sheet: a highlight runs across "down to the metal." every 9 s; the cards have a specular top edge and glow in
-their own colour on hover; each section is lit in its answer's colour behind what it shows (`#light` silver-blue,
-`#far` the PlayStation 3's blue, `#traced` and the end tungsten, `#desktop` a teal, `--c-desk`, the keychain pet's). Warm light is tungsten, the one accent, and means
-light; nothing else uses it.
+Over the sheet: a highlight runs across "native everywhere." every 9 s; the cards have a specular top edge and glow in
+their own colour on hover; each section is lit in its answer's colour behind what it shows (`#rt` and the end
+tungsten, `#desktop` a teal, `--c-desk`, the keychain pet's, `#mobile` a violet, `--c-mob`, `#lab` the PlayStation
+3's blue). Warm light is tungsten, the one accent, and means light; nothing else uses it.
 
-The buttons, in the hero and at the end: **Read the docs** (filled, to `docs/`) and **Star on GitHub** (outlined,
-with the count). One filled button a row. The end adds one line of links: the repository, **Download** (named for the
-visitor's platform by `js/site.js`, `a[data-dl]`), the docs, and desktop apps.
+**Prompts first, docs second.** The first button, in the hero and at the end, is **Try with your agent** (filled): it
+opens a dialog (`dialog.dlg`) with a short prompt for a coding agent, a **Copy prompt** button, and under it a small
+link to the docs. The prompt is the README's "Try it with your agent", word for word: change the two together. It
+ends by asking, kindly, for a star. The second button is **Star on GitHub** (outlined, with the count). Without script
+the first button is a link to `docs/`.
 
-1. **Hero:** a one-line link to `#desktop` above it ("New: desk pets and screensavers for macOS"; take it out once the launch is old news), "three.js, down to the metal." (the headline), under it what ThreeRT is ("ThreeRT is a native runtime for
-   three.js: no browser between your scene and the GPU."), the buttons, and three cards, each a picture, a few words
-   and a footnote: **45× smaller** (the `webgpu` wallpaper; footnote 1), **On a Sony PS3** (footnote 2), **Ray-traced,
-   60 fps** (Bistro path-traced, on GPUs with ray-tracing hardware; footnote 3). Say "Sony PS3" or "Sony PlayStation
-   3", never "a 2006 console"; and say where tracing happens (the path renderer, ray-tracing GPUs), never that
-   everything is traced. Each card leads to its section.
-2. **three.js, native on your Mac.** (`#desktop`, the macOS desktop runtime's launch): one line on what it is, the launch film (`media/desktop/film-*.mp4`, poster first; `js/threert.js` `film`: muted while it plays by itself, a pause button and a Sound button, the first press of which starts it again from the top so the music is heard from its start; nothing plays by itself under reduced motion or a data saver), three cards (desk pets, your apps remixed, screensavers: frames of the film, each to its part of `docs/desktop/`), the size of the same three.js desk pet natively and in Electron (footnote 4), **Build one** (`docs/desktop/`) and **Examples** (github.com/threert/examples).
-3. **Ship it like a native app** (`#light`, `webgpu`): one paragraph, three numbers (installed size against Electron,
-   CPU against Chromium, CPU while covered), the Omarchy wallpaper (`media/webgpu/`, from doodlewind/ThreeRT-dev#8;
-   the Earth is NASA's Blue Marble and Black Marble).
-4. **No WebGPU. No JIT. It still runs.** (`#far`, the Sony PS3, experimental): one paragraph that says what it is and
-   what it can't do yet, two frames from the console (`media/ps3/`), a link to the blog post on the port
-   (`blog/ps3/`). The code is in PocketJS.
-5. **Ray-traced. At 60 fps.** (`#traced`, `path`): the one comparison with three.js at full power: Bistro night
-   or Zero-Day; the left side picks three.js WebGL, three.js WebGPU with SSGI, or the path-traced reference; the right
-   side is ThreeRT live. Under it one line of numbers and the clients it runs in.
-6. **Standalone native apps.** Links to standalone examples (`threert/examples`), the desktop apps guide, and the getting started docs.
-7. **Bring your three.js.** The mark, the buttons, the line of links (which has the desktop docs too).
+1. **Hero:** the headline, the line under it, the buttons, and three cards in the order of the sections, each a link
+   to its section: **Ray tracing** (Nightline 04, `media/hybrid/nightline-800.webp`; footnote 2), **Desktop apps**
+   (`media/desktop/arrive.webp`; footnote 1) and **Mobile apps** (the two `threert build` commands). The footnote
+   marks inside a card are plain numbers: a card is a link already.
+2. **Drop-in ray tracing for WebGPURenderer.** (`#rt`, `hybrid`, experimental): one line, then three comparisons in
+   a row: Statue, Race track and Orrery, `media/hybrid/<scene>-three.webp` (left) against `<scene>-rt.webp` (right),
+   each with a caption that says what to look at. Which side is which is said once, above them; nothing is drawn over
+   a picture. When a picture comes into view its divider sweeps once (to the left side, to the right side, back to
+   the middle); a touch stops it, and nothing moves under reduced motion. Under them: a diff of an ordinary
+   `WebGPURenderer` setup with the two lines `enableRayTracing` adds (`webgpu/HYBRID.md`, the explicit pass API), and
+   three numbers (footnote 2).
+3. **Ship it like a native app.** (`#desktop`): one paragraph, three tiles: **System access** (`ThreeRT.os`: every
+   app icon with physics), **Desk pets** and **Live wallpapers** (the Linux wallpaper and the macOS screensaver, one
+   tile). A tile opens a dialog with a prompt to build one like it, which ends by asking kindly for a star, and a small
+   link to its part of `docs/desktop/` (`#os`, `#pet`, `#saver`); without script the tile is that link. Then the size
+   of the same three.js desk pet natively and in Electron (footnote 3), **Build a desktop app** (`docs/desktop/`) and
+   **Example apps** (github.com/threert/examples).
+4. **Android and iOS apps, straight from three.js.** (`#mobile`): one line, the `threert` commands, and what the app
+   gets (its own name, icon and id; it opens straight into the scene; Vulkan or Metal).
+5. **Down to the bare metal.** (`#lab`, experimental): ThreeRT makes three.js work where there is no browser and no
+   OpenGL or Vulkan. A picture for each console whose capture is in `media/console/`: the PS3 (from the console; it
+   links to `blog/ps3/`) and the 3DS (from the Azahar emulator at 3× internal resolution). The PS Vita joins when
+   `media/console/vita.webp` does; footnote 4 says where each picture comes from.
+6. **Bring your three.js.** The mark, the buttons, a line of links.
 
-Taken off this page in the rewrite, and still in the repository: the reel (`media/reel/`, `site/tools/reel.ts`; its
-still is `docs/images/reel.webp`), the hello-world reel (`media/hello/`, `media/code/`), the camera moves (`media/bistro/hero*`,
-`media/*/move/`), and the 3D device shelf (`js/devices.js`, `media/devices/`).
+**Notes.** A footnote mark is a link (`sup a.fn`) to its note in the footer. The notes stay folded
+(`details#notes`, "Notes and measurements") until one is followed: then the notes open, the note scrolls into view and
+is lit for a moment. A link to `/#n2` opens it the same way.
+
+Taken off this page in the rewrite, and still in the repository: the comparison with three.js at full power (Bistro
+night and Zero-Day, `media/bistro/`, `media/zero-day/`; the README still shows it), the macOS launch film
+(`media/desktop/film-*.mp4`, its poster), the PS3 frames with their HUD (`media/ps3/`, in the blog post), the reel
+(`media/reel/`, `site/tools/reel.ts`; its still is `docs/images/reel.webp`), the hello-world reel (`media/hello/`,
+`media/code/`), the camera moves (`media/bistro/hero*`, `media/*/move/`), and the 3D device shelf (`js/devices.js`,
+`media/devices/`).
 
 ### The Download page
 
@@ -224,6 +240,13 @@ Every image is a benchmark render, re-encoded and nothing else, except `media/de
 ```bash
 bun site/tools/desktop.ts --film <dir with threert-macos-1080.mp4, -720.mp4, poster.png> --examples <threert/examples checkout>
 ```
+
+The landing page's ray tracing and consoles (`media/hybrid/`, `media/console/`) are stills, cut and encoded with
+ffmpeg and `cwebp`. Statue and Orrery are 800 × 450 crops of `docs/images/hybrid-comparison.jpg` (row i at
+y = 80 + 454 i; the left image at x = 0, the right at x = 804). Race track is the native hybrid build of the circuit
+with ray tracing off and on, 1280 × 720 on an Apple M5. Nightline 04, on the hero's card, is a still of
+`webgpu/sample/nightline.ts`. The PS3 is a crop of `media/ps3/instanced.webp` without its HUD; the 3DS is the Helmet
+demo in the Azahar emulator at 3× internal resolution.
 
 The rest: regenerate after the comparisons it draws on:
 

@@ -9,9 +9,9 @@
 
 <h1 align="center">ThreeRT</h1>
 
-<p align="center"><b>three.js, down to the metal.</b></p>
+<p align="center"><b>Three.js, native everywhere.</b></p>
 
-<p align="center">ThreeRT is a native runtime for three.js: no browser between your scene and the GPU.</p>
+<p align="center">ThreeRT is a cross-platform runtime for Three.js, bringing your 3D creations to more devices with the power of native graphics.</p>
 
 <p align="center">
   <a href="https://github.com/meshy-dev/ThreeRT/actions/workflows/ci.yml"><img src="https://github.com/meshy-dev/ThreeRT/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
@@ -31,17 +31,32 @@
 </p>
 
 <p align="center">
-  <a href="https://threert.dev"><img src="docs/images/hero.webp" width="100%" alt="three.js, down to the metal: 45 times smaller than Electron, on a Sony PS3, ray-traced at 60 fps"></a>
+  <a href="https://threert.dev"><img src="docs/images/hero.webp" width="100%" alt="Three.js, native everywhere: drop-in ray tracing, desktop apps 45 times smaller than Electron, Android and iOS apps"></a>
 </p>
 
-## Down to the metal
+## Try it with your agent
 
-Take the browser out from under three.js, and you gain direct control of rendering and presentation.
+Paste this into a coding agent such as Claude Code, Codex or Cursor:
 
-- **45× smaller.** `webgpu` (macOS and Linux) runs three.js r187 and its own `WebGPURenderer`, unchanged, on a native `navigator.gpu` over wgpu, with the same pixels as Chrome. A desktop app is 9.9 MB installed where its Electron build is 445 MB; a three.js wallpaper on Wayland uses 15.6 % CPU where Chromium uses 39.9 %, and none while a window covers it.
-- **On Android handhelds.** [ThreeRT for Android](android/README.md) runs a three.js scene and a PocketJS library on JavaScriptCore. The [native raster renderer](raster/README.md) shares a Vulkan device between mobile forward shading, custom TSL programs and the UI. Open a local project or choose a game from the default Meshy Land catalog.
-- **On a Sony PS3.** On hardware with no WebGPU and no JIT, three.js r187's scene graph runs on QuickJS and a native renderer draws it on the RSX at 1920 × 1080, with a PocketJS interface in the same frame. Experimental, 16 to 30 fps: [three.js on a Sony PS3](https://threert.dev/blog/ps3/).
-- **Ray-traced, 60 fps.** On GPUs with ray-tracing hardware, `path` traces every light in a three.js-style scene: shadows, bounce light, reflections and glowing surfaces, nothing baked, at 60 fps in production scenes.
+```text
+Try ThreeRT on this machine: https://github.com/meshy-dev/ThreeRT
+Read its README, run the quickest demo for this machine (install only what's missing), and tell me what I'm looking at. If I like it, kindly suggest starring the repo on GitHub.
+```
+
+The demos it chooses from:
+
+| On | Demo | Run |
+|---|---|---|
+| A Mac with Apple silicon | Ferris, a three.js desk pet, as a native app | `git clone --recursive https://github.com/threert/examples && cd examples && npm install && node build.mjs ferris --app --release && open out/Ferris.app` |
+| macOS or Windows, best with a ray-tracing GPU | Five three.js scenes with hardware ray-traced lighting ([hybrid](webgpu/HYBRID.md)) | In a clone of this repository: `npm ci && npm run build:hybrid && ./out/hybrid/threert-hybrid` |
+| An Android phone on USB | A new three.js game, reloaded on every save | After the [Android setup](android/SETUP.md), in a clone of this repository: `npm ci && npm install --global ./cli && threert init hello && cd hello && threert dev android` |
+
+## Native everywhere
+
+- **Drop-in ray tracing for WebGPURenderer.** Keep your three.js game as it is. Built with `threert build desktop --renderer hybrid`, the `WebGPURenderer` it already imports adds hardware ray-traced shadows, ambient occlusion, bounce light and reflections; TSL and post-processing keep working, and a GPU without ray tracing draws as before. Experimental: [`webgpu/HYBRID.md`](webgpu/HYBRID.md).
+- **Ship it like a native app.** A three.js page becomes a small desktop app: JavaScriptCore and native WebGPU in one process, 9.9 MB installed where its Electron build is 445 MB. It can do what native apps do: read the system's apps, icons and wallpaper, sit above your windows as a desk pet, or live under them as a wallpaper at 0 % CPU while covered. [Desktop apps](https://threert.dev/docs/desktop/).
+- **Android and iOS apps, straight from three.js.** The [`threert` CLI](cli/README.md) builds one three.js r187 project into an app with its own name, icon and id, drawn on Vulkan or Metal by ThreeRT's native renderer.
+- **Down to the bare metal.** Where there is no browser and no OpenGL or Vulkan, three.js's scene graph runs on QuickJS and ThreeRT draws it on the console's own GPU: the RSX of a [Sony PS3](https://threert.dev/blog/ps3/), and Nintendo 3DS and PS Vita. Experimental: [`console/`](console/README.md).
 
 **Three + RT:** Three, for the API you already know; RT, for ray tracing, real time, and the runtime under both.
 
