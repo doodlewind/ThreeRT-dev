@@ -5,7 +5,7 @@ import test from "node:test";
 
 const root = join(import.meta.dirname, "../../..");
 const workspaces = ["gpu", "renderer", "renderer/web", "runtime", "webgpu", "webgpu/wallpaper",
-  "path", "raster", "android/native"];
+  "path", "raster", "android/native", "gpu/examples/tsn"];
 const crates = ["wgpu", "wgpu-core", "wgpu-hal", "wgpu-types", "naga"];
 
 test("the native hosts and the path tracer use one wgpu 31 release and the same patched crates", () => {

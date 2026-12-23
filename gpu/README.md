@@ -17,8 +17,6 @@ The [radiance cache helpers](shaders/radiance.wgsl) share voxel quantization, no
 
 ## Integrate a renderer
 
-The [optional tsn example](examples/tsn) uses `threert-gpu` to draw a TypeScript simulation offscreen. Its standalone Rust host uploads all four cars in one uniform buffer write per frame.
-
 1. Call `select_adapter` and `device_descriptor`. Request only the features the host can use. `GpuContext::request` can drop optional features on a failed request. `Context::request` wraps that path when reconstruction requires additional Vulkan extensions. Check the granted features after creation. Set `THREERT_HWRT=0` to force the software or raster fallback chosen by each host.
 2. Keep the host's resource storage and update policy. Pass borrowed `TriangleBuffers` for either a pooled allocation with offsets or a separate draw buffer. Choose a usage policy. Once compacted, a mesh needs `prepare_edit` and replacement of all references before the next build.
 3. Give each instance a stable slot. Keep its shader hit record within 24 bits. `grow` preserves occupied slots and reports whether bind groups need rebuilding. `update` returns false for unchanged transforms and masks. Encode new BLASes with the first TLAS that uses them. Use `encode` for full builds or `encode_with_modes` to mix full builds and in-place updates. Sparse CPU writes and GPU update mode are independent. See the [vendor patch and test contract](../renderer/third_party/wgpu-core/PATCH.md#in-place-acceleration-structure-updates).
@@ -28,6 +26,8 @@ The [optional tsn example](examples/tsn) uses `threert-gpu` to draw a TypeScript
 4. Keep material conversion in the producer. The [path tracer](../renderer/src/gpu/compiler.rs) imports the shared WGSL during pipeline compilation. [WebGPU](../webgpu/src/ray.rs) gives the same text to the three.js generator. Light selection, material records, custom nodes and texture binding depend on the view. A shared BRDF function alone does not guarantee identical pixels.
 5. Keep one reconstruction view per independent history. Use the provider's negotiated input dimensions. Pass linear HDR before display transforms, unjittered current-to-previous pixel motion and a reset on cuts or resizes. The [hybrid adapter](crates/reconstruction/src/hybrid.rs) packs the WebGPU depth and guide textures. Submit any returned native command buffer immediately after its producer encoder. Keep a valid HDR image for fallback. Offline OIDN can block for readback.
 6. Release dependent views and scene handles with the host. Hosts choose when to save the optional cache. `THREERT_PIPELINE_CACHE` selects its directory in the WebGPU host. It is safe to start with no cache.
+
+The optional [tsn example](examples/tsn) is a small standalone host. It takes its device from `threert-gpu` and draws a TypeScript simulation offscreen.
 
 ## Adapter selection
 

@@ -1,10 +1,10 @@
 # A TypeScript simulation in a native GPU host
 
-The Rust host asks [threert-gpu](../../crates/core) for a device and queue, then draws eight frames of a four-lane race with wgpu. [race.ts](race.ts) compiles to a static library with [tsn](https://github.com/typenoon/tsn/releases/tag/v0.6.0). The example has its own Cargo workspace. Only this example needs tsn.
+The Rust host asks [threert-gpu](../../crates/core) for a device and queue, then draws eight frames of a four-lane race with wgpu. [race.ts](race.ts) compiles to a static library with [tsn](https://github.com/typenoon/tsn/releases/tag/v0.6.0). The example has its own Cargo workspace. Only this example needs tsn. CI checks its wgpu pins but does not build it, so run it after changing `threert-gpu` or the wgpu patches.
 
 ## Run
 
-Use a native Linux or macOS build with Rust, a C compiler, `ar`, a wgpu adapter and tsn 0.6.0. Put `tsn` on `PATH` or set `TSN` to the absolute path of its executable. From the repository root, run
+Use a native Linux or macOS build with Rust, a C compiler, `ar`, a wgpu adapter and tsn 0.6.0. The prebuilt tsn for Linux needs glibc 2.39 or newer. Put `tsn` on `PATH` or set `TSN` to the absolute path of its executable. From the repository root, run
 
 ```sh
 cd gpu/examples/tsn
