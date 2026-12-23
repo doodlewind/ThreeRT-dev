@@ -17,6 +17,8 @@ export interface Frame {
   lamp?: number;
   /** Over the demo's own. */
   exposure?: number;
+  /** Darkens the foot of the picture, for words over something bright. */
+  shade?: boolean;
   caption?: Caption;
 }
 
@@ -119,12 +121,13 @@ export const SHOTS: Record<string, Shot> = {
       const t = time / 5.4;
       return {
         from: lerp([-0.98, 0.5, 2.15], [-0.7, 0.56, 2.05], t),
-        to: [-0.08, 0.47, 0.6],
+        to: [-0.08, 0.33, 0.6],
         fov: 40,
         focus: 1.25,
         fStop: 5.6,
         lamp: 1 - 0.8 * ease((time - 0.8) / 1.2),
         exposure: 1.9,
+        shade: true,
         caption: words(time, 0.3, 5.1, "Pixi draws it. Pixi lights it.", "One canvas, one GPU device, no copies through the CPU."),
       };
     },

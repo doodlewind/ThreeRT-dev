@@ -102,7 +102,7 @@ async function main(): Promise<void> {
       look(at.from, at.to, at.fov, distance, at.fStop ?? 0);
       view.split = at.split ?? 0;
       eye.lamp = at.lamp ?? 1;
-      hud.say(at.caption, innerWidth, innerHeight, time);
+      hud.say(at.caption, innerWidth, innerHeight, time, at.shade);
       view.exposure = exposure * (at.exposure ?? 1);
     } else {
       const ease = 1 - Math.exp(-dt * 7);

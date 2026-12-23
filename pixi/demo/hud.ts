@@ -15,6 +15,7 @@ export class Hud extends Container {
   private readonly help: Text;
   private readonly rate: Text;
   private readonly kind: "play" | "film" | "none";
+  private readonly foot = new Graphics();
   private words: { key: string; box: Container } | null = null;
   private mean = 1 / 60;
   private since = 0;
@@ -33,12 +34,14 @@ export class Hud extends Container {
     this.help.alpha = 0.72;
     this.rate = new Text({ text: "", style: { fontFamily: FONT, fontSize: 13, fill: 0xffffff } });
     this.rate.alpha = 0.72;
-    this.addChild(this.line, this.knob, this.left, this.right, this.help, this.rate);
+    this.addChild(this.foot, this.line, this.knob, this.left, this.right, this.help, this.rate);
     this.help.visible = this.rate.visible = kind === "play";
   }
 
   /** The film's words: a line low on the picture, or a card over it. */
-  say(caption: Caption | undefined, width: number, height: number, time: number): void {
+  say(caption: Caption | undefined, width: number, height: number, time: number, shade = false): void {
+    this.foot.clear();
+    if (shade) for (let i = 0; i < 40; i++) this.foot.rect(0, height * (0.72 + i * 0.007), width, height * 0.007 + 1).fill({ color: 0x000000, alpha: 0.62 * Math.min(1, i / 22) });
     const key = caption ? `${caption.card}|${caption.title}|${caption.line}` : "";
     if (this.words && this.words.key !== key) {
       this.words.box.destroy({ children: true });

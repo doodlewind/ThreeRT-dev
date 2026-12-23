@@ -56,7 +56,8 @@ renderer.render(stage);
 | Custom shader bits, `Pass3D` post effects (`view.passes`), a view's `fog`, particles, sprites and lines in 3D | the raster renderer's only |
 | Orthographic cameras | drawn as a perspective camera |
 
-What is drawn otherwise is said once on the console. One `PathTracedView3D` is traced at a time.
+A material, camera or fog that is drawn otherwise is said once on the console; post passes, shader bits, particles and
+sprites are left out silently. One `PathTracedView3D` is traced at a time.
 
 ## Running it
 
