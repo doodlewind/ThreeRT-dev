@@ -206,9 +206,9 @@ async function main() {
   // buffer. The ninth texture supplies blue. The CPU array stays zero.
   const colorsGPU = new T.StorageBufferAttribute(new Float32Array(8), 4);
   const indices = new T.StorageBufferAttribute(new Uint32Array([1]), 1);
-  const writer = storage(colorsGPU, "vec4", 2);
-  const colorGPU = storage(colorsGPU, "vec4", 2).toReadOnly();
-  const lookup = storage(indices, "uint", 1).toReadOnly();
+  const writer = storage(colorsGPU, "vec4");
+  const colorGPU = storage(colorsGPU, "vec4").toReadOnly();
+  const lookup = storage(indices, "uint").toReadOnly();
   const phase = uniform(0);
   const write = Fn(() => {
     writer.element(instanceIndex).assign(vec4(phase.oneMinus(), phase, 0, 1).mul(instanceIndex.toFloat()));

@@ -89,7 +89,7 @@ $(ELF): $(OBJECTS) $(POCKETJS_RUNTIME_LIB) $(POCKETJS_QUICKJS_DIR)/libquickjs.a
 	$(CC) $(LDFLAGS) $(OBJECTS) $(POCKETJS_RUNTIME_LIB) $(POCKETJS_QUICKJS_DIR)/libquickjs.a -L$(DEVKITPRO)/libctru/lib -lcitro3d -lctru -lm -o $@
 
 $(SMDH): $(ICON) $(SMALL_ICON) | $(BUILD)
-	$(DEVKITPRO)/tools/bin/smdhtool --create "ThreeRT 3DS" "Three.js r187 on Nintendo 3DS PICA200" "ThreeRT" $(ICON) $@ $(SMALL_ICON)
+	$(DEVKITPRO)/tools/bin/smdhtool --create "ThreeRT 3DS" "Three.js r188 on Nintendo 3DS PICA200" "ThreeRT" $(ICON) $@ $(SMALL_ICON)
 
 $(OUT): $(ELF) $(SMDH)
 	mkdir -p $(dir $(OUT))

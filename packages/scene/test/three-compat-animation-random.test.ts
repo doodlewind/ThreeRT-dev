@@ -1,4 +1,4 @@
-// three.js r187 parity of the animation port, differentially (three-compat-animation-harness.test.ts): random
+// three.js r188 parity of the animation port, differentially (three-compat-animation-harness.test.ts): random
 // timelines. A seeded generator draws a few hundred calls (updates of every length and sign among every call an
 // action and a mixer take) on four actions over two roots; the same calls go to three.js and to this package, and
 // everything is compared after each one. It is the order of things that these catch.

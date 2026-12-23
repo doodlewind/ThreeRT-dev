@@ -1,4 +1,4 @@
-// three.js r187 Quaternion.normalize treats a zero quaternion as the identity rotation.
+// three.js r188 Quaternion.normalize treats a zero quaternion as the identity rotation.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "../src/index.ts";

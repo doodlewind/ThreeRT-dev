@@ -35,7 +35,7 @@ function fixture(valid = true) {
   scene.add(a,b,masked,other,light);
   for (const o of scene.children) o.frustumCulled = false;
   const draw = new T.MeshStandardNodeMaterial();
-  const matrix = storage(new T.StorageBufferAttribute(new Float32Array(16*4),16),"mat4",4);
+  const matrix = storage(new T.StorageBufferAttribute(new Float32Array(16*4),16),"mat4");
   const slot = varying(uint(0), valid ? "vMeshletInstance" : "unknownSlot");
   draw.contextNode = overrideNodes([[modelWorldMatrix,matrix.element(slot)]]);
   const pulled = new T.Mesh(new T.BufferGeometry(),draw);

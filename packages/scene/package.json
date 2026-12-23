@@ -6,5 +6,5 @@
   "keywords": ["threert", "three.js", "threejs", "ray tracing", "path tracing", "raytracing", "real-time", "renderer", "webgpu", "3d", "scene graph", "game engine", "typescript"],
   "type": "module",
   "exports": {".": "./src/index.ts"},
-  "devDependencies": {"three": "0.187.0"}
+  "devDependencies": {"three": "0.188.0"}
 }

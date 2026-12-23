@@ -1,4 +1,4 @@
-// three.js compatibility: Color sRGB conversions and color keywords, as three.js r187 has them (src/math/Color.js).
+// three.js compatibility: Color sRGB conversions and color keywords, as three.js r188 has them (src/math/Color.js).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "../src/index.ts";

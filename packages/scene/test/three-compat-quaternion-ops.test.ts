@@ -1,4 +1,4 @@
-// three.js r187 parity for Quaternion.setFromUnitVectors, including antiparallel directions.
+// three.js r188 parity for Quaternion.setFromUnitVectors, including antiparallel directions.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "../src/index.ts";

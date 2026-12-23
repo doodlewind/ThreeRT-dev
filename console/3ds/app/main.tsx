@@ -1,4 +1,4 @@
-// PlayStation 3 / PS Vita / Nintendo 3DS Unified Three.js r187 Showcase on Old & New 3DS:
+// PlayStation 3 / PS Vita / Nintendo 3DS Unified Three.js r188 Showcase on Old & New 3DS:
 // - Top screen (400x240): Hardware DMP PICA200 3D PBR + Stenciled Mirror + Stereoscopic 3D + minimal HUD
 // - Bottom screen (320x240): Interactive touch orbit, Demo switcher, HDRI switcher, and live telemetry
 import * as THREE from "three";
@@ -230,7 +230,7 @@ function App() {
 
     demo.update(simTime, dt);
 
-    // 6. Render Three.js r187 scene graph via PICA200 (__pica3d)
+    // 6. Render Three.js r188 scene graph via PICA200 (__pica3d)
     renderer.render(demo.scene, camera);
 
     // 7. Update telemetry at 2 Hz

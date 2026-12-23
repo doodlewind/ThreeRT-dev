@@ -491,7 +491,7 @@ function replacesPosition(o: T.Object3D, source: T.Material) {
 // single graph. The normal pass reads both planes through the same binding.
 function vertexReader(lookup: (object: T.Object3D, material: T.Material) => Deformed | undefined) {
   const idle = new T.StorageBufferAttribute(1, 1);
-  const result = storage(idle, "float", 0).toReadOnly();
+  const result = storage(idle, "float").toReadOnly();
   const stride = nodeUniform(0, "uint");
   const plane = nodeUniform(0, "uint");
   const enabled = nodeUniform(0);

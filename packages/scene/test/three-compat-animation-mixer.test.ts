@@ -1,4 +1,4 @@
-// three.js r187 parity of the animation port, differentially (three-compat-animation-harness.test.ts): the mixer and
+// three.js r188 parity of the animation port, differentially (three-compat-animation-harness.test.ts): the mixer and
 // what it binds. Several roots, clips by name, the caches and uncaching, stopAllAction and setTime, what a stop
 // restores, a property changed by other code between updates, bindings of every path kind and the ones that fail,
 // and AnimationObjectGroup with objects coming and going.

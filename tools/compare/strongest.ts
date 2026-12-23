@@ -4,7 +4,7 @@
 //   node tools/compare/strongest.ts [--scenes a,b] [--steps ours,three,report]
 //
 // three.js, two levels: "tuned" = the WebGL baseline of tools/three (shadow maps, PMREM sky IBL, MSAA, ACES: what a
-// competent three.js developer ships), "strongest" = WebGPURenderer + r187's SSGI + SSR + TRAA + bloom
+// competent three.js developer ships), "strongest" = WebGPURenderer + r188's SSGI + SSR + TRAA + bloom
 // (tools/compare/strongest-page.ts). ThreeRT: the live viewport at 60 fps (dynamic resolution) and at a fixed full
 // resolution, 64 frames after the camera stops, plus the offline render (256 spp) for the exposure three.js reuses.
 // Frame cost: three.js = back-to-back frames / GPU sync at full 1280 x 720; ThreeRT = GPU ms reported by the viewport.

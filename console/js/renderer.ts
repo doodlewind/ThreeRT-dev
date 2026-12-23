@@ -1,4 +1,4 @@
-// Shared Three.js r187 native scene-graph renderer for ThreeRT console backends.
+// Shared Three.js r188 native scene-graph renderer for ThreeRT console backends.
 // Translates authentic Three.js Scene/Camera/Mesh/InstancedMesh/Points/Line/Light/Material graphs
 // into zero-copy TypedArray calls over globalThis.__rsx3d (PS3 RSX NV40) or globalThis.__gxm3d (PS Vita GXM).
 import * as THREE from "three";

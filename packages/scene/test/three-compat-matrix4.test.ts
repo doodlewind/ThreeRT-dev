@@ -1,4 +1,4 @@
-// Matrix4.decompose singular-transform parity with three.js r187.
+// Matrix4.decompose singular-transform parity with three.js r188.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "../src/index.ts";

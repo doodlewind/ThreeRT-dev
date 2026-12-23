@@ -1,4 +1,4 @@
-// Minimal native three.js r187 WebGPURenderer + TSL sample scene for ThreeRT `--renderer webgpu`.
+// Minimal native three.js r188 WebGPURenderer + TSL sample scene for ThreeRT `--renderer webgpu`.
 // Renders a lit studio scene with TSL node materials into `globalThis.__threertGpuCanvas` over
 // native `navigator.gpu` (wgpu), with zero path-tracer code.
 import { createStudio } from "./studio.ts";

@@ -1,4 +1,4 @@
-// Box3 point and sphere queries, parity with three.js r187.
+// Box3 point and sphere queries, parity with three.js r188.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "../src/index.ts";

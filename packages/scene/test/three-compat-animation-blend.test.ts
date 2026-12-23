@@ -1,4 +1,4 @@
-// three.js r187 parity of the animation port, differentially (three-compat-animation-harness.test.ts): several actions
+// three.js r188 parity of the animation port, differentially (three-compat-animation-harness.test.ts): several actions
 // on the same properties. Fades and cross fades, warps, synchronising, weights that sum below and above one, the
 // order of activation, additive clips over normal ones, and sub clips.
 import { bool, clip, col, differential, num, quat, str, summary, turns, vec, type Tracer } from "./three-compat-animation-harness.test.ts";

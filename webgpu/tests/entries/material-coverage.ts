@@ -1,4 +1,4 @@
-// A plain r187 application for testing the desktop conversion and report.
+// A plain r188 application for testing the desktop conversion and report.
 // Each band exercises a distinct coverage status without any renderer hooks.
 import * as T from "three/webgpu";
 import { attribute, float, instanceIndex, modelViewPosition, positionGeometry, screenUV, vec3 } from "three/tsl";

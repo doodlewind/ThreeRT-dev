@@ -99,7 +99,7 @@ class Batch {
       slots: WeakMap<THREE.Object3D, Slot>, tables: MeshletTables) {
     this.entry = entry;
     const ids = this.ids = new THREE.StorageBufferAttribute(new Uint32Array(capacity*2), 2);
-    const table = storage(ids, "uvec2", capacity).toReadOnly();
+    const table = storage(ids, "uvec2").toReadOnly();
     for (const mesh of meshes) {
       const material = mesh.material as THREE.NodeMaterial;
       const index = material.colorWrite ? instanceSlot(material) : undefined;
@@ -264,7 +264,7 @@ export class MeshletVelocity {
   install<B extends { object: THREE.Object3D }>(overrides: Map<THREE.Node,(b: B)=>THREE.Node>,
       batch: (object: THREE.Object3D) => Slot | undefined) {
     const previous = this.previous!;
-    const matrix = storage(previous,"mat4",previous.count).toReadOnly();
+    const matrix = storage(previous,"mat4").toReadOnly();
     const base = uniform(0,"uint").onObjectUpdate(({object}) => this.offset(object!) ?? 0);
     const { velocityViewZ } = THREE.TSL as typeof THREE.TSL & { velocityViewZ: THREE.Node<"float"> };
     for (const node of [velocity,velocityViewZ]) {

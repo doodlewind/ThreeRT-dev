@@ -1,4 +1,4 @@
-// PlayStation Vita Three.js r187 Showcase (reusing all 5 ThreeRT console showcase scenes):
+// PlayStation Vita Three.js r188 Showcase (reusing all 5 ThreeRT console showcase scenes):
 // Full hardware SGX543MP4+ GXM PBR + 3x Cortex-A9 Compute + Quarter-Res HDR Bloom + PocketJS 2x Retina HUD.
 import * as THREE from "three";
 import { createSignal, For, Show } from "solid-js";
@@ -235,7 +235,7 @@ function App() {
           <View class="bg-[#0b1324d4] border border-[#38bdf866] rounded-[6px] px-[8px] py-[5px] flex-col gap-[2px]">
             <View class="flex-row items-center gap-[5px]">
               <View class="bg-[#38bdf8] rounded-[3px] px-[4px] py-[1px]">
-                <Text class="text-[10px] font-bold text-[#04101f]">THREE.JS r187</Text>
+                <Text class="text-[10px] font-bold text-[#04101f]">THREE.JS r188</Text>
               </View>
               <View class="bg-[#f59e0be6] rounded-[3px] px-[4px] py-[1px]">
                 <Text class="text-[10px] font-bold text-[#140d02]">{displayBadge()}</Text>

@@ -2,7 +2,7 @@
 //
 //   Library   Meshy Land's checked titles (the Android client's catalog) and projects from GitHub (a repository
 //             with a threert.json, such as EdinburghRT). A card opens its page; Play opens the player.
-//   Player    the page: JavaScriptCore + WebGPU on DirectX 12 (android/native), three.js r187, and for hybrid
+//   Player    the page: JavaScriptCore + WebGPU on DirectX 12 (android/native), three.js r188, and for hybrid
 //             projects hardware ray tracing (ray queries).
 //
 // One instance: a second start (a threert:// link, the Start menu) hands its arguments to the running one.

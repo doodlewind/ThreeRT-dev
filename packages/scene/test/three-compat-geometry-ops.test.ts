@@ -1,9 +1,9 @@
-// BufferGeometry metadata parity with three.js r187.
+// BufferGeometry metadata parity with three.js r188.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "../src/index.ts";
 
-test("BufferGeometry.copy and clone retain source userData, as three.js r187 does", () => {
+test("BufferGeometry.copy and clone retain source userData, as three.js r188 does", () => {
   const source = new THREE.BufferGeometry();
   source.userData = { label: "sample", settings: { visible: true } };
   const copied = new THREE.BufferGeometry();

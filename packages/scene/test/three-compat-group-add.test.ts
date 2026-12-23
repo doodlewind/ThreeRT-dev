@@ -1,4 +1,4 @@
-// three.js r187 parity: Object3D.add rejects non-Object3D arguments without changing the scene graph.
+// three.js r188 parity: Object3D.add rejects non-Object3D arguments without changing the scene graph.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "../src/index.ts";

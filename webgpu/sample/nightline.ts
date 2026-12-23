@@ -1,5 +1,5 @@
 // Nightline 04. A self-contained train, station and skyline built with
-// stock Three.js r187. 1-3 cameras, 4 tour, N normals, L cabin lights, Space pause.
+// stock Three.js r188. 1-3 cameras, 4 tour, N normals, L cabin lights, Space pause.
 import * as T from "three/webgpu";
 import { bloom } from "three/addons/tsl/display/BloomNode.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";

@@ -1,4 +1,4 @@
-// The typed BufferAttribute subclasses three.js r187 has.
+// The typed BufferAttribute subclasses three.js r188 has.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as REF from "three";

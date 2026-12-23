@@ -1,4 +1,4 @@
-// three.js r187 parity of the animation port on this package's objects exactly as they are (`rtAsIs` of
+// three.js r188 parity of the animation port on this package's objects exactly as they are (`rtAsIs` of
 // three-compat-animation-harness.test.ts: no test-side help). What binds without a Vector3 read whole is held to
 // three.js here, strictly. What needs `Vector3.toArray(array, offset)` (a `.position` or `.scale` track's original
 // state: what weights below one blend with, and what a stop restores) is held to three.js too, and marked `todo`

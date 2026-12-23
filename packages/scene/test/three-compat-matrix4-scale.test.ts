@@ -1,4 +1,4 @@
-// three.js r187 Matrix4 scale, getMaxScaleOnAxis and multiplyScalar parity.
+// three.js r188 Matrix4 scale, getMaxScaleOnAxis and multiplyScalar parity.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "../src/index.ts";

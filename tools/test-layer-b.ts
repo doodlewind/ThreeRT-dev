@@ -1,5 +1,5 @@
 // Layer B of the render suite: composite scenes (scenes/khronos-*.ts: Khronos glTF Sample Assets)
-// judged against the UE 5.8 Path Tracer, with three.js r187 as the baseline. Reads the latest bench-three results for
+// judged against the UE 5.8 Path Tracer, with three.js r188 as the baseline. Reads the latest bench-three results for
 // them (run first: node tools/bench-three.ts --scenes khronos-transmission,khronos-clearcoat,khronos-metal-rough
 // --assets DIR; UE references: node tools/ue-glb-scene.ts). Pass: ThreeRT offline and live @256 frames both within
 // ΔE ≤ 5 and SSIM ≥ 0.90 of the UE Path Tracer. Prints the scene rows and the feature x pass-rate table of layers A + B.

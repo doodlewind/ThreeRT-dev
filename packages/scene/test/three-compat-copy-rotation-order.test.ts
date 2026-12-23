@@ -1,4 +1,4 @@
-// three.js r187 parity: Object3D.copy / clone take the source's rotation order with its angles.
+// three.js r188 parity: Object3D.copy / clone take the source's rotation order with its angles.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "../src/index.ts";

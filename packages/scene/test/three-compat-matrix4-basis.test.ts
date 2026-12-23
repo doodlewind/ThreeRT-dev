@@ -1,4 +1,4 @@
-// three.js r187 Matrix4 makeBasis, extractBasis, extractRotation, makeRotationAxis and determinantAffine parity.
+// three.js r188 Matrix4 makeBasis, extractBasis, extractRotation, makeRotationAxis and determinantAffine parity.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "../src/index.ts";
@@ -16,7 +16,7 @@ test("Matrix4.makeBasis writes the axes as columns and clears translation, as th
   assert.equal(matrix.determinantAffine(), -3);
 });
 
-test("Matrix4.extractBasis reads the columns back, and unit axes for a singular matrix, as three.js r187 does", () => {
+test("Matrix4.extractBasis reads the columns back, and unit axes for a singular matrix, as three.js r188 does", () => {
   const x = new THREE.Vector3(), y = new THREE.Vector3(), z = new THREE.Vector3();
   const matrix = new THREE.Matrix4().makeBasis(new THREE.Vector3(1, 2, 3), new THREE.Vector3(4, 5, 6), new THREE.Vector3(7, 8, 10));
   assert.strictEqual(matrix.extractBasis(x, y, z), matrix);
@@ -26,7 +26,7 @@ test("Matrix4.extractBasis reads the columns back, and unit axes for a singular 
   assert.deepEqual([x.toArray(), y.toArray(), z.toArray()], [[1, 0, 0], [0, 1, 0], [0, 0, 1]]);
 });
 
-test("Matrix4.extractRotation drops scale and translation, and is identity for a singular matrix, as three.js r187 does", () => {
+test("Matrix4.extractRotation drops scale and translation, and is identity for a singular matrix, as three.js r188 does", () => {
   const quaternion = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0.6);
   const rotation = new THREE.Matrix4().makeRotationFromQuaternion(quaternion);
   const transform = new THREE.Matrix4().compose(new THREE.Vector3(5, 6, 7), quaternion, new THREE.Vector3(2, 3, 4));

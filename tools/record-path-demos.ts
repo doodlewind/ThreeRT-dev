@@ -297,7 +297,7 @@ async function main() {
       ctx.strokeRect(8, 8, 496, 112);
       ctx.fillStyle = "#f8fafc";
       ctx.font = "bold 30px sans-serif";
-      ctx.fillText(\`Three.js r187 · \${Math.round(smoothFps)} fps · F\${frameIdx}\`, 28, 76);
+      ctx.fillText(\`Three.js r188 · \${Math.round(smoothFps)} fps · F\${frameIdx}\`, 28, 76);
       badgeTex.needsUpdate = true;
     }
 

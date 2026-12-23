@@ -5,7 +5,7 @@
 //             checked titles (the Android client's catalog). A card opens its
 //             page; Play opens the player.
 //   Player    the page: JavaScriptCore + WebGPU on Metal (android/native),
-//             three.js r187, and for hybrid projects hardware ray tracing.
+//             three.js r188, and for hybrid projects hardware ray tracing.
 //
 // Links: threert://github.com/<owner>/<repo> adds a GitHub project and shows it.
 import AppKit

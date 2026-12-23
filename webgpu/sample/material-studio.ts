@@ -1,4 +1,4 @@
-// Material Studio. Stock Three.js r187, no renderer hooks or downloaded assets.
+// Material Studio. Stock Three.js r188, no renderer hooks or downloaded assets.
 // 0 gallery, 1–4 close-ups, 5 tour, R mirror, L alternate finishes, Space pause.
 import * as T from "three/webgpu";
 import { float, pass, uniform, uv, vec4 } from "three/tsl";

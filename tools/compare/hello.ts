@@ -121,7 +121,7 @@ if (steps.has("report")) {
     const ev = (x: any) => (Math.abs(x.exposure_offset_ev) < 0.3 ? "亮度接近参考" : `比参考${x.exposure_offset_ev > 0 ? "暗" : "亮"} ${Math.abs(x.exposure_offset_ev).toFixed(1)} 档`);
     const spec = {
       title: "Part 2 · Hello World 开箱画面：同一场景，只写业务代码，渲染设置全用默认",
-      subtitle: "左两列 three.js r187（WebGLRenderer）；第三列 ThreeRT（实时视口 60 fps，相机停下 64 帧后）；右列 UE5 路径追踪作参考答案。ΔE = 亮度对齐后与参考的平均色差，越小越像",
+      subtitle: "左两列 three.js r188（WebGLRenderer）；第三列 ThreeRT（实时视口 60 fps，相机停下 64 帧后）；右列 UE5 路径追踪作参考答案。ΔE = 亮度对齐后与参考的平均色差，越小越像",
       columns: ["three.js · 照写", `three.js · 再加教程常用 ${polishLines} 行`, "ThreeRT · 全默认", "UE5 路径追踪（参考答案）"],
       tileWidth: 480,
       rows: rows.map((r) => ({

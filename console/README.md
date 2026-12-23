@@ -2,7 +2,7 @@
 
 `console/` is ThreeRT's third rendering tier: **native scene-graph renderers** for consoles and legacy GPUs that have neither ray-tracing hardware (`renderer/`) nor WebGPU + a JIT JavaScript engine (`webgpu/`).
 
-Scenes stay vanilla **`three@0.187.0`** (`Scene`, `PerspectiveCamera`, `Mesh`, `InstancedMesh`, `Points`, `Line`, `DataTexture`, `MeshStandardMaterial`, `MeshPhysicalMaterial`, `MeshPhongMaterial`, `MeshLambertMaterial`, `MeshBasicMaterial`, `MeshNormalMaterial`, lights, and fog). Once a frame, the shared TypeScript `ConsoleRenderer` walks the Three.js scene graph, packs transforms and material parameters into zero-copy `Float32Array` buffers, and hands them to a metal-level console backend while **PocketJS** composites its native UI into the same framebuffer.
+Scenes stay vanilla **`three@0.188.0`** (`Scene`, `PerspectiveCamera`, `Mesh`, `InstancedMesh`, `Points`, `Line`, `DataTexture`, `MeshStandardMaterial`, `MeshPhysicalMaterial`, `MeshPhongMaterial`, `MeshLambertMaterial`, `MeshBasicMaterial`, `MeshNormalMaterial`, lights, and fog). Once a frame, the shared TypeScript `ConsoleRenderer` walks the Three.js scene graph, packs transforms and material parameters into zero-copy `Float32Array` buffers, and hands them to a metal-level console backend while **PocketJS** composites its native UI into the same framebuffer.
 
 ## Layout
 
@@ -10,7 +10,7 @@ Scenes stay vanilla **`three@0.187.0`** (`Scene`, `PerspectiveCamera`, `Mesh`, `
 console/
 ├── js/                     Shared TypeScript scene-graph renderer (`ConsoleRenderer`)
 │                           and native bridge contract (`ThreeNativeBridge`: `__rsx3d` / `__gxm3d` / `__pica3d`)
-├── showcase/               Shared 6-scene Vanilla Three.js r187 Showcase (one codebase for PS3, Vita & 3DS)
+├── showcase/               Shared 6-scene Vanilla Three.js r188 Showcase (one codebase for PS3, Vita & 3DS)
 │   ├── assets/             Damaged Helmet glTF mesh + PBR maps, 3 HDRIs, 2K Blue/Black Marble Earth, Moon
 │   ├── demos.ts            6 demos: Chrome & Gold Showroom, Damaged Helmet, Liquid Metal + Mirror, Living Earth + Cosmos, Instanced Wave, PBR Material Grid (3×6)
 │   └── textures.ts         Procedural DataTexture generators

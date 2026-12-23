@@ -1,4 +1,4 @@
-// Astral Tide. Standalone Three.js r187 entry, including all geometry,
+// Astral Tide. Standalone Three.js r188 entry, including all geometry,
 // lighting and animation. The same application can run in a browser.
 import * as T from "three/webgpu";
 import { attribute, Discard, Fn, instanceIndex, mix, normalView, output, pass, positionGeometry,

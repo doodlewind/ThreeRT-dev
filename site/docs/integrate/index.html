@@ -23,7 +23,7 @@
 <link rel="icon" href="../../brand/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../../css/threert.css">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[
-{"@type":"Question","name":"Do I have to rewrite my three.js code to use ThreeRT?","acceptedAnswer":{"@type":"Answer","text":"No. The ThreeRT app runs the same entry your browser build runs. three, three/webgpu, three/tsl and the addons come from the app (three.js r187), and ray tracing needs no calls in your code: the app swaps in a WebGPURenderer with ThreeRT's hybrid pass."}},
+{"@type":"Question","name":"Do I have to rewrite my three.js code to use ThreeRT?","acceptedAnswer":{"@type":"Answer","text":"No. The ThreeRT app runs the same entry your browser build runs. three, three/webgpu, three/tsl and the addons come from the app (three.js r188), and ray tracing needs no calls in your code: the app swaps in a WebGPURenderer with ThreeRT's hybrid pass."}},
 {"@type":"Question","name":"What do I add for the native build?","acceptedAnswer":{"@type":"Answer","text":"One file at the root of your repository, threert.json. Its first lines name the app, its entry and its input. Two lines make it native and ray traced: \"renderer\": \"hybrid\" turns on hardware ray tracing, and \"package\" says where your built package lives on https."}},
 {"@type":"Question","name":"Does ThreeRT work with WebGLRenderer?","acceptedAnswer":{"@type":"Answer","text":"Not in the app: it draws three.js WebGPURenderer only, and GLSL ShaderMaterial has no native path. Move to WebGPURenderer and TSL first. The web build loses nothing: WebGPURenderer falls back to WebGL 2 in browsers without WebGPU."}},
 {"@type":"Question","name":"What should my download button link to?","acceptedAnswer":{"@type":"Answer","text":"https://threert.dev/download/, which puts the visitor's own platform first: the Mac, Windows and Android downloads, and TestFlight for iPhone. Put an Open in ThreeRT link beside it: threert://github.com/<owner>/<repo>."}},
@@ -287,7 +287,7 @@
       <h2>Your code</h2>
 
       <h3 id="rewrite">Do I have to rewrite my three.js code?</h3>
-      <p>No. The app runs the same entry the browser does. <code>three</code>, <code>three/webgpu</code>, <code>three/tsl</code> and the addons come from the app (three.js r187), so imports stay as they are. Ray tracing needs no calls: the app swaps in a <code>WebGPURenderer</code> with ThreeRT’s hybrid pass.</p>
+      <p>No. The app runs the same entry the browser does. <code>three</code>, <code>three/webgpu</code>, <code>three/tsl</code> and the addons come from the app (three.js r188), so imports stay as they are. Ray tracing needs no calls: the app swaps in a <code>WebGPURenderer</code> with ThreeRT’s hybrid pass.</p>
 
       <h3 id="add">What exactly do I add for the native build?</h3>
       <p>One file at the root of your repository, <code>threert.json</code>. Its first lines say what the app is; two lines make it native and ray traced.</p>

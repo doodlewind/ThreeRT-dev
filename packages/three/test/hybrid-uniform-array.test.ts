@@ -123,11 +123,11 @@ test("attribute footprints use a per-triangle basis, a constant instance has zer
 test("nested read-only storage lookups stay on the GPU and writable bindings are rejected", () => {
   const colors = new T.StorageBufferAttribute(new Float32Array(12), 3);
   const indices = new T.StorageBufferAttribute(new Uint32Array([2, 1, 0]), 1);
-  const data = storage(colors, "vec3", 4).toReadOnly();
-  const index = storage(indices, "uint", 3).toReadOnly();
+  const data = storage(colors, "vec3").toReadOnly();
+  const index = storage(indices, "uint").toReadOnly();
   const m = new T.MeshStandardNodeMaterial();
   m.colorNode = data.element(index.element(instanceIndex));
-  m.roughnessNode = storage(colors, "vec3", 4).element(0).x;
+  m.roughnessNode = storage(colors, "vec3").element(0).x;
   const f = compileNodeMaterial(m, { hybrid: { extraResources: true } });
   assert.deepEqual(f.storage, [colors, indices]);
   assert.match(f.code, /rtStorage\(m,0u,rtStorage\(m,1u,hit.inst,1u\).x,3u\)/);

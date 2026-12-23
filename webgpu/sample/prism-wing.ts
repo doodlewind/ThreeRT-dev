@@ -1,4 +1,4 @@
-// Prism Wing. A standalone Three.js r187 scene. Each wing is a skinned
+// Prism Wing. A standalone Three.js r188 scene. Each wing is a skinned
 // membrane with two targets and RGBA morphs. No renderer-specific callbacks.
 import * as T from "three/webgpu";
 import { pass, uv, vec4 } from "three/tsl";

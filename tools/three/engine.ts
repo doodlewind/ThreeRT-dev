@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-// The ThreeRT engine API (packages/scene/src/engine.ts `Engine`) implemented on three.js (WebGLRenderer, r187), so the
+// The ThreeRT engine API (packages/scene/src/engine.ts `Engine`) implemented on three.js (WebGLRenderer, r188), so the
 // very same scene / game code and the same `SceneBinding` drive three.js: the baseline ThreeRT is measured against.
 //
 // The mapping is what a competent three.js developer would ship for a physically based scene (no per-scene tuning):

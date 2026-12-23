@@ -1,4 +1,4 @@
-// three.js r187 Matrix3 parity: the class, Matrix4.setFromMatrix3 and Vector3.applyMatrix3/applyNormalMatrix.
+// three.js r188 Matrix3 parity: the class, Matrix4.setFromMatrix3 and Vector3.applyMatrix3/applyNormalMatrix.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "../src/index.ts";

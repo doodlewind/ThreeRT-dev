@@ -7,7 +7,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
-import { extname, join, normalize, resolve } from "node:path";
+import { extname, join, normalize, resolve, sep } from "node:path";
 
 export const root = resolve(import.meta.dirname, "../..");
 export const pagesDir = join(root, "out/three/pages");
@@ -51,9 +51,9 @@ export function serve(assets = root, port = 0): Promise<{ server: Server; origin
   const server = createServer((req, res) => {
     const path = normalize(decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname));
     let file = join(root, path);
-    if (!file.startsWith(root + "/")) return void res.writeHead(403).end();
+    if (!file.startsWith(root + sep)) return void res.writeHead(403).end();
     const alt = join(assets, path);
-    if (assets !== root && path.startsWith("/assets/") && alt.startsWith(assets + "/") && !existsSync(file)) file = alt;
+    if (assets !== root && path.startsWith("/assets/") && alt.startsWith(assets + sep) && !existsSync(file)) file = alt;
     try {
       const st = statSync(file);
       if (!st.isFile()) throw new Error("not a file");
@@ -114,7 +114,7 @@ export interface Page {
 export async function launch(log: (line: string) => void = () => {}): Promise<Browser> {
   const profile = mkdtempSync(join(tmpdir(), "threert-three-"));
   const proc: ChildProcess = spawn(CHROME, [
-    "--headless=new", "--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist", "--enable-webgl", "--no-first-run",
+    "--headless=new", ...(process.platform === "darwin" ? ["--use-angle=metal"] : []), "--enable-gpu", "--ignore-gpu-blocklist", "--enable-webgl", "--no-first-run",
     "--no-default-browser-check", "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
     "--disable-backgrounding-occluded-windows", "--disable-gpu-watchdog", "--force-device-scale-factor=1", "--window-size=1280,720",
     "--disable-breakpad", "--disable-crash-reporter", // no crashpad handler left behind holding our stderr pipe

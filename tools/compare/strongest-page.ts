@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 // Browser entry of "three.js at its strongest" (docs/COMPARE.md, part 1): the same scene / game code as the native
 // renderer, through the same ThreeEngine mapping as the WebGL baseline (tools/three/engine.ts), but on WebGPURenderer
-// with three.js r187's own real-time GI stack, composed the way its official examples compose it
+// with three.js r188's own real-time GI stack, composed the way its official examples compose it
 // (webgpu_postprocessing_ssgi + webgpu_postprocessing_ssr):
 //
 //   scene pass (MRT: colour, diffuse colour, normal, metalness / roughness, velocity; PCF soft shadow maps; PMREM IBL)
@@ -15,7 +15,7 @@
 // ssrMode (mirror: the classic metals-only mode), ssrDist / ssrQuality / ssrThickness (default 20 m / 1 / 0.1),
 // probe (1: scene probe as the environment), post (0: the plain scene pass, for the cost split).
 import * as THREE from "three/webgpu";
-import { add, convertToTexture, diffuseColor, specularColorBlended, dot, float, metalness, mrt, normalView, output, packNormalToRGB, pass, roughness, sample, screenUV, unpackRGBToNormal, vec2, vec4, velocity } from "three/tsl";
+import { add, convertToTexture, diffuseColor, specularColorBlended, dot, EnvironmentBRDF, float, getViewPosition, metalness, mrt, normalView, output, packNormalToRGB, pass, roughness, sample, screenUV, uniform, unpackRGBToNormal, vec2, vec4, velocity } from "three/tsl";
 import { ssgi } from "three/addons/tsl/display/SSGINode.js";
 import { ssr } from "three/addons/tsl/display/SSRNode.js";
 import { traa } from "three/addons/tsl/display/TRAANode.js";
@@ -60,7 +60,7 @@ export async function run(mod: SceneModule): Promise<void> {
   try {
     const canvas = document.createElement("canvas");
     document.body.appendChild(canvas);
-    const renderer = new THREE.WebGPURenderer({ canvas, antialias: false, trackTimestamp: true, powerPreference: "high-performance", requiredLimits: { maxColorAttachmentBytesPerSample: 64 } } as ConstructorParameters<typeof THREE.WebGPURenderer>[0]);
+    const renderer = new THREE.WebGPURenderer({ canvas, antialias: false, powerPreference: "high-performance", requiredLimits: { maxColorAttachmentBytesPerSample: 64 } } as ConstructorParameters<typeof THREE.WebGPURenderer>[0]);
     await renderer.init();
     if (!(renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend) throw new Error("WebGPU unavailable (fell back to WebGL 2)");
     const device = (renderer.backend as unknown as { device: { queue: { onSubmittedWorkDone(): Promise<void> } } }).device;
@@ -69,7 +69,7 @@ export async function run(mod: SceneModule): Promise<void> {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
 
     const engine = new ThreeEngine(webgpuBackend(renderer));
     const game = (typeof mod === "function" ? defineGame({ state: {}, setup: () => mod() as never, handlers: {} }) : mod) as GameDefinition<unknown>;
@@ -101,7 +101,7 @@ export async function run(mod: SceneModule): Promise<void> {
     const preset = s ? await (await fetch(`/presets/${s.preset}.json`)).json() : { post: { vignette: 0.4 } };
     const vignette = Number((s?.overrides as { post?: { vignette?: number } } | undefined)?.post?.vignette ?? preset.post?.vignette ?? 0);
 
-    // ------------------------------------------------------------------ the post stack (official r187 composition)
+    // ------------------------------------------------------------------ the post stack (official r188 composition)
     const giQ = ({ low: [1, 12], medium: [2, 8], high: [3, 16] } as Record<string, [number, number]>)[q.get("gi") ?? "high"];
     const usePost = q.get("post") !== "0";
     const pipeline = new THREE.RenderPipeline(renderer);
@@ -130,15 +130,17 @@ export async function run(mod: SceneModule): Promise<void> {
     if (q.get("debug") === "rough") debugNode = vec4(normalTex.a, normalTex.a, normalTex.a, 1);
     if (q.get("debug") === "metal") debugNode = vec4(diffuse.a, diffuse.a, diffuse.a, 1);
     if (q.get("ssr") !== "0") {
-      // Stochastic (GGX-sampled, F0-weighted) is the mode that reflects on dielectrics too: the classic mode weights
-      // every hit by metalness. TRAA below accumulates its noise.
+      // Stochastic: GGX-sampled. TRAA below accumulates its noise.
       const stochastic = q.get("ssrMode") !== "mirror";
-      const refl = ssr(convertToTexture(composite), depth, sceneNormal, { stochastic, metalnessNode: diffuse.a, roughnessNode: normalTex.a, specularNode: specular.rgb, reflectNonMetals: true, camera: cam });
-      // Scene scale: r187's defaults (1 unit ray length, quality 0.5) fit its example's 1 m model, not a street.
+      const refl = ssr(convertToTexture(composite), depth, sceneNormal, { stochastic, metalnessNode: diffuse.a, roughnessNode: normalTex.a, reflectNonMetals: true, camera: cam });
+      // Scene scale: r188's defaults (1 unit ray length, quality 0.5) fit its example's 1 m model, not a street.
       refl.maxDistance.value = Number(q.get("ssrDist") ?? 20);
       refl.quality.value = Number(q.get("ssrQuality") ?? 1);
       refl.thickness.value = Number(q.get("ssrThickness") ?? 0.1);
-      lit = vec4(composite.rgb.add(refl.rgb), 1);
+      // It is the light that arrives, without the surface's share of it: that is its F0's, by the roughness and the angle.
+      const view = getViewPosition(screenUV, depth.r as unknown as THREE.Node<"float">, uniform(cam.projectionMatrixInverse)).normalize().negate();
+      const share = EnvironmentBRDF({ dotNV: dot(sceneNormal, view).clamp(), specularColor: specular.rgb, specularF90: float(1), roughness: normalTex.a });
+      lit = vec4(composite.rgb.add(refl.rgb.mul(share as unknown as THREE.Node<"vec3">)), 1);
       if (q.get("debug") === "ssr") debugNode = vec4(refl.rgb.mul(Math.pow(2, -(Number(q.get("ev100") ?? (engine.cameraDesc?.exposure as { ev100?: number })?.ev100 ?? 0)))), 1);
     }
     const aa = traa(lit, depth, vel, cam);
@@ -165,7 +167,7 @@ export async function run(mod: SceneModule): Promise<void> {
 
     let sceneRenders = 0;
     engine.scene.onBeforeRender = () => void sceneRenders++;
-    // One draw = one frame: r187 advances the node frame (which gates the per-frame passes: scene pass, SSGI, SSR,
+    // One draw = one frame: r188 advances the node frame (which gates the per-frame passes: scene pass, SSGI, SSR,
     // TRAA) only in its rAF loop, so do what that loop does before each render.
     const nodeFrame = (renderer as unknown as { _nodes: { nodeFrame: { update(): void } } })._nodes.nodeFrame;
     const draw = () => {
@@ -197,11 +199,12 @@ export async function run(mod: SceneModule): Promise<void> {
     await device.queue.onSubmittedWorkDone();
     result.pipelinedMs = (performance.now() - t0) / frames;
     const ts: number[] = [];
+    const timer = new THREE.GPUTimer(renderer);
     for (let i = 0; i < Math.min(frames, 60); i++) {
+      timer.begin();
       draw();
-      await renderer.resolveTimestampsAsync(THREE.TimestampQuery.RENDER);
-      await renderer.resolveTimestampsAsync(THREE.TimestampQuery.COMPUTE);
-      ts.push((renderer.info.render.timestamp ?? 0) + (renderer.info.compute.timestamp ?? 0));
+      const time = await timer.end();
+      if (time) ts.push(time.delta);
     }
     result.timestampMs = median(ts);
     // Per-frame work actually issued, and a frame-by-frame synced wall time (cross-check of the pipelined figure).

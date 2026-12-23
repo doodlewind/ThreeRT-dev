@@ -1,6 +1,6 @@
 # @threert/three
 
-Hardware path-tracing renderer layer (`PathTracedRenderer`) for unmodified vanilla [Three.js](https://threejs.org/) (`three >= 0.155.0`).
+Hardware path-tracing renderer layer (`PathTracedRenderer`) for unmodified vanilla [Three.js](https://threejs.org/) (`three` 0.188).
 
 [![license](https://img.shields.io/npm/l/@threert/three)](https://github.com/meshy-dev/ThreeRT/blob/main/LICENSE)
 

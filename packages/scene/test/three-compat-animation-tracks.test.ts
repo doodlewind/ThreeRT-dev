@@ -1,4 +1,4 @@
-// three.js r187 parity of the animation port, differentially (three-compat-animation-harness.test.ts): the keyframe
+// three.js r188 parity of the animation port, differentially (three-compat-animation-harness.test.ts): the keyframe
 // tracks and the interpolants. Every track type under every interpolation it takes (and the ones it refuses), played
 // by a mixer and evaluated directly; the interval search of an interpolant under times asked for in any order; the
 // endings of the cubic one; Bezier tangents.

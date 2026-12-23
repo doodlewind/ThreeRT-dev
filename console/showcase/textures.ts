@@ -1,4 +1,4 @@
-// Procedural THREE.DataTexture generators for the Three.js r187 PS3 RSX showcase.
+// Procedural THREE.DataTexture generators for the Three.js r188 PS3 RSX showcase.
 import * as THREE from "three";
 
 function hash2(x: number, y: number): number {

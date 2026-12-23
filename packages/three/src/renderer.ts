@@ -245,7 +245,7 @@ export class PathTracedRenderer {
     enabled: true,
     autoUpdate: true,
     needsUpdate: false,
-    type: THREE.PCFSoftShadowMap as THREE.ShadowMapType,
+    type: THREE.PCFShadowMap as THREE.ShadowMapType,
   };
 
   readonly capabilities = {

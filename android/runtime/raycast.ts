@@ -178,12 +178,11 @@ export function installRaycast(THREE:any, boot:any) {
     installQueries(native,original,onHits,versioned):undefined;
   const batch=queries?.batch;
   if (queries) queryStats=queries.stats;
-  // r188 keeps the r187 ray arithmetic but reads positions and normals via
-  // getVertexAttribute. Leave custom accessors and morphed normals to Three.
-  const layout = native.queryHits && (THREE.REVISION === '188' || THREE.REVISION === '187' ||
-    boot?.game?.revision && typeof proto.intersectsFrustum === 'function') ? new Float64Array(24) : null;
+  // Three reads positions and normals via getVertexAttribute (r188). Leave
+  // custom accessors, morphed normals and a page's older Three to themselves.
   const getVertex = proto.getVertexPosition;
   const getAttribute = proto.getVertexAttribute;
+  const layout = native.queryHits && getAttribute ? new Float64Array(24) : null;
   proto._computeIntersections = function (this:any, caster:any, hits:any[], ray:any) {
     const geometry = this.geometry;
     const position = geometry?.attributes?.position, index = geometry?.index;

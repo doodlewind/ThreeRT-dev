@@ -1,4 +1,4 @@
-// three.js r187 MathUtils.euclideanModulo parity (src/math/MathUtils.js:57-63).
+// three.js r188 MathUtils.euclideanModulo parity (src/math/MathUtils.js:57-63).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "../src/index.ts";
@@ -10,7 +10,7 @@ test("MathUtils.euclideanModulo: negative dividends return Euclidean residues", 
   assert.equal(THREE.MathUtils.euclideanModulo(10, 5), 0);
 });
 
-// three.js r187 src/math/MathUtils.js: the scalar helpers three.js code reaches for.
+// three.js r188 src/math/MathUtils.js: the scalar helpers three.js code reaches for.
 test("MathUtils: mapLinear, inverseLerp, damp and pingpong match three.js", () => {
   const M = THREE.MathUtils;
   assert.equal(M.mapLinear(5, 0, 10, 100, 200), 150);

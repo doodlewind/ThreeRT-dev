@@ -1,4 +1,4 @@
-// three.js r187 parity of the animation port, differentially (three-compat-animation-harness.test.ts): one action at a
+// three.js r188 parity of the animation port, differentially (three-compat-animation-harness.test.ts): one action at a
 // time. Every loop mode, finishing with and without clamping, the endings of smooth tracks, pausing and disabling,
 // time scales of either sign, scheduled starts, reset / stop / halt, and the effective weight and time scale.
 import { test } from "node:test";

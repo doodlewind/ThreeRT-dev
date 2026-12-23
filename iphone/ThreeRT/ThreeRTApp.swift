@@ -4,7 +4,7 @@
 //   Library   projects from GitHub (a repository with a threert.json, such as EdinburghRT) and, when Settings turns
 //             them on, Meshy Land's checked titles (the Android client's catalog). A card opens its page; Play opens
 //             the player.
-//   Player    the page, held sideways: JavaScriptCore + WebGPU on Metal (android/native), three.js r187, and for
+//   Player    the page, held sideways: JavaScriptCore + WebGPU on Metal (android/native), three.js r188, and for
 //             hybrid projects hardware ray tracing (iPhone 15 Pro and later). Input follows android/INPUT.md: the
 //             phone has touch, and a connected controller adds buttons and sticks (macos/ThreeRT/Controls.swift). A
 //             title plays in a scheme it declares for what the phone has and shows that scheme's controls itself; the

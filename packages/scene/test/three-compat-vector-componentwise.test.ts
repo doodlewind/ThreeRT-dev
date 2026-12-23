@@ -1,4 +1,4 @@
-// Vector2.roundToZero preserves signed truncation, as three.js r187 does.
+// Vector2.roundToZero preserves signed truncation, as three.js r188 does.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "../src/index.ts";

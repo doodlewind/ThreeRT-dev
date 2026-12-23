@@ -201,7 +201,7 @@ test("Mesh.copy and clone: material arrays are independent, but geometry and mat
   assert.equal(single.clone().material, red, "a single material remains shared");
 });
 
-test("Object3D.attach preserves world position with matrixAutoUpdate disabled, as three.js r187", () => {
+test("Object3D.attach preserves world position with matrixAutoUpdate disabled, as three.js r188", () => {
   const source = new THREE.Group();
   source.position.set(5, 0, 0);
   const target = new THREE.Group();

@@ -1,9 +1,9 @@
-// Vector2 signed cross-product parity with three.js r187.
+// Vector2 signed cross-product parity with three.js r188.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "../src/index.ts";
 
-test("Vector2.cross returns the signed 2D cross product, as three.js r187 does", () => {
+test("Vector2.cross returns the signed 2D cross product, as three.js r188 does", () => {
   const a = new THREE.Vector2(3, 4);
   const b = new THREE.Vector2(-2, 5);
   assert.equal(a.cross(b), 23);

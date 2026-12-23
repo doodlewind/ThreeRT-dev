@@ -25,7 +25,7 @@ test("only a projected environment can describe motion in the cleared part of th
   const image = scene.background = new T.Texture();
   image.mapping = T.EquirectangularReflectionMapping;
   assert.equal(directionalSky(scene, camera), image);
-  image.isRenderTargetTexture = true;
+  Object.assign(image, { isRenderTargetTexture: true });
   assert.equal(directionalSky(scene, camera), undefined);
   scene.background = new T.CubeTexture();
   scene.backgroundNode = vec4(1);

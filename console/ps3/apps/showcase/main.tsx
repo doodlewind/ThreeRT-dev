@@ -1,4 +1,4 @@
-// PlayStation 3 Three.js r187 Showcase:
+// PlayStation 3 Three.js r188 Showcase:
 // Full hardware NV40 RSX PBR + 6x Cell SPU Compute + Quarter-Res HDR Bloom + PocketJS 3x Retina HUD.
 import * as THREE from "three";
 import { createSignal, For, Show } from "solid-js";
@@ -172,7 +172,7 @@ function App() {
           <View class="bg-[#0b1324d4] border border-[#38bdf866] rounded-[8px] px-[10px] py-[7px] flex-col gap-[3px]">
             <View class="flex-row items-center gap-[6px]">
               <View class="bg-[#38bdf8] rounded-[4px] px-[5px] py-[1px]">
-                <Text class="text-[10px] font-bold text-[#04101f]">THREE.JS r187</Text>
+                <Text class="text-[10px] font-bold text-[#04101f]">THREE.JS r188</Text>
               </View>
               <View class="bg-[#f59e0be6] rounded-[4px] px-[5px] py-[1px]">
                 <Text class="text-[10px] font-bold text-[#140d02]">{currentDemo().badge}</Text>

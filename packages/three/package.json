@@ -6,7 +6,7 @@
   "keywords": ["threert", "three.js", "threejs", "path tracing", "ray tracing", "renderer", "webgpu", "pbr"],
   "type": "module",
   "peerDependencies": {
-    "three": ">=0.155.0"
+    "three": "^0.188.0"
   },
   "exports": {
     ".": "./src/index.ts",

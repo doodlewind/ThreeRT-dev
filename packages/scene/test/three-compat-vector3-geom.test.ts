@@ -1,9 +1,9 @@
-// Vector3.angleTo parity with three.js r187, including zero-length vectors.
+// Vector3.angleTo parity with three.js r188, including zero-length vectors.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "../src/index.ts";
 
-test("Vector3.angleTo returns pi/2 for zero-length vectors, as three.js r187 does", () => {
+test("Vector3.angleTo returns pi/2 for zero-length vectors, as three.js r188 does", () => {
   const zero = new THREE.Vector3();
   const x = new THREE.Vector3(3, 0, 0);
   const y = new THREE.Vector3(0, 4, 0);

@@ -1,4 +1,4 @@
-// three.js compatibility: DirectionalLight and SpotLight copy their target, as three.js r187 has it (the snippet-level suite is three-compat.test.ts).
+// three.js compatibility: DirectionalLight and SpotLight copy their target, as three.js r188 has it (the snippet-level suite is three-compat.test.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "../src/index.ts";

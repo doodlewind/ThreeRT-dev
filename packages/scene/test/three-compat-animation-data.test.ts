@@ -1,4 +1,4 @@
-// three.js r187 parity of the animation port, differentially (three-compat-animation-harness.test.ts): everything
+// three.js r188 parity of the animation port, differentially (three-compat-animation-harness.test.ts): everything
 // that is not playback. Track names taken apart, node names and nodes found; clips to JSON and back, cloned,
 // optimized, trimmed, validated; what a track refuses at construction; AnimationUtils; clips from morph target
 // sequences; the constants; Clock and Timer on a scripted `performance.now`; EventDispatcher.
@@ -20,7 +20,7 @@ function describeClip(c: any): unknown {
 test("the constants are three.js's, under three.js's names", () => {
   const names = ["LoopOnce", "LoopRepeat", "LoopPingPong", "InterpolateDiscrete", "InterpolateLinear", "InterpolateSmooth", "InterpolateBezier", "ZeroCurvatureEnding", "ZeroSlopeEnding", "WrapAroundEnding", "NormalAnimationBlendMode", "AdditiveAnimationBlendMode"];
   for (const name of names) {
-    assert.equal(typeof THREE[name], "number", `three.js r187 has ${name}`);
+    assert.equal(typeof THREE[name], "number", `three.js r188 has ${name}`);
     assert.equal(RT[name], THREE[name], name);
   }
 });
@@ -35,7 +35,7 @@ test("every class is exported under three.js's name, with three.js's members", (
   // `GLTFModel`: animation.ts `ClipHost`) is handed a mixer's actions. Everything else is three.js's, name for name.
   const ADDED: Record<string, string[]> = { AnimationAction: ["_unhost"], AnimationMixer: ["_giveLayers", "_unhostScripted"] };
   for (const name of names) {
-    assert.equal(typeof THREE[name], "function", `three.js r187 has ${name}`);
+    assert.equal(typeof THREE[name], "function", `three.js r188 has ${name}`);
     assert.equal(typeof RT[name], "function", `${name} is exported`);
     const ours = members(RT[name]);
     for (const added of ADDED[name] ?? []) assert.ok(ours.prototype.includes(added), `${name}.${added}`);

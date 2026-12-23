@@ -6,10 +6,8 @@ import { float, positionWorld, vec3 } from "three/tsl";
 import { compileNodeMaterial } from "./tsl.ts";
 
 type Field = (args:{positionRay:T.Node<"vec3">})=>T.Node<"float"> | T.Node<"vec3">;
-type Source = T.VolumeNodeMaterial & {scatteringEmissiveNode?: Field;scatteringAnisotropyNode?: unknown};
 
-export function compileVolume(m: T.VolumeNodeMaterial) {
-  const material = m as Source;
+export function compileVolume(material: T.VolumeNodeMaterial) {
   const graph = new T.MeshStandardNodeMaterial();
   const args = {positionRay:positionWorld};
   const density = material.scatteringNode as unknown as Field | null;
@@ -41,7 +39,7 @@ export function compileVolume(m: T.VolumeNodeMaterial) {
   if (uv || normal || tangentFrame || instanceIndex || program.vertexColors || program.attributes?.length) {
     throw new Error("Volume samples have a position, no surface attributes");
   }
-  return {version:m.version,program,used,jitter};
+  return {version:material.version,program,used,jitter};
 }
 
 type Shape = { center:T.Vector3;half:T.Vector3;sphere:boolean;position:T.BufferAttribute;version:number };

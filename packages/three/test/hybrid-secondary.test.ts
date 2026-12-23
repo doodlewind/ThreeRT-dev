@@ -59,7 +59,7 @@ test("secondary programs share generated code without sharing uniforms or closur
 
 test("storage and 3D texture layouts consider only programs reached by this pass", () => {
   const values = new T.StorageBufferAttribute(new Float32Array(12), 3);
-  const read = storage(values, "vec3", 4).toReadOnly().element(instanceIndex);
+  const read = storage(values, "vec3").toReadOnly().element(instanceIndex);
   const field = new T.Data3DTexture(new Uint8Array(8), 2, 2, 2);
   const m = new T.MeshStandardNodeMaterial();
   const compile = () => {
@@ -375,7 +375,7 @@ test("secondary maps share samplers and refresh their bindings on filter-only ed
   maps.begin();
   for (let i=0;i<8;i++) {
     const cube = new T.CubeTexture();
-    cube.isRenderTargetTexture = true;
+    Object.assign(cube, { isRenderTargetTexture: true });
     assert.equal(maps.add(cube),-1-i);
   }
   for (let i=0;i<12;i++) assert.equal(maps.add(new T.DataTexture(null,4,4)),i+1);

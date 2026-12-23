@@ -1,4 +1,4 @@
-// three.js r187 parity: Layers, Object3D.layers (copied by value) and Raycaster.layers.
+// three.js r188 parity: Layers, Object3D.layers (copied by value) and Raycaster.layers.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "../src/index.ts";

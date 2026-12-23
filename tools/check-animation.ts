@@ -1,4 +1,4 @@
-// The animation system against three.js r187 itself, end to end and without a GPU (docs/RUNTIME.md "Animation"):
+// The animation system against three.js r188 itself, end to end and without a GPU (docs/RUNTIME.md "Animation"):
 // what the engine makes of a mixer's work, node by node, beside what three.js's own mixer makes of the same calls on
 // the same file.
 //

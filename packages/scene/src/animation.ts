@@ -1,4 +1,4 @@
-// A port of three.js r187's animation module (MIT licence, https://github.com/mrdoob/three.js) for this package's
+// A port of three.js r188's animation module (MIT licence, https://github.com/mrdoob/three.js) for this package's
 // objects: AnimationMixer / AnimationAction / AnimationClip, the keyframe tracks and interpolants, PropertyBinding /
 // PropertyMixer, AnimationObjectGroup, AnimationUtils, Clock, Timer and EventDispatcher, with three's names, internals
 // and arithmetic (test/three-compat-animation*.test.ts hold it to three's results bit for bit). An Object3D here has
@@ -744,6 +744,9 @@ function makeClipAdditive(targetClip: AnimationClip, referenceFrame = 0, referen
     const targetValueSize = targetTrack.getValueSize();
 
     if ((targetTrack.createInterpolant as any).isInterpolantFactoryMethodGLTFCubicSpline) {
+      // Cubic spline tracks store an in-tangent, the value and an out-tangent per keyframe.
+      // Subtracting a constant does not change the tangents of numeric tracks, but removing
+      // a rotation from quaternion tracks has to rotate the tangents as well.
       targetOffset = targetValueSize / 3;
     }
 
@@ -777,12 +780,14 @@ function makeClipAdditive(targetClip: AnimationClip, referenceFrame = 0, referen
 
     const numTimes = targetTrack.times.length;
     for (let j = 0; j < numTimes; ++j) {
-      const valueStart = j * targetValueSize + targetOffset;
-
       if (referenceTrackType === "quaternion") {
         // Multiply the conjugate for quaternion track types
-        Quaternion.multiplyQuaternionsFlat(targetTrack.values, valueStart, referenceValue, 0, targetTrack.values, valueStart);
+        for (let k = 0; k < targetValueSize; k += 4) {
+          const offset = j * targetValueSize + k;
+          Quaternion.multiplyQuaternionsFlat(targetTrack.values, offset, referenceValue, 0, targetTrack.values, offset);
+        }
       } else {
+        const valueStart = j * targetValueSize + targetOffset;
         const valueEnd = targetValueSize - targetOffset * 2;
 
         // Subtract each value for all other numeric track types
@@ -1593,6 +1598,10 @@ function parseKeyframeTrack(json: any): KeyframeTrack {
 
 // Characters [].:/ are reserved for track binding syntax.
 const _RESERVED_CHARS_RE = "\\[\\]\\.:\\/";
+
+// Keys that would resolve into the prototype chain instead of the scene graph.
+const _unsafeKeys: unknown[] = ["__proto__", "constructor", "prototype"];
+
 const _reservedRe = new RegExp("[" + _RESERVED_CHARS_RE + "]", "g");
 
 // Attempts to allow node names from any language. ES5's `\w` regexp matches
@@ -1944,6 +1953,11 @@ export class PropertyBinding {
       return;
     }
 
+    if (_unsafeKeys.includes(objectName) || _unsafeKeys.includes(parsedPath.objectIndex) || _unsafeKeys.includes(propertyName) || _unsafeKeys.includes(propertyIndex)) {
+      error("PropertyBinding: Can not bind to unsafe property for track: " + this.path + ".");
+      return;
+    }
+
     if (objectName) {
       let objectIndex = parsedPath.objectIndex;
 
@@ -2067,6 +2081,11 @@ export class PropertyBinding {
         if (targetObject.morphTargetDictionary[propertyIndex] !== undefined) {
           propertyIndex = targetObject.morphTargetDictionary[propertyIndex];
         }
+      }
+
+      if (nodeProperty[propertyIndex as string | number] === undefined) {
+        error("PropertyBinding: Trying to update property index for track: " + this.path + " but it wasn't found.", targetObject);
+        return;
       }
 
       bindingType = this.BindingType.ArrayElement;
@@ -3290,6 +3309,8 @@ export class AnimationAction {
 
   _setEndings(atStart: boolean, atEnd: boolean, pingPong: boolean): void {
     const settings = this._interpolantSettings;
+    const endingStart = settings.endingStart;
+    const endingEnd = settings.endingEnd;
 
     if (pingPong) {
       settings.endingStart = ZeroSlopeEnding;
@@ -3308,6 +3329,12 @@ export class AnimationAction {
       } else {
         settings.endingEnd = WrapAroundEnding;
       }
+    }
+
+    // invalidate cache when endings change
+    if (settings.endingStart !== endingStart || settings.endingEnd !== endingEnd) {
+      const interpolants = this._interpolants;
+      for (let i = 0, n = interpolants.length; i !== n; ++i) interpolants[i]._cachedIndex = 0;
     }
   }
 
@@ -3345,10 +3372,10 @@ export class AnimationMixer extends EventDispatcher {
   declare timeScale: number;
   declare _actions: AnimationAction[];
   declare _nActiveActions: number;
-  declare _actionsByClip: Record<string, { knownActions: AnimationAction[]; actionByRoot: Record<string, AnimationAction> }>;
+  declare _actionsByClip: Map<string, { knownActions: AnimationAction[]; actionByRoot: Map<string, AnimationAction> }>;
   declare _bindings: PropertyMixer[];
   declare _nActiveBindings: number;
-  declare _bindingsByRootAndName: Record<string, Record<string, PropertyMixer>>;
+  declare _bindingsByRootAndName: Map<string, Map<string, PropertyMixer>>;
   declare _controlInterpolants: Interpolant[];
   declare _nActiveControlInterpolants: number;
   declare stats: {
@@ -3378,18 +3405,18 @@ export class AnimationMixer extends EventDispatcher {
       rootUuid = uuidOf(root),
       bindingsByRoot = this._bindingsByRootAndName;
 
-    let bindingsByName = bindingsByRoot[rootUuid];
+    let bindingsByName = bindingsByRoot.get(rootUuid);
 
     if (bindingsByName === undefined) {
-      bindingsByName = {};
-      bindingsByRoot[rootUuid] = bindingsByName;
+      bindingsByName = new Map();
+      bindingsByRoot.set(rootUuid, bindingsByName);
     }
 
     for (let i = 0; i !== nTracks; ++i) {
       const track = tracks[i],
         trackName = track.name;
 
-      let binding = bindingsByName[trackName];
+      let binding = bindingsByName.get(trackName);
 
       if (binding !== undefined) {
         ++binding.referenceCount;
@@ -3430,7 +3457,7 @@ export class AnimationMixer extends EventDispatcher {
 
         const rootUuid = uuidOf(action._localRoot || this._root),
           clipUuid = action._clip.uuid,
-          actionsForClip = this._actionsByClip[clipUuid];
+          actionsForClip = this._actionsByClip.get(clipUuid);
 
         this._bindAction(action, actionsForClip && actionsForClip.knownActions[0]);
 
@@ -3539,7 +3566,7 @@ export class AnimationMixer extends EventDispatcher {
     this._actions = []; // 'nActiveActions' followed by inactive ones
     this._nActiveActions = 0;
 
-    this._actionsByClip = {};
+    this._actionsByClip = new Map();
     // inside:
     // {
     // 	knownActions: Array< AnimationAction > - used as prototypes
@@ -3549,7 +3576,7 @@ export class AnimationMixer extends EventDispatcher {
     this._bindings = []; // 'nActiveBindings' followed by inactive ones
     this._nActiveBindings = 0;
 
-    this._bindingsByRootAndName = {}; // inside: Map< name, PropertyMixer >
+    this._bindingsByRootAndName = new Map(); // inside: Map< name, PropertyMixer >
 
     this._controlInterpolants = []; // same game as above
     this._nActiveControlInterpolants = 0;
@@ -3595,17 +3622,17 @@ export class AnimationMixer extends EventDispatcher {
     const actions = this._actions,
       actionsByClip = this._actionsByClip;
 
-    let actionsForClip = actionsByClip[clipUuid];
+    let actionsForClip = actionsByClip.get(clipUuid);
 
     if (actionsForClip === undefined) {
       actionsForClip = {
         knownActions: [action],
-        actionByRoot: {},
+        actionByRoot: new Map(),
       };
 
       action._byClipCacheIndex = 0;
 
-      actionsByClip[clipUuid] = actionsForClip;
+      actionsByClip.set(clipUuid, actionsForClip);
     } else {
       const knownActions = actionsForClip.knownActions;
 
@@ -3616,7 +3643,7 @@ export class AnimationMixer extends EventDispatcher {
     action._cacheIndex = actions.length;
     actions.push(action);
 
-    actionsForClip.actionByRoot[rootUuid] = action;
+    actionsForClip.actionByRoot.set(rootUuid, action);
   }
 
   _removeInactiveAction(action: AnimationAction): void {
@@ -3632,7 +3659,7 @@ export class AnimationMixer extends EventDispatcher {
 
     const clipUuid = action._clip.uuid,
       actionsByClip = this._actionsByClip,
-      actionsForClip = actionsByClip[clipUuid],
+      actionsForClip = actionsByClip.get(clipUuid)!,
       knownActionsForClip = actionsForClip.knownActions,
       lastKnownAction = knownActionsForClip[knownActionsForClip.length - 1],
       byClipCacheIndex = action._byClipCacheIndex as number;
@@ -3646,10 +3673,10 @@ export class AnimationMixer extends EventDispatcher {
     const actionByRoot = actionsForClip.actionByRoot,
       rootUuid = uuidOf(action._localRoot || this._root);
 
-    delete actionByRoot[rootUuid];
+    actionByRoot.delete(rootUuid);
 
     if (knownActionsForClip.length === 0) {
-      delete actionsByClip[clipUuid];
+      actionsByClip.delete(clipUuid);
     }
 
     this._removeInactiveBindingsForAction(action);
@@ -3711,14 +3738,14 @@ export class AnimationMixer extends EventDispatcher {
     const bindingsByRoot = this._bindingsByRootAndName,
       bindings = this._bindings;
 
-    let bindingByName = bindingsByRoot[rootUuid];
+    let bindingByName = bindingsByRoot.get(rootUuid);
 
     if (bindingByName === undefined) {
-      bindingByName = {};
-      bindingsByRoot[rootUuid] = bindingByName;
+      bindingByName = new Map();
+      bindingsByRoot.set(rootUuid, bindingByName);
     }
 
-    bindingByName[trackName] = binding;
+    bindingByName.set(trackName, binding);
 
     binding._cacheIndex = bindings.length;
     bindings.push(binding);
@@ -3730,7 +3757,7 @@ export class AnimationMixer extends EventDispatcher {
       rootUuid = uuidOf(propBinding.rootNode),
       trackName = propBinding.path,
       bindingsByRoot = this._bindingsByRootAndName,
-      bindingByName = bindingsByRoot[rootUuid],
+      bindingByName = bindingsByRoot.get(rootUuid)!,
       lastInactiveBinding = bindings[bindings.length - 1],
       cacheIndex = binding._cacheIndex as number;
 
@@ -3738,10 +3765,10 @@ export class AnimationMixer extends EventDispatcher {
     bindings[cacheIndex] = lastInactiveBinding;
     bindings.pop();
 
-    delete bindingByName[trackName];
+    bindingByName.delete(trackName);
 
-    if (Object.keys(bindingByName).length === 0) {
-      delete bindingsByRoot[rootUuid];
+    if (bindingByName.size === 0) {
+      bindingsByRoot.delete(rootUuid);
     }
   }
 
@@ -3813,7 +3840,7 @@ export class AnimationMixer extends EventDispatcher {
 
     const clipUuid = clipObject !== null ? clipObject.uuid : (clip as string);
 
-    const actionsForClip = this._actionsByClip[clipUuid];
+    const actionsForClip = this._actionsByClip.get(clipUuid);
     let prototypeAction: AnimationAction | null = null;
 
     if (blendMode === undefined) {
@@ -3825,7 +3852,7 @@ export class AnimationMixer extends EventDispatcher {
     }
 
     if (actionsForClip !== undefined) {
-      const existingAction = actionsForClip.actionByRoot[rootUuid];
+      const existingAction = actionsForClip.actionByRoot.get(rootUuid);
 
       if (existingAction !== undefined && existingAction.blendMode === blendMode) {
         return existingAction;
@@ -3861,10 +3888,10 @@ export class AnimationMixer extends EventDispatcher {
       rootUuid = uuidOf(root),
       clipObject = typeof clip === "string" ? AnimationClip.findByName(root, clip) : clip,
       clipUuid = clipObject ? clipObject.uuid : (clip as string),
-      actionsForClip = this._actionsByClip[clipUuid];
+      actionsForClip = this._actionsByClip.get(clipUuid);
 
     if (actionsForClip !== undefined) {
-      return actionsForClip.actionByRoot[rootUuid] || null;
+      return actionsForClip.actionByRoot.get(rootUuid) || null;
     }
 
     return null;
@@ -3921,6 +3948,7 @@ export class AnimationMixer extends EventDispatcher {
     this.time = 0; // Zero out time attribute for AnimationMixer object;
     for (let i = 0; i < this._actions.length; i++) {
       this._actions[i].time = 0; // Zero out time attribute for all associated AnimationAction objects.
+      this._actions[i]._loopCount = -1; // Reset previous loops so the given time is counted from the start.
     }
 
     return this.update(time); // Update used to set exact time. Returns "this" AnimationMixer object.
@@ -3936,7 +3964,7 @@ export class AnimationMixer extends EventDispatcher {
     const actions = this._actions,
       clipUuid = clip.uuid,
       actionsByClip = this._actionsByClip,
-      actionsForClip = actionsByClip[clipUuid];
+      actionsForClip = actionsByClip.get(clipUuid);
 
     if (actionsForClip !== undefined) {
       // note: just calling _removeInactiveAction would mess up the
@@ -3963,7 +3991,7 @@ export class AnimationMixer extends EventDispatcher {
         this._removeInactiveBindingsForAction(action);
       }
 
-      delete actionsByClip[clipUuid];
+      actionsByClip.delete(clipUuid);
     }
   }
 
@@ -3972,9 +4000,8 @@ export class AnimationMixer extends EventDispatcher {
     const rootUuid = uuidOf(root),
       actionsByClip = this._actionsByClip;
 
-    for (const clipUuid in actionsByClip) {
-      const actionByRoot = actionsByClip[clipUuid].actionByRoot,
-        action = actionByRoot[rootUuid];
+    for (const actionsForClip of actionsByClip.values()) {
+      const action = actionsForClip.actionByRoot.get(rootUuid);
 
       if (action !== undefined) {
         this._deactivateAction(action);
@@ -3983,11 +4010,10 @@ export class AnimationMixer extends EventDispatcher {
     }
 
     const bindingsByRoot = this._bindingsByRootAndName,
-      bindingByName = bindingsByRoot[rootUuid];
+      bindingByName = bindingsByRoot.get(rootUuid);
 
     if (bindingByName !== undefined) {
-      for (const trackName in bindingByName) {
-        const binding = bindingByName[trackName];
+      for (const binding of bindingByName.values()) {
         binding.restoreOriginalState();
         this._removeInactiveBinding(binding);
       }

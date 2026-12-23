@@ -1,4 +1,4 @@
-// three.js r187 parity for Bone / Skeleton / SkinnedMesh and morph targets (packages/scene/src/skinning.ts), and what
+// three.js r188 parity for Bone / Skeleton / SkinnedMesh and morph targets (packages/scene/src/skinning.ts), and what
 // the scene binding sends of a mesh that deforms: the same rig built with both libraries, posed the same way, vertex
 // by vertex.
 import { test } from "node:test";

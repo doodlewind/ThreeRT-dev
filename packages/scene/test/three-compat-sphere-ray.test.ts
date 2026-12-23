@@ -1,4 +1,4 @@
-// Ray.applyMatrix4 preserves a unit direction after non-uniform scaling, as three.js r187 does.
+// Ray.applyMatrix4 preserves a unit direction after non-uniform scaling, as three.js r188 does.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "../src/index.ts";

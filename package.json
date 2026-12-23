@@ -37,7 +37,7 @@
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
-    "@types/three": "^0.187.0",
+    "@types/three": "^0.188.0",
     "@webgpu/types": "^0.1.74",
     "css-select": "5.2.2",
     "earcut": "^3.2.4",

@@ -1,4 +1,4 @@
-// Six signature interactive Three.js r187 showcase scenes for ThreeRT console backends (PS3 RSX + PS Vita GXM + 3DS PICA200).
+// Six signature interactive Three.js r188 showcase scenes for ThreeRT console backends (PS3 RSX + PS Vita GXM + 3DS PICA200).
 import * as THREE from "three";
 import { get as pakGet, hasPack } from "@pocketjs/framework/pak";
 import type {

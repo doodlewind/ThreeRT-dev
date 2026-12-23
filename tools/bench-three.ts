@@ -1,4 +1,4 @@
-// three.js baseline vs ThreeRT vs UE5. The SAME scene code (scenes/*.ts and the games) drives three.js r187 through
+// three.js baseline vs ThreeRT vs UE5. The SAME scene code (scenes/*.ts and the games) drives three.js r188 through
 // `ThreeEngine implements Engine` (tools/three/engine.ts) + the same SceneBinding the render node uses, rendered in
 // headless Chrome (WebGL2 / ANGLE Metal), and ThreeRT's native renderer (offline converged and the 60 fps live
 // viewport); every image is compared with the UE5 references (Path Tracer = ground truth, Lumen).
@@ -238,13 +238,13 @@ function report() {
     }
   }
   const any3 = Object.values(three).find((t: any) => t?.ok) as any;
-  writeFileSync(join(outBench, "three.json"), JSON.stringify({ generated: new Date().toISOString(), three: "r187 WebGLRenderer (WebGL2)", webgl: any3?.webgl, always_dropped: ALWAYS_DROPPED, montages, rows }, null, 1));
+  writeFileSync(join(outBench, "three.json"), JSON.stringify({ generated: new Date().toISOString(), three: "r188 WebGLRenderer (WebGL2)", webgl: any3?.webgl, always_dropped: ALWAYS_DROPPED, montages, rows }, null, 1));
 
   const f2 = (m: any) => (m ? `${m.mean_delta_e} / ${m.ssim} / ${m.psnr_db}` : "–");
   const f1 = (m: any) => (m ? `${m.mean_delta_e} / ${m.ssim}` : "–");
   const ms = (r: any) => (r.frame_ms !== undefined ? `${r.frame_ms}${r.render_scale !== undefined ? ` (scale ${r.render_scale})` : r.frame_ms_no_shadows !== undefined ? ` (${r.frame_ms_no_shadows} w/o shadows)` : ""}` : r.time_ms !== undefined && Number.isFinite(r.time_ms) ? `${(r.time_ms / 1000).toFixed(1)} s` : "–");
   const md: string[] = [
-    `three.js r187 WebGLRenderer on ${any3?.webgl ?? "?"} (headless Chrome), ThreeRT native renderer on the same machine. Metrics: mean ΔE76 / SSIM / PSNR dB (1280x720; light-room 960x540).`,
+    `three.js r188 WebGLRenderer on ${any3?.webgl ?? "?"} (headless Chrome), ThreeRT native renderer on the same machine. Metrics: mean ΔE76 / SSIM / PSNR dB (1280x720; light-room 960x540).`,
     "",
     "| scene | renderer | vs UE Path Tracer (ΔE / SSIM / PSNR) | vs UE Lumen (ΔE / SSIM) | frame ms (or time) |",
     "|---|---|---|---|---:|",

@@ -1,4 +1,4 @@
-// three.js compatibility: Euler.order notifies, as three.js r187 has it (the snippet-level suite is three-compat.test.ts).
+// three.js compatibility: Euler.order notifies, as three.js r188 has it (the snippet-level suite is three-compat.test.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "../src/index.ts";
@@ -17,7 +17,7 @@ test("Euler.order: assigning the order keeps Object3D.quaternion in sync, as thr
 const ORDERS: THREE.EulerOrder[] = ["XYZ", "YXZ", "ZXY", "ZYX", "YZX", "XZY"];
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-9;
 
-test("Euler.setFromQuaternion: round-trips all six orders, as three.js r187 does", () => {
+test("Euler.setFromQuaternion: round-trips all six orders, as three.js r188 does", () => {
   for (const order of ORDERS) {
     const source = new THREE.Euler(0.3, -0.7, 1.1, order);
     const q = new THREE.Quaternion().setFromEuler(source);

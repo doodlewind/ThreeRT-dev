@@ -6,7 +6,7 @@
 //   2. One-way Rust crate graph: `webgpu/` (`threert-webgpu` and `threert-webgpu-sample`) links
 //      zero path-tracer, denoiser, voxel, physics, QuickJS, or audio crates.
 //   3. Release stripped binary size budget for `threert-webgpu-sample` (macOS).
-//   4. Optional headless GPU smoke render (`--render`): renders the three.js r187 WebGPURenderer
+//   4. Optional headless GPU smoke render (`--render`): renders the three.js r188 WebGPURenderer
 //      sample scene and verifies a non-blank PNG is produced.
 //   5. With --render and a GPU adapter, check native pipeline promises and the
 //      Three.js post-processing path on a host built without ray queries.

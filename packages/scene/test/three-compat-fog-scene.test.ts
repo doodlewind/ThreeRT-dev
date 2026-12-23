@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "../src/index.ts";
 
-test("FogExp2.clone returns an independent fog and color, as three.js r187 does", () => {
+test("FogExp2.clone returns an independent fog and color, as three.js r188 does", () => {
   const fog = new THREE.FogExp2(0x336699, 0.125);
   const cloned = fog.clone();
 

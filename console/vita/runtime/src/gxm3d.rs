@@ -1,4 +1,4 @@
-//! PlayStation Vita Hardware GXM 3D Renderer for Three.js r187 (`__gxm3d`).
+//! PlayStation Vita Hardware GXM 3D Renderer for Three.js r188 (`__gxm3d`).
 //!
 //! Architecture mirrors PS3's `rsx3d.c`:
 //! - Renders the 3D scene into a native 960x544 CDRAM offscreen target with S8D24 depth+stencil

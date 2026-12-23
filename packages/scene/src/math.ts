@@ -47,7 +47,7 @@ export class Vector3 {
   multiplyScalar(s: number): this {
     return this.set(this.x * s, this.y * s, this.z * s);
   }
-  // Component-wise arithmetic, as three.js r187 has it. Each goes through set(), so a tracked position reports one change.
+  // Component-wise arithmetic, as three.js r188 has it. Each goes through set(), so a tracked position reports one change.
   setX(x: number): this {
     return this.set(x, this.y, this.z);
   }
@@ -209,7 +209,7 @@ export class Vector3 {
   setFromMatrixPosition(m: Matrix4): this {
     return this.set(m.elements[12], m.elements[13], m.elements[14]);
   }
-  /** The magnitudes of a transformation matrix's three basis columns (three.js r187). */
+  /** The magnitudes of a transformation matrix's three basis columns (three.js r188). */
   setFromMatrixScale(m: Matrix4): this {
     const e = m.elements;
     return this.set(
@@ -287,7 +287,7 @@ export class Quaternion {
     const s = Math.sin(h);
     return this.set(axis.x * s, axis.y * s, axis.z * s, Math.cos(h));
   }
-  /** Rotation between normalized directions, including antiparallel vectors (three.js r187). */
+  /** Rotation between normalized directions, including antiparallel vectors (three.js r188). */
   setFromUnitVectors(vFrom: Vector3, vTo: Vector3): this {
     let r = vFrom.dot(vTo) + 1;
     if (r < 1e-8) {
@@ -415,7 +415,7 @@ export class Quaternion {
   slerpQuaternions(qa: Quaternion, qb: Quaternion, t: number): this {
     return this.copy(qa).slerp(qb, t);
   }
-  /** SLERP of two quaternions held in flat arrays, into `dst` at `dstOffset` (three.js r187, bit for bit). */
+  /** SLERP of two quaternions held in flat arrays, into `dst` at `dstOffset` (three.js r188, bit for bit). */
   static slerpFlat(dst: { [i: number]: number }, dstOffset: number, src0: ArrayLike<number>, srcOffset0: number, src1: ArrayLike<number>, srcOffset1: number, t: number): void {
     let x0 = src0[srcOffset0 + 0], y0 = src0[srcOffset0 + 1], z0 = src0[srcOffset0 + 2], w0 = src0[srcOffset0 + 3];
     let x1 = src1[srcOffset1 + 0], y1 = src1[srcOffset1 + 1], z1 = src1[srcOffset1 + 2], w1 = src1[srcOffset1 + 3];
@@ -457,7 +457,7 @@ export class Quaternion {
     dst[dstOffset + 2] = z0;
     dst[dstOffset + 3] = w0;
   }
-  /** The product of two quaternions held in flat arrays, into `dst` at `dstOffset` (three.js r187, bit for bit). */
+  /** The product of two quaternions held in flat arrays, into `dst` at `dstOffset` (three.js r188, bit for bit). */
   static multiplyQuaternionsFlat<T extends { [i: number]: number }>(dst: T, dstOffset: number, src0: ArrayLike<number>, srcOffset0: number, src1: ArrayLike<number>, srcOffset1: number): T {
     const x0 = src0[srcOffset0];
     const y0 = src0[srcOffset0 + 1];
@@ -554,7 +554,7 @@ export class Euler {
   setFromVector3(v: Vector3, order: EulerOrder = this._order): this {
     return this.set(v.x, v.y, v.z, order);
   }
-  /** The angles of the (unscaled) rotation in `m`, in any of the six orders (three.js r187). */
+  /** The angles of the (unscaled) rotation in `m`, in any of the six orders (three.js r188). */
   setFromRotationMatrix(m: Matrix4, order: EulerOrder = this._order, update = true): this {
     const te = m.elements;
     const clamp = (v: number) => Math.min(1, Math.max(-1, v));
@@ -729,7 +729,7 @@ export class Matrix4 {
       0, 0, 0, 1,
     );
   }
-  /** The first three columns; the unit axes for a singular matrix, as three.js r187. */
+  /** The first three columns; the unit axes for a singular matrix, as three.js r188. */
   extractBasis(xAxis: Vector3, yAxis: Vector3, zAxis: Vector3): this {
     if (this.determinantAffine() === 0) {
       xAxis.set(1, 0, 0);
@@ -743,7 +743,7 @@ export class Matrix4 {
     zAxis.set(te[8], te[9], te[10]);
     return this;
   }
-  /** `m`'s rotation with scale and translation removed; identity for a singular `m`, as three.js r187. */
+  /** `m`'s rotation with scale and translation removed; identity for a singular `m`, as three.js r188. */
   extractRotation(m: Matrix4): this {
     if (m.determinantAffine() === 0) return this.identity();
     const me = m.elements;
@@ -773,7 +773,7 @@ export class Matrix4 {
   decompose(p: Vector3, q: Quaternion, s: Vector3): this {
     const te = this.elements;
     p.set(te[12], te[13], te[14]);
-    // three.js r187 uses the affine determinant and leaves a singular matrix undecomposed.
+    // three.js r188 uses the affine determinant and leaves a singular matrix undecomposed.
     const det = te[0] * (te[5] * te[10] - te[6] * te[9])
       - te[4] * (te[1] * te[10] - te[2] * te[9])
       + te[8] * (te[1] * te[6] - te[2] * te[5]);
@@ -1264,7 +1264,7 @@ export class Vector2 {
   multiplyScalar(s: number): this {
     return this.set(this.x * s, this.y * s);
   }
-  // Component-wise arithmetic and plane geometry, as three.js r187 has them.
+  // Component-wise arithmetic and plane geometry, as three.js r188 has them.
   setX(x: number): this {
     return this.set(x, this.y);
   }
@@ -1486,6 +1486,7 @@ export class Box3 {
   }
   /** Whether `sphere` touches this box (three.js). */
   intersectsSphere(sphere: Sphere): boolean {
+    if (sphere.isEmpty()) return false;
     const c = this.clampPoint(sphere.center);
     const dx = c.x - sphere.center.x, dy = c.y - sphere.center.y, dz = c.z - sphere.center.z;
     return dx * dx + dy * dy + dz * dz <= sphere.radius * sphere.radius;
@@ -1540,13 +1541,14 @@ export class Sphere {
   }
   containsPoint(point: Vector3): boolean {
     const dx = point.x - this.center.x, dy = point.y - this.center.y, dz = point.z - this.center.z;
-    return dx * dx + dy * dy + dz * dz <= this.radius * this.radius;
+    return this.radius >= 0 && dx * dx + dy * dy + dz * dz <= this.radius * this.radius;
   }
   /** Signed: negative inside the sphere (three.js). */
   distanceToPoint(point: Vector3): number {
     return point.distanceTo(this.center) - this.radius;
   }
   intersectsSphere(sphere: Sphere): boolean {
+    if (this.isEmpty() || sphere.isEmpty()) return false;
     const r = this.radius + sphere.radius;
     const dx = sphere.center.x - this.center.x, dy = sphere.center.y - this.center.y, dz = sphere.center.z - this.center.z;
     return dx * dx + dy * dy + dz * dz <= r * r;
@@ -1883,8 +1885,8 @@ export const MathUtils = {
     );
   },
   isPowerOfTwo: (value: number) => (value & (value - 1)) === 0 && value !== 0,
-  ceilPowerOfTwo: (value: number) => Math.pow(2, Math.ceil(Math.log(value) / Math.LN2)),
-  floorPowerOfTwo: (value: number) => Math.pow(2, Math.floor(Math.log(value) / Math.LN2)),
+  ceilPowerOfTwo: (value: number) => Math.pow(2, Math.ceil(Math.log2(value))),
+  floorPowerOfTwo: (value: number) => Math.pow(2, Math.floor(Math.log2(value))),
   /** A float in [0, 1] (or [-1, 1]) as the normalized integer `array`'s component type stores. */
   normalize(value: number, array: ArrayLike<number>): number {
     if (array.constructor === Float32Array) return value;

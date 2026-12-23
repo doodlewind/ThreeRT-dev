@@ -1,4 +1,4 @@
-// Plane, and the Ray's plane methods, as three.js r187 has them.
+// Plane, and the Ray's plane methods, as three.js r188 has them.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "../src/index.ts";

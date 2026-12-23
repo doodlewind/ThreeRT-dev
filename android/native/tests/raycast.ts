@@ -4,7 +4,7 @@ import './geometry.ts';
 import {
   BackSide, BoxGeometry, BufferAttribute, BufferGeometry, DoubleSide, DynamicDrawUsage, FrontSide, InterleavedBuffer,
   InterleavedBufferAttribute, Mesh, MeshBasicMaterial,
-  Matrix4, PlaneGeometry, Raycaster, REVISION, Vector3
+  Matrix4, PlaneGeometry, Raycaster, Vector3
 } from 'three';
 import { installRaycast, raycastStats } from '../../runtime/raycast';
 
@@ -90,7 +90,7 @@ const original = (Mesh.prototype as any)._computeIntersections;
 installRaycast({Mesh}, {tune:'stock'});
 check((Mesh.prototype as any)._computeIntersections === original, 'stock wrapper');
 const options = {diagnostic:true,game:{revision:{}}};
-installRaycast({Mesh, REVISION}, options);
+installRaycast({Mesh}, options);
 installRaycast({Mesh}, {diagnostic:true});
 for (let i = 0; i < meshes.length; i++) {
   const actual = run(meshes[i]);
@@ -406,7 +406,7 @@ if (g.__measureRays) {
   const snapshot=native.querySnapshot;
   let seen=0;
   native.querySnapshot=(...a:any[])=>{seen++;return snapshot(...a);};
-  installRaycast({Mesh:VersionedMesh,REVISION},{game:{quality:{geometry:{versionedQueries:true}}}});
+  installRaycast({Mesh:VersionedMesh},{game:{quality:{geometry:{versionedQueries:true}}}});
   const surface=new PlaneGeometry(4,4,48,48);
   const p=surface.attributes.position;
   const object=new VersionedMesh(surface,material);

@@ -10,7 +10,7 @@ work. [ios/README.md](../../../ios/README.md) covers the iOS shell; [android/INP
 `input` declaration. The template [templates/game](../../../templates/game) is a complete, small game that uses every
 piece: copy its patterns.
 
-The game runs in a JavaScriptCore realm with three.js r187 and ThreeRT's native renderer, not in a browser. Most of a
+The game runs in a JavaScriptCore realm with three.js r188 and ThreeRT's native renderer, not in a browser. Most of a
 port is removing what assumed a page.
 
 ## Workflow
@@ -23,7 +23,7 @@ port is removing what assumed a page.
    `assets/` with the game's code and files. Set `entry` to the game's entry module.
 
 3. **Port the code** (next section). Run `threert bundle` after each step: it fails fast on imports the runtime
-   cannot satisfy, and `npx tsc --noEmit` catches API mismatches against r187 types.
+   cannot satisfy, and `npx tsc --noEmit` catches API mismatches against r188 types.
 
 4. **Declare input** in `threert.json`. What each way of playing *needs*, not what it would like: most games need
    `input.buttons` for a controller and `input.touch` for touch. Add `input.analog.left` only when a binding needs a
@@ -42,7 +42,7 @@ port is removing what assumed a page.
 
 ## Porting checklist
 
-- **Imports.** `three`, `three/webgpu` and `three/tsl` all map to the runtime's r187; addons import as
+- **Imports.** `three`, `three/webgpu` and `three/tsl` all map to the runtime's r188; addons import as
   `three/addons/…`. Any other `three/*` path fails the bundle. Drop a bundled copy of three.js from the game; never
   ship a second one. Other npm packages bundle normally from the project's `node_modules`.
 - **Renderer.** Replace `new THREE.WebGLRenderer(...)` or `new WebGPURenderer(...)` with

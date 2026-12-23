@@ -1,4 +1,4 @@
-// Vector2's component-wise arithmetic and plane geometry, checked against three.js r187 itself on the same inputs.
+// Vector2's component-wise arithmetic and plane geometry, checked against three.js r188 itself on the same inputs.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";

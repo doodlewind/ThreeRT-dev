@@ -1,4 +1,4 @@
-// Authentic vanilla Three.js r187 path-traced studio showcase for ThreeRT (`--renderer path`).
+// Authentic vanilla Three.js r188 path-traced studio showcase for ThreeRT (`--renderer path`).
 // Uses unmodified `three`, official `GLTFLoader`, `RoomEnvironment`, `OrbitControls`, `InstancedMesh`,
 // `MeshPhysicalMaterial` (transmission glass & clearcoat metal), `RectAreaLight`, and live `CanvasTexture`,
 // rendered natively on hardware ray tracing via `PathTracedRenderer` (`@threert/three/path`).
@@ -195,7 +195,7 @@ async function main() {
     ctx.strokeRect(8, 8, 496, 112);
     ctx.fillStyle = "#f8fafc";
     ctx.font = "bold 34px sans-serif";
-    ctx.fillText("Three.js r187 · Path Traced", 36, 76);
+    ctx.fillText("Three.js r188 · Path Traced", 36, 76);
   }
   const badgeTex = new THREE.CanvasTexture(badgeCanvas);
   badgeTex.colorSpace = THREE.SRGBColorSpace;

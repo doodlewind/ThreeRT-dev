@@ -1,4 +1,4 @@
-// Skinned meshes and morph targets of scene code's own geometry, as three.js r187 has them (`Bone`, `Skeleton`,
+// Skinned meshes and morph targets of scene code's own geometry, as three.js r188 has them (`Bone`, `Skeleton`,
 // `SkinnedMesh`; `Mesh.morphTargetInfluences` over `BufferGeometry.morphAttributes`): its objects/Bone.js, Skeleton.js
 // and SkinnedMesh.js ported to this package's classes (MIT licence, https://github.com/mrdoob/three.js).
 //
@@ -99,7 +99,6 @@ export class Skeleton {
   dispose(): void {}
 }
 
-const _matrix4 = new Matrix4();
 const _vertex = new Vector3();
 const _base = new Vector3();
 const _placed = new Vector3();
@@ -193,8 +192,8 @@ export class SkinnedMesh extends Mesh {
       const weight = skinWeight.getComponent(index, i);
       if (weight !== 0) {
         const boneIndex = skinIndex.getComponent(index, i);
-        _matrix4.multiplyMatrices(skeleton.bones[boneIndex]!.matrixWorld, skeleton.boneInverses[boneIndex]!);
-        target.addScaledVector(_placed.copy(_base).applyMatrix4(_matrix4), weight);
+        _placed.copy(_base).applyMatrix4(skeleton.boneInverses[boneIndex]!).applyMatrix4(skeleton.bones[boneIndex]!.matrixWorld);
+        target.addScaledVector(_placed, weight);
       }
     }
     return target.applyMatrix4(this.bindMatrixInverse);

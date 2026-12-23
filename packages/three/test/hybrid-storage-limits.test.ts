@@ -228,8 +228,8 @@ test("reflection feedback leaves the material storage binding range open", async
   try {
     const colors = new T.StorageBufferAttribute(new Float32Array(12), 3);
     const indices = new T.StorageBufferAttribute(new Uint32Array([2, 1, 0]), 1);
-    const color = storage(colors, "vec3", 4).toReadOnly();
-    const index = storage(indices, "uint", 3).toReadOnly();
+    const color = storage(colors, "vec3").toReadOnly();
+    const index = storage(indices, "uint").toReadOnly();
     view.material.colorNode = color.element(index.element(instanceIndex));
     assert.equal(view.draw(), "pipeline-compiling");
     await view.compile();

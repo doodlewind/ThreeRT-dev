@@ -129,7 +129,7 @@ the AP0 / AP1 chromaticities, the blue-light-artifact-fix matrix, and the functi
 
 The operators `reinhard`, `cineon`, `aces-filmic`, `agx` and `neutral` of `renderer/src/post.rs` (`operators`; the
 same arithmetic in `renderer/shaders/live/post_optics.wgsl`, `tone_operator`) are written to give what three.js's
-renderers show under the tone mapping of that name, and take their constants from three.js r187
+renderers show under the tone mapping of that name, and take their constants from three.js r188
 (`src/renderers/shaders/ShaderChunk/tonemapping_pars_fragment.glsl.js`): the coefficients of the film curve, the two
 matrices and the rational fit of the ACES Filmic operator with its level of 1 / 0.6, the Rec.2020 matrices, AgX's inset
 and outset matrices, its range in stops and the polynomial of its curve, and the Neutral operator's two constants.

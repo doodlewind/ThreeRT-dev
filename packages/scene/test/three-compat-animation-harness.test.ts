@@ -9,7 +9,7 @@ import { test } from "node:test";
 import * as THREE_NS from "three";
 import * as RT_NS from "../src/index.ts";
 
-/** three.js r187 itself (untyped here: the harness reads both libraries' internals by name). */
+/** three.js r188 itself (untyped here: the harness reads both libraries' internals by name). */
 export const THREE: any = THREE_NS;
 /** This package. */
 export const RT: any = RT_NS;
@@ -309,9 +309,9 @@ export class Tracer {
     return {
       time: m.time, timeScale: m.timeScale, accuIndex: m._accuIndex, root: this.labelOf(m.getRoot()),
       nActiveActions: m._nActiveActions, actions: m._actions.map((a: any) => this.labelOf(a)),
-      actionsByClip: Object.values(m._actionsByClip).map((c: any) => [c.knownActions.map((a: any) => this.labelOf(a)), Object.values(c.actionByRoot).map((a: any) => this.labelOf(a))]),
+      actionsByClip: [...m._actionsByClip.values()].map((c: any) => [c.knownActions.map((a: any) => this.labelOf(a)), [...c.actionByRoot.values()].map((a: any) => this.labelOf(a))]),
       nActiveBindings: m._nActiveBindings, bindings: m._bindings.map((b: any) => this.readBinding(b)),
-      bindingsByRootAndName: Object.values(m._bindingsByRootAndName).map((byName: any) => Object.keys(byName)),
+      bindingsByRootAndName: [...m._bindingsByRootAndName.values()].map((byName: any) => [...byName.keys()]),
       nActiveControlInterpolants: m._nActiveControlInterpolants, controlInterpolants: m._controlInterpolants.map((i: any) => this.readInterpolant(i)),
       stats: [m.stats.actions.total, m.stats.actions.inUse, m.stats.bindings.total, m.stats.bindings.inUse, m.stats.controlInterpolants.total, m.stats.controlInterpolants.inUse],
     };

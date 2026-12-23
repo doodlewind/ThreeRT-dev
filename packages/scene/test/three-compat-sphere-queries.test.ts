@@ -1,4 +1,4 @@
-// Sphere set, emptiness, point and sphere queries and transforms, parity with three.js r187.
+// Sphere set, emptiness, point and sphere queries and transforms, parity with three.js r188.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "../src/index.ts";
