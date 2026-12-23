@@ -20,6 +20,7 @@ rt = { package = "threert-rt", path = "../../runtime/crates/rt" }
 jsc = { package = "threert-jsc", path = "../../runtime/crates/jsc" }
 canvas2d = { package = "threert-canvas2d", path = "../../runtime/crates/canvas2d" }
 net = { package = "threert-net", path = "../../runtime/crates/net" }
+audio = { package = "threert-audio", path = "../../runtime/crates/audio" }
 pocket_host = { package = "threert-pocket-host", path = "../../runtime/crates/pocket-host" }
 raster = { package = "threert-raster", path = "../../raster" }
 webgpu = { package = "threert-webgpu", path = "../../webgpu" }

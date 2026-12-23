@@ -37,6 +37,9 @@ for (const pkg of packages.sort((a,b) => key(a)<key(b) ? -1 : key(a)>key(b) ? 1 
   if (pkg.name.startsWith('pocket-')) add(pocket);
   if (pkg.license === 'MPL-2.0') add(read(cwd,'../tools/jsc/notices/MPL-2.0.txt'));
   if (pkg.license === 'CC0-1.0') documents.add('CC0-1.0.txt');
+  // Two crates of one repository; only the other carries the license.
+  if (pkg.name === 'alloc-stdlib') add(read(dirOf(packages.find(p=>p.name==='alloc-no-stdlib')),'LICENSE'));
+  if (pkg.name === 'web-audio-api') add(read(dir,'resources/LICENSE-Composite.txt'));
   if (key(pkg) === 'taffy 0.11.0') documents.add('taffy-0.11.0.txt');
   if (pkg.name === 'meshopt') {
     if (pkg.version !== '0.7.0') throw Error('Review licenses after upgrading meshopt');

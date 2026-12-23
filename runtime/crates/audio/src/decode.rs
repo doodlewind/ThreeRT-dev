@@ -1,21 +1,51 @@
-//! `decodeAudioData`: encoded bytes → planar f32 at the context's rate. Runs on a worker thread.
+//! `decodeAudioData`: encoded bytes → an AudioBuffer at the contexts' rate. Runs on a worker thread.
 //!
-//! WAV (PCM 8/16/24/32-bit and 32/64-bit float, plain or WAVE_FORMAT_EXTENSIBLE) is parsed here
-//! on every platform. On macOS everything else Core Audio reads (MP3, AAC/M4A/ADTS, ALAC, AIFF,
-//! CAF, FLAC, Opus in CAF, ...) goes through AudioToolbox from memory (`AudioFileOpenWithCallbacks`
-//! and `ExtAudioFileWrapAudioFileID`), as does a WAV in a format the parser does not take
-//! (µ-law, ADPCM). The result is resampled to the context's rate with `dsp::resample`.
+//! WAV (PCM 8/16/24/32-bit and 32/64-bit float, plain or WAVE_FORMAT_EXTENSIBLE) is parsed here. Everything else goes
+//! to the system's decoder where there is one that reads from memory (Core Audio on a Mac, MediaCodec on Android) and
+//! to Symphonia (MP3, Ogg Vorbis, FLAC, AAC and ALAC in MP4): on a Mac Core Audio is asked first, on Android only for
+//! what it does better. The result is brought to the contexts' rate with `resample`.
 
-use super::BufData;
-use super::dsp::resample;
+use web_audio_api::AudioBuffer;
+
+use crate::resample::resample;
 
 /// The most channels an AudioBuffer may have.
 const MAX_CHANNELS: usize = 32;
+/// The most samples one file may decode to (256 MiB).
+const MAX_SAMPLES: usize = 64 * 1024 * 1024;
+
+/// Sample rate and one plane per channel.
+type Planes = (f64, Vec<Vec<f32>>);
 
 /// Decode `bytes` and bring them to `rate` Hz.
-pub fn decode(bytes: &[u8], rate: f64) -> Result<BufData, String> {
-    let (src_rate, channels) = decode_native_rate(bytes)?;
-    finish(src_rate, channels, rate)
+pub fn decode(bytes: Vec<u8>, rate: f64) -> Result<AudioBuffer, String> {
+    let (from, planes) = decode_planes(bytes)?;
+    let frames = planes.first().map_or(0, Vec::len);
+    if frames == 0 {
+        return Err("the file has no audio frames".into());
+    }
+    if !(3000.0..=768_000.0).contains(&from) || frames as f64 * planes.len() as f64 * rate / from > MAX_SAMPLES as f64 {
+        return Err("unsupported sample rate, or more than 256 MiB of audio".into());
+    }
+    let planes = if (from - rate).abs() < 1e-9 { planes } else { planes.iter().map(|p| resample(p, from, rate)).collect() };
+    Ok(AudioBuffer::from(planes, rate as f32))
+}
+
+fn decode_planes(bytes: Vec<u8>) -> Result<Planes, String> {
+    #[cfg(target_os = "macos")]
+    return match wav(&bytes) {
+        Some(Ok(planes)) => Ok(planes),
+        Some(Err(e)) => coreaudio::decode(&bytes).map_err(|_| e),
+        None => coreaudio::decode(&bytes).or_else(|first| compressed(bytes).map_err(|_| first)),
+    };
+    #[cfg(target_os = "android")]
+    return match wav(&bytes) {
+        Some(result) => result,
+        None if prefers_mediacodec(&bytes) => mediacodec::decode(&bytes),
+        None => compressed(bytes.clone()).or_else(|first| mediacodec::decode(&bytes).map_err(|_| first)),
+    };
+    #[cfg(not(any(target_os = "macos", target_os = "android")))]
+    wav(&bytes).unwrap_or_else(|| compressed(bytes))
 }
 
 #[cfg(target_os = "android")]
@@ -25,122 +55,52 @@ fn prefers_mediacodec(b: &[u8]) -> bool {
         || (b.len() >= 8 && &b[4..8] == b"ftyp") // MP4 / M4A AAC
 }
 
-// The JS bridge already snapshotted the ArrayBuffer. Transfer ownership
-// directly into Symphonia so large tracks are not copied a second time.
-#[cfg(target_os = "android")]
-pub fn decode_owned(bytes: Vec<u8>, rate: f64) -> Result<BufData, String> {
-    let (src_rate, channels) = if let Some(res) = wav(&bytes) {
-        res?
-    } else if prefers_mediacodec(&bytes) {
-        mediacodec::decode(&bytes)?
-    } else {
-        match compressed(bytes.clone()) {
-            Ok(ok) => ok,
-            Err(first) => mediacodec::decode(&bytes).map_err(|_| first)?,
-        }
-    };
-    finish(src_rate, channels, rate)
-}
-
-fn finish(src_rate: f64, channels: Vec<Vec<f32>>, rate: f64) -> Result<BufData, String> {
-    #[cfg(target_os = "android")]
-    if !(3000.0..=768000.0).contains(&rate)
-        || channels.first().map_or(0, Vec::len) as f64 * channels.len() as f64 * rate / src_rate > 67108864.0 {
-        return Err("unsupported sample rate or audio exceeds 256 MiB after resampling".into());
-    }
-    let channels: Vec<Vec<f32>> = if (src_rate - rate).abs() < 1e-9 { channels } else { channels.iter().map(|c| resample(c, src_rate, rate)).collect() };
-    let len = channels.first().map_or(0, Vec::len);
-    if len == 0 {
-        return Err("the file has no audio frames".into());
-    }
-    Ok(BufData { rate, len, channels })
-}
-
-/// Decode at the file's own rate: (rate, channels).
-pub fn decode_native_rate(bytes: &[u8]) -> Result<(f64, Vec<Vec<f32>>), String> {
-    match wav(bytes) {
-        Some(Ok(d)) => return Ok(d),
-        Some(Err(e)) => {
-            #[cfg(target_os = "macos")]
-            if let Ok(d) = coreaudio::decode(bytes) {
-                return Ok(d);
-            }
-            return Err(e);
-        }
-        None => {}
-    }
-    #[cfg(target_os = "macos")]
-    {
-        coreaudio::decode(bytes)
-    }
-    #[cfg(target_os = "android")]
-    {
-        if prefers_mediacodec(bytes) {
-            mediacodec::decode(bytes)
-        } else {
-            compressed(bytes.to_vec()).or_else(|first| mediacodec::decode(bytes).map_err(|_| first))
-        }
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "android")))]
-    {
-        Err("unsupported audio format (this platform decodes WAV only)".into())
-    }
-}
-
-/// MP3, Ogg Vorbis and FLAC for Android. Decode directly to the planar mixer's
-/// layout on the worker and reuse one packet scratch buffer.
-#[cfg(any(target_os = "android", test))]
-fn compressed(bytes: Vec<u8>) -> Result<(f64, Vec<Vec<f32>>), String> {
-    use symphonia::core::{audio::SampleBuffer, errors::Error, io::MediaSourceStream, probe::Hint};
+/// Everything Symphonia reads, at the file's own rate.
+fn compressed(bytes: Vec<u8>) -> Result<Planes, String> {
+    use symphonia::core::{errors::Error, formats::TrackType, io::MediaSourceStream};
     let source = MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default());
     let mut file = symphonia::default::get_probe()
-        .format(&Hint::new(), source, &Default::default(), &Default::default())
-        .map_err(|e| e.to_string())?.format;
-    let track = file.default_track().ok_or("no audio track")?;
+        .probe(&Default::default(), source, Default::default(), Default::default())
+        .map_err(|e| e.to_string())?;
+    let track = file.default_track(TrackType::Audio).ok_or("no audio track")?;
     let id = track.id;
-    let mut decoder = symphonia::default::get_codecs().make(&track.codec_params, &Default::default()).map_err(|e| e.to_string())?;
-    let mut planes: Vec<Vec<f32>> = Vec::new();
-    let mut scratch: Option<SampleBuffer<f32>> = None;
-    let mut rate = 0u32;
+    let params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or("no audio track")?;
+    let mut decoder = symphonia::default::get_codecs().make_audio_decoder(params, &Default::default()).map_err(|e| e.to_string())?;
+    let (mut rate, mut planes) = (0, Vec::<Vec<f32>>::new());
+    let mut packet_planes = Vec::new();
     loop {
         let packet = match file.next_packet() {
-            Ok(packet) => packet,
+            Ok(Some(packet)) => packet,
+            Ok(None) => break,
             Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
             Err(e) => return Err(e.to_string()),
         };
-        if packet.track_id() != id { continue; }
+        if packet.track_id != id {
+            continue;
+        }
         let decoded = match decoder.decode(&packet) {
-            Ok(buf) => buf,
-            Err(Error::DecodeError(_)) => continue,
+            Ok(decoded) => decoded,
+            Err(Error::DecodeError(_)) => continue, // a damaged packet
             Err(e) => return Err(e.to_string()),
         };
-        let frames = decoded.frames();
-        if frames == 0 { continue; }
-        let spec = *decoded.spec();
-        let channels = spec.channels.count();
-        if !(1..=MAX_CHANNELS).contains(&channels) || !(8000..=384000).contains(&spec.rate) {
-            return Err("unsupported audio format".into());
+        if decoded.frames() == 0 {
+            continue;
         }
+        decoded.copy_to_vecs_planar::<f32>(&mut packet_planes);
         if planes.is_empty() {
-            rate = spec.rate;
-            planes.resize_with(channels, Vec::new);
+            rate = decoded.spec().rate();
+            planes.resize_with(packet_planes.len(), Vec::new);
         }
-        if rate != spec.rate || planes.len() != channels {
-            return Err("channel layout changed midstream".into());
+        if rate != decoded.spec().rate() || planes.len() != packet_planes.len() || !(1..=MAX_CHANNELS).contains(&planes.len()) {
+            return Err("unsupported channel layout".into());
         }
-        if (planes[0].len() + frames) * channels > 64 * 1024 * 1024 {
-            return Err("decoded audio exceeds 256 MiB".into());
+        if (planes[0].len() + packet_planes[0].len()) * planes.len() > MAX_SAMPLES {
+            return Err("more than 256 MiB of audio".into());
         }
-        if scratch.as_ref().is_none_or(|s| s.capacity() < frames * channels) {
-            scratch = Some(SampleBuffer::new(frames as u64, spec));
-        }
-        let buffer = scratch.as_mut().unwrap();
-        buffer.copy_planar_ref(decoded);
-        for (plane, chunk) in planes.iter_mut().zip(buffer.samples().chunks_exact(frames)) {
+        for (plane, chunk) in planes.iter_mut().zip(&packet_planes) {
             plane.extend_from_slice(chunk);
         }
     }
-    if planes.is_empty() { return Err("no audio frames".into()); }
     Ok((rate as f64, planes))
 }
 
@@ -204,8 +164,7 @@ fn wav_body(b: &[u8]) -> Result<(f64, Vec<Vec<f32>>), String> {
                 let align = align.max(bytes * channels);
                 let data = &b[body..end];
                 let frames = data.len() / align;
-                #[cfg(target_os = "android")]
-                if frames.saturating_mul(channels) > 64 * 1024 * 1024 {
+                if frames.saturating_mul(channels) > MAX_SAMPLES {
                     return Err("WAV exceeds 256 MiB after decoding".into());
                 }
                 let mut out = vec![Vec::with_capacity(frames); channels];
@@ -728,7 +687,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn android_decoder_reads_stereo_mp3_and_rejects_malformed_input() {
+    fn reads_stereo_mp3_and_rejects_malformed_input() {
         // Six silent MPEG-1 Layer III frames, 128 kbps at 44.1 kHz, no padding.
         let mut frame = vec![0u8; 417];
         frame[..4].copy_from_slice(&[0xff, 0xfb, 0x90, 0x00]);
@@ -815,14 +774,14 @@ mod tests {
     #[test]
     fn decode_resamples() {
         let x = tone(22050, 1000.0, 44100.0);
-        let d = decode(&encode_wav(44100, &[x.clone(), x], true), 48000.0).unwrap();
-        assert_eq!(d.rate, 48000.0);
-        assert_eq!(d.channels.len(), 2);
-        assert_eq!(d.len, 24000);
+        let d = decode(encode_wav(44100, &[x.clone(), x], true), 48000.0).unwrap();
+        assert_eq!(d.sample_rate(), 48000.0);
+        assert_eq!(d.number_of_channels(), 2);
+        assert_eq!(d.length(), 24000);
         let want = tone(24000, 1000.0, 48000.0);
-        let err = d.channels[1][300..23700].iter().zip(&want[300..]).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
+        let err = d.get_channel_data(1)[300..23700].iter().zip(&want[300..]).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
         assert!(err < 2e-3, "{err}");
-        assert!(decode(b"garbage that is no audio file at all", 48000.0).is_err());
+        assert!(decode(b"garbage that is no audio file at all".to_vec(), 48000.0).is_err());
     }
 
     /// AIFF (big-endian PCM) and a WAV forced through AudioToolbox, from memory.
@@ -855,12 +814,12 @@ mod tests {
         aiff.extend_from_slice(&ssnd);
         let n = (aiff.len() - 8) as u32;
         aiff[4..8].copy_from_slice(&n.to_be_bytes());
-        let d = decode(&aiff, 44100.0).unwrap();
-        assert_eq!(d.channels.len(), 2);
-        assert_eq!(d.len, 4410);
-        let peak = d.channels[1][100..4300].iter().fold(0f32, |a, s| a.max(s.abs()));
+        let d = decode(aiff, 44100.0).unwrap();
+        assert_eq!(d.number_of_channels(), 2);
+        assert_eq!(d.length(), 4410);
+        let peak = d.get_channel_data(1)[100..4300].iter().fold(0f32, |a, s| a.max(s.abs()));
         assert!((peak - 0.5).abs() < 0.01, "{peak}");
-        assert!(d.channels[0][1000] + d.channels[1][1000] < 1e-3);
+        assert!(d.get_channel_data(0)[1000] + d.get_channel_data(1)[1000] < 1e-3);
 
         assert!(coreaudio::decode(b"definitely not audio, just some text bytes").is_err());
     }

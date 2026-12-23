@@ -1,0 +1,23 @@
+[package]
+name = "threert-audio"
+description = "Web Audio for ThreeRT runtime: the audio graph, the sound device and decodeAudioData"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+jsc.workspace = true
+rt.workspace = true
+# The audio graph (patched: third_party/web-audio-api/PATCH.md). It never opens a device.
+web-audio-api = { path = "../../third_party/web-audio-api", default-features = false }
+# The version it uses, to read compressed files under a size limit.
+symphonia = { version = "0.6", default-features = false, features = ["mp3", "ogg", "vorbis", "flac", "aac", "isomp4", "alac"] }
+
+# (Linux has no output yet: cpal would link libasound, and a program without it could not start.)
+[target.'cfg(any(windows, target_os = "macos", target_os = "ios", target_os = "android"))'.dependencies]
+cpal = { version = "0.18.2", default-features = false }
+
+[target.'cfg(target_os = "android")'.dependencies]
+# AAudio's low-latency mode is behind cpal's `realtime`.
+cpal = { version = "0.18.2", default-features = false, features = ["realtime"] }
+libc = "0.2"

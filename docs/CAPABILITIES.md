@@ -73,6 +73,9 @@ const stereoChoice = ThreeRT.resolveRenderer({
 });
 ```
 
+`ThreeRT.capabilities.audio` lists what the host's Web Audio can do: `output`, `graph`, `spatial`, `convolution`,
+`analyser` and `decode` ([WEB-AUDIO.md](WEB-AUDIO.md)). It is empty on a host without sound.
+
 ### App and distribution manifests
 
 Use `rendererRequirements` in a project's `threert.json` to pass a `RendererPreference`.

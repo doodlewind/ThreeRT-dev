@@ -6,10 +6,13 @@ members = [
     "crates/canvas2d-core",
     "crates/canvas2d",
     "crates/net",
+    "crates/audio",
     "crates/pocket-host",
     "crates/os",
     "third_party/pocket-wgpu-render",
 ]
+# A library of its own: its features and tests stay out of this lock file and test run.
+exclude = ["third_party/web-audio-api"]
 
 [workspace.package]
 version = "0.1.0"

@@ -35,6 +35,8 @@ const FORBIDDEN_CRATES = [
   "rquickjs",
   "rquickjs-core",
   "rquickjs-sys",
+  "threert-audio",
+  "web-audio-api",
   "symphonia",
   "cpal",
   "ureq",

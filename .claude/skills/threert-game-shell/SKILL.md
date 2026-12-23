@@ -68,7 +68,9 @@ port is removing what assumed a page.
 - **Size.** `game.js` may be up to 16 MiB. Large data belongs in the asset folder.
 - **Timing and saves.** Drive the loop with `requestAnimationFrame` and real elapsed time (clamp large steps after a
   pause). `localStorage` persists per app.
-- **Sound.** There is no audio output in the shells yet. Guard `AudioContext` use so the game still runs silent.
+- **Sound.** Web Audio works as in a browser, `THREE.Audio` and `THREE.PositionalAudio` included
+  ([docs/WEB-AUDIO.md](../../../docs/WEB-AUDIO.md)). `ThreeRT.capabilities.audio` lists what the host can do. There is no
+  `<audio>` element: load sounds with `THREE.AudioLoader` or `decodeAudioData`.
 
 ## Verify
 

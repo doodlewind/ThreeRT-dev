@@ -295,6 +295,8 @@ fn main() {
         window::install_assets(c, sys, &o.script);
     }
     canvas2d::install(c, native);
+    #[cfg(feature = "audio")]
+    threert_audio::install(c, native);
     webgpu::install(c, native);
     #[cfg(feature = "hybrid")]
     if o.demo.cpu_profile {

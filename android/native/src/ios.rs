@@ -235,6 +235,8 @@ impl Drop for Page {
 
 thread_local! {
     static PAGE: RefCell<Option<Page>> = const { RefCell::new(None) };
+    /// audio contexts paused while the app is in the background
+    static PAUSED: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     static SINK: RefCell<Option<(Sink, usize)>> = const { RefCell::new(None) };
 }
 
@@ -370,6 +372,12 @@ pub extern "C" fn threert_resize(width: i32, height: i32, scale: f32) -> *mut c_
 /// The app went to the background (true) or came back (false).
 #[unsafe(no_mangle)]
 pub extern "C" fn threert_visible(visible: bool) -> *mut c_char {
+    // Sounds the game was playing stand still with it.
+    if visible {
+        audio::resume_from_background(&PAUSED.take());
+    } else {
+        PAUSED.with_borrow_mut(|p| p.extend(audio::suspend_for_background()));
+    }
     invoke(|| {
         operate(|page| {
             let c = page.guest.ctx()?;

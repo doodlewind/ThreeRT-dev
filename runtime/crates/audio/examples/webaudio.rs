@@ -1,6 +1,6 @@
-//! Run a page's Web Audio through JavaScriptCore, the net bindings and the mixer, and keep what it played:
-//!   cargo run --release -p threert-net --example webaudio -- page.js [out.wav] [file-to-decode]
-//! `page.js` is a bundle of `runtime/js/net.ts` (call `installNet()`) and the page's code. Each 120 ms for 2 s the
+//! Run a page's Web Audio through JavaScriptCore and the audio crate, and keep what it played:
+//!   cargo run --release -p threert-audio --example webaudio -- page.js [out.wav] [file-to-decode]
+//! `page.js` is a bundle of `runtime/js/audio.ts` (call `installAudio()`) and the page's code. Each 120 ms for 2 s the
 //! harness calls the page's `__tick(i)` if it has one; with a file, it then calls `__decode(arrayBuffer)` and waits
 //! for the page to set `__decoded`. The output goes to a WAV (the capture device) unless PLAY=1, which plays it on the
 //! default output device instead. Prints when the device starts and stops, so the idle shutdown shows.
@@ -17,7 +17,7 @@ fn main() {
     let out = args.next().unwrap_or_else(|| "/tmp/webaudio.wav".into());
     let file = args.next();
     let play = std::env::var("PLAY").is_ok();
-    threert_net::capture_output(!play);
+    threert_audio::capture_output(!play);
 
     let cx = jsc::Context::new("webaudio");
     let c = cx.ctx();
@@ -43,7 +43,7 @@ fn main() {
     console.set(c, "log", log);
     console.set(c, "error", log);
     c.global().set(c, "console", console);
-    threert_net::install(c, native);
+    threert_audio::install(c, native);
 
     let src = std::fs::read_to_string(&page).expect("read page");
     if let Err(e) = c.eval(&src, &page) {
@@ -54,7 +54,7 @@ fn main() {
     let running = std::cell::Cell::new(false);
     let pump = || {
         rt::drain();
-        if threert_net::device_running() != running.get() {
+        if threert_audio::sounding() != running.get() {
             running.set(!running.get());
             println!("{:6.0} ms  device {}", t0.elapsed().as_secs_f64() * 1000.0, if running.get() { "started" } else { "stopped" });
         }
@@ -98,11 +98,11 @@ fn main() {
         }
     }
     if !play {
-        let pcm = threert_net::take_captured();
+        let pcm = threert_audio::take_captured();
         let (l, r): (Vec<f32>, Vec<f32>) = pcm.chunks_exact(2).map(|f| (f[0], f[1])).unzip();
         let peak = pcm.iter().fold(0f32, |a, s| a.max(s.abs()));
-        std::fs::write(&out, threert_net::encode_wav(threert_net::audio_rate() as u32, &[l, r], false)).expect("write wav");
-        println!("wrote {out}: {:.2} s, peak {peak:.3}", pcm.len() as f64 / 2.0 / threert_net::audio_rate());
+        std::fs::write(&out, threert_audio::encode_wav(threert_audio::sample_rate(), &[l, r], false)).expect("write wav");
+        println!("wrote {out}: {:.2} s, peak {peak:.3}", pcm.len() as f64 / 2.0 / threert_audio::sample_rate() as f64);
     }
     rt::reset_page();
 }

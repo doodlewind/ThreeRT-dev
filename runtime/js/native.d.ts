@@ -118,14 +118,68 @@ interface NativeAppRecord {
   active?: boolean;
 }
 
+/**
+ * Web Audio's graph, clock and output. Contexts, nodes and AudioBuffer contents are numbers. A call that breaks a
+ * rule of the specification throws an Error whose message is "ExceptionName - message". Node kinds and automation
+ * calls are numbered in runtime/js/audio.ts; a node's params are numbered in the order of its class there.
+ */
+interface NativeAudio {
+  /** f(node): a started source ended */
+  setHandler(f: (node: number) => void): void;
+  /** what this host can do: `ThreeRT.capabilities.audio` */
+  features(): string[];
+  /** the rate every context runs at */
+  rate(): number;
+  /** seconds from rendering a frame to hearing it */
+  latency(): number;
+  /** a running context: [context, destination node, listener] */
+  create(): [number, number, number];
+  time(context: number): number;
+  pause(context: number, paused: boolean): void;
+  close(context: number): void;
+
+  /** `size`: a delay's longest time, or the channels of a splitter or merger; the coefficients: an IIR filter's */
+  node(context: number, kind: number, size?: number, feedforward?: Float64Array, feedback?: Float64Array): number;
+  /** the page let go of a node: it plays on while it sounds */
+  release(node: number): void;
+  connect(from: number, output: number, to: number, input: number, param: number): void;
+  /** undo the connections that match every part given (-1, or 0 for `to`: any) */
+  disconnect(from: number, output: number, to: number, input: number, param: number): void;
+
+  /** one automation call; a curve's points are `value`, its duration (or a target's time constant) `extra` */
+  param(node: number, param: number, op: number, value: number | Float32Array, time: number, extra: number): void;
+  paramValue(node: number, param: number): number;
+  paramRate(node: number, param: number, kRate: boolean): void;
+
+  start(node: number, when: number, offset?: number, duration?: number): void;
+  stop(node: number, when: number): void;
+  /** an attribute by its name: a number, or an enumeration value */
+  set(node: number, attribute: string, value: number | string): void;
+  wave(oscillator: number, real: Float32Array, imag: Float32Array, disableNormalization: boolean): void;
+  curve(shaper: number, curve: Float32Array | null): void;
+  reduction(compressor: number): number;
+  response(filter: number, hz: Float32Array, magnitudes: Float32Array, phases: Float32Array): void;
+  analyse(analyser: number, frequency: boolean, out: Float32Array | Uint8Array): void;
+
+  /** store an AudioBuffer's content under `id` (0: a new id); null channels keep what `id` held, or are silent */
+  bufferStore(id: number, sampleRate: number, length: number, channels: (Float32Array | null)[]): number;
+  bufferRead(id: number, channel: number): Float32Array | null;
+  bufferRelease(id: number): void;
+  setBuffer(node: number, buffer: number): void;
+  /** decode a sound file on a worker thread: f(id, channels, length, sampleRate), or f(0, message) */
+  decode(data: ArrayBuffer, f: (id: number, channels: any, length?: number, sampleRate?: number) => void): void;
+}
+
 interface NativeHost {
   sys: NativeSys;
   /** WebGPU over wgpu (webgpu/, webgpu/js/webgpu.ts); absent without a GPU device */
   gpu?: any;
   /** Canvas 2D + image decoding/encoding (runtime/crates/canvas2d, runtime/js/canvas2d.ts) */
   c2d?: any;
-  /** fetch / WebSocket / storage / clipboard / audio (runtime/crates/net, runtime/js/net.ts) */
+  /** fetch / WebSocket / storage / clipboard (runtime/crates/net, runtime/js/net.ts) */
   net?: any;
+  /** Web Audio (runtime/crates/audio, runtime/js/audio.ts) */
+  audio?: NativeAudio;
   /** the OS's own assets: app icons, wallpaper, appearance, screens, windows, sounds (runtime/crates/os) */
   os?: NativeOS;
 }

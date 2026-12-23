@@ -275,7 +275,7 @@ impl Page {
         if let Ok(c) = self.guest.ctx() {
             let _ = call(c, "windowEvent", &[c.str("visibility"), c.num(0.0)]);
         }
-        self.paused = net::suspend_for_background();
+        self.paused = audio::suspend_for_background();
         self.cache.flush();
         webgpu::end_window_frame();
         self.surface = None;
@@ -293,7 +293,7 @@ impl Page {
             ui.invalidate();
         }
         self.surface = Some(surface);
-        net::resume_from_background(&self.paused);
+        audio::resume_from_background(&self.paused);
         self.paused.clear();
         let c = self.guest.ctx()?;
         let [w, h] = view.logical();

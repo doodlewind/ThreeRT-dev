@@ -276,7 +276,7 @@ async function buildWebGpu(renderer: "webgpu" | "hybrid", debug: boolean, jsOnly
     cargoArgs.push("-p", "threert-webgpu-sample");
     if (opts.v8) cargoArgs.push("--no-default-features");
     cargoArgs.push("--features", [
-      "hybrid", opts.fsr && "fsr", opts.dlss && "dlss", opts.oidn && "oidn", opts.v8 && "v8",
+      "hybrid", "audio", opts.fsr && "fsr", opts.dlss && "dlss", opts.oidn && "oidn", opts.v8 && "v8",
     ].filter(Boolean).join(","));
   } else {
     cargoArgs.push("--workspace");

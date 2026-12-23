@@ -328,6 +328,7 @@ fn install(c: Ctx, boot: &serde_json::Value, runtime: &str) -> Result<(), String
     page_data::install(c, sys, boot);
     canvas2d::install(c, native);
     net::install(c, native);
+    audio::install(c, native);
     mesh::install(c, native);
     lod::install(c, native, boot);
     let tuned = boot["tune"] != "stock";

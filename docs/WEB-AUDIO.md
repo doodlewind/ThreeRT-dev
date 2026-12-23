@@ -1,17 +1,13 @@
 # Web Audio in the native runtime
 
-> Status: macOS (Core Audio) and Android (AAudio) play; other platforms keep time and decode WAV but have no output device yet.
-> Native: `runtime/crates/net/src/audio/` (`threert-net`, mounted as `__native.net`). JavaScript:
-> `runtime/js/net.ts` (mounted by `installRuntime()` when the host installs `__native.net`). Contract:
-> `interface NativeNet` in `runtime/js/net.ts`. Tests: `tools/runtime/test/webaudio.test.ts` and
-> `cargo test -p threert-net` (the mixer rendered offline, the decoders, the device lifecycle). A page run
-> end to end: `cargo run --release -p threert-net --example webaudio -- page.js [out.wav] [file]`.
-> First user: the Pocketling desk pet in [threert/examples](https://github.com/threert/examples), whose
-> `Sound` class runs unchanged.
+> Native: `runtime/crates/audio` (`threert-audio`, mounted as `__native.audio`) over the `web-audio-api` crate
+> (`runtime/third_party/web-audio-api`, changes in its `PATCH.md`). JavaScript: `runtime/js/audio.ts`, installed by
+> `installRuntime()` when the host has `__native.audio`. Contract: `NativeAudio` in `runtime/js/native.d.ts`.
+> Tests: `tools/runtime/test/webaudio.test.ts` and `cargo test -p threert-audio`. A page run end to end:
+> `cargo run --release -p threert-audio --example webaudio -- page.js [out.wav] [file]`.
 
-Web code ported to ThreeRT keeps its Web Audio. The runtime implements the part of the API that pages
-actually use, spec-faithful within it, and renders it in Rust: no WebView, no audio thread while
-nothing sounds.
+A three.js game keeps its sound: `THREE.Audio`, `THREE.PositionalAudio`, `THREE.AudioAnalyser` and pages that use Web
+Audio directly run unchanged. The graph is rendered in Rust, without a WebView.
 
 ```ts
 const ctx = new AudioContext();
@@ -27,78 +23,67 @@ src.start(ctx.currentTime, 0.01, 0.03);
 const music = await ctx.decodeAudioData(await (await fetch("theme.m4a")).arrayBuffer());
 ```
 
+## Capability
+
+`ThreeRT.capabilities.audio` lists what the host can do, as the other capabilities do ([CAPABILITIES.md](CAPABILITIES.md)).
+It is empty on a host without Web Audio, and `AudioContext` is then not defined.
+
+| Feature | Meaning |
+|---|---|
+| `output` | it reaches a loudspeaker: Windows, macOS, iOS, Android |
+| `graph` | sources, gains, filters, delays, compressor, wave shaper, channel splitter and merger, automation |
+| `spatial` | `PannerNode` (equal power and HRTF) and `AudioListener` |
+| `convolution` | `ConvolverNode` |
+| `analyser` | `AnalyserNode` |
+| `decode` | `decodeAudioData` |
+
+Without `output` (Linux), contexts run in real time and sounds end when they should, in silence.
+
 ## What a page gets
 
-| Interface | Supported |
-|---|---|
-| `AudioContext` (`webkitAudioContext`, `BaseAudioContext`) | `currentTime`, `sampleRate` (the device's), `state`, `resume` / `suspend` / `close`, `onstatechange`, every `create*` below, `decodeAudioData`, `getOutputTimestamp` |
-| `AudioParam` | `value`, `setValueAtTime`, `linearRampToValueAtTime`, `exponentialRampToValueAtTime`, `setTargetAtTime`, `setValueCurveAtTime`, `cancelScheduledValues`, `cancelAndHoldAtTime`; a node's output connected to a param (modulation); computed values clamped to the nominal range; `automationRate` as the spec fixes it |
-| `GainNode` | `gain` |
-| `DelayNode` | `createDelay(maxDelayTime)`, a-rate `delayTime`, fractional stereo delay and feedback |
-| `OscillatorNode` | `type` sine / square / sawtooth / triangle (band-limited), `frequency`, `detune`; `setPeriodicWave` plays a sine |
-| `AudioBuffer` | `new AudioBuffer(…)`, `createBuffer`, `numberOfChannels` (1–32), `length`, `sampleRate`, `duration`, `getChannelData`, `copyFromChannel`, `copyToChannel` |
-| `AudioBufferSourceNode` | `buffer`, `loop`, `loopStart`, `loopEnd`, `playbackRate` and `detune` (k-rate), `start(when, offset, duration)`, `stop(when)`; buffers at any rate (interpolated) |
-| `BiquadFilterNode` | all eight types, `frequency`, `detune`, `Q`, `gain` (a-rate: coefficients per sample while automated), `getFrequencyResponse` |
-| `DynamicsCompressorNode` | `threshold`, `knee`, `ratio`, `attack`, `release` (k-rate), `reduction` |
-| `StereoPannerNode` | `pan` (equal power, mono and stereo inputs) |
-| `AudioScheduledSourceNode` | `onended` / `addEventListener("ended")`, delivered even when the page dropped the node |
-| `AudioNode` | `connect` (to nodes and params, chainable), `disconnect` (all, a node, a param) |
+Every node of the specification except those listed under "Not there yet", with its constructor, factory, params,
+channel settings and exceptions. Notes on single parts:
 
-`decodeAudioData(data, success?, error?)` returns a promise and calls the callbacks, detaches `data` as the spec
-says, decodes on a worker thread and resamples to the context's rate (a windowed-sinc resampler, polyphase for the
-usual rate pairs). WAV (8/16/24/32-bit PCM and 32/64-bit float, plain or extensible) is decoded in Rust everywhere.
-On macOS everything Core Audio reads goes through AudioToolbox from memory: MP3, AAC (M4A, ADTS), ALAC, FLAC,
-AIFF, CAF, Opus, µ-law and ADPCM WAV. Failures reject with `EncodingError`, a detached buffer with `DataCloneError`.
+- **Rate.** Contexts run at 48 kHz, on macOS at the device's rate. The `sampleRate` and `latencyHint` options are not
+  applied. `AudioBuffer`s can have any rate.
+- **`decodeAudioData`** decodes on a worker thread and resamples to the context's rate. WAV, MP3, Ogg Vorbis, FLAC, AAC
+  and ALAC (M4A) are read everywhere. macOS also reads what Core Audio does, and Android what MediaCodec does. Failures
+  reject with `EncodingError`, a detached buffer with `DataCloneError`.
+- **AudioBuffer data** is copied when a node takes it: a source at `start()`, a convolver when `buffer` is set. It is
+  copied again only if it may have changed: `getChannelData` and `copyToChannel` mark it changed. Writes through an
+  array from `getChannelData` after a `start()` are not heard unless the page calls `getChannelData` again. Decoded
+  buffers stay native, and their JS arrays are made on first use.
+- **`state`** is `running` from the start: a native app needs no click before it may play.
+- **HRTF** costs about four times as much as equal power per sound, and eight times while the sound or the listener
+  moves. three.js selects it for every `PositionalAudio`. A game with a hundred sounds at once can set
+  `sound.panner.panningModel = "equalpower"` on the less important ones.
 
-## How it renders
+## Threads and the device
 
-- **The spec's model.** The graph renders 128-frame quanta in dependency order. k-rate params take their value at
-  a quantum's start; a-rate params are evaluated per frame. Each node's output is mono or stereo: a node takes as
-  many channels as its widest input (the destination is always stereo), mono up-mixes to both speakers, stereo
-  down-mixes as (L + R) / 2 where mono is wanted (param inputs), quad and 5.1 buffers down-mix by the speaker
-  rules. A feedback path through a delay reads the previous samples before writing the current block.
-  The minimum delay in a feedback cycle is one render quantum. Other cycles hear silence from any part
-  that has yet to render.
-- **Buffer sources** follow the spec's playback algorithm (§1.9.5): playhead in buffer frames, linear
-  interpolation, `offset` and `duration` in buffer time (loops included), loop points clamped to the buffer, the
-  source ends at the end of a non-looping buffer, when `duration` is used up, or at its stop time.
-- **Biquads** use the spec's Audio EQ Cookbook coefficients with f64 state; at 0 Hz, Nyquist and Q ≤ 0, where the
-  formulas divide by zero, the filter takes its limit there, as Chromium and Firefox do.
-- **The compressor** has the spec's structure: a 6 ms look-ahead, the curve (identity to `threshold`, a quadratic
-  soft knee to `threshold + knee`, then slope 1/`ratio`), an envelope that falls at the `attack` time constant and
-  recovers (in dB) at the `release` one, and the makeup gain `(1 / curve(1.0))^0.6`. `reduction` is the
-  envelope's gain in dB, without makeup, as browsers report it. The curve's knee and the envelope's shapes are
-  this runtime's (the spec leaves them to the implementation), so levels are close to Chromium's, not identical.
-- **AudioBuffer data** is copied to the mixer when a source starts (when the spec acquires the content), and only
-  if it may have changed since the last copy: `getChannelData` and `copyToChannel` mark it changed. Writes through
-  an array from `getChannelData` before a `start()` are heard; writes after that start are not, unless the page
-  calls `getChannelData` again (Chromium shares the memory; the spec and Firefox, like this runtime, do not).
-  Decoded buffers stay native; their JS arrays are made on first `getChannelData`.
+The graph belongs to the runtime and not to the device (`runtime/crates/audio/src/output.rs`). A device only pulls
+frames, so one that goes away takes nothing with it: the next default device carries on from the same frame. While there
+is none, a thread renders in real time. The main thread never waits for a device or for the audio thread.
 
-## Threads and energy
+The device is opened when the first context is made, and stays paused until a sound starts. It pauses again after a
+second of silence with no source playing. `currentTime` then follows the monotonic clock and no audio thread runs.
 
-The main thread builds nodes and buffers and queues commands; the render callback applies them at the start of a
-buffer with `try_lock` and never waits on the page. It does not block and, in steady state, does not allocate or
-free: buses and delay lines are allocated with their node on the main thread, and finished nodes, replaced
-automation lists and buffers go to a trash list that the device's helper thread empties. The output device (AUHAL,
-or AAudio on Android) starts on the first `start()` on that helper thread, so the main thread never waits for it, and is torn
-down a second after the last source ended, with the helper thread: an idle page has no audio thread. While the
-device is off, `currentTime` follows the monotonic clock.
+A broken rule of the specification is found on the main thread before it reaches the graph
+(`runtime/crates/audio/src/engine.rs`) and thrown as the exception the specification names.
 
 ## Not there yet
 
-`AudioWorklet`, `ScriptProcessorNode`, `OfflineAudioContext`, `AnalyserNode`, `ConvolverNode`,
-`WaveShaperNode`, `PannerNode` and `AudioListener`, `ConstantSourceNode`, `IIRFilterNode`, channel splitters and
-mergers, media element and media stream nodes, custom `PeriodicWave` shapes (they play as a sine), the
-`channelCount` / `channelCountMode` / `channelInterpretation` settings (reported, not applied), more than two output
-channels, sub-sample start times, and the `AudioContext` options (it runs at the device's rate). Ogg Vorbis and
-WebM are not decoded. Output on iOS, Linux and Windows.
+`AudioWorklet`, `ScriptProcessorNode`, `OfflineAudioContext`, media element and media stream nodes, more than two output
+channels, WebM and Opus where neither Core Audio (macOS) nor MediaCodec (Android) reads them, and output on Linux.
 
 ## For a host
 
-Depend on `threert-net`, call `threert_net::install(ctx, native)` on the `__native` object before the runtime JS
-runs (`installRuntime()` then installs the Web Audio globals), and do what any host of the runtime already does:
-`rt::set_waker` to wake the main loop, `rt::drain()` on the main thread (decode results and `ended` events arrive
-through it), and `rt::reset_page()` on navigation (it silences and drops the page's graph). Test hooks:
-`threert_net::capture_output(true)` plays into memory instead of the device, `take_captured()` returns it,
-`encode_wav` writes it, and `device_running()` tells whether the device and its thread are up.
+Depend on `threert-audio` and call `threert_audio::install(ctx, native)` on the `__native` object before the runtime
+JS runs. `rt::set_waker`, `rt::drain()` and `rt::reset_page()` work as for any native module: decode results and `ended`
+events arrive through the first two, and the last silences and drops the page's graph. An app that goes to the
+background calls `suspend_for_background()` and hands the result to `resume_from_background` when it returns.
+
+Desktop hybrid games have it (`audio` feature of `threert-webgpu-sample`, set by `tools/build.ts`). The plain
+`--renderer webgpu` host leaves it out, and `tools/check-webgpu-gate.ts` checks that no audio crate gets in.
+
+Test hooks: `capture_output(true)` plays into memory instead of a device, `take_captured()` returns it, `encode_wav`
+writes it, `sounding()` tells whether frames are pulled, and `lose_device()` drops the device.

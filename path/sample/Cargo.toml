@@ -21,3 +21,4 @@ serde_json.workspace = true
 # host uses the same offline fetch and ImageBitmap services as hybrid.
 [target.'cfg(not(windows))'.dependencies]
 net.workspace = true
+audio.workspace = true

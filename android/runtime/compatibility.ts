@@ -253,6 +253,7 @@ function gpuRows(f:Facts):Row[] {
 function runtimeRows(f:Facts):Row[] {
   const c=f.capabilities, rows:Row[]=c.renderers.map(r=>({label:r.label??r.id,value:r.installed?'Installed':'Not in this client',detail:list(r.features)}));
   rows.push({label:'Compute',value:c.compute.backend});
+  rows.push({label:'Web Audio',value:c.audio.includes('output')?'Installed':c.audio.length?'Silent':'Not in this client',detail:c.audio.length?list(c.audio):undefined});
   if(c.extensions.length)rows.push({label:'Extensions',value:list(c.extensions.map(e=>e.id))});
   rows.push({label:'Web APIs',value:`${f.web.present.length} of ${f.web.present.length+f.web.missing.length}`,detail:f.web.missing.length?'Without '+list(f.web.missing):undefined});
   rows.push({label:'Page runtime',value:[f.runtime.commit??'development build','API '+f.runtime.api].join(' · ')});

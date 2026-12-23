@@ -18,9 +18,16 @@ Arseny Kapoulkine. Its MIT license appears alongside meshopt in Rust.txt.
 Source for both components, including vendor/src/meshoptimizer.h, is at
 https://github.com/gwihlidal/meshopt-rs/tree/67c589e166a41be6f7e1e41360ecd7cb02f0b9c9
 
-Symphonia 0.5.5 and its codecs are available under MPL-2.0. The matching
+Web Audio uses a modified copy of web-audio-api 1.8.0 (MIT). The changes
+are listed in runtime/third_party/web-audio-api/PATCH.md in ThreeRT. Its
+HRTF data is derived from the Composite set of WebKit, under the BSD
+license that accompanies web-audio-api in Rust.txt.
+
+Symphonia 0.6.1 and its codecs are available under MPL-2.0. The matching
 unmodified source, including the MPL-covered files, is available at
-https://github.com/pdeljanov/Symphonia/tree/6d533f26150953a882a6a111ebd13f0abf7129d5
+https://github.com/pdeljanov/Symphonia/tree/ee35874b571a35a9a6e15d3bc9a3aaf8f11fbeee
+So is audio_thread_priority 0.35.1, from
+https://github.com/padenot/audio_thread_priority/tree/60a5050838b10b1e5a5a30c49bcd0d0cdee935dc
 
 PocketJS source for the pinned JSC guest and wgpu renderer is available at
 https://github.com/pocket-nexus/pocketjs/tree/72b7d9a8521b7e1aac55c9f1358853ded2076bce

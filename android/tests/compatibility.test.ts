@@ -16,7 +16,7 @@ function facts(change:Partial<Facts>={}):Facts {
     client:{name:'ThreeRT for Mac',version:'0.6.8',os:'macOS 27.2'},
     project:{id:'github.com/a/b',title:'Game',format:1,renderer:'webgpu',version:'1.2'},
     runtime:{api:1,three:'188'},
-    capabilities:{platform:'macos',renderers:[raster],installedRenderers:['raster'],compute:{backend:'webgpu-compute',workers:1},extensions:[],os:[]},
+    capabilities:{platform:'macos',renderers:[raster],installedRenderers:['raster'],compute:{backend:'webgpu-compute',workers:1},extensions:[],os:[],audio:[]},
     gpu:{name:'Apple M5',backend:'metal',features:['shader-f16'],limits:{...DEFAULT_LIMITS},rayQueries:true,rayLibrary:true},
     requests:[],web:{present:['fetch'],missing:['WebTransport']},problems:[],...change,
   };

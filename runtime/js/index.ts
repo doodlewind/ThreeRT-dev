@@ -11,6 +11,7 @@ import * as win from "./core/window.ts";
 import { installCanvas2D } from "./canvas2d.ts";
 import { surfaces, type ImageHost } from "./shared/surfaces.ts";
 import { installAssetFetch, installNet } from "./net.ts";
+import { installAudio } from "./audio.ts";
 import { installThreeRTCapabilities } from "./core/capabilities.ts";
 import { installOS } from "./os.ts";
 import { installWasm } from "./core/wasm.ts";
@@ -154,6 +155,7 @@ export function installRuntime() {
   if (__native.net) installNet();
   else if (__native.sys.readAsset) installAssetFetch();
   installThreeRTCapabilities();
+  if (__native.audio) installAudio();
   installOS(); // ThreeRT.os: app icons, wallpaper, appearance... (empty without __native.os)
 
   // Minimal document surface for libraries (three.js, UI helpers) without a browser DOM.
