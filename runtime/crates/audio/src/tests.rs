@@ -63,12 +63,17 @@ fn name(r: Result<impl Sized, String>) -> String {
 #[test]
 fn sounds_play_end_and_the_output_rests() {
     let mut e = own();
+    // (Held to the clock, not to a number: a busy machine sleeps for longer than it was asked to.)
+    let runs = |e: &Engine, ctx, began: Instant, from: f64| {
+        std::thread::sleep(Duration::from_millis(60));
+        let t = e.time(ctx) - from;
+        assert!((0.055..began.elapsed().as_secs_f64() + 0.005).contains(&t), "{t} s in {:?}", began.elapsed());
+    };
+    let began = Instant::now();
     let [ctx, destination, _] = e.create_context(Box::new(|| ()));
 
     // Time runs with nothing pulling, and nothing pulls until a sound starts.
-    std::thread::sleep(Duration::from_millis(60));
-    let t = e.time(ctx);
-    assert!((0.055..0.2).contains(&t), "{t}");
+    runs(&e, ctx, began, 0.0);
     assert!(!sounding());
 
     let source = tone(&mut e, ctx, destination);
@@ -92,9 +97,9 @@ fn sounds_play_end_and_the_output_rests() {
     assert!((loud as f64 - want).abs() <= 256.0, "{loud} frames of {want}");
 
     // Off again, and time still runs.
-    let t = e.time(ctx);
-    std::thread::sleep(Duration::from_millis(50));
-    assert!((0.045..0.2).contains(&(e.time(ctx) - t)));
+    let began = Instant::now();
+    let from = e.time(ctx);
+    runs(&e, ctx, began, from);
 }
 
 #[test]

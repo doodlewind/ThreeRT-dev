@@ -13,12 +13,12 @@ path = "src/main.rs"
 jsc.workspace = true
 rt.workspace = true
 canvas2d.workspace = true
+audio.workspace = true
 threert-path = { path = ".." }
 winit.workspace = true
 serde_json.workspace = true
 
-# The optional socket and audio services use Unix descriptors. The Windows
-# host uses the same offline fetch and ImageBitmap services as hybrid.
+# The optional socket service uses Unix descriptors. The Windows host uses
+# the same offline fetch and ImageBitmap services as hybrid.
 [target.'cfg(not(windows))'.dependencies]
 net.workspace = true
-audio.workspace = true
