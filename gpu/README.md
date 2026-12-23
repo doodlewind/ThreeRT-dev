@@ -17,6 +17,8 @@ The [radiance cache helpers](shaders/radiance.wgsl) share voxel quantization, no
 
 ## Integrate a renderer
 
+The [optional tsn example](examples/tsn) uses `threert-gpu` to draw a TypeScript simulation offscreen. Its standalone Rust host uploads all four cars in one uniform buffer write per frame.
+
 1. Call `select_adapter` and `device_descriptor`. Request only the features the host can use. `GpuContext::request` can drop optional features on a failed request. `Context::request` wraps that path when reconstruction requires additional Vulkan extensions. Check the granted features after creation. Set `THREERT_HWRT=0` to force the software or raster fallback chosen by each host.
 2. Keep the host's resource storage and update policy. Pass borrowed `TriangleBuffers` for either a pooled allocation with offsets or a separate draw buffer. Choose a usage policy. Once compacted, a mesh needs `prepare_edit` and replacement of all references before the next build.
 3. Give each instance a stable slot. Keep its shader hit record within 24 bits. `grow` preserves occupied slots and reports whether bind groups need rebuilding. `update` returns false for unchanged transforms and masks. Encode new BLASes with the first TLAS that uses them. Use `encode` for full builds or `encode_with_modes` to mix full builds and in-place updates. Sparse CPU writes and GPU update mode are independent. See the [vendor patch and test contract](../renderer/third_party/wgpu-core/PATCH.md#in-place-acceleration-structure-updates).

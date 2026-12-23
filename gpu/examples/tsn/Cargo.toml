@@ -1,0 +1,21 @@
+[package]
+name = "threert-tsn-example"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Only this example invokes tsn. Keep it out of the parent GPU workspace.
+[workspace]
+resolver = "2"
+
+[dependencies]
+threert-gpu = { path = "../../crates/core" }
+wgpu = "31"
+pollster = "0.4"
+bytemuck = "1"
+
+[patch.crates-io]
+wgpu = { path = "../../../renderer/third_party/wgpu" }
+wgpu-core = { path = "../../../renderer/third_party/wgpu-core" }
+wgpu-hal = { path = "../../../renderer/third_party/wgpu-hal" }
