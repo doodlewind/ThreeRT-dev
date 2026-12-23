@@ -12,7 +12,7 @@ fn text_without_any_font_is_drawn_in_dots() {
     assert!(!fonts::has_faces());
     let mut s = Surface::canvas(200, 60);
     let d = s.canvas_mut();
-    d.state.set_font(fonts::parse_shorthand("italic bold 20px serif").unwrap());
+    d.state.set_font(fonts::parse_shorthand("italic bold 20px serif").unwrap(), "");
     d.state.fill = Paint::color(1.0, 1.0, 1.0, 1.0);
     let t: Vec<u16> = "Speed 214 km/h \u{6d77}".encode_utf16().collect();
     let m = d.measure_text(&t);
@@ -39,7 +39,7 @@ fn text_without_any_font_is_drawn_in_dots() {
     assert!(fonts::has_faces());
     let mut s = Surface::canvas(200, 60);
     let d = s.canvas_mut();
-    d.state.set_font(fonts::parse_shorthand("italic bold 20px 'No Such Family', serif").unwrap());
+    d.state.set_font(fonts::parse_shorthand("italic bold 20px 'No Such Family', serif").unwrap(), "");
     d.state.fill = Paint::color(1.0, 1.0, 1.0, 1.0);
     let m = d.measure_text(&t);
     assert!(m[0] > 40.0 && (m[0] - 16.0 * 12.0).abs() > 1.0, "measured with a font now: {}", m[0]);

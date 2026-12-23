@@ -99,7 +99,7 @@ fn draw(c: &mut Canvas, small: &Image, big: &Image, calls: &Value) {
             }
             "imageSmoothingEnabled" => s.smoothing = on(0),
             "imageSmoothingQuality" => s.smoothing_quality = index(&["low", "medium", "high"], &a[0]),
-            "font" => s.set_font(fonts::parse_shorthand(text(0)).unwrap()),
+            "font" => s.set_font(fonts::parse_shorthand(text(0)).unwrap(), ""),
             "textAlign" => s.align = index(&["start", "end", "left", "right", "center"], &a[0]),
             "textBaseline" => s.baseline = index(&["alphabetic", "top", "hanging", "middle", "ideographic", "bottom"], &a[0]),
             "direction" => s.rtl = text(0) == "rtl",

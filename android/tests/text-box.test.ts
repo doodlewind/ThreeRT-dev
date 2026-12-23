@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DOMParser} from 'linkedom';
-import {textBox,inherited,approximate,canvasMeasure,FontCalibration,faceOf,SAMPLE,type Measure} from '../../runtime/dom/text-box.ts';
+import {textBox,inherited,approximate,canvasMeasure,type Measure} from '../../runtime/dom/text-box.ts';
 
 const page=(body:string)=>new DOMParser().parseFromString(`<html><body>${body}</body></html>`,'text/html') as any;
 // A monospace stand-in: every glyph is half an em, so widths are easy to check.
@@ -72,6 +72,12 @@ test('the canvas measure caches per font and text, and survives a missing contex
   assert.equal(m('10px a','abc'),21);
   assert.equal(m('10px a','abc'),21);
   assert.equal(calls,1);
+  let fonts=0;
+  const later=canvasMeasure(()=>ctx,()=>fonts);
+  later('10px a','abc');later('10px a','abc');
+  fonts++;
+  later('10px a','abc');
+  assert.equal(calls,3,'measured again once the fonts have changed');
   assert.equal(canvasMeasure(()=>{throw new Error('no 2d');})('10px a','abc'),undefined);
 });
 
@@ -90,25 +96,4 @@ test('CJK text is an em a glyph and only the rest is measured', ()=>{
   const box=textBox(doc.getElementById('t'),(f,t)=>{seen.push(t);return mono(f,t);})!;
   assert.deepEqual(seen,[' Wave']);
   assert.equal(box.width,2*20+5*10);
-});
-
-test('a face is probed once and its WebView ratio scales every size', ()=>{
-  const native=(f:string,t:string)=>mono(f,t)!;
-  const c=new FontCalibration(native);
-  const font='normal 700 26px "NotoSansTC-Bold", sans-serif';
-  assert.equal(faceOf(font),'normal 700 "NotoSansTC-Bold", sans-serif');
-  assert.equal(c.measure(font,'Wave'),52);
-  c.measure('normal 700 40px "NotoSansTC-Bold", sans-serif','Score');
-  assert.ok(c.pending);
-  const probes=c.take();
-  assert.deepEqual(probes,[['normal 700 "NotoSansTC-Bold", sans-serif','normal 700 32px "NotoSansTC-Bold", sans-serif',SAMPLE]]);
-  assert.ok(!c.pending);
-  const web=native(probes[0][1],SAMPLE)*1.08;
-  assert.equal(c.apply([[probes[0][0],web]]),true);
-  assert.equal(Math.round(c.measure(font,'Wave')!*100)/100,56.16);
-  assert.equal(c.apply([[probes[0][0],web]]),false,'the same width again is no change');
-  assert.equal(c.apply([['unknown face',100]]),false);
-  assert.equal(c.apply([[probes[0][0],1]]),false,'an implausible ratio is ignored');
-  c.retry();
-  assert.equal(c.take().length,1,'a restarted WebView is asked again');
 });

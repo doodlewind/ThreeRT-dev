@@ -1,5 +1,5 @@
-//! Per-page objects: bitmaps (2D canvases and decoded images share one id space), Path2D objects, gradients and
-//! patterns. Main thread only; cleared on page reset.
+//! Per-page objects: bitmaps (2D canvases and decoded images share one id space), Path2D objects, gradients,
+//! patterns and fonts. Main thread only; cleared on page reset.
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -35,6 +35,8 @@ thread_local! {
     pub static PATHS: RefCell<HashMap<u32, Path>> = RefCell::new(HashMap::new());
     pub static GRADIENTS: RefCell<HashMap<u32, Rc<RefCell<Gradient>>>> = RefCell::new(HashMap::new());
     pub static PATTERNS: RefCell<HashMap<u32, Rc<Pattern>>> = RefCell::new(HashMap::new());
+    /// The fonts the page has loaded, whether text may use them yet or not (`fonts::set_face`).
+    pub static FONTS: RefCell<HashMap<u32, skia_safe::Typeface>> = RefCell::new(HashMap::new());
 }
 
 pub fn next_id() -> u32 {
@@ -187,6 +189,7 @@ pub fn release(id: u32) {
     PATHS.with_borrow_mut(|p| p.remove(&id));
     GRADIENTS.with_borrow_mut(|g| g.remove(&id));
     PATTERNS.with_borrow_mut(|p| p.remove(&id));
+    FONTS.with_borrow_mut(|f| f.remove(&id));
 }
 
 pub fn reset() {
@@ -194,6 +197,8 @@ pub fn reset() {
     PATHS.with_borrow_mut(HashMap::clear);
     GRADIENTS.with_borrow_mut(HashMap::clear);
     PATTERNS.with_borrow_mut(HashMap::clear);
+    FONTS.with_borrow_mut(HashMap::clear);
+    crate::fonts::remove_faces();
 }
 
 /// Run `f` on a canvas; bumps the bitmap's version when pixels may have changed.

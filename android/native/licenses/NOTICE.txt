@@ -26,7 +26,8 @@ license that accompanies web-audio-api in Rust.txt.
 The 2D canvas is drawn by Skia, in the library built by the rust-skia project.
 SKIA.txt holds its license and those of the libraries in it: skcms,
 libjpeg-turbo, libpng, zlib, Wuffs, Expat and FreeType. This software is based
-in part on the work of the Independent JPEG Group.
+in part on the work of the Independent JPEG Group. The families its text is
+drawn with, and their order, are Chromium's: see CHROMIUM.txt.
 
 Symphonia 0.6.1 and its codecs are available under MPL-2.0. The matching
 unmodified source, including the MPL-covered files, is available at

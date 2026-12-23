@@ -138,7 +138,7 @@ fn text_is_drawn_for_any_font_request() {
     ] {
         let mut s = Surface::canvas(240, 48);
         let d = s.canvas_mut();
-        d.state.set_font(fonts::parse_shorthand(font).unwrap());
+        d.state.set_font(fonts::parse_shorthand(font).unwrap(), "");
         d.state.fill = Paint::color(1.0, 1.0, 1.0, 1.0);
         d.state.baseline = 3;
         let t = utf16(text);
@@ -177,7 +177,7 @@ fn text_is_stroked_condensed_turned_and_clipped() {
     let draw = |set: &dyn Fn(&mut Canvas), max_width: Option<f64>, use_: Use2, x: f64, y: f64| {
         let mut s = Surface::canvas(240, 240);
         let d = s.canvas_mut();
-        d.state.set_font(fonts::parse_shorthand("bold 40px sans-serif").unwrap());
+        d.state.set_font(fonts::parse_shorthand("bold 40px sans-serif").unwrap(), "");
         d.state.fill = Paint::color(1.0, 1.0, 1.0, 1.0);
         d.state.stroke = Paint::color(1.0, 1.0, 1.0, 1.0);
         d.state.line_width = 1.0;

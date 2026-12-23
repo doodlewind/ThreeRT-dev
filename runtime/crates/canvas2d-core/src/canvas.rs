@@ -1,5 +1,5 @@
 //! A 2D canvas: `CanvasRenderingContext2D`'s state and drawing, by Skia into pixels in memory.
-use std::cell::{OnceCell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use skia_safe::{
@@ -196,7 +196,10 @@ pub struct State {
     /// 0 low, 1 medium, 2 high.
     pub smoothing_quality: u8,
     font: ParsedFont,
-    resolved: OnceCell<Rc<Font>>,
+    /// The language the font was chosen for.
+    lang: Rc<str>,
+    /// What answered it, and at which `fonts::version`.
+    resolved: RefCell<Option<(usize, Rc<Font>)>>,
     /// 0 start, 1 end, 2 left, 3 right, 4 center.
     pub align: u8,
     /// 0 alphabetic, 1 top, 2 hanging, 3 middle, 4 ideographic, 5 bottom.
@@ -208,15 +211,22 @@ pub struct State {
 }
 
 impl State {
-    pub fn set_font(&mut self, font: ParsedFont) {
+    /// `lang`: the language of the text, empty for none.
+    pub fn set_font(&mut self, font: ParsedFont, lang: &str) {
         self.font = font;
-        self.resolved = OnceCell::new();
+        self.lang = lang.into();
+        self.resolved = RefCell::default();
     }
     pub fn font(&self) -> &ParsedFont {
         &self.font
     }
-    fn faces(&self) -> &Font {
-        self.resolved.get_or_init(|| fonts::resolve(&self.font))
+    fn faces(&self) -> Rc<Font> {
+        let version = fonts::version();
+        let mut resolved = self.resolved.borrow_mut();
+        match &*resolved {
+            Some((of, font)) if *of == version => font.clone(),
+            _ => resolved.insert((version, fonts::resolve(&self.font, &self.lang))).1.clone(),
+        }
     }
     fn setting(&self) -> Setting {
         Setting { rtl: self.rtl, letter: self.letter_spacing, word: self.word_spacing, kerning: self.kerning }
@@ -264,7 +274,8 @@ impl Default for State {
             smoothing: true,
             smoothing_quality: 0,
             font: ParsedFont::default(),
-            resolved: OnceCell::new(),
+            lang: "".into(),
+            resolved: RefCell::default(),
             align: 0,
             baseline: 0,
             rtl: false,
@@ -556,9 +567,9 @@ impl Canvas {
         }
         let s = &self.state;
         let font = s.faces();
-        let line = text::line(font, text, s.setting());
+        let line = text::line(&font, text, s.setting());
         let k = max_width.filter(|m| line.width > *m).map_or(1.0, |m| m / line.width);
-        let (x, y) = (x - s.before(line.width * k), y + s.below(font));
+        let (x, y) = (x - s.before(line.width * k), y + s.below(&font));
         // (Pressed by the transform, as browsers do: the outline and the gradient or pattern are pressed with it.)
         let (saved, at) = (s.ctm, ((x / k) as f32, y as f32));
         if k < 1.0 {
@@ -581,8 +592,8 @@ impl Canvas {
     pub fn measure_text(&self, text: &[u16]) -> [f64; 12] {
         let s = &self.state;
         let font = s.faces();
-        let line: Line = text::line(font, text, s.setting());
-        let (before, below) = (s.before(line.width), s.below(font));
+        let line: Line = text::line(&font, text, s.setting());
+        let (before, below) = (s.before(line.width), s.below(&font));
         let ink = line.ink().unwrap_or_default();
         let (up, down) = (font.line.ascent, font.line.descent);
         [

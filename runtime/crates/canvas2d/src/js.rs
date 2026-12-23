@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use canvas2d_core::canvas::{composite_from_name, image_from_rgba, Gradient, GradientKind, LineCap, LineJoin, Mat, Paint, Path, Pattern, Use2, IDENTITY};
 use canvas2d_core::codec::{self, Format};
-use canvas2d_core::registry::{self, GRADIENTS, PATHS, PATTERNS, SURFACES};
+use canvas2d_core::registry::{self, FONTS, GRADIENTS, PATHS, PATTERNS, SURFACES};
 use canvas2d_core::{filter, fonts};
 use jsc::{Ctx, NativeResult, Persistent, Value};
 
@@ -129,6 +129,30 @@ fn decode_async(c: Ctx, bytes: Vec<u8>, b64: Option<Vec<u16>>, cb: Value) {
             }
         },
     );
+}
+
+fn hold_font(face: Option<fonts::Typeface>) -> f64 {
+    let Some(face) = face else { return 0.0 };
+    let id = registry::next_id();
+    FONTS.with_borrow_mut(|f| f.insert(id, face));
+    id as f64
+}
+
+/// A font file read off the JS thread: callback(font id, 0 when it is none).
+fn decode_font_async(c: Ctx, bytes: Vec<u8>, cb: Value) {
+    let cb = Persistent::new(rt::ctx().unwrap_or(c), cb);
+    rt::spawn(
+        move || fonts::typeface(&bytes),
+        move |c, face| {
+            if let Err(e) = c.call(cb.get(), None, &[c.num(hold_font(face))]) {
+                rt::report("font load callback", &e);
+            }
+        },
+    );
+}
+
+fn ids(c: Ctx, ids: &[u32]) -> Value {
+    c.array(&ids.iter().map(|id| c.num(*id as f64)).collect::<Vec<_>>())
 }
 
 // A Blob must reflect the pixels at the time of the call. Snapshot here,
@@ -359,10 +383,10 @@ pub(crate) fn install(c: Ctx, native: Value) {
         Ok(c.undefined())
     }));
     def("setFont", f!(|c, a| {
-        // returns the serialized font, or null when the value is invalid (ignored)
+        // (id, font, language of the text) → the serialized font, or null when the value is invalid (ignored)
         let Some(p) = fonts::parse_shorthand(&string(c, a, 1)) else { return Ok(c.null()) };
-        let css = p.to_css();
-        registry::with_canvas(uid(c, a, 0), |cv| cv.state.set_font(p));
+        let (css, lang) = (p.to_css(), string(c, a, 2));
+        registry::with_canvas(uid(c, a, 0), |cv| cv.state.set_font(p, &lang));
         Ok(c.str(&css))
     }));
     def("setText", f!(|c, a| {
@@ -378,6 +402,48 @@ pub(crate) fn install(c: Ctx, native: Value) {
             s.kerning = k;
         });
         Ok(c.undefined())
+    }));
+
+    // ------------------------------------------------------------------ the page's fonts
+    def("decodeFont", f!(|c, a| {
+        // (ArrayBuffer | typed array, callback(id)?) → without a callback, the id (0: no font)
+        let bytes = a.first().and_then(|v| v.bytes(c)).map(|b| b.to_vec()).unwrap_or_default();
+        match a.get(1).copied().filter(|v| v.is_function(c)) {
+            Some(cb) => {
+                decode_font_async(c, bytes, cb);
+                Ok(c.undefined())
+            }
+            None => Ok(c.num(hold_font(fonts::typeface(&bytes)))),
+        }
+    }));
+    def("localFont", f!(|c, a| Ok(c.num(hold_font(fonts::local(&string(c, a, 0)))))));
+    def("addFont", f!(|c, a| {
+        // (family, weight from, to, width from, to in percent, italic, [first, last, ..] code points) → the number of
+        // the face, which has no file yet
+        let weight = |i| num(c, a, i).clamp(1.0, 1000.0) as u16;
+        let width = |i| num(c, a, i).clamp(1.0, 1000.0) as f32;
+        let list = a.get(6).filter(|v| v.is_object(c));
+        let codes: Vec<u32> = list.map_or(Vec::new(), |v| (0..v.len(c)).map(|i| v.at(c, i).to_num(c) as u32).collect());
+        let ranges = codes.chunks_exact(2).map(|r| r[0]..=r[1]).collect();
+        let said = fonts::Descriptors { family: string(c, a, 0), weight: (weight(1), weight(2)), width: (width(3), width(4)), italic: flag(c, a, 5), ranges };
+        Ok(c.num(fonts::add_face(said) as f64))
+    }));
+    def("setFontFile", f!(|c, a| {
+        // (face, font id; 0: it cannot be had)
+        fonts::set_face(uid(c, a, 0), FONTS.with_borrow(|f| f.get(&uid(c, a, 1)).cloned()));
+        Ok(c.undefined())
+    }));
+    def("removeFont", f!(|c, a| {
+        fonts::remove_face(uid(c, a, 0));
+        Ok(c.undefined())
+    }));
+    def("wantedFonts", f!(|c, _a| {
+        // the faces text has needed since the last call, and that have no file yet
+        Ok(ids(c, &fonts::wanted()))
+    }));
+    def("fontsFor", f!(|c, a| {
+        // (font, text) → the faces for the text in the font's families; null: not a font
+        Ok(fonts::parse_shorthand(&string(c, a, 0)).map_or(c.null(), |p| ids(c, &fonts::faces_for(&p, &string(c, a, 1)))))
     }));
 
     // ------------------------------------------------------------------ paths

@@ -27,6 +27,20 @@ export interface ImageHost {
   _failed(): void;
 }
 
+/** What `document.fonts` (../fonts.ts) has for the DOM. */
+export interface PageFonts {
+  /** counts the changes to what text is drawn with */
+  _version: number;
+  /** set by the DOM: looks at the page's style sheets again */
+  _refresh: (() => void) | null;
+  /** set by the DOM: the script's own faces have changed */
+  _overlay: (() => void) | null;
+  /** the page's `<style>` and `<link rel=stylesheet>` elements in order, and how its body reads */
+  _sheets(elements: Iterable<any>, body: () => string): void;
+  /** the script's own faces as `@font-face` rules */
+  _rules(): string;
+}
+
 export const surfaces = {
   /** "2d" → Canvas 2D factory, "webgpu" → WebGPU canvas context factory */
   contextFactories: new Map<string, (canvas: CanvasHost, attrs: any) => any>(),
@@ -39,4 +53,6 @@ export const surfaces = {
   toDataURL: null as null | ((canvas: CanvasHost, type?: string, quality?: number) => string),
   /** start loading `src` into an image element */
   loadImage: null as null | ((img: ImageHost, src: string) => void),
+  /** `document.fonts` */
+  fonts: null as null | PageFonts,
 };

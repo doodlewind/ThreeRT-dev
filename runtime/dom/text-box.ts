@@ -4,8 +4,7 @@
 // (Unity-style layout groups size a label from an off-screen clone) gets this
 // estimate. CSS letter-spacing, word-spacing and text-transform change the
 // width a lot, so they are applied exactly. Glyph advances come from the native
-// 2D canvas, which has only the system fonts; FontCalibration scales them to
-// the page's web fonts with widths the WebView measures (hud.ts).
+// 2D canvas, which draws with the page's web fonts too (runtime/js/fonts.ts).
 
 /** Width in px of `text` in a CSS `font` shorthand, without letter or word spacing. */
 export type Measure=(font:string,text:string)=>number|undefined;
@@ -153,11 +152,12 @@ export function textBox(el:any,measure:Measure):{width:number;height:number}|nul
   return {width:(Math.max(0,width)+padX)*sx,height:(count*lineHeight+padY)*sy};
 }
 
-/** A cached measure over a 2D context made on first use; undefined without one. */
-export function canvasMeasure(make:()=>any):Measure{
-  let ctx:any;
+/** A measure over a 2D context made on first use, cached for a version of the fonts; undefined without a context. */
+export function canvasMeasure(make:()=>any,version:()=>number=()=>0):Measure{
+  let ctx:any,of=version();
   const cache=new Map<string,number>();
   return (font,text)=>{
+    if(of!==version()){of=version();cache.clear();}
     const key=font+'\n'+text;
     const hit=cache.get(key);
     if(hit!==undefined)return hit;
@@ -170,56 +170,4 @@ export function canvasMeasure(make:()=>any):Measure{
     cache.set(key,w);
     return w;
   };
-}
-
-// Capitals, lower case, digits and spaces, as HUD labels mix them.
-export const SAMPLE='Wave 01 Headshots Score 23,456 Time Left 7:89 RELOADING';
-const FACES=64;
-
-/** A font's style, weight and family: one width ratio holds for it at every size. */
-export const faceOf=(font:string)=>font.replace(/(^|\s)[\d.]+px(\/\S+)?(?=\s|$)/,' ').replace(/\s+/g,' ').trim();
-
-/**
- * Scales native widths to the page's web fonts. Each face is measured once in
- * the HUD WebView with SAMPLE; the ratio of that width to the native one then
- * applies to every size of the face. Until a face has come back, widths are native.
- */
-export class FontCalibration {
-  private ratios=new Map<string,number>();
-  private wanted=new Map<string,string>();
-  private asked=new Map<string,string>();
-  private native:(font:string,text:string)=>number;
-  constructor(native:(font:string,text:string)=>number){this.native=native;}
-  measure:Measure=(font,text)=>{
-    const face=faceOf(font);
-    const ratio=this.ratios.get(face);
-    if(ratio===undefined&&!this.asked.has(face)&&!this.wanted.has(face)&&this.asked.size+this.wanted.size<FACES)
-      this.wanted.set(face,font.replace(/[\d.]+px/,'32px'));
-    return this.native(font,text)*(ratio??1);
-  };
-  get pending(){return this.wanted.size>0;}
-  /** Faces for the WebView to measure: [face, CSS font at 32px, sample text]. */
-  take():Array<[string,string,string]>{
-    const out=[...this.wanted].map(([face,font]):[string,string,string]=>[face,font,SAMPLE]);
-    for(const [face,font] of this.wanted)this.asked.set(face,font);
-    this.wanted.clear();
-    return out;
-  }
-  /** A fresh WebView has none of the probes: ask again for every face. */
-  retry(){for(const [face,font] of this.asked)this.wanted.set(face,font);this.asked.clear();}
-  /** The WebView's widths of SAMPLE. True when a face's widths moved by more than half a percent. */
-  apply(results:Array<[string,number]>):boolean{
-    let moved=false;
-    for(const [face,web] of results){
-      const font=this.asked.get(face);
-      if(!font||!(web>0))continue;
-      const native=this.native(font,SAMPLE);
-      const ratio=web/native;
-      if(!(ratio>0.5&&ratio<2))continue;
-      const before=this.ratios.get(face)??1;
-      this.ratios.set(face,ratio);
-      if(Math.abs(ratio/before-1)>0.005)moved=true;
-    }
-    return moved;
-  }
 }

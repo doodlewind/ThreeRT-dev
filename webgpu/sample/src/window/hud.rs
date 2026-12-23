@@ -270,7 +270,7 @@ impl Preview<'_> {
                 #[cfg(target_os = "windows")]
                 "blur" if self.pointer_lock.active || self.window.as_ref().unwrap().has_focus() => {
                 }
-                "fonts" | "layout" | "pointer" | "form" | "key" | "focus" | "blur"
+                "layout" | "pointer" | "form" | "key" | "focus" | "blur"
                 | "composition" => {
                     c.call(self.sys.get(c, "hudEvent"), Some(self.sys), &[event])?;
                 }

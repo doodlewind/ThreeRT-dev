@@ -302,7 +302,7 @@ impl Objects {
             }
             "font" => {
                 if let Some(font) = text(1).and_then(fonts::parse_shorthand) {
-                    d.state.set_font(font);
+                    d.state.set_font(font, "");
                 }
             }
             "textAlign" => {

@@ -310,31 +310,6 @@ test("a rebuilt label cannot reuse a detached badge's desktop event target", asy
   assert.deepEqual(clicks, ["new"]);
 });
 
-test("font calibration accompanies the snapshot, retries on reload and never opens a canvas-only view", async () => {
-  const { doc, sys } = guest();
-  const label = doc.createElement("span");
-  label.textContent = "Measured once";
-  label.style.fontSize = "18px";
-  const width = label.getBoundingClientRect().width;
-  assert.ok(width > 0);
-  assert.equal(sys.hudFlush(0, false), undefined);
-  doc.body.innerHTML = "<section><button>OK</button></section>";
-  await Promise.resolve();
-  const snapshot = sys.hudFlush(50, false);
-  assert.match(snapshot.body, /OK/);
-  assert.equal(snapshot.probes.length, 1);
-  const again = sys.hudFlush(100, true);
-  assert.match(again.body, /OK/);
-  assert.deepEqual(again.probes, snapshot.probes);
-  const [face, font, sample] = again.probes[0];
-  const { approximate } = await import("../../../runtime/dom/text-box.ts");
-  let loads = 0;
-  doc.fonts.addEventListener("loadingdone", () => loads++);
-  sys.hudEvent({ type: "fonts", widths: [[face, approximate(font, sample) * 1.1]] });
-  assert.equal(loads, 1);
-  assert.ok(label.getBoundingClientRect().width > width);
-});
-
 test("the entry packages HTML as data, CSS imports, and project-local image assets", async t => {
   const base = mkdtempSync(join(tmpdir(), "threert-dom-"));
   t.after(() => rmSync(base, { recursive: true, force: true }));

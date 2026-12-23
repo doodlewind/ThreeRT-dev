@@ -7,6 +7,7 @@
 pub mod canvas;
 pub mod codec;
 pub mod css;
+mod families;
 pub mod filter;
 pub mod fonts;
 pub mod registry;

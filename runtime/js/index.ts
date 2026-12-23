@@ -148,10 +148,8 @@ export function installRuntime() {
   installWasm();
 
   // optional native subsystems (only mounted when the host installs them on __native)
-  if (__native.c2d) {
-    installCanvas2D();
-    if (!g.Image) Object.assign(g, { Image: RuntimeImage, HTMLImageElement: RuntimeImage });
-  }
+  installCanvas2D();
+  if (__native.c2d && !g.Image) Object.assign(g, { Image: RuntimeImage, HTMLImageElement: RuntimeImage });
   if (__native.net) installNet();
   else if (__native.sys.readAsset) installAssetFetch();
   installThreeRTCapabilities();
@@ -170,7 +168,8 @@ export function installRuntime() {
     hasFocus: () => focused,
     get title() { return __boot.title ?? ""; },
     set title(_v: string) { /* the shell owns the window title */ },
-    documentElement: { lang: __boot.lang ?? "en-US", style: {} },
+    documentElement: { lang: __boot.lang ?? "", style: {} },
+    fonts: surfaces.fonts,
     createElement(tag: string) {
       if (String(tag).toLowerCase() === "img" && g.Image) return new g.Image();
       if (String(tag).toLowerCase() === "canvas") return new g.OffscreenCanvas(300, 150);

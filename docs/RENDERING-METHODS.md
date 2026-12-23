@@ -85,8 +85,14 @@ webgpu/                        threert-webgpu        WebGPU (`navigator.gpu`) ov
   project's releases, and the crate's `build.rs` checks it against the checksums in it (a new version
   of Skia, or a new target, is a new line there). On Linux it links the system's fontconfig and
   FreeType: `libfontconfig1-dev` and `libfreetype-dev` to build, `libfontconfig1` and `libfreetype6`
-  to run. There is no Skia built for Windows' static C runtime: a build there uses the DLLs. **Fonts**: the system's, and the font files
-  of a directory given with `add_font_dir`. The path tracer gives it the game's `<assets>/fonts` and
+  to run. There is no Skia built for Windows' static C runtime: a build there uses the DLLs. **Fonts**: the page's own, the
+  system's, and the font files of a directory given with `add_font_dir`. Which of the system's answers for a generic
+  family or for a character the named ones lack is a browser's choice: `families.rs` has Chromium's lists (which font
+  stands for `sans-serif` in a language, and on Windows which are tried for a script), and what is on no list the
+  system is asked for with the text's language. That language is the `lang` of the canvas or its parents, or of the page
+  for an `OffscreenCanvas`, then the system's. A page's own fonts are `runtime/js/fonts.ts`: `FontFace`, `document.fonts`
+  and the `@font-face` rules of its style sheets, in TrueType, OpenType, WOFF or WOFF2 (read by `wuff`), each file
+  loaded when text first needs it and drawn with from the next text on. The path tracer gives it the game's `<assets>/fonts` and
   the host's `THREERT_FONTS`: text that names one of their families is drawn with the same font on a
   Mac and on a Linux render node, which has whatever fonts its image has (none: the dots).
   A script's canvas in the path tracer is kept by the host from one command list to the next

@@ -26,7 +26,7 @@ pub struct BlockFont {
 impl BlockFont {
     pub fn new(spec: &TextFont) -> BlockFont {
         let css = ParsedFont { families: spec.families.clone(), weight: spec.weight, italic: spec.italic, size: spec.size, ..ParsedFont::default() };
-        BlockFont { font: fonts::resolve(&css) }
+        BlockFont { font: fonts::resolve(&css, "") }
     }
     /// CSS `line-height: normal` for this face, in px.
     pub fn normal_line_height(&self) -> f64 {
@@ -110,7 +110,7 @@ pub fn paint(font: &BlockFont, text: &str, color: [u8; 4], align: u8, box_width:
     }
     let mut canvas = Canvas::new(width, height);
     canvas.state.ctm = Mat { a: scale, b: 0.0, c: 0.0, d: scale, tx: 0.0, ty: 0.0 };
-    canvas.state.set_font(font.font.css.clone());
+    canvas.state.set_font(font.font.css.clone(), "");
     canvas.state.fill = Paint::Color(color.map(|c| c as f64 / 255.0));
     canvas.state.align = 2; // left: x is the line's start
     canvas.state.letter_spacing = tracking as f64;

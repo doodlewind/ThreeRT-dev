@@ -92,7 +92,7 @@ pub(crate) fn line(font: &Font, text: &[u16], set: Setting) -> Line {
     // (A canvas's text is one line: what would break it is a space.)
     let text: String = String::from_utf16_lossy(text).chars().map(|c| if matches!(c, '\t' | '\n' | '\x0c' | '\r') { ' ' } else { c }).collect();
     let mut line = Line { runs: Vec::new(), dots: None, width: 0.0 };
-    if font.faces.is_empty() {
+    if font.first().is_none() {
         return dots(&text, font.css.size, set);
     }
     let mut features = Vec::new();
