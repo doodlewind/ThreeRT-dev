@@ -373,6 +373,7 @@ if (!log.includes("hardware ray queries: true")) {
   }
   await runFixture("pipeline-api",/pipeline API checks passed true/);
   await runFixture("compile-api",/compile API checks passed/);
+  await runFixture("slice-targets", /slice target checks passed/);
   // Exercise the native entry policy without needing an OS window. Both
   // variants still call Three's compileAsync and finish with active RT.
   for (const prewarm of [false, true]) {

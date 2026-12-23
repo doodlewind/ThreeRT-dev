@@ -1727,6 +1727,7 @@ mod tests {
             cmd::op::BEGIN_RENDER_PASS,
             1, // 1 color attachment
             view_id,
+            cmd::NONE, // no slice of a 3D texture
             0, // no resolve target
             0, // loadOp = load
             0, // storeOp = store

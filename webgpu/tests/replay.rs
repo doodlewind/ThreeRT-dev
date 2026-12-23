@@ -197,7 +197,7 @@ fn ordered_page_submissions() {
         n.canvasConfigure(canvas,"rgba8unorm",16,true,"[]");
         function draw(clear,ctx=canvas) {
             const tex=n.canvasTexture(ctx), view=n.createView(tex,"{}");
-            return commands([BEGIN,1, view,0,clear,0,0x3f800000,0,0,0x3f800000, 0,0,0,NONE,NONE,END]);
+            return commands([BEGIN,1, view,NONE,0,clear,0,0x3f800000,0,0,0x3f800000, 0,0,0,NONE,NONE,END]);
         }
         function paint(clear) { submit(draw(clear)); }
         // An error outside a page scope must never leak into it. One

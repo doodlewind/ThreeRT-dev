@@ -733,13 +733,13 @@ export class GPUCommandEncoder {
     pass.label = desc?.label ?? "";
     const ca = desc.colorAttachments ?? [];
     const k = ca.length;
-    const s = this._s; if (s.n + 2 + k * 8 + 15 > s.u.length) s.grow(2 + k * 8 + 15);
+    const s = this._s; if (s.n + 2 + k * 9 + 15 > s.u.length) s.grow(2 + k * 9 + 15);
     const u = s.u, f = s.f; let n = s.n;
     u[n++] = OP.BEGIN_RENDER_PASS; u[n++] = k;
     for (let i = 0; i < k; i++) {
       const a = ca[i];
-      if (!a) { for (let j = 0; j < 8; j++) u[n++] = 0; continue; }
-      u[n++] = viewId(a.view); u[n++] = viewId(a.resolveTarget);
+      if (!a) { for (let j = 0; j < 9; j++) u[n++] = 0; continue; }
+      u[n++] = viewId(a.view); u[n++] = vu32(a.depthSlice); u[n++] = viewId(a.resolveTarget);
       u[n++] = a.loadOp === "clear" ? 1 : 0; u[n++] = a.storeOp === "discard" ? 1 : 0;
       const c = a.clearValue;
       if (!c) {
@@ -1299,9 +1299,6 @@ export class GPUDevice extends EventTarget {
     return new GPUBuffer(id, d);
   }
   createTexture(desc: any) {
-    if (desc?.dimension === "3d" && (desc.usage & GPUTextureUsage.RENDER_ATTACHMENT)) {
-      desc = { ...desc, usage: desc.usage & ~GPUTextureUsage.RENDER_ATTACHMENT };
-    }
     let id: number;
     try { id = N.createTexture(toJSON(desc)); } catch (e) { throw new TypeError(String((e as any)?.message ?? e)); }
     return new GPUTexture(id, desc);

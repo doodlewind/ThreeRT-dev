@@ -8,7 +8,7 @@
 //!
 //! Encoder level:
 //! ```text
-//! BEGIN_RENDER_PASS nColor { view resolve load store r g b a }×nColor hasDS [view dLoad dStore dClear(f32) dRO sLoad sStore sClear sRO]
+//! BEGIN_RENDER_PASS nColor { view slice resolve load store r g b a }×nColor hasDS [view dLoad dStore dClear(f32) dRO sLoad sStore sClear sRO]
 //!                   occlusionSet tsSet tsBegin tsEnd                    load: 0 load/1 clear, store: 0 store/1 discard
 //!                                                                       dLoad/sLoad: 0 none/1 load/2 clear, dStore/sStore: 0 none/1 store/2 discard
 //! BEGIN_COMPUTE_PASS tsSet tsBegin tsEnd
@@ -34,6 +34,8 @@ use crate::fmt;
 use crate::res::Slab;
 
 pub const NONE: u32 = u32::MAX;
+/// The words of one color attachment in `BEGIN_RENDER_PASS`.
+const COLOR_WORDS: usize = 9;
 
 pub mod op {
     pub const BEGIN_RENDER_PASS: u32 = 1;
@@ -398,6 +400,7 @@ fn render_pass(
     let mut colors: Vec<Option<wgpu::RenderPassColorAttachment>> = Vec::with_capacity(n);
     for _ in 0..n {
         let view = r.u()?;
+        let depth_slice = r.opt()?;
         let resolve = r.u()?;
         let load = r.u()?;
         let store = r.u()?;
@@ -426,7 +429,7 @@ fn render_pass(
         if let Some(p) = profile.as_mut() {
             p.colors.push(crate::timing::attachment(slab, v, Some(&ops), resolve_target.is_some()));
         }
-        colors.push(Some(wgpu::RenderPassColorAttachment { depth_slice: None, view: &v.view, resolve_target, ops }));
+        colors.push(Some(wgpu::RenderPassColorAttachment { depth_slice, view: &v.view, resolve_target, ops }));
     }
     let depth_stencil_attachment = if r.u()? != 0 {
         let v = slab.view(r.u()?)?;
@@ -604,7 +607,7 @@ pub fn validate(words: &[u32]) -> Result<Counts, String> {
         let n = match (in_pass, o) {
             (None, op::BEGIN_RENDER_PASS) => {
                 let k = r.u()? as usize;
-                r.take(k * 8)?;
+                r.take(k * COLOR_WORDS)?;
                 if r.u()? != 0 {
                     r.take(9)?;
                 }
@@ -686,8 +689,8 @@ pub(crate) fn stream_references_canvas(words: &[u32], tex_id: u32, view_ids: &[u
                     return true;
                 }
                 for _ in 0..k {
-                    let Ok(att) = r.take(8) else { return true };
-                    if has_view(att[0]) || has_view(att[1]) {
+                    let Ok(att) = r.take(COLOR_WORDS) else { return true };
+                    if has_view(att[0]) || has_view(att[2]) {
                         return true;
                     }
                 }
@@ -781,7 +784,7 @@ mod tests {
     fn sample() -> Vec<u32> {
         let mut w = Writer::default();
         w.u(op::BEGIN_RENDER_PASS).u(1);
-        w.u(7).u(8).u(1).u(1).f(0.25).f(0.5).f(0.75).f(1.0); // view, resolve, clear, discard
+        w.u(7).u(NONE).u(8).u(1).u(1).f(0.25).f(0.5).f(0.75).f(1.0); // view, no slice, resolve, clear, discard
         w.u(1).u(9).u(2).u(1).f(1.0).u(0).u(0).u(0).u(0).u(0); // depth: clear 1.0 / store, no stencil
         w.u(0).u(0).u(NONE).u(NONE); // no occlusion / timestamps
         w.u(op::SET_VIEWPORT).f(0.0).f(0.0).f(800.0).f(600.0).f(0.0).f(1.0);
@@ -811,7 +814,7 @@ mod tests {
         let mut r = Reader::new(&s);
         assert_eq!(r.u().unwrap(), op::BEGIN_RENDER_PASS);
         assert_eq!(r.u().unwrap(), 1);
-        assert_eq!(r.take(4).unwrap(), &[7, 8, 1, 1]);
+        assert_eq!(r.take(5).unwrap(), &[7, NONE, 8, 1, 1]);
         assert_eq!([r.f().unwrap(), r.f().unwrap(), r.f().unwrap(), r.f().unwrap()], [0.25, 0.5, 0.75, 1.0]);
         let mut r = Reader::new(&[5, NONE, (-4i32) as u32]);
         assert_eq!(r.opt().unwrap(), Some(5));
