@@ -1,14 +1,13 @@
 //! `__native.c2d`: the functions `runtime/js/canvas2d.ts` calls. Arguments are validated here (bad
-//! input becomes a JS exception or a no-op, never a panic); ids refer to the registry. One binding for both of the
-//! core's backends (threert-canvas2d-core, lib.rs: they have one face).
+//! input becomes a JS exception or a no-op, never a panic); ids refer to the registry.
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use canvas2d_core::canvas::{composite_from_name, Gradient, GradientKind, LineCap, LineJoin, Mat, Paint, Path, Pattern, Use2, IDENTITY};
+use canvas2d_core::canvas::{composite_from_name, image_from_rgba, Gradient, GradientKind, LineCap, LineJoin, Mat, Paint, Path, Pattern, Use2, IDENTITY};
 use canvas2d_core::codec::{self, Format};
 use canvas2d_core::registry::{self, GRADIENTS, PATHS, PATTERNS, SURFACES};
-use canvas2d_core::{fonts, with_draw};
+use canvas2d_core::{filter, fonts};
 use jsc::{Ctx, NativeResult, Persistent, Value};
 
 fn num(c: Ctx, a: &[Value], i: usize) -> f64 {
@@ -37,7 +36,7 @@ fn rgba(c: Ctx, a: &[Value], i: usize) -> [f64; 4] {
 
 /// Run a path op on a canvas's current path (transformed by its CTM) or on a Path2D.
 fn path2d_op(target: u32, f: &dyn Fn(&mut Path, &Mat)) {
-    let is_canvas = registry::with_canvas(target, |cv, _| {
+    let is_canvas = registry::with_canvas(target, |cv| {
         let m = cv.state.ctm;
         f(&mut cv.path, &m)
     });
@@ -71,7 +70,7 @@ fn set_paint(c: Ctx, a: &[Value], stroke: bool, kind: u8) {
         }
     };
     if let Some(p) = paint {
-        registry::with_canvas(id, |cv, _| {
+        registry::with_canvas(id, |cv| {
             if stroke { cv.state.stroke = p } else { cv.state.fill = p }
         });
     }
@@ -224,7 +223,7 @@ pub(crate) fn install(c: Ctx, native: Value) {
         Ok(c.undefined())
     }));
     def("reset", f!(|c, a| {
-        with_draw(uid(c, a, 0), |d| d.reset());
+        registry::with_canvas(uid(c, a, 0), |d| d.reset());
         Ok(c.undefined())
     }));
     def("size", f!(|c, a| match registry::surface_size(uid(c, a, 0)) {
@@ -235,17 +234,17 @@ pub(crate) fn install(c: Ctx, native: Value) {
 
     // ------------------------------------------------------------------ state
     def("save", f!(|c, a| {
-        registry::with_canvas(uid(c, a, 0), |cv, _| cv.save());
+        registry::with_canvas(uid(c, a, 0), |cv| cv.save());
         Ok(c.undefined())
     }));
     def("restore", f!(|c, a| {
-        registry::with_canvas(uid(c, a, 0), |cv, _| cv.restore());
+        registry::with_canvas(uid(c, a, 0), |cv| cv.restore());
         Ok(c.undefined())
     }));
     def("setTransform", f!(|c, a| {
         let m = matrix(c, a, 1);
         if [m.a, m.b, m.c, m.d, m.tx, m.ty].iter().all(|v| v.is_finite()) {
-            registry::with_canvas(uid(c, a, 0), |cv, _| cv.state.ctm = m);
+            registry::with_canvas(uid(c, a, 0), |cv| cv.state.ctm = m);
         }
         Ok(c.undefined())
     }));
@@ -268,7 +267,7 @@ pub(crate) fn install(c: Ctx, native: Value) {
     def("setLine", f!(|c, a| {
         // (id, width, cap 0 butt 1 round 2 square, join 0 miter 1 round 2 bevel, miterLimit)
         let (w, cap, join, miter) = (num(c, a, 1), uid(c, a, 2), uid(c, a, 3), num(c, a, 4));
-        registry::with_canvas(uid(c, a, 0), |cv, _| {
+        registry::with_canvas(uid(c, a, 0), |cv| {
             let s = &mut cv.state;
             if w.is_finite() && w > 0.0 {
                 s.line_width = w;
@@ -304,7 +303,7 @@ pub(crate) fn install(c: Ctx, native: Value) {
         if dash.iter().all(|v| *v == 0.0) {
             dash.clear();
         }
-        registry::with_canvas(uid(c, a, 0), |cv, _| {
+        registry::with_canvas(uid(c, a, 0), |cv| {
             cv.state.dash = dash;
             if offset.is_finite() {
                 cv.state.dash_offset = offset;
@@ -315,14 +314,14 @@ pub(crate) fn install(c: Ctx, native: Value) {
     def("setAlpha", f!(|c, a| {
         let v = num(c, a, 1);
         if v.is_finite() && (0.0..=1.0).contains(&v) {
-            registry::with_canvas(uid(c, a, 0), |cv, _| cv.state.alpha = v);
+            registry::with_canvas(uid(c, a, 0), |cv| cv.state.alpha = v);
         }
         Ok(c.undefined())
     }));
     def("setComposite", f!(|c, a| {
         let ok = composite_from_name(&string(c, a, 1));
         if let Some(mode) = ok {
-            registry::with_canvas(uid(c, a, 0), |cv, _| cv.state.blend = mode);
+            registry::with_canvas(uid(c, a, 0), |cv| cv.state.blend = mode);
         }
         Ok(c.bool(ok.is_some()))
     }));
@@ -330,7 +329,7 @@ pub(crate) fn install(c: Ctx, native: Value) {
         // (id, offsetX, offsetY, blur, r, g, b, a)
         let (ox, oy, blur) = (num(c, a, 1), num(c, a, 2), num(c, a, 3));
         let color = rgba(c, a, 4);
-        registry::with_canvas(uid(c, a, 0), |cv, _| {
+        registry::with_canvas(uid(c, a, 0), |cv| {
             let s = &mut cv.state;
             if ox.is_finite() {
                 s.shadow_x = ox;
@@ -341,13 +340,19 @@ pub(crate) fn install(c: Ctx, native: Value) {
             if blur.is_finite() && blur >= 0.0 {
                 s.shadow_blur = blur;
             }
-            s.set_shadow_color(color);
+            s.shadow_color = color;
         });
         Ok(c.undefined())
     }));
+    def("setFilter", f!(|c, a| {
+        // whether the value is a filter (one that is not is ignored)
+        let value = string(c, a, 1);
+        let set = registry::with_canvas(uid(c, a, 0), |cv| filter::parse(&value, cv.state.font().size).map(|f| cv.state.filter = f));
+        Ok(c.bool(set.flatten().is_some()))
+    }));
     def("setSmoothing", f!(|c, a| {
         let (on, q) = (flag(c, a, 1), uid(c, a, 2));
-        registry::with_canvas(uid(c, a, 0), |cv, _| {
+        registry::with_canvas(uid(c, a, 0), |cv| {
             cv.state.smoothing = on;
             cv.state.smoothing_quality = q.min(2) as u8;
         });
@@ -357,13 +362,13 @@ pub(crate) fn install(c: Ctx, native: Value) {
         // returns the serialized font, or null when the value is invalid (ignored)
         let Some(p) = fonts::parse_shorthand(&string(c, a, 1)) else { return Ok(c.null()) };
         let css = p.to_css();
-        registry::with_canvas(uid(c, a, 0), |cv, _| cv.state.set_font(p));
+        registry::with_canvas(uid(c, a, 0), |cv| cv.state.set_font(p));
         Ok(c.str(&css))
     }));
     def("setText", f!(|c, a| {
         // (id, align, baseline, rtl, letterSpacing, wordSpacing, kerning)
         let (al, bl, rtl, ls, ws, k) = (uid(c, a, 1), uid(c, a, 2), flag(c, a, 3), num(c, a, 4), num(c, a, 5), flag(c, a, 6));
-        registry::with_canvas(uid(c, a, 0), |cv, _| {
+        registry::with_canvas(uid(c, a, 0), |cv| {
             let s = &mut cv.state;
             s.align = al.min(4) as u8;
             s.baseline = bl.min(5) as u8;
@@ -405,7 +410,7 @@ pub(crate) fn install(c: Ctx, native: Value) {
         Ok(c.undefined())
     }));
     def("beginPath", f!(|c, a| {
-        registry::with_canvas(uid(c, a, 0), |cv, _| cv.path.clear());
+        registry::with_canvas(uid(c, a, 0), |cv| cv.path.clear());
         Ok(c.undefined())
     }));
     def("moveTo", f!(|c, a| {
@@ -465,43 +470,43 @@ pub(crate) fn install(c: Ctx, native: Value) {
     def("fill", f!(|c, a| {
         let p = take_path2d(uid(c, a, 1));
         let eo = flag(c, a, 2);
-        with_draw(uid(c, a, 0), |d| d.fill(p.as_ref(), eo));
+        registry::with_canvas(uid(c, a, 0), |d| d.fill(p.as_ref(), eo));
         Ok(c.undefined())
     }));
     def("stroke", f!(|c, a| {
         let p = take_path2d(uid(c, a, 1));
-        with_draw(uid(c, a, 0), |d| d.stroke(p.as_ref()));
+        registry::with_canvas(uid(c, a, 0), |d| d.stroke(p.as_ref()));
         Ok(c.undefined())
     }));
     def("clip", f!(|c, a| {
         let p = take_path2d(uid(c, a, 1));
         let eo = flag(c, a, 2);
-        registry::with_canvas(uid(c, a, 0), |cv, _| cv.clip(p.as_ref(), eo));
+        registry::with_canvas(uid(c, a, 0), |cv| cv.clip(p.as_ref(), eo));
         Ok(c.undefined())
     }));
     def("isPointInPath", f!(|c, a| {
         let p = take_path2d(uid(c, a, 1));
         let (x, y, eo) = (num(c, a, 2), num(c, a, 3), flag(c, a, 4));
-        Ok(c.bool(registry::with_canvas(uid(c, a, 0), |cv, _| cv.is_point_in_path(p.as_ref(), x, y, eo)).unwrap_or(false)))
+        Ok(c.bool(registry::with_canvas(uid(c, a, 0), |cv| cv.is_point_in_path(p.as_ref(), x, y, eo)).unwrap_or(false)))
     }));
     def("isPointInStroke", f!(|c, a| {
         let p = take_path2d(uid(c, a, 1));
         let (x, y) = (num(c, a, 2), num(c, a, 3));
-        Ok(c.bool(registry::with_canvas(uid(c, a, 0), |cv, _| cv.is_point_in_stroke(p.as_ref(), x, y)).unwrap_or(false)))
+        Ok(c.bool(registry::with_canvas(uid(c, a, 0), |cv| cv.is_point_in_stroke(p.as_ref(), x, y)).unwrap_or(false)))
     }));
     def("fillRect", f!(|c, a| {
         let v: Vec<f64> = (1..5).map(|i| num(c, a, i)).collect();
-        with_draw(uid(c, a, 0), |d| d.fill_rect(v[0], v[1], v[2], v[3]));
+        registry::with_canvas(uid(c, a, 0), |d| d.fill_rect(v[0], v[1], v[2], v[3]));
         Ok(c.undefined())
     }));
     def("strokeRect", f!(|c, a| {
         let v: Vec<f64> = (1..5).map(|i| num(c, a, i)).collect();
-        with_draw(uid(c, a, 0), |d| d.stroke_rect(v[0], v[1], v[2], v[3]));
+        registry::with_canvas(uid(c, a, 0), |d| d.stroke_rect(v[0], v[1], v[2], v[3]));
         Ok(c.undefined())
     }));
     def("clearRect", f!(|c, a| {
         let v: Vec<f64> = (1..5).map(|i| num(c, a, i)).collect();
-        with_draw(uid(c, a, 0), |d| d.clear_rect(v[0], v[1], v[2], v[3]));
+        registry::with_canvas(uid(c, a, 0), |d| d.clear_rect(v[0], v[1], v[2], v[3]));
         Ok(c.undefined())
     }));
     for (name, use_) in [("fillText", Use2::Fill), ("strokeText", Use2::Stroke)] {
@@ -509,13 +514,13 @@ pub(crate) fn install(c: Ctx, native: Value) {
             let t = utf16(c, a, 1);
             let (x, y, mw) = (num(c, a, 2), num(c, a, 3), num(c, a, 4));
             let max_width = if a.get(4).is_some_and(|v| !v.is_undefined(c)) { Some(mw) } else { None };
-            with_draw(uid(c, a, 0), |d| d.draw_text(&t, x, y, max_width, use_));
+            registry::with_canvas(uid(c, a, 0), |d| d.draw_text(&t, x, y, max_width, use_));
             Ok(c.undefined())
         }));
     }
     def("measureText", f!(|c, a| {
         let t = utf16(c, a, 1);
-        let r = with_draw(uid(c, a, 0), |d| d.measure_text(&t));
+        let r = registry::with_canvas(uid(c, a, 0), |d| d.measure_text(&t));
         match r {
             Some(v) => Ok(c.array(&v.iter().map(|x| c.num(*x)).collect::<Vec<_>>())),
             None => Ok(c.null()),
@@ -525,8 +530,8 @@ pub(crate) fn install(c: Ctx, native: Value) {
         // (id, srcId, sx, sy, sw, sh, dx, dy, dw, dh) — normalized by JS (positive sizes)
         let (dst, src) = (uid(c, a, 0), uid(c, a, 1));
         let v: Vec<f64> = (2..10).map(|i| num(c, a, i)).collect();
-        let Some((img, iw, ih)) = registry::snapshot(src) else { return Ok(c.undefined()) };
-        with_draw(dst, |d| d.draw_image(&img, iw, ih, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]));
+        let Some(img) = registry::snapshot(src) else { return Ok(c.undefined()) };
+        registry::with_canvas(dst, |d| d.draw_image(&img, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]));
         Ok(c.undefined())
     }));
     def("getImageData", f!(|c, a| {
@@ -539,7 +544,7 @@ pub(crate) fn install(c: Ctx, native: Value) {
             return Err("getImageData: buffer too small".into());
         }
         SURFACES.with(|s| match s.borrow().get(&id) {
-            Some(surf) => surf.image_data(sx, sy, sw, sh, out),
+            Some(surface) => surface.image_data(sx, sy, sw, sh, out),
             None => out[..sw * sh * 4].fill(0),
         });
         Ok(c.undefined())
@@ -554,8 +559,7 @@ pub(crate) fn install(c: Ctx, native: Value) {
         if src.len() < sw * sh * 4 {
             return Err("putImageData: data too small".into());
         }
-        let src = src.to_vec();
-        with_draw(id, |d| d.put_image_data(&src, sw, sh, dx, dy, dirty));
+        registry::with_canvas(id, |d| d.put_image_data(src, sw, sh, dx, dy, dirty));
         Ok(c.undefined())
     }));
 
@@ -575,7 +579,7 @@ pub(crate) fn install(c: Ctx, native: Value) {
     def("conicGradient", f!(|c, a| {
         let v: Vec<f64> = (0..3).map(|i| num(c, a, i)).collect();
         let id = registry::next_id();
-        GRADIENTS.with(|g| g.borrow_mut().insert(id, Rc::new(RefCell::new(Gradient::new(GradientKind::conic(v[0], v[1], v[2]))))));
+        GRADIENTS.with(|g| g.borrow_mut().insert(id, Rc::new(RefCell::new(Gradient::new(GradientKind::Conic(v[0], v[1], v[2]))))));
         Ok(c.num(id as f64))
     }));
     def("addColorStop", f!(|c, a| {
@@ -591,9 +595,9 @@ pub(crate) fn install(c: Ctx, native: Value) {
     def("pattern", f!(|c, a| {
         // (srcId, repetition 0 repeat 1 repeat-x 2 repeat-y 3 no-repeat) → id, 0 if the source is empty
         let (src, rep) = (uid(c, a, 0), uid(c, a, 1));
-        let Some((img, w, h)) = registry::snapshot(src) else { return Ok(c.num(0.0)) };
+        let Some(img) = registry::snapshot(src) else { return Ok(c.num(0.0)) };
         let id = registry::next_id();
-        let p = Pattern::new(img, w, h, rep == 0 || rep == 1, rep == 0 || rep == 2);
+        let p = Pattern::new(img, rep == 0 || rep == 1, rep == 0 || rep == 2);
         PATTERNS.with(|m| m.borrow_mut().insert(id, Rc::new(p)));
         Ok(c.num(id as f64))
     }));
@@ -627,27 +631,12 @@ pub(crate) fn install(c: Ctx, native: Value) {
         // (w, h, unpremultiplied RGBA) → image id (createImageBitmap(ImageData))
         let (w, h) = (uid(c, a, 0), uid(c, a, 1));
         let Some(src) = a.get(2).and_then(|v| v.bytes(c)) else { return Ok(c.num(0.0)) };
-        let n = w as usize * h as usize * 4;
-        if n == 0 || src.len() < n {
-            return Ok(c.num(0.0));
-        }
-        let mut data = src[..n].to_vec();
-        for p in data.chunks_exact_mut(4) {
-            let al = p[3];
-            p[0] = codec::premul(p[0], al);
-            p[1] = codec::premul(p[1], al);
-            p[2] = codec::premul(p[2], al);
-        }
-        Ok(c.num(registry::insert_image(w, h, data) as f64))
+        Ok(c.num(image_from_rgba(w, h, src).map_or(0, |i| registry::insert(w, h, i)) as f64))
     }));
     def("copySurface", f!(|c, a| {
         // snapshot of any bitmap as a new immutable image (createImageBitmap(canvas | img))
         let src = uid(c, a, 0);
-        let copy = SURFACES.with(|s| s.borrow().get(&src).map(|s| (s.width, s.height, s.pixels().to_vec())));
-        match copy {
-            Some((w, h, data)) if !data.is_empty() => Ok(c.num(registry::insert_image(w, h, data) as f64)),
-            _ => Ok(c.num(0.0)),
-        }
+        Ok(c.num(registry::snapshot(src).map_or(0, |i| registry::insert(i.width() as u32, i.height() as u32, i)) as f64))
     }));
 
     // ------------------------------------------------------------------ encoding
@@ -711,11 +700,6 @@ pub(crate) fn install(c: Ctx, native: Value) {
                 None => false,
             };
             Ok(c.bool(ok))
-        }));
-        #[cfg(target_os = "macos")]
-        def("_fontInfo", f!(|c, a| {
-            // (css font, text) → JSON describing the resolved fonts and runs
-            Ok(fonts::debug_info(&string(c, a, 0), &utf16(c, a, 1)).map_or(c.null(), |json| c.json(&json)))
         }));
     }
 }

@@ -178,10 +178,10 @@ pub fn globals(s: &State) -> Vec<HostFn> {
     }));
     // A CSS font as a canvas keeps it, or undefined for a value that is not one (which `ctx.font = ...` ignores).
     fns.push(function("__host_font", false, |a| Ok(crate::canvas2d::font_css(&a.string(0)?).map_or(Ret::None, Ret::Str))));
-    // `TextMetrics` of a line under a CSS font and a `textAlign`: the twelve numbers of canvas2d.rs `text_metrics`, as
-    // JSON (they are doubles).
+    // `TextMetrics` of a line under what a command list sets (font, alignment...): the twelve numbers of canvas2d.rs
+    // `text_metrics`, as JSON (they are doubles).
     fns.push(function("__host_text_metrics", false, |a| {
-        let m = crate::canvas2d::text_metrics(&a.string(0)?, &a.string(1)?, &a.string(2)?);
+        let m = crate::canvas2d::script_text_metrics(&a.string(0)?, &a.string(1)?)?;
         Ok(Ret::Str(serde_json::to_string(&m[..]).unwrap_or_default()))
     }));
     fns

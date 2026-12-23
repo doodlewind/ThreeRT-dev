@@ -1,4 +1,4 @@
-//! `text.layout.native`: the UI's font slots measured, wrapped and painted by CoreText through
+//! `text.layout.native`: the UI's font slots measured, wrapped and painted through
 //! the Canvas 2D text machinery (same faces, fallback and emoji advances as `fillText`).
 
 use std::cell::RefCell;
@@ -22,32 +22,9 @@ pub struct SlotFont {
     pub line_height: Option<f32>,
 }
 
-/// Canvas2D and PocketJS use the same system font database, even for games
-/// launched directly without first opening the library.
-pub fn ensure_android_fonts() {
-    // fontdb's system search excludes Android. Read only the faces this shell
-    // needs on the common path and let vendor layouts use the directory.
-    #[cfg(target_os = "android")]
-    {
-        static LOAD: std::sync::Once = std::sync::Once::new();
-        LOAD.call_once(|| {
-            canvas2d::fonts::with_font_system(|fs| {
-                let db = fs.db_mut();
-                for name in ["Roboto-Regular", "Roboto-Medium", "Roboto-Bold"] {
-                    let _ = db.load_font_file(format!("/system/fonts/{name}.ttf"));
-                }
-                if db.faces().next().is_none() {
-                    db.load_fonts_dir("/system/fonts");
-                }
-            });
-        });
-    }
-}
-
 /// Slot order shared with the Android launcher (`android/ui`). The same faces and
 /// metrics are used for layout, hit areas and drawing at every surface density.
 pub fn android_launcher_slots() -> Vec<Option<SlotFont>> {
-    ensure_android_fonts();
     [(13.0, 400), (14.0, 600), (16.0, 400), (18.0, 600), (21.0, 700), (26.0, 700), (32.0, 700), (12.0, 500)]
         .into_iter()
         .map(|(size, weight)| {

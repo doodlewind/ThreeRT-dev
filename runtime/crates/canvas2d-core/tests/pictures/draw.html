@@ -1,0 +1,51 @@
+<!doctype html><meta charset="utf-8"><title>drawings.json, drawn by this browser</title>
+<!-- Makes the reference pictures of ../pictures.rs: serve this directory over http and open the page. It draws every
+     drawing with the browser's canvas and downloads them as one sheet, reference.png: 100 x 100 each, ten in a row,
+     by name. (Those with text are left out of the test: their fonts are the machine's.) -->
+<script type="module">
+const drawings = await (await fetch("drawings.json")).json();
+const canvas = (w, h = w) => Object.assign(document.createElement("canvas"), { width: w, height: h }).getContext("2d", { willReadFrequently: true });
+
+const small = canvas(12);
+for (const [color, x, y, size] of [["red", 0, 0, 2], ["lime", 2, 2, 2], ["blue", 6, 6, 6]]) {
+  small.fillStyle = color;
+  small.fillRect(x, y, size, size);
+}
+const big = canvas(200);
+for (let y = 0; y < 200; y += 4) for (let x = 0; x < 200; x += 4) {
+  big.fillStyle = `rgb(${x}, ${y}, ${((x ^ y) & 4) * 60})`;
+  big.fillRect(x, y, 4, 4);
+}
+
+function style(x, s) {
+  if (typeof s === "string") return s;
+  if (s.pattern) {
+    const p = x.createPattern(small.canvas, s.pattern);
+    if (s.transform) p.setTransform(new DOMMatrix(s.transform));
+    return p;
+  }
+  const g = s.linear ? x.createLinearGradient(...s.linear) : s.radial ? x.createRadialGradient(...s.radial) : x.createConicGradient(...s.conic);
+  for (const [at, color] of s.stops) g.addColorStop(at, color);
+  return g;
+}
+
+export function draw(x, calls) {
+  for (const [name, ...a] of calls) {
+    if (name === "fillStyle" || name === "strokeStyle") x[name] = style(x, a[0]);
+    else if (name === "drawImage") a[0] === "big" ? x.drawImage(big.canvas, ...a.slice(1)) : x.drawImage(small.canvas, ...a);
+    else if (typeof x[name] === "function") x[name](...a);
+    else x[name] = a[0];
+  }
+}
+
+const names = Object.keys(drawings).sort();
+const sheet = canvas(1000, Math.ceil(names.length / 10) * 100);
+names.forEach((name, i) => {
+  const x = canvas(100);
+  draw(x, drawings[name]);
+  sheet.putImageData(x.getImageData(0, 0, 100, 100), (i % 10) * 100, Math.floor(i / 10) * 100);
+});
+document.body.append(sheet.canvas);
+if (location.search !== "?keep") Object.assign(document.createElement("a"), { href: sheet.canvas.toDataURL(), download: "reference.png" }).click();
+globalThis.pictures = { sheet, canvas, draw };
+</script>

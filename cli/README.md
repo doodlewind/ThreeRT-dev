@@ -194,7 +194,7 @@ and no HUD hooks.
 
 Other games have no DOM: `document.createElement("canvas")` makes an offscreen 2D canvas (useful for `CanvasTexture`), and
 nothing else exists: no `<img>` (so no `TextureLoader`), CSS or HTML overlay. It cannot reach the network: `fetch`
-reads only files inside the app. There is no sound yet. The script may be up to 16 MiB; put larger data in the asset folder.
+reads only files inside the app. The script may be up to 16 MiB; put larger data in the asset folder.
 
 The template game shows each of these. The skill in
 [.claude/skills/threert-game-shell](../.claude/skills/threert-game-shell/SKILL.md) walks through porting an existing

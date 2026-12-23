@@ -13,7 +13,6 @@ fn upload_keeps_exact_pixels_and_snapshot() {
 }
 
 #[test]
-#[cfg(not(target_os = "macos"))]
 fn idle_pixels_are_dropped_and_come_back() {
     let pixels = [112, 80, 209, 137].repeat(512 * 512);
     let jpeg = codec::encode(512, 512, &pixels, false, codec::Format::Jpeg(0.8)).unwrap();
@@ -21,7 +20,7 @@ fn idle_pixels_are_dropped_and_come_back() {
     let raw = decoded.data.clone();
     let id = insert_decoded(decoded, jpeg);
     let plain = insert_image(codec::Decoded { width: 1, height: 1, data: vec![9; 4] });
-    let resident = || registry::SURFACES.with_borrow(|s| s[&id].data.len());
+    let resident = || registry::SURFACES.with_borrow(|s| s[&id].resident());
     threert_canvas2d_core::trim();
     assert_eq!(resident(), raw.len(), "a new image gets a round to be used");
     assert_eq!(with_bitmap(id, |b| b.data == raw), Some(true));
@@ -40,19 +39,18 @@ fn check_upload(bytes: Vec<u8>) {
     let id = insert_decoded(decoded, bytes);
     let ver = bitmap_version(id).unwrap();
     assert_eq!(with_bitmap_upload(id, |_| Err::<(), _>("invalid dst")), Some(Err("invalid dst")));
-    let resident = || registry::SURFACES.with_borrow(|s| s[&id].data.len());
+    let resident = || registry::SURFACES.with_borrow(|s| s[&id].resident());
     assert_eq!(resident(), raw.len());
-    for _ in 0..3 {
+    for round in 0..3 {
         assert_eq!(with_bitmap_upload(id, |b| {
             assert_eq!((b.width, b.height, b.stride, b.version), (512, 512, 2048, ver));
             assert_eq!(b.data, raw);
             Ok::<_, ()>(true)
         }), Some(Ok(true)));
-        let reclaimed = compressed && !cfg!(target_os = "macos");
-        assert_eq!(resident(), if reclaimed { 0 } else { raw.len() });
+        // (The upload lets the decoded pixels go. Read again, below, they are decoded once and stay.)
+        assert_eq!(resident(), if compressed && round == 0 { 0 } else { raw.len() });
         assert_eq!(bitmap_version(id), Some(ver));
-        #[cfg(not(target_os = "macos"))]
-        assert_eq!(registry::snapshot(id).unwrap().0, raw);
+        assert_eq!(registry::snapshot(id).unwrap().peek_pixels().unwrap().bytes().unwrap(), raw);
         assert_eq!(with_bitmap(id, |b| b.data == raw), Some(true));
         registry::SURFACES.with_borrow(|s| assert_eq!(s[&id].pixels(), raw));
     }

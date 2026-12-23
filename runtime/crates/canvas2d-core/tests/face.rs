@@ -1,11 +1,11 @@
-//! The one face of the two backends (lib.rs): what a binding relies on, checked on whichever backend this platform
-//! has. Exact where a backend must be exact (opaque fills, pixels written and read back), by region elsewhere.
+//! What a binding relies on. Exact where a canvas must be (opaque fills, pixels written and read back), by region
+//! elsewhere.
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use threert_canvas2d_core::canvas::{composite_from_name, Gradient, GradientKind, LineCap, LineJoin, Mat, Paint, Path, Pattern, Use2, IDENTITY};
+use threert_canvas2d_core::canvas::{composite_from_name, image_from_rgba, Canvas, Gradient, GradientKind, LineCap, LineJoin, Mat, Paint, Path, Pattern, Use2, IDENTITY};
 use threert_canvas2d_core::registry::Surface;
-use threert_canvas2d_core::{fonts, image_from_rgba};
+use threert_canvas2d_core::fonts;
 
 fn at(s: &Surface, x: i64, y: i64) -> [u8; 4] {
     let mut out = [0u8; 4];
@@ -24,21 +24,21 @@ fn utf16(s: &str) -> Vec<u16> {
 #[test]
 fn fills_are_exact_and_the_state_applies() {
     let mut s = Surface::canvas(64, 48);
-    let mut d = s.draw().unwrap();
-    d.cv.state.fill = Paint::color(16.0 / 255.0, 32.0 / 255.0, 64.0 / 255.0, 1.0);
+    let d = s.canvas_mut();
+    d.state.fill = Paint::color(16.0 / 255.0, 32.0 / 255.0, 64.0 / 255.0, 1.0);
     d.fill_rect(0.0, 0.0, 64.0, 48.0);
-    d.cv.state.fill = Paint::color(1.0, 32.0 / 255.0, 96.0 / 255.0, 1.0);
+    d.state.fill = Paint::color(1.0, 32.0 / 255.0, 96.0 / 255.0, 1.0);
     d.fill_rect(0.0, 0.0, 64.0, 12.0);
     // (Under a transform: twice the size, moved.)
-    d.cv.save();
-    d.cv.state.ctm = Mat { a: 2.0, b: 0.0, c: 0.0, d: 2.0, tx: 10.0, ty: 20.0 };
-    d.cv.state.fill = Paint::color(0.0, 1.0, 0.0, 1.0);
+    d.save();
+    d.state.ctm = Mat { a: 2.0, b: 0.0, c: 0.0, d: 2.0, tx: 10.0, ty: 20.0 };
+    d.state.fill = Paint::color(0.0, 1.0, 0.0, 1.0);
     d.fill_rect(0.0, 0.0, 5.0, 5.0);
-    d.cv.restore();
-    d.cv.state.alpha = 0.5;
-    d.cv.state.fill = Paint::color(1.0, 1.0, 1.0, 1.0);
+    d.restore();
+    d.state.alpha = 0.5;
+    d.state.fill = Paint::color(1.0, 1.0, 1.0, 1.0);
     d.fill_rect(40.0, 30.0, 10.0, 10.0);
-    d.cv.state.alpha = 1.0;
+    d.state.alpha = 1.0;
     d.clear_rect(56.0, 40.0, 8.0, 8.0);
     assert_eq!(at(&s, 8, 4), [255, 32, 96, 255], "a second opaque fill covers the first");
     assert_eq!(at(&s, 4, 40), [16, 32, 64, 255]);
@@ -52,35 +52,37 @@ fn fills_are_exact_and_the_state_applies() {
 #[test]
 fn paths_fill_stroke_clip_and_hit_test() {
     let mut s = Surface::canvas(80, 60);
-    let mut d = s.draw().unwrap();
+    let d = s.canvas_mut();
     let white = Paint::color(1.0, 1.0, 1.0, 1.0);
-    d.cv.state.fill = white.clone();
+    d.state.fill = white.clone();
     // A square with a square hole (even-odd).
-    let m = d.cv.state.ctm;
-    d.cv.path.rect(&m, 5.0, 5.0, 30.0, 30.0);
-    d.cv.path.rect(&m, 15.0, 15.0, 10.0, 10.0);
+    let m = d.state.ctm;
+    d.path.rect(&m, 5.0, 5.0, 30.0, 30.0);
+    d.path.rect(&m, 15.0, 15.0, 10.0, 10.0);
     d.fill(None, true);
-    assert!(d.cv.is_point_in_path(None, 8.0, 8.0, true));
-    assert!(d.cv.is_point_in_path(None, 20.0, 20.0, false));
+    assert!(d.is_point_in_path(None, 8.0, 8.0, true));
+    assert!(d.is_point_in_path(None, 20.0, 20.0, false));
+    assert!(!d.is_point_in_path(None, 20.0, 20.0, true), "the hole");
+    assert!(d.is_point_in_stroke(None, 5.4, 20.0) && !d.is_point_in_stroke(None, 8.0, 20.0));
     // A Path2D triangle, stroked round.
     let mut tri = Path::default();
     tri.move_to(&IDENTITY, 45.0, 10.0);
     tri.line_to(&IDENTITY, 75.0, 10.0);
     tri.line_to(&IDENTITY, 60.0, 30.0);
     tri.close();
-    d.cv.state.stroke = Paint::color(1.0, 0.0, 0.0, 1.0);
-    d.cv.state.line_width = 4.0;
-    d.cv.state.cap = LineCap::Round;
-    d.cv.state.join = LineJoin::Round;
+    d.state.stroke = Paint::color(1.0, 0.0, 0.0, 1.0);
+    d.state.line_width = 4.0;
+    d.state.cap = LineCap::Round;
+    d.state.join = LineJoin::Round;
     d.stroke(Some(&tri));
     // A clip: only the left half of a fill below.
-    d.cv.save();
-    d.cv.path.clear();
-    d.cv.path.rect(&m, 0.0, 40.0, 40.0, 20.0);
-    d.cv.clip(None, false);
-    d.cv.state.fill = Paint::color(0.0, 0.0, 1.0, 1.0);
+    d.save();
+    d.path.clear();
+    d.path.rect(&m, 0.0, 40.0, 40.0, 20.0);
+    d.clip(None, false);
+    d.state.fill = Paint::color(0.0, 0.0, 1.0, 1.0);
     d.fill_rect(0.0, 40.0, 80.0, 20.0);
-    d.cv.restore();
+    d.restore();
     assert_eq!(at(&s, 8, 8), [255, 255, 255, 255]);
     assert_eq!(at(&s, 20, 20), [0, 0, 0, 0], "the hole of an even-odd fill");
     assert_eq!(at(&s, 60, 10), [255, 0, 0, 255], "on the stroked side");
@@ -92,20 +94,20 @@ fn paths_fill_stroke_clip_and_hit_test() {
 #[test]
 fn gradients_patterns_images_and_pixels() {
     let mut s = Surface::canvas(64, 64);
-    let mut d = s.draw().unwrap();
+    let d = s.canvas_mut();
     let mut g = Gradient::new(GradientKind::Linear(0.0, 0.0, 64.0, 0.0));
     g.add_stop(0.0, [1.0, 0.0, 0.0, 1.0]);
     g.add_stop(1.0, [0.0, 0.0, 1.0, 1.0]);
-    d.cv.state.fill = Paint::Gradient(Rc::new(RefCell::new(g)));
+    d.state.fill = Paint::Gradient(Rc::new(RefCell::new(g)));
     d.fill_rect(0.0, 0.0, 64.0, 16.0);
     // A 2 x 2 checker, as an image and as a pattern.
     let checker: Vec<u8> = [[255u8, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255, 255, 255, 255]].concat();
     let img = image_from_rgba(2, 2, &checker).unwrap();
-    d.cv.state.smoothing = false;
-    d.draw_image(&img, 2, 2, 0.0, 0.0, 2.0, 2.0, 0.0, 16.0, 16.0, 16.0);
+    d.state.smoothing = false;
+    d.draw_image(&img, 0.0, 0.0, 2.0, 2.0, 0.0, 16.0, 16.0, 16.0);
     // (A source rectangle half outside the image: cut to it, the destination with it.)
-    d.draw_image(&img, 2, 2, 1.0, 0.0, 2.0, 2.0, 32.0, 16.0, 16.0, 16.0);
-    d.cv.state.fill = Paint::Pattern(Rc::new(Pattern::new(image_from_rgba(2, 2, &checker).unwrap(), 2, 2, true, true)));
+    d.draw_image(&img, 1.0, 0.0, 2.0, 2.0, 32.0, 16.0, 16.0, 16.0);
+    d.state.fill = Paint::Pattern(Rc::new(Pattern::new(image_from_rgba(2, 2, &checker).unwrap(), true, true)));
     d.fill_rect(0.0, 32.0, 8.0, 8.0);
     let data: Vec<u8> = [[10u8, 20, 30, 255], [200, 100, 50, 128]].concat();
     d.put_image_data(&data, 2, 1, 40, 50, (0, 0, 2, 1));
@@ -135,15 +137,15 @@ fn text_is_drawn_for_any_font_request() {
         ("small-caps 16px system-ui", "caps"),
     ] {
         let mut s = Surface::canvas(240, 48);
-        let mut d = s.draw().unwrap();
-        d.cv.state.set_font(fonts::parse_shorthand(font).unwrap());
-        d.cv.state.fill = Paint::color(1.0, 1.0, 1.0, 1.0);
-        d.cv.state.baseline = 3;
+        let d = s.canvas_mut();
+        d.state.set_font(fonts::parse_shorthand(font).unwrap());
+        d.state.fill = Paint::color(1.0, 1.0, 1.0, 1.0);
+        d.state.baseline = 3;
         let t = utf16(text);
         let m = d.measure_text(&t);
         assert!(m[0] > 20.0 && m[0] < 240.0, "{font}: {text:?} measures {}", m[0]);
         d.draw_text(&t, 4.0, 24.0, None, Use2::Fill);
-        d.cv.state.stroke = Paint::color(1.0, 0.0, 0.0, 1.0);
+        d.state.stroke = Paint::color(1.0, 0.0, 0.0, 1.0);
         d.draw_text(&t, 4.0, 24.0, None, Use2::Stroke);
         let mut px = vec![0u8; 240 * 48 * 4];
         s.image_data(0, 0, 240, 48, &mut px);
@@ -153,7 +155,7 @@ fn text_is_drawn_for_any_font_request() {
     assert!(fonts::parse_shorthand("not a font").is_none());
 }
 
-/// Text is drawn as any path is, on both backends: stroked (an outline, not a filled glyph), condensed to a
+/// Text is drawn as any path is: stroked (an outline, not a filled glyph), condensed to a
 /// `maxWidth`, turned with the transform, and kept inside the clip.
 #[test]
 fn text_is_stroked_condensed_turned_and_clipped() {
@@ -172,32 +174,34 @@ fn text_is_stroked_condensed_turned_and_clipped() {
         (b, n)
     }
     let text = utf16("HHHH");
-    let draw = |set: &dyn Fn(&mut threert_canvas2d_core::Draw), max_width: Option<f64>, use_: Use2, x: f64, y: f64| {
+    let draw = |set: &dyn Fn(&mut Canvas), max_width: Option<f64>, use_: Use2, x: f64, y: f64| {
         let mut s = Surface::canvas(240, 240);
-        let mut d = s.draw().unwrap();
-        d.cv.state.set_font(fonts::parse_shorthand("bold 40px sans-serif").unwrap());
-        d.cv.state.fill = Paint::color(1.0, 1.0, 1.0, 1.0);
-        d.cv.state.stroke = Paint::color(1.0, 1.0, 1.0, 1.0);
-        d.cv.state.line_width = 1.0;
-        set(&mut d);
+        let d = s.canvas_mut();
+        d.state.set_font(fonts::parse_shorthand("bold 40px sans-serif").unwrap());
+        d.state.fill = Paint::color(1.0, 1.0, 1.0, 1.0);
+        d.state.stroke = Paint::color(1.0, 1.0, 1.0, 1.0);
+        d.state.line_width = 1.0;
+        set(d);
         d.draw_text(&text, x, y, max_width, use_);
         ink(&s)
     };
     let ((x0, y0, x1, y1), filled) = draw(&|_| {}, None, Use2::Fill, 20.0, 60.0);
     let (width, height) = (x1 - x0, y1 - y0);
     assert!(width > 60 && height > 20 && height < 45 && filled > 800, "the line: {width} x {height}, {filled} pixels");
-    let (_, stroked) = draw(&|_| {}, None, Use2::Stroke, 20.0, 60.0);
-    assert!(stroked > 60 && stroked * 2 < filled, "stroked text is its outline: {stroked} pixels against {filled} filled");
+    // (Large: the inside of a stem is then wider than the pen and its soft edge.)
+    let large = |use_| draw(&|d| d.state.ctm = Mat { a: 3.0, d: 3.0, ..IDENTITY }, None, use_, 2.0, 60.0).1;
+    let (whole, outline) = (large(Use2::Fill), large(Use2::Stroke));
+    assert!(outline > 60 && outline * 3 < whole * 2, "stroked text is its outline: {outline} pixels against {whole} filled");
     let ((cx0, _, cx1, _), _) = draw(&|_| {}, Some(width as f64 / 2.0), Use2::Fill, 20.0, 60.0);
     assert!((cx1 - cx0) * 10 <= width * 6, "condensed to half: {} of {width}", cx1 - cx0);
     // A quarter turn clockwise about (120, 20): the line runs down the canvas.
-    let ((tx0, ty0, tx1, ty1), _) = draw(&|d| d.cv.state.ctm = Mat { a: 0.0, b: 1.0, c: -1.0, d: 0.0, tx: 120.0, ty: 20.0 }, None, Use2::Fill, 0.0, 0.0);
+    let ((tx0, ty0, tx1, ty1), _) = draw(&|d| d.state.ctm = Mat { a: 0.0, b: 1.0, c: -1.0, d: 0.0, tx: 120.0, ty: 20.0 }, None, Use2::Fill, 0.0, 0.0);
     assert!((ty1 - ty0) * 10 >= width * 9 && (tx1 - tx0) * 10 <= height * 12, "turned: {} x {} of {width} x {height}", tx1 - tx0, ty1 - ty0);
     let ((kx0, _, kx1, _), _) = draw(
         &|d| {
-            let m = d.cv.state.ctm;
-            d.cv.path.rect(&m, 0.0, 0.0, (x0 + width / 2) as f64, 240.0);
-            d.cv.clip(None, false);
+            let m = d.state.ctm;
+            d.path.rect(&m, 0.0, 0.0, (x0 + width / 2) as f64, 240.0);
+            d.clip(None, false);
         },
         None,
         Use2::Fill,
@@ -207,9 +211,9 @@ fn text_is_stroked_condensed_turned_and_clipped() {
     assert!(kx0 == x0 && kx1 <= x0 + width / 2 + 1, "clipped at half: {kx0}..{kx1} of {x0}..{x1}");
 }
 
-/// A font reads back the same on both backends (`ctx.font` after it was set).
+/// A font reads back as a browser writes it (`ctx.font` after it was set).
 #[test]
-fn a_font_is_written_the_same_on_both_backends() {
+fn a_font_is_written_as_a_browser_writes_it() {
     let css = |font: &str| fonts::parse_shorthand(font).unwrap().to_css();
     assert_eq!(css("bold  20px   sans-serif"), "bold 20px sans-serif");
     assert_eq!(css("italic 700 12.5px 'My Font', serif"), "italic bold 12.5px \"My Font\", serif");

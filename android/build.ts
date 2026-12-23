@@ -101,6 +101,7 @@ await Promise.all([
 ]);
 const rustNotices=join(root,'native/licenses');
 if(existsSync(rustNotices))cpSync(rustNotices,join(assets,'licenses/native'),{recursive:true});
+copyFileSync(join(root,'../runtime/crates/canvas2d-core/licenses/SKIA.txt'),join(assets,'licenses/native/SKIA.txt'));
 const notices=join(root,'tools/jsc/notices');
 if(existsSync(notices))cpSync(notices,join(assets,'licenses/jsc'),{recursive:true});
 for(const source of ['locked_arrays.c','run_loop.c'])copyFileSync(join(root,'tools/jsc',source),join(assets,'licenses/jsc',source));

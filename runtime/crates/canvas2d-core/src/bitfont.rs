@@ -1,6 +1,6 @@
 //! The font of a machine with no fonts: 5 x 7 dots for ASCII, a box for anything else. A render node in a bare
 //! container has no font files, and without this its canvases would carry no text at all; with any face installed or
-//! bundled (`fonts::set_dir`) this is not used.
+//! bundled (`fonts::add_dir`) this is not used.
 
 /// A glyph's dots are `DOT` of the font size apart: 7 rows stand on the baseline (0.7 em tall), 5 columns and one of
 /// space make the advance.

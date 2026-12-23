@@ -40,6 +40,8 @@ for (const pkg of packages.sort((a,b) => key(a)<key(b) ? -1 : key(a)>key(b) ? 1 
   // Two crates of one repository; only the other carries the license.
   if (pkg.name === 'alloc-stdlib') add(read(dirOf(packages.find(p=>p.name==='alloc-no-stdlib')),'LICENSE'));
   if (pkg.name === 'web-audio-api') add(read(dir,'resources/LICENSE-Composite.txt'));
+  // The bindings, the library they download and what is linked into it (copied beside this file by android/build.ts).
+  if (pkg.name === 'skia-safe' || pkg.name === 'skia-bindings') documents.add('SKIA.txt');
   if (key(pkg) === 'taffy 0.11.0') documents.add('taffy-0.11.0.txt');
   if (pkg.name === 'meshopt') {
     if (pkg.version !== '0.7.0') throw Error('Review licenses after upgrading meshopt');

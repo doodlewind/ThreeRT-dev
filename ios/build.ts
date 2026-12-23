@@ -51,7 +51,7 @@ const sysroot = read("xcrun", ["-sdk", sdk, "--show-sdk-path"]);
 run(clang, ["-isysroot", sysroot, "-target", `arm64-apple-ios${minimum}${device ? "" : "-simulator"}`, "-fobjc-arc", "-O2",
   ...(release ? [] : ["-DTHREERT_DEV=1"]), "-I", join(root, "ios/Shell"), join(root, "ios/Shell/Shell.m"), library,
   ...["UIKit", "Foundation", "Metal", "QuartzCore", "GameController", "JavaScriptCore", "CoreGraphics", "CoreFoundation",
-    "Security", "SystemConfiguration", "IOSurface", "CoreText"].flatMap(f => ["-framework", f]),
+    "Security", "SystemConfiguration", "IOSurface", "CoreText", "ImageIO"].flatMap(f => ["-framework", f]),
   "-lc++", "-liconv", "-lresolv", "-dead_strip", "-o", join(output, executable)]);
 for (const file of ["runtime.js", "three.js"]) copyFileSync(join(js, "assets", file), join(output, file));
 writeFileSync(join(output, "renderer.sha256"), await nativeHostDigest(triple + "-" + profile,

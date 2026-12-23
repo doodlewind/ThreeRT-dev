@@ -1,7 +1,7 @@
 //! ThreeRT PocketJS UI host: one `pocket_runtime::Runtime` whose guest is JavaScriptCore
 //! (`pocket-guest-jsc`), whose primary display is the window's drawable (drawn by
 //! `pocket-wgpu-render` on the device the game's WebGPU shares), and whose text is the native
-//! text path (`text.layout.native`): CoreText measures, wraps and paints the font slots.
+//! text path (`text.layout.native`): the Canvas 2D crate measures, wraps and paints the font slots.
 //!
 //! A frame, driven by the app:
 //! 1. [`UiHost::input`] — publish this frame's pointer, scroll and text events;
@@ -26,7 +26,7 @@ use pocket_runtime::{Cow, Profile, Runtime, RuntimeConfig};
 use pocket_wgpu_render::WgpuRenderer;
 
 pub use pocket_guest_jsc::jsc;
-pub use text::{android_launcher_slots, ensure_android_fonts, SlotFont, SlotFonts};
+pub use text::{android_launcher_slots, SlotFont, SlotFonts};
 
 use display::{DisplayState, SurfaceDisplay};
 

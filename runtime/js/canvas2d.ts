@@ -1,9 +1,10 @@
-// Canvas 2D over CoreGraphics (crates/canvas2d): CanvasRenderingContext2D, CanvasGradient,
+// Canvas 2D over Skia (crates/canvas2d): CanvasRenderingContext2D, CanvasGradient,
 // CanvasPattern, Path2D, ImageData, TextMetrics, ImageBitmap / createImageBitmap, OffscreenCanvas,
 // plus the image loader and canvas.toDataURL used by the DOM (see shared/surfaces.ts).
 //
 // Drawing state lives natively; this side keeps a mirror for the getters (with Chrome's
 // serializations) and forwards each call. Colors are parsed here (cached) and sent as numbers.
+import { svgPath } from "./core/path-data.ts";
 import { surfaces, type CanvasHost, type ImageHost } from "./shared/surfaces.ts";
 
 const g = globalThis as any;
@@ -272,66 +273,6 @@ function matrixFrom(o: any): M | null {
 
 // ---------------------------------------------------------------------------------------- Path2D
 
-/** Feed SVG path data into a native path (absolute/relative commands, implicit repeats, arcs). */
-function svgPath(id: number, d: string) {
-  const re = /([MmLlHhVvCcSsQqTtAaZz])|([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)/g;
-  const toks: (string | number)[] = [];
-  for (let m; (m = re.exec(d));) toks.push(m[1] ?? Number(m[2]));
-  let i = 0, cmd = "", x = 0, y = 0, sx = 0, sy = 0, cx = 0, cy = 0, qx = 0, qy = 0, prev = "";
-  const num = () => { const t = toks[i]; if (typeof t !== "number") throw new Error("bad path"); i++; return t; };
-  const flag = () => { const t = num(); if (t !== 0 && t !== 1) throw new Error("bad flag"); return t === 1; };
-  try {
-    while (i < toks.length) {
-      if (typeof toks[i] === "string") cmd = toks[i++] as string;
-      else if (!cmd || cmd === "z" || cmd === "Z") break;
-      const rel = cmd === cmd.toLowerCase();
-      const ox = rel ? x : 0, oy = rel ? y : 0;
-      switch (cmd.toLowerCase()) {
-        case "m": x = ox + num(); y = oy + num(); c2d.moveTo(id, x, y); sx = x; sy = y; cmd = rel ? "l" : "L"; break;
-        case "l": x = ox + num(); y = oy + num(); c2d.lineTo(id, x, y); break;
-        case "h": x = ox + num(); c2d.lineTo(id, x, y); break;
-        case "v": y = oy + num(); c2d.lineTo(id, x, y); break;
-        case "c": { const a = ox + num(), b = oy + num(); cx = ox + num(); cy = oy + num(); x = ox + num(); y = oy + num(); c2d.bezierTo(id, a, b, cx, cy, x, y); break; }
-        case "s": { const a = /[cs]/i.test(prev) ? 2 * x - cx : x, b = /[cs]/i.test(prev) ? 2 * y - cy : y; cx = ox + num(); cy = oy + num(); x = ox + num(); y = oy + num(); c2d.bezierTo(id, a, b, cx, cy, x, y); break; }
-        case "q": qx = ox + num(); qy = oy + num(); x = ox + num(); y = oy + num(); c2d.quadTo(id, qx, qy, x, y); break;
-        case "t": qx = /[qt]/i.test(prev) ? 2 * x - qx : x; qy = /[qt]/i.test(prev) ? 2 * y - qy : y; x = ox + num(); y = oy + num(); c2d.quadTo(id, qx, qy, x, y); break;
-        case "a": {
-          let rx = Math.abs(num()), ry = Math.abs(num());
-          const rot = (num() * Math.PI) / 180, large = flag(), sweep = flag();
-          const x2 = ox + num(), y2 = oy + num();
-          arcToEndpoint(id, x, y, rx, ry, rot, large, sweep, x2, y2);
-          x = x2; y = y2;
-          break;
-        }
-        case "z": c2d.closePath(id); x = sx; y = sy; break;
-      }
-      if (cmd.toLowerCase() === "z") { prev = "z"; continue; }
-      prev = cmd;
-    }
-  } catch { /* stop at the first error, keeping what was parsed (SVG error handling) */ }
-}
-
-function arcToEndpoint(id: number, x1: number, y1: number, rx: number, ry: number, phi: number, large: boolean, sweep: boolean, x2: number, y2: number) {
-  if (x1 === x2 && y1 === y2) return;
-  if (!rx || !ry) { c2d.lineTo(id, x2, y2); return; }
-  const cos = Math.cos(phi), sin = Math.sin(phi);
-  const dx = (x1 - x2) / 2, dy = (y1 - y2) / 2;
-  const xp = cos * dx + sin * dy, yp = -sin * dx + cos * dy;
-  const lam = (xp * xp) / (rx * rx) + (yp * yp) / (ry * ry);
-  if (lam > 1) { rx *= Math.sqrt(lam); ry *= Math.sqrt(lam); }
-  const num = rx * rx * ry * ry - rx * rx * yp * yp - ry * ry * xp * xp;
-  let k = Math.sqrt(Math.max(0, num / (rx * rx * yp * yp + ry * ry * xp * xp)));
-  if (large === sweep) k = -k;
-  const cxp = (k * rx * yp) / ry, cyp = (-k * ry * xp) / rx;
-  const cx = cos * cxp - sin * cyp + (x1 + x2) / 2, cy = sin * cxp + cos * cyp + (y1 + y2) / 2;
-  const ang = (ux: number, uy: number, vx: number, vy: number) => Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
-  const t1 = ang(1, 0, (xp - cxp) / rx, (yp - cyp) / ry);
-  let dt = ang((xp - cxp) / rx, (yp - cyp) / ry, (-xp - cxp) / rx, (-yp - cyp) / ry);
-  if (!sweep && dt > 0) dt -= 2 * Math.PI;
-  else if (sweep && dt < 0) dt += 2 * Math.PI;
-  c2d.ellipse(id, cx, cy, rx, ry, phi, t1, t1 + dt, !sweep);
-}
-
 /** Path methods shared by Path2D and the context (`_pid()` is the native path target). */
 abstract class PathMethods {
   /** @internal */ abstract _pid(): number;
@@ -395,7 +336,7 @@ export class Path2D extends PathMethods {
     if (path instanceof Path2D) this._id = c2d.copyPath(path._id);
     else {
       this._id = c2d.newPath();
-      if (typeof path === "string") svgPath(this._id, path);
+      if (typeof path === "string") svgPath(c2d, this._id, path);
     }
     track(this, this._id);
   }
@@ -623,7 +564,7 @@ export class CanvasRenderingContext2D extends PathMethods {
   get imageSmoothingQuality() { return QUALITY[this._s.quality]; }
   set imageSmoothingQuality(v: string) { const i = QUALITY.indexOf(String(v)); if (i >= 0) { this._s.quality = i; c2d.setSmoothing(this._id, this._s.smoothing, i); } }
   get filter() { return this._s.filter; }
-  set filter(v: string) { this._flushRects(); this._s.filter = String(v); }
+  set filter(v: string) { v = String(v); if (v !== this._s.filter) { this._flushRects(); if (c2d.setFilter(this._id, v)) this._s.filter = v; } }
 
   // ---- paint
   get fillStyle() { return this._s.fill; }
@@ -728,7 +669,7 @@ export class CanvasRenderingContext2D extends PathMethods {
     x = +x; y = +y; w = +w; h = +h;
     if (!Number.isFinite(x + y + w + h) || !w || !h) return;
     const s = this._s;
-    if (typeof s.fill === "string" && s.alpha === 1 && s.composite === "source-over" && s.shadowBlur === 0 && s.filter === "none" && !s.fill.startsWith("rgba(")) {
+    if (typeof s.fill === "string" && s.alpha === 1 && s.composite === "source-over" && s.shadowBlur === 0 && s.shadowX === 0 && s.shadowY === 0 && s.filter === "none" && !s.fill.startsWith("rgba(")) {
       if (w < 0) { x += w; w = -w; }
       if (h < 0) { y += h; h = -h; }
       if (this._intRects && ((x | 0) !== x || (y | 0) !== y || (w | 0) !== w || (h | 0) !== h)) this._intRects = false;

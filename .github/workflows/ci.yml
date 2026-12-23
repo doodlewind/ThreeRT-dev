@@ -103,6 +103,8 @@ jobs:
       - uses: ./.github/actions/cargo-cache
         with:
           workspaces: renderer
+      # (What Skia, the scripts' 2D canvas, finds fonts and reads them with on Linux.)
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev libfreetype-dev
       - run: cd renderer && cargo build --release --locked
       # The renderer's unit tests (the merge gate's `cargo test --release`). The runner has no GPU: the few tests that
       # open a device say "skipped" and return, the rest (scene, world, script, voxel, physics, the merged layout's
@@ -148,6 +150,7 @@ jobs:
         with:
           workspaces: renderer
           of: renderer
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev libfreetype-dev
       - run: cd renderer && cargo build --release --locked
       - uses: actions/upload-artifact@v7
         with:
@@ -169,6 +172,7 @@ jobs:
           workspaces: renderer
           of: renderer
       - uses: ./.github/actions/nextest
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev libfreetype-dev
       - run: cd renderer && cargo nextest archive --release --locked --archive-file "$RUNNER_TEMP/unit-tests.tar.zst"
       - uses: actions/upload-artifact@v7
         with:
@@ -192,6 +196,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/lavapipe
       - uses: ./.github/actions/nextest
+      # (The renderer's binary links them.)
+      - run: dpkg -s libfontconfig1 libfreetype6 > /dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libfontconfig1 libfreetype6; }
       - uses: actions/download-artifact@v8
         with:
           name: gpu-renderer
@@ -225,6 +231,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/lavapipe
       - uses: ./.github/actions/nextest
+      # (The renderer's binary links them.)
+      - run: dpkg -s libfontconfig1 libfreetype6 > /dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libfontconfig1 libfreetype6; }
       - uses: actions/download-artifact@v8
         with:
           name: gpu-renderer
@@ -261,6 +269,8 @@ jobs:
           cache: npm
       - run: npm ci
       - uses: ./.github/actions/lavapipe
+      # (The renderer's binary links them.)
+      - run: dpkg -s libfontconfig1 libfreetype6 > /dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libfontconfig1 libfreetype6; }
       - uses: actions/download-artifact@v8
         with:
           name: gpu-renderer
@@ -435,7 +445,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libjavascriptcoregtk-4.1-dev pkg-config libssl-dev libwayland-dev
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libjavascriptcoregtk-4.1-dev pkg-config libssl-dev libwayland-dev libfontconfig1-dev libfreetype-dev
       - run: npm ci
       - uses: ./.github/actions/cargo-cache
         with:

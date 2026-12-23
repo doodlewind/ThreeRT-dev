@@ -23,6 +23,11 @@ are listed in runtime/third_party/web-audio-api/PATCH.md in ThreeRT. Its
 HRTF data is derived from the Composite set of WebKit, under the BSD
 license that accompanies web-audio-api in Rust.txt.
 
+The 2D canvas is drawn by Skia, in the library built by the rust-skia project.
+SKIA.txt holds its license and those of the libraries in it: skcms,
+libjpeg-turbo, libpng, zlib, Wuffs, Expat and FreeType. This software is based
+in part on the work of the Independent JPEG Group.
+
 Symphonia 0.6.1 and its codecs are available under MPL-2.0. The matching
 unmodified source, including the MPL-covered files, is available at
 https://github.com/pdeljanov/Symphonia/tree/ee35874b571a35a9a6e15d3bc9a3aaf8f11fbeee

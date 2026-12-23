@@ -1,0 +1,1074 @@
+{
+  "rects": [
+    ["fillStyle", "rgb(204, 51, 51)"],
+    ["fillRect", 5, 5, 50, 30],
+    ["strokeStyle", "rgb(0, 0, 255)"],
+    ["lineWidth", 4],
+    ["strokeRect", 20, 20, 60, 60],
+    ["clearRect", 30, 10, 10, 40]
+  ],
+  "curves": [
+    ["beginPath"],
+    ["moveTo", 5, 60],
+    ["bezierCurveTo", 20, 0, 80, 100, 90, 20],
+    ["quadraticCurveTo", 50, 90, 5, 60],
+    ["fillStyle", "rgb(0, 128, 128)"],
+    ["fill"],
+    ["beginPath"],
+    ["ellipse", 60, 60, 30, 15, 0.5, 0, 5],
+    ["stroke"],
+    ["beginPath"],
+    ["moveTo", 10, 10],
+    ["arcTo", 90, 10, 90, 90, 30],
+    ["stroke"]
+  ],
+  "dashes": [
+    ["setLineDash", [10, 5]],
+    ["lineWidth", 5],
+    ["lineCap", "round"],
+    ["beginPath"],
+    ["moveTo", 5, 20],
+    ["lineTo", 95, 20],
+    ["lineTo", 50, 90],
+    ["stroke"]
+  ],
+  "joins": [
+    ["lineWidth", 10],
+    ["lineJoin", "bevel"],
+    ["beginPath"],
+    ["moveTo", 10, 40],
+    ["lineTo", 30, 10],
+    ["lineTo", 50, 40],
+    ["stroke"],
+    ["lineJoin", "round"],
+    ["beginPath"],
+    ["moveTo", 50, 80],
+    ["lineTo", 70, 50],
+    ["lineTo", 90, 80],
+    ["stroke"]
+  ],
+  "stroke uneven scale": [
+    ["translate", 50, 50],
+    ["scale", 4, 1],
+    ["lineWidth", 4],
+    ["strokeRect", -8, -30, 16, 60]
+  ],
+  "clip": [
+    ["save"],
+    ["beginPath"],
+    ["arc", 50, 50, 30, 0, 7],
+    ["clip"],
+    ["fillStyle", "rgb(0, 0, 128)"],
+    ["fillRect", 0, 0, 100, 100],
+    ["restore"],
+    ["fillStyle", "rgb(255, 0, 0)"],
+    ["fillRect", 0, 0, 10, 10]
+  ],
+  "clip nested": [
+    ["save"],
+    ["beginPath"],
+    ["arc", 40, 50, 30, 0, 7],
+    ["clip"],
+    ["beginPath"],
+    ["arc", 60, 50, 30, 0, 7],
+    ["clip"],
+    ["fillStyle", "rgb(0, 120, 60)"],
+    ["fillRect", 0, 0, 100, 100],
+    ["restore"]
+  ],
+  "transform": [
+    ["translate", 50, 50],
+    ["rotate", 0.6],
+    ["scale", 2, 1],
+    ["fillStyle", "rgb(128, 128, 0)"],
+    ["fillRect", -15, -15, 30, 30],
+    ["setTransform", 1, 0, 0.5, 1, 0, 0],
+    ["fillRect", 0, 0, 20, 20]
+  ],
+  "round rect": [
+    ["beginPath"],
+    ["roundRect", 10, 20, 80, 50, 15],
+    ["fillStyle", "rgba(40, 90, 160, 0.8)"],
+    ["fill"],
+    ["lineWidth", 3],
+    ["stroke"]
+  ],
+  "linear": [
+    ["fillStyle", {"linear": [0, 0, 100, 0], "stops": [[0, "rgb(255, 0, 0)"], [1, "rgba(0, 0, 255, 0.3)"]]}],
+    ["fillRect", 0, 0, 100, 100]
+  ],
+  "linear to clear": [
+    ["fillStyle", {"linear": [0, 0, 0, 100], "stops": [[0, "rgb(255, 0, 0)"], [1, "rgba(0, 0, 255, 0)"]]}],
+    ["fillRect", 0, 0, 100, 100]
+  ],
+  "radial": [
+    ["fillStyle", {"radial": [50, 50, 5, 50, 50, 40], "stops": [[0, "rgb(255, 255, 255)"], [1, "rgb(0, 128, 0)"]]}],
+    ["fillRect", 0, 0, 100, 100]
+  ],
+  "radial glow": [
+    ["fillStyle", {"radial": [50, 50, 0, 50, 50, 50], "stops": [[0, "rgb(255, 220, 120)"], [0.4, "rgba(255, 120, 0, 0.6)"], [1, "rgba(255, 0, 0, 0)"]]}],
+    ["fillRect", 0, 0, 100, 100]
+  ],
+  "radial two centres": [
+    ["fillStyle", {"radial": [35, 40, 5, 60, 60, 35], "stops": [[0, "rgb(255, 255, 255)"], [1, "rgb(0, 0, 255)"]]}],
+    ["fillRect", 0, 0, 100, 100]
+  ],
+  "radial cone": [
+    ["fillStyle", {"radial": [25, 50, 5, 75, 50, 20], "stops": [[0, "rgb(255, 255, 255)"], [1, "rgb(0, 0, 255)"]]}],
+    ["fillRect", 0, 0, 100, 100]
+  ],
+  "conic": [
+    ["fillStyle", {"conic": [1, 50, 50], "stops": [[0, "rgb(0, 0, 0)"], [1, "rgb(255, 165, 0)"]]}],
+    ["fillRect", 0, 0, 100, 100]
+  ],
+  "pattern repeat": [
+    ["fillStyle", {"pattern": "repeat"}],
+    ["translate", 13, 13],
+    ["fillRect", 0, 0, 80, 80]
+  ],
+  "pattern repeat-x": [
+    ["fillStyle", {"pattern": "repeat-x"}],
+    ["translate", 13, 13],
+    ["fillRect", 0, 0, 80, 80]
+  ],
+  "pattern repeat-y": [
+    ["fillStyle", {"pattern": "repeat-y"}],
+    ["translate", 13, 13],
+    ["fillRect", 0, 0, 80, 80]
+  ],
+  "pattern no-repeat": [
+    ["fillStyle", {"pattern": "no-repeat"}],
+    ["translate", 13, 13],
+    ["fillRect", 0, 0, 80, 80]
+  ],
+  "image smooth": [
+    ["drawImage", 0, 0, 4, 4, 0, 0, 100, 100]
+  ],
+  "image nearest": [
+    ["imageSmoothingEnabled", false],
+    ["drawImage", 1, 1, 2, 2, 10, 10, 80, 80]
+  ],
+  "image rotated alpha": [
+    ["globalAlpha", 0.6],
+    ["translate", 50, 50],
+    ["rotate", 0.5],
+    ["drawImage", 0, 0, 4, 4, -30, -30, 60, 60]
+  ],
+  "shadow": [
+    ["shadowColor", "rgb(0, 0, 0)"],
+    ["shadowBlur", 12],
+    ["shadowOffsetX", 8],
+    ["shadowOffsetY", 8],
+    ["fillStyle", "rgb(255, 255, 0)"],
+    ["fillRect", 20, 20, 40, 40]
+  ],
+  "shadow hard": [
+    ["shadowColor", "rgb(0, 0, 0)"],
+    ["shadowBlur", 0],
+    ["shadowOffsetX", 8],
+    ["shadowOffsetY", 8],
+    ["fillStyle", "rgb(255, 255, 0)"],
+    ["fillRect", 20, 20, 40, 40]
+  ],
+  "shadow rotated": [
+    ["shadowColor", "rgb(0, 0, 0)"],
+    ["shadowBlur", 6],
+    ["shadowOffsetX", 8],
+    ["shadowOffsetY", 8],
+    ["translate", 50, 50],
+    ["rotate", 0.7],
+    ["scale", 2, 1],
+    ["fillStyle", "rgb(0, 200, 255)"],
+    ["fillRect", -12, -12, 24, 24]
+  ],
+  "shadow glow stroke": [
+    ["shadowColor", "rgb(0, 255, 255)"],
+    ["shadowBlur", 15],
+    ["shadowOffsetX", 0],
+    ["shadowOffsetY", 0],
+    ["strokeStyle", "rgb(255, 255, 255)"],
+    ["lineWidth", 4],
+    ["beginPath"],
+    ["arc", 50, 50, 28, 0, 7],
+    ["stroke"]
+  ],
+  "shadow half alpha": [
+    ["shadowColor", "rgba(0, 0, 0, 0.5)"],
+    ["shadowBlur", 8],
+    ["shadowOffsetX", 5],
+    ["shadowOffsetY", 5],
+    ["globalAlpha", 0.5],
+    ["fillStyle", "rgb(255, 0, 0)"],
+    ["fillRect", 20, 20, 50, 50]
+  ],
+  "shadow image": [
+    ["shadowColor", "rgb(0, 0, 0)"],
+    ["shadowBlur", 5],
+    ["shadowOffsetX", 8],
+    ["shadowOffsetY", 8],
+    ["drawImage", 0, 0, 4, 4, 20, 20, 50, 50]
+  ],
+  "shadow copy": [
+    ["fillStyle", "rgb(0, 200, 0)"],
+    ["fillRect", 0, 0, 100, 100],
+    ["globalCompositeOperation", "copy"],
+    ["shadowColor", "rgb(0, 0, 0)"],
+    ["shadowBlur", 5],
+    ["shadowOffsetX", 8],
+    ["shadowOffsetY", 8],
+    ["fillStyle", "rgb(255, 0, 0)"],
+    ["fillRect", 30, 30, 30, 30]
+  ],
+  "shadow clip": [
+    ["beginPath"],
+    ["rect", 0, 0, 70, 70],
+    ["clip"],
+    ["shadowColor", "rgb(0, 0, 0)"],
+    ["shadowBlur", 12],
+    ["shadowOffsetX", 8],
+    ["shadowOffsetY", 8],
+    ["fillStyle", "rgb(255, 0, 255)"],
+    ["fillRect", 20, 20, 45, 45]
+  ],
+  "filter blur": [
+    ["filter", "blur(4px)"],
+    ["fillStyle", "rgb(160, 60, 130)"],
+    ["fillRect", 25, 25, 50, 50],
+    ["fillStyle", "rgb(40, 200, 90)"],
+    ["fillRect", 45, 45, 20, 30]
+  ],
+  "filter blur bright": [
+    ["filter", "blur(4px) brightness(1.5)"],
+    ["fillStyle", "rgb(160, 60, 130)"],
+    ["fillRect", 25, 25, 50, 50],
+    ["fillStyle", "rgb(40, 200, 90)"],
+    ["fillRect", 45, 45, 20, 30]
+  ],
+  "filter grayscale": [
+    ["filter", "grayscale(1)"],
+    ["fillStyle", "rgb(160, 60, 130)"],
+    ["fillRect", 25, 25, 50, 50],
+    ["fillStyle", "rgb(40, 200, 90)"],
+    ["fillRect", 45, 45, 20, 30]
+  ],
+  "filter sepia": [
+    ["filter", "sepia(0.8)"],
+    ["fillStyle", "rgb(160, 60, 130)"],
+    ["fillRect", 25, 25, 50, 50],
+    ["fillStyle", "rgb(40, 200, 90)"],
+    ["fillRect", 45, 45, 20, 30]
+  ],
+  "filter saturate": [
+    ["filter", "saturate(2)"],
+    ["fillStyle", "rgb(160, 60, 130)"],
+    ["fillRect", 25, 25, 50, 50],
+    ["fillStyle", "rgb(40, 200, 90)"],
+    ["fillRect", 45, 45, 20, 30]
+  ],
+  "filter hue": [
+    ["filter", "hue-rotate(90deg)"],
+    ["fillStyle", "rgb(160, 60, 130)"],
+    ["fillRect", 25, 25, 50, 50],
+    ["fillStyle", "rgb(40, 200, 90)"],
+    ["fillRect", 45, 45, 20, 30]
+  ],
+  "filter invert": [
+    ["filter", "invert(1)"],
+    ["fillStyle", "rgb(160, 60, 130)"],
+    ["fillRect", 25, 25, 50, 50],
+    ["fillStyle", "rgb(40, 200, 90)"],
+    ["fillRect", 45, 45, 20, 30]
+  ],
+  "filter contrast": [
+    ["filter", "contrast(0.5)"],
+    ["fillStyle", "rgb(160, 60, 130)"],
+    ["fillRect", 25, 25, 50, 50],
+    ["fillStyle", "rgb(40, 200, 90)"],
+    ["fillRect", 45, 45, 20, 30]
+  ],
+  "filter opacity": [
+    ["filter", "opacity(30%)"],
+    ["fillRect", 20, 20, 40, 40]
+  ],
+  "filter drop-shadow": [
+    ["filter", "drop-shadow(6px 6px 3px rgb(0, 0, 0))"],
+    ["fillStyle", "rgb(160, 60, 130)"],
+    ["fillRect", 25, 25, 50, 50],
+    ["fillStyle", "rgb(40, 200, 90)"],
+    ["fillRect", 45, 45, 20, 30]
+  ],
+  "blend source-in": [
+    ["fillStyle", "rgba(200, 80, 40, 0.8)"],
+    ["fillRect", 10, 10, 60, 60],
+    ["globalCompositeOperation", "source-in"],
+    ["fillStyle", "rgba(40, 120, 220, 0.7)"],
+    ["fillRect", 35, 35, 60, 60]
+  ],
+  "blend source-out": [
+    ["fillStyle", "rgba(200, 80, 40, 0.8)"],
+    ["fillRect", 10, 10, 60, 60],
+    ["globalCompositeOperation", "source-out"],
+    ["fillStyle", "rgba(40, 120, 220, 0.7)"],
+    ["fillRect", 35, 35, 60, 60]
+  ],
+  "blend source-atop": [
+    ["fillStyle", "rgba(200, 80, 40, 0.8)"],
+    ["fillRect", 10, 10, 60, 60],
+    ["globalCompositeOperation", "source-atop"],
+    ["fillStyle", "rgba(40, 120, 220, 0.7)"],
+    ["fillRect", 35, 35, 60, 60]
+  ],
+  "blend destination-over": [
+    ["fillStyle", "rgba(200, 80, 40, 0.8)"],
+    ["fillRect", 10, 10, 60, 60],
+    ["globalCompositeOperation", "destination-over"],
+    ["fillStyle", "rgba(40, 120, 220, 0.7)"],
+    ["fillRect", 35, 35, 60, 60]
+  ],
+  "blend destination-in": [
+    ["fillStyle", "rgba(200, 80, 40, 0.8)"],
+    ["fillRect", 10, 10, 60, 60],
+    ["globalCompositeOperation", "destination-in"],
+    ["fillStyle", "rgba(40, 120, 220, 0.7)"],
+    ["fillRect", 35, 35, 60, 60]
+  ],
+  "blend destination-out": [
+    ["fillStyle", "rgba(200, 80, 40, 0.8)"],
+    ["fillRect", 10, 10, 60, 60],
+    ["globalCompositeOperation", "destination-out"],
+    ["fillStyle", "rgba(40, 120, 220, 0.7)"],
+    ["fillRect", 35, 35, 60, 60]
+  ],
+  "blend destination-atop": [
+    ["fillStyle", "rgba(200, 80, 40, 0.8)"],
+    ["fillRect", 10, 10, 60, 60],
+    ["globalCompositeOperation", "destination-atop"],
+    ["fillStyle", "rgba(40, 120, 220, 0.7)"],
+    ["fillRect", 35, 35, 60, 60]
+  ],
+  "blend lighter": [
+    ["fillStyle", "rgba(200, 80, 40, 0.8)"],
+    ["fillRect", 10, 10, 60, 60],
+    ["globalCompositeOperation", "lighter"],
+    ["fillStyle", "rgba(40, 120, 220, 0.7)"],
+    ["fillRect", 35, 35, 60, 60]
+  ],
+  "blend copy": [
+    ["fillStyle", "rgba(200, 80, 40, 0.8)"],
+    ["fillRect", 10, 10, 60, 60],
+    ["globalCompositeOperation", "copy"],
+    ["fillStyle", "rgba(40, 120, 220, 0.7)"],
+    ["fillRect", 35, 35, 60, 60]
+  ],
+  "blend xor": [
+    ["fillStyle", "rgba(200, 80, 40, 0.8)"],
+    ["fillRect", 10, 10, 60, 60],
+    ["globalCompositeOperation", "xor"],
+    ["fillStyle", "rgba(40, 120, 220, 0.7)"],
+    ["fillRect", 35, 35, 60, 60]
+  ],
+  "blend multiply": [
+    ["fillStyle", "rgba(200, 80, 40, 0.8)"],
+    ["fillRect", 10, 10, 60, 60],
+    ["globalCompositeOperation", "multiply"],
+    ["fillStyle", "rgba(40, 120, 220, 0.7)"],
+    ["fillRect", 35, 35, 60, 60]
+  ],
+  "blend screen": [
+    ["fillStyle", "rgba(200, 80, 40, 0.8)"],
+    ["fillRect", 10, 10, 60, 60],
+    ["globalCompositeOperation", "screen"],
+    ["fillStyle", "rgba(40, 120, 220, 0.7)"],
+    ["fillRect", 35, 35, 60, 60]
+  ],
+  "blend overlay": [
+    ["fillStyle", "rgba(200, 80, 40, 0.8)"],
+    ["fillRect", 10, 10, 60, 60],
+    ["globalCompositeOperation", "overlay"],
+    ["fillStyle", "rgba(40, 120, 220, 0.7)"],
+    ["fillRect", 35, 35, 60, 60]
+  ],
+  "blend darken": [
+    ["fillStyle", "rgba(200, 80, 40, 0.8)"],
+    ["fillRect", 10, 10, 60, 60],
+    ["globalCompositeOperation", "darken"],
+    ["fillStyle", "rgba(40, 120, 220, 0.7)"],
+    ["fillRect", 35, 35, 60, 60]
+  ],
+  "blend lighten": [
+    ["fillStyle", "rgba(200, 80, 40, 0.8)"],
+    ["fillRect", 10, 10, 60, 60],
+    ["globalCompositeOperation", "lighten"],
+    ["fillStyle", "rgba(40, 120, 220, 0.7)"],
+    ["fillRect", 35, 35, 60, 60]
+  ],
+  "blend color-dodge": [
+    ["fillStyle", "rgba(200, 80, 40, 0.8)"],
+    ["fillRect", 10, 10, 60, 60],
+    ["globalCompositeOperation", "color-dodge"],
+    ["fillStyle", "rgba(40, 120, 220, 0.7)"],
+    ["fillRect", 35, 35, 60, 60]
+  ],
+  "blend color-burn": [
+    ["fillStyle", "rgba(200, 80, 40, 0.8)"],
+    ["fillRect", 10, 10, 60, 60],
+    ["globalCompositeOperation", "color-burn"],
+    ["fillStyle", "rgba(40, 120, 220, 0.7)"],
+    ["fillRect", 35, 35, 60, 60]
+  ],
+  "blend hard-light": [
+    ["fillStyle", "rgba(200, 80, 40, 0.8)"],
+    ["fillRect", 10, 10, 60, 60],
+    ["globalCompositeOperation", "hard-light"],
+    ["fillStyle", "rgba(40, 120, 220, 0.7)"],
+    ["fillRect", 35, 35, 60, 60]
+  ],
+  "blend soft-light": [
+    ["fillStyle", "rgba(200, 80, 40, 0.8)"],
+    ["fillRect", 10, 10, 60, 60],
+    ["globalCompositeOperation", "soft-light"],
+    ["fillStyle", "rgba(40, 120, 220, 0.7)"],
+    ["fillRect", 35, 35, 60, 60]
+  ],
+  "blend difference": [
+    ["fillStyle", "rgba(200, 80, 40, 0.8)"],
+    ["fillRect", 10, 10, 60, 60],
+    ["globalCompositeOperation", "difference"],
+    ["fillStyle", "rgba(40, 120, 220, 0.7)"],
+    ["fillRect", 35, 35, 60, 60]
+  ],
+  "blend exclusion": [
+    ["fillStyle", "rgba(200, 80, 40, 0.8)"],
+    ["fillRect", 10, 10, 60, 60],
+    ["globalCompositeOperation", "exclusion"],
+    ["fillStyle", "rgba(40, 120, 220, 0.7)"],
+    ["fillRect", 35, 35, 60, 60]
+  ],
+  "blend hue": [
+    ["fillStyle", "rgba(200, 80, 40, 0.8)"],
+    ["fillRect", 10, 10, 60, 60],
+    ["globalCompositeOperation", "hue"],
+    ["fillStyle", "rgba(40, 120, 220, 0.7)"],
+    ["fillRect", 35, 35, 60, 60]
+  ],
+  "blend saturation": [
+    ["fillStyle", "rgba(200, 80, 40, 0.8)"],
+    ["fillRect", 10, 10, 60, 60],
+    ["globalCompositeOperation", "saturation"],
+    ["fillStyle", "rgba(40, 120, 220, 0.7)"],
+    ["fillRect", 35, 35, 60, 60]
+  ],
+  "blend color": [
+    ["fillStyle", "rgba(200, 80, 40, 0.8)"],
+    ["fillRect", 10, 10, 60, 60],
+    ["globalCompositeOperation", "color"],
+    ["fillStyle", "rgba(40, 120, 220, 0.7)"],
+    ["fillRect", 35, 35, 60, 60]
+  ],
+  "blend luminosity": [
+    ["fillStyle", "rgba(200, 80, 40, 0.8)"],
+    ["fillRect", 10, 10, 60, 60],
+    ["globalCompositeOperation", "luminosity"],
+    ["fillStyle", "rgba(40, 120, 220, 0.7)"],
+    ["fillRect", 35, 35, 60, 60]
+  ],
+  "text": [
+    ["font", "bold 28px Arial"],
+    ["fillText", "Hello", 5, 35],
+    ["font", "20px Arial"],
+    ["fillText", "World 42", 5, 70]
+  ],
+  "text kerning": [
+    ["font", "30px Arial"],
+    ["fillText", "AVATo.", 2, 40],
+    ["fillText", "Type", 10, 80]
+  ],
+  "text chinese": [
+    ["font", "20px Arial"],
+    ["fillText", "你好世界", 5, 35],
+    ["fillText", "HP 生命", 5, 70]
+  ],
+  "text stroke": [
+    ["font", "bold 36px Arial"],
+    ["lineWidth", 3],
+    ["strokeText", "Ag9", 5, 50]
+  ],
+  "text centre middle": [
+    ["textAlign", "center"],
+    ["textBaseline", "middle"],
+    ["font", "24px Arial"],
+    ["fillText", "Middle", 50, 50],
+    ["textBaseline", "top"],
+    ["fillText", "Top", 50, 0],
+    ["textBaseline", "bottom"],
+    ["fillText", "Bot", 50, 100]
+  ],
+  "text spacing": [
+    ["font", "18px Arial"],
+    ["letterSpacing", "4px"],
+    ["fillText", "Spaced", 5, 50]
+  ],
+  "text rotated": [
+    ["translate", 50, 50],
+    ["rotate", 0.5],
+    ["textAlign", "center"],
+    ["font", "22px Arial"],
+    ["fillText", "Rotate", 0, 0]
+  ],
+  "text condensed": [
+    ["font", "28px Arial"],
+    ["fillText", "Condensed", 5, 50, 60]
+  ],
+  "text serif italic": [
+    ["font", "italic 24px \"Times New Roman\""],
+    ["fillText", "Italic", 5, 50]
+  ],
+  "text emoji": [
+    ["font", "30px Arial"],
+    ["fillText", "😀A", 5, 60]
+  ],
+  "text arabic": [
+    ["font", "26px Arial"],
+    ["fillText", "مرحبا", 10, 60]
+  ],
+  "damage number": [
+    ["shadowColor", "rgba(0, 0, 0, 0.8)"],
+    ["shadowBlur", 6],
+    ["shadowOffsetX", 2],
+    ["shadowOffsetY", 2],
+    ["textAlign", "center"],
+    ["textBaseline", "middle"],
+    ["font", "bold 40px Arial"],
+    ["lineJoin", "round"],
+    ["lineWidth", 6],
+    ["strokeStyle", "rgb(0, 0, 0)"],
+    ["strokeText", "128", 50, 50],
+    ["fillStyle", {"linear": [0, 30, 0, 70], "stops": [[0, "rgb(255, 240, 120)"], [1, "rgb(255, 80, 0)"]]}],
+    ["fillText", "128", 50, 50]
+  ],
+  "name plate": [
+    ["shadowColor", "rgba(0, 0, 0, 0.6)"],
+    ["shadowBlur", 8],
+    ["shadowOffsetX", 0],
+    ["shadowOffsetY", 3],
+    ["fillStyle", "rgba(20, 20, 30, 0.8)"],
+    ["beginPath"],
+    ["roundRect", 6, 30, 88, 36, 8],
+    ["fill"],
+    ["shadowColor", "rgba(0, 0, 0, 0)"],
+    ["shadowBlur", 0],
+    ["shadowOffsetX", 0],
+    ["shadowOffsetY", 0],
+    ["fillStyle", "rgb(255, 255, 255)"],
+    ["textAlign", "center"],
+    ["textBaseline", "middle"],
+    ["font", "16px Arial"],
+    ["fillText", "Player 1", 50, 48]
+  ],
+  "vignette": [
+    ["fillStyle", "rgb(90, 140, 90)"],
+    ["fillRect", 0, 0, 100, 100],
+    ["globalCompositeOperation", "destination-in"],
+    ["fillStyle", {"radial": [50, 50, 0, 50, 50, 48], "stops": [[0, "rgb(0, 0, 0)"], [0.8, "rgb(0, 0, 0)"], [1, "rgba(0, 0, 0, 0)"]]}],
+    ["beginPath"],
+    ["arc", 50, 50, 48, 0, 7],
+    ["fill"]
+  ],
+  "even-odd": [
+    ["beginPath"],
+    ["moveTo", 50, 5],
+    ["lineTo", 80, 95],
+    ["lineTo", 5, 35],
+    ["lineTo", 95, 35],
+    ["lineTo", 20, 95],
+    ["closePath"],
+    ["fillStyle", "seagreen"],
+    ["fill", "evenodd"]
+  ],
+  "even-odd clip": [
+    ["beginPath"],
+    ["moveTo", 50, 5],
+    ["lineTo", 80, 95],
+    ["lineTo", 5, 35],
+    ["lineTo", 95, 35],
+    ["lineTo", 20, 95],
+    ["closePath"],
+    ["clip", "evenodd"],
+    ["fillStyle", "#c08"],
+    ["fillRect", 0, 0, 100, 100]
+  ],
+  "empty clip": [
+    ["beginPath"],
+    ["clip"],
+    ["fillRect", 0, 0, 100, 100]
+  ],
+  "arc ways": [
+    ["lineWidth", 3],
+    ["beginPath"],
+    ["arc", 25, 25, 18, 0, 2, true],
+    ["stroke"],
+    ["beginPath"],
+    ["arc", 75, 25, 18, 5, 1],
+    ["stroke"],
+    ["beginPath"],
+    ["arc", 25, 75, 18, 0, -6.283185307179586],
+    ["stroke"],
+    ["beginPath"],
+    ["arc", 75, 75, 18, 1, -9, true],
+    ["stroke"]
+  ],
+  "arc joined": [
+    ["beginPath"],
+    ["moveTo", 10, 10],
+    ["arc", 50, 50, 20, 0, 3],
+    ["closePath"],
+    ["arc", 50, 80, 10, 0, 3],
+    ["stroke"]
+  ],
+  "arc after close": [
+    ["beginPath"],
+    ["moveTo", 10, 10],
+    ["lineTo", 40, 10],
+    ["lineTo", 40, 40],
+    ["closePath"],
+    ["arcTo", 90, 10, 90, 90, 30],
+    ["stroke"]
+  ],
+  "flat ellipse": [
+    ["lineWidth", 3],
+    ["beginPath"],
+    ["ellipse", 50, 50, 40, 0, 0.4, 0.5, 5],
+    ["stroke"]
+  ],
+  "round rect corners": [
+    ["fillStyle", "teal"],
+    ["beginPath"],
+    ["roundRect", 5, 5, 40, 40, [4, 10, 16, 22]],
+    ["roundRect", 95, 5, -40, 40, [4, 10, 16, 22]],
+    ["roundRect", 5, 95, 40, -40, [4, 10, 16, 22]],
+    ["roundRect", 55, 55, 40, 40, [40, 30]],
+    ["fill"]
+  ],
+  "stroke rect flat": [
+    ["lineWidth", 5],
+    ["strokeRect", 10, 20, 80, 0],
+    ["strokeRect", 20, 30, 0, 60],
+    ["lineJoin", "round"],
+    ["strokeRect", 50, 50, 30, 30]
+  ],
+  "rect negative": [
+    ["fillStyle", "#4a7"],
+    ["fillRect", 60, 60, -40, -30],
+    ["fillStyle", "hsl(280 60% 50%)"],
+    ["fillRect", 90, 20, -20, 30]
+  ],
+  "fraction edges": [
+    ["fillStyle", "#000"],
+    ["fillRect", 10.25, 10.5, 30.5, 20.25],
+    ["clearRect", 20.5, 15.5, 10, 5],
+    ["fillStyle", "#00f8"],
+    ["fillRect", 30.3, 20.7, 50.1, 50.9]
+  ],
+  "dash offset": [
+    ["setLineDash", [12, 4, 3]],
+    ["lineDashOffset", 5],
+    ["lineWidth", 4],
+    ["strokeRect", 10, 10, 80, 80]
+  ],
+  "miter limit": [
+    ["lineWidth", 8],
+    ["miterLimit", 2],
+    ["beginPath"],
+    ["moveTo", 10, 80],
+    ["lineTo", 30, 10],
+    ["lineTo", 50, 80],
+    ["stroke"],
+    ["miterLimit", 10],
+    ["beginPath"],
+    ["moveTo", 50, 80],
+    ["lineTo", 70, 20],
+    ["lineTo", 90, 80],
+    ["stroke"]
+  ],
+  "path across transforms": [
+    ["beginPath"],
+    ["moveTo", 10, 10],
+    ["translate", 50, 0],
+    ["rotate", 0.5],
+    ["lineTo", 30, 10],
+    ["scale", 2, 0.5],
+    ["lineTo", 10, 120],
+    ["closePath"],
+    ["lineWidth", 6],
+    ["stroke"]
+  ],
+  "flat transform": [
+    ["fillRect", 0, 0, 20, 20],
+    ["scale", 0, 1],
+    ["fillRect", 0, 0, 100, 100]
+  ],
+  "gradient one stop": [
+    ["fillStyle", {"linear": [0, 0, 100, 0], "stops": [[0.5, "#0a0"]]}],
+    ["fillRect", 10, 10, 80, 80]
+  ],
+  "gradient no way": [
+    ["fillStyle", {"linear": [50, 50, 50, 50], "stops": [[0, "red"], [1, "blue"]]}],
+    ["fillRect", 10, 10, 80, 80]
+  ],
+  "gradient no stops": [
+    ["fillStyle", {"linear": [0, 0, 100, 0], "stops": []}],
+    ["fillRect", 10, 10, 80, 80]
+  ],
+  "gradient same offset": [
+    ["fillStyle", {"linear": [0, 0, 100, 0], "stops": [[0, "red"], [0.5, "red"], [0.5, "blue"], [1, "cyan"]]}],
+    ["fillRect", 0, 0, 100, 100]
+  ],
+  "gradient clear": [
+    ["fillStyle", {"radial": [50, 50, 0, 50, 50, 50], "stops": [[0, "rgba(255, 200, 0, 1)"], [1, "rgba(255, 200, 0, 0)"]]}],
+    ["fillRect", 0, 0, 100, 100]
+  ],
+  "gradient alpha": [
+    ["globalAlpha", 0.4],
+    ["fillStyle", {"linear": [0, 0, 100, 0], "stops": [[0, "red"], [1, "blue"]]}],
+    ["fillRect", 0, 0, 100, 100]
+  ],
+  "gradient stroke": [
+    ["strokeStyle", {"linear": [0, 0, 100, 0], "stops": [[0, "red"], [1, "blue"]]}],
+    ["lineWidth", 12],
+    ["strokeRect", 20, 20, 60, 60]
+  ],
+  "conic rotated": [
+    ["translate", 50, 50],
+    ["rotate", 0.7],
+    ["scale", 1, 0.5],
+    ["fillStyle", {"conic": [1, 0, 0], "stops": [[0, "red"], [0.3, "lime"], [1, "blue"]]}],
+    ["fillRect", -50, -50, 100, 100]
+  ],
+  "pattern moved": [
+    ["translate", 7, 3],
+    ["rotate", 0.3],
+    ["scale", 2, 2],
+    ["fillStyle", {"pattern": "repeat"}],
+    ["fillRect", 0, 0, 50, 50]
+  ],
+  "pattern transform": [
+    ["fillStyle", {"pattern": "repeat", "transform": [1.5, 0.5, -0.5, 1.5, 10, 5]}],
+    ["fillRect", 0, 0, 100, 100]
+  ],
+  "pattern sharp": [
+    ["imageSmoothingEnabled", false],
+    ["scale", 3, 3],
+    ["fillStyle", {"pattern": "repeat-x"}],
+    ["fillRect", 0, 0, 50, 50]
+  ],
+  "image low down": [
+    ["drawImage", "big", 0, 0, 200, 200, 0, 0, 30, 30],
+    ["drawImage", "big", 0, 0, 200, 200, 40, 0, 50, 50]
+  ],
+  "image medium down": [
+    ["imageSmoothingQuality", "medium"],
+    ["drawImage", "big", 0, 0, 200, 200, 0, 0, 30, 30],
+    ["drawImage", "big", 0, 0, 200, 200, 40, 0, 50, 50]
+  ],
+  "image high down": [
+    ["imageSmoothingQuality", "high"],
+    ["drawImage", "big", 0, 0, 200, 200, 0, 0, 30, 30],
+    ["drawImage", "big", 0, 0, 200, 200, 40, 0, 50, 50]
+  ],
+  "image medium up": [
+    ["imageSmoothingQuality", "medium"],
+    ["drawImage", 0, 0, 12, 12, 0, 0, 100, 100]
+  ],
+  "image high up": [
+    ["imageSmoothingQuality", "high"],
+    ["drawImage", 0, 0, 12, 12, 0, 0, 100, 100]
+  ],
+  "image outside": [
+    ["drawImage", -6, -6, 24, 24, 10, 10, 80, 80]
+  ],
+  "image turned": [
+    ["translate", 50, 50],
+    ["rotate", 0.6],
+    ["drawImage", 0, 0, 12, 12, -30, -30, 60, 60]
+  ],
+  "shadow turned": [
+    ["shadowColor", "rgba(0, 0, 0, 0.8)"],
+    ["shadowBlur", 6],
+    ["shadowOffsetX", 5],
+    ["shadowOffsetY", 8],
+    ["translate", 50, 50],
+    ["rotate", 0.8],
+    ["scale", 2, 1],
+    ["fillStyle", "#e33"],
+    ["fillRect", -12, -20, 24, 40]
+  ],
+  "shadow path lines": [
+    ["shadowColor", "rgba(0, 0, 0, 0.8)"],
+    ["shadowBlur", 6],
+    ["shadowOffsetX", 5],
+    ["shadowOffsetY", 8],
+    ["lineWidth", 6],
+    ["beginPath"],
+    ["moveTo", 10, 10],
+    ["lineTo", 80, 30],
+    ["lineTo", 20, 80],
+    ["stroke"]
+  ],
+  "shadow in clip": [
+    ["beginPath"],
+    ["rect", 0, 0, 60, 60],
+    ["clip"],
+    ["shadowColor", "rgba(0, 0, 0, 0.8)"],
+    ["shadowBlur", 6],
+    ["shadowOffsetX", 5],
+    ["shadowOffsetY", 8],
+    ["fillRect", 20, 20, 30, 30]
+  ],
+  "shadow under blend": [
+    ["shadowColor", "rgba(0, 0, 0, 0.8)"],
+    ["shadowBlur", 6],
+    ["shadowOffsetX", 5],
+    ["shadowOffsetY", 8],
+    ["fillStyle", "#fff"],
+    ["fillRect", 0, 0, 50, 100],
+    ["globalCompositeOperation", "multiply"],
+    ["fillStyle", "#fa0"],
+    ["fillRect", 20, 20, 60, 60]
+  ],
+  "shadow alpha": [
+    ["shadowColor", "rgba(0, 0, 0, 0.8)"],
+    ["shadowBlur", 6],
+    ["shadowOffsetX", 5],
+    ["shadowOffsetY", 8],
+    ["globalAlpha", 0.5],
+    ["fillStyle", "#080"],
+    ["fillRect", 20, 20, 50, 50]
+  ],
+  "filter percent": [
+    ["filter", "brightness(50%) saturate(200%)"],
+    ["fillStyle", "#4af"],
+    ["fillRect", 10, 10, 80, 80]
+  ],
+  "filter em": [
+    ["font", "20px Arial"],
+    ["filter", "blur(.2em)"],
+    ["fillRect", 30, 30, 40, 40]
+  ],
+  "filter shadow": [
+    ["filter", "drop-shadow(red 6px 6px 2px)"],
+    ["fillRect", 20, 20, 40, 40]
+  ],
+  "filter kept": [
+    ["filter", "blur(3px)"],
+    ["filter", "no-such(1)"],
+    ["fillRect", 30, 30, 40, 40]
+  ],
+  "filter none": [
+    ["filter", "blur(3px)"],
+    ["filter", "none"],
+    ["fillRect", 30, 30, 40, 40]
+  ],
+  "filter and shadow": [
+    ["shadowColor", "rgba(0, 0, 0, 0.8)"],
+    ["shadowBlur", 6],
+    ["shadowOffsetX", 5],
+    ["shadowOffsetY", 8],
+    ["filter", "invert(1)"],
+    ["fillStyle", "#0ff"],
+    ["fillRect", 20, 20, 40, 40]
+  ],
+  "copy half": [
+    ["fillStyle", "red"],
+    ["fillRect", 0, 0, 100, 100],
+    ["globalCompositeOperation", "copy"],
+    ["fillStyle", "rgba(0, 0, 255, 0.5)"],
+    ["beginPath"],
+    ["arc", 50, 50, 30, 0, 7],
+    ["fill"]
+  ],
+  "image source-in": [
+    ["beginPath"],
+    ["arc", 50, 50, 40, 0, 7],
+    ["fill"],
+    ["globalCompositeOperation", "source-in"],
+    ["drawImage", 0, 0, 12, 12, 0, 0, 100, 100]
+  ],
+  "clip and source-in": [
+    ["fillStyle", "red"],
+    ["fillRect", 0, 0, 100, 100],
+    ["beginPath"],
+    ["rect", 20, 20, 60, 60],
+    ["clip"],
+    ["globalCompositeOperation", "source-in"],
+    ["fillStyle", "blue"],
+    ["fillRect", 40, 40, 100, 100]
+  ],
+  "reset": [
+    ["translate", 30, 30],
+    ["fillStyle", "red"],
+    ["save"],
+    ["beginPath"],
+    ["rect", 0, 0, 10, 10],
+    ["clip"],
+    ["fillRect", 0, 0, 99, 99],
+    ["reset"],
+    ["fillRect", 50, 50, 30, 30]
+  ],
+  "text baselines": [
+    ["font", "14px Arial"],
+    ["fillStyle", "#000"],
+    ["textBaseline", "top"],
+    ["fillText", "Ag", 2, 50],
+    ["textBaseline", "hanging"],
+    ["fillText", "Ag", 22, 50],
+    ["textBaseline", "middle"],
+    ["fillText", "Ag", 42, 50],
+    ["textBaseline", "ideographic"],
+    ["fillText", "Ag", 62, 50],
+    ["textBaseline", "bottom"],
+    ["fillText", "Ag", 82, 50]
+  ],
+  "text missing family": [
+    ["font", "24px \"No Such Family\""],
+    ["fillText", "Having", 2, 40]
+  ],
+  "text other names": [
+    ["font", "16px Helvetica"],
+    ["fillText", "Helvet", 2, 20],
+    ["font", "16px Times"],
+    ["fillText", "Times", 2, 45],
+    ["font", "16px Courier"],
+    ["fillText", "Courier", 2, 70]
+  ],
+  "text generic": [
+    ["font", "16px sans-serif"],
+    ["fillText", "Sans", 2, 16],
+    ["font", "16px serif"],
+    ["fillText", "Serif", 2, 34],
+    ["font", "16px monospace"],
+    ["fillText", "Mono", 2, 52],
+    ["font", "16px system-ui"],
+    ["fillText", "System", 2, 70],
+    ["font", "16px cursive"],
+    ["fillText", "Curs", 2, 90],
+    ["font", "16px fantasy"],
+    ["fillText", "Fant", 50, 90]
+  ],
+  "text weights": [
+    ["font", "300 16px \"Segoe UI\""],
+    ["fillText", "Light", 2, 16],
+    ["font", "600 16px \"Segoe UI\""],
+    ["fillText", "Semibold", 2, 36],
+    ["font", "900 16px \"Segoe UI\""],
+    ["fillText", "Black", 2, 56],
+    ["font", "500 16px Arial"],
+    ["fillText", "Medium", 2, 76],
+    ["font", "800 16px Arial"],
+    ["fillText", "Heavy", 2, 96]
+  ],
+  "text made bold and slanted": [
+    ["font", "bold 20px Impact"],
+    ["fillText", "Impact", 2, 24],
+    ["font", "italic 20px Impact"],
+    ["fillText", "Impact", 2, 50],
+    ["font", "italic bold 20px \"Segoe UI Symbol\""],
+    ["fillText", "Symbol", 2, 80]
+  ],
+  "text emoji joined": [
+    ["font", "24px Arial"],
+    ["fillText", "👨‍👩‍👧 ❤️", 2, 30],
+    ["fillText", "👍🏽 🇨🇦", 2, 62],
+    ["fillText", "❤ ☀ 1️⃣", 2, 94]
+  ],
+  "text rtl": [
+    ["font", "20px Arial"],
+    ["direction", "rtl"],
+    ["fillText", "שלום abc", 95, 30],
+    ["textAlign", "end"],
+    ["fillText", "مرحبا 12", 5, 60],
+    ["textAlign", "start"],
+    ["fillText", "(a) b!", 95, 90]
+  ],
+  "text word spacing": [
+    ["font", "16px Arial"],
+    ["wordSpacing", "10px"],
+    ["fillText", "a b c", 2, 20],
+    ["letterSpacing", "3px"],
+    ["fillText", "fi fl a", 2, 50],
+    ["wordSpacing", "0px"],
+    ["textAlign", "center"],
+    ["fillText", "mid", 50, 80]
+  ],
+  "text no kerning": [
+    ["font", "30px Arial"],
+    ["fontKerning", "none"],
+    ["fillText", "AVAT", 2, 40],
+    ["fontKerning", "normal"],
+    ["fillText", "AVAT", 2, 80]
+  ],
+  "text gradient condensed": [
+    ["font", "bold 30px Arial"],
+    ["fillStyle", {"linear": [0, 0, 100, 0], "stops": [[0, "red"], [1, "blue"]]}],
+    ["fillText", "Gradient!", 5, 40, 60],
+    ["strokeStyle", {"linear": [0, 0, 100, 0], "stops": [[0, "red"], [1, "blue"]]}],
+    ["strokeText", "Gradient!", 5, 80, 90]
+  ],
+  "text wide pen": [
+    ["font", "bold 40px Arial"],
+    ["lineWidth", 8],
+    ["lineJoin", "round"],
+    ["strokeText", "Hi", 10, 60],
+    ["fillStyle", "#fff"],
+    ["fillText", "Hi", 10, 60]
+  ],
+  "text shadow blur": [
+    ["font", "bold 26px Arial"],
+    ["shadowColor", "#f0f"],
+    ["shadowBlur", 10],
+    ["fillStyle", "#fff"],
+    ["fillText", "Glow", 8, 50]
+  ],
+  "text large": [
+    ["font", "bold 300px Arial"],
+    ["fillText", "a", -30, 120]
+  ],
+  "text turned far": [
+    ["translate", 50, 50],
+    ["rotate", 1.9],
+    ["font", "20px Georgia"],
+    ["fillText", "Turned", -30, 0]
+  ],
+  "text sizes": [
+    ["font", "8px Arial"],
+    ["fillText", "The quick brown", 2, 10],
+    ["font", "9.5px Arial"],
+    ["fillText", "fox jumps over", 2, 24],
+    ["font", "11px Verdana"],
+    ["fillText", "the lazy dog", 2, 40],
+    ["font", "13px \"Segoe UI\""],
+    ["fillText", "0123456789", 2, 60],
+    ["font", "1em Arial"],
+    ["fillText", "one em", 2, 80]
+  ],
+  "text light on dark": [
+    ["fillRect", 0, 0, 100, 100],
+    ["fillStyle", "#fff"],
+    ["font", "14px Arial"],
+    ["fillText", "Light words", 4, 30],
+    ["fillStyle", "#f80"],
+    ["font", "bold 14px \"Segoe UI\""],
+    ["fillText", "Orange", 4, 60]
+  ],
+  "text scripts": [
+    ["font", "18px Arial"],
+    ["fillText", "Привет", 2, 20],
+    ["fillText", "ไทยนี้", 2, 48],
+    ["fillText", "नमस्ते", 2, 74],
+    ["fillText", "한글", 58, 20],
+    ["fillText", "日本", 58, 48]
+  ],
+  "text tabs": [
+    ["font", "16px Arial"],
+    ["fillText", "a\tb\nc", 2, 30]
+  ]
+}

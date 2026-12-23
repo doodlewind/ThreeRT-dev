@@ -51,21 +51,6 @@ fn init() {
         webgpu::gpu::set_error_log(|kind, message| log::error!("WebGPU {kind:?}: {message}"));
         #[cfg(windows)]
         crate::win::init();
-        // fontdb does not search iOS. The simulator's system lives under its runtime root.
-        #[cfg(target_os = "ios")]
-        {
-        let root = std::env::var("SIMULATOR_ROOT").unwrap_or_default();
-        let core = std::path::PathBuf::from(format!("{root}/System/Library/Fonts/Core"));
-        canvas2d::fonts::with_font_system(|fs| {
-            let db = fs.db_mut();
-            for name in ["Helvetica.ttc", "HelveticaNeue.ttc", "Courier.ttc", "Times.ttc", "Fallback.ttf"] {
-                let _ = db.load_font_file(core.join(name));
-            }
-            if db.faces().next().is_none() {
-                db.load_fonts_dir(&core);
-            }
-        });
-        }
     });
 }
 

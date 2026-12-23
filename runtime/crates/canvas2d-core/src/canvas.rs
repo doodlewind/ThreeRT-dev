@@ -1,454 +1,205 @@
-//! A 2D context over one CoreGraphics bitmap context (premultiplied RGBA8, sRGB).
-//!
-//! Coordinate spaces: the CG context's root CTM flips y once, so "device" below means canvas
-//! pixels, y down. The current path is kept in device space (each point transformed by the CTM at
-//! the time it is added, as the canvas spec requires); Path2D objects are kept in their own space
-//! and transformed when used. Clipping lives in the CG graphics state, so canvas `save()` /
-//! `restore()` map onto CG's gstate stack; everything else (paint, line, shadow, composite, font)
-//! is canvas state applied per draw call inside a nested gstate.
+//! A 2D canvas: `CanvasRenderingContext2D`'s state and drawing, by Skia into pixels in memory.
+use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
-use objc2_core_foundation::{CFRetained, CGAffineTransform, CGFloat, CGPoint, CGRect, CGSize};
-use objc2_core_graphics::{
-    CGBitmapContextCreate, CGBlendMode, CGColor, CGContext, CGGradient, CGGradientDrawingOptions, CGImage, CGImageAlphaInfo, CGInterpolationQuality,
-    CGLineCap, CGLineJoin, CGMutablePath, CGPath,
+use skia_safe::{
+    canvas::{SaveLayerRec, SrcRectConstraint},
+    gradient::{shaders, Colors, Interpolation},
+    image_filters, images, path_utils, surfaces, AlphaType, Color4f, ColorType, CubicResampler, Data, FilterMode, ImageInfo, MipmapMode, PathBuilder, PathEffect, PixelGeometry, Point, Rect,
+    SamplingOptions, Shader, SurfaceProps, SurfacePropsFlags, TileMode, M44,
 };
+pub use skia_safe::{BlendMode, PaintCap as LineCap, PaintJoin as LineJoin};
 
-use crate::codec::{premul, srgb, unpremul};
+use crate::filter::{self, color4f, Filter};
 use crate::fonts::{self, Font, ParsedFont};
-use crate::text;
+use crate::path::{finite, rect};
+pub use crate::path::{Mat, Path, IDENTITY};
+use crate::text::{self, Line, Setting};
 
-/// The names the other backend has for these (lib.rs: one face for both).
-pub type Mat = CGAffineTransform;
-pub type LineCap = CGLineCap;
-pub type LineJoin = CGLineJoin;
-/// (A CGBlendMode's number.)
-pub type BlendMode = i32;
-/// What a canvas draws or tiles: a bitmap's pixels as they were when it was taken (`registry::snapshot`).
-pub type Image = CFRetained<CGImage>;
+/// Pixels that do not change: a decoded picture, or a canvas's as they were when it was taken. (A canvas's are only
+/// copied when it is drawn on again.)
+pub type Image = skia_safe::Image;
 
-pub const IDENTITY: CGAffineTransform = CGAffineTransform { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: 0.0, ty: 0.0 };
-
-/// `t1` then `t2`.
-pub fn concat(t1: &CGAffineTransform, t2: &CGAffineTransform) -> CGAffineTransform {
-    CGAffineTransform {
-        a: t1.a * t2.a + t1.b * t2.c,
-        b: t1.a * t2.b + t1.b * t2.d,
-        c: t1.c * t2.a + t1.d * t2.c,
-        d: t1.c * t2.b + t1.d * t2.d,
-        tx: t1.tx * t2.a + t1.ty * t2.c + t2.tx,
-        ty: t1.tx * t2.b + t1.ty * t2.d + t2.ty,
-    }
+fn premultiplied(w: u32, h: u32) -> ImageInfo {
+    ImageInfo::new((w as i32, h as i32), ColorType::RGBA8888, AlphaType::Premul, None)
 }
 
-pub fn apply(t: &CGAffineTransform, x: f64, y: f64) -> (f64, f64) {
-    (t.a * x + t.c * y + t.tx, t.b * x + t.d * y + t.ty)
+/// `ImageData`'s pixels.
+fn unpremultiplied(w: usize, h: usize) -> ImageInfo {
+    ImageInfo::new((w as i32, h as i32), ColorType::RGBA8888, AlphaType::Unpremul, None)
 }
 
-pub fn invert(t: &CGAffineTransform) -> Option<CGAffineTransform> {
-    let det = t.a * t.d - t.b * t.c;
-    if det == 0.0 || !det.is_finite() {
-        return None;
-    }
-    let a = t.d / det;
-    let b = -t.b / det;
-    let c = -t.c / det;
-    let d = t.a / det;
-    Some(CGAffineTransform { a, b, c, d, tx: -(a * t.tx + c * t.ty), ty: -(b * t.tx + d * t.ty) })
+/// An image that owns `data`: premultiplied RGBA8, w x h, rows from the top.
+pub fn image_from_premul(w: u32, h: u32, data: Vec<u8>) -> Option<Image> {
+    images::raster_from_data(&premultiplied(w, h), Data::new_with_owner(data), w as usize * 4)
 }
 
-fn rect(x: f64, y: f64, w: f64, h: f64) -> CGRect {
-    CGRect { origin: CGPoint { x, y }, size: CGSize { width: w, height: h } }
+/// An image of `ImageData` pixels (unpremultiplied RGBA8, w x h). None when the size is empty or the data short.
+pub fn image_from_rgba(w: u32, h: u32, rgba: &[u8]) -> Option<Image> {
+    let mut data = rgba.get(..w as usize * h as usize * 4).filter(|d| !d.is_empty())?.to_vec();
+    for p in data.chunks_exact_mut(4) {
+        for i in 0..3 {
+            p[i] = crate::codec::premul(p[i], p[3]);
+        }
+    }
+    image_from_premul(w, h, data)
 }
 
-// ----------------------------------------------------------------------------------- paths
-
-/// A path under construction, in its own coordinate space.
-pub struct Path {
-    pub cg: CFRetained<CGMutablePath>,
-    /// a subpath is open (there is a current point)
-    pub has_current: bool,
-}
-
-impl Default for Path {
-    fn default() -> Self {
-        Path { cg: CGMutablePath::new(), has_current: false }
-    }
-}
-
-impl Clone for Path {
-    fn clone(&self) -> Self {
-        Path { cg: CGMutablePath::new_copy(Some(&self.cg)).unwrap(), has_current: self.has_current }
-    }
-}
-
-fn finite(v: &[f64]) -> bool {
-    v.iter().all(|x| x.is_finite())
-}
-
-impl Path {
-    pub fn clear(&mut self) {
-        self.cg = CGMutablePath::new();
-        self.has_current = false;
-    }
-    fn current(&self) -> (f64, f64) {
-        let p = CGPath::current_point(Some(&self.cg));
-        (p.x, p.y)
-    }
-    pub fn move_to(&mut self, m: &CGAffineTransform, x: f64, y: f64) {
-        if !finite(&[x, y]) {
-            return;
-        }
-        let (dx, dy) = apply(m, x, y);
-        unsafe { CGMutablePath::move_to_point(Some(&self.cg), std::ptr::null(), dx, dy) };
-        self.has_current = true;
-    }
-    pub fn line_to(&mut self, m: &CGAffineTransform, x: f64, y: f64) {
-        if !finite(&[x, y]) {
-            return;
-        }
-        if !self.has_current {
-            return self.move_to(m, x, y);
-        }
-        let (dx, dy) = apply(m, x, y);
-        unsafe { CGMutablePath::add_line_to_point(Some(&self.cg), std::ptr::null(), dx, dy) };
-    }
-    pub fn quad_to(&mut self, m: &CGAffineTransform, cx: f64, cy: f64, x: f64, y: f64) {
-        if !finite(&[cx, cy, x, y]) {
-            return;
-        }
-        if !self.has_current {
-            self.move_to(m, cx, cy);
-        }
-        let (a, b) = apply(m, cx, cy);
-        let (c, d) = apply(m, x, y);
-        unsafe { CGMutablePath::add_quad_curve_to_point(Some(&self.cg), std::ptr::null(), a, b, c, d) };
-    }
-    #[allow(clippy::too_many_arguments)]
-    pub fn bezier_to(&mut self, m: &CGAffineTransform, c1x: f64, c1y: f64, c2x: f64, c2y: f64, x: f64, y: f64) {
-        if !finite(&[c1x, c1y, c2x, c2y, x, y]) {
-            return;
-        }
-        if !self.has_current {
-            self.move_to(m, c1x, c1y);
-        }
-        let (a, b) = apply(m, c1x, c1y);
-        let (c, d) = apply(m, c2x, c2y);
-        let (e, f) = apply(m, x, y);
-        unsafe { CGMutablePath::add_curve_to_point(Some(&self.cg), std::ptr::null(), a, b, c, d, e, f) };
-    }
-    pub fn close(&mut self) {
-        if self.has_current {
-            CGMutablePath::close_subpath(Some(&self.cg));
-        }
-    }
-    /// Elliptical arc of the unit circle mapped by `m` (CSS/canvas angle semantics).
-    fn arc_unit(&mut self, m: &CGAffineTransform, start: f64, end: f64, ccw: bool) {
-        let (start, end) = canonical_angles(start, end, ccw);
-        let sweep = end - start;
-        let had = self.has_current;
-        if !had {
-            // CGPathAddRelativeArc starts a new subpath at the arc start on an empty path, but a path
-            // that only has closed subpaths still has a "current point"; begin explicitly.
-            let (x, y) = apply(m, start.cos(), start.sin());
-            unsafe { CGMutablePath::move_to_point(Some(&self.cg), std::ptr::null(), x, y) };
-        }
-        unsafe { CGMutablePath::add_relative_arc(Some(&self.cg), m, 0.0, 0.0, 1.0, start, sweep) };
-        self.has_current = true;
-    }
-    #[allow(clippy::too_many_arguments)]
-    pub fn arc(&mut self, m: &CGAffineTransform, x: f64, y: f64, r: f64, start: f64, end: f64, ccw: bool) {
-        self.ellipse(m, x, y, r, r, 0.0, start, end, ccw)
-    }
-    #[allow(clippy::too_many_arguments)]
-    pub fn ellipse(&mut self, m: &CGAffineTransform, x: f64, y: f64, rx: f64, ry: f64, rot: f64, start: f64, end: f64, ccw: bool) {
-        if !finite(&[x, y, rx, ry, rot, start, end]) || rx < 0.0 || ry < 0.0 {
-            return;
-        }
-        if rx == 0.0 || ry == 0.0 {
-            // Degenerate: Chrome draws the line through the arc's end points.
-            let (s, e) = canonical_angles(start, end, ccw);
-            let pt = |a: f64| {
-                let (c, s_) = (a.cos() * rx, a.sin() * ry);
-                (x + c * rot.cos() - s_ * rot.sin(), y + c * rot.sin() + s_ * rot.cos())
-            };
-            let (sx, sy) = pt(s);
-            self.line_to(m, sx, sy);
-            let (ex, ey) = pt(e);
-            self.line_to(m, ex, ey);
-            return;
-        }
-        let local = CGAffineTransform { a: rx * rot.cos(), b: rx * rot.sin(), c: -ry * rot.sin(), d: ry * rot.cos(), tx: x, ty: y };
-        let full = concat(&local, m);
-        self.arc_unit(&full, start, end, ccw);
-    }
-    /// `arcTo` per the canvas spec, computed in the space of `m`'s input (user space).
-    #[allow(clippy::too_many_arguments)]
-    pub fn arc_to(&mut self, m: &CGAffineTransform, x1: f64, y1: f64, x2: f64, y2: f64, r: f64) {
-        if !finite(&[x1, y1, x2, y2, r]) || r < 0.0 {
-            return;
-        }
-        if !self.has_current {
-            self.move_to(m, x1, y1);
-        }
-        let Some(inv) = invert(m) else { return };
-        let (dx, dy) = self.current();
-        let (x0, y0) = apply(&inv, dx, dy);
-        let eq = |a: f64, b: f64, c: f64, d: f64| (a - c).abs() < 1e-9 && (b - d).abs() < 1e-9;
-        if eq(x0, y0, x1, y1) || eq(x1, y1, x2, y2) || r == 0.0 {
-            return self.line_to(m, x1, y1);
-        }
-        let (v1x, v1y) = (x0 - x1, y0 - y1);
-        let (v2x, v2y) = (x2 - x1, y2 - y1);
-        let l1 = v1x.hypot(v1y);
-        let l2 = v2x.hypot(v2y);
-        let cross = v1x * v2y - v1y * v2x;
-        if cross.abs() <= 1e-9 * l1 * l2 {
-            return self.line_to(m, x1, y1);
-        }
-        let (u1x, u1y) = (v1x / l1, v1y / l1);
-        let (u2x, u2y) = (v2x / l2, v2y / l2);
-        let cos = (u1x * u2x + u1y * u2y).clamp(-1.0, 1.0);
-        let half = cos.acos() / 2.0;
-        let dist = r / half.tan();
-        let (t1x, t1y) = (x1 + u1x * dist, y1 + u1y * dist);
-        let (t2x, t2y) = (x1 + u2x * dist, y1 + u2y * dist);
-        let (bx, by) = (u1x + u2x, u1y + u2y);
-        let bl = bx.hypot(by);
-        let cd = r / half.sin();
-        let (cx, cy) = (x1 + bx / bl * cd, y1 + by / bl * cd);
-        let a0 = (t1y - cy).atan2(t1x - cx);
-        let a1 = (t2y - cy).atan2(t2x - cx);
-        let mut delta = a1 - a0;
-        while delta > std::f64::consts::PI {
-            delta -= std::f64::consts::TAU;
-        }
-        while delta < -std::f64::consts::PI {
-            delta += std::f64::consts::TAU;
-        }
-        self.line_to(m, t1x, t1y);
-        let local = CGAffineTransform { a: r, b: 0.0, c: 0.0, d: r, tx: cx, ty: cy };
-        let full = concat(&local, m);
-        unsafe { CGMutablePath::add_relative_arc(Some(&self.cg), &full, 0.0, 0.0, 1.0, a0, delta) };
-    }
-    pub fn rect(&mut self, m: &CGAffineTransform, x: f64, y: f64, w: f64, h: f64) {
-        if !finite(&[x, y, w, h]) {
-            return;
-        }
-        self.move_to(m, x, y);
-        self.line_to(m, x + w, y);
-        self.line_to(m, x + w, y + h);
-        self.line_to(m, x, y + h);
-        self.close();
-    }
-    /// `roundRect` with radii already normalized by the caller: `r` = [tl.x, tl.y, tr.x, tr.y,
-    /// br.x, br.y, bl.x, bl.y] (spec steps up to scaling done in JS).
-    pub fn round_rect(&mut self, m: &CGAffineTransform, x: f64, y: f64, w: f64, h: f64, r: [f64; 8]) {
-        if !finite(&[x, y, w, h]) || !finite(&r) {
-            return;
-        }
-        let [tlx, tly, trx, try_, brx, bry, blx, bly] = r;
-        self.move_to(m, x + tlx, y);
-        self.line_to(m, x + w - trx, y);
-        self.corner(m, x + w - trx, y + try_, trx, try_, -std::f64::consts::FRAC_PI_2);
-        self.line_to(m, x + w, y + h - bry);
-        self.corner(m, x + w - brx, y + h - bry, brx, bry, 0.0);
-        self.line_to(m, x + blx, y + h);
-        self.corner(m, x + blx, y + h - bly, blx, bly, std::f64::consts::FRAC_PI_2);
-        self.line_to(m, x, y + tly);
-        self.corner(m, x + tlx, y + tly, tlx, tly, std::f64::consts::PI);
-        self.close();
-        self.move_to(m, x, y);
-    }
-    fn corner(&mut self, m: &CGAffineTransform, cx: f64, cy: f64, rx: f64, ry: f64, start: f64) {
-        if rx <= 0.0 || ry <= 0.0 {
-            return;
-        }
-        let local = CGAffineTransform { a: rx, b: 0.0, c: 0.0, d: ry, tx: cx, ty: cy };
-        let full = concat(&local, m);
-        unsafe { CGMutablePath::add_relative_arc(Some(&self.cg), &full, 0.0, 0.0, 1.0, start, std::f64::consts::FRAC_PI_2) };
-    }
-    pub fn add_path(&mut self, other: &Path, m: &CGAffineTransform) {
-        unsafe { CGMutablePath::add_path(Some(&self.cg), m, Some(&other.cg)) };
-        if !CGPath::is_empty(Some(&other.cg)) {
-            self.has_current = true;
-        }
-    }
-    /// A copy transformed by `m`.
-    pub fn transformed(&self, m: &CGAffineTransform) -> CFRetained<CGPath> {
-        unsafe { CGPath::new_copy_by_transforming_path(Some(&self.cg), m) }.unwrap_or_else(|| CGPath::new_copy(Some(&self.cg)).unwrap())
-    }
-}
-
-/// Chrome's arc angle canonicalization (start in [0, 2π), sweep per the spec rules).
-fn canonical_angles(start: f64, end: f64, ccw: bool) -> (f64, f64) {
-    use std::f64::consts::TAU;
-    let mut s = start % TAU;
-    if s < 0.0 {
-        s += TAU;
-    }
-    let e = end + (s - start);
-    let new_end = if !ccw && e - s >= TAU {
-        s + TAU
-    } else if ccw && s - e >= TAU {
-        s - TAU
-    } else if !ccw && s > e {
-        s + (TAU - (s - e) % TAU)
-    } else if ccw && s < e {
-        s - (TAU - (e - s) % TAU)
-    } else {
-        e
-    };
-    (s, new_end)
-}
-
-// ----------------------------------------------------------------------------------- paint
-
-pub struct Gradient {
-    pub kind: GradientKind,
-    pub stops: Vec<(f64, [f64; 4])>,
-    pub cg: Option<CFRetained<CGGradient>>,
+/// An image's pixels: premultiplied RGBA8, rows from the top.
+pub(crate) fn image_pixels(image: &Image) -> &[u8] {
+    image.peek_pixels().and_then(|p| p.bytes()).unwrap_or_default()
 }
 
 #[derive(Clone, Copy)]
+pub enum Use2 {
+    Fill,
+    Stroke,
+}
+
+#[derive(Clone, Copy, Debug)]
 pub enum GradientKind {
+    /// From (x, y) to (x, y).
     Linear(f64, f64, f64, f64),
+    /// From the circle (x, y, r) to the circle (x, y, r).
     Radial(f64, f64, f64, f64, f64, f64),
+    /// From an angle about (x, y).
     Conic(f64, f64, f64),
 }
 
-impl GradientKind {
-    /// A conic gradient from `angle` about (x, y).
-    pub fn conic(angle: f64, x: f64, y: f64) -> Self {
-        GradientKind::Conic(angle, x, y)
-    }
+#[derive(Clone, Debug)]
+pub struct Gradient {
+    pub kind: GradientKind,
+    /// Offset and colour, as they were added.
+    pub stops: Vec<(f64, [f64; 4])>,
 }
 
 impl Gradient {
     pub fn new(kind: GradientKind) -> Self {
-        Gradient { kind, stops: Vec::new(), cg: None }
+        Self { kind, stops: Vec::new() }
     }
     pub fn add_stop(&mut self, offset: f64, rgba: [f64; 4]) {
-        // Keep insertion order among equal offsets (stable sort by offset).
-        let at = self.stops.iter().position(|(o, _)| *o > offset).unwrap_or(self.stops.len());
-        self.stops.insert(at, (offset, rgba));
-        self.cg = None;
+        if (0.0..=1.0).contains(&offset) {
+            self.stops.push((offset, rgba));
+        }
     }
-    fn cg(&mut self) -> Option<CFRetained<CGGradient>> {
-        if self.stops.is_empty() {
+    /// None when it paints nothing: no stops, or no way from its start to its end.
+    fn shader(&self) -> Option<Shader> {
+        let mut stops = self.stops.clone();
+        stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if stops.len() == 1 {
+            stops.push(stops[0]);
+        }
+        if stops.is_empty() {
             return None;
         }
-        if self.cg.is_none() {
-            let mut comps: Vec<CGFloat> = Vec::with_capacity(self.stops.len() * 4 + 8);
-            let mut locs: Vec<CGFloat> = Vec::with_capacity(self.stops.len() + 2);
-            for (o, c) in &self.stops {
-                comps.extend_from_slice(c);
-                locs.push(*o);
+        let (at, colors): (Vec<f32>, Vec<Color4f>) = stops.iter().map(|(o, c)| (*o as f32, color4f(*c))).unzip();
+        // (Colours blend as they are written, not premultiplied.)
+        let g = skia_safe::gradient::Gradient::new(Colors::new(&colors, Some(&at), TileMode::Clamp, None), Interpolation::from_flags(0));
+        let p = |x: f64, y: f64| Point::new(x as f32, y as f32);
+        match self.kind {
+            GradientKind::Linear(x0, y0, x1, y1) if (x0, y0) != (x1, y1) => shaders::linear_gradient((p(x0, y0), p(x1, y1)), &g, None),
+            GradientKind::Radial(x0, y0, r0, x1, y1, r1) if (x0, y0, r0) != (x1, y1, r1) => shaders::two_point_conical_gradient((p(x0, y0), r0 as f32), (p(x1, y1), r1 as f32), &g, None),
+            GradientKind::Conic(angle, x, y) => {
+                let turn = skia_safe::Matrix::rotate_deg_pivot(angle.to_degrees() as f32, p(x, y));
+                shaders::sweep_gradient(p(x, y), (0.0, 360.0), &g, Some(&turn))
             }
-            if self.stops.len() == 1 {
-                comps.extend_from_slice(&self.stops[0].1);
-                locs = vec![0.0, 1.0];
-            }
-            self.cg = unsafe { CGGradient::with_color_components(Some(&srgb()), comps.as_ptr(), locs.as_ptr(), locs.len()) };
+            _ => None,
         }
-        self.cg.clone()
     }
 }
 
+/// An image tiled along the axes it repeats on.
+#[derive(Clone)]
 pub struct Pattern {
-    pub image: CFRetained<CGImage>,
-    pub width: f64,
-    pub height: f64,
-    pub repeat_x: bool,
-    pub repeat_y: bool,
-    pub transform: CGAffineTransform,
+    image: Image,
+    repeat_x: bool,
+    repeat_y: bool,
+    transform: Mat,
 }
 
 impl Pattern {
-    /// `image` (width x height pixels) tiled along the axes it repeats on.
-    pub fn new(image: Image, width: u32, height: u32, repeat_x: bool, repeat_y: bool) -> Self {
-        Pattern { image, width: width as f64, height: height as f64, repeat_x, repeat_y, transform: IDENTITY }
+    pub fn new(image: Image, repeat_x: bool, repeat_y: bool) -> Self {
+        Pattern { image, repeat_x, repeat_y, transform: IDENTITY }
     }
     /// The same pattern under another transform (`CanvasPattern.setTransform`).
     pub fn with_transform(&self, transform: Mat) -> Self {
-        Pattern { image: self.image.clone(), width: self.width, height: self.height, repeat_x: self.repeat_x, repeat_y: self.repeat_y, transform }
+        Pattern { transform, ..self.clone() }
     }
 }
 
 #[derive(Clone)]
 pub enum Paint {
-    Color(CFRetained<CGColor>, f64),
-    Gradient(Rc<std::cell::RefCell<Gradient>>),
+    /// Red, green, blue and alpha from 0 to 1, not premultiplied.
+    Color([f64; 4]),
+    Gradient(Rc<RefCell<Gradient>>),
     Pattern(Rc<Pattern>),
 }
 
 impl Paint {
-    pub fn color(r: f64, g: f64, b: f64, a: f64) -> Paint {
-        Paint::Color(CGColor::new_srgb(r, g, b, a), a)
-    }
-    fn is_invisible(&self) -> bool {
-        matches!(self, Paint::Color(_, a) if *a <= 0.0)
+    pub fn color(r: f64, g: f64, b: f64, a: f64) -> Self {
+        Paint::Color([r, g, b, a])
     }
 }
 
-const UNBOUNDED: [i32; 5] = [17, 18, 19, 22, 24]; // copy, source-in, source-out, destination-in, destination-atop
-
-pub fn composite_from_name(name: &str) -> Option<i32> {
+pub fn composite_from_name(name: &str) -> Option<BlendMode> {
+    use BlendMode::*;
     Some(match name {
-        "source-over" => 0,
-        "source-in" => 18,
-        "source-out" => 19,
-        "source-atop" => 20,
-        "destination-over" => 21,
-        "destination-in" => 22,
-        "destination-out" => 23,
-        "destination-atop" => 24,
-        "lighter" | "plus-lighter" => 27,
-        "copy" => 17,
-        "xor" => 25,
-        "multiply" => 1,
-        "screen" => 2,
-        "overlay" => 3,
-        "darken" => 4,
-        "lighten" => 5,
-        "color-dodge" => 6,
-        "color-burn" => 7,
-        "hard-light" => 9,
-        "soft-light" => 8,
-        "difference" => 10,
-        "exclusion" => 11,
-        "hue" => 12,
-        "saturation" => 13,
-        "color" => 14,
-        "luminosity" => 15,
+        "source-over" => SrcOver,
+        "source-in" => SrcIn,
+        "source-out" => SrcOut,
+        "source-atop" => SrcATop,
+        "destination-over" => DstOver,
+        "destination-in" => DstIn,
+        "destination-out" => DstOut,
+        "destination-atop" => DstATop,
+        "lighter" => Plus,
+        "copy" => Src,
+        "xor" => Xor,
+        "multiply" => Multiply,
+        "screen" => Screen,
+        "overlay" => Overlay,
+        "darken" => Darken,
+        "lighten" => Lighten,
+        "color-dodge" => ColorDodge,
+        "color-burn" => ColorBurn,
+        "hard-light" => HardLight,
+        "soft-light" => SoftLight,
+        "difference" => Difference,
+        "exclusion" => Exclusion,
+        "hue" => Hue,
+        "saturation" => Saturation,
+        "color" => Color,
+        "luminosity" => Luminosity,
         _ => return None,
     })
 }
 
 #[derive(Clone)]
 pub struct State {
-    pub ctm: CGAffineTransform,
+    pub ctm: Mat,
     pub fill: Paint,
     pub stroke: Paint,
     pub line_width: f64,
-    pub cap: CGLineCap,
-    pub join: CGLineJoin,
+    pub cap: LineCap,
+    pub join: LineJoin,
     pub miter: f64,
     pub dash: Vec<f64>,
     pub dash_offset: f64,
     pub alpha: f64,
-    pub blend: i32,
+    pub blend: BlendMode,
     pub shadow_x: f64,
     pub shadow_y: f64,
     pub shadow_blur: f64,
-    pub shadow_color: Option<(CFRetained<CGColor>, f64)>,
+    pub shadow_color: [f64; 4],
+    pub filter: Vec<Filter>,
     pub smoothing: bool,
+    /// 0 low, 1 medium, 2 high.
     pub smoothing_quality: u8,
-    pub font: Rc<ParsedFont>,
-    pub resolved: Option<Rc<Font>>,
-    /// 0 start, 1 end, 2 left, 3 right, 4 center
+    font: ParsedFont,
+    resolved: OnceCell<Rc<Font>>,
+    /// 0 start, 1 end, 2 left, 3 right, 4 center.
     pub align: u8,
-    /// 0 alphabetic, 1 top, 2 hanging, 3 middle, 4 ideographic, 5 bottom
+    /// 0 alphabetic, 1 top, 2 hanging, 3 middle, 4 ideographic, 5 bottom.
     pub baseline: u8,
     pub rtl: bool,
     pub letter_spacing: f64,
@@ -456,33 +207,64 @@ pub struct State {
     pub kerning: bool,
 }
 
-thread_local! {
-    static DEFAULT_FONT: Rc<ParsedFont> = Rc::new(fonts::parse_shorthand("10px sans-serif").unwrap());
+impl State {
+    pub fn set_font(&mut self, font: ParsedFont) {
+        self.font = font;
+        self.resolved = OnceCell::new();
+    }
+    pub fn font(&self) -> &ParsedFont {
+        &self.font
+    }
+    fn faces(&self) -> &Font {
+        self.resolved.get_or_init(|| fonts::resolve(&self.font))
+    }
+    fn setting(&self) -> Setting {
+        Setting { rtl: self.rtl, letter: self.letter_spacing, word: self.word_spacing, kerning: self.kerning }
+    }
+    /// How far left of its x a line `width` px wide begins.
+    fn before(&self, width: f64) -> f64 {
+        match (self.align, self.rtl) {
+            (4, _) => width / 2.0,
+            (3, _) | (1, false) | (0, true) => width,
+            _ => 0.0,
+        }
+    }
+    /// How far below its y a line's alphabetic baseline lies.
+    fn below(&self, font: &Font) -> f64 {
+        match self.baseline {
+            1 => font.em.0,
+            2 => font.line.ascent * 0.8,
+            3 => (font.em.0 - font.em.1) / 2.0,
+            4 => -font.line.descent,
+            5 => -font.em.1,
+            _ => 0.0,
+        }
+    }
 }
 
 impl Default for State {
     fn default() -> Self {
-        let black = Paint::color(0.0, 0.0, 0.0, 1.0);
-        State {
+        Self {
             ctm: IDENTITY,
-            fill: black.clone(),
-            stroke: black,
+            fill: Paint::color(0.0, 0.0, 0.0, 1.0),
+            stroke: Paint::color(0.0, 0.0, 0.0, 1.0),
             line_width: 1.0,
-            cap: CGLineCap::Butt,
-            join: CGLineJoin::Miter,
+            cap: LineCap::Butt,
+            join: LineJoin::Miter,
             miter: 10.0,
             dash: Vec::new(),
             dash_offset: 0.0,
             alpha: 1.0,
-            blend: 0,
+            blend: BlendMode::SrcOver,
             shadow_x: 0.0,
             shadow_y: 0.0,
             shadow_blur: 0.0,
-            shadow_color: None,
+            shadow_color: [0.0; 4],
+            filter: Vec::new(),
             smoothing: true,
             smoothing_quality: 0,
-            font: DEFAULT_FONT.with(|f| f.clone()),
-            resolved: None,
+            font: ParsedFont::default(),
+            resolved: OnceCell::new(),
             align: 0,
             baseline: 0,
             rtl: false,
@@ -493,502 +275,375 @@ impl Default for State {
     }
 }
 
-impl State {
-    fn shadow_visible(&self) -> bool {
-        matches!(&self.shadow_color, Some((_, a)) if *a > 0.0) && (self.shadow_blur > 0.0 || self.shadow_x != 0.0 || self.shadow_y != 0.0)
-    }
-    pub fn font(&mut self) -> Rc<Font> {
-        if self.resolved.is_none() {
-            self.resolved = Some(fonts::resolve_parsed(&self.font));
-        }
-        self.resolved.clone().unwrap()
-    }
-    pub fn set_font(&mut self, font: ParsedFont) {
-        self.font = Rc::new(font);
-        self.resolved = None;
-    }
-    pub fn set_shadow_color(&mut self, [r, g, b, a]: [f64; 4]) {
-        self.shadow_color = Some((CGColor::new_srgb(r, g, b, a), a));
-    }
-}
-
-/// What a draw call paints with.
-#[derive(Clone, Copy, PartialEq)]
-enum Use {
-    Fill,
-    Stroke,
-}
-
-// ----------------------------------------------------------------------------------- canvas
-
+/// The clip, and what `save` keeps of it, are the Skia canvas's; the rest of the state is here.
 pub struct Canvas {
-    pub cg: Option<CFRetained<CGContext>>,
-    pub width: u32,
-    pub height: u32,
     pub state: State,
-    pub stack: Vec<State>,
+    stack: Vec<State>,
     pub path: Path,
-    /// set by every call that may change pixels
+    /// Its pixels may have changed since this was last cleared.
     pub dirty: bool,
+    /// None: no pixels (an empty size, or one that cannot be allocated), and nothing is drawn.
+    surface: Option<skia_safe::Surface>,
+}
+
+/// The largest canvas a browser allows, by side and by area.
+const MAX_SIDE: u32 = 32767;
+const MAX_AREA: u64 = 268_435_456;
+
+/// The blend modes that change the canvas where nothing is drawn too.
+fn reaches_everywhere(mode: BlendMode) -> bool {
+    matches!(mode, BlendMode::SrcIn | BlendMode::SrcOut | BlendMode::DstIn | BlendMode::DstATop | BlendMode::Src)
 }
 
 impl Canvas {
-    /// A context drawing into `data` (w×h premultiplied RGBA, already zeroed).
-    pub fn new(data: *mut u8, width: u32, height: u32) -> Canvas {
-        let cg = if width == 0 || height == 0 || data.is_null() {
-            None
-        } else {
-            unsafe { CGBitmapContextCreate(data.cast(), width as usize, height as usize, 8, width as usize * 4, Some(&srgb()), CGImageAlphaInfo::PremultipliedLast.0) }
-        };
-        if let Some(cg) = &cg {
-            // y-down canvas pixels on top of CG's y-up device space
-            CGContext::translate_ctm(Some(cg), 0.0, height as f64);
-            CGContext::scale_ctm(Some(cg), 1.0, -1.0);
-            CGContext::set_should_antialias(Some(cg), true);
-            CGContext::set_interpolation_quality(Some(cg), CGInterpolationQuality::Low);
-            // Outer gstate: canvas save/restore push above this one.
-            CGContext::save_g_state(Some(cg));
+    /// Transparent, in the default state.
+    pub fn new(width: u32, height: u32) -> Self {
+        let fits = width > 0 && height > 0 && width <= MAX_SIDE && height <= MAX_SIDE && width as u64 * height as u64 <= MAX_AREA;
+        // (How strongly text is drawn: a browser's contrast and gamma.)
+        let props = SurfaceProps::new_with_text_properties(SurfacePropsFlags::empty(), PixelGeometry::Unknown, 1.0, 2.2);
+        let mut surface = fits.then(|| surfaces::raster(&premultiplied(width, height), width as usize * 4, Some(&props))).flatten();
+        if let Some(s) = &mut surface {
+            // (Kept below everything the page saves: `reset` goes back to it.)
+            s.canvas().save();
         }
-        Canvas { cg, width, height, state: State::default(), stack: Vec::new(), path: Path::default(), dirty: false }
+        Canvas { state: State::default(), stack: Vec::new(), path: Path::default(), dirty: false, surface }
+    }
+
+    /// Premultiplied RGBA8, rows from the top, without gaps; empty when the canvas has no pixels.
+    pub fn pixels(&self) -> &[u8] {
+        let Some(mut surface) = self.surface.clone() else { return &[] };
+        let Some(bytes) = surface.peek_pixels().and_then(|p| p.bytes()) else { return &[] };
+        // SAFETY: the pixels are the surface's, which `self` holds as well as this second reference to it. They are
+        // written or moved only by drawing, which takes `self` mutably.
+        unsafe { std::slice::from_raw_parts(bytes.as_ptr(), bytes.len()) }
+    }
+
+    /// The canvas as it is now.
+    pub fn image(&self) -> Option<Image> {
+        Some(self.surface.clone()?.image_snapshot())
+    }
+
+    /// Back to a new canvas's state, cleared.
+    pub fn reset(&mut self) {
+        self.state = State::default();
+        self.stack.clear();
+        self.path.clear();
+        self.dirty = true;
+        if let Some(s) = &mut self.surface {
+            let c = s.canvas();
+            c.restore_to_count(1);
+            c.save();
+            c.clear(Color4f::new(0.0, 0.0, 0.0, 0.0));
+        }
     }
 
     pub fn save(&mut self) {
         self.stack.push(self.state.clone());
-        if let Some(cg) = &self.cg {
-            CGContext::save_g_state(Some(cg));
+        if let Some(s) = &mut self.surface {
+            s.canvas().save();
         }
     }
 
     pub fn restore(&mut self) {
-        if let Some(s) = self.stack.pop() {
-            self.state = s;
-            if let Some(cg) = &self.cg {
-                CGContext::restore_g_state(Some(cg));
+        if let Some(state) = self.stack.pop() {
+            self.state = state;
+            if let Some(s) = &mut self.surface {
+                s.canvas().restore();
             }
         }
     }
 
-    /// `ctx.reset()`: clear pixels, state, path and clip.
-    pub fn reset(&mut self) {
-        while !self.stack.is_empty() {
-            self.restore();
+    /// How an image drawn at `scale` times its size (before the transform) is read.
+    fn sampling(&self, scale: (f64, f64)) -> SamplingOptions {
+        let m = &self.state.ctm;
+        let smaller = m.a.hypot(m.b) * scale.0.abs() < 1.0 || m.c.hypot(m.d) * scale.1.abs() < 1.0;
+        match (self.state.smoothing, self.state.smoothing_quality) {
+            (false, _) => SamplingOptions::default(),
+            (_, 0) => SamplingOptions::new(FilterMode::Linear, MipmapMode::None),
+            (_, 2) if !smaller => SamplingOptions::from(CubicResampler::mitchell()),
+            _ => SamplingOptions::new(FilterMode::Linear, MipmapMode::Linear),
         }
-        if let Some(cg) = &self.cg {
-            // drop the clip: back to the root gstate and push a fresh one
-            CGContext::restore_g_state(Some(cg));
-            CGContext::save_g_state(Some(cg));
-        }
-        self.state = State::default();
-        self.path.clear();
-        self.clear_all();
     }
 
-    pub fn clear_all(&mut self) {
-        if let Some(cg) = &self.cg {
-            let data = objc2_core_graphics::CGBitmapContextGetData(Some(cg)) as *mut u8;
-            if !data.is_null() {
-                unsafe { std::ptr::write_bytes(data, 0, self.width as usize * self.height as usize * 4) };
+    fn paint(&self, use_: Use2) -> skia_safe::Paint {
+        let s = &self.state;
+        let mut p = skia_safe::Paint::default();
+        p.set_anti_alias(true);
+        let shader = match if let Use2::Stroke = use_ { &s.stroke } else { &s.fill } {
+            Paint::Color(c) => {
+                p.set_color4f(color4f([c[0], c[1], c[2], c[3] * s.alpha]), None);
+                None
             }
+            Paint::Gradient(g) => Some(g.borrow().shader()),
+            Paint::Pattern(t) => {
+                let tile = |repeat| if repeat { TileMode::Repeat } else { TileMode::Decal };
+                Some(t.image.to_shader((tile(t.repeat_x), tile(t.repeat_y)), self.sampling((t.transform.a.hypot(t.transform.b), t.transform.c.hypot(t.transform.d))), &t.transform.skia()))
+            }
+        };
+        match shader {
+            None => {}
+            Some(None) => {
+                p.set_color4f(Color4f::new(0.0, 0.0, 0.0, 0.0), None);
+            }
+            Some(shader) => {
+                p.set_shader(shader).set_alpha_f(s.alpha as f32);
+            }
+        }
+        if let Use2::Stroke = use_ {
+            p.set_stroke(true).set_stroke_width(s.line_width as f32).set_stroke_cap(s.cap).set_stroke_join(s.join).set_stroke_miter(s.miter as f32);
+            if !s.dash.is_empty() {
+                let dash: Vec<f32> = s.dash.iter().map(|v| *v as f32).collect();
+                p.set_path_effect(PathEffect::dash(&dash, s.dash_offset as f32));
+            }
+        }
+        p
+    }
+
+    /// The one way everything is drawn: its shadow, then `shape` itself, each put on the canvas by the blend mode.
+    /// Straight on it, or, where a filter, the shadow or the blend mode reaches past the shape, by way of a layer.
+    /// `bounds`: the shape's box, in the units it is drawn in, without what a stroke adds.
+    fn draw(&mut self, mut paint: skia_safe::Paint, bounds: impl FnOnce() -> Rect, shape: impl Fn(&skia_safe::Canvas, &skia_safe::Paint)) {
+        let s = &self.state;
+        let Some(surface) = &mut self.surface else { return };
+        if s.ctm.invert().is_none() {
+            return;
         }
         self.dirty = true;
-    }
-
-    fn invertible(&self) -> bool {
-        invert(&self.state.ctm).is_some()
-    }
-
-    /// Run `draw` with the compositing state applied (alpha, blend, shadow), inside a
-    /// transparency layer when the composite op affects pixels outside the shape (copy,
-    /// source-in, …) or when several primitives must share one shadow.
-    fn composite(&mut self, multi_primitive: bool, draw: impl FnOnce(&CGContext, &mut State)) {
-        let Some(cg) = self.cg.clone() else { return };
-        let s = &mut self.state;
-        CGContext::save_g_state(Some(&cg));
-        CGContext::set_alpha(Some(&cg), s.alpha);
-        CGContext::set_blend_mode(Some(&cg), CGBlendMode(s.blend));
-        let shadow = s.shadow_visible();
+        let ctm = s.ctm.skia();
+        let canvas = surface.canvas();
+        let shadow = s.blend != BlendMode::Src && s.shadow_color[3] > 0.0 && (s.shadow_blur > 0.0 || s.shadow_x != 0.0 || s.shadow_y != 0.0);
+        let everywhere = reaches_everywhere(s.blend);
+        let straight = !everywhere && s.filter.is_empty();
+        if straight && !shadow {
+            paint.set_blend_mode(s.blend);
+            canvas.set_matrix(&M44::from(&ctm));
+            shape(canvas, &paint);
+            return;
+        }
+        let mut around = bounds();
+        if paint.style() != skia_safe::PaintStyle::Fill {
+            let out = (s.line_width * s.miter.max(1.5)) as f32;
+            around.outset((out, out));
+        }
+        let mut around = ctm.map_rect(around).0;
+        around.outset((1.0, 1.0));
+        let through = |paint: &skia_safe::Paint, effect| {
+            let mut layer = skia_safe::Paint::default();
+            layer.set_blend_mode(s.blend).set_image_filter(effect);
+            // (Opened in canvas pixels: neither a shadow's offset and blur nor a filter's turn with the transform.)
+            canvas.save();
+            canvas.reset_matrix();
+            let rec = SaveLayerRec::default().paint(&layer);
+            canvas.save_layer(&if everywhere { rec } else { rec.bounds(&around) });
+            canvas.set_matrix(&M44::from(&ctm));
+            shape(canvas, paint);
+            canvas.restore();
+            canvas.restore();
+        };
         if shadow {
-            let (color, _) = s.shadow_color.as_ref().unwrap();
-            // Shadow offsets are in device space (CG's base space is y-up); canvas blur is 2σ, CG's
-            // blur parameter is σ·√2·… — calibrated against Chrome (see SHADOW_BLUR_SCALE).
-            CGContext::set_shadow_with_color(Some(&cg), CGSize { width: s.shadow_x, height: -s.shadow_y }, s.shadow_blur * SHADOW_BLUR_SCALE, Some(color));
-        }
-        let layer = UNBOUNDED.contains(&s.blend) || (shadow && multi_primitive);
-        if layer {
-            unsafe { CGContext::begin_transparency_layer(Some(&cg), None) };
-        }
-        draw(&cg, s);
-        if layer {
-            CGContext::end_transparency_layer(Some(&cg));
-        }
-        CGContext::restore_g_state(Some(&cg));
-        self.dirty = true;
-    }
-
-    fn paint_of(&self, u: Use) -> &Paint {
-        if u == Use::Fill { &self.state.fill } else { &self.state.stroke }
-    }
-
-    /// Fill or stroke a device-space path (`path`) with the current paint.
-    fn draw_path(&mut self, path: &CGPath, u: Use, evenodd: bool) {
-        if !self.invertible() || self.cg.is_none() {
-            return;
-        }
-        let paint = self.paint_of(u).clone();
-        if paint.is_invisible() && !UNBOUNDED.contains(&self.state.blend) {
-            return;
-        }
-        let multi = !matches!(paint, Paint::Color(..));
-        self.composite(multi, |cg, s| {
-            match u {
-                Use::Fill => {
-                    CGContext::add_path(Some(cg), Some(path));
-                    match &paint {
-                        Paint::Color(c, _) => {
-                            CGContext::set_fill_color_with_color(Some(cg), Some(c));
-                            if evenodd { CGContext::eo_fill_path(Some(cg)) } else { CGContext::fill_path(Some(cg)) }
-                        }
-                        _ => {
-                            if evenodd { CGContext::eo_clip(Some(cg)) } else { CGContext::clip(Some(cg)) }
-                            fill_clip_with(cg, &paint, &s.ctm);
-                        }
-                    }
-                }
-                Use::Stroke => {
-                    let inv = invert(&s.ctm).unwrap();
-                    let user = unsafe { CGPath::new_copy_by_transforming_path(Some(path), &inv) };
-                    CGContext::concat_ctm(Some(cg), s.ctm);
-                    CGContext::add_path(Some(cg), user.as_deref());
-                    apply_line_state(cg, s);
-                    match &paint {
-                        Paint::Color(c, _) => {
-                            CGContext::set_stroke_color_with_color(Some(cg), Some(c));
-                            CGContext::stroke_path(Some(cg));
-                        }
-                        _ => {
-                            CGContext::replace_path_with_stroked_path(Some(cg));
-                            CGContext::clip(Some(cg));
-                            if let Some(inv) = invert(&s.ctm) {
-                                CGContext::concat_ctm(Some(cg), inv);
-                            }
-                            fill_clip_with(cg, &paint, &s.ctm);
-                        }
-                    }
-                }
+            let blur = (s.shadow_blur / 2.0) as f32;
+            // (In the shadow's colour from the start: how strongly text is drawn depends on it.)
+            let mut shade = paint.clone();
+            if shade.shader().is_none() && s.filter.is_empty() {
+                let [r, g, b, _] = s.shadow_color;
+                shade.set_color4f(color4f([r, g, b, paint.color4f().a as f64]), None);
             }
-        });
+            through(&shade, image_filters::drop_shadow_only((s.shadow_x as f32, s.shadow_y as f32), (blur, blur), color4f(s.shadow_color), None, filter::chain(&s.filter), None));
+        }
+        if straight {
+            paint.set_blend_mode(s.blend);
+            canvas.set_matrix(&M44::from(&ctm));
+            shape(canvas, &paint);
+        } else {
+            through(&paint, filter::chain(&s.filter));
+        }
+    }
+
+    /// A `Path2D`, or the current path (which is in canvas pixels), in the units of the transform.
+    fn in_user_space(&self, path2d: Option<&Path>, evenodd: bool) -> Option<skia_safe::Path> {
+        match path2d {
+            Some(p) => Some(p.skia(evenodd)),
+            None if self.state.ctm == IDENTITY => Some(self.path.skia(evenodd)),
+            None => Some(self.path.skia(evenodd).make_transform(&self.state.ctm.invert()?.skia())),
+        }
+    }
+
+    fn draw_path(&mut self, path: Option<skia_safe::Path>, use_: Use2) {
+        if let Some(path) = path {
+            self.draw(self.paint(use_), || *path.bounds(), |c, p| {
+                c.draw_path(&path, p);
+            });
+        }
     }
 
     pub fn fill(&mut self, path2d: Option<&Path>, evenodd: bool) {
-        let p = match path2d {
-            Some(p) => p.transformed(&self.state.ctm),
-            None => CGPath::new_copy(Some(&self.path.cg)).unwrap(),
-        };
-        self.draw_path(&p, Use::Fill, evenodd);
+        self.draw_path(self.in_user_space(path2d, evenodd), Use2::Fill);
     }
 
     pub fn stroke(&mut self, path2d: Option<&Path>) {
-        let p = match path2d {
-            Some(p) => p.transformed(&self.state.ctm),
-            None => CGPath::new_copy(Some(&self.path.cg)).unwrap(),
-        };
-        self.draw_path(&p, Use::Stroke, false);
+        self.draw_path(self.in_user_space(path2d, false), Use2::Stroke);
     }
 
     pub fn clip(&mut self, path2d: Option<&Path>, evenodd: bool) {
-        let Some(cg) = self.cg.clone() else { return };
-        let p = match path2d {
-            Some(p) => p.transformed(&self.state.ctm),
-            None => CGPath::new_copy(Some(&self.path.cg)).unwrap(),
+        let path = match path2d {
+            Some(p) => p.skia(evenodd).make_transform(&self.state.ctm.skia()),
+            None => self.path.skia(evenodd),
         };
-        CGContext::add_path(Some(&cg), Some(&p));
-        if CGContext::is_path_empty(Some(&cg)) {
-            // clipping to an empty path clips everything
-            CGContext::clip_to_rect(Some(&cg), rect(0.0, 0.0, 0.0, 0.0));
-        } else if evenodd {
-            CGContext::eo_clip(Some(&cg));
-        } else {
-            CGContext::clip(Some(&cg));
+        if let Some(s) = &mut self.surface {
+            let c = s.canvas();
+            c.reset_matrix();
+            c.clip_path(&path, None, true);
         }
     }
 
+    /// (x, y) in canvas pixels, whatever the transform.
     pub fn is_point_in_path(&self, path2d: Option<&Path>, x: f64, y: f64, evenodd: bool) -> bool {
-        if !finite(&[x, y]) {
-            return false;
-        }
-        // The point is in canvas pixel space (untransformed), the path in device space.
-        let p = match path2d {
-            Some(p) => p.transformed(&self.state.ctm),
-            None => CGPath::new_copy(Some(&self.path.cg)).unwrap(),
-        };
-        unsafe { CGPath::contains_point(Some(&p), std::ptr::null(), CGPoint { x, y }, evenodd) }
+        let Some((path, at)) = self.in_user_space(path2d, evenodd).zip(self.state.ctm.invert().map(|m| m.apply(x, y))) else { return false };
+        finite(&[x, y]) && path.contains((at.0 as f32, at.1 as f32))
     }
 
     pub fn is_point_in_stroke(&self, path2d: Option<&Path>, x: f64, y: f64) -> bool {
-        let Some(inv) = invert(&self.state.ctm) else { return false };
-        if !finite(&[x, y]) {
-            return false;
-        }
-        let user = match path2d {
-            Some(p) => CGPath::new_copy(Some(&p.cg)).unwrap(),
-            None => unsafe { CGPath::new_copy_by_transforming_path(Some(&self.path.cg), &inv) }.unwrap(),
-        };
-        let s = &self.state;
-        let stroked = unsafe { CGPath::new_copy_by_stroking_path(Some(&user), &s.ctm, s.line_width, s.cap, s.join, s.miter) };
-        stroked.is_some_and(|sp| unsafe { CGPath::contains_point(Some(&sp), std::ptr::null(), CGPoint { x, y }, false) })
+        let Some((path, at)) = self.in_user_space(path2d, false).zip(self.state.ctm.invert().map(|m| m.apply(x, y))) else { return false };
+        let mut outline = PathBuilder::new();
+        path_utils::fill_path_with_paint(&path, &self.paint(Use2::Stroke), &mut outline, None, self.state.ctm.skia());
+        finite(&[x, y]) && outline.contains((at.0 as f32, at.1 as f32))
     }
 
     pub fn fill_rect(&mut self, x: f64, y: f64, w: f64, h: f64) {
-        if !finite(&[x, y, w, h]) || w == 0.0 || h == 0.0 {
-            return;
+        if finite(&[x, y, w, h]) && w != 0.0 && h != 0.0 {
+            let r = rect(x, y, w, h);
+            self.draw(self.paint(Use2::Fill), || r, |c, p| {
+                c.draw_rect(r, p);
+            });
         }
-        let mut p = Path::default();
-        p.rect(&self.state.ctm, x, y, w, h);
-        self.draw_path(&p.cg.clone(), Use::Fill, false);
     }
 
     pub fn stroke_rect(&mut self, x: f64, y: f64, w: f64, h: f64) {
-        if !finite(&[x, y, w, h]) || (w == 0.0 && h == 0.0) {
-            return;
-        }
-        let mut p = Path::default();
-        let m = self.state.ctm;
-        if w == 0.0 || h == 0.0 {
-            p.move_to(&m, x, y);
-            p.line_to(&m, x + w, y + h);
-        } else {
-            p.rect(&m, x, y, w, h);
-        }
-        self.draw_path(&p.cg.clone(), Use::Stroke, false);
-    }
-
-    pub fn clear_rect(&mut self, x: f64, y: f64, w: f64, h: f64) {
-        if !finite(&[x, y, w, h]) || !self.invertible() {
-            return;
-        }
-        let Some(cg) = self.cg.clone() else { return };
-        CGContext::save_g_state(Some(&cg));
-        CGContext::concat_ctm(Some(&cg), self.state.ctm);
-        CGContext::set_blend_mode(Some(&cg), CGBlendMode::Clear);
-        CGContext::set_alpha(Some(&cg), 1.0);
-        CGContext::add_rect(Some(&cg), rect(x, y, w, h));
-        CGContext::fill_path(Some(&cg));
-        CGContext::restore_g_state(Some(&cg));
-        self.dirty = true;
-    }
-
-    /// `drawImage` with the source rect already normalized and clipped by the caller.
-    #[allow(clippy::too_many_arguments)]
-    pub fn draw_image(&mut self, img: &CGImage, iw: f64, ih: f64, sx: f64, sy: f64, sw: f64, sh: f64, dx: f64, dy: f64, dw: f64, dh: f64) {
-        if !self.invertible() || sw <= 0.0 || sh <= 0.0 || dw == 0.0 || dh == 0.0 || !finite(&[sx, sy, sw, sh, dx, dy, dw, dh]) {
-            return;
-        }
-        let integral = sx.fract() == 0.0 && sy.fract() == 0.0 && sw.fract() == 0.0 && sh.fract() == 0.0;
-        let whole = sx == 0.0 && sy == 0.0 && sw == iw && sh == ih;
-        let sub = if whole || !integral { None } else { CGImage::with_image_in_rect(Some(img), rect(sx, sy, sw, sh)) };
-        let smoothing = self.state.smoothing;
-        let quality = self.state.smoothing_quality;
-        self.composite(false, |cg, s| {
-            CGContext::concat_ctm(Some(cg), s.ctm);
-            CGContext::set_interpolation_quality(
-                Some(cg),
-                if !smoothing {
-                    CGInterpolationQuality::None
-                } else {
-                    match quality {
-                        2 => CGInterpolationQuality::High,
-                        1 => CGInterpolationQuality::Medium,
-                        _ => CGInterpolationQuality::Low,
-                    }
-                },
-            );
-            // Images are y-up in CG: flip around the destination rect.
-            if let Some(sub) = &sub {
-                CGContext::translate_ctm(Some(cg), dx, dy + dh);
-                CGContext::scale_ctm(Some(cg), 1.0, -1.0);
-                CGContext::draw_image(Some(cg), rect(0.0, 0.0, dw, dh), Some(sub));
-            } else if whole {
-                CGContext::translate_ctm(Some(cg), dx, dy + dh);
-                CGContext::scale_ctm(Some(cg), 1.0, -1.0);
-                CGContext::draw_image(Some(cg), rect(0.0, 0.0, dw, dh), Some(img));
+        if finite(&[x, y, w, h]) && (w != 0.0 || h != 0.0) {
+            let mut path = Path::default();
+            // (Flat: a line, there and not back.)
+            if w == 0.0 || h == 0.0 {
+                path.move_to(&IDENTITY, x, y);
+                path.line_to(&IDENTITY, x + w, y + h);
             } else {
-                // Fractional source rect: clip to the destination and draw the whole image scaled
-                // so the source rect lands on it.
-                CGContext::clip_to_rect(Some(cg), rect(dx.min(dx + dw), dy.min(dy + dh), dw.abs(), dh.abs()));
-                let kx = dw / sw;
-                let ky = dh / sh;
-                let ox = dx - sx * kx;
-                let oy = dy - sy * ky;
-                CGContext::translate_ctm(Some(cg), ox, oy + ih * ky);
-                CGContext::scale_ctm(Some(cg), 1.0, -1.0);
-                CGContext::draw_image(Some(cg), rect(0.0, 0.0, iw * kx, ih * ky), Some(img));
+                path.rect(&IDENTITY, x, y, w, h);
             }
+            self.draw_path(Some(path.skia(false)), Use2::Stroke);
+        }
+    }
+
+    /// Transparent black inside the clip, whatever else the state says.
+    pub fn clear_rect(&mut self, x: f64, y: f64, w: f64, h: f64) {
+        if !finite(&[x, y, w, h]) || self.state.ctm.invert().is_none() {
+            return;
+        }
+        if let Some(s) = &mut self.surface {
+            let mut p = skia_safe::Paint::default();
+            // (To whole pixels: the default paint does not smooth edges, and browsers do not here.)
+            p.set_blend_mode(BlendMode::Clear);
+            let c = s.canvas();
+            c.set_matrix(&M44::from(&self.state.ctm.skia()));
+            c.draw_rect(rect(x, y, w, h), &p);
+            self.dirty = true;
+        }
+    }
+
+    /// `text` (UTF-16) at (x, y), filled or stroked, under the state's font, alignment and baseline; pressed together
+    /// where it is wider than `max_width`.
+    pub fn draw_text(&mut self, text: &[u16], x: f64, y: f64, max_width: Option<f64>, use_: Use2) {
+        if !finite(&[x, y]) || text.is_empty() || max_width.is_some_and(|m| !(m > 0.0 && m.is_finite())) || self.surface.is_none() {
+            return;
+        }
+        let s = &self.state;
+        let font = s.faces();
+        let line = text::line(font, text, s.setting());
+        let k = max_width.filter(|m| line.width > *m).map_or(1.0, |m| m / line.width);
+        let (x, y) = (x - s.before(line.width * k), y + s.below(font));
+        // (Pressed by the transform, as browsers do: the outline and the gradient or pattern are pressed with it.)
+        let (saved, at) = (s.ctm, ((x / k) as f32, y as f32));
+        if k < 1.0 {
+            self.state.ctm = saved.times(&Mat { a: k, ..IDENTITY });
+        }
+        self.draw(self.paint(use_), || line.ink().unwrap_or_default().with_offset(at), |c, p| {
+            for run in &line.runs {
+                c.draw_glyphs_at(&run.glyphs, &run.at[..], at, &run.font, p);
+            }
+            if let Some(dots) = &line.dots {
+                c.draw_path(&dots.with_offset(at), p);
+            }
+        });
+        self.state.ctm = saved;
+    }
+
+    /// `TextMetrics` of `text`: width; actual bounding box left and right; font bounding box ascent and descent;
+    /// actual bounding box ascent and descent; em height ascent and descent; hanging, alphabetic and ideographic
+    /// baseline.
+    pub fn measure_text(&self, text: &[u16]) -> [f64; 12] {
+        let s = &self.state;
+        let font = s.faces();
+        let line: Line = text::line(font, text, s.setting());
+        let (before, below) = (s.before(line.width), s.below(font));
+        let ink = line.ink().unwrap_or_default();
+        let (up, down) = (font.line.ascent, font.line.descent);
+        [
+            line.width,
+            before - ink.left as f64,
+            ink.right as f64 - before,
+            up - below,
+            down + below,
+            -ink.top as f64 - below,
+            ink.bottom as f64 + below,
+            font.em.0 - below,
+            font.em.1 + below,
+            up * 0.8 - below,
+            -below,
+            -down - below,
+        ]
+    }
+
+    /// The rectangle (sx, sy, sw, sh) of `image` into (dx, dy, dw, dh), sizes positive. A source rectangle that
+    /// reaches outside the image is cut to it, and the destination shrinks with it (the specification's rule); nothing
+    /// is drawn of one that lies outside.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_image(&mut self, image: &Image, sx: f64, sy: f64, sw: f64, sh: f64, dx: f64, dy: f64, dw: f64, dh: f64) {
+        if !finite(&[sx, sy, sw, sh, dx, dy, dw, dh]) || !(sw > 0.0 && sh > 0.0) {
+            return;
+        }
+        let cut = |at: f64, size: f64, whole: i32| (at.max(0.0), (at + size).min(whole as f64));
+        let ((x0, x1), (y0, y1)) = (cut(sx, sw, image.width()), cut(sy, sh, image.height()));
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let (kx, ky) = (dw / sw, dh / sh);
+        let from = Rect::new(x0 as f32, y0 as f32, x1 as f32, y1 as f32);
+        let to = rect(dx + (x0 - sx) * kx, dy + (y0 - sy) * ky, (x1 - x0) * kx, (y1 - y0) * ky);
+        let mut p = skia_safe::Paint::default();
+        p.set_anti_alias(true).set_alpha_f(self.state.alpha as f32);
+        let sampling = self.sampling((kx, ky));
+        self.draw(p, || to, |c, p| {
+            c.draw_image_rect_with_sampling_options(image, Some((&from, SrcRectConstraint::Fast)), to, sampling, p);
         });
     }
 
-    /// Unpremultiplied RGBA of a device-space rect into `out` (zeros outside the bitmap).
-    pub fn get_image_data(&self, data: &[u8], sx: i64, sy: i64, sw: usize, sh: usize, out: &mut [u8]) {
-        let (w, h) = (self.width as i64, self.height as i64);
-        for row in 0..sh as i64 {
-            let y = sy + row;
-            let o = &mut out[row as usize * sw * 4..(row as usize + 1) * sw * 4];
-            if y < 0 || y >= h {
-                o.fill(0);
-                continue;
-            }
-            for col in 0..sw as i64 {
-                let x = sx + col;
-                let d = &mut o[col as usize * 4..col as usize * 4 + 4];
-                if x < 0 || x >= w {
-                    d.fill(0);
-                    continue;
-                }
-                let i = ((y * w + x) * 4) as usize;
-                let a = data[i + 3];
-                d[0] = unpremul(data[i], a);
-                d[1] = unpremul(data[i + 1], a);
-                d[2] = unpremul(data[i + 2], a);
-                d[3] = a;
-            }
+    /// The pixels of a rectangle as `ImageData` has them (unpremultiplied RGBA8), written to `out`; what lies outside
+    /// the canvas is transparent black.
+    pub fn get_image_data(&self, sx: i64, sy: i64, sw: usize, sh: usize, out: &mut [u8]) {
+        let out = &mut out[..sw * sh * 4];
+        out.fill(0);
+        let far = |v: i64| v.clamp(-(1 << 30), 1 << 30) as i32;
+        if let Some(mut s) = self.surface.clone().filter(|_| !out.is_empty()) {
+            s.read_pixels(&unpremultiplied(sw, sh), out, sw * 4, (far(sx), far(sy)));
         }
     }
 
-    /// Write unpremultiplied RGBA (`src`, `sw`×`sh`) at (dx, dy), limited to the dirty rect.
-    #[allow(clippy::too_many_arguments)]
-    pub fn put_image_data(&mut self, data: &mut [u8], src: &[u8], sw: usize, sh: usize, dx: i64, dy: i64, dirty: (i64, i64, i64, i64)) {
-        let (mut x0, mut y0, mut x1, mut y1) = dirty;
-        x0 = x0.max(0);
-        y0 = y0.max(0);
-        x1 = x1.min(sw as i64);
-        y1 = y1.min(sh as i64);
-        let (w, h) = (self.width as i64, self.height as i64);
-        for sy in y0..y1 {
-            let ty = dy + sy;
-            if ty < 0 || ty >= h {
-                continue;
-            }
-            for sx in x0..x1 {
-                let tx = dx + sx;
-                if tx < 0 || tx >= w {
-                    continue;
-                }
-                let s = ((sy * sw as i64 + sx) * 4) as usize;
-                let t = ((ty * w + tx) * 4) as usize;
-                let a = src[s + 3];
-                data[t] = premul(src[s], a);
-                data[t + 1] = premul(src[s + 1], a);
-                data[t + 2] = premul(src[s + 2], a);
-                data[t + 3] = a;
-            }
-        }
-        self.dirty = true;
-    }
-
-    /// fillText / strokeText.
-    pub fn draw_text(&mut self, txt: &[u16], x: f64, y: f64, max_width: Option<f64>, u: Use2) {
-        if !finite(&[x, y]) || !self.invertible() || self.cg.is_none() {
-            return;
-        }
-        if let Some(mw) = max_width {
-            if !(mw > 0.0) {
-                return;
-            }
-        }
-        let font = self.state.font();
-        let layout = text::layout(&font, txt, self.state.letter_spacing, self.state.word_spacing, self.state.kerning);
-        if layout.runs.is_empty() {
-            return;
-        }
-        let width = layout.width;
-        let scale_x = match max_width {
-            Some(mw) if mw < width && width > 0.0 => mw / width,
-            _ => 1.0,
-        };
-        let w = width * scale_x;
-        let dx = match (self.state.align, self.state.rtl) {
-            (4, _) => -w / 2.0,
-            (3, _) | (1, false) | (0, true) => -w,
-            _ => 0.0,
-        };
-        let dy = text::baseline_offset(&font, self.state.baseline);
-        let m = concat(&CGAffineTransform { a: scale_x, b: 0.0, c: 0.0, d: 1.0, tx: x + dx, ty: y + dy }, &self.state.ctm);
-        let use_ = if u == Use2::Fill { Use::Fill } else { Use::Stroke };
-        let paint = self.paint_of(use_).clone();
-        self.composite(true, |cg, s| text::draw(cg, s, &layout, &m, &paint, u == Use2::Stroke));
+    /// `ImageData` pixels (unpremultiplied RGBA8, sw x sh) written at (dx, dy), those inside `dirty` (x0, y0, x1, y1);
+    /// no state applies.
+    pub fn put_image_data(&mut self, src: &[u8], sw: usize, sh: usize, dx: i64, dy: i64, dirty: (i64, i64, i64, i64)) {
+        let (x0, y0) = (dirty.0.clamp(0, sw as i64), dirty.1.clamp(0, sh as i64));
+        let (x1, y1) = (dirty.2.clamp(x0, sw as i64), dirty.3.clamp(y0, sh as i64));
+        let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
+        let Some(s) = self.surface.as_mut().filter(|_| w > 0 && h > 0 && src.len() >= sw * sh * 4) else { return };
+        let far = |v: i64| v.clamp(-(1 << 30), 1 << 30) as i32;
+        self.dirty |= s.canvas().write_pixels(&unpremultiplied(w, h), &src[(y0 as usize * sw + x0 as usize) * 4..], sw * 4, (far(dx + x0), far(dy + y0)));
     }
 }
-
-#[derive(Clone, Copy, PartialEq)]
-pub enum Use2 {
-    Fill,
-    Stroke,
-}
-
-/// CG's shadow blur parameter for a canvas `shadowBlur` (Chrome: Gaussian σ = blur / 2).
-pub const SHADOW_BLUR_SCALE: f64 = 1.0;
-
-pub fn apply_line_state(cg: &CGContext, s: &State) {
-    CGContext::set_line_width(Some(cg), s.line_width);
-    CGContext::set_line_cap(Some(cg), s.cap);
-    CGContext::set_line_join(Some(cg), s.join);
-    CGContext::set_miter_limit(Some(cg), s.miter);
-    if !s.dash.is_empty() {
-        unsafe { CGContext::set_line_dash(Some(cg), s.dash_offset, s.dash.as_ptr(), s.dash.len()) };
-    }
-}
-
-/// Paint a gradient or pattern over the current clip. The CTM on entry is canvas pixels (device);
-/// paint coordinates are in user space (`ctm`).
-pub fn fill_clip_with(cg: &CGContext, paint: &Paint, ctm: &CGAffineTransform) {
-    CGContext::concat_ctm(Some(cg), *ctm);
-    match paint {
-        Paint::Color(c, _) => {
-            CGContext::set_fill_color_with_color(Some(cg), Some(c));
-            let b = CGContext::clip_bounding_box(Some(cg));
-            CGContext::fill_rect(Some(cg), b);
-        }
-        Paint::Gradient(g) => {
-            let mut g = g.borrow_mut();
-            let kind = g.kind;
-            let Some(grad) = g.cg() else { return };
-            let ext = CGGradientDrawingOptions::DrawsBeforeStartLocation | CGGradientDrawingOptions::DrawsAfterEndLocation;
-            match kind {
-                GradientKind::Linear(x0, y0, x1, y1) => {
-                    if x0 == x1 && y0 == y1 {
-                        return;
-                    }
-                    CGContext::draw_linear_gradient(Some(cg), Some(&grad), CGPoint { x: x0, y: y0 }, CGPoint { x: x1, y: y1 }, ext);
-                }
-                GradientKind::Radial(x0, y0, r0, x1, y1, r1) => {
-                    if x0 == x1 && y0 == y1 && r0 == r1 {
-                        return;
-                    }
-                    CGContext::draw_radial_gradient(Some(cg), Some(&grad), CGPoint { x: x0, y: y0 }, r0, CGPoint { x: x1, y: y1 }, r1, ext);
-                }
-                GradientKind::Conic(angle, x, y) => {
-                    // CG's conic gradient runs counter-clockwise in its (y-up) space; under our
-                    // y-flip that is clockwise on screen, like canvas. Mirror to keep the angle.
-                    cg.draw_conic_gradient(Some(&grad), CGPoint { x, y }, -angle);
-                }
-            }
-        }
-        Paint::Pattern(p) => {
-            CGContext::concat_ctm(Some(cg), p.transform);
-            if !p.repeat_x || !p.repeat_y {
-                let big = 1e7;
-                let (x0, w) = if p.repeat_x { (-big, 2.0 * big) } else { (0.0, p.width) };
-                let (y0, h) = if p.repeat_y { (-big, 2.0 * big) } else { (0.0, p.height) };
-                CGContext::clip_to_rect(Some(cg), rect(x0, y0, w, h));
-            }
-            // Tiles are drawn y-up: flip so each tile is upright with its top-left at multiples
-            // of the tile size.
-            CGContext::scale_ctm(Some(cg), 1.0, -1.0);
-            if p.repeat_x || p.repeat_y {
-                CGContext::draw_tiled_image(Some(cg), rect(0.0, -p.height, p.width, p.height), Some(&p.image));
-            } else {
-                CGContext::draw_image(Some(cg), rect(0.0, -p.height, p.width, p.height), Some(&p.image));
-            }
-        }
-    }
-}
-

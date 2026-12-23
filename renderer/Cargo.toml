@@ -36,7 +36,7 @@ bevy_mikktspace = "1.0.0"
 # page owns the window and the event loop, and scripts run in the browser's own engine.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The script host's 2D canvas and the HUD draw with the runtime's rasterizer (src/canvas2d.rs). It has no script engine
-# in it and nothing of wgpu: CoreGraphics / CoreText on macOS, tiny-skia + cosmic-text elsewhere.
+# in it and nothing of wgpu: Skia draws, on the CPU.
 canvas2d-core = { package = "threert-canvas2d-core", path = "../runtime/crates/canvas2d-core" }
 # Natively the physics world is stepped by Rapier's parallel solver (decided 2026-11-11), in a
 # pool of its own (src/physics.rs: 4 threads or the performance cores when fewer; THREERT_PHYSICS_THREADS changes it,

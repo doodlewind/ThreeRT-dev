@@ -124,7 +124,6 @@ impl Guest {
                 _ => false,
             };
         if ui.is_empty() && !overlay {
-            pocket_host::ensure_android_fonts();
             let cx = jsc::Context::new("ThreeRT");
             if let Err(e) = install(cx.ctx(), &config, &runtime) {
                 rt::reset_page();

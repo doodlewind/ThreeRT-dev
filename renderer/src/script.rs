@@ -140,7 +140,10 @@ globalThis.btoa = (s) => {
   };
   const STATE = { fillStyle: "#000000", strokeStyle: "#000000", globalAlpha: 1, globalCompositeOperation: "source-over", lineWidth: 1, lineCap: "butt",
     lineJoin: "miter", miterLimit: 10, lineDashOffset: 0, shadowColor: "rgba(0, 0, 0, 0)", shadowBlur: 0, shadowOffsetX: 0, shadowOffsetY: 0,
-    font: "10px sans-serif", textAlign: "start", textBaseline: "alphabetic", imageSmoothingEnabled: true };
+    font: "10px sans-serif", textAlign: "start", textBaseline: "alphabetic", imageSmoothingEnabled: true, imageSmoothingQuality: "low",
+    direction: "inherit", letterSpacing: "0px", wordSpacing: "0px", fontKerning: "auto", filter: "none" };
+  // (What a line of text is measured by.)
+  const TEXT_STATE = ["font", "textAlign", "textBaseline", "direction", "letterSpacing", "wordSpacing", "fontKerning"];
   class Canvas2DContext {
     constructor(canvas) {
       this.canvas = canvas;
@@ -252,7 +255,7 @@ globalThis.btoa = (s) => {
       this._push(maxW === undefined ? ["strokeText", String(text), +x, +y] : ["strokeText", String(text), +x, +y, +maxW]);
     }
     measureText(text) {
-      const v = JSON.parse(__host_text_metrics(this._s.font, String(text), this._s.textAlign));
+      const v = JSON.parse(__host_text_metrics(JSON.stringify(TEXT_STATE.map((key) => [key, this._s[key]])), String(text)));
       return { width: v[0], actualBoundingBoxLeft: v[1], actualBoundingBoxRight: v[2], fontBoundingBoxAscent: v[3], fontBoundingBoxDescent: v[4],
         actualBoundingBoxAscent: v[5], actualBoundingBoxDescent: v[6], emHeightAscent: v[7], emHeightDescent: v[8],
         hangingBaseline: v[9], alphabeticBaseline: v[10], ideographicBaseline: v[11] };
@@ -313,7 +316,9 @@ globalThis.btoa = (s) => {
     miterLimit: (v) => Number.isFinite(v) && v > 0, lineDashOffset: Number.isFinite, shadowColor: (v) => typeof v === "string",
     shadowBlur: (v) => Number.isFinite(v) && v >= 0, shadowOffsetX: Number.isFinite, shadowOffsetY: Number.isFinite,
     textAlign: (v) => ["start", "end", "left", "right", "center"].includes(v), textBaseline: (v) => ["alphabetic", "top", "hanging", "middle", "ideographic", "bottom"].includes(v),
-    imageSmoothingEnabled: (v) => typeof v === "boolean",
+    imageSmoothingEnabled: (v) => typeof v === "boolean", imageSmoothingQuality: (v) => ["low", "medium", "high"].includes(v),
+    direction: (v) => ["ltr", "rtl", "inherit"].includes(v), fontKerning: (v) => ["auto", "normal", "none"].includes(v),
+    letterSpacing: (v) => typeof v === "string", wordSpacing: (v) => typeof v === "string", filter: (v) => typeof v === "string",
   })) {
     Object.defineProperty(Canvas2DContext.prototype, key, {
       get() { return this._s[key]; },
@@ -2135,7 +2140,7 @@ mod tests {
                 canvasWritten: () => Array.from(__host_canvas2d(900, 1, 1, false, new Uint8ClampedArray([9, 8, 7, 255]), "")).join(),
                 canvasNotKept: () => __host_canvas2d(901, 1, 1, false, null, ""),
                 canvasReleased: () => { __host_canvas2d_release(900); return __host_canvas2d(900, 1, 1, false, null, ""); },
-                metrics: () => { const m = JSON.parse(__host_text_metrics("20px sans-serif", "abc", "start")); return m.length === 12 && m[0] > 10; },
+                metrics: () => { const m = JSON.parse(__host_text_metrics('[["font", "20px sans-serif"]]', "abc")); return m.length === 12 && m[0] > 10; },
                 finalization: () => typeof FinalizationRegistry,
                 font: () => __host_font("italic   12px serif") + " | " + __host_font("12 pixels"),
             };

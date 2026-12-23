@@ -1,6 +1,6 @@
 [package]
 name = "threert-pocket-host"
-description = "ThreeRT PocketJS UI host: runtime, JavaScriptCore guest, wgpu display and CoreText text"
+description = "ThreeRT PocketJS UI host: runtime, JavaScriptCore guest, wgpu display and text"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

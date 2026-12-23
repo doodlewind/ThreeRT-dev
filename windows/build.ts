@@ -131,7 +131,8 @@ if (!existsSync(jscLib)) {
   if (windows) run(join(vc, "lib.exe"), ["/nologo", "/machine:x64", `/def:${def}`, `/out:${jscLib}`]);
   else run(join(llvm, "llvm-lib"), ["/machine:x64", `/def:${def}`, `/out:${jscLib}`]);
 }
-// JavaScriptCore's own imports: ICU and the Visual C++ runtime it was built with.
+// JavaScriptCore's own imports: ICU and the Visual C++ runtime it was built with, which threert_android.dll takes too
+// (Skia's built library is linked against the DLLs, and one module has one runtime).
 for (const f of readdirSync(webkit))
   if (/^(JavaScriptCore|icu(dt|in|uc)\d+|msvcp140(_\d)?|vcruntime140(_\d)?)\.dll$/i.test(f)) copyFileSync(join(webkit, f), join(stage, f));
 mkdirSync(join(R, "licenses/webkit"), { recursive: true });
@@ -150,7 +151,7 @@ The Visual C++ runtime DLLs are Microsoft's redistributable files.
 // 3. The native page.
 const dll = join(root, `android/native/target/${target}/release/threert_android.dll`);
 if (!flag("--skip-cargo")) {
-  const rustflags = `--cfg pocket_guest_jsc_linux -C target-feature=+crt-static -C link-arg=${jscLib} -C link-arg=/ignore:4099`;
+  const rustflags = `--cfg pocket_guest_jsc_linux -C link-arg=${jscLib} -C link-arg=/ignore:4099`;
   const manifest = join(root, "android/native/Cargo.toml");
   if (windows) {
     run("cargo", ["build", "--locked", "--release", "--target", target, "--manifest-path", manifest], { env: { ...process.env, RUSTFLAGS: rustflags } });

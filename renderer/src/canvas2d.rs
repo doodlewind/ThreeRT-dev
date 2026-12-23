@@ -3,8 +3,7 @@
 //!
 //! A canvas in a script is a list of commands (script.rs, the prelude's `Canvas2DContext`): each call is recorded, and
 //! the list is run here when its pixels are wanted. What draws is threert-canvas2d-core, the rasterizer the runtime's
-//! pages have too (CoreGraphics / CoreText on macOS; tiny-skia + cosmic-text elsewhere, with dots for text on a machine
-//! that has no font): this file turns the commands into its calls, and CSS colours into numbers.
+//! pages have too (Skia; dots for text on a machine that has no font): this file turns the commands into its calls.
 //!
 //! A script's canvas lives here between its lists (`Canvases`): its pixels, its state (styles, transform, clip, the
 //! saved states), its path and the gradients and patterns it was given, so what is drawn after a read-back goes on
@@ -16,174 +15,42 @@ use std::rc::Rc;
 
 use anyhow::{anyhow, Result};
 use base64::Engine;
-use canvas2d_core::canvas::{composite_from_name, Gradient, GradientKind, LineCap, LineJoin, Mat, Paint, Pattern, Use2};
+use canvas2d_core::canvas::{composite_from_name, image_from_rgba, Canvas, Gradient, GradientKind, LineCap, LineJoin, Mat, Paint, Pattern, Use2, IDENTITY};
+use canvas2d_core::css::{self, parse_color};
 use canvas2d_core::registry::Surface;
-use canvas2d_core::{fonts, image_from_rgba, Draw};
+use canvas2d_core::{filter, fonts};
 use serde_json::{json, Value};
 
-pub fn parse_css_color(raw: &str) -> [f64; 4] {
-    let s = raw.trim().to_ascii_lowercase();
-    if s.is_empty() {
-        return [0.0, 0.0, 0.0, 1.0];
-    }
-    if let Some(hex) = s.strip_prefix('#') {
-        let h = hex.as_bytes();
-        let nib = |b: u8| -> Option<u8> {
-            match b {
-                b'0'..=b'9' => Some(b - b'0'),
-                b'a'..=b'f' => Some(b - b'a' + 10),
-                _ => None,
-            }
-        };
-        match h.len() {
-            3 | 4 => {
-                if let (Some(r), Some(g), Some(b)) = (nib(h[0]), nib(h[1]), nib(h[2])) {
-                    let a = if h.len() == 4 { nib(h[3]).unwrap_or(15) } else { 15 };
-                    return [
-                        (r * 17) as f64 / 255.0,
-                        (g * 17) as f64 / 255.0,
-                        (b * 17) as f64 / 255.0,
-                        (a * 17) as f64 / 255.0,
-                    ];
-                }
-            }
-            6 | 8 => {
-                let byte = |i: usize| Some((nib(h[i])? << 4) | nib(h[i + 1])?);
-                if let (Some(r), Some(g), Some(b)) = (byte(0), byte(2), byte(4)) {
-                    let a = if h.len() == 8 { byte(6).unwrap_or(255) } else { 255 };
-                    return [r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0, a as f64 / 255.0];
-                }
-            }
-            _ => {}
-        }
-    }
-    if let Some(inner) = s
-        .strip_prefix("rgba(")
-        .or_else(|| s.strip_prefix("rgb("))
-        .and_then(|x| x.strip_suffix(')'))
-    {
-        let cleaned = inner.replace('/', " ").replace(',', " ");
-        let parts: Vec<&str> = cleaned.split_whitespace().collect();
-        if parts.len() >= 3 {
-            let chan = |p: &str| -> f64 {
-                if let Some(pct) = p.strip_suffix('%') {
-                    pct.parse::<f64>().unwrap_or(0.0).clamp(0.0, 100.0) / 100.0
-                } else {
-                    p.parse::<f64>().unwrap_or(0.0).clamp(0.0, 255.0) / 255.0
-                }
-            };
-            let a = parts.get(3).map_or(1.0, |p| {
-                if let Some(pct) = p.strip_suffix('%') {
-                    pct.parse::<f64>().unwrap_or(100.0).clamp(0.0, 100.0) / 100.0
-                } else {
-                    p.parse::<f64>().unwrap_or(1.0).clamp(0.0, 1.0)
-                }
-            });
-            return [chan(parts[0]), chan(parts[1]), chan(parts[2]), a];
-        }
-    }
-    if let Some(inner) = s
-        .strip_prefix("hsla(")
-        .or_else(|| s.strip_prefix("hsl("))
-        .and_then(|x| x.strip_suffix(')'))
-    {
-        let cleaned = inner.replace('/', " ").replace(',', " ");
-        let parts: Vec<&str> = cleaned.split_whitespace().collect();
-        if parts.len() >= 3 {
-            let h = parts[0].trim_end_matches("deg").parse::<f64>().unwrap_or(0.0).rem_euclid(360.0) / 360.0;
-            let sat = parts[1].trim_end_matches('%').parse::<f64>().unwrap_or(0.0).clamp(0.0, 100.0) / 100.0;
-            let l = parts[2].trim_end_matches('%').parse::<f64>().unwrap_or(0.0).clamp(0.0, 100.0) / 100.0;
-            let a = parts.get(3).map_or(1.0, |p| {
-                if let Some(pct) = p.strip_suffix('%') {
-                    pct.parse::<f64>().unwrap_or(100.0).clamp(0.0, 100.0) / 100.0
-                } else {
-                    p.parse::<f64>().unwrap_or(1.0).clamp(0.0, 1.0)
-                }
-            });
-            let (r, g, b) = hsl_to_rgb(h, sat, l);
-            return [r, g, b, a];
-        }
-    }
-    match s.as_str() {
-        "transparent" => [0.0, 0.0, 0.0, 0.0],
-        "black" => [0.0, 0.0, 0.0, 1.0],
-        "white" => [1.0, 1.0, 1.0, 1.0],
-        "red" => [1.0, 0.0, 0.0, 1.0],
-        "green" => [0.0, 128.0 / 255.0, 0.0, 1.0],
-        "lime" => [0.0, 1.0, 0.0, 1.0],
-        "blue" => [0.0, 0.0, 1.0, 1.0],
-        "yellow" => [1.0, 1.0, 0.0, 1.0],
-        "cyan" | "aqua" => [0.0, 1.0, 1.0, 1.0],
-        "magenta" | "fuchsia" => [1.0, 0.0, 1.0, 1.0],
-        "orange" => [1.0, 165.0 / 255.0, 0.0, 1.0],
-        "gold" => [1.0, 215.0 / 255.0, 0.0, 1.0],
-        "gray" | "grey" => [128.0 / 255.0, 128.0 / 255.0, 128.0 / 255.0, 1.0],
-        "silver" => [192.0 / 255.0, 192.0 / 255.0, 192.0 / 255.0, 1.0],
-        "pink" => [1.0, 192.0 / 255.0, 203.0 / 255.0, 1.0],
-        "purple" => [128.0 / 255.0, 0.0, 128.0 / 255.0, 1.0],
-        "navy" => [0.0, 0.0, 128.0 / 255.0, 1.0],
-        "teal" => [0.0, 128.0 / 255.0, 128.0 / 255.0, 1.0],
-        "coral" => [1.0, 127.0 / 255.0, 80.0 / 255.0, 1.0],
-        "crimson" => [220.0 / 255.0, 20.0 / 255.0, 60.0 / 255.0, 1.0],
-        "skyblue" => [135.0 / 255.0, 206.0 / 255.0, 235.0 / 255.0, 1.0],
-        _ => [0.0, 0.0, 0.0, 1.0],
-    }
+/// `textAlign`, `textBaseline` and `imageSmoothingQuality` as the rasterizer numbers them.
+const ALIGN: [&str; 5] = ["start", "end", "left", "right", "center"];
+const BASELINE: [&str; 6] = ["alphabetic", "top", "hanging", "middle", "ideographic", "bottom"];
+const QUALITY: [&str; 3] = ["low", "medium", "high"];
+
+fn place(name: Option<&str>, names: &[&str]) -> Option<u8> {
+    names.iter().position(|n| Some(*n) == name).map(|k| k as u8)
 }
 
-fn hsl_to_rgb(h: f64, s: f64, l: f64) -> (f64, f64, f64) {
-    if s == 0.0 {
-        return (l, l, l);
-    }
-    let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s };
-    let p = 2.0 * l - q;
-    let hue = |mut t: f64| {
-        if t < 0.0 {
-            t += 1.0;
-        }
-        if t > 1.0 {
-            t -= 1.0;
-        }
-        if t < 1.0 / 6.0 {
-            p + (q - p) * 6.0 * t
-        } else if t < 0.5 {
-            q
-        } else if t < 2.0 / 3.0 {
-            p + (q - p) * (2.0 / 3.0 - t) * 6.0
-        } else {
-            p
-        }
-    };
-    (hue(h + 1.0 / 3.0), hue(h), hue(h - 1.0 / 3.0))
-}
-
-/// The font of a canvas that was never given one, and of a `font` value that is not a CSS font (which is ignored).
-const DEFAULT_FONT: &str = "10px sans-serif";
-
-/// `textAlign` and `textBaseline` as the rasterizer numbers them.
-fn align_of(name: &str) -> Option<u8> {
-    ["start", "end", "left", "right", "center"].iter().position(|a| *a == name).map(|k| k as u8)
-}
-fn baseline_of(name: &str) -> Option<u8> {
-    ["alphabetic", "top", "hanging", "middle", "ideographic", "bottom"].iter().position(|b| *b == name).map(|k| k as u8)
-}
-
-/// `TextMetrics` of `text` under a CSS font and a `textAlign`, as the twelve numbers of runtime/js/canvas2d.ts: width,
-/// actual left and right, font ascent and descent, actual ascent and descent, em ascent and descent, then the
-/// hanging, alphabetic and ideographic baselines.
-pub fn text_metrics(font: &str, text: &str, align: &str) -> [f64; 12] {
+/// `TextMetrics` of `text` on a new canvas that `cmds` (its font, alignment, spacing...) ran on, as the twelve numbers
+/// of runtime/js/canvas2d.ts: width, actual left and right, font ascent and descent, actual ascent and descent, em
+/// ascent and descent, then the hanging, alphabetic and ideographic baselines.
+fn text_metrics(cmds: &[Value], text: &str) -> [f64; 12] {
     thread_local! {
-        // (A canvas to measure with: a state is what a font is resolved in.)
-        static MEASURE: RefCell<Surface> = RefCell::new(Surface::canvas(1, 1));
+        static MEASURE: RefCell<Canvas> = RefCell::new(Canvas::new(1, 1));
     }
-    MEASURE.with(|s| {
-        let mut s = s.borrow_mut();
-        let Some(mut d) = s.draw() else { return [0.0; 12] };
-        if let Some(f) = fonts::parse_shorthand(font).or_else(|| fonts::parse_shorthand(DEFAULT_FONT)) {
-            d.cv.state.set_font(f);
+    MEASURE.with_borrow_mut(|d| {
+        d.reset();
+        let mut objects = Objects::default();
+        for cmd in cmds {
+            objects.run(d, cmd);
         }
-        d.cv.state.align = align_of(align).unwrap_or(0);
         d.measure_text(&text.encode_utf16().collect::<Vec<u16>>())
     })
+}
+
+/// `text_metrics` of a script's canvas: `cmds_json` is a command list.
+pub fn script_text_metrics(cmds_json: &str, text: &str) -> Result<[f64; 12]> {
+    let cmds: Vec<Value> = serde_json::from_str(cmds_json).map_err(|e| anyhow!("canvas2d commands: {e}"))?;
+    Ok(text_metrics(&cmds, text))
 }
 
 /// The font files of `dir` beside the system's: a canvas's text can ask for their families by name (`add_font_dir`).
@@ -199,7 +66,7 @@ pub fn font_css(font: &str) -> Option<String> {
 
 /// Width of a line of text in CSS pixels under a CSS font.
 pub fn measure_text(font: &str, text: &str) -> f64 {
-    text_metrics(font, text, "start")[0]
+    text_metrics(&[json!(["font", font])], text)[0]
 }
 
 /// Execute a batch of Canvas 2D JSON commands onto a `width x height` unpremultiplied RGBA8 buffer.
@@ -227,13 +94,12 @@ const MAX_SIDE: u32 = 8192;
 fn draw_on(surface: &mut Surface, objects: &mut Objects, base: Option<&[u8]>, cmds: &[Value]) -> Vec<u8> {
     let (w, h) = (surface.width as usize, surface.height as usize);
     let mut out = vec![0u8; w * h * 4];
-    if let Some(mut d) = surface.draw() {
-        if let Some(px) = base.filter(|b| b.len() == w * h * 4) {
-            d.put_image_data(px, w, h, 0, 0, (0, 0, w as i64, h as i64));
-        }
-        for cmd in cmds {
-            objects.run(&mut d, cmd);
-        }
+    let d = surface.canvas_mut();
+    if let Some(px) = base.filter(|b| b.len() == w * h * 4) {
+        d.put_image_data(px, w, h, 0, 0, (0, 0, w as i64, h as i64));
+    }
+    for cmd in cmds {
+        objects.run(d, cmd);
     }
     surface.image_data(0, 0, w, h, &mut out);
     out
@@ -308,25 +174,12 @@ struct Objects {
     patterns: HashMap<u64, Rc<Pattern>>,
 }
 
-/// The canvas's transform followed by `m` (`ctx.transform`): `m` applies to a point first.
-fn concat(ctm: Mat, m: Mat) -> Mat {
-    Mat {
-        a: ctm.a * m.a + ctm.c * m.b,
-        b: ctm.b * m.a + ctm.d * m.b,
-        c: ctm.a * m.c + ctm.c * m.d,
-        d: ctm.b * m.c + ctm.d * m.d,
-        tx: ctm.a * m.tx + ctm.c * m.ty + ctm.tx,
-        ty: ctm.b * m.tx + ctm.d * m.ty + ctm.ty,
-    }
-}
-
 impl Objects {
-    /// `fillStyle` / `strokeStyle`: a CSS colour, `{ grad: id }` or `{ pattern: id }`.
+    /// `fillStyle` / `strokeStyle`: a CSS colour, `{ grad: id }` or `{ pattern: id }`. (None: the style stays as it is.)
     fn paint(&self, v: Option<&Value>) -> Option<Paint> {
         let v = v?;
         if let Some(css) = v.as_str() {
-            let [r, g, b, a] = parse_css_color(css);
-            return Some(Paint::color(r, g, b, a));
+            return parse_color(css).map(Paint::Color);
         }
         if let Some(g) = v.get("grad").and_then(Value::as_u64) {
             return self.gradients.get(&g).cloned().map(Paint::Gradient);
@@ -338,14 +191,14 @@ impl Objects {
     fn gradient(&mut self, id: u64, kind: GradientKind, stops: Option<&Value>) {
         let mut g = Gradient::new(kind);
         for stop in stops.and_then(Value::as_array).into_iter().flatten() {
-            if let (Some(offset), Some(css)) = (stop.get(0).and_then(Value::as_f64), stop.get(1).and_then(Value::as_str)) {
-                g.add_stop(offset.clamp(0.0, 1.0), parse_css_color(css));
+            if let (Some(offset), Some(color)) = (stop.get(0).and_then(Value::as_f64), stop.get(1).and_then(Value::as_str).and_then(parse_color)) {
+                g.add_stop(offset.clamp(0.0, 1.0), color);
             }
         }
         self.gradients.insert(id, Rc::new(RefCell::new(g)));
     }
 
-    fn run(&mut self, d: &mut Draw, cmd: &Value) {
+    fn run(&mut self, d: &mut Canvas, cmd: &Value) {
         let Some(arr) = cmd.as_array() else { return };
         let Some(op) = arr.first().and_then(Value::as_str) else { return };
         let f = |i: usize| arr.get(i).and_then(Value::as_f64).unwrap_or(0.0);
@@ -353,38 +206,38 @@ impl Objects {
         let id = |i: usize| arr.get(i).and_then(Value::as_u64).unwrap_or(0);
         let finite = |from: usize, to: usize| (from..=to).all(|i| f(i).is_finite());
         // (A path's points are placed by the transform of the moment they are added.)
-        let ctm = d.cv.state.ctm;
+        let ctm = d.state.ctm;
         match op {
             // ---- state
-            "save" => d.cv.save(),
-            "restore" => d.cv.restore(),
-            "translate" if finite(1, 2) => d.cv.state.ctm = concat(ctm, Mat { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: f(1), ty: f(2) }),
-            "scale" if finite(1, 2) => d.cv.state.ctm = concat(ctm, Mat { a: f(1), b: 0.0, c: 0.0, d: f(2), tx: 0.0, ty: 0.0 }),
+            "save" => d.save(),
+            "restore" => d.restore(),
+            "translate" if finite(1, 2) => d.state.ctm = ctm.times(&Mat { tx: f(1), ty: f(2), ..IDENTITY }),
+            "scale" if finite(1, 2) => d.state.ctm = ctm.times(&Mat { a: f(1), d: f(2), ..IDENTITY }),
             "rotate" if finite(1, 1) => {
                 let (s, c) = f(1).sin_cos();
-                d.cv.state.ctm = concat(ctm, Mat { a: c, b: s, c: -s, d: c, tx: 0.0, ty: 0.0 });
+                d.state.ctm = ctm.times(&Mat { a: c, b: s, c: -s, d: c, ..IDENTITY });
             }
-            "transform" if finite(1, 6) => d.cv.state.ctm = concat(ctm, Mat { a: f(1), b: f(2), c: f(3), d: f(4), tx: f(5), ty: f(6) }),
-            "setTransform" if finite(1, 6) => d.cv.state.ctm = Mat { a: f(1), b: f(2), c: f(3), d: f(4), tx: f(5), ty: f(6) },
+            "transform" if finite(1, 6) => d.state.ctm = ctm.times(&Mat { a: f(1), b: f(2), c: f(3), d: f(4), tx: f(5), ty: f(6) }),
+            "setTransform" if finite(1, 6) => d.state.ctm = Mat { a: f(1), b: f(2), c: f(3), d: f(4), tx: f(5), ty: f(6) },
             "fillStyle" => {
                 if let Some(p) = self.paint(arr.get(1)) {
-                    d.cv.state.fill = p;
+                    d.state.fill = p;
                 }
             }
             "strokeStyle" => {
                 if let Some(p) = self.paint(arr.get(1)) {
-                    d.cv.state.stroke = p;
+                    d.state.stroke = p;
                 }
             }
             "linearGrad" => self.gradient(id(1), GradientKind::Linear(f(2), f(3), f(4), f(5)), arr.get(6)),
             "radialGrad" => self.gradient(id(1), GradientKind::Radial(f(2), f(3), f(4), f(5), f(6), f(7)), arr.get(8)),
-            "conicGrad" => self.gradient(id(1), GradientKind::conic(f(2), f(3), f(4)), arr.get(5)),
+            "conicGrad" => self.gradient(id(1), GradientKind::Conic(f(2), f(3), f(4)), arr.get(5)),
             // ["pattern", id, width, height, base64 RGBA, repetition, [a, b, c, d, e, f] | null]
             "pattern" => {
                 let (w, h, rep) = (id(2) as u32, id(3) as u32, text(5).unwrap_or("repeat"));
                 let px = text(4).and_then(|b64| base64::engine::general_purpose::STANDARD.decode(b64).ok());
                 if let Some(image) = px.and_then(|px| image_from_rgba(w, h, &px)) {
-                    let mut pattern = Pattern::new(image, w, h, matches!(rep, "repeat" | "repeat-x"), matches!(rep, "repeat" | "repeat-y"));
+                    let mut pattern = Pattern::new(image, matches!(rep, "repeat" | "repeat-x"), matches!(rep, "repeat" | "repeat-y"));
                     let m: Vec<f64> = arr.get(6).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_f64).collect();
                     if let [a, b, c, d, tx, ty] = m[..] {
                         pattern = pattern.with_transform(Mat { a, b, c, d, tx, ty });
@@ -392,28 +245,28 @@ impl Objects {
                     self.patterns.insert(id(1), Rc::new(pattern));
                 }
             }
-            "globalAlpha" if (0.0..=1.0).contains(&f(1)) => d.cv.state.alpha = f(1),
+            "globalAlpha" if (0.0..=1.0).contains(&f(1)) => d.state.alpha = f(1),
             "globalCompositeOperation" => {
                 if let Some(mode) = text(1).and_then(composite_from_name) {
-                    d.cv.state.blend = mode;
+                    d.state.blend = mode;
                 }
             }
-            "lineWidth" if f(1).is_finite() && f(1) > 0.0 => d.cv.state.line_width = f(1),
+            "lineWidth" if f(1).is_finite() && f(1) > 0.0 => d.state.line_width = f(1),
             "lineCap" => {
-                d.cv.state.cap = match text(1) {
+                d.state.cap = match text(1) {
                     Some("round") => LineCap::Round,
                     Some("square") => LineCap::Square,
                     _ => LineCap::Butt,
                 }
             }
             "lineJoin" => {
-                d.cv.state.join = match text(1) {
+                d.state.join = match text(1) {
                     Some("round") => LineJoin::Round,
                     Some("bevel") => LineJoin::Bevel,
                     _ => LineJoin::Miter,
                 }
             }
-            "miterLimit" if f(1).is_finite() && f(1) > 0.0 => d.cv.state.miter = f(1),
+            "miterLimit" if f(1).is_finite() && f(1) > 0.0 => d.state.miter = f(1),
             "setLineDash" => {
                 let mut dash: Vec<f64> = arr.get(1).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_f64).collect();
                 // (A list with a negative or non-finite number is ignored; an odd one counts twice over.)
@@ -424,50 +277,68 @@ impl Objects {
                     if dash.iter().all(|v| *v == 0.0) {
                         dash.clear();
                     }
-                    d.cv.state.dash = dash;
+                    d.state.dash = dash;
                 }
             }
-            "lineDashOffset" if finite(1, 1) => d.cv.state.dash_offset = f(1),
+            "lineDashOffset" if finite(1, 1) => d.state.dash_offset = f(1),
             "shadowColor" => {
-                if let Some(css) = text(1) {
-                    d.cv.state.set_shadow_color(parse_css_color(css));
+                if let Some(color) = text(1).and_then(parse_color) {
+                    d.state.shadow_color = color;
                 }
             }
-            "shadowBlur" if f(1).is_finite() && f(1) >= 0.0 => d.cv.state.shadow_blur = f(1),
-            "shadowOffsetX" if finite(1, 1) => d.cv.state.shadow_x = f(1),
-            "shadowOffsetY" if finite(1, 1) => d.cv.state.shadow_y = f(1),
-            "imageSmoothingEnabled" => d.cv.state.smoothing = arr.get(1).and_then(Value::as_bool).unwrap_or(true),
+            "shadowBlur" if f(1).is_finite() && f(1) >= 0.0 => d.state.shadow_blur = f(1),
+            "shadowOffsetX" if finite(1, 1) => d.state.shadow_x = f(1),
+            "shadowOffsetY" if finite(1, 1) => d.state.shadow_y = f(1),
+            "filter" => {
+                if let Some(f) = text(1).and_then(|v| filter::parse(v, d.state.font().size)) {
+                    d.state.filter = f;
+                }
+            }
+            "imageSmoothingEnabled" => d.state.smoothing = arr.get(1).and_then(Value::as_bool).unwrap_or(true),
+            "imageSmoothingQuality" => {
+                if let Some(q) = place(text(1), &QUALITY) {
+                    d.state.smoothing_quality = q;
+                }
+            }
             "font" => {
                 if let Some(font) = text(1).and_then(fonts::parse_shorthand) {
-                    d.cv.state.set_font(font);
+                    d.state.set_font(font);
                 }
             }
             "textAlign" => {
-                if let Some(a) = text(1).and_then(align_of) {
-                    d.cv.state.align = a;
+                if let Some(a) = place(text(1), &ALIGN) {
+                    d.state.align = a;
                 }
             }
             "textBaseline" => {
-                if let Some(b) = text(1).and_then(baseline_of) {
-                    d.cv.state.baseline = b;
+                if let Some(b) = place(text(1), &BASELINE) {
+                    d.state.baseline = b;
+                }
+            }
+            "direction" => d.state.rtl = text(1) == Some("rtl"),
+            "fontKerning" => d.state.kerning = text(1) != Some("none"),
+            "letterSpacing" | "wordSpacing" => {
+                if let Some(px) = text(1).and_then(|v| css::length(v, d.state.font().size)) {
+                    let spacing = if op == "letterSpacing" { &mut d.state.letter_spacing } else { &mut d.state.word_spacing };
+                    *spacing = px;
                 }
             }
             // ---- paths
-            "beginPath" => d.cv.path.clear(),
-            "closePath" => d.cv.path.close(),
-            "moveTo" => d.cv.path.move_to(&ctm, f(1), f(2)),
-            "lineTo" => d.cv.path.line_to(&ctm, f(1), f(2)),
-            "quadraticCurveTo" => d.cv.path.quad_to(&ctm, f(1), f(2), f(3), f(4)),
-            "bezierCurveTo" => d.cv.path.bezier_to(&ctm, f(1), f(2), f(3), f(4), f(5), f(6)),
-            "arcTo" => d.cv.path.arc_to(&ctm, f(1), f(2), f(3), f(4), f(5)),
-            "arc" => d.cv.path.arc(&ctm, f(1), f(2), f(3), f(4), f(5), arr.get(6).and_then(Value::as_bool).unwrap_or(false)),
-            "ellipse" => d.cv.path.ellipse(&ctm, f(1), f(2), f(3), f(4), f(5), f(6), f(7), arr.get(8).and_then(Value::as_bool).unwrap_or(false)),
-            "rect" => d.cv.path.rect(&ctm, f(1), f(2), f(3), f(4)),
+            "beginPath" => d.path.clear(),
+            "closePath" => d.path.close(),
+            "moveTo" => d.path.move_to(&ctm, f(1), f(2)),
+            "lineTo" => d.path.line_to(&ctm, f(1), f(2)),
+            "quadraticCurveTo" => d.path.quad_to(&ctm, f(1), f(2), f(3), f(4)),
+            "bezierCurveTo" => d.path.bezier_to(&ctm, f(1), f(2), f(3), f(4), f(5), f(6)),
+            "arcTo" => d.path.arc_to(&ctm, f(1), f(2), f(3), f(4), f(5)),
+            "arc" => d.path.arc(&ctm, f(1), f(2), f(3), f(4), f(5), arr.get(6).and_then(Value::as_bool).unwrap_or(false)),
+            "ellipse" => d.path.ellipse(&ctm, f(1), f(2), f(3), f(4), f(5), f(6), f(7), arr.get(8).and_then(Value::as_bool).unwrap_or(false)),
+            "rect" => d.path.rect(&ctm, f(1), f(2), f(3), f(4)),
             // (The eight radii, x then y, of the corners from the top left clockwise.)
             "roundRect" => {
                 let r: Vec<f64> = arr.get(5).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_f64).collect();
                 if let Ok(r) = <[f64; 8]>::try_from(r) {
-                    d.cv.path.round_rect(&ctm, f(1), f(2), f(3), f(4), r);
+                    d.path.round_rect(&ctm, f(1), f(2), f(3), f(4), r);
                 }
             }
             // ---- drawing
@@ -476,7 +347,7 @@ impl Objects {
             "strokeRect" => d.stroke_rect(f(1), f(2), f(3), f(4)),
             "fill" => d.fill(None, text(1) == Some("evenodd")),
             "stroke" => d.stroke(None),
-            "clip" => d.cv.clip(None, text(1) == Some("evenodd")),
+            "clip" => d.clip(None, text(1) == Some("evenodd")),
             "fillText" | "strokeText" => {
                 if let Some(t) = text(1).filter(|t| !t.is_empty()) {
                     let max_width = arr.get(4).and_then(Value::as_f64);
@@ -497,7 +368,7 @@ impl Objects {
                         }
                     }
                     if sw > 0.0 && sh > 0.0 && dw > 0.0 && dh > 0.0 {
-                        d.draw_image(&image, w, h, sx, sy, sw, sh, dx, dy, dw, dh);
+                        d.draw_image(&image, sx, sy, sw, sh, dx, dy, dw, dh);
                     }
                 }
             }
@@ -840,18 +711,20 @@ mod tests {
     }
 
     #[test]
-    fn css_colors_parse_and_fonts_measure() {
-        assert_eq!(parse_css_color("#ff8000"), [1.0, 128.0 / 255.0, 0.0, 1.0]);
-        assert_eq!(parse_css_color("rgba(0, 255, 128, 0.5)"), [0.0, 1.0, 128.0 / 255.0, 0.5]);
+    fn fonts_measure() {
         let small = measure_text("12px sans-serif", "海风A1");
         let large = measure_text("italic bold 36px 'PingFang SC', sans-serif", "海风A1");
         assert!(small > 12.0 && large > 2.0 * small, "{small} {large}");
         // (A value that is not a CSS font measures as the default font does.)
-        assert_eq!(measure_text("no such thing", "abc"), measure_text(DEFAULT_FONT, "abc"));
-        let m = text_metrics("20px sans-serif", "Mg", "center");
+        assert_eq!(measure_text("no such thing", "abc"), measure_text("10px sans-serif", "abc"));
+        let m = text_metrics(&[json!(["font", "20px sans-serif"]), json!(["textAlign", "center"])], "Mg");
         // (The actual box is the ink's: within the advance, about its middle.)
         assert!((m[1] - m[0] / 2.0).abs() < 0.15 * m[0] && (m[2] - m[0] / 2.0).abs() < 0.15 * m[0], "centred text extends about half its width each way: {m:?}");
         assert!(m[3] > 0.0 && m[4] > 0.0, "the font's ascent and descent: {m:?}");
+        let set = |cmd: Value| text_metrics(&[json!(["font", "20px sans-serif"]), cmd], "a b");
+        let plain = set(json!(["filter", "none"]));
+        assert!((set(json!(["letterSpacing", "2px"]))[0] - plain[0] - 6.0).abs() < 1e-3 && (set(json!(["wordSpacing", "0.5em"]))[0] - plain[0] - 10.0).abs() < 1e-3, "spacing");
+        assert!(set(json!(["textBaseline", "top"]))[5] < 1.0 && plain[5] > 5.0, "the ink's top is measured from the baseline asked for");
     }
 
     #[test]
@@ -919,11 +792,11 @@ mod tests {
         assert_eq!((at(&px, 128, 100, 0), at(&px, 128, 101, 0), at(&px, 128, 102, 1)), ([0, 0, 255, 255], [255, 255, 0, 255], [255, 255, 0, 255]), "the pattern");
         assert_eq!((at(&px, 128, 104, 28), at(&px, 128, 112, 28)[3]), ([255, 0, 0, 255], 0), "the image, cut to its source");
         assert_eq!(at(&px, 128, 4, 60), [0x20, 0x40, 0x60, 255], "multiply over the pixels the canvas began with");
-        // (Only CoreGraphics paints a conic gradient; the other rasterizer leaves it out, and the fill with it.)
-        if cfg!(target_os = "macos") {
-            let (right, left) = (at(&px, 128, 126, 49), at(&px, 128, 98, 49));
-            assert!(right[0] > 200 && right[2] < 60 && left[2] > 200 && left[0] < 60, "the conic gradient: {right:?} {left:?}");
-        }
+        let (right, left) = (at(&px, 128, 126, 49), at(&px, 128, 98, 49));
+        assert!(right[0] > 200 && right[2] < 60 && left[2] > 200 && left[0] < 60, "the conic gradient: {right:?} {left:?}");
+        // A filter, and values that are none of what the property takes, which change nothing.
+        let px = rasterize_cmds(8, 8, None, json!([["fillStyle", "#ffffff"], ["fillStyle", "no such colour"], ["filter", "invert(1)"], ["filter", "no such filter"], ["fillRect", 0, 0, 8, 8]]).as_array().unwrap());
+        assert_eq!(at(&px, 8, 4, 4), [0, 0, 0, 255], "white, inverted");
     }
 
     /// A script's canvas goes on from one command list to the next: its pixels, its state (here a style, a transform
