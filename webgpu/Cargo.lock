@@ -3665,6 +3665,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "threert-saves"
+version = "0.1.0"
+dependencies = [
+ "threert-jsc",
+]
+
+[[package]]
 name = "threert-webgpu"
 version = "0.1.0"
 dependencies = [
@@ -3691,6 +3698,7 @@ dependencies = [
  "threert-canvas2d",
  "threert-jsc",
  "threert-rt",
+ "threert-saves",
  "threert-webgpu",
  "wgpu",
  "windows",

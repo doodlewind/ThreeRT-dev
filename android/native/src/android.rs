@@ -275,6 +275,8 @@ impl Page {
         if let Ok(c) = self.guest.ctx() {
             let _ = call(c, "windowEvent", &[c.str("visibility"), c.num(0.0)]);
         }
+        // (The system may end a process in the background without another word.)
+        saves::flush();
         self.paused = audio::suspend_for_background();
         self.cache.flush();
         webgpu::end_window_frame();
@@ -715,6 +717,7 @@ pub extern "system" fn Java_dev_threert_play_NativeHost_brotliFile<'j>(
 pub extern "system" fn Java_dev_threert_play_NativeHost_stop(mut env: EnvUnowned, _: JClass) {
     env.with_env(|_| -> jni::errors::Result<()> {
         drop(PAGE.take());
+        saves::flush();
         crate::memory::reset();
         take_messages();
         Ok(())

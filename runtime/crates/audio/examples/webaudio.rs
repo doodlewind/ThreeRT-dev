@@ -35,8 +35,7 @@ fn main() {
     sys.set(c, "now", c.function(|c, _, _| Ok(c.num(rt::page_now()))));
     sys.set(c, "log", log);
     sys.set(c, "locale", c.function(|c, _, _| Ok(c.str("en-US"))));
-    sys.set(c, "storageGet", c.function(|c, _, _| Ok(c.null())));
-    for name in ["wakeAt", "requestFrame", "navigate", "storageSet", "randomBytes"] {
+    for name in ["wakeAt", "requestFrame", "navigate", "randomBytes"] {
         sys.set(c, name, c.function(|c, _, a| Ok(a.first().copied().unwrap_or_else(|| c.undefined()))));
     }
     let console = c.object();

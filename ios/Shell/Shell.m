@@ -405,12 +405,14 @@ static void Sink(const char *message, void *context) {
         NSString *game = [[NSString alloc] initWithData:code encoding:NSUTF8StringEncoding];
         if (!runtime || !three || !game) { self->_started = NO; [self fail:@"The app is missing its runtime"]; return; }
         NSString *title = self->_app[@"name"] ?: @"Game";
+        NSString *support = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject;
         NSMutableDictionary *boot = [@{
             @"platform": @"ios",
             @"game": @{@"slug": @"app", @"title": title, @"input": self->_app[@"input"] ?: @{}},
             @"url": Page, @"title": title, @"tune": @"handheld", @"resolution": @(self->_drawable.height),
             @"lang": NSLocale.preferredLanguages.firstObject ?: @"en-US",
-            @"storage": [NSUserDefaults.standardUserDefaults stringForKey:@"storage"] ?: @"{}",
+            // Where the page library keeps what the game saves (its localStorage).
+            @"saves": @{@"folder": [support stringByAppendingPathComponent:@"Saves"], @"game": @"app"},
             @"input": @{@"capabilities": caps, @"mode": mode, @"scheme": scheme},
         } mutableCopy];
         if (self->_dev) boot[@"devServer"] = self->_dev;
@@ -505,7 +507,6 @@ static void Sink(const char *message, void *context) {
     NSString *type = m[@"type"];
     if ([type isEqualToString:@"fetch"]) [self fetch:m];
     else if ([type isEqualToString:@"abort"]) { [_tasks[m[@"id"]] cancel]; [_tasks removeObjectForKey:m[@"id"]]; }
-    else if ([type isEqualToString:@"storage"]) [NSUserDefaults.standardUserDefaults setObject:m[@"value"] forKey:@"storage"];
     else if ([type isEqualToString:@"error"]) dispatch_async(dispatch_get_main_queue(), ^{ [self fail:m[@"message"] ?: @"The game stopped"]; });
 }
 

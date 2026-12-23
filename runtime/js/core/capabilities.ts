@@ -50,6 +50,9 @@ export type RendererFeature =
  */
 export type AudioFeature = "output" | "graph" | "spatial" | "convolution" | "analyser" | "decode" | (string & {});
 
+/** What becomes of a page's `localStorage`: `"local"` (it has one), `"persistent"` (which is there on the next visit). */
+export type StorageFeature = "local" | "persistent" | (string & {});
+
 export type ComputeBackendId =
   | "webgpu-compute"
   | "metal-compute"
@@ -182,6 +185,8 @@ export interface ThreeRTCapabilitiesSnapshot {
   readonly os: readonly string[];
   /** what Web Audio can do here; empty on a host without it */
   readonly audio: readonly AudioFeature[];
+  /** what a game can keep here; without `"persistent"`, only until the page ends */
+  readonly storage: readonly StorageFeature[];
 }
 
 export interface ThreeRTRuntimeAPI {
@@ -190,6 +195,7 @@ export interface ThreeRTRuntimeAPI {
   setPlatform(platform: PlatformId): void;
   setComputeCapabilities(caps: ComputeCapabilities): void;
   setAudioFeatures(features: readonly AudioFeature[]): void;
+  setStorageFeatures(features: readonly StorageFeature[]): void;
   /**
    * Advertise an unbundled renderer descriptor (e.g. `installed: false, bundleId: "threert-path"`)
    * without linking or loading any of its implementation code.
@@ -248,6 +254,16 @@ function detectAudioFeatures(): readonly AudioFeature[] {
   const g = globalThis as Record<string, unknown>;
   if (g.__native || typeof g.AudioContext !== "function") return [];
   return ["output", "graph", "spatial", "convolution", "analyser", "decode"];
+}
+
+/** A browser's page keeps what it stores, unless it is refused storage altogether; a native host says. */
+function detectStorageFeatures(): readonly StorageFeature[] {
+  const g = globalThis as Record<string, unknown>;
+  try {
+    return g.__native || !g.localStorage ? [] : ["local", "persistent"];
+  } catch {
+    return [];
+  }
 }
 
 /** A failed match permits the host to try another build. Invalid metadata does not. */
@@ -340,6 +356,7 @@ export function createThreeRTRuntime(initialPlatform?: PlatformId): ThreeRTRunti
   let platform: PlatformId = initialPlatform ?? detectDefaultPlatform();
   let computeCaps: ComputeCapabilities = { backend: "js-fallback", workers: 1 };
   let audioFeatures: readonly AudioFeature[] = detectAudioFeatures();
+  let storageFeatures: readonly StorageFeature[] | undefined;
 
   const plugins = new Map<RendererId, RendererPlugin<any>>();
   const advertised = new Map<RendererId, RendererDescriptor>();
@@ -450,6 +467,7 @@ export function createThreeRTRuntime(initialPlatform?: PlatformId): ThreeRTRunti
         extensions: [...extensionsMap.values()].map((e) => ({ id: e.id, slot: e.slot })),
         os: [...(api.os?.providers ?? [])],
         audio: [...audioFeatures],
+        storage: [...storageFeatures ?? detectStorageFeatures()],
       };
     },
     setPlatform(next) {
@@ -460,6 +478,9 @@ export function createThreeRTRuntime(initialPlatform?: PlatformId): ThreeRTRunti
     },
     setAudioFeatures(features) {
       audioFeatures = [...features];
+    },
+    setStorageFeatures(features) {
+      storageFeatures = [...features];
     },
     advertiseRenderer(descriptor) {
       advertised.set(descriptor.id, { ...descriptor, installed: false });

@@ -8,7 +8,7 @@
 //! SwapChainPanel on DirectX 12 instead (win.rs).
 //!
 //! Every call returns NULL or an error message to free with threert_free. The
-//! messages a call's JS posted (fetch, storage, status…) reach the sink, as
+//! messages a call's JS posted (fetch, status…) reach the sink, as
 //! JSON strings, before the call returns.
 use super::{Guest, Viewport, advance, call, dispatch, take_messages};
 use std::{
@@ -263,7 +263,7 @@ pub extern "C" fn threert_set_sink(sink: Sink, context: *mut c_void) {
 }
 
 /// Opens a page on the layer: `width`×`height` drawable pixels, `scale` pixels
-/// per logical pixel. `boot` is the page's JSON (game, url, input, storage…),
+/// per logical pixel. `boot` is the page's JSON (game, url, input, saves…),
 /// `runtime` the runtime bundle (runtime.js).
 #[unsafe(no_mangle)]
 pub extern "C" fn threert_start(
@@ -366,7 +366,12 @@ pub extern "C" fn threert_visible(visible: bool) -> *mut c_char {
     invoke(|| {
         operate(|page| {
             let c = page.guest.ctx()?;
-            call(c, "windowEvent", &[c.str("visibility"), c.num(if visible { 1.0 } else { 0.0 })])
+            let told = call(c, "windowEvent", &[c.str("visibility"), c.num(if visible { 1.0 } else { 0.0 })]);
+            if !visible {
+                // (The system may end a process in the background without another word.)
+                saves::flush();
+            }
+            told
         })
     })
 }
@@ -375,6 +380,7 @@ pub extern "C" fn threert_visible(visible: bool) -> *mut c_char {
 #[unsafe(no_mangle)]
 pub extern "C" fn threert_stop() {
     drop(PAGE.take());
+    saves::flush();
     take_messages();
 }
 

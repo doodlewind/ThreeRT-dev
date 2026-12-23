@@ -170,7 +170,6 @@ public sealed class Page
     DispatcherQueueTimer? progress;
     long receivedAtStart;
     int frames, shown;
-    bool storageDirty;
     /// The page answered the ray tracing switch: the next frame on screen has the change.
     bool rayFramePending;
     long rayReportAt;
@@ -264,7 +263,6 @@ public sealed class Page
         }
         progress?.Stop();
         progress = null;
-        SaveStorage();
         // Before the stop, which waits for the frame being drawn: the person closed it, however long that takes.
         ClientFacts.Kept.End();
         if (started) Native.threert_stop();
@@ -306,7 +304,6 @@ public sealed class Page
         try { return File.ReadAllText(Path.Combine(Program.Resources, "page", name)); } catch { return null; }
     }
 
-    string StorageKey => Launch?.Id ?? "";
     bool RayTracingWanted => State.RayLocked || Preferences.Shared.RayTracing;
 
     void Start()
@@ -344,7 +341,8 @@ public sealed class Page
             ["preset"] = "original",
             ["frameLatency"] = 2,
             ["tune"] = hybrid ? "stock" : "handheld",
-            ["storage"] = Preferences.Shared.Storage.GetValueOrDefault(StorageKey, "{}"),
+            // Where the page library keeps what the title saves (its localStorage), by its library id.
+            ["saves"] = new JsonObject { ["folder"] = Path.Combine(Paths.Support, "Saves"), ["game"] = launch.Id },
             ["companion"] = false,
             ["lang"] = System.Globalization.CultureInfo.CurrentUICulture.Name is { Length: > 0 } lang ? lang : "en-US",
             ["desktop"] = "windows",
@@ -406,7 +404,6 @@ public sealed class Page
             ui?.TryEnqueue(State.RayFrame);
         }
         if (diagnostic && frames % 120 == 0) Log.Write($"frames {frames} presented {shown}");
-        if (frames % 120 == 0) SaveStorage();
         if (presented != 0) Reveal();
     }
 
@@ -566,9 +563,6 @@ public sealed class Page
             case "abort":
                 if (J.I(m["id"]) is { } abort) resources?.Abort(abort);
                 break;
-            case "storage":
-                if (J.S(m["value"]) is { } value && value.Length < 1 << 20) { Preferences.Shared.Storage[StorageKey] = value; storageDirty = true; }
-                break;
             case "error":
                 var reason = J.S(m["message"]) ?? "The game stopped";
                 ui?.TryEnqueue(() => Fail(reason));
@@ -606,13 +600,6 @@ public sealed class Page
                 if (diagnostic) Log.Write("diagnostic: " + text);
                 break;
         }
-    }
-
-    void SaveStorage()
-    {
-        if (!storageDirty) return;
-        storageDirty = false;
-        Preferences.Shared.Save();
     }
 
     /// The switch (the pill, Ctrl+Shift+T, Settings): one preference for every hybrid project; a running one follows it.

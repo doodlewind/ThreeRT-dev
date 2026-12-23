@@ -4,6 +4,7 @@
 use jsc::{Ctx, Value};
 use pocket_host::{HostConfig, UiHost};
 use std::cell::{Cell, RefCell};
+use std::path::Path;
 
 #[cfg(any(target_os = "android", target_os = "ios", target_os = "macos", windows, test))]
 mod acquire;
@@ -231,12 +232,13 @@ fn install(c: Ctx, boot: &serde_json::Value, runtime: &str) -> Result<(), String
     let native = c.object();
     let sys = c.object();
     global.set(c, "__native", native);
-    // Cache and storage directories belong to the host. Exclude them
-    // from the JSON visible to the guest.
+    // Cache, database and save directories belong to the host. Exclude
+    // them from the JSON visible to the guest.
     let mut public_boot = boot.clone();
     if let Some(values) = public_boot.as_object_mut() {
         values.remove("cacheDir");
         values.remove("databaseDir");
+        values.remove("saves");
     }
     global.set(c, "__boot", c.json(&public_boot.to_string()));
     native.set(c, "sys", sys);
@@ -250,7 +252,6 @@ fn install(c: Ctx, boot: &serde_json::Value, runtime: &str) -> Result<(), String
     );
 
     let lang = boot["lang"].as_str().unwrap_or("en-US").to_owned();
-    let storage = boot["storage"].as_str().map(str::to_owned);
     let def = |name, f| sys.set(c, name, f);
     def("now", c.function(|c, _, _| Ok(c.num(rt::page_now()))));
     def(
@@ -297,21 +298,11 @@ fn install(c: Ctx, boot: &serde_json::Value, runtime: &str) -> Result<(), String
         }),
     );
     def("locale", c.function(move |c, _, _| Ok(c.str(&lang))));
-    // Java scopes a single storage snapshot to the validated launch origin.
-    // Never let a game supply a filesystem path or access another origin's data.
-    def(
-        "storageGet",
-        c.function(move |c, _, _| Ok(storage.as_deref().map(|s| c.str(s)).unwrap_or_else(|| c.null()))),
-    );
-    def(
-        "storageSet",
-        c.function(|c, _, a| {
-            if let Some(value) = a.get(1) {
-                post(serde_json::json!({"type":"storage","value":value.to_string(c)}).to_string())?;
-            }
-            Ok(c.undefined())
-        }),
-    );
+    // The game's localStorage. The shell says where its saves are and the name it knows this game by; a page never
+    // supplies a path or a name. A launch without them (the library, a benchmark) keeps nothing.
+    if let (Some(folder), Some(game)) = (boot["saves"]["folder"].as_str(), boot["saves"]["game"].as_str()) {
+        saves::install(c, sys, saves::file(Path::new(folder), game));
+    }
     def("resource", c.function(|c, _, _| Ok(c.null())));
     #[cfg(target_os = "android")]
     def(
@@ -535,6 +526,25 @@ mod tests {
             }
         }
         rt::reset_page();
+    }
+
+    #[test]
+    fn a_game_reads_what_it_kept_and_no_other_game_does() {
+        let _guard = JS_THREAD.lock().unwrap();
+        let folder = std::env::temp_dir().join(format!("threert-page-saves-{}", std::process::id()));
+        let visit = |saves: serde_json::Value, code: &str| {
+            let cx = jsc::Context::new("saves");
+            let boot = serde_json::json!({ "saves": saves });
+            install(cx.ctx(), &boot, "globalThis.__rt = {boot() {}}; if ('saves' in __boot) throw Error('Path exposed');").unwrap();
+            cx.ctx().eval(code, "game.js").unwrap();
+            rt::reset_page();
+        };
+        let of = |game| serde_json::json!({ "folder": folder, "game": game });
+        visit(of("one"), "if (__native.sys.storageGet() !== null) throw Error(); __native.sys.storageSet('{\"a\":\"1\"}');");
+        visit(of("one"), "if (__native.sys.storageGet() !== '{\"a\":\"1\"}') throw Error();");
+        visit(of("two"), "if (__native.sys.storageGet() !== null) throw Error();");
+        visit(serde_json::Value::Null, "if (__native.sys.storageSet) throw Error();");
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

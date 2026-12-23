@@ -19,7 +19,7 @@ The same file configures [`threert` app builds](../cli/README.md). The fields th
 
 | Field | |
 | --- | --- |
-| `name`, `id`, `version`, `build` | As for any `threert` project. `version` is shown in the library. |
+| `name`, `id`, `version`, `build` | As for any `threert` project. `version` is shown in the library. A player's saves (`localStorage`) are kept by the repository, whatever the version. |
 | `description` | One or two sentences for the library card, up to 400 characters. |
 | `entry` | The game's TypeScript or JavaScript entry. |
 | `root` | The folder the page is served from, relative to the repository. Default: the repository root. `fetch("/scene/a.bin")` in the game reads `<root>/scene/a.bin`. |

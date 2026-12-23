@@ -101,8 +101,6 @@ fn install_sys(c: Ctx, sys: Value) {
         }
         Ok(v)
     }));
-    def("storageGet", c.function(|c, _, _| Ok(c.null())));
-    def("storageSet", c.function(|c, _, _| Ok(c.undefined())));
     def("resource", c.function(|c, _, _| Ok(c.null())));
     for name in ["navigate", "shell", "closeWindow"] {
         def(name, c.function(|c, _, _| Ok(c.undefined())));

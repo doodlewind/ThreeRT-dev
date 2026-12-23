@@ -53,7 +53,6 @@ final class PageThread: Thread {
 private final class Engine: NSObject {
     private unowned let page: Page
     private let diagnostic: Bool
-    private let storageKey: String
     /// The view's layer, held until the native page has let go of it.
     private var layer: CAMetalLayer?
     private var size: CGSize
@@ -76,13 +75,12 @@ private final class Engine: NSObject {
         set { lock.withLock { _closed = newValue } }
     }
 
-    init(page: Page, layer: CAMetalLayer, size: CGSize, paused: Bool, diagnostic: Bool, storageKey: String) {
+    init(page: Page, layer: CAMetalLayer, size: CGSize, paused: Bool, diagnostic: Bool) {
         self.page = page
         self.layer = layer
         self.size = size
         self.paused = paused
         self.diagnostic = diagnostic
-        self.storageKey = storageKey
     }
 
     /// Runs `f` with the Page on the main thread unless the Page has moved on from this engine.
@@ -212,8 +210,6 @@ private final class Engine: NSObject {
             main { $0.fetch(id: id, method: method, url: url) }
         case "abort":
             if let id = m["id"] as? Int { main { $0.abort(id) } }
-        case "storage":
-            if let value = m["value"] as? String, value.utf8.count < 1 << 20 { Paths.savePageStorage(value, for: storageKey) }
         case "error":
             let reason = (m["message"] as? String) ?? "The game stopped"
             main { $0.fail(reason) }
@@ -458,7 +454,6 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         return try? String(contentsOf: url, encoding: .utf8)
     }
 
-    private var storageKey: String { "storage." + (launch?.id ?? "") }
     private var rayTracingWanted: Bool { state.rayLocked || Preferences.shared.rayTracing }
 
     private func start() {
@@ -494,7 +489,7 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             "preset": "original",
             "frameLatency": 2,
             "tune": hybrid ? "stock" : "handheld",
-            "storage": Paths.pageStorage(storageKey),
+            "saves": Paths.saves(launch.id),
             "companion": false,
             "lang": pageLanguage(),
             "input": ["capabilities": device.capabilities.sorted(), "mode": device.mode.rawValue, "scheme": scheme.rawValue],
@@ -507,7 +502,7 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         var scripts: [(code: String, url: String)] = [(RayDevice.probe, "gpu-probe.js")]
         if let three { scripts.append((three, hybrid ? "three-hybrid.js" : "three.js")) }
         scripts += [(pad, "pad.js"), (player, "player.js")]
-        let engine = Engine(page: self, layer: view.game.metal, size: drawable, paused: background, diagnostic: diagnostic, storageKey: storageKey)
+        let engine = Engine(page: self, layer: view.game.metal, size: drawable, paused: background, diagnostic: diagnostic)
         self.engine = engine
         let text = json(boot)
         PageThread.shared.post { engine.start(boot: text, runtime: runtime, scripts: scripts) }

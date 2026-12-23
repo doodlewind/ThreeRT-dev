@@ -188,8 +188,6 @@ fn install_sys(c: Ctx, sys: Value) {
         Ok(v)
     }));
     def("locale", c.function(|c, _, _| Ok(c.str("en-US"))));
-    def("storageGet", c.function(|c, _, _| Ok(c.null())));
-    def("storageSet", c.function(|c, _, _| Ok(c.undefined())));
     // Do not advertise a placeholder resource API. Applications that detect
     // its absence can load packaged URLs through the standard fetch path.
     for name in ["navigate", "shell", "closeWindow"] {
@@ -293,6 +291,10 @@ fn main() {
     {
         o.demo.install(c, sys);
         window::install_assets(c, sys, &o.script);
+        // A measurement starts the same every time.
+        if !(o.demo.bench || o.demo.offscreen_bench) {
+            window::install_saves(c, sys, &o.script);
+        }
     }
     canvas2d::install(c, native);
     #[cfg(feature = "audio")]
@@ -389,9 +391,12 @@ fn main() {
     #[cfg(feature = "hybrid")]
     if o.demo.window {
         let code = window::run(&o, c, sys);
+        // (Many games save their progress when their page is told that it goes.)
+        call_rt(c, "unload", rt::page_now());
         webgpu::clear_window_target();
         rt::reset_page();
         drop(cx);
+        saves::flush();
         std::process::exit(code);
     }
 
@@ -536,5 +541,7 @@ fn main() {
     );
     rt::reset_page();
     drop(cx);
+    #[cfg(feature = "hybrid")]
+    saves::flush();
     std::process::exit(code);
 }

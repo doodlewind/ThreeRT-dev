@@ -50,6 +50,33 @@ pub fn install_assets(c: Ctx, sys: Value, script: &str) {
     );
 }
 
+/// A packaged game keeps what it saves where this system has its applications' data, by the `id` its publisher gave it
+/// (app.json, from its threert.json): the same through every version. A build without one keeps it in its own folder.
+pub fn install_saves(c: Ctx, sys: Value, script: &str) {
+    let beside = |name: &str| std::path::Path::new(script).with_file_name(name);
+    let id = std::fs::read(beside("app.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|app| Some(app["id"].as_str()?.to_owned()));
+    let file = match (&id, application_data()) {
+        (Some(id), Some(data)) => data.join(id).join("local-storage.json"),
+        (Some(_), None) => return eprintln!("[hybrid] this account has no folder for application data: nothing is saved"),
+        (None, _) => beside("_saves").join("local-storage.json"),
+    };
+    saves::install(c, sys, file);
+}
+
+fn application_data() -> Option<std::path::PathBuf> {
+    let folder = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(std::path::PathBuf::from);
+    if cfg!(windows) {
+        folder("LOCALAPPDATA")
+    } else if cfg!(target_os = "macos") {
+        Some(folder("HOME")?.join("Library/Application Support"))
+    } else {
+        folder("XDG_DATA_HOME").or_else(|| Some(folder("HOME")?.join(".local/share")))
+    }
+}
+
 pub struct Demo {
     pub window: bool,
     pub bench: bool,

@@ -1,4 +1,4 @@
-// What a person sets once, and what pages keep (their localStorage): %LOCALAPPDATA%\ThreeRT\settings.json.
+// What a person sets once: %LOCALAPPDATA%\ThreeRT\settings.json.
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -24,8 +24,6 @@ public sealed class Preferences
     /// appear only after they turn this on (the Android handheld client shows them by default; this app does not).
     public bool MeshyLand { get; set; }
     public List<string> Recents { get; set; } = [];
-    /// Each title's storage (the page's JSON), by library id.
-    public Dictionary<string, string> Storage { get; set; } = new();
 
     static string FilePath => Path.Combine(Paths.Support, "settings.json");
 

@@ -76,6 +76,10 @@ const stereoChoice = ThreeRT.resolveRenderer({
 `ThreeRT.capabilities.audio` lists what the host's Web Audio can do: `output`, `graph`, `spatial`, `convolution`,
 `analyser` and `decode` ([WEB-AUDIO.md](WEB-AUDIO.md)). It is empty on a host without sound.
 
+`ThreeRT.capabilities.storage` says what becomes of a page's `localStorage`: `local` (it has one) and `persistent` (what
+it keeps is there on the next visit). Without `persistent` a game runs all the same, and should say that progress is
+not saved. `indexedDB` is not among them: test for it as in a browser.
+
 ### App and distribution manifests
 
 Use `rendererRequirements` in a project's `threert.json` to pass a `RendererPreference`.

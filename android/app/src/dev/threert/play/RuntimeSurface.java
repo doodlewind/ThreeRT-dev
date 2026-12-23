@@ -301,10 +301,6 @@ final class RuntimeSurface extends SurfaceView implements SurfaceHolder.Callback
                 });
                 break;
             case "abort": if(resources!=null) resources.abort(msg.optInt("id"));break;
-            case "storage":
-                if(!library && !boot.optBoolean("benchmark") && msg.optString("value").length()<1_048_576)
-                    activity.store.edit().putString(boot.optString("url"),msg.optString("value")).apply();
-                break;
             case "passes": metrics.passes(msg);if(boot.optBoolean("gpuPasses"))Development.log(activity,raw);break;
             case "rumble": if(rumble!=null&&!paused)rumble.play(msg);break;
             case "optimizer": metrics.optimizerAttached=boot.optBoolean("optimize");break;

@@ -6,6 +6,7 @@ members = [
     "crates/canvas2d-core",
     "crates/canvas2d",
     "crates/net",
+    "crates/saves",
     "crates/audio",
     "crates/pocket-host",
     "crates/os",

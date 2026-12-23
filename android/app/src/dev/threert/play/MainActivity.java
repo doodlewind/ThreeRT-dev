@@ -428,8 +428,12 @@ public final class MainActivity extends Activity implements Menu.Host {
             "presentWorker",useWorker,
             "prefetch",usePrefetch,
             "presentation",debug,
-            "tune",tune,"seed",option("seed",71523,1,2147483647),"storage",bench?"{}":store.getString(url,"{}"),
+            "tune",tune,"seed",option("seed",71523,1,2147483647),
             "companion",true,"rumble",Rumble.available(this),"input",json("capabilities",Capabilities.json(caps),"mode",inputMode,"scheme",admission.scheme));
+        // A game keeps its saves by the name the library knows it by, whatever its version and address. A script opened
+        // from the device has none, so its own text tells it apart. A benchmark starts the same every time.
+        if(!bench)put(boot,"saves",json("folder",new File(getFilesDir(),"saves").getAbsolutePath(),
+            "game",code!=null&&!appMode?"local/"+sha256(code):selected));
         if(hybrid){
             put(boot,"rayTracing",rayOn);put(boot,"rayLocked",rayLocked);
             HybridProfile.launch(boot,deviceProfile,rayOn);

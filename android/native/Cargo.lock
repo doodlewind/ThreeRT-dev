@@ -2578,6 +2578,7 @@ dependencies = [
  "threert-pocket-host",
  "threert-raster",
  "threert-rt",
+ "threert-saves",
  "threert-webgpu",
  "wgpu",
 ]
@@ -2706,6 +2707,13 @@ name = "threert-rt-scene"
 version = "0.1.0"
 dependencies = [
  "wgpu",
+]
+
+[[package]]
+name = "threert-saves"
+version = "0.1.0"
+dependencies = [
+ "threert-jsc",
 ]
 
 [[package]]

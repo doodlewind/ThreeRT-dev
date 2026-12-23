@@ -144,8 +144,6 @@ fn install_sys(c: Ctx, sys: Value, assets_dir: std::path::PathBuf) {
         Ok(v)
     }));
     def("locale", c.function(|c, _, _| Ok(c.str("en-US"))));
-    def("storageGet", c.function(|c, _, _| Ok(c.null())));
-    def("storageSet", c.function(|c, _, _| Ok(c.undefined())));
     def("resource", c.function(move |c, _, a| {
         let rel = a.first().map(|v| v.to_string(c)).unwrap_or_default();
         let rel = rel.trim_start_matches("./");

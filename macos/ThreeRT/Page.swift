@@ -220,7 +220,6 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         return try? String(contentsOf: url, encoding: .utf8)
     }
 
-    private var storageKey: String { "storage." + (launch?.id ?? "") }
     private var rayTracingWanted: Bool { state.rayLocked || Preferences.shared.rayTracing }
 
     private func start() {
@@ -254,7 +253,7 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             "preset": "original",
             "frameLatency": 2,
             "tune": hybrid ? "stock" : "handheld",
-            "storage": Paths.pageStorage(storageKey),
+            "saves": Paths.saves(launch.id),
             "companion": false,
             "lang": pageLanguage(),
             "desktop": "macos",
@@ -420,8 +419,6 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             }
         case "abort":
             if let id = m["id"] as? Int { resources?.abort(id) }
-        case "storage":
-            if let value = m["value"] as? String, value.utf8.count < 1 << 20 { Paths.savePageStorage(value, for: storageKey) }
         case "error":
             let reason = (m["message"] as? String) ?? "The game stopped"
             DispatchQueue.main.async { self.fail(reason) }

@@ -1,9 +1,9 @@
 // The window object's browser-shaped surface: location, history, navigator, storage, viewport, media
 // queries, and the host's window-level events.
-import { Event, EventTarget } from "./events.ts";
+import { DOMExceptionImpl as DOMException, Event, EventTarget } from "./events.ts";
 import { URL } from "./web.ts";
 
-const sys = __native.sys as NativeSys & { storageGet(k: string): string | null; storageSet(k: string, v: string): void; locale(): string };
+const sys = __native.sys as NativeSys & { locale(): string };
 
 export const viewport = { width: __boot.width, height: __boot.height, dpr: __boot.dpr };
 
@@ -53,32 +53,90 @@ export const history = {
 };
 
 // ---------------------------------------------------------------- storage
+interface Kept { items: Map<string, string>; size: number; changed(): void }
+/** Each storage's own, by the proxy a page has of it. */
+const kept = new WeakMap<object, Kept>();
+/** As much as browsers keep of one site: UTF-16 units, of the keys and the values. */
+const QUOTA = 5 * 1024 * 1024;
+
 export class Storage {
-  /** @internal */ _map = new Map<string, string>();
-  /** @internal */ _key: string | null;
-  /** @internal */ _timer = 0;
-  constructor(key: string | null) {
-    this._key = key;
-    if (key) {
-      try {
-        const saved = sys.storageGet(key);
-        if (saved) for (const [k, v] of Object.entries(JSON.parse(saved))) this._map.set(k, String(v));
-      } catch { /* start empty */ }
-    }
+  /** @internal */ constructor(items: Map<string, string>, changed: () => void) {
+    let size = 0;
+    for (const [k, v] of items) size += k.length + v.length;
+    const own = { items, size, changed };
+    // What is kept can be read and written as properties too; the methods' names stay the methods'.
+    const named = (k: PropertyKey): k is string => typeof k === "string" && !(k in Storage.prototype);
+    const it = new Proxy(this, {
+      get: (_, k) => named(k) ? items.get(k) : Reflect.get(Storage.prototype, k, it),
+      set: (_, k, v) => { if (named(k)) it.setItem(k, v); return true; },
+      has: (_, k) => k in Storage.prototype || items.has(k as string),
+      deleteProperty: (_, k) => { if (named(k)) it.removeItem(k); return true; },
+      defineProperty: (_, k, d) => { if (named(k)) it.setItem(k, d.value); return true; },
+      ownKeys: () => [...items.keys()],
+      getOwnPropertyDescriptor: (_, k) => named(k) && items.has(k)
+        ? { value: items.get(k), writable: true, enumerable: true, configurable: true } : undefined,
+    });
+    kept.set(it, own);
+    return it;
   }
-  get length() { return this._map.size; }
-  key(i: number) { return [...this._map.keys()][i] ?? null; }
-  getItem(k: string) { return this._map.get(String(k)) ?? null; }
-  setItem(k: string, v: string) { this._map.set(String(k), String(v)); this._save(); }
-  removeItem(k: string) { if (this._map.delete(String(k))) this._save(); }
-  clear() { this._map.clear(); this._save(); }
-  /** @internal */ _save() {
-    // Written through immediately: the file is tiny and a crash must not lose the identity secret.
-    if (this._key) sys.storageSet(this._key, JSON.stringify(Object.fromEntries(this._map)));
+  get [Symbol.toStringTag]() { return "Storage"; }
+  get length() { return kept.get(this)!.items.size; }
+  key(i: number) { return [...kept.get(this)!.items.keys()][i >>> 0] ?? null; }
+  getItem(k: string) { return kept.get(this)!.items.get(String(k)) ?? null; }
+  setItem(k: string, v: string) {
+    k = String(k); v = String(v);
+    const own = kept.get(this)!, old = own.items.get(k);
+    if (old === v) return;
+    const size = own.size + v.length + (old === undefined ? k.length : -old.length);
+    if (size > QUOTA && size > own.size) throw new DOMException(`Failed to execute 'setItem' on 'Storage': Setting the value of '${k}' exceeded the quota.`, "QuotaExceededError");
+    own.items.set(k, v); own.size = size;
+    own.changed();
+  }
+  removeItem(k: string) {
+    k = String(k);
+    const own = kept.get(this)!, old = own.items.get(k);
+    if (old === undefined) return;
+    own.items.delete(k); own.size -= k.length + old.length;
+    own.changed();
+  }
+  clear() {
+    const own = kept.get(this)!;
+    if (!own.items.size) return;
+    own.items.clear(); own.size = 0;
+    own.changed();
   }
 }
-export const localStorage = new Storage("local:" + current.origin);
-export const sessionStorage = new Storage(null);
+
+/** Whether what `localStorage` keeps is there on the next visit. */
+export let localStoragePersists = false;
+
+/** The page's own from its host's file, where it has one (runtime/crates/saves); else for as long as it runs. */
+function openLocalStorage() {
+  const items = new Map<string, string>();
+  const { storageGet: read, storageSet: write } = sys;
+  const lost = (e: unknown) => sys.log("error", `localStorage is not kept: ${e}`);
+  if (!read || !write) return new Storage(items, () => {});
+  try {
+    for (const [k, v] of Object.entries(JSON.parse(read() ?? "{}"))) items.set(k, String(v));
+  } catch (e) {
+    // Nothing is written over a file that is there and could not be read.
+    lost(e);
+    return new Storage(items, () => {});
+  }
+  localStoragePersists = true;
+  // A task's changes are handed over together, at its end.
+  let due = false;
+  return new Storage(items, () => {
+    if (due) return;
+    due = true;
+    void Promise.resolve().then(() => {
+      due = false;
+      try { write(JSON.stringify(Object.fromEntries(items))); } catch (e) { lost(e); }
+    });
+  });
+}
+export const localStorage = openLocalStorage();
+export const sessionStorage = new Storage(new Map(), () => {});
 
 // ---------------------------------------------------------------- navigator / screen
 const lang = (() => { try { return sys.locale() || "en-US"; } catch { return "en-US"; } })();

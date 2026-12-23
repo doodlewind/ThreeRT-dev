@@ -23,6 +23,10 @@ interface NativeSys {
   exit(code?: number): void;
   /** Optional host-specific resource bridge. Browser-style applications use fetch. */
   resource?(name: string): string | ArrayBuffer | null;
+  /** What the page kept (its localStorage, as a JSON object), and what it keeps from now on. Hosts that keep nothing
+   *  between visits have neither. */
+  storageGet?(): string | null;
+  storageSet?(json: string): void;
   /** fill a typed array with CSPRNG bytes (returns it) */
   randomBytes<T extends ArrayBufferView>(a: T): T;
 }
