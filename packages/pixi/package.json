@@ -1,0 +1,15 @@
+{
+  "name": "@threert/pixi",
+  "private": true,
+  "license": "MIT",
+  "description": "Hardware path tracing for PixiJS 3D: a View3D whose scene ThreeRT traces, on the same canvas and the same GPU device as the rest of the Pixi stage.",
+  "keywords": ["threert", "pixi", "pixijs", "pixi-3d", "path tracing", "ray tracing", "renderer", "webgpu"],
+  "type": "module",
+  "peerDependencies": {
+    "@pixi/3d": ">=0.2.1",
+    "pixi.js": ">=8.24.0"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

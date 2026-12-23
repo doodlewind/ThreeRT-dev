@@ -949,6 +949,14 @@ core.write_stream("screen", 640, 360, &rgba)?;                  // LiveCore, bef
   (docs/MATERIAL_FUNCTIONS.md): the live view keeps a short history there, so the screen shows this frame's
   picture and not a blend of the last sixteen. (A function that reads `i.time` need not say it: what it emits is
   animated. One that only samples the picture does not read the clock.)
+- **A picture that is a texture on the engine's device** is drawn into its place instead
+  (`LiveCore::write_stream_texture`, renderer/src/gpu/stream.rs): the same texels, gutters and levels, and nothing
+  goes through the CPU. The engine keeps no copy: pages packed again show the scene's own pixels until the next
+  write. The PixiJS host (`pixi/`) writes its render textures so.
+- **An edge that moves in the picture** leaves lines behind it where only `animated` is said: the pixel it lay in has
+  a history that is part the old picture. Describe two streams, write them in turn, and give the material a parameter
+  that says which is this frame's. The changed material is measured against itself as it was (`shown_change`), which
+  then samples the last picture, and the history gives way by the difference (packages/pixi/src/materials.ts).
 - The script side has no call for it: pictures come from the app (`write_stream`), not through the script
   runtime. A script's own `DataTexture` with `needsUpdate` is another texture under its number: written over the
   old one where it is as large, else placed as a new one ("What comes in place", below).

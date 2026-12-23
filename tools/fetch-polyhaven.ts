@@ -1,6 +1,6 @@
 // Downloads CC0 Poly Haven PBR texture sets and models into assets/polyhaven/ (not committed; scenes reference them by
 // repo-relative path and the packaging tools copy them into render packages).
-//   node tools/fetch-polyhaven.ts [--res 1k|2k] [--textures a,b] [--models c,d] [--set default|street]
+//   node tools/fetch-polyhaven.ts [--res 1k|2k] [--textures a,b] [--models c,d] [--set default|street|pixi]
 // Textures: assets/polyhaven/tex/<id>/<id>_<map>_<res>.jpg   (diff, nor_gl, rough, ao, metal when available)
 // Models:   assets/polyhaven/models/<id>_<res>.glb           (glTF + bin + textures packed into one GLB)
 // Licence: CC0 (https://polyhaven.com/license); assets/polyhaven/manifest.json records every source URL.
@@ -12,7 +12,7 @@ import { repoRoot } from "./bundle-game.ts";
 /** Curated lists. `default`: what the repo's own scenes, games, tests and benches reference (games/bistro-slice's
  *  plant, tools/foliage-scene.ts, tools/perf/voxel-level-spawn.game.ts, packages/scene/test/engine.test.ts).
  *  `street`: a starter kit for night street scenes (wet asphalt, pavers, tiled / clad facades, shutters + street
- *  clutter; the scene-authoring skill's set). */
+ *  clutter; the scene-authoring skill's set). `pixi`: the room of pixi/demo (`--set pixi --res 2k`). */
 export const SETS: Record<string, { textures: string[]; models: string[] }> = {
   default: {
     textures: ["asphalt_02"],
@@ -30,6 +30,14 @@ export const SETS: Record<string, { textures: string[]; models: string[] }> = {
       "plastic_crate_01", "plastic_crate_02", "security_camera_01", "street_lamp_01", "water_manhole_cover",
       "concrete_road_barrier", "cardboard_box_01", "plastic_monobloc_chair_01", "bar_chair_round_01", "metal_stool_01",
       "propane_tank", "WetFloorSign_01", "mounted_fluorescent_lights",
+    ],
+  },
+  pixi: {
+    textures: ["herringbone_parquet", "beige_wall_001", "wool_boucle"],
+    models: [
+      "television_02", "modern_wooden_cabinet", "gamepad", "gaming_console", "boombox", "potted_plant_02", "potted_plant_04",
+      "book_encyclopedia_set_01", "ceramic_vase_02", "rubber_duck_toy", "alarm_clock_01", "hanging_picture_frame_01",
+      "throw_pillows_01", "portable_cassette_player", "pachira_aquatica_01", "planter_pot_clay",
     ],
   },
 };

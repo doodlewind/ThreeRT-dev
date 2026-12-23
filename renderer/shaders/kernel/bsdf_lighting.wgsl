@@ -833,7 +833,12 @@ fn emitter_radiance(em: EmitterTri, b1: f32, b2: f32, l: vec3<f32>) -> vec3<f32>
     if (has(F_FUNC) && m.tex1.w > 0) {
         var mb = mat_base(m);
         mb.emissive *= pw;
-        le = emissive_material_function(m.tex1.w - 1, mat_in_at(em.tri, em.inst, em.part, b1, b2, -l, log2(0.05)), m, mb).emissive;
+        // (As a ray that leaves the surface lit here for the emitter finds it: a bounce on, and not `near`. The two are
+        // weighed against each other, so a function that tells them apart has to say the same to both.)
+        var at = mat_in_at(em.tri, em.inst, em.part, b1, b2, -l, log2(0.05));
+        at.depth = cur_depth + 1u;
+        at.near = false;
+        le = emissive_material_function(m.tex1.w - 1, at, m, mb).emissive;
     }
     // Unlike a ray hit, a light sample has not yet tested the pane's opacity.
     if ((m.tex1.z & MAT_ALPHA_BLEND) != 0) {

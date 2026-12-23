@@ -1,0 +1,43 @@
+[workspace]
+
+[package]
+name = "threert-pixi"
+description = "ThreeRT PixiJS 3D host: Pixi's WebGPU renderer and the path tracer on one device"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[[bin]]
+name = "threert-pixi"
+path = "src/main.rs"
+
+[dependencies]
+jsc = { package = "threert-jsc", path = "../runtime/crates/jsc" }
+rt = { package = "threert-rt", path = "../runtime/crates/rt" }
+canvas2d = { package = "threert-canvas2d", path = "../runtime/crates/canvas2d" }
+webgpu = { package = "threert-webgpu", path = "../webgpu", features = ["ray-query"] }
+threert-path = { path = "../path" }
+wgpu = "31"
+winit = "0.30"
+serde_json = "1"
+
+[target.'cfg(not(windows))'.dependencies]
+net = { package = "threert-net", path = "../runtime/crates/net" }
+audio = { package = "threert-audio", path = "../runtime/crates/audio" }
+
+[profile.dev]
+opt-level = 2
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+
+[patch.crates-io]
+glamx = { path = "../renderer/third_party/glamx" }
+parry3d = { path = "../renderer/third_party/parry3d" }
+wgpu = { path = "../renderer/third_party/wgpu" }
+wgpu-core = { path = "../renderer/third_party/wgpu-core" }
+wgpu-hal = { path = "../renderer/third_party/wgpu-hal" }

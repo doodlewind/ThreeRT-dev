@@ -10,6 +10,7 @@ use wgpu::util::DeviceExt;
 mod checked;
 mod compiler;
 mod effects;
+mod stream;
 mod textures_blas;
 use threert_rt_scene::{BuildMode, MeshUsage, RayScene, TriangleBuffers, TriangleMesh, UpdatePolicy};
 #[cfg(test)]
@@ -135,6 +136,8 @@ pub struct Gpu {
     pages: std::sync::Mutex<Option<Pages>>,
     /// The last picture of each stream texture (`write_stream`), kept for pages that are packed again.
     streams: std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<image::RgbaImage>>>,
+    /// What writes a stream's picture from a texture on this device (`write_stream_texture`), made when first needed.
+    stream_writer: std::sync::Mutex<Option<stream::StreamWriter>>,
     /// The translucency pass (hardware RT): group 2's layout (translucent.wgsl), the kernel layout with it, and its
     /// pipelines (`translucent`, `volume_train`) by the kernel's variant key.
     tl_layout: Option<wgpu::BindGroupLayout>,
@@ -838,6 +841,11 @@ impl std::ops::Deref for Gpu {
     fn deref(&self) -> &Self::Target { &self.context }
 }
 
+/// Whether the kernel takes the merged binding layout (merged.rs): a browser's, or asked for (`THREERT_MERGED=1`).
+fn merged_layout() -> bool {
+    cfg!(target_arch = "wasm32") || std::env::var("THREERT_MERGED").is_ok_and(|v| v == "1")
+}
+
 impl Gpu {
     /// The GPU, waited for (the native shell; a browser has `new_async`: nothing may block there).
     #[cfg(not(target_arch = "wasm32"))]
@@ -861,7 +869,7 @@ impl Gpu {
         let backends = wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY);
         let mut desc = threert_gpu::instance_descriptor();
         desc.backends = backends;
-        let merged = cfg!(target_arch = "wasm32") || std::env::var("THREERT_MERGED").is_ok_and(|v| v == "1");
+        let merged = merged_layout();
         let (instance, adapter) = threert_gpu::select_adapter(desc, wgpu::PowerPreference::HighPerformance, !merged)
             .await.map_err(|e| anyhow!("no GPU adapter: {e}"))?;
         let adapter_info = adapter.get_info();
@@ -878,7 +886,6 @@ impl Gpu {
         // layout with more does not validate).
         let force_web = options.tier == Some(PipelineTier::WebCompat);
         limits.max_storage_buffers_per_shader_stage = if merged { crate::merged::STORAGE_BUFFERS } else { al.max_storage_buffers_per_shader_stage.min(31) };
-        let max_stage_storage_buffers = limits.max_storage_buffers_per_shader_stage;
         // Storage + uniform buffers and acceleration structures together (the translucency pass binds 24 storage
         // buffers, 25 with the loop guard's, 2 uniform ones and 2 structures; Metal allows 29).
         limits.max_buffers_and_acceleration_structures_per_shader_stage = al.max_buffers_and_acceleration_structures_per_shader_stage.min(31);
@@ -887,12 +894,6 @@ impl Gpu {
         limits.max_blas_primitive_count = al.max_blas_primitive_count;
         limits.max_tlas_instance_count = al.max_tlas_instance_count;
         let hwrt = !merged && adapter.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) && threert_gpu::rays_allowed();
-        let tier = if !force_web && hwrt && !merged && max_stage_storage_buffers >= 16 {
-            PipelineTier::Native
-        } else {
-            PipelineTier::WebCompat
-        };
-        let native_tier = tier == PipelineTier::Native;
         let timestamps = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
         let subgroups = !merged
             && !force_web
@@ -914,7 +915,35 @@ impl Gpu {
         let device_desc = threert_gpu::device_descriptor("threert", features, limits, wgpu::MemoryHints::default());
         let context = threert_reconstruction::Context::request(instance, adapter, device_desc,
             wgpu::Features::empty(), options.pipeline_cache.as_deref()).await?;
+        Self::on_context(context, options)
+    }
+
+    /// The path tracer on a device its host already has (a WebGPU renderer's), so the two share textures and one
+    /// queue. What the device was made with decides the tier: hardware rays need `EXPERIMENTAL_RAY_QUERY` among its
+    /// features, and the native tier 16 storage buffers a stage.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn on_device(instance: wgpu::Instance, adapter: wgpu::Adapter, device: wgpu::Device, queue: wgpu::Queue, options: GpuOptions) -> Result<Gpu> {
+        let context = threert_gpu::GpuContext::new(instance, adapter, device, queue, options.pipeline_cache.as_deref());
+        Self::on_context(threert_reconstruction::Context::on(context), options)
+    }
+
+    /// The layouts, the kernel and the caches on an open device.
+    fn on_context(context: threert_reconstruction::Context, options: GpuOptions) -> Result<Gpu> {
         let device = &context.device;
+        let merged = merged_layout();
+        let force_web = options.tier == Some(PipelineTier::WebCompat);
+        let features = device.features();
+        let hwrt = !merged && features.contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) && threert_gpu::rays_allowed();
+        // (A shared device may have more than the 31 this one would have asked for.)
+        let max_stage_storage_buffers = device.limits().max_storage_buffers_per_shader_stage.min(31);
+        let tier = if !force_web && hwrt && !merged && max_stage_storage_buffers >= 16 {
+            PipelineTier::Native
+        } else {
+            PipelineTier::WebCompat
+        };
+        let native_tier = tier == PipelineTier::Native;
+        let timestamps = features.contains(wgpu::Features::TIMESTAMP_QUERY);
+        let subgroups = !merged && !force_web && features.contains(wgpu::Features::SUBGROUP) && options.subgroups.unwrap_or(true);
         let whole_tables = !merged && !options.table_views_on(merged, cfg!(target_os = "android"));
         let switches = options.kernel;
         let approx = options.approx.unwrap_or(A_LIVE) & A_LIVE;
@@ -958,7 +987,7 @@ impl Gpu {
         Ok(Gpu {
             compiler,
             context,
-            timestamps, tier, subgroups, max_stage_storage_buffers, whole_tables, switches, approx, approx_default: approx, source: std::sync::Arc::new(src), module, merged, modules: Default::default(), pipeline_layout: pl, pipelines: Default::default(), warming: Default::default(), layout, live_layout, no_live, no_live_bufs, no_grid_view, grid_layout, fill: Default::default(), weigh: Default::default(), hwrt, pages: Default::default(), streams: Default::default(), tl_layout, tl_pipeline_layout, tl_live_layout, no_live_tl, tl_pipelines: Default::default(), kernel_passes: Default::default(), proc_cache: Default::default(), proc_blases: Default::default(),
+            timestamps, tier, subgroups, max_stage_storage_buffers, whole_tables, switches, approx, approx_default: approx, source: std::sync::Arc::new(src), module, merged, modules: Default::default(), pipeline_layout: pl, pipelines: Default::default(), warming: Default::default(), layout, live_layout, no_live, no_live_bufs, no_grid_view, grid_layout, fill: Default::default(), weigh: Default::default(), hwrt, pages: Default::default(), streams: Default::default(), stream_writer: Default::default(), tl_layout, tl_pipeline_layout, tl_live_layout, no_live_tl, tl_pipelines: Default::default(), kernel_passes: Default::default(), proc_cache: Default::default(), proc_blases: Default::default(),
         })
     }
 

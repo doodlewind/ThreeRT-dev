@@ -147,6 +147,23 @@ function toJSON(d: any, refs?: GPUObjectBase[]) {
   });
 }
 
+const SAMPLER_MEMBERS = [
+  "label", "addressModeU", "addressModeV", "addressModeW", "magFilter", "minFilter", "mipmapFilter",
+  "lodMinClamp", "lodMaxClamp", "compare", "maxAnisotropy",
+] as const;
+
+// A browser reads the named members of a dictionary and nothing else, getters
+// included. PixiJS relies on it: its sampler descriptor is a TextureStyle, an
+// event emitter whose own fields are cyclic and whose modes are accessors.
+function members(d: any, names: readonly string[]) {
+  const out: Record<string, unknown> = {};
+  for (const name of names) {
+    const value = d?.[name];
+    if (value !== undefined) out[name] = value;
+  }
+  return out;
+}
+
 // Capture the generational handle. A late call after destroy must keep
 // addressing that retired generation, never the legacy unscoped world.
 function sceneWorld(scene: number, updates: RayUpdates) {
@@ -1303,7 +1320,7 @@ export class GPUDevice extends EventTarget {
     try { id = N.createTexture(toJSON(desc)); } catch (e) { throw new TypeError(String((e as any)?.message ?? e)); }
     return new GPUTexture(id, desc);
   }
-  createSampler(desc?: any) { return new GPUSampler(this._create("createSampler", desc), desc?.label); }
+  createSampler(desc?: any) { return new GPUSampler(this._create("createSampler", members(desc, SAMPLER_MEMBERS)), desc?.label); }
   createBindGroupLayout(desc: any) { return new GPUBindGroupLayout(this._create("createBindGroupLayout", desc), desc.label); }
   createPipelineLayout(desc: any) { return new GPUPipelineLayout(this._create("createPipelineLayout", desc), desc.label); }
   createBindGroup(desc: any) {

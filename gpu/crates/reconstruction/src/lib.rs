@@ -106,6 +106,17 @@ impl Context {
         Self::request_with_dlss(instance, adapter, desc, optional, cache_dir, true).await
     }
 
+    /// A device its host already made, for a renderer that shares it. DLSS needs a device NGX opened, so it is off.
+    pub fn on(gpu: GpuContext) -> Self {
+        Self {
+            gpu,
+            #[cfg(dlss)]
+            dlss_sdk: None,
+            #[cfg(dlss)]
+            dlss_rr: false,
+        }
+    }
+
     pub fn dlss_supported(&self) -> bool {
         #[cfg(dlss)]
         {

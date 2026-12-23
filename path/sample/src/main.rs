@@ -415,6 +415,7 @@ fn run_headless(o: Opts) -> i32 {
         bounces: o.bounces,
         scale: o.scale,
         display_scale: o.dpr as f32,
+        fixed_dt: None,
     };
     if let Err(e) = path_host::init(cfg) {
         eprintln!("[threert-path-sample] GPU unavailable: {e}");
@@ -546,6 +547,7 @@ impl ApplicationHandler for WindowApp {
             bounces: self.opts.bounces,
             scale: self.opts.scale,
             display_scale: self.opts.dpr as f32,
+            fixed_dt: None,
         };
         if let Err(e) = path_host::init_with_window(cfg, win.clone()) {
             eprintln!("[threert-path-sample] GPU unavailable: {e}");

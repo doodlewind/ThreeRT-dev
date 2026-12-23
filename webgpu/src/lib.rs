@@ -1062,6 +1062,23 @@ impl Offscreen {
     }
 }
 
+/// The texture a page's `GPUTexture` stands for (`_id`), for a host whose own renderer shares the device. Everything
+/// the page has submitted is on the queue when this returns, so the host may read what it drew; what the host submits
+/// before the page's next submission is there for it.
+pub fn shared_texture(id: u32) -> Option<wgpu::Texture> {
+    let gpu = g();
+    STATE.with(|s| {
+        let mut st = s.borrow_mut();
+        // (A replayed page's textures are made on its worker; an inline one's are here.)
+        replay::snapshot(&mut st);
+        flush_writes_now(&mut st, gpu.as_ref());
+        match st.slab.get(id) {
+            Some(res::Res::Texture(t)) => Some(t.tex.clone()),
+            _ => None,
+        }
+    })
+}
+
 /// Sleep-free wait for pending callbacks (tests).
 pub fn poll_for(d: Duration) {
     let t0 = std::time::Instant::now();

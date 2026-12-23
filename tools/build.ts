@@ -2,10 +2,13 @@
 //   node tools/build.ts --renderer webgpu [--debug] [--js-only]
 //   node tools/build.ts --renderer hybrid [--entry app.ts] [--html index.html] [--bundler auto|vite|esbuild] [--debug] [--js-only]
 //   node tools/build.ts --renderer path   [--debug] [--js-only]
+//   node tools/build.ts --renderer pixi   [--entry app.ts] [--debug] [--js-only]
 //
 // `--renderer webgpu` builds the clean native runtime + WebGPU renderer (linking zero path-tracer code).
 // `--renderer hybrid` adds ray queries, a Three.js pass and an interactive sample to that host.
 // `--renderer path`   builds the hardware path tracer (`renderer/` + native Three.js host `path/`).
+// `--renderer pixi`   builds the PixiJS 3D host (`pixi/`: both of the above on one device) and a page for it
+//                     (`--entry`, else `pixi/demo`), as out/pixi/{runtime,demo}.js.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -13,6 +16,7 @@ import { build } from "esbuild";
 import { bundleHybridEntry, reconstructionHint, type HybridBuildDefaults } from "./hybrid-entry.ts";
 import type { EntryBundler } from "./hybrid-vite.ts";
 import { windowsJsc } from "./windows-jsc.ts";
+import { buildPixiPage } from "./lib/pixi.ts";
 import { hybridChoices, hybridSettingError } from "../packages/three/src/hybrid-settings.ts";
 import { hybridValueFlags } from "../cli/src/hybrid-flags.ts";
 import { loadManifest, stagedApp, type AppManifest } from "../cli/src/manifest.ts";
@@ -37,7 +41,7 @@ type BuildOptions = {
   v8: boolean;
 };
 function parseArgs(argv: string[]) {
-  let renderer: "path" | "webgpu" | "hybrid" = "path";
+  let renderer: "path" | "webgpu" | "hybrid" | "pixi" = "path";
   let debug = false;
   let jsOnly = false;
   let project: string | undefined;
@@ -47,8 +51,8 @@ function parseArgs(argv: string[]) {
     const flag = a.slice(2).split("=")[0];
     if (a === "--renderer" || a.startsWith("--renderer=")) {
       const v = a === "--renderer" ? argv[++i] : a.slice("--renderer=".length);
-      if (v !== "path" && v !== "webgpu" && v !== "hybrid") {
-        throw new Error(`unknown --renderer value: ${v} (expected "path", "webgpu" or "hybrid")`);
+      if (v !== "path" && v !== "webgpu" && v !== "hybrid" && v !== "pixi") {
+        throw new Error(`unknown --renderer value: ${v} (expected "path", "webgpu", "hybrid" or "pixi")`);
       }
       renderer = v;
     } else if (a === "--project") {
@@ -103,7 +107,7 @@ function parseArgs(argv: string[]) {
     } else if (a === "--js-only") {
       jsOnly = true;
     } else if (a === "-h" || a === "--help") {
-      console.log("Usage: node tools/build.ts --renderer <path|webgpu|hybrid> [--entry app.ts] [--html index.html] [--bundler auto|vite|esbuild] [--analyze] [--analyze-frame N | --analyze-frames N] [--assets dir] [--out dir] [--quality low|medium|high|ultra] [--upscaler auto|off|temporal|fsr|dlss|metalfx] [--denoiser auto|off|spatial|temporal|oidn|dlss-rr|metalfx-denoised] [--effects marked|world] [--ray-sampling sobol|adaptive] [--reflection-samples 0..64] [--diffuse-bounces 1..4] [--shadow-lights 1..11] [--bounces 1..4] [--transparent-layers 1..16] [--transmission-crossings 1..16] [--reflection-mode hardware|screen-first|hit-reuse] [--render-scale value] [--target-fps N] [--max-render-pixels N] [--ray-scale 0.5|1] [--shadow-ray-scale 0.5|1] [--diffuse-ray-scale 0.5|1] [--reflection-ray-scale 0.5|1] [--coverage-repair] [--prewarm] [--with-dlss] [--with-fsr] [--with-oidn] [--debug] [--js-only]");
+      console.log("Usage: node tools/build.ts --renderer <path|webgpu|hybrid|pixi> [--entry app.ts] [--html index.html] [--bundler auto|vite|esbuild] [--analyze] [--analyze-frame N | --analyze-frames N] [--assets dir] [--out dir] [--quality low|medium|high|ultra] [--upscaler auto|off|temporal|fsr|dlss|metalfx] [--denoiser auto|off|spatial|temporal|oidn|dlss-rr|metalfx-denoised] [--effects marked|world] [--ray-sampling sobol|adaptive] [--reflection-samples 0..64] [--diffuse-bounces 1..4] [--shadow-lights 1..11] [--bounces 1..4] [--transparent-layers 1..16] [--transmission-crossings 1..16] [--reflection-mode hardware|screen-first|hit-reuse] [--render-scale value] [--target-fps N] [--max-render-pixels N] [--ray-scale 0.5|1] [--shadow-ray-scale 0.5|1] [--diffuse-ray-scale 0.5|1] [--reflection-ray-scale 0.5|1] [--coverage-repair] [--prewarm] [--with-dlss] [--with-fsr] [--with-oidn] [--debug] [--js-only]");
       console.log("--bundler auto|vite|esbuild runs project Vite config and plugins for declared Vite projects by default. Select esbuild to bypass them.");
       process.exit(0);
     } else {
@@ -121,7 +125,7 @@ function parseArgs(argv: string[]) {
     opts.defaults = { ...manifest.hybrid, ...opts.defaults };
   }
   if (!jsOnly && opts.defaults.upscaler === "fsr") opts.fsr = true;
-  if (renderer !== "hybrid" && (opts.entry || opts.html || opts.assets || opts.out || opts.base || opts.fsr || opts.dlss || opts.oidn || Object.keys(opts.defaults).length)) {
+  if (renderer !== "hybrid" && ((opts.entry && renderer !== "pixi") || opts.html || opts.assets || opts.out || opts.base || opts.fsr || opts.dlss || opts.oidn || Object.keys(opts.defaults).length)) {
     throw new Error("Application and ray tracing options require --renderer hybrid");
   }
   if (opts.analyze && !opts.entry) throw new Error("--analyze requires --entry or a project manifest");
@@ -371,8 +375,22 @@ async function buildPath(debug: boolean, jsOnly: boolean) {
   }
 }
 
+async function buildPixi(debug: boolean, jsOnly: boolean, entry?: string) {
+  const outDir = join(root, "out", "pixi");
+  mkdirSync(outDir, { recursive: true });
+  await buildPixiPage(join(root, "pixi", "js", "index.ts"), join(outDir, "runtime.js"));
+  await buildPixiPage(entry ? resolve(entry) : join(root, "pixi", "demo", "main.ts"), join(outDir, "demo.js"));
+  console.log(`[build --renderer pixi] JS bundles: runtime.js (${formatMiB(statSync(join(outDir, "runtime.js")).size)}), demo.js (${formatMiB(statSync(join(outDir, "demo.js")).size)})`);
+  if (jsOnly) return;
+  run("cargo", ["build", "--locked", ...(debug ? [] : ["--release"])], join(root, "pixi"));
+  const profileDir = debug ? "debug" : "release";
+  console.log(`[build --renderer pixi] host binary (${profileDir}): threert-pixi=${formatMiB(statSync(join(targetDir("pixi"), profileDir, "threert-pixi")).size)}`);
+}
+
 const opts = parseArgs(process.argv.slice(2));
-if (opts.renderer !== "path") {
+if (opts.renderer === "pixi") {
+  await buildPixi(opts.debug, opts.jsOnly, opts.entry);
+} else if (opts.renderer !== "path") {
   await buildWebGpu(opts.renderer, opts.debug, opts.jsOnly, opts);
 } else {
   await buildPath(opts.debug, opts.jsOnly);

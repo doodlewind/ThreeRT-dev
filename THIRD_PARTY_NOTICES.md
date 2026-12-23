@@ -138,3 +138,12 @@ Burgess-Dawson; Stephen Hill's fit of the Academy's reference rendering; Troy So
 have it, with Benjamin Wrensch's polynomial; the Khronos PBR Neutral tone mapper; ITU-R BT.2407.
 
     The MIT License. Copyright (c) 2010-2026 three.js authors. https://github.com/mrdoob/three.js
+
+## The PixiJS host's demo (`pixi/demo/bunny.ts`)
+
+### PixiJS
+
+The bunny is the sprite of PixiJS's examples (https://pixijs.com/assets/bunny.png), kept as rows of palette letters.
+PixiJS and PixiJS 3D themselves are npm dependencies and are bundled into what `tools/build.ts --renderer pixi` builds.
+
+    The MIT License. Copyright (c) 2013-2023 Mathew Groves, Chad Engler. https://github.com/pixijs/pixijs

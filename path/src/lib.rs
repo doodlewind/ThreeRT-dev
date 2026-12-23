@@ -57,6 +57,9 @@ fn texel(x: i32, y: i32, w: i32, h: i32) -> vec4<f32> {
 }
 "#;
 
+/// What dynamic resolution keeps to, frames a second.
+const FRAME_RATE: u32 = 60;
+
 #[derive(Clone, Debug)]
 pub struct PathConfig {
     pub assets_dir: PathBuf,
@@ -66,6 +69,8 @@ pub struct PathConfig {
     /// `None`: dynamic resolution; `Some(scale)`: fixed internal render scale (`0.125..=1.0`).
     pub scale: Option<f32>,
     pub display_scale: f32,
+    /// `Some(seconds)`: every frame is this long however long it took (a recording), instead of the time since the last.
+    pub fixed_dt: Option<f32>,
 }
 
 impl Default for PathConfig {
@@ -77,7 +82,123 @@ impl Default for PathConfig {
             bounces: 4,
             scale: Some(1.0),
             display_scale: 1.0,
+            fixed_dt: None,
         }
+    }
+}
+
+/// Draws the frame (`LiveCore::out_buffer`) into a render target of any size and format.
+struct Blit {
+    format: wgpu::TextureFormat,
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    dims_buf: wgpu::Buffer,
+    bind_group: Option<wgpu::BindGroup>,
+    /// The view's size and the target's that `bind_group` was made for.
+    bound: [u32; 4],
+}
+
+impl Blit {
+    fn new(d: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("threert-path-blit"),
+            source: wgpu::ShaderSource::Wgsl(BLIT_WGSL.into()),
+        });
+        let layout = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("threert-path-blit-bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let pl = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("threert-path-blit-pl"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let pipeline = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("threert-path-blit-rp"),
+            layout: Some(&pl),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs"),
+                targets: &[Some(format.into())],
+                compilation_options: Default::default(),
+            }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let dims_buf = d.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("threert-path-blit-dims"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self { format, pipeline, layout, dims_buf, bind_group: None, bound: [0; 4] }
+    }
+
+    /// Binds `core`'s frame for a target of `size`.
+    fn bind(&mut self, core: &LiveCore, size: (u32, u32)) {
+        let dims = [core.w, core.h, size.0, size.1];
+        if self.bind_group.is_some() && self.bound == dims {
+            return;
+        }
+        core.g.queue.write_buffer(&self.dims_buf, 0, bytemuck::cast_slice(&dims.map(|v| v as f32)));
+        self.bind_group = Some(core.g.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("threert-path-blit-bg"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: core.out_buffer().as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: self.dims_buf.as_entire_binding() },
+            ],
+        }));
+        self.bound = dims;
+    }
+
+    fn draw(&self, enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
+        let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("threert-path-present"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        rp.set_pipeline(&self.pipeline);
+        rp.set_bind_group(0, self.bind_group.as_ref().expect("Blit::bind"), &[]);
+        rp.draw(0..3, 0..1);
     }
 }
 
@@ -85,11 +206,7 @@ struct SurfaceBlit {
     surface: wgpu::Surface<'static>,
     _window: Arc<winit::window::Window>,
     config: wgpu::SurfaceConfiguration,
-    pipeline: wgpu::RenderPipeline,
-    layout: wgpu::BindGroupLayout,
-    dims_buf: wgpu::Buffer,
-    bind_group: Option<wgpu::BindGroup>,
-    bound_view_size: (u32, u32),
+    blit: Blit,
 }
 
 // Field order matters: `surface_blit` MUST drop BEFORE `core` and `gpu` so the `wgpu::Surface`
@@ -99,6 +216,8 @@ struct PathState {
     world: World,
     rendering: RenderingControl,
     surface_blit: Option<SurfaceBlit>,
+    /// What draws the frame into a host's texture (`render_frame_to`).
+    texture_blit: Option<Blit>,
     core: Option<LiveCore>,
     gpu: Option<gpu::Gpu>,
     last_scene_cam: Option<Camera>,
@@ -114,6 +233,7 @@ impl Default for PathState {
             gpu: None,
             core: None,
             surface_blit: None,
+            texture_blit: None,
             last_scene_cam: None,
             frames_rendered: 0,
         }
@@ -126,13 +246,23 @@ thread_local! {
 
 /// Initializes the headless GPU device and path-tracing configuration.
 pub fn init(config: PathConfig) -> Result<(), String> {
-    let g = gpu::Gpu::new().map_err(|e| format!("{e:#}"))?;
+    adopt(config, gpu::Gpu::new().map_err(|e| format!("{e:#}"))?);
+    Ok(())
+}
+
+/// Initializes the path tracer on a device the host already has: its frames go into textures of that device
+/// (`render_frame_to`), and textures of that device into the scene (`write_stream_texture`).
+pub fn init_on_device(config: PathConfig, instance: wgpu::Instance, adapter: wgpu::Adapter, device: wgpu::Device, queue: wgpu::Queue) -> Result<(), String> {
+    adopt(config, gpu::Gpu::on_device(instance, adapter, device, queue, gpu::GpuOptions::from_env()).map_err(|e| format!("{e:#}"))?);
+    Ok(())
+}
+
+fn adopt(config: PathConfig, g: gpu::Gpu) {
     STATE.with(|s| {
         let mut st = s.borrow_mut();
         st.config = config;
         st.gpu = Some(g);
     });
-    Ok(())
 }
 
 /// Initializes the GPU device with a live `winit` window swapchain surface.
@@ -155,83 +285,12 @@ pub fn init_with_window(config: PathConfig, window: Arc<winit::window::Window>) 
     };
     surface.configure(&g.device, &surf_cfg);
 
-    let d = &g.device;
-    let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("threert-path-blit"),
-        source: wgpu::ShaderSource::Wgsl(BLIT_WGSL.into()),
-    });
-    let layout = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("threert-path-blit-bgl"),
-        entries: &[
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-        ],
-    });
-    let pl = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("threert-path-blit-pl"),
-        bind_group_layouts: &[Some(&layout)],
-        immediate_size: 0,
-    });
-    let pipeline = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("threert-path-blit-rp"),
-        layout: Some(&pl),
-        vertex: wgpu::VertexState {
-            module: &module,
-            entry_point: Some("vs"),
-            buffers: &[],
-            compilation_options: Default::default(),
-        },
-        fragment: Some(wgpu::FragmentState {
-            module: &module,
-            entry_point: Some("fs"),
-            targets: &[Some(format.into())],
-            compilation_options: Default::default(),
-        }),
-        primitive: Default::default(),
-        depth_stencil: None,
-        multisample: Default::default(),
-        multiview_mask: None,
-        cache: None,
-    });
-    let dims_buf = d.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("threert-path-blit-dims"),
-        size: 16,
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-
+    let blit = Blit::new(&g.device, format);
     STATE.with(|s| {
         let mut st = s.borrow_mut();
         st.config = config;
         st.gpu = Some(g);
-        st.surface_blit = Some(SurfaceBlit {
-            surface,
-            _window: window,
-            config: surf_cfg,
-            pipeline,
-            layout,
-            dims_buf,
-            bind_group: None,
-            bound_view_size: (0, 0),
-        });
+        st.surface_blit = Some(SurfaceBlit { surface, _window: window, config: surf_cfg, blit });
     });
     Ok(())
 }
@@ -250,7 +309,6 @@ pub fn resize_surface(phys_w: u32, phys_h: u32) {
         sb.config.width = nw;
         sb.config.height = nh;
         sb.surface.configure(&d, &sb.config);
-        sb.bound_view_size = (0, 0);
     });
 }
 
@@ -343,6 +401,7 @@ pub fn reset() {
         }
         // Drop swapchain surface first while device & window are alive.
         st.surface_blit = None;
+        st.texture_blit = None;
         st.core = None;
         st.gpu = None;
         *st = PathState::default();
@@ -738,23 +797,37 @@ fn js_pick(c: Ctx, a: &[Value]) -> NativeResult {
     })
 }
 
-fn js_render_frame(c: Ctx, a: &[Value]) -> NativeResult {
-    let w = u32_arg(c, a, 0).max(1);
-    let h = u32_arg(c, a, 1).max(1);
-    let dt = (num(c, a, 2) as f32).clamp(0.0, 0.25);
+/// Where a frame goes besides `LiveCore::out_buffer`.
+enum Target<'a> {
+    /// The window (nothing, headless).
+    Surface,
+    Texture(&'a wgpu::Texture),
+}
 
-    let summary = STATE.with(|s| -> Result<String, String> {
+/// Traces the next frame of the scene and draws it into `target`, a colour attachment on the shared device
+/// (`init_on_device`). Submitted when this returns: what the host submits after it sees the frame.
+pub fn render_frame_to(dt: f32, target: &wgpu::Texture) -> Result<String, String> {
+    render_frame(target.width(), target.height(), dt, Target::Texture(target))
+}
+
+/// The next picture of the stream texture `name`, from a texture on the shared device (`Gpu::write_stream_texture`).
+/// False while the uploaded scene has no such stream.
+pub fn write_stream_texture(name: &str, picture: &wgpu::Texture) -> Result<bool, String> {
+    STATE.with(|s| match s.borrow_mut().core.as_mut() {
+        Some(core) => core.write_stream_texture(name, picture).map_err(|e| format!("{e:#}")),
+        None => Ok(false),
+    })
+}
+
+/// Samples per pixel of the frames from here on.
+pub fn set_spp(spp: u32) {
+    STATE.with(|s| s.borrow_mut().config.spp = spp.max(1));
+}
+
+fn render_frame(w: u32, h: u32, dt: f32, target: Target) -> Result<String, String> {
+    STATE.with(|s| -> Result<String, String> {
         let mut st = s.borrow_mut();
-        let PathState {
-            config,
-            world,
-            rendering,
-            gpu,
-            core,
-            surface_blit,
-            last_scene_cam,
-            frames_rendered,
-        } = &mut *st;
+        let PathState { config, world, rendering, gpu, core, surface_blit, texture_blit, last_scene_cam, frames_rendered } = &mut *st;
 
         let mut rebuilt = false;
         if core.is_none() {
@@ -766,6 +839,7 @@ fn js_render_frame(c: Ctx, a: &[Value]) -> NativeResult {
             let mut lc = LiveCore::new(g, world, &config.assets_dir, &config.presets_dir, w, h)
                 .map_err(|e| format!("LiveCore::new: {e:#}"))?;
             lc.bounces = config.bounces;
+            lc.fixed_dt = config.fixed_dt;
             lc.set_display_scale(config.display_scale);
             if let Some(sc) = config.scale {
                 lc.set_scale(sc);
@@ -781,8 +855,9 @@ fn js_render_frame(c: Ctx, a: &[Value]) -> NativeResult {
         } else if let Some(lc) = core.as_mut() {
             if lc.w != w || lc.h != h {
                 lc.resize(w, h).map_err(|e| format!("LiveCore::resize: {e:#}"))?;
-                if let Some(sb) = surface_blit.as_mut() {
-                    sb.bound_view_size = (0, 0);
+                // (The frame's buffer is another one now.)
+                for blit in surface_blit.iter_mut().map(|sb| &mut sb.blit).chain(texture_blit.as_mut()) {
+                    blit.bind_group = None;
                 }
             }
             lc.advance_time(dt);
@@ -797,59 +872,41 @@ fn js_render_frame(c: Ctx, a: &[Value]) -> NativeResult {
         let lc = core.as_mut().unwrap();
         let spp = config.spp.max(1);
 
-        if let Some(sb) = surface_blit.as_mut() {
-            if sb.bind_group.is_none() || sb.bound_view_size != (lc.w, lc.h) {
-                let dims = [lc.w as f32, lc.h as f32, sb.config.width as f32, sb.config.height as f32];
-                lc.g.queue.write_buffer(&sb.dims_buf, 0, bytemuck::cast_slice(&dims));
-                sb.bind_group = Some(lc.g.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("threert-path-blit-bg"),
-                    layout: &sb.layout,
-                    entries: &[
-                        wgpu::BindGroupEntry { binding: 0, resource: lc.out_buffer().as_entire_binding() },
-                        wgpu::BindGroupEntry { binding: 1, resource: sb.dims_buf.as_entire_binding() },
-                    ],
-                }));
-                sb.bound_view_size = (lc.w, lc.h);
-            }
-            let frame_tex = match sb.surface.get_current_texture() {
-                wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => Some(t),
-                wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                    sb.surface.configure(&lc.g.device, &sb.config);
-                    None
+        match (target, surface_blit.as_mut()) {
+            (Target::Texture(texture), _) => {
+                if texture_blit.as_ref().is_none_or(|b| b.format != texture.format()) {
+                    *texture_blit = Some(Blit::new(&lc.g.device, texture.format()));
                 }
-                _ => None,
-            };
-            if let Some(tex) = frame_tex {
-                let view = tex.texture.create_view(&Default::default());
-                let (rp_pipe, bg) = (&sb.pipeline, sb.bind_group.as_ref().unwrap());
-                lc.render(spp, |enc, _| {
-                    let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("threert-path-present"),
-                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: &view,
-                            depth_slice: None,
-                            resolve_target: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                                store: wgpu::StoreOp::Store,
-                            },
-                        })],
-                        depth_stencil_attachment: None,
-                        timestamp_writes: None,
-                        occlusion_query_set: None,
-                        multiview_mask: None,
-                    });
-                    rp.set_pipeline(rp_pipe);
-                    rp.set_bind_group(0, bg, &[]);
-                    rp.draw(0..3, 0..1);
-                });
-                lc.g.queue.present(tex);
-            } else {
+                let blit = texture_blit.as_mut().unwrap();
+                blit.bind(lc, (texture.width(), texture.height()));
+                let view = texture.create_view(&Default::default());
+                lc.render(spp, |enc, _| blit.draw(enc, &view));
+            }
+            (Target::Surface, Some(sb)) => {
+                sb.blit.bind(lc, (sb.config.width, sb.config.height));
+                let frame_tex = match sb.surface.get_current_texture() {
+                    wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => Some(t),
+                    wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                        sb.surface.configure(&lc.g.device, &sb.config);
+                        None
+                    }
+                    _ => None,
+                };
+                if let Some(tex) = frame_tex {
+                    let view = tex.texture.create_view(&Default::default());
+                    lc.render(spp, |enc, _| sb.blit.draw(enc, &view));
+                    lc.g.queue.present(tex);
+                } else {
+                    lc.render(spp, |_, _| {});
+                }
+            }
+            (Target::Surface, None) => {
                 lc.render(spp, |_, _| {});
             }
-        } else {
-            lc.render(spp, |_, _| {});
         }
+
+        // (Only where no scale is set: `PathConfig::scale` None.)
+        lc.govern_resolution(FRAME_RATE);
 
         *frames_rendered += 1;
         Ok(json!({
@@ -860,9 +917,14 @@ fn js_render_frame(c: Ctx, a: &[Value]) -> NativeResult {
             "scale": lc.render_scale,
         })
         .to_string())
-    })?;
+    })
+}
 
-    Ok(c.str(&summary))
+fn js_render_frame(c: Ctx, a: &[Value]) -> NativeResult {
+    let w = u32_arg(c, a, 0).max(1);
+    let h = u32_arg(c, a, 1).max(1);
+    let dt = (num(c, a, 2) as f32).clamp(0.0, 0.25);
+    render_frame(w, h, dt, Target::Surface).map(|summary| c.str(&summary))
 }
 
 /// Installs `__native.path` on `__native` inside the JavaScriptCore context.

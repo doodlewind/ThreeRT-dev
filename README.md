@@ -187,6 +187,7 @@ The same `@threert/scene` + `@threert/gameplay` app source can target both `--re
 | Package | What |
 |---|---|
 | [`@threert/three`](packages/three) | Native hardware path-tracing renderer layer (`PathTracedRenderer`) for unmodified vanilla `three.js` scenes, loaders, `SkinnedMesh`, `InstancedMesh`, IBL, and node materials (TSL, `@threert/three/tsl`) |
+| [`@threert/pixi`](packages/pixi) | `PathTracedView3D`: a PixiJS 3D `View3D` that is path traced, with Pixi's render textures as live lights. Runs in the native host [`pixi/`](pixi) |
 | [`@threert/scene`](packages/scene) | The three.js-style scene API: meshes, PBR materials, lights, glTF models, physics, volumes |
 | [`@threert/gameplay`](packages/gameplay) | Games: state, transactional handlers, world handlers, frame scripts; input, a HUD and a channel to the app that runs the game; deterministic and replayable |
 | [`@threert/voxel`](packages/voxel) | Destructible voxel levels: explosions, cuts, and pieces that break off as rigid bodies |

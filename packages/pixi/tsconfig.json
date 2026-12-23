@@ -1,0 +1,1 @@
+{ "extends": "../../tsconfig.base.json", "compilerOptions": { "types": ["node", "@webgpu/types"], "lib": ["es2023", "dom", "dom.iterable"] }, "include": ["src", "test"] }

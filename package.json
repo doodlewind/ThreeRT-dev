@@ -8,7 +8,7 @@
     "packages/*"
   ],
   "scripts": {
-    "typecheck": "tsc -p packages/scene && tsc -p packages/gameplay && tsc -p packages/voxel && tsc -p packages/three && tsc -p games && tsc -p tools && tsc -p tests && tsc -p renderer/web/www && tsc -p runtime/js && tsc -p webgpu/js && tsc -p webgpu/sample && tsc -p path/js && tsc -p path/sample && tsc -p console/js && tsc -p cli && tsc -p templates/game",
+    "typecheck": "tsc -p packages/scene && tsc -p packages/gameplay && tsc -p packages/voxel && tsc -p packages/three && tsc -p packages/pixi && tsc -p games && tsc -p tools && tsc -p tests && tsc -p renderer/web/www && tsc -p runtime/js && tsc -p webgpu/js && tsc -p webgpu/sample && tsc -p path/js && tsc -p path/sample && tsc -p pixi/js && tsc -p pixi/demo && tsc -p pixi/check && tsc -p console/js && tsc -p cli && tsc -p templates/game",
     "test": "node --test packages/*/test/*.test.ts tools/*/test/*.test.ts site/*.test.ts cli/test/*.test.ts",
     "build": "node tools/build.ts",
     "build:hybrid": "node tools/build.ts --renderer hybrid",
@@ -36,6 +36,7 @@
     "npm:pack": "node tools/npm-pack.ts"
   },
   "devDependencies": {
+    "@pixi/3d": "0.2.1",
     "@types/node": "^24.0.0",
     "@types/three": "^0.187.0",
     "@webgpu/types": "^0.1.74",
@@ -44,6 +45,7 @@
     "esbuild": "^0.28.2",
     "fflate": "^0.8.3",
     "linkedom": "0.18.12",
+    "pixi.js": "8.24.0",
     "playwright-core": "^1.65.0",
     "pngjs": "^7.0.0",
     "polygon-clipping": "^0.15.7",

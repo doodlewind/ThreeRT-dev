@@ -996,6 +996,11 @@ impl LiveCore {
         self.g.write_stream(name, width, height, rgba)
     }
 
+    /// `write_stream`, of a texture on this device: the picture never leaves the GPU, and the next frame shows it.
+    pub fn write_stream_texture(&mut self, name: &str, picture: &wgpu::Texture) -> Result<bool> {
+        self.g.write_stream_texture(name, picture)
+    }
+
     /// Ray tracing on or off (see `rays`). The history starts over: the two modes light a pixel differently.
     pub fn set_rays(&mut self, on: bool) {
         if self.rays != on {
