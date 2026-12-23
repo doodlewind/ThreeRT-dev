@@ -304,6 +304,22 @@ async function main() {
   target.position.y = 1.15;
   target.material.color.setScalar(1);
   plane.material.metalness = 1;
+  // A rough lobe gets a quarter of the reflection rays, as long as diffuse
+  // rays sample it too and the history gathers what single frames miss.
+  for (const [roughness, settings, share] of [
+    [0.3, {}, 1], [0.35, {}, 0.75], [0.4, {}, 0.25], [1, {}, 0.25],
+    [1, { splitVisibility: true }, 0.25], [1, { splitVisibility: true, materialBinning: true }, 0.25],
+    [1, { diffuseSamples: 0 }, 1], [1, { denoiser: "off" }, 1], [1, { denoiser: "spatial" }, 1],
+    [1, { reflectionSamples: 1 }, 1], [1, { reflectionSamples: 2 }, 0.5],
+  ] as [number, HybridOptions, number][]) {
+    plane.material.roughness = roughness;
+    const a = setup({ raySampling: "sobol", reflectionSamples: 4, ...settings });
+    await a.draw();
+    const c = await a.draw(), limit = c.receivers * (settings.reflectionSamples ?? 4) * share;
+    check(c.reflectionLimit === limit && c.reflectionSamples === limit,
+      `roughness ${roughness} ${JSON.stringify(settings)}: ${c.reflectionSamples} reflection rays, not ${limit}`);
+    a.pass.dispose();
+  }
   plane.material.roughness = 0.32;
   for (const reflectionMode of ["hardware","screen-first","hit-reuse"] as const) {
     const a = setup({ reflectionMode, splitVisibility:true, rayScale:1, reflectionSamples:1, shadowSamples:1, aoSamples:0, diffuseSamples:0 });

@@ -336,7 +336,7 @@ Sampling and the [reflection path](#reflection-paths) are independent. Use `--ra
 
 | `raySampling` | What changes |
 | --- | --- |
-| `sobol` (default) | The [shared Owen-scrambled sequence](../gpu/shaders/sequence.wgsl) jitters two dimensions of each stratified pattern. Shadow lights, AO, diffuse and specular have separate shifts. The sample counts stay fixed unless diffuse reuse is enabled. |
+| `sobol` (default) | The [shared Owen-scrambled sequence](../gpu/shaders/sequence.wgsl) jitters two dimensions of each stratified pattern. Shadow lights, AO, diffuse and specular have separate shifts. The sample counts stay fixed unless diffuse reuse is enabled, apart from [rough reflections](#rough-reflections). |
 | `adaptive` | Use the Sobol pattern and classify each receiving ray cell before tracing. Shadow, AO, diffuse and specular counts can vary independently up to their configured ceilings. |
 
 The [temporal filter](../packages/three/src/hybrid-temporal.ts) validates reprojected depth, normal and receiver identity. History loss restores the full counts for contributing lobes. Adaptive sampling skips reflections on fully rough standard materials with a known zero response. A roughness map, node-controlled roughness, custom fragment or clearcoat keeps the reflection path available. Broad, low-metalness lobes use fewer samples away from grazing angles when stable. In a warm frame, near-constant visibility can reduce shadow and AO work. An exponential estimate of relative diffuse and specular errors, motion and material properties guide the other two budgets. A sharp mirror can drop to one reflection. On smooth receivers the [virtual image](../gpu/shaders/reflection.wgsl) gives a second history coordinate, checked against the previous surface and ray distance. A clear miss on a mirror discards the old reflection. A moving reflected object can still disagree with this local approximation.
@@ -344,6 +344,10 @@ The [temporal filter](../packages/three/src/hybrid-temporal.ts) validates reproj
 At low speed, diffuse light and rough reflections use a wider neighborhood to bound history. Adjacent pixels in a reduced ray grid share samples, so the bound follows the spatial resolve radius. Nearly black neighborhoods also check four outer taps for sparse light. An entirely dark neighborhood clears the old signal. The resolve stores roughness in the diffuse alpha channel for this calculation. Fast motion and smooth reflections keep tight bounds. These taps only limit the old value in the existing accumulation pass. They add no extra dispatch or spatial averaging.
 
 Feedback uses the existing velocity and diffuse history alpha channels. The reprojection dispatch runs before tracing. No per-pixel data goes back to JS in production. `stats.raySampling` is the effective mode, or `null` for a raster draw. Adaptive requests use `sobol` when the built-in lighting accumulation is off, including spatial filtering, OIDN and joint reconstruction such as active DLSS Ray Reconstruction. With no time accumulation or motion history, a still view keeps a stable pattern. Separate super-resolution can run after the built-in filter. Call `resetHistory()` on explicit cuts.
+
+### Rough reflections
+
+A wide lobe changes slowly across the picture, and above a roughness of 0.25 the diffuse rays sample it too. With diffuse rays and accumulated lighting history, `reflectionSamples` therefore falls from its full value at roughness 0.3 to a quarter at 0.4, and never below one. This holds in both sampling modes. The weights of the two kinds of rays follow their counts, so the brightness stays the same apart from the radiance limits. The count stays full without diffuse rays, with the `spatial` or `off` denoiser and with joint reconstruction.
 
 ### Small sources in glossy reflections
 
@@ -521,7 +525,7 @@ Calling `createHybridPass(renderer)` directly enables shadows and AO with eight 
 | `maxShadowLights` | `--shadow-lights 1..11` sets the primary shadow budget. Up to three lights use temporal visibility and additional lights use spatial RGB layers. With more than three, the strongest lights near the view get the temporal channels, unless `overrideNodes` fix each light to its material graph. Lights beyond the budget use their three.js shadow maps when `renderer.shadowMap.enabled` is set, and have no shadow in the camera view otherwise |
 | `shadowSamples`, `lightRadius` | 1–128 samples, default radius 0.06 in world units for local lights and tangent of the angular radius for distant lights. Zero radius gives a hard edge. Rays end at the surface of a local light, so a bulb mesh within the radius casts no shadow of its own |
 | `aoRadius`, `aoSamples`, `aoStrength` | Default distance 1, 0–128 samples, strength 0–1. Zero distance or samples disables AO. The pass omits it when diffuse and reflection rays are both on |
-| `diffuseSamples`, `reflectionSamples`, `reflectionBounces` | 0–64 samples and 1–4 specular segments (`--bounces`) |
+| `diffuseSamples`, `reflectionSamples`, `reflectionBounces` | 0–64 samples and 1–4 specular segments (`--bounces`). [Rough surfaces](#rough-reflections) use a quarter of the reflection samples |
 | `diffuseBounces` | `--diffuse-bounces 1..4` sets the diffuse path length, default 1. Light from the radiance cache already includes further bounces |
 | `maxTransparentLayers`, `maxTransmissionCrossings` | 1–16 per budget. Use `--transparent-layers` and `--transmission-crossings`. Preset defaults are 4/4 for low and medium, 8/8 for high and 12/8 for ultra |
 | `raySampling`, `samplingCounters` | Sampling strategy and optional per-signal GPU counters. Defaults are `sobol` and `false` |

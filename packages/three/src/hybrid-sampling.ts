@@ -28,8 +28,19 @@ fn groupRayPhases(thread: vec3u, size: vec2u) -> vec3u {
 }
 `;
 
+// A rough lobe changes slowly across the picture, and the diffuse rays sample
+// it too. With accumulated history it needs a quarter of the rays, as many as
+// a grid at half the size has. Smooth lobes keep all of theirs.
+export const reflectionLimitWGSL = /* wgsl */ `
+fn reflectionLimit(count: u32, width: f32) -> u32 {
+  if (params.bounce.x == 0.0 || params.history.z <= 0.0) { return count; }
+  return u32(ceil(f32(count) * mix(1.0, 0.25, saturate((width - 0.3) * 10.0))));
+}
+`;
+
 // Keep probe atomics out of all production shaders, including adaptive.
-export function samplingWGSL(mode: RaySampling, probe: boolean, mixed = false) {
+// `width` is the reflection lobe's, in the entry that traces reflections.
+export function samplingWGSL(mode: RaySampling, probe: boolean, mixed = false, width = "") {
   const adaptive = mode === "adaptive";
   const record = (name: keyof SamplingCounters, value: string) =>
     probe ? count(name, value) : "";
@@ -44,7 +55,8 @@ fn emitterPoint(cell: vec2u) -> vec2f {
 `,
     budgets: `
     let ceilings = vec3u(u32(params.sampling.z), u32(params.bounce.x), u32(params.bounce.y));
-    let limits = ${mixed ? "select(vec3u(0), ceilings, vec3<bool>(traceShadow, traceDiffuse, traceReflection))" : "ceilings"};
+    ${width ? "var" : "let"} limits = ${mixed ? "select(vec3u(0), ceilings, vec3<bool>(traceShadow, traceDiffuse, traceReflection))" : "ceilings"};
+    ${width ? `limits.z = reflectionLimit(limits.z, ${width});` : ""}
     ${adaptive ? `let motion = textureLoad(velocity,pixel,0);
     let flags = u32(motion.w);
     var counts = sampleCountsFor(limits, flags);` : "var counts = limits;"}

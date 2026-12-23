@@ -57,8 +57,11 @@ test("split rays use the same sampling budgets and record diagnostic atomics onc
   assert.doesNotMatch(direct, /radiance|diffuseOut|specularOut/);
   assert.match(indirect, /textureDimensions\(diffuseOut\)/);
   assert.match(indirect, /textureStore\(specularOut/);
-  assert.doesNotMatch(indirect, /chroma|shadowDelta|ambient\(|atomicAdd|textureStore\(visibility/);
+  assert.doesNotMatch(indirect, /chroma|shadowDelta|ambient\(|textureStore\(visibility/);
   for (const code of [direct, indirect]) assert.match(code, /sampleCountsFor\(limits, flags\)/);
+  // Only the pass that traces the reflections knows how wide they are, so it counts its own rays.
+  assert.doesNotMatch(direct, /atomicAdd\(.*(counts|limits)\.[yz]/);
+  assert.doesNotMatch(indirect, /atomicAdd\(.*(counts|limits)\.x/);
   assert.deepEqual(split.match(/atomicAdd\(.*\);/g), single.match(/atomicAdd\(.*\);/g));
 });
 
