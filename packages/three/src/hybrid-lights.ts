@@ -16,6 +16,13 @@ export function isDirectLight(light: T.Object3D): light is DirectLight {
     light instanceof T.SpotLight || isSun(light);
 }
 
+/** Whether range, cone and color say all about where a light reaches. A light with nodes of its own can go further. */
+export function knownReach(light: DirectLight) {
+  const kind = light.constructor;
+  return !(light as { colorNode?: unknown }).colorNode &&
+    (kind === T.DirectionalLight || kind === T.PointLight || kind === T.SpotLight || isSun(light));
+}
+
 // Ray masks are eight bits. AO, reflection, decals and the two path-budget
 // filters occupy bits 1..5. Share each remaining bit across all lights with
 // the same shadow camera layers, including lights in material-local lists.

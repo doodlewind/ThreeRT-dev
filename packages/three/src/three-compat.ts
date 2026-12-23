@@ -228,6 +228,25 @@ export function mapShadowGraphs(
   };
 }
 
+/** Whether a draw does without the shadow map that its material could read. */
+export type SkipsMap = (light: T.Light, frame: T.NodeFrame) => boolean;
+/** Of every pass in use. */
+export const mapSkips = new Set<SkipsMap>();
+const skippable = new WeakSet<T.Node>();
+
+/** Leave a light's shadow map alone for the draws that skip it. A node that returns false from updateBefore is asked
+ * again by the next draw, so that the first one which needs the map renders it. */
+export function skippableMap(node: T.Node) {
+  if (skippable.has(node)) return;
+  skippable.add(node);
+  const shadow = node as T.Node & { light: T.Light };
+  const update = shadow.updateBefore;
+  shadow.updateBefore = function (frame) {
+    for (const skips of mapSkips) if (skips(shadow.light, frame)) return false;
+    return update.call(this, frame);
+  };
+}
+
 // Use the render object's own builder cache, as in r187 getShaderAsync.
 // Only the current render context has the exact MRT, camera and light list.
 // Do not submit a synthetic draw, update uniforms or run render callbacks.

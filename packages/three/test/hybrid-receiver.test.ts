@@ -5,32 +5,48 @@ import * as T from "three/webgpu";
 import { context, Fn, time, uniform, vec3, vec4, viewportTexture } from "three/tsl";
 import { NormalMaterials, paneMRT } from "../src/hybrid-prepass.ts";
 import { HitTextures } from "../src/hybrid-surface.ts";
-import { reflectionInput, receiverRoughness, untracedEnvironment, usesShadowMask, zeroReflection } from "../src/hybrid-receiver.ts";
+import { reflectionInput, lightUse, packReceiver, receiverRoughness, untracedEnvironment, usesLight, zeroReflection } from "../src/hybrid-receiver.ts";
+import { knownReach } from "../src/hybrid-lights.ts";
 import { rayTracingOptions } from "../src/hybrid-options.ts";
 import { MotionTable } from "../src/hybrid-temporal.ts";
 
-test("standard surface nodes retain finite light bounds, independent shadow consumers retain the full mask", () => {
-  const object = new T.Mesh();
-  for (const standard of [new T.MeshStandardMaterial(), new T.MeshPhysicalMaterial()]) {
-    assert.equal(usesShadowMask(standard, object), false);
-  }
+test("each material says what it does with the visibility of a light", () => {
+  const object = new T.Mesh(), { front, both, raw } = lightUse;
+  for (const Kind of [T.MeshStandardMaterial, T.MeshPhysicalMaterial, T.MeshLambertMaterial, T.MeshPhongMaterial,
+    T.MeshLambertNodeMaterial, T.MeshPhongNodeMaterial]) assert.equal(usesLight(new Kind(), object), front);
   for (const m of [new T.MeshStandardNodeMaterial(), new T.MeshPhysicalNodeMaterial()]) {
     m.normalNode = vec3(0, 0, 1);
     m.roughnessNode = uniform(0.5);
-    assert.equal(usesShadowMask(m, object), false);
+    assert.equal(usesLight(m, object), front);
     m.receivedShadowNode = Fn(() => vec3(1));
-    assert.equal(usesShadowMask(m, object), true);
+    assert.equal(usesLight(m, object), raw);
     m.receivedShadowNode = null;
     m.receivedShadowPositionNode = vec3(1);
-    assert.equal(usesShadowMask(m, object), true);
+    assert.equal(usesLight(m, object), raw);
     m.receivedShadowPositionNode = null;
     m.setupLightingModel = () => { throw new Error("custom lighting"); };
-    assert.equal(usesShadowMask(m, object), true);
+    assert.equal(usesLight(m, object), raw);
   }
+  for (const toon of [new T.MeshToonMaterial(), new T.MeshToonNodeMaterial()]) assert.equal(usesLight(toon, object), both);
+  const scattering = new T.MeshSSSNodeMaterial();
+  assert.equal(usesLight(scattering, object), front);
+  scattering.thicknessColorNode = vec3(1);
+  assert.equal(usesLight(scattering, object), both);
   class Special extends T.MeshStandardNodeMaterial {}
-  for (const custom of [new Special(), new T.ShadowMaterial(), new T.ShadowNodeMaterial()]) {
-    assert.equal(usesShadowMask(custom), true);
+  for (const custom of [new Special(), new T.ShadowMaterial(), new T.ShadowNodeMaterial()]) assert.equal(usesLight(custom), raw);
+  // The prepass holds the width of the lobe next to it, exactly in a half float.
+  assert.equal(packReceiver(new T.MeshBasicMaterial()), -1);
+  assert.equal(packReceiver(new T.MeshStandardMaterial({ roughness: 0.5 })), 0.5);
+  assert.equal(packReceiver(new T.MeshToonMaterial()), 3);
+  assert.equal(packReceiver(new T.ShadowMaterial()), 5);
+});
+
+test("only range, cone and color bound a light without nodes of its own", () => {
+  for (const light of [new T.DirectionalLight(), new T.PointLight(), new T.SpotLight()]) {
+    assert.equal(knownReach(light), true);
+    assert.equal(knownReach(Object.assign(light, { colorNode: vec3(1) })), false);
   }
+  assert.equal(knownReach(new T.ProjectorLight()), false);
 });
 
 test("the per-view guide switch preserves reflection samples and rejects non-booleans", () => {

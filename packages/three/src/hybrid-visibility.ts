@@ -4,6 +4,7 @@
 import { emitterFields } from "./hybrid-emitter-sampling.ts";
 import { emitterFeedbackWGSL } from "./hybrid-emitter-feedback.ts";
 import { resolveWGSL, extraShadowCapacity } from "./hybrid-ray-resolve.ts";
+import { lightUse, unpackReceiver } from "./hybrid-receiver.ts";
 import { decodeNormal, reflectionGuide } from "./hybrid-guide.ts";
 import { depthWGSL } from "./hybrid-depth.ts";
 import { mediaFields } from "./hybrid-media.ts";
@@ -61,11 +62,13 @@ export interface VisibilityOptions {
 // Raw normals also need normalization after the half-float round trip.
 // Cleared pixels may contain zero before the caller tests depth.
 const rawReceiver = /* wgsl */ `
+${unpackReceiver}
 fn receiver(p: vec2i) -> vec4f {
   let m = textureLoad(normals, p, 0);
   let n = m.xyz * inverseSqrt(max(dot(m.xyz, m.xyz), 1e-8));
-  return vec4f(n, m.w);
+  return vec4f(n, lobeWidth(m.w));
 }
+fn receiverUse(p: vec2i) -> u32 { return lightUse(textureLoad(normals, p, 0).w); }
 `;
 
 export function visibilityWGSL(library: string, options: VisibilityOptions = {}) {
@@ -145,9 +148,10 @@ fn ${entry}(@builtin(global_invocation_id) ${tiled ? "local" : "thread"}: vec3u)
     ${direct ? sampler.budgets : samplingWGSL(sampling, false, grid.mixed).budgets}${direct ? sampler.indirect : ""}
 ${direct ? `    if (traceShadow) {
       let shadowCell = id.xy / u32(shadowStride / stride);
+      let lightUse = receiverUse(pixel);
       for (var i = 0u; i < u32(params.sampling.x); i++) {
         let lamp = shadowLamp(i);
-        let lit = shadow(${origins ? "pos + delta, origin + delta" : "pos, origin"}, normal, lamp, shadowCell,
+        let lit = shadow(${origins ? "pos + delta, origin + delta" : "pos, origin"}, normal, bias, lightUse, lamp, shadowCell,
           ${sampler.adaptive ? extraShadows ? "select(flags, 0xffffffffu, i >= 3u)" : "flags" : "0u"}, i);
         let rgb = mix(vec3f(1), lit, lamp.energy.w);
         let energy = max(max(rgb.r,rgb.g),rgb.b);
@@ -200,7 +204,7 @@ struct Params {
   // normal bias, AO strength, shadow distance, secondary light count
   settings: vec4f,
   intensities: array<vec4f, 3>,
-  // ground.w preserves unrestricted masks for custom shadow consumers.
+  // ground.w has a bit for each light whose reach only its own nodes know.
   // up.xyz is the hemisphere axis, up.w is the secondary segment limit.
   sky: vec4f, ground: vec4f, up: vec4f, eye: vec4f,
   bounce: vec4f,
@@ -250,10 +254,10 @@ fn shadowLamp(i: u32) -> ShadowLamp {${extraShadows ? `
     vec4f(params.radii[i],f32(shadowMask(i)),0.0,0.0));
 }
 
-// A custom shadow hook may read a mask even outside a light's influence.
-// For standard receivers keep a guard band around range and cone boundaries.
-fn shadowRegion(lamp: ShadowLamp, distance: f32, dir: vec3f) -> bool {
-  if (params.ground.w != 0.0) { return true; }
+// Whether a light can reach a point, with a guard band around the boundaries
+// of its range and cone.
+fn shadowRegion(lamp: ShadowLamp, lightIndex: u32, distance: f32, dir: vec3f) -> bool {
+  if (((u32(params.ground.w) >> lightIndex) & 1u) != 0u) { return true; }
   if (lamp.energy.w == 0.0 || all(lamp.energy.rgb == vec3f(0))) { return false; }
   if (lamp.light.w > 0.5) {
     let f = lamp.falloff;
@@ -263,14 +267,17 @@ fn shadowRegion(lamp: ShadowLamp, distance: f32, dir: vec3f) -> bool {
   return true;
 }
 
-fn shadow(pos: vec3f, origin: vec3f, normal: vec3f, lamp: ShadowLamp,
+fn shadow(pos: vec3f, front: vec3f, normal: vec3f, bias: f32, lightUse: u32, lamp: ShadowLamp,
     cell: vec2u, flags: u32, lightIndex: u32) -> vec3f {
-  let toLight = lamp.light.xyz - pos * lamp.light.w;
+  let behind = dot(normal, lamp.light.xyz - pos * lamp.light.w) <= 0.0;
+  if (behind && lightUse == ${lightUse.front}u) { return vec3f(0); }
+  // The rays leave on the side of the surface that the light is on. Measure
+  // from there, since the bias of a distant receiver can exceed the lamp.
+  let origin = select(front, pos - normal * bias, behind);
+  let toLight = lamp.light.xyz - origin * lamp.light.w;
   let lengthToLight = max(length(toLight), 1e-5);
   let dir = toLight / lengthToLight;
-  let limit = select(params.settings.z, lengthToLight, lamp.light.w > 0.5);
-  if (dot(normal, dir) <= 0.0) { return vec3f(0); }
-  if (!shadowRegion(lamp, lengthToLight, dir)) { return vec3f(1); }
+  if (lightUse != ${lightUse.raw}u && !shadowRegion(lamp, lightIndex, lengthToLight, dir)) { return vec3f(1); }
   let radius = lamp.shape.x;
   ${sampler.shadow}
   let casterMask = u32(lamp.shape.y);
@@ -281,9 +288,12 @@ fn shadow(pos: vec3f, origin: vec3f, normal: vec3f, lamp: ShadowLamp,
   var lit = vec3f(0);
   for (var i = 0u; i < count; i++) {
     var d = dir;
+    var offset = vec2f(0);
     if (radius != 0.0) {
-      d = normalize(frame * vec3f(disk(i, count, cell, lightIndex) * radius, lengthToLight));
+      offset = disk(i, count, cell, lightIndex) * radius;
+      d = normalize(frame * vec3f(offset, lengthToLight));
     }
+    let limit = select(params.settings.z, lampDistance(lengthToLight, radius, offset), lamp.light.w > 0.5);
     lit += lightVisibility(origin,d,limit,casterMask);
   }
   return lit / f32(count);

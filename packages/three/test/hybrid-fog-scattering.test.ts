@@ -41,7 +41,7 @@ test("a split trace evaluates scattering only on its primary visibility pass",()
   const plain=visibilityWGSL("");
   assert.ok(!plain.includes("cameraScattering"));
   const wgsl=visibilityWGSL("",{bounce:"// indirect",split:true,extraShadows:true,scattering:true});
-  assert.match(wgsl,/lightVisibility\(eye\+t\*ray,incoming,d,u32\(lamp.shape.y\)\)/);
+  assert.match(wgsl,/lightVisibility\(eye\+t\*ray,incoming,lampDistance\(d,lamp.shape.x,vec2f\(0\)\),u32\(lamp.shape.y\)\)/);
   assert.equal(wgsl.split("textureStore(scattered,").length,2);
   assert.ok(!wgsl.slice(wgsl.indexOf("fn indirectLight(")).includes("textureStore(scattered,"));
 });

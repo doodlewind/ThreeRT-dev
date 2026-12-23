@@ -44,8 +44,8 @@ import {
   WORLD_SYNC_STRIDE,
 } from "./hybrid-instances.ts";
 import { ShadowSet, temporalShadows } from "./hybrid-shadow-set.ts";
-import { isDirectLight, type DirectLight as Light } from "./hybrid-lights.ts";
-import { reflectionInput, supportsAlbedo, untracedEnvironment, usesShadowMask } from "./hybrid-receiver.ts";
+import { knownReach, isDirectLight, type DirectLight as Light } from "./hybrid-lights.ts";
+import { reflectionInput, supportsAlbedo, untracedEnvironment } from "./hybrid-receiver.ts";
 import { type BounceMaterials, missingCoverage } from "./hybrid-bounce.ts";
 
 type EffectObject = THREE.Sprite | THREE.Points | THREE.Mesh | THREE.Line;
@@ -90,7 +90,6 @@ interface CachedOpaquePlan {
   castShadow: boolean;
   receiveShadow: boolean;
   untracedEnvironment: boolean;
-  usesShadowMask: boolean;
   reflectionSurface: boolean;
   mask: number;
   triangles: number;
@@ -409,8 +408,7 @@ export class SceneDraws {
     }
     this.selection.select(lights, camera, maxShadowLights, !!preview, ranked);
     for (const [i,light] of lights.entries()) {
-      if (light.constructor !== THREE.DirectionalLight && light.constructor !== THREE.PointLight &&
-          light.constructor !== THREE.SpotLight) params[59] = 1;
+      if (!knownReach(light)) params[59] += 2 ** i;
       // Defer registration until the selected set is stable. Geometry masks
       // are assigned later at submission, including off-camera proxies.
       const mask = hits.shadowLayers.light(light);
@@ -477,10 +475,6 @@ export class SceneDraws {
         hits.alphaIssue(material, o.geometry, layer, copies, batch, discards, colorMorph, surface));
     const diagnostic = inspector?.record(effect ?? o, material, group, start, count, reason);
     if (!shadowOnly && !reason && o.receiveShadow && this.input.shadows && !layer && !decal && !transmits(m)) {
-      // A shadow catcher or a custom node can read a shadow mask even
-      // where the standard BRDF multiplies it by zero. The unused
-      // ground.w lane disables light culling for those views.
-      if (usesShadowMask(material, o)) params[59] = 1;
       if (typeof m.receivedShadowNode === "function") diagnostic?.compiled.push("receivedShadowNode");
       if (m.receivedShadowPositionNode) {
         if (view.origins || !this.input.reflections?.reuse || hits.textures.reserveOrigin()) {
@@ -691,7 +685,6 @@ export class SceneDraws {
       return false;
     const copies = drawInstances(o);
     if (!copies) return true;
-    if (o.receiveShadow && this.input.shadows && c.usesShadowMask) view.params[59] = 1;
     this.receivers.set(o, m);
     if (!c.mask && !this.input.motion) return true;
     const part = c.parts[0];
@@ -1034,7 +1027,6 @@ export class SceneDraws {
           castShadow: o.castShadow,
           receiveShadow: o.receiveShadow,
           untracedEnvironment: !!view.untracedEnvironment,
-          usesShadowMask: o.receiveShadow && this.input.shadows ? usesShadowMask(m, o) : false,
           reflectionSurface,
           mask,
           triangles,

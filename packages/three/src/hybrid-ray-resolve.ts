@@ -1,3 +1,4 @@
+import { lightUse } from "./hybrid-receiver.ts";
 import { occlusionTaps } from "./hybrid-occlusion.ts";
 import type { RayGrid } from "./hybrid-options.ts";
 
@@ -117,11 +118,12 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
   ${colored ? `var colors: array<vec4f,${extraShadows ? 3 + extraShadowCapacity : 3}>;` : ""}
   ${extraShadows ? `// Avoid 25 texture reads per distant or inactive light.
   var live = 0u;
+  let everywhere = receiverUse(p) == ${lightUse.raw}u;
   for (var j = 0u; j < u32(params.sampling.x); j++) {
     let lamp = shadowLamp(j);
     let toLight = lamp.light.xyz - surface.xyz * lamp.light.w;
     let dist = max(length(toLight),1e-5);
-    if (shadowRegion(lamp, dist, toLight / dist)) { live |= 1u << j; }
+    if (everywhere || shadowRegion(lamp, j, dist, toLight / dist)) { live |= 1u << j; }
   }` : ""}
   ${bounce ? `
   var diffuse = vec4f(0);${filterIrradiance ? `

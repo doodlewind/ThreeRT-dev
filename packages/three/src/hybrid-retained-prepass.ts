@@ -4,7 +4,7 @@
 import * as T from "three/webgpu";
 import type { HybridStats } from "./hybrid-options.ts";
 import type { Draw } from "./hybrid-pass.ts";
-import { receiverRoughness } from "./hybrid-receiver.ts";
+import { packReceiver } from "./hybrid-receiver.ts";
 import type { MotionTable } from "./hybrid-temporal.ts";
 import type { VisibleTriangles } from "./hybrid-visible.ts";
 import { cutout } from "./hybrid-sections.ts";
@@ -102,7 +102,7 @@ class ObjectUniforms {
       this.value = NaN;
       return true;
     }
-    const value = motion ? motion.prepassOffset(object) : receiverRoughness(object.material as T.Material);
+    const value = motion ? motion.prepassOffset(object) : packReceiver(object.material as T.Material, object);
     if (p.version === this.position && n.version === this.normal && (idx?.version ?? -1) === this.index &&
         this.value === value && this.world.equals(object.matrixWorld)) return false;
     this.world.copy(object.matrixWorld);

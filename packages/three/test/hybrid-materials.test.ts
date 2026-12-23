@@ -106,7 +106,7 @@ test("independent motion identities follow materials through group reorder", () 
     return order.map(m => {
       const batch = motion.register(o,1,m);
       motion.add(o,batch,0,o.matrixWorld,o.geometry,m);
-      return { offset:batch.offset, rough:batch.roughness, id:batch.instances[0].id };
+      return { offset:batch.offset, rough:batch.receiver, id:batch.instances[0].id };
     });
   };
   const [x,y] = frame([a,b]);

@@ -229,6 +229,14 @@ export const shadowMaskWGSL = /* wgsl */ `
 fn shadowMask(i: u32) -> u32 {
   return (u32(params.spotDirections[2].w) >> (i*8u)) & 255u;
 }
+// A lamp is a ball that shines from its surface. A ray towards a point of the disk through its centre ends there,
+// so that nothing within the ball, like the glass of a bulb, stands in the way. At the lamp it keeps the same
+// distance to other surfaces as at its origin.
+fn lampDistance(distance: f32, radius: f32, offset: vec2f) -> f32 {
+  let far = dot(offset, offset);
+  let along = distance * distance / (distance * distance + far);
+  return max(0.0, distance * sqrt(along) - sqrt(max(0.0, radius * radius - far * along)) - params.settings.x);
+}
 `;
 
 export function shadowQuery(candidates: boolean, tinted: boolean) {

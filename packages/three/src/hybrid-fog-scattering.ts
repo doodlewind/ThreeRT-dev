@@ -95,7 +95,7 @@ fn scatterSegment(eye: vec3f, ray: vec3f, limit: f32, lamp: ShadowLamp) -> vec3f
     let phase = (1.0-g*g)/(4.0*PI*denom*sqrt(denom));
     let weight = volume*phase*cone*radial*step/h;
     if (weight*max(max(lamp.energy.r,lamp.energy.g),lamp.energy.b) < 1e-6) { continue; }
-    let through = lightVisibility(eye+t*ray,incoming,d,u32(lamp.shape.y));
+    let through = lightVisibility(eye+t*ray,incoming,lampDistance(d,lamp.shape.x,vec2f(0)),u32(lamp.shape.y));
     sum += weight*mix(vec3f(1),through,lamp.energy.w);
   }
   return lamp.energy.rgb*sum;

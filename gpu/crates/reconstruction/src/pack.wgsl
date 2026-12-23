@@ -42,7 +42,10 @@ fn signals(q: vec2u) -> Signals {
 
 fn info(q: vec2u) -> vec4f {
   let packed = textureLoad(normalId,q,0);
-  return movements[u32(packed.z) + 2048u * u32(packed.w)].info;
+  var info = movements[u32(packed.z) + 2048u * u32(packed.w)].info;
+  // Whole steps of two above the roughness say how the material uses light.
+  info.y -= 2.0 * floor(0.5 * max(info.y,0.0));
+  return info;
 }
 
 struct Joint {

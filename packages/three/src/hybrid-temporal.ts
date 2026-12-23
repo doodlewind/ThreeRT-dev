@@ -12,7 +12,7 @@ import { skyMotionControl } from "./hybrid-environment.ts";
 import { SkyHistory, skyMotionWGSL } from "./hybrid-sky-motion.ts";
 import { historyControl, LightRegions, MotionRegions, regionFloats, regionStart, regionWGSL } from "./hybrid-relight.ts";
 import { LightHistory } from "./hybrid-light-history.ts";
-import { packNormal, receiverRoughness, zeroReflection } from "./hybrid-receiver.ts";
+import { packNormal, packReceiver, unpackReceiver, zeroReflection } from "./hybrid-receiver.ts";
 import { Rows } from "./hybrid-surface.ts";
 import type { NativeWorld } from "./three-compat.ts";
 
@@ -41,7 +41,7 @@ type MotionBatch = {
   copies: number;
   span: number;
   offset: number;
-  roughness: number;
+  receiver: number;
   skipReflection: boolean;
   color: number;
   metalness: number;
@@ -222,13 +222,13 @@ export class MotionTable {
     if (material && !groups) this.groups.set(mesh, groups = new WeakMap());
     let batch = material ? groups!.get(material) : this.objects.get(mesh);
     if (!batch) {
-      batch = { offset: 0, instances: [], registered: this.frame, frame: 0, copies: 1, span: 1, roughness: 0,
+      batch = { offset: 0, instances: [], registered: this.frame, frame: 0, copies: 1, span: 1, receiver: 0,
         skipReflection: false, color: 0, metalness: 0, rewrite: false };
       if (material) groups!.set(material, batch);
       else this.objects.set(mesh, batch);
     }
     const m = (material ?? mesh.material) as THREE.MeshStandardMaterial;
-    const roughness = receiverRoughness(m);
+    const receiver = packReceiver(m, mesh);
     const skipReflection = this.classifyReflections && zeroReflection(m, mesh);
     const byte = (x: number) => Math.round(Math.max(0, Math.min(1, x)) * 255);
     const rgb = m.color ? byte(m.color.r) + byte(m.color.g)*256 + byte(m.color.b)*65536 : 0xffffff;
@@ -258,12 +258,12 @@ export class MotionTable {
     const span = this.packCopies && copies >= COPIES_PER_ROW && this.records * COPIES_PER_ROW + count <= MAX_ROWS
       ? COPIES_PER_ROW : 1;
     // Addresses can change on reordering even when TLAS slots stay put.
-    batch.rewrite = batch.offset !== this.records || batch.span !== span || batch.roughness !== roughness ||
+    batch.rewrite = batch.offset !== this.records || batch.span !== span || batch.receiver !== receiver ||
       batch.skipReflection !== skipReflection || batch.color !== color || batch.metalness !== metalness;
     batch.registered = this.frame;
     batch.offset = this.records;
     batch.span = span;
-    batch.roughness = roughness;
+    batch.receiver = receiver;
     batch.skipReflection = skipReflection;
     batch.color = color;
     batch.metalness = metalness;
@@ -481,7 +481,7 @@ export class MotionTable {
       a[8] = 0; a[9] = 0; a[10] = 1; a[11] = 0;
     }
     a[12] = batch.skipReflection ? -id : id;
-    a[13] = batch.roughness;
+    a[13] = batch.receiver;
     a[14] = batch.color;
     a[15] = batch.metalness;
     this.rows.set(batch.offset + instance, a);
@@ -495,7 +495,7 @@ export class MotionTable {
     // IDs are positive exact f32 integers. Use the spare sign bit on the
     // wire only. Keep material channels unchanged for native reconstruction.
     a[12] = batch.skipReflection ? -id : id;
-    a[13] = batch.roughness;
+    a[13] = batch.receiver;
     a[14] = batch.color;
     a[15] = batch.metalness;
     this.rows.set(batch.offset + instance, a);
@@ -529,7 +529,8 @@ export class MotionTable {
 export const decodeMotion = /* wgsl */ `
 struct PackedMovement { x: vec4f, y: vec4f, z: vec4f, info: vec4f }
 @group(0) @binding(28) var<storage,read> movement: array<PackedMovement>;
-struct Movement { x: vec4f, y: vec4f, z: vec4f, info: vec4f, skipReflection: bool }
+struct Movement { x: vec4f, y: vec4f, z: vec4f, info: vec4f, skipReflection: bool, lightUse: u32 }
+${unpackReceiver}
 
 // Neighbour checks need a distinct address even for copies sharing a row.
 fn rowId(val: vec4f) -> u32 {
@@ -541,13 +542,14 @@ fn movementAt(val: vec4f) -> Movement {
   let slot = select(id, (id % ${MAX_ROWS}u) / ${COPIES_PER_ROW}u, packed);
   let row = movement[slot];
   let copy = select(0u, id % ${COPIES_PER_ROW}u, packed);
-  let info = vec4f(abs(row.info.x) + f32(copy), row.info.yzw);
-  return Movement(row.x, row.y, row.z, info, row.info.x < 0.0);
+  let info = vec4f(abs(row.info.x) + f32(copy), lobeWidth(row.info.y), row.info.zw);
+  return Movement(row.x, row.y, row.z, info, row.info.x < 0.0, lightUse(row.info.y));
 }
 fn receiver(p: vec2i) -> vec4f {
   let val = textureLoad(normals,p,0);
   return vec4f(decodeOct(val.xy), movementAt(val).info.y);
 }
+fn receiverUse(p: vec2i) -> u32 { return movementAt(textureLoad(normals,p,0)).lightUse; }
 `;
 
 // Read history only from the surface visible at the reprojected point.

@@ -50,6 +50,47 @@ export function receiverRoughness(material: T.Material) {
   return m.isMeshStandardMaterial ? Math.max(0.045, width) : width;
 }
 
+/** What the shading of a surface does with the traced visibility of a light. */
+export const lightUse = {
+  /** Multiplies it by a reflection that ends where the light turns behind the surface or out of reach. */
+  front: 0,
+  /** Also has light from behind the surface, within the reach of the light. */
+  both: 1,
+  /** May read it by itself: a shadow catcher, a shadow hook, a lighting model or light nodes of the game. */
+  raw: 2,
+} as const;
+
+// Three's own materials, as they are. A subclass or a replaced method can do anything.
+const shading = new Map<unknown, number>([
+  T.MeshStandardMaterial, T.MeshPhysicalMaterial, T.MeshLambertMaterial, T.MeshPhongMaterial,
+  T.MeshStandardNodeMaterial, T.MeshPhysicalNodeMaterial, T.MeshLambertNodeMaterial, T.MeshPhongNodeMaterial,
+].map(kind => [kind, lightUse.front]));
+for (const kind of [T.MeshToonMaterial, T.MeshToonNodeMaterial, T.MeshSSSNodeMaterial]) shading.set(kind, lightUse.both);
+const setups = ["setup", "setupVariants", "setupLighting", "setupLightingModel"] as const;
+
+export function usesLight(material: T.Material, object?: T.Object3D): number {
+  const m = material as Surface;
+  if (m.receivedShadowNode || m.receivedShadowPositionNode) return lightUse.raw;
+  const use = shading.get(material.constructor);
+  if (use === undefined) return lightUse.raw;
+  if (!m.isNodeMaterial) return use;
+  if (m.lightsNode || m.outputNode || m.fragmentNode || m.contextNode || updatesMaterial(object) ||
+      m.onBeforeRender !== T.Material.prototype.onBeforeRender) return lightUse.raw;
+  const own = material.constructor.prototype as Surface;
+  if (setups.some(name => m[name] !== own[name])) return lightUse.raw;
+  return material instanceof T.MeshSSSNodeMaterial && !material.useSSS ? lightUse.front : use;
+}
+
+/** The width of the lobe in the prepass, with the use of light in the steps of two above it. Negative without a receiver. */
+export function packReceiver(material: T.Material, object?: T.Object3D) {
+  const width = receiverRoughness(material);
+  return width < 0 ? width : width + 2 * usesLight(material, object);
+}
+export const unpackReceiver = /* wgsl */ `
+fn lobeWidth(packed: f32) -> f32 { return packed - 2.0 * floor(0.5 * max(packed, 0.0)); }
+fn lightUse(packed: f32) -> u32 { return u32(0.5 * max(packed, 0.0)); }
+`;
+
 export function updatesMaterial(object?: T.Object3D) {
   return !!object && object.onBeforeRender !== T.Object3D.prototype.onBeforeRender;
 }
@@ -66,20 +107,6 @@ function standardVariants(m: Surface, object?: T.Object3D) {
   if (!m.isNodeMaterial) return true;
   const proto = m.isMeshPhysicalMaterial ? T.MeshPhysicalNodeMaterial.prototype : T.MeshStandardNodeMaterial.prototype;
   return m.setup === proto.setup && m.setupVariants === proto.setupVariants;
-}
-
-// A BRDF multiplies the shadow factor by the light's attenuated colour.
-// A normal map or a procedural surface does not change that contract.
-// Catchers and custom light or shadow nodes may read the factor on its own.
-export function usesShadowMask(material: T.Material, object?: T.Object3D) {
-  const m = material as Surface;
-  if (m.receivedShadowNode || m.receivedShadowPositionNode) return true;
-  const kind = material.constructor;
-  if (kind === T.MeshStandardMaterial || kind === T.MeshPhysicalMaterial) return false;
-  if (kind !== T.MeshStandardNodeMaterial && kind !== T.MeshPhysicalNodeMaterial) return true;
-  if (!standardVariants(m, object) || m.lightsNode || m.outputNode) return true;
-  const proto = m.isMeshPhysicalMaterial ? T.MeshPhysicalNodeMaterial.prototype : T.MeshStandardNodeMaterial.prototype;
-  return m.setupLighting !== proto.setupLighting || m.setupLightingModel !== proto.setupLightingModel;
 }
 
 // The zero proof needs only the width and layer contract. Three's

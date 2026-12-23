@@ -1412,7 +1412,7 @@ fn lighting(p: vec3f, m: MatOut, ng: vec3f, view: vec3f, f0: vec3f, coat: vec2f,
     let col = saturate(dot(fx.coatNormal,l));
     let frontLit = max(nol,coat.x*col) > 0.0 && dot(ng,l) > 0.0;
     if (attenuation > 0.0 && (frontLit${physicalFlags & modelLighting ? " || model == TOON || model == SSS || model == SHADOW_MASK" : ""}${directCases ? " || model == DIRECT_MODEL" : ""})) {
-      let limit = select(params.settings.z, dist, source.w > 0.5);
+      let limit = select(params.settings.z, lampDistance(dist, radius, vec2f(0)), source.w > 0.5);
       var visibility = vec3f(1);
       if (energy.w > 0.0) {
         let side = select(-ng,ng,dot(ng,l)>=0.0);

@@ -5,6 +5,7 @@ import { sourceGraph } from "./hybrid-source.ts";
 import {
   packNormal,
   createReceiver,
+  packReceiver,
   receiverRoughness,
   reflectionSurface,
   materialAlbedo,
@@ -164,7 +165,7 @@ export class NormalMaterials {
       const group = grouped ? mat : undefined;
       const width = uniform(1).onObjectUpdate(({ object }) => {
         const m = group ?? ((object as THREE.Mesh).material as THREE.MeshStandardMaterial);
-        return receiverRoughness(m);
+        return this.pane ? receiverRoughness(m) : packReceiver(m, object ?? undefined);
       });
       const n = flat ? normalWorldGeometry : negateOnBackSide(normalWorldGeometry);
       const metal = this.pane && uniform(0).onObjectUpdate(({ object }) => {

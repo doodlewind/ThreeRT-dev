@@ -10,6 +10,9 @@ import {
   flow,
   type Context,
   type Builder,
+  mapSkips,
+  skippableMap,
+  type SkipsMap,
 } from "./three-compat.ts";
 import { MeshletTables, MeshletVelocity, MeshletView, meshletPipeline } from "./hybrid-meshlet.ts";
 import { Fn, float, mix, mrt, normalWorld, normalWorldGeometry, reflectVector, uniform, context, ivec2, output, screenCoordinate, textureLoad, int, vec3, vec4 } from "three/tsl";
@@ -662,7 +665,7 @@ export class VisibilityPass {
       lights: preview ? [] : this.lights,
       params: preview ? this.params.slice() : this.params,
       inspector: preview ? undefined : this.inspector,
-      routed: this.routesShadows(this.renderer.contextNode, this.renderer.shadowMap.enabled),
+      routed: this.routesShadows(this.renderer.contextNode),
       origins: false,
       vertexMotion: false,
     });
@@ -1266,19 +1269,24 @@ export class VisibilityPass {
 
   // Raster shadow maps and application overrides bind each lamp in the graph.
   // Otherwise a uniform selects its layer, and lamps can trade places freely.
-  private routesShadows(original: Context, enabled: boolean) {
-    return !enabled && !flow(original).overrideNodes;
+  private routesShadows(original: Context) {
+    return !flow(original).overrideNodes;
   }
+
+  // A light with a layer needs no shadow map for the surfaces that read the layer.
+  private lit = false;
+  private readonly skipsMap: SkipsMap = (light, { object, material }) =>
+    this.lit && !this.guides.mixed && this.lights.includes(light as Light) && !!object && !!material &&
+    acceptsLighting(material) && this.receives(object, material);
 
   private context(original: Context, enabled: boolean) {
     const tracedEnvironment = this.params[96] !== 0;
     const media = this.hits.media;
     // Moving a car or switching on a lamp can change the set every frame.
-    // With no raster shadows or external hooks, the unselected result is
-    // exactly the analytic light's base colour. Route visibility by uniform
-    // in this case; a raster fallback must still build its own shadow graph.
+    // Route visibility by uniform: a light without a layer has its shadow
+    // map, or its base colour if the application uses none.
     const pool = this.draws.shadowCandidates;
-    const routed = pool.length > 0 && this.lights.length > 0 && this.routesShadows(original, enabled);
+    const routed = pool.length > 0 && this.lights.length > 0 && this.routesShadows(original);
     const candidates = routed ? pool : this.lights;
     const poses = this.viewVelocity?.finish();
     let key = `${original.version},${tracedEnvironment},${media.cameraCount},${this.scattering},${this.thinReflections},${this.colored},${routed},${this.sparseLight}`;
@@ -1363,17 +1371,16 @@ export class VisibilityPass {
         visible: this.directSpecular,
         filter: aa,
       };
-      const received = (b: Builder, factor: THREE.Node<"vec3">, slot?: THREE.Node<"int">) => {
+      const received = (b: Builder, factor: THREE.Node<"vec3">) => {
         const m = b.material as THREE.Material & {
           receivedShadowNode?: (v: THREE.Node<"vec3">) => THREE.Node<"vec3">;
         };
-        const value = typeof m.receivedShadowNode === "function" ? vec3(m.receivedShadowNode(factor)) : factor;
-        return slot ? slot.lessThan(int(0)).select(vec3(1), value) : value;
+        return typeof m.receivedShadowNode === "function" ? vec3(m.receivedShadowNode(factor)) : factor;
       };
       // The same by a slot from the light loop's data.
       const traced = (b: Builder, slot: THREE.Node<"int">) => {
         if (!lights.length || !accepts(b)) return vec3(1);
-        const energy = received(b, layer(slot), slot);
+        const energy = slot.lessThan(int(0)).select(vec3(1), received(b, layer(slot)));
         return receiver ? receiver.select(energy, vec3(1)) : energy;
       };
       const highlights = !!aa || !direct.visible || this.nearLights || direct.radius !== undefined;
@@ -1383,6 +1390,7 @@ export class VisibilityPass {
         solid: (b: Builder) => !receiver && accepts(b),
       } : undefined;
       const lean = this.visible && leanVaryings;
+      const { skipsMap } = this;
       const make = (rasterShadows: () => boolean) => {
         // Shadow nodes are allocated lazily by Three. Resolve at build
         // time without mutating lights shared with other cameras.
@@ -1407,9 +1415,21 @@ export class VisibilityPass {
             if (!shadow.isShadowNode) return known;
             const i = lights.indexOf(shadow.light);
             const resolve = (b: Builder) => {
-              if (i < 0 || !accepts(b)) return rasterShadows() ? node : vec3(1);
-              const slot = slots?.[i], energy = received(b, slot ? layer(slot) : channels[i], slot);
-              return receiver ? receiver.select(energy, rasterShadows() ? node as THREE.Node<"vec3"> : vec3(1)) : energy;
+              // Asking makes the material depend on the application's switch.
+              const fallback = () => rasterShadows() ? node as THREE.Node<"vec3"> : vec3(1);
+              if (i < 0 || !accepts(b)) return fallback();
+              const slot = slots?.[i];
+              let energy = received(b, slot ? layer(slot) : channels[i]);
+              if (!slot && !receiver) return energy;
+              const map = fallback();
+              if (slot) {
+                if (map === node) {
+                  mapSkips.add(skipsMap);
+                  skippableMap(node);
+                }
+                energy = slot.lessThan(int(0)).select(map, energy);
+              }
+              return receiver ? receiver.select(energy, map) : energy;
             };
             this.set(node, resolve);
             return resolve;
@@ -1683,10 +1703,12 @@ export class VisibilityPass {
       const before = this.warmup?.prepared ?? 0;
       if (this.projected) renderer.drawingPipeline = this.projected;
       else renderer.setRenderObjectFunction(this.stage(scene, camera, stats, lit, true));
+      this.lit = true;
       renderer.render(scene, camera);
       stats.prewarmedDraws = (this.warmup?.prepared ?? 0) - before;
       stats.active = true;
     } finally {
+      this.lit = false;
       this.visible?.end();
       if (isolate) renderer.setMRT(null);
       if (renderer.drawingPipeline !== drawingPipeline) renderer.drawingPipeline = drawingPipeline;
@@ -1749,6 +1771,7 @@ export class VisibilityPass {
   }
 
   dispose() {
+    mapSkips.delete(this.skipsMap);
     this.tables.dispose();
     this.velocity?.dispose();
     this.previousProjection = undefined;

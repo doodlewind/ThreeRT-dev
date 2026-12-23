@@ -94,7 +94,7 @@ test("only a known zero camera response bypasses reflection samples", () => {
   function check(skip: boolean, roughness = 1, m: T.Material = material) {
     table.begin();
     const batch = table.register(mesh, 1, m);
-    assert.equal(batch.roughness, roughness);
+    assert.equal(batch.receiver % 2, roughness);
     assert.equal(batch.skipReflection, skip);
   }
   check(false);
