@@ -204,3 +204,15 @@ test("text is in the language its canvas has when it is drawn, whenever its font
   drawn(); ctx.strokeText("x", 0, 0); ctx.measureText("x");
   assert.equal(set.length, calls, "the same language chooses no font again");
 });
+
+test("a face that a script puts into a sheet is one of the page's, and a sheet that is off has none", async () => {
+  const p = realm({ "game/late.woff2": "font late" });
+  const dom = p.g.api.page(`<html><head><style>@font-face{font-family:Early;src:url(early.woff2)}</style></head><body></body></html>`, () => {});
+  const { sheet } = dom.doc.querySelector("style");
+  sheet.insertRule("@font-face{font-family:Late;src:url(late.woff2)}", 1);
+  await p.g.document.fonts.load("10px Late");
+  assert.deepEqual(p.names(), ["Early", "Late"]);
+  assert.deepEqual(p.fetched, ["https://page.example/game/late.woff2"]);
+  sheet.disabled = true;
+  assert.equal(p.g.document.fonts.size, 0);
+});

@@ -3,6 +3,7 @@
 // files are loaded, each when text first needs it. The HUD's own text is the system view's, which loads the same rules.
 import { DOMExceptionImpl, Event, EventTarget, defineHandlers } from "./core/events.ts";
 import { codeRanges, fontRules, fontSources, unquote, weights, widths } from "./core/font-rules.ts";
+import type { FontSheet } from "./shared/surfaces.ts";
 
 const g = globalThis as any;
 const native = () => g.__native?.c2d;
@@ -164,8 +165,13 @@ export class FontFaceSetLoadEvent extends Event {
   constructor(type: string, init: { fontfaces?: FontFace[] } = {}) { super(type); this.fontfaces = Object.freeze([...(init.fontfaces ?? [])]); }
 }
 
-/** A `<style>`, or a `<link>` to a sheet, and the faces of its rules. */
-interface Sheet { text: string | null; faces: FontFace[]; rest: string; stale?: boolean }
+/** What was read of one: the faces of its rules. */
+interface Sheet { key: string; faces: FontFace[]; rest: string; stale?: boolean }
+
+const text = async (url: string): Promise<string | null> => {
+  const r = await g.fetch(url);
+  return r.ok ? r.text() : null;
+};
 
 export class FontFaceSet extends EventTarget {
   /** @internal Looks at the page's style sheets again (runtime/dom/document.ts). */ _refresh: (() => void) | null = null;
@@ -259,7 +265,7 @@ export class FontFaceSet extends EventTarget {
   /** @internal */ _began(f: FontFace) {
     if (!f._id || this.loading.has(f)) return;
     this.loading.add(f);
-    this.wait();
+    this.hold();
     if (this.outcome) return;
     this.outcome = { loaded: [], failed: [] };
     Promise.resolve().then(() => this.dispatchEvent(new FontFaceSetLoadEvent("loading")));
@@ -272,7 +278,7 @@ export class FontFaceSet extends EventTarget {
     if (f._bytes && this.own.has(f)) this._overlay?.();
     this.settled();
   }
-  private wait() { if (!this.resolve) this.promise = new Promise((yes) => { this.resolve = () => yes(this); }); }
+  private hold() { if (!this.resolve) this.promise = new Promise((yes) => { this.resolve = () => yes(this); }); }
   /** Says so once nothing is loading. (After what was waiting for a face itself, which may ask for the next.) */
   private settled() {
     g.setTimeout(() => {
@@ -285,24 +291,21 @@ export class FontFaceSet extends EventTarget {
     }, 0);
   }
 
-  /** @internal The page's style sheets as they are now (`<style>` and `<link rel=stylesheet>`), in order, and how its
-   * body reads. */
-  _sheets(elements: Iterable<any>, body: () => string) {
+  /** @internal The page's style sheets as they are now, in order, and how its body reads. */
+  _sheets(sheets: Iterable<FontSheet>, body: () => string) {
     this.body = body;
     const before = this.sheets;
     let changed = false;
     this.sheets = new Map();
-    for (const el of elements) {
-      const text: string | null = el.localName === "style" ? el.textContent ?? "" : el.getAttribute("href");
-      const known = before.get(el);
-      if (known?.text === text) { this.sheets.set(el, known); continue; }
+    for (const { owner, key, base, css } of sheets) {
+      const known = before.get(owner);
+      if (known?.key === key) { this.sheets.set(owner, known); continue; }
       if (known) known.stale = true;
-      const sheet: Sheet = { text, faces: [], rest: "" };
-      this.sheets.set(el, sheet);
+      const sheet: Sheet = { key, faces: [], rest: "" };
+      this.sheets.set(owner, sheet);
       changed ||= !!known?.faces.length;
-      if (!text) continue;
-      if (el.localName === "style") changed = this.read(sheet, text, g.document.baseURI) || changed;
-      else this.fetch(sheet, text, g.document.baseURI);
+      if (typeof css === "string") changed = this.read(sheet, css, base, [base]) || changed;
+      else this.wait(sheet, css, base);
     }
     const order = (m: Map<object, Sheet>) => [...m.values()].filter((s) => s.faces.length);
     const now = order(this.sheets), then = order(before);
@@ -315,7 +318,11 @@ export class FontFaceSet extends EventTarget {
   private read(sheet: Sheet, css: string, base: string, seen: string[] = []) {
     const { faces, imports, rest } = fontRules(css);
     sheet.rest += rest;
-    for (const url of imports) this.fetch(sheet, url, base, seen);
+    for (const href of imports) {
+      let url: string;
+      try { url = new g.URL(href, base || undefined).href; } catch { continue; }
+      if (!seen.includes(url) && typeof g.fetch === "function") this.wait(sheet, text(url), url, [...seen, url]);
+    }
     for (const d of faces) {
       const said: Partial<Record<Name, string>> = {};
       for (const n of NAMES) if (d[cssName(n)] !== undefined && valid(n, d[cssName(n)])) said[n] = d[cssName(n)];
@@ -326,20 +333,15 @@ export class FontFaceSet extends EventTarget {
     }
     return faces.length > 0;
   }
-  private fetch(sheet: Sheet, href: string, base: string, seen: string[] = []) {
-    let url: string;
-    try { url = new g.URL(href, base || undefined).href; } catch { return; }
-    if (seen.includes(url) || typeof g.fetch !== "function") return;
+  private wait(sheet: Sheet, css: Promise<string | null>, url: string, seen = [url]) {
     this.reading++;
-    this.wait();
-    (async () => {
-      const r = await g.fetch(url);
-      const css: string = r.ok ? await r.text() : "";
-      if (sheet.stale) return;
-      this.read(sheet, css, url, [...seen, url]);
+    this.hold();
+    css.then((text) => {
+      if (sheet.stale || !text) return;
+      this.read(sheet, text, url, seen);
       this.arrange();
       this.start();
-    })().catch(() => {}).then(() => { this.reading--; this.settled(); });
+    }).catch(() => {}).then(() => { this.reading--; this.settled(); });
   }
   /** Loads the faces the page's own text is in, as a browser does when it lays it out: `ready` waits for them. */
   private start() {

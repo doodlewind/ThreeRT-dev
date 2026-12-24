@@ -6,6 +6,8 @@ type Inline = Array<string | [tag:string, cls:string|null, text:string]>;
 const inlineTag = /^(span|b|strong|i|em|small|sub|sup|code|mark|s|u)$/;
 export type Patch={id:number,text?:string,inline?:Inline,range?:string,choice?:number,attrs?:Record<string,string|null>};
 export const patchKey='data-trt-u';
+// The elements that have a style sheet.
+export const SHEETS='style,link[rel~="stylesheet" i]';
 // These two elements live outside the inert fragment. Carry safe presentation
 // selectors only. Internal bridge IDs, handlers and URL attributes stay local.
 export const rootSelector=(name:string)=>/^(?:lang|dir|id|hidden|role|aria-[a-z0-9_-]+|data-(?!trt-)[a-z0-9_.-]+)$/.test(name);

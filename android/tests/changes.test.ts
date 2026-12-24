@@ -406,3 +406,28 @@ test('flat text runs accept several existing inline tags without transmitting HT
   await Promise.resolve();
   assert.equal(batch.take(),null,'a different tag requires another snapshot');
 });
+
+test('a sheet that did not change keeps its place and its node in the view, so a link does not load again',()=>{
+  const hud=buildSync({entryPoints:[fileURLToPath(new URL('../runtime/hud.ts',import.meta.url))],
+    platform:'browser',format:'iife',bundle:true,write:false}).outputFiles[0].text;
+  const document=new DOMParser().parseFromString('<html><head></head><body></body></html>','text/html');
+  const {Node,Element,HTMLElement,HTMLInputElement,HTMLSelectElement}=document.defaultView as any;
+  const view:any={document,Node,Element,HTMLElement,HTMLInputElement,HTMLSelectElement,requestAnimationFrame:()=>{},addEventListener:()=>{}};
+  runInNewContext(hud,view);
+  const link=(n:string)=>`<link rel="stylesheet" href="${n}.css">`;
+  const show=(...head:string[])=>{
+    view.applyHUD({head:head.join(''),body:'<p>x</p>'});
+    // (The view's own sheet comes after the page's.)
+    return Array.from(document.head.children as Iterable<any>).slice(0,head.length);
+  };
+  const text=(nodes:any[])=>nodes.map(n=>n.getAttribute('href')??n.textContent);
+  const [a,own,b]=show(link('a'),'<style>.x{top:0}</style>',link('b'));
+  const next=show('<style>.new{top:0}</style>',link('a'),'<style>.x{top:1px}</style>',link('b'));
+  assert.deepEqual(text(next),['.new{top:0}','a.css','.x{top:1px}','b.css']);
+  assert.ok(next[1]===a&&next[3]===b&&next[2]!==own);
+  assert.equal(own.parentNode,null);
+  const last=show(link('b'),link('b'),link('a'));
+  assert.deepEqual(text(last),['b.css','b.css','a.css']);
+  assert.ok(last[0]===b&&last[1]!==b);
+  assert.equal(document.querySelectorAll('link').length,3);
+});

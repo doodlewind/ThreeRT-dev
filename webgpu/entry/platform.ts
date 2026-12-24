@@ -38,8 +38,13 @@ if (sys.platform) Object.assign(navigator, { platform: sys.platform });
 if (sys.documentURL && !__boot.visit) history.replaceState(null, "", sys.documentURL);
 let update: object | undefined;
 const hostDocument = document;
+// The text of a file in the package.
+function read(url: URL) {
+  const file = url.origin === location.origin ? sys.files?.[decodeURIComponent(url.pathname)] : undefined;
+  return file && new TextDecoder().decode(sys.readAsset(file[0]));
+}
 const dom = installDocument(sys.html ?? "<html><head></head><body></body></html>", {
-  surfaces: sys.surfaces, desktop: true, post(message) { update = message; },
+  surfaces: sys.surfaces, desktop: true, read, post(message) { update = message; },
 });
 const lock = installPointerLock(sys, dom.primary, dom.captures);
 const fullscreen = installFullscreen(dom.doc, Element.prototype, sys);
@@ -115,10 +120,7 @@ HTMLElement.prototype.blur = function () { if (document.activeElement === this) 
 sys.loadPage = modules => runScripts(dom.doc, {
   modules,
   evaluate: sys.evaluate,
-  read(url) {
-    const file = url.origin === location.origin ? sys.files?.[decodeURIComponent(url.pathname)] : undefined;
-    return file && new TextDecoder().decode(sys.readAsset(file[0]));
-  },
+  read,
 });
 
 sys.documentReady = () => {

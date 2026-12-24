@@ -1,6 +1,6 @@
 // A transparent CSS view with no game script or Java interface. Only styles,
 // text, inert presentation elements and input geometry cross this boundary.
-import {rootSelector,allowedAttribute,patchKey,rangeValue,type Patch} from './changes.ts';
+import {SHEETS,rootSelector,allowedAttribute,patchKey,rangeValue,type Patch} from './changes.ts';
 interface HUD {pointer?:'coarse'|'fine';shadows?:Array<[number,string]>;bodyAttrs?:Record<string,string>;htmlAttrs?:Record<string,string>;patches?:Patch[];images?:Array<[number,string]>;head?:string;body?:string;cls?:string;style?:string;htmlClass?:string;htmlStyle?:string;focus?:number;}
 // Only the handheld uses a fixed stage. Desktop CSS coordinates follow
 // the window, including changes to the monitor backing scale.
@@ -12,7 +12,7 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
     stage?'*{-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}':''
   ].join('\n');
   document.head.appendChild(sheet);
-  const denied='script,iframe,frame,object,embed,base,meta,portal,source,track,audio,video,foreignObject,template,link:not([rel="stylesheet"])';
+  const denied='script,iframe,frame,object,embed,base,meta,portal,source,track,audio,video,foreignObject,template,link:not([rel~="stylesheet" i])';
   function inert(markup:string){
     const t=document.createElement('template');
     t.innerHTML=markup;
@@ -93,7 +93,7 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
         if('cssRules' in rule)visit((rule as CSSGroupingRule).cssRules);
       }
     }
-    for(const tag of all<HTMLStyleElement|HTMLLinkElement>('style,link[rel=stylesheet]')){
+    for(const tag of all<HTMLStyleElement|HTMLLinkElement>(SHEETS)){
       const css=tag.sheet;
       if(!css){
         if(tag.localName==='link'&&!waiting.has(tag)){
@@ -123,6 +123,24 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
   }
   let head='',last='',layout=false,lastPatchMeasure=-1e3;
   let styles:Node[]=[];
+  // A sheet that is as it was stays in place. A link that is taken out and put
+  // back loads again, and until then the page stands without its styles.
+  function syncStyles(fresh:Node[]){
+    let from=0;
+    const next=fresh.map(node=>{
+      const at=styles.findIndex((old,i)=>i>=from&&old.isEqualNode(node));
+      if(at<0)return node;
+      from=at+1;
+      return styles[at];
+    });
+    for(const old of styles)if(!next.includes(old))old.parentNode?.removeChild(old);
+    let before:Node=sheet;
+    for(const node of Array.from(next).reverse()){
+      if(node.parentNode!==document.head||node.nextSibling!==before)document.head.insertBefore(node,before);
+      before=node;
+    }
+    styles=next;
+  }
   // Chromium before 128 reports boxes inside a CSS `zoom` in unzoomed pixels, and
   // pages zoom a dialog to fit. Boxes must say where the
   // page draws a node, or the touchpad lands on its neighbour.
@@ -198,11 +216,8 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
     if(msg.body!==undefined){
       const newStyles=msg.head!==undefined&&head!==msg.head;
       if(newStyles&&msg.head!==undefined){
-        for(const n of styles)n.parentNode?.removeChild(n);
         head=msg.head;
-        const content=inert(head);
-        styles=Array.from(content.childNodes);
-        document.head.insertBefore(content,sheet);
+        syncStyles(Array.from(inert(head).childNodes));
       }
       syncRoot(document.body,msg.bodyAttrs);
       syncRoot(document.documentElement,msg.htmlAttrs);

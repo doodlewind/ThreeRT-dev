@@ -1,6 +1,7 @@
 // DOM surface for the JS realm. Three.js still owns its scene and materials.
 // HTML writes are mirrored as presentation data. GPU commands never cross a WebView.
-import { OverlayChanges, inlineText, rootAttributes, patchKey } from './changes.ts';
+/// <reference path="./css-tree.d.ts" />
+import { OverlayChanges, SHEETS, inlineText, rootAttributes, patchKey } from './changes.ts';
 import { CanvasPreviews, widgetPixels, widgetSourcePixels, installHudBlobs } from './previews.ts';
 import { installTouch } from './touch.ts';
 import { pick, PRESS_EVENTS } from './hit.ts';
@@ -10,6 +11,9 @@ import { pseudos } from 'css-select';
 import { textBox, canvasMeasure, approximate } from './text-box.ts';
 import { installOptions } from './options.ts';
 import { installFullscreen } from './fullscreen.ts';
+import { installReflection, fullAddress } from './reflect.ts';
+import { installSheets } from './sheets.ts';
+import { ident } from 'css-tree/utils';
 const g=globalThis as any;
 const set=(o:any,k:string,d:{get?:(this:any)=>any;set?:(this:any,value:any)=>void;value?:any})=>Object.defineProperty(o,k,{configurable:true,...d});
 const rect=(x:number,y:number,width:number,height:number)=>({x,y,width,height,top:y,left:x,right:x+width,bottom:y+height});
@@ -78,9 +82,13 @@ interface DocumentHost {
   desktop?:boolean;
   pointer?:'coarse'|'fine';
   hudCanvases?:string[];
+  // The text of a file in the package, where the host can read one at once.
+  read?(url:URL):string|undefined;
 }
+// The grammar of CSS takes a while to set up, and few pages ask for it.
+declare const require:(module:'./css-supports.ts')=>typeof import('./css-supports.ts');
 
-export function installDocument(html:string, {surfaces,post,optimize,desktop,pointer,hudCanvases}:DocumentHost) {
+export function installDocument(html:string, {surfaces,post,optimize,desktop,pointer,hudCanvases,read}:DocumentHost) {
   if(!g.requestIdleCallback) {
     let lastRafAt=0;
     const origRaf=g.requestAnimationFrame;
@@ -195,7 +203,7 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
   set(doc,'visibilityState',{get:()=>doc._hidden?'hidden':'visible'});
   g.visualViewport=Object.assign(new EventTarget(),{width:innerWidth,height:innerHeight,scale:1,offsetLeft:0,offsetTop:0});
   g.getComputedStyle=(el:any)=>new Proxy(el.style,{get(s,key){if(key==="getPropertyValue")return (k:string)=>s.getPropertyValue(k)??"";return Reflect.get(s,key)||({display:'block',visibility:'visible',opacity:'1',pointerEvents:'auto'} as any)[key]||'';}});
-  g.CSS={supports:()=>false,escape:(v:string)=>String(v).replace(/[^\w-]/g,'\\$&')};
+  g.CSS={supports:(...said:string[])=>require('./css-supports.ts').supports(...said),escape:(v:string)=>ident.encode(String(v))};
   const resizeObservers=new Set<{ro:any;cb:Function;targets:Map<any,{w:number;h:number}>}>();
   g.ResizeObserver=class {
     cb:Function;
@@ -238,27 +246,27 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
   if(optimize)cacheInlineText(doc,element);
   const he=g.HTMLElement.prototype;
   const lp=Object.getPrototypeOf(doc.createElement('link'));
+  // A link loads when it comes into the page or moves in it, and when it is given something else to load.
   const notifyLink=(el:any)=>{
-    if(el?.localName==='link'&&!el.__trtLoaded&&el.isConnected&&el.getAttribute('href')){
-      el.__trtLoaded=true;
-      queueMicrotask(()=>el.dispatchEvent(new Event('load')));
-    }
+    if(el.isConnected)styles.linked(el,ok=>el.dispatchEvent(new Event(ok?'load':'error')));
   };
-  // A script finds the files beside it from its own full address.
-  set(Object.getPrototypeOf(doc.createElement('script')),'src',{
-    get(){const src=this.getAttribute('src');return src!==null&&URL.canParse(src,doc.baseURI)?new URL(src,doc.baseURI).href:src??'';},
-    set(v:string){this.setAttribute('src',v);},
-  });
-  const linkHref=lp&&Object.getOwnPropertyDescriptor(lp,'href');
-  if(linkHref?.set)set(lp,'href',{get:linkHref.get,set(v:string){this.__trtLoaded=false;linkHref.set!.call(this,v);notifyLink(this);}});
+  installReflection(doc);
+  for(const name of ['setAttribute','removeAttribute','toggleAttribute']){
+    const own=lp[name];
+    set(lp,name,{value(this:any,...said:any[]){
+      const before=this.getAttribute(said[0]);
+      const result=own.apply(this,said);
+      if(/^(?:href|rel|type|disabled)$/i.test(said[0])&&this.getAttribute(said[0])!==before)notifyLink(this);
+      return result;
+    }});
+  }
   for(const fn of ['appendChild','insertBefore'] as const){
     const orig=both[fn];
     if(typeof orig==='function')both[fn]=function(this:any,...args:any[]){
+      // (Looked for before: a fragment is empty once it has been put in.)
+      const child=args[0],links=child?.localName==='link'?[child]:child?.firstElementChild?Array.from(child.getElementsByTagName('link')):[];
       const res=orig.apply(this,args);
-      const child=args[0];
-      if(child?.localName==='link')notifyLink(child);
-      else if((this===doc.head||child?.nodeType===11)&&child?.querySelectorAll)
-        for(const l of child.querySelectorAll('link[href]'))notifyLink(l);
+      links.forEach(notifyLink);
       return res;
     };
   }
@@ -583,7 +591,7 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
   ip.decode=function(){return this.complete?Promise.resolve():new Promise((res,rej)=>{
     this.addEventListener('load',res,{once:true});this.addEventListener('error',rej,{once:true});
   });};
-  set(ip,'src',{get(){return this.getAttribute('src')||'';},set(url:string){
+  set(ip,'src',{get(){return fullAddress(this,'src');},set(url:string){
     this.setAttribute('src',url);this.complete=false;surfaces.loadImage!(this,url);
   }});
   g.Image=function(w?:number,h?:number){const im=doc.createElement('img');if(w)im.width=w;if(h)im.height=h;return im;};
@@ -593,8 +601,9 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
   const mutations=new OverlayChanges(doc,g.MutationObserver,desktop);
   // The realm's canvases draw with the fonts of the page's style sheets, and
   // the HUD's text with those a script adds.
+  const styles=installSheets(doc,{read,changed:()=>mutations.invalidate()});
   const pageBody=()=>doc.body.innerHTML.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi,'');
-  const syncFonts=()=>fonts?._sheets(doc.querySelectorAll('style,link[rel=stylesheet]'),pageBody);
+  const syncFonts=()=>fonts?._sheets(styles.fonts(),pageBody);
   if(fonts){
     fonts._refresh=syncFonts;
     fonts._overlay=()=>mutations.invalidate();
@@ -630,7 +639,7 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
         let gen=-1;
         let map=new WeakMap<object,Map<string,any[]>>();
         target.querySelectorAll=function(sel:string){
-          if(typeof sel!=='string'||sel.length>96||sel===tracked||sel==='style,link[rel=stylesheet]')return qsa.call(this,sel);
+          if(typeof sel!=='string'||sel.length>96||sel===tracked||sel===SHEETS)return qsa.call(this,sel);
           if(gen!==mutations.generation){gen=mutations.generation;map=new WeakMap();}
           let m=map.get(this);
           if(!m)map.set(this,m=new Map());
@@ -721,12 +730,13 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
       return;
     }
     const rules=fonts?._rules();
-    const head=rewriteHudBlobs(Array.from(doc.head.querySelectorAll('style,link[rel=stylesheet]'),(e:any)=>e.outerHTML).join(''))+(rules?`<style>${rules}</style>`:'');
-    const rawBody=Array.from(doc.body.childNodes,(e:any)=>e.localName==='script'?'':e.outerHTML??(e.nodeType===3?e.toString():'')).join('');
-    const body=rewriteHudBlobs(rawBody);
-    const shadows=mutations.shadows.length?mutations.shadows.map(root=>[
-      Number(root.host.getAttribute(patchKey)),rewriteHudBlobs(root.innerHTML)
-    ]):undefined;
+    const {head,body,shadows}=styles.mirror(()=>({
+      head:rewriteHudBlobs(Array.from(doc.head.querySelectorAll(SHEETS),(e:any)=>e.outerHTML).join(''))+(rules?`<style>${rules}</style>`:''),
+      body:rewriteHudBlobs(Array.from(doc.body.childNodes,(e:any)=>e.localName==='script'?'':e.outerHTML??(e.nodeType===3?e.toString():'')).join('')),
+      shadows:mutations.shadows.length?mutations.shadows.map(root=>[
+        Number(root.host.getAttribute(patchKey)),rewriteHudBlobs(root.innerHTML)
+      ]):undefined,
+    }));
     const cls=doc.body.className,style=doc.body.getAttribute('style')||'';
     const htmlClass=doc.documentElement.className,htmlStyle=doc.documentElement.getAttribute('style')||'';
     const bodyAttrs=rootAttributes(doc.body),htmlAttrs=rootAttributes(doc.documentElement);
@@ -744,18 +754,21 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
   // use them to place objects just once. A missing HUD must never block boot.
   let layoutReady:(()=>void)|undefined;
   async function prepareLayout(){
-    if(!doc.head.querySelector('style,link[rel=stylesheet]'))return;
+    if(!doc.head.querySelector(SHEETS))return;
+    let late:any;
+    const limit=new Promise<void>(resolve=>{late=setTimeout(resolve,600);});
+    const sheets=styles.settled();
     const targets=Array.from(doc.body.querySelectorAll('[id],main,header,footer,section'))
       .filter((el:any)=>!['script','style','template','canvas'].includes(el.localName)).slice(0,96);
-    if(!targets.length)return;
-    for(const el of targets)track(el);
-    const ready=new Promise<void>(resolve=>{
-      const timer=setTimeout(resolve,600);
-      layoutReady=()=>{clearTimeout(timer);resolve();};
-    });
-    flush(performance.now());
-    await ready;
-    layoutReady=undefined;
+    if(targets.length){
+      for(const el of targets)track(el);
+      const ready=new Promise<void>(resolve=>{layoutReady=resolve;});
+      flush(performance.now());
+      await Promise.race([ready,limit]);
+      layoutReady=undefined;
+    }
+    await Promise.race([sheets,limit]);
+    clearTimeout(late);
   }
   const touch=installTouch(g,e=>active.get(e.target??0)??chosen(e.x,e.y),captures);
   function inputEvent(e:any){

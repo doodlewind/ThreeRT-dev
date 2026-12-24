@@ -27,6 +27,14 @@ export interface ImageHost {
   _failed(): void;
 }
 
+/** A sheet of the page (runtime/dom/sheets.ts) as the fonts read it. A linked one may still be on its way. */
+export interface FontSheet {
+  owner: object;
+  /** Says when the text is another one. */ key: string;
+  /** Where its addresses start from. */ base: string;
+  css: string | Promise<string | null>;
+}
+
 /** What `document.fonts` (../fonts.ts) has for the DOM. */
 export interface PageFonts {
   /** counts the changes to what text is drawn with */
@@ -35,8 +43,8 @@ export interface PageFonts {
   _refresh: (() => void) | null;
   /** set by the DOM: the script's own faces have changed */
   _overlay: (() => void) | null;
-  /** the page's `<style>` and `<link rel=stylesheet>` elements in order, and how its body reads */
-  _sheets(elements: Iterable<any>, body: () => string): void;
+  /** the page's style sheets in order (runtime/dom/sheets.ts), and how its body reads */
+  _sheets(sheets: Iterable<FontSheet>, body: () => string): void;
   /** the script's own faces as `@font-face` rules */
   _rules(): string;
 }
