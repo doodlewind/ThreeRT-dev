@@ -184,7 +184,8 @@ export function installRuntime() {
     frame(now: number) { timers.runFrame(now); },
     pendingFrames() { return timers.pendingFrames(); },
     windowEvent(name: string, ...data: number[]) {
-      win.windowEvent(windowTarget, documentTarget, name, data);
+      // (A page's document takes the place of the minimal one: runtime/dom/document.ts.)
+      win.windowEvent(windowTarget, g.document, name, data);
     },
     unload() {
       try { windowTarget.dispatchEvent(new events.Event("pagehide")); windowTarget.dispatchEvent(new events.Event("unload")); } catch { /* */ }

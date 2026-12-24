@@ -17,7 +17,7 @@ audio = ["dep:threert-audio"]
 fsr = ["hybrid", "threert-webgpu/fsr"]
 dlss = ["hybrid", "threert-webgpu/dlss"]
 oidn = ["hybrid", "threert-webgpu/oidn"]
-hybrid = ["dep:saves", "threert-webgpu/ray-query", "threert-webgpu/native-raster", "dep:winit", "dep:serde_json", "dep:wry", "dep:percent-encoding", "dep:windows"]
+hybrid = ["dep:saves", "threert-webgpu/ray-query", "threert-webgpu/native-raster", "dep:winit", "dep:gilrs", "dep:serde_json", "dep:wry", "dep:percent-encoding", "dep:windows"]
 v8 = ["threert-webgpu/v8"]
 
 [dependencies]
@@ -29,6 +29,8 @@ threert-audio = { path = "../../runtime/crates/audio", optional = true }
 saves = { package = "threert-saves", path = "../../runtime/crates/saves", optional = true }
 threert-webgpu = { path = "..", default-features = false }
 wgpu.workspace = true
+# Controllers, by SDL's mappings: Windows.Gaming.Input, IOKit and evdev.
+gilrs = { version = "0.11", optional = true }
 winit = { version = "0.30", optional = true, default-features = false, features = ["rwh_06", "x11"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]

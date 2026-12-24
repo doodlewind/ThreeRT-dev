@@ -99,7 +99,7 @@ test("PointerLockControls waits for the native grab, then sees device motion onc
 });
 
 test("a HUD button can lock the canvas, which receives clicks and wheel until Escape or blur", async () => {
-  const { doc, api, sys } = guest();
+  const { g, doc, api, sys } = guest();
   doc.body.innerHTML = "<canvas></canvas><button>Play</button>";
   const canvas = api.bindWindow();
   const button = doc.querySelector("button");
@@ -124,12 +124,12 @@ test("a HUD button can lock the canvas, which receives clicks and wheel until Es
     sys.hudEvent({ ...click, event: "wheel", init: { deltaY: 40 } });
     if (reason === "Escape") sys.pointerLockChanged(false);
     if (reason === "blur") {
-      sys.hudEvent({ type: "blur" });
-      sys.hudEvent({ type: "focus", window: true });
+      g.__rt.windowEvent("blur");
+      g.__rt.windowEvent("focus");
     }
     if (reason === "removed") {
       canvas.remove();
-      sys.hudFlush(80, false);
+      sys.check();
     }
     assert.equal(doc.pointerLockElement, null);
   }
@@ -188,6 +188,150 @@ test("denied, aborted and synthetic pointer lock requests never report a success
   assert.equal(doc.pointerLockElement, null);
   assert.equal(changes, 0);
   assert.equal(failures, 5);
+});
+
+// What Edge does, step by step: the promise, the window's new size, the event.
+test("an element fills the screen once the window does, and Escape or the page ends it", async () => {
+  const { doc, sys, g } = guest();
+  let time = 0;
+  sys.now = () => time;
+  const timers = () => { time += 1; g.__rt.timers(time); };
+  doc.body.innerHTML = "<div id=game><p id=map></p></div>";
+  const game = doc.querySelector("#game"), map = doc.querySelector("#map");
+  const log: string[] = [], asked: boolean[] = [];
+  const now = () => doc.fullscreenElement?.id ?? null;
+  for (const type of ["fullscreenchange", "fullscreenerror"]) {
+    doc.addEventListener(type, (e: any) => log.push(`${type} ${e.target.id ?? "document"} ${now()} ${g.innerWidth}`));
+  }
+  g.addEventListener("resize", () => log.push(`resize ${now()} ${g.innerWidth}`));
+  const ask = (what: string, p: Promise<void>) => p.then(() => log.push(`${what} ${now()}`), e => log.push(`${what} ${e.name}`));
+  const done = async (...expected: string[]) => {
+    for (let i = 0; i < 5; i++) await null;
+    timers();
+    assert.deepEqual(log.splice(0), expected);
+  };
+  const press = () => { sys.key("Enter", "Enter", 1, 0, 0); sys.key("Enter", "Enter", 0, 0, 0); };
+  const window = async (on: boolean, width: number) => {
+    sys.fullscreenChanged(on);
+    for (let i = 0; i < 5; i++) await null;
+    g.__rt.windowEvent("resize", width, 600, 2);
+    sys.fullscreenSettled();
+  };
+
+  assert.equal(doc.fullscreenEnabled, false, "a capture has no window");
+  press();
+  void ask("request", game.requestFullscreen());
+  await done("request TypeError", "fullscreenerror game null 800");
+  sys.setFullscreen = (on: boolean) => asked.push(on);
+  assert.equal(doc.fullscreenEnabled, true);
+  time += 6000;
+  void ask("request", game.requestFullscreen());
+  await done("request TypeError", "fullscreenerror game null 800");
+  press();
+  void ask("request", doc.createElement("div").requestFullscreen());
+  await done("request TypeError", "fullscreenerror document null 800");
+  assert.deepEqual(asked, []);
+
+  press();
+  void ask("request", game.requestFullscreen());
+  await done();
+  assert.deepEqual([asked.splice(0), now()], [[true], null], "not before the window does");
+  await window(true, 1920);
+  await done("request game", "resize game 1920", "fullscreenchange game game 1920");
+  // One within the other, and back: the window stays as it is.
+  press();
+  void ask("request", map.requestFullscreen());
+  await done("request map", "fullscreenchange map map 1920");
+  void ask("exit", doc.exitFullscreen());
+  await done("exit game", "fullscreenchange map game 1920");
+  assert.deepEqual(asked, []);
+  void ask("exit", doc.exitFullscreen());
+  await done();
+  assert.deepEqual(asked.splice(0), [false]);
+  await window(false, 800);
+  await done("exit null", "resize null 800", "fullscreenchange game null 800");
+  void ask("exit", doc.exitFullscreen());
+  await done("exit TypeError");
+
+  // The host ends it by itself: Escape, or the system's own control.
+  press();
+  void ask("request", game.requestFullscreen());
+  await window(true, 1920);
+  await done("request game", "resize game 1920", "fullscreenchange game game 1920");
+  await window(false, 800);
+  await done("resize null 800", "fullscreenchange game null 800");
+  // A window that cannot.
+  press();
+  void ask("request", game.requestFullscreen());
+  sys.fullscreenChanged(false);
+  sys.fullscreenSettled();
+  await done("request TypeError", "fullscreenerror game null 800");
+  // An element that leaves the page.
+  press();
+  asked.length = 0;
+  void ask("request", game.requestFullscreen());
+  await window(true, 1920);
+  await done("request game", "resize game 1920", "fullscreenchange game game 1920");
+  game.remove();
+  sys.check();
+  assert.deepEqual(asked, [true, false]);
+  await window(false, 800);
+  await done("resize null 800", "fullscreenchange document null 800");
+});
+
+test("a page can ask for Escape, and hears when its window cannot be seen", async () => {
+  const { doc, sys, g } = guest();
+  const kept: boolean[] = [], seen: string[] = [];
+  await g.navigator.keyboard.lock();
+  sys.keepEscape = (on: boolean) => kept.push(on);
+  await g.navigator.keyboard.lock();
+  await g.navigator.keyboard.lock(["KeyW"]);
+  await g.navigator.keyboard.lock(["KeyW", "Escape"]);
+  g.navigator.keyboard.unlock();
+  assert.deepEqual(kept, [true, false, true, false]);
+  doc.onvisibilitychange = () => seen.push(`${doc.visibilityState} ${doc.hidden}`);
+  assert.equal(doc.visibilityState, "visible");
+  for (const visible of [0, 0, 1]) g.__rt.windowEvent("visibility", visible, 0, 2);
+  assert.deepEqual(seen, ["hidden true", "visible false"]);
+});
+
+test("each controller is a gamepad of its own from its first use until it is gone", async () => {
+  const { doc, sys, g } = guest();
+  let time = 1000;
+  sys.now = () => time;
+  const log: string[] = [], ran: number[][] = [];
+  g.ongamepadconnected = (e: any) => log.push(`+${e.gamepad.index} ${e.gamepad.id} ${e.gamepad.buttons.findIndex((b: any) => b.pressed)}`);
+  g.addEventListener("gamepaddisconnected", (e: any) => log.push(`-${e.gamepad.index} ${e.gamepad.connected}`));
+  sys.rumble = (...a: number[]) => ran.push(a);
+  sys.setFullscreen = () => {};
+  const state = (axes: number[], buttons: Record<number, number> = {}) =>
+    new Float32Array([...axes, ...Array.from({ length: 17 }, (_, i) => buttons[i] ?? 0)]);
+  const pads = () => Array.from(g.navigator.getGamepads(), (p: any) => p?.index ?? null);
+  assert.deepEqual(pads(), [null, null, null, null]);
+
+  sys.gamepad(0, state([0, 0, 0, 0], { 9: 1 }), "One (STANDARD GAMEPAD)", true);
+  sys.gamepad(1, state([0, -1, 0, 0]), "Two (STANDARD GAMEPAD)", false);
+  assert.deepEqual(log.splice(0), ["+0 One (STANDARD GAMEPAD) 9", "+1 Two (STANDARD GAMEPAD) -1"]);
+  assert.deepEqual(pads(), [0, 1, null, null]);
+  const [one, two] = g.navigator.getGamepads();
+  assert.deepEqual([one.mapping, one.connected, one.buttons.length, one.buttons[9].pressed], ["standard", true, 17, true]);
+  assert.deepEqual([Array.from(two.axes), two.vibrationActuator], [[0, -1, 0, 0], null]);
+
+  // A trigger has a value; the home button is the last.
+  sys.gamepad(0, state([0.25, 0, 0, 1], { 7: 0.75, 16: 1 }), "One (STANDARD GAMEPAD)", true);
+  const next = g.navigator.getGamepads()[0];
+  assert.deepEqual([Array.from(next.axes), next.buttons[7].value, next.buttons[16].pressed], [[0.25, 0, 0, 1], 0.75, true]);
+  // Its buttons are the player's as much as keys are.
+  const button = doc.body.appendChild(doc.createElement("button"));
+  button.requestFullscreen().catch((e: Error) => assert.fail(e.message));
+  void next.vibrationActuator.playEffect("dual-rumble", { duration: 120, strongMagnitude: 1, weakMagnitude: 0.5 });
+  assert.deepEqual(ran, [[0, 1, 0.5, 120]]);
+
+  sys.gamepad(0);
+  assert.deepEqual(log, ["-0 false"]);
+  assert.deepEqual(pads(), [null, 1, null, null]);
+  sys.gamepad(0);
+  assert.equal(log.length, 1);
 });
 
 test("an idle page can add controls after the first draw, patch them and resync a recreated view", async () => {

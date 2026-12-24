@@ -109,6 +109,21 @@ test("desktop project assets are served relative to the declared site root", t =
   }
 });
 
+test("a desktop build shows the page that threert.json names, unless told another", t => {
+  const { root, save, out } = fixture(t);
+  save("web/page.html", "<title>Mine</title><main>hud</main>");
+  const other = save("other.html", "<main>other</main>");
+  save("threert.json", JSON.stringify({ name: "Game", id: "com.example.game", version: "1", build: 1,
+    entry: "src/main.ts", html: "web/page.html", input: { gamepad: { needs: ["input.buttons"] } } }));
+  const page = (...args: string[]) => {
+    const r = spawnSync(process.execPath, [cli, "--renderer", "hybrid", "--js-only", "--project", root, "--out", out, ...args], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    return pageOf(readFileSync(join(out, "sample.js"), "utf8")).html;
+  };
+  assert.match(page(), /<main>hud<\/main>/);
+  assert.match(page("--html", other), /<main>other<\/main>/);
+});
+
 test("standalone CLI entries respect nested package boundaries and asset mounts", async t => {
   const { root, save } = fixture(t);
   save("package.json", manifest);

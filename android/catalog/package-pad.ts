@@ -1,7 +1,7 @@
 // Compatibility for ThreeRT mobile players predating package input profiles.
 // The player owns the event sink when it supports this profile. Never replace
 // a running controller, a browser's Gamepad API, or the desktop input path.
-import { StandardPad } from "./standard-pad.ts";
+import { StandardPad } from "../../runtime/dom/gamepad.ts";
 import type { PadEvent } from "./controls.ts";
 
 const host = globalThis as typeof globalThis & {

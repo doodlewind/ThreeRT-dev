@@ -1,6 +1,6 @@
 // Android supplies normalized inputs. Synthesize standard DOM events for both hosts from
 // declarative threert.json `controls` specs with zero per-game conditionals.
-import { StandardPad } from "./standard-pad.ts";
+import { StandardPad } from "../../runtime/dom/gamepad.ts";
 import type { AimSpec, CompanionSpec, ControlTarget, ControlsSpec, GamepadButton, TrialSpec } from "./manifest.ts";
 
 export type Button = GamepadButton;

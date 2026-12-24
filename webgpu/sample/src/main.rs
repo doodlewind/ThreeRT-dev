@@ -190,9 +190,13 @@ fn install_sys(c: Ctx, sys: Value) {
     def("locale", c.function(|c, _, _| Ok(c.str("en-US"))));
     // Do not advertise a placeholder resource API. Applications that detect
     // its absence can load packaged URLs through the standard fetch path.
-    for name in ["navigate", "shell", "closeWindow"] {
+    for name in ["navigate", "shell"] {
         def(name, c.function(|c, _, _| Ok(c.undefined())));
     }
+    def("closeWindow", c.function(|c, _, _| {
+        EXIT.with(|e| e.set(Some(e.get().unwrap_or(0))));
+        Ok(c.undefined())
+    }));
 }
 
 fn call_rt(c: Ctx, name: &str, now: f64) {
@@ -296,6 +300,9 @@ fn main() {
             window::install_saves(c, sys, &o.script);
         }
     }
+    // (A test has no player to ask for these.)
+    #[cfg(feature = "hybrid")]
+    let page = if o.demo.attended() { window::Requests::install(c, sys) } else { window::Requests::default() };
     canvas2d::install(c, native);
     #[cfg(feature = "audio")]
     threert_audio::install(c, native);
@@ -390,7 +397,7 @@ fn main() {
 
     #[cfg(feature = "hybrid")]
     if o.demo.window {
-        let code = window::run(&o, c, sys);
+        let code = window::run(&o, c, sys, page);
         // (Many games save their progress when their page is told that it goes.)
         call_rt(c, "unload", rt::page_now());
         webgpu::clear_window_target();

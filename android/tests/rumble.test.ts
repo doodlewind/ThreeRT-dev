@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {Actuator,installRumble,vibrate} from '../runtime/rumble.ts';
-import {StandardPad} from '../catalog/standard-pad.ts';
+import {installRumble,vibrate} from '../runtime/rumble.ts';
+import {StandardPad} from '../../runtime/dom/gamepad.ts';
+
+function actuator(post:(m:any)=>void){
+  const host:any={navigator:{}};
+  installRumble(host,post);
+  return host.__rumble;
+}
 
 test('a gamepad effect reaches the motor once, with the strength that is felt',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
-  const sent:any[]=[],a=new Actuator(m=>sent.push(m));
+  const sent:any[]=[],a=actuator(m=>sent.push(m));
   const first=a.playEffect('dual-rumble',{duration:80,strongMagnitude:.2,weakMagnitude:1});
   assert.deepEqual(sent,[{type:'rumble',pattern:[80],strength:.6}]);
   // A hit during the last one's rumble takes over.
@@ -25,7 +31,7 @@ test('a gamepad effect reaches the motor once, with the strength that is felt',a
 });
 
 test('effects the Gamepad specification refuses are refused',async()=>{
-  const a=new Actuator(()=>assert.fail('nothing to play'));
+  const a=actuator(()=>assert.fail('nothing to play'));
   await assert.rejects(a.playEffect('trigger-rumble',{duration:10}),{name:'NotSupportedError'});
   for(const p of [{duration:5001},{duration:3000,startDelay:3000},{duration:-1},{duration:10,strongMagnitude:1.1},{duration:NaN}])
     await assert.rejects(a.playEffect('dual-rumble',p),TypeError);

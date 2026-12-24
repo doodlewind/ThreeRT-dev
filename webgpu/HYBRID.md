@@ -72,9 +72,9 @@ Vite resolves aliases, globs and imported assets before the native linker substi
 - The entry adapter and `enableHybridRayTracing` follow a unique current color `pass(scene, camera)` or its `getTextureNode("output")` inside a presented `RenderPipeline`. For an earlier full-size scene draw, detection takes one successful presentation. The next draw must use the same target, scene and camera. Full-size post-processing quads can carry the color through depthless targets. A `QuadMesh` can use `fragmentNode`, `outputNode`, `colorNode` or a basic material's `map`. A named MRT beauty attachment can occupy any slot. Straight-alpha `mix(bg, fg, fg.a)` and premultiplied `fg + bg * (1 - fg.a)` identify the background when the same foreground sample supplies its own alpha. Independent masks and additive blends with multiple candidates remain ambiguous. Previous-frame reads and depth alone do not select a view.
 - To opt into the first draw or disambiguate sources, set `target.texture.userData.threeRTMainView = true`. Set it to `false` to keep a target on raster. For a second overlay draw into the same target, set the hint to `false` before the overlay, keep the depth attachment and disable automatic clearing. Use an ordinary colour pass without reconstruction when later draws need its original scene depth. With the same attachment formats, two cameras that see different light sets can evict each other's render objects in Three.js r188. ThreeRT gives the tagged main view its own draw ID for both hybrid lighting and raster fallback. It preserves any custom render hook. In a browser a mirror pass can supply its own stable ID via `renderer.setRenderObjectFunction` and the last argument of `renderer.renderObject`. Restore the previous hook after the draw.
 - Source assets can be inlined by importing a GLB as bytes or a PNG, JPEG or WebP as a data URL. `--assets` packs a dedicated project directory as opaque SHA-256 files. The host resolves local relative URLs, `new URL(path, import.meta.url)` in source modules, data URLs and blobs. The [loader fixture](sample/loader-test.ts) exercises a glTF file, texture maps, controls and resizing. Decoders, external services, workers and remote URLs need application-specific support.
-- Application shortcuts are **F6** for tracing, **F7** for ray resolution, **F8** for reflections, **F9** for sampling and **Esc** to release a locked pointer or exit when unlocked. The host forwards other keys, mouse pointers, wheel events and viewport changes. Handle `resize` and update your camera and renderer as on the web. OrbitControls works with the window canvas.
+- The host forwards keys, mouse pointers, wheel events, controllers and viewport changes, as [the window](#the-window) describes. Launch with `--shortcuts` to compare how the application is drawn: **F6** switches tracing, **F7** ray resolution, **F8** reflections and **F9** sampling, and the title shows the choice. Without it every key is the application's. Handle `resize` and update your camera and renderer as on the web. OrbitControls works with the window canvas.
 - A project can render once, on demand, or in a continuous animation loop. The native host counts completed canvas frames, so multiple draws inside a single callback count once. A packaged application's headless screenshot captures the first completed image by default. Use `--frames N` for a later frame or `--sequence existing-directory --frames N` to save each one. Supply a target count the application will actually draw.
-- Multiple presentation canvases, WebGL-only code, arbitrary downloaded bundles, network services, persistent saves, gamepads and audio are outside this desktop adapter. Custom composers and multiple views may require explicit integration.
+- Multiple presentation canvases, WebGL-only code, arbitrary downloaded bundles and network services are outside this desktop adapter. Custom composers and multiple views may require explicit integration.
 
 ### Desktop DOM overlay
 
@@ -94,6 +94,17 @@ On Windows run `out\knot\threert-hybrid.exe`. Keep `runtime.js`, `sample.js`, `h
 - Interactive builds on macOS and Windows display the overlay. Headless captures (`--shot`, `--sequence`), material reports and `--window-bench` operate on the GPU image alone. Linux currently has no system overlay. The entry can still access its in-memory document.
 
 Run `npm run check:hybrid:dom -- --out out/knot` from an interactive desktop to exercise real system views at 1×, 1.25× and 2×. The test uses a separate fixture under the output directory and closes each test window automatically. On Windows, keep the test window visible. The check samples three pixels in its client area to verify an opaque control, a translucent control over the scene and the unobstructed GPU surface in the same frame. A WebView2 child requires the owner to paint behind it, so the Windows host disables `WS_CLIPCHILDREN` for application entries.
+
+### The window
+
+The window behaves as a browser's page does.
+
+- **Title.** The `name` in `threert.json`, or the page's `<title>`.
+- **Full screen.** Call `element.requestFullscreen()` from a key, click or controller button handler. The promise resolves, then the page gets `resize` and `fullscreenchange`. The scene occupies the whole window, whichever element is asked for. `document.exitFullscreen()` returns to the window.
+- **Esc.** One press ends pointer lock and full screen together, and the page does not see that press. At any other time the key is the page's. After `navigator.keyboard.lock(["Escape"])` a full-screen page receives the key, and holding it for 1.5 seconds leaves.
+- **Visibility.** A window that is minimised, or covered where the system reports it, sets `document.hidden` and sends `visibilitychange`. So does a locked Windows session. Animation frames stop until the window can be seen. Timers continue.
+- **Controllers.** `navigator.getGamepads()` lists the connected controllers in the standard layout, each from its first button press or stick movement, with `gamepadconnected` and `gamepaddisconnected`. `pad.vibrationActuator` is present where the controller and system can vibrate. It is not available on macOS.
+- **Close.** `window.close()` ends the application.
 
 ### Pointer lock
 
@@ -332,7 +343,7 @@ Use `light.castShadow`, `mesh.castShadow` and `mesh.receiveShadow` as in three.j
 
 ## Ray sampling
 
-Sampling and the [reflection path](#reflection-paths) are independent. Use `--ray-sampling` and `--reflection-samples 0..64` at build time or launch. The latter sets the number of first-segment samples per ray cell. Zero disables reflections. A launch flag wins over the bundled default. F9 recreates the pass and resets its history.
+Sampling and the [reflection path](#reflection-paths) are independent. Use `--ray-sampling` and `--reflection-samples 0..64` at build time or launch. The latter sets the number of first-segment samples per ray cell. Zero disables reflections. A launch flag wins over the bundled default. With `--shortcuts`, F9 recreates the pass and resets its history.
 
 | `raySampling` | What changes |
 | --- | --- |
@@ -425,7 +436,7 @@ The benchmark runs five rotated orders with separate processes for GPU timestamp
 
 ## Reflection paths
 
-Use `--reflection-mode` when building or launching a desktop application. A launch override takes precedence over the bundled setting. F8 recreates the pass and resets history. The same options work with `enableHybridRayTracing` and `createHybridPass`. Keep the scene, camera, quality and bounce count fixed for a comparison.
+Use `--reflection-mode` when building or launching a desktop application. A launch override takes precedence over the bundled setting. With `--shortcuts`, F8 recreates the pass and resets history. The same options work with `enableHybridRayTracing` and `createHybridPass`. Keep the scene, camera, quality and bounce count fixed for a comparison.
 
 | Mode | First specular segment | Cost that remains |
 | --- | --- | --- |

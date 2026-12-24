@@ -1,26 +1,11 @@
 //! Apply requests outside JavaScript and WebView callbacks. Only a successful
 //! native grab enables device motion. Escape and focus loss always win.
-use super::{Cell, Ctx, Preview, Rc, Value};
+use super::Preview;
 use winit::window::CursorGrabMode;
 
 #[derive(Default)]
 pub(super) struct PointerLock {
-    request: Rc<Cell<Option<bool>>>,
     pub(super) active: bool,
-}
-
-impl PointerLock {
-    pub(super) fn install(&self, c: Ctx, sys: Value) {
-        let request = self.request.clone();
-        sys.set(
-            c,
-            "setCursorGrab",
-            c.function(move |c, _, args| {
-                request.set(Some(args.first().is_some_and(|arg| arg.to_bool(c))));
-                Ok(c.undefined())
-            }),
-        );
-    }
 }
 
 impl Preview<'_> {
@@ -34,10 +19,7 @@ impl Preview<'_> {
 
     fn grab_pointer(&self) -> Result<(), Box<dyn std::error::Error>> {
         let window = self.window.as_ref().ok_or("missing window")?;
-        let focused = window.has_focus();
-        #[cfg(target_os = "windows")]
-        let focused = focused || self.hud.foreground();
-        if !focused {
+        if !self.has_focus() {
             return Err("window is not focused".into());
         }
         // Move focus out of WebView2 first. Win32 applies ClipCursor to
@@ -67,7 +49,7 @@ impl Preview<'_> {
     }
 
     pub(super) fn sync_pointer_lock(&mut self) {
-        match self.pointer_lock.request.take() {
+        match self.page.grab.take() {
             Some(true) => {
                 if !self.pointer_lock.active {
                     match self.grab_pointer() {
@@ -86,7 +68,7 @@ impl Preview<'_> {
     }
 
     pub(super) fn release_pointer_lock(&mut self) -> bool {
-        let requested = self.pointer_lock.request.take() == Some(true);
+        let requested = self.page.grab.take() == Some(true);
         if !requested && !self.pointer_lock.active {
             return false;
         }

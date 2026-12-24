@@ -13,11 +13,16 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 use winit::window::{Window, WindowId};
 
+mod fullscreen;
+mod gamepads;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod hud;
+mod page;
 mod pointer_lock;
 #[cfg(windows)]
 mod session;
+
+pub use page::Requests;
 
 const SCENES: [&str; 5] = ["circuit", "gallery", "kaleido", "studio", "orrery"];
 
@@ -50,14 +55,18 @@ pub fn install_assets(c: Ctx, sys: Value, script: &str) {
     );
 }
 
+/// What a packaged game's publisher says of it, in the app.json beside its script.
+fn packaged(script: &str, field: &str) -> Option<String> {
+    let app = std::fs::read(std::path::Path::new(script).with_file_name("app.json")).ok()?;
+    let app: serde_json::Value = serde_json::from_slice(&app).ok()?;
+    Some(app[field].as_str()?.to_owned())
+}
+
 /// A packaged game keeps what it saves where this system has its applications' data, by the `id` its publisher gave it
 /// (app.json, from its threert.json): the same through every version. A build without one keeps it in its own folder.
 pub fn install_saves(c: Ctx, sys: Value, script: &str) {
     let beside = |name: &str| std::path::Path::new(script).with_file_name(name);
-    let id = std::fs::read(beside("app.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-        .and_then(|app| Some(app["id"].as_str()?.to_owned()));
+    let id = packaged(script, "id");
     let file = match (&id, application_data()) {
         (Some(id), Some(data)) => data.join(id).join("local-storage.json"),
         (Some(_), None) => return eprintln!("[hybrid] this account has no folder for application data: nothing is saved"),
@@ -112,6 +121,8 @@ pub struct Demo {
     live: bool,
     smoke: bool,
     window_bench: bool,
+    /// F6 to F9 change how the application is drawn, and the title says how. Else all keys are the game's.
+    shortcuts: bool,
     present_mode: Option<wgpu::PresentMode>,
     polished: bool,
     mode: String,
@@ -302,6 +313,7 @@ impl Demo {
             duration: get("--duration").and_then(|s| s.parse().ok()),
             smoke,
             window_bench,
+            shortcuts: args.iter().any(|s| s == "--shortcuts"),
             present_mode,
             polished: args.iter().any(|s| s == "--polished"),
             mode,
@@ -315,6 +327,11 @@ impl Demo {
             }),
             sequence: get("--sequence"),
         }
+    }
+
+    /// Whether a player is at the window, and not a test.
+    pub fn attended(&self) -> bool {
+        self.window && !self.smoke && !self.window_bench
     }
 
     #[cfg(any(feature = "dlss", test))]
@@ -465,6 +482,16 @@ struct Preview<'a> {
     ctx: Ctx,
     sys: Value,
     user_entry: bool,
+    page: Requests,
+    screen: fullscreen::Screen,
+    gamepads: Option<gamepads::Gamepads>,
+    /// The window cannot be seen: it is minimised or covered, or the session is locked.
+    hidden: bool,
+    covered: bool,
+    minimized: bool,
+    focused: bool,
+    /// The size the window has come to, until the page is told.
+    resized: Option<PhysicalSize<u32>>,
     // Drop the child view before its parent and the native GPU surface.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     hud: hud::Hud,
@@ -511,19 +538,104 @@ impl Preview<'_> {
         self.user_entry
     }
 
-    fn shortcut(&mut self, el: &ActiveEventLoop, code: KeyCode) {
+    /// Whether the host keeps a key of the application's from it.
+    fn host_key(&mut self, code: &str, pressed: bool, repeat: bool) -> bool {
+        let once = pressed && !repeat;
         match code {
-            KeyCode::F6 => self.raster = !self.raster,
-            KeyCode::F7 => self.half_rays = !self.half_rays,
-            KeyCode::F8 => self.next_reflection(),
-            KeyCode::F9 => self.next_sampling(),
-            KeyCode::Escape => {
-                if !self.release_pointer_lock() {
-                    el.exit();
-                }
-            }
-            _ => {}
+            "Escape" => return self.escape(pressed, repeat),
+            _ if !self.opts.demo.shortcuts => return false,
+            "F6" if once => self.raster = !self.raster,
+            "F7" if once => self.half_rays = !self.half_rays,
+            "F8" if once => self.next_reflection(),
+            "F9" if once => self.next_sampling(),
+            "F6" | "F7" | "F8" | "F9" => {}
+            _ => return false,
         }
+        true
+    }
+
+    /// A window can pass through several sizes at once, as on its way to the full screen. The page hears of the last.
+    fn sync_size(&mut self) -> Result<(), String> {
+        let Some(size) = self.resized.take() else { return Ok(()) };
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        self.hud.resize(size).map_err(|e| e.to_string())?;
+        self.last = None;
+        if let (Some(config), Some(surface)) = (&mut self.config, &self.surface)
+            && (size.width, size.height) != (config.width, config.height)
+        {
+            config.width = size.width;
+            config.height = size.height;
+            webgpu::wait_present();
+            configure_surface(surface, config);
+            self.window_event_js("resize", size.width, size.height);
+        }
+        Ok(())
+    }
+
+    /// Whether the player's keys go to this window: to itself, or to the system's view that shows the page's controls.
+    fn has_focus(&self) -> bool {
+        let focused = self.window.as_ref().is_some_and(|w| w.has_focus());
+        #[cfg(target_os = "windows")]
+        let focused = focused || self.hud.foreground();
+        // (Windows takes a moment to put another window in front of one that was minimised.)
+        focused && !self.minimized
+    }
+
+    /// Tells the page when its window gets the focus, and when it loses it. Between the two parts of the window it moves
+    /// without a word.
+    fn sync_focus(&mut self) {
+        if self.has_focus() == self.focused {
+            return;
+        }
+        self.focused = !self.focused;
+        if self.focused {
+            self.window_event_js("focus", 0, 0);
+            return;
+        }
+        self.forget_escape();
+        self.input = 0;
+        self.modifiers = 0;
+        if self.user_entry && self.buttons != 0 {
+            self.buttons = 0;
+            self.pointer("pointercancel", -1, [0.; 2]);
+        }
+        self.release_pointer_lock();
+        self.cursor = None;
+        self.window_event_js("blur", 0, 0);
+    }
+
+    /// The page looks after what it was given: an element it took out holds neither the screen nor the pointer.
+    fn check_page(&self) {
+        let c = self.ctx;
+        let check = self.sys.get(c, "check");
+        if check.is_function(c)
+            && let Err(e) = c.call(check, Some(self.sys), &[])
+        {
+            eprintln!("[hybrid] page check: {e}");
+        }
+    }
+
+    /// Tells the page when its window can no longer be seen, and when it can again.
+    fn sync_visibility(&mut self) {
+        let mut hidden = self.minimized || self.covered;
+        #[cfg(windows)]
+        {
+            hidden |= self.session.as_ref().is_some_and(session::Session::locked);
+        }
+        if hidden != self.hidden && self.opts.demo.attended() {
+            self.hidden = hidden;
+            self.window_event_js("visibility", u32::from(!hidden), 0);
+        }
+    }
+
+    fn title(&self) -> String {
+        let c = self.ctx;
+        std::env::var("THREERT_WINDOW_TITLE")
+            .ok()
+            .or_else(|| packaged(&self.opts.script, "name"))
+            .or_else(|| Some(c.global().get(c, "document").get(c, "title")).filter(|t| !t.is_undefined(c)).map(|t| t.to_string(c)))
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| "ThreeRT".into())
     }
 
     fn next_sampling(&mut self) {
@@ -545,7 +657,7 @@ impl Preview<'_> {
             ))
             .with_resizable(true)
             .with_visible(!self.opts.demo.smoke && !self.opts.demo.window_bench)
-            .with_title("ThreeRT | WebGPU + hardware ray queries");
+            .with_title(if self.user_entry { self.title() } else { "ThreeRT | WebGPU + hardware ray queries".into() });
         // WS_CLIPCHILDREN excludes the entire WebView2 rectangle from
         // presentation, including its transparent pixels. The swapchain
         // must paint the full client area underneath the overlay.
@@ -593,6 +705,10 @@ impl Preview<'_> {
         }
         self.window = Some(window);
         self.surface = Some(Rc::new(surface));
+        // (After the window: on Windows both use COM, and the window has to be the first.)
+        if self.user_entry && self.opts.demo.attended() {
+            self.gamepads = gamepads::Gamepads::open();
+        }
         Ok(())
     }
 
@@ -601,11 +717,6 @@ impl Preview<'_> {
         else {
             return Ok(());
         };
-        if !self.opts.demo.smoke && !self.opts.demo.window_bench && win.is_minimized() == Some(true)
-        {
-            el.set_control_flow(ControlFlow::Wait);
-            return Ok(());
-        }
         // Timestamp a hidden benchmark only. Separate time spent waiting
         // for the next surface image from the event loop and the JS turn.
         let benchmark = self.opts.demo.window_bench;
@@ -886,18 +997,9 @@ impl ApplicationHandler for Preview<'_> {
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => el.exit(),
-            WindowEvent::Focused(true) => self.window_event_js("focus", 0, 0),
-            WindowEvent::Focused(false) => {
-                self.input = 0;
-                self.modifiers = 0;
-                if self.user_entry && self.buttons != 0 {
-                    self.buttons = 0;
-                    self.pointer("pointercancel", -1, [0.; 2]);
-                }
-                self.release_pointer_lock();
-                self.cursor = None;
-                self.window_event_js("blur", 0, 0);
-            }
+            WindowEvent::Occluded(covered) => self.covered = covered,
+            // The keys that were down as the focus came or went. In browsers a page hears of keys as they move.
+            WindowEvent::KeyboardInput { is_synthetic: true, .. } => {}
             WindowEvent::ModifiersChanged(mods) if self.user_entry => {
                 let m = mods.state();
                 self.modifiers = (m.shift_key() as u8)
@@ -942,22 +1044,23 @@ impl ApplicationHandler for Preview<'_> {
                     return;
                 };
                 let pressed = event.state == ElementState::Pressed;
-                if matches!(
-                    code,
-                    KeyCode::Escape | KeyCode::F6 | KeyCode::F7 | KeyCode::F8 | KeyCode::F9
-                ) {
-                    if pressed && !event.repeat {
-                        self.shortcut(el, code);
-                    }
+                // The names are the web's, but for these.
+                let code = match code {
+                    KeyCode::SuperLeft => "MetaLeft".into(),
+                    KeyCode::SuperRight => "MetaRight".into(),
+                    code => format!("{code:?}"),
+                };
+                if self.host_key(&code, pressed, event.repeat) {
                     return;
                 }
                 let key = match &event.logical_key {
                     Key::Character(s) => s.to_string(),
                     Key::Named(NamedKey::Space) => " ".to_string(),
+                    Key::Named(NamedKey::Super) => "Meta".to_string(),
                     Key::Named(k) => format!("{k:?}"),
                     _ => String::new(),
                 };
-                self.key(&format!("{code:?}"), &key, pressed, event.repeat);
+                self.key(&code, &key, pressed, event.repeat);
             }
             WindowEvent::KeyboardInput { event, .. } if !event.repeat => {
                 let pressed = event.state == ElementState::Pressed;
@@ -1007,24 +1110,8 @@ impl ApplicationHandler for Preview<'_> {
                     self.fail(el, &e.to_string());
                 }
             }
-            WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
-                #[cfg(any(target_os = "macos", target_os = "windows"))]
-                if let Err(e) = self.hud.resize(size) {
-                    self.fail(el, &e.to_string());
-                    return;
-                }
-                self.last = None;
-                if let (Some(config), Some(surface)) = (&mut self.config, &self.surface) {
-                    if size.width == config.width && size.height == config.height {
-                        return;
-                    }
-                    config.width = size.width;
-                    config.height = size.height;
-                    webgpu::wait_present();
-                    configure_surface(surface, config);
-                    self.window_event_js("resize", size.width, size.height);
-                }
-            }
+            // (A minimised window can have no size.)
+            WindowEvent::Resized(size) if size.width != 0 && size.height != 0 => self.resized = Some(size),
             WindowEvent::RedrawRequested if self.paused => self.last = None,
             _ => {}
         }
@@ -1048,7 +1135,7 @@ impl ApplicationHandler for Preview<'_> {
         // DOM work must also run on an idle menu or after a one-shot draw.
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         if self.user_entry && !self.opts.demo.window_bench
-            && let Err(error) = self.pump_hud(el, now)
+            && let Err(error) = self.pump_hud(now)
         {
             self.fail(el, &format!("DOM overlay: {error}"));
             return;
@@ -1057,17 +1144,33 @@ impl ApplicationHandler for Preview<'_> {
             el.exit();
             return;
         }
+        if let Err(e) = self.sync_size() {
+            self.fail(el, &e);
+            return;
+        }
+        if self.user_entry {
+            self.check_page();
+            self.sync_fullscreen();
+        }
         self.sync_pointer_lock();
+        self.sync_gamepads();
+        // (Asked for, since no event says so on every system.)
+        self.minimized = self.window.as_ref().is_some_and(|w| w.is_minimized() == Some(true));
+        // As in browsers, a page loses the focus before it is hidden, and has it again after it is seen.
+        if self.focused {
+            self.sync_focus();
+        }
+        self.sync_visibility();
+        self.sync_focus();
         if (self.opts.demo.smoke || self.opts.demo.window_bench)
             && self.start.elapsed().as_secs_f64() > self.opts.timeout
         {
             self.fail(el, "window test timeout");
             return;
         }
-        #[cfg(windows)]
-        if self.session.as_ref().is_some_and(session::Session::locked) {
+        if self.hidden {
             // Leave both one-shot draws and animation requests pending. Input,
-            // timers and completions still run until the desktop is unlocked.
+            // timers and completions still run until the window can be seen.
             el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(32)));
             return;
         }
@@ -1147,10 +1250,9 @@ impl ApplicationHandler for Preview<'_> {
                 ][self.scene];
                 let quality = if self.half_rays { "half" } else { "full" };
                 if self.user_entry {
-                    let title = std::env::var("THREERT_WINDOW_TITLE").unwrap_or_else(|_| format!(
-                        "ThreeRT  |  {mode}      F6 RT   F7 rays ({quality})   F8 {reflection}   F9 {sampling}   Esc release / exit"
-                    ));
-                    window.set_title(&title);
+                    if self.opts.demo.shortcuts {
+                        window.set_title(&format!("{}  |  {mode}      F6 RT   F7 rays ({quality})   F8 {reflection}   F9 {sampling}", self.title()));
+                    }
                 } else {
                     window.set_title(&format!("ThreeRT  |  {}  |  {mode}  |  {state}      1-5 scenes   Space RT   Q rays ({quality})   F8 {reflection}   F9 {sampling}   M maps   P pause   {action}   Esc exit", SCENES[self.scene]));
                 }
@@ -1168,18 +1270,22 @@ impl Drop for Preview<'_> {
     }
 }
 
-pub fn run(opts: &Opts, ctx: Ctx, sys: Value) -> i32 {
+pub fn run(opts: &Opts, ctx: Ctx, sys: Value, page: Requests) -> i32 {
     let user_entry = sys.get(ctx, "userEntry").to_i32(ctx) == 1;
-    let pointer_lock = pointer_lock::PointerLock::default();
-    if user_entry && !opts.demo.smoke && !opts.demo.window_bench {
-        pointer_lock.install(ctx, sys);
-    }
     let mut preview = Preview {
         opts,
         ctx,
         sys,
         user_entry,
-        pointer_lock,
+        page,
+        screen: fullscreen::Screen::default(),
+        gamepads: None,
+        hidden: false,
+        covered: false,
+        minimized: false,
+        focused: false,
+        resized: None,
+        pointer_lock: pointer_lock::PointerLock::default(),
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         hud: hud::Hud::default(),
         #[cfg(windows)]

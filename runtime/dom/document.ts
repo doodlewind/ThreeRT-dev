@@ -9,6 +9,7 @@ import { DOMParser, NodeFilter } from 'linkedom';
 import { pseudos } from 'css-select';
 import { textBox, canvasMeasure, approximate } from './text-box.ts';
 import { installOptions } from './options.ts';
+import { installFullscreen } from './fullscreen.ts';
 const g=globalThis as any;
 const set=(o:any,k:string,d:{get?:(this:any)=>any;set?:(this:any,value:any)=>void;value?:any})=>Object.defineProperty(o,k,{configurable:true,...d});
 const rect=(x:number,y:number,width:number,height:number)=>({x,y,width,height,top:y,left:x,right:x+width,bottom:y+height});
@@ -187,8 +188,10 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
   set(doc,'URL',{value:g.location.href});
   set(doc,'location',{value:g.location});
   const fonts=surfaces.fonts;
-  Object.assign(doc,{readyState:'interactive',visibilityState:'visible',hidden:false,hasFocus:()=>true,fonts,
-    exitFullscreen:async()=>{doc.fullscreenElement=null;}});
+  Object.assign(doc,{readyState:'interactive',hasFocus:()=>true,fonts});
+  // The host says when the window cannot be seen (windowEvent, runtime/js/core/window.ts).
+  set(doc,'hidden',{get:()=>!!doc._hidden});
+  set(doc,'visibilityState',{get:()=>doc._hidden?'hidden':'visible'});
   g.visualViewport=Object.assign(new EventTarget(),{width:innerWidth,height:innerHeight,scale:1,offsetLeft:0,offsetTop:0});
   g.getComputedStyle=(el:any)=>new Proxy(el.style,{get(s,key){if(key==="getPropertyValue")return (k:string)=>s.getPropertyValue(k)??"";return Reflect.get(s,key)||({display:'block',visibility:'visible',opacity:'1',pointerEvents:'auto'} as any)[key]||'';}});
   g.CSS={supports:()=>false,escape:(v:string)=>String(v).replace(/[^\w-]/g,'\\$&')};
@@ -391,8 +394,8 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
   if(!desktop){
     doc.exitPointerLock=()=>{doc.pointerLockElement=null;doc.dispatchEvent(new Event('pointerlockchange'));};
     element.requestPointerLock=async function(){doc.pointerLockElement=this;doc.dispatchEvent(new Event('pointerlockchange'));};
+    installFullscreen(doc,element,{},true);
   }
-  element.requestFullscreen=async function(){doc.fullscreenElement=this;};
   element.scrollIntoView=()=>{};
   if(!element.animate)element.animate=function(){
     let onfinish:((e:any)=>void)|null=null,oncancel:((e:any)=>void)|null=null;

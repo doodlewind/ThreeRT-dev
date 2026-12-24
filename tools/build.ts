@@ -117,6 +117,7 @@ function parseArgs(argv: string[]) {
     // Files are addressed from the project, URLs from the declared site root.
     opts.base = resolve(project, manifest.root ?? ".");
     opts.entry ??= resolve(project, manifest.entry);
+    if (manifest.html) opts.html ??= resolve(project, manifest.html);
     if (manifest.assets) opts.assets ??= resolve(project, manifest.assets);
     opts.defaults = { ...manifest.hybrid, ...opts.defaults };
   }

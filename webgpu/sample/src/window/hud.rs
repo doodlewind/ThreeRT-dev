@@ -9,8 +9,6 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use winit::dpi::PhysicalSize;
-use winit::event_loop::ActiveEventLoop;
-use winit::keyboard::KeyCode;
 #[cfg(target_os = "windows")]
 use wry::WebViewExtWindows;
 use wry::{NewWindowResponse, PermissionResponse, Rect, WebView, WebViewBuilder, http::Response};
@@ -231,7 +229,7 @@ impl Preview<'_> {
         Ok(())
     }
 
-    pub(super) fn pump_hud(&mut self, el: &ActiveEventLoop, now: f64) -> Result<()> {
+    pub(super) fn pump_hud(&mut self, now: f64) -> Result<()> {
         if self.window.is_none() {
             return Ok(());
         }
@@ -254,23 +252,13 @@ impl Preview<'_> {
                     }
                     eprintln!("[hybrid] DOM overlay ready");
                 }
-                "shortcut" => {
-                    let key = match event.get(c, "code").to_string(c).as_str() {
-                        "Escape" => KeyCode::Escape,
-                        "F6" => KeyCode::F6,
-                        "F7" => KeyCode::F7,
-                        "F8" => KeyCode::F8,
-                        "F9" => KeyCode::F9,
-                        _ => continue,
-                    };
-                    self.shortcut(el, key);
-                }
-                // Disabling the WebView2 child hands focus back to the same
-                // window. Only a loss of native focus should release this grab.
-                #[cfg(target_os = "windows")]
-                "blur" if self.pointer_lock.active || self.window.as_ref().unwrap().has_focus() => {
-                }
-                "layout" | "pointer" | "form" | "key" | "focus" | "blur"
+                // (An input method has the keys while it composes.)
+                "key" if !event.get(c, "init").get(c, "isComposing").to_bool(c) && {
+                    let init = event.get(c, "init");
+                    let pressed = event.get(c, "event").to_string(c) == "keydown";
+                    self.host_key(&init.get(c, "code").to_string(c), pressed, init.get(c, "repeat").to_bool(c))
+                } => {}
+                "layout" | "pointer" | "form" | "key" | "focus"
                 | "composition" => {
                     c.call(self.sys.get(c, "hudEvent"), Some(self.sys), &[event])?;
                 }

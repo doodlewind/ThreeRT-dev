@@ -46,12 +46,8 @@ for (const event of ["pointerdown", "pointerup", "pointermove", "pointercancel",
 }
 for (const event of ["keydown", "keyup"] as const) {
   document.addEventListener(event, e => {
-    if (["Escape", "F6", "F7", "F8", "F9"].includes(e.code)) {
-      e.preventDefault();
-      if (event === "keydown" && !e.repeat) send({ type: "shortcut", code: e.code });
-      return;
-    }
-    if (locked) e.preventDefault();
+    // The game has these keys, not the view.
+    if (locked || /^(?:Escape|F\d+)$/.test(e.code)) e.preventDefault();
     send({ type: "key", event, trusted: e.isTrusted, ...target(e), init: {
       ...modifiers(e), code: e.code, key: e.key, repeat: e.repeat, isComposing: e.isComposing, location: e.location,
     } });
@@ -66,6 +62,4 @@ for (const event of ["compositionstart", "compositionupdate", "compositionend"] 
   }, true);
 }
 for (const event of ["dragstart", "dragover", "drop", "submit"]) document.addEventListener(event, e => e.preventDefault(), true);
-addEventListener("blur", () => send({ type: "blur" }));
-addEventListener("focus", () => send({ type: "focus", window: true }));
 send({ type: "hud-ready" });
