@@ -23,7 +23,7 @@ async function main() {
   const pass=createHybridPass(r,{
     shadows:true,shadowSamples:1,lightRadius:.015,aoSamples:0,rayScale:1,
     reflectionMode:"hardware",reflectionSamples:1,reflectionBounces:1,
-    raySampling:"sobol",denoiser:"temporal",
+    raySampling:"sobol",denoiser:"temporal",radianceCache:!shots,
   });
   const events=scenario==="events";
   const mark=[0,1,15,16,17,21,22,25,26,29,30,33,35,37,38,45,46,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75];

@@ -116,6 +116,57 @@ fn reduceDepth(@builtin(workgroup_id) cell: vec3u, @builtin(local_invocation_id)
 }
 `;
 
+// The pixel that shows the point a ray has hit, or -1.
+const hitPixelWGSL = /* wgsl */ `
+fn interior(p: vec2i, size: vec2u) -> bool {
+  return all(p >= vec2i(1)) && all(p < vec2i(size) - 1);
+}
+
+fn hitPixel(point: vec3f, dir: vec3f) -> vec2i {
+  let clip = params.clipFromWorld * vec4f(point,1);
+  if (clip.w <= 0.0 || clip.z <= 0.0 || clip.z >= clip.w) { return vec2i(-1); }
+  let size = textureDimensions(depth);
+  let uv = clip.xy / clip.w * vec2f(0.5,-0.5) + 0.5;
+  let p = vec2i(floor(uv * vec2f(size)));
+  if (!interior(p, size)) { return vec2i(-1); }
+  let n = decodeOct(textureLoad(normals,p,0).xy);
+  if (dot(n,dir) >= -0.08) { return vec2i(-1); }
+  let z = textureLoad(depth,p,0);
+  if (z == 1.0) { return vec2i(-1); }
+  let delta = unproject(p,size,z).xyz - point;
+  let pixel = 2.0 * clip.w * length(params.worldFromClip[0].xyz) / f32(size.x);
+  if (abs(dot(delta,n)) > pixel * 0.65 || dot(delta,delta) > pixel * pixel * 9.0) { return vec2i(-1); }
+  return p;
+}
+`;
+
+// The picture knows the indirect light at a surface far better than a cell
+// does. Take what arrived there in the last frame. The surface is shaded with
+// its own material and today's lamps, so this holds for glossy ones and in fog.
+export const screenLightWGSL = /* wgsl */ `
+${hitPixelWGSL}
+fn screenLight(point: vec3f, dir: vec3f) -> vec4f {
+  // An external denoiser keeps the light of the last frame to itself.
+  if (params.history.z < 0.0) { return vec4f(0); }
+  let p = hitPixel(point, dir);
+  if (p.x < 0) { return vec4f(0); }
+  // Metals gather no diffuse light.
+  let info = movementAt(textureLoad(normals,p,0)).info;
+  let v = textureLoad(velocity,p,0);
+  if (info.y < 0.0 || info.z < 0.0 || info.w > 0.45 || v.z < 2.0) { return vec4f(0); }
+  let size = textureDimensions(depth);
+  let q = p + vec2i(floor(v.xy + params.jitter.xy - params.jitter.zw + 0.5));
+  if (!interior(q, size)) { return vec4f(0); }
+  // Hand over to the cells at random towards the edge, or it shows as a line.
+  let place = max(abs(vec2f(p) / vec2f(size) - 0.5), abs(vec2f(q) / vec2f(size) - 0.5));
+  let edge = saturate(place * 10.0 - 4.0);
+  if (1.0 - dot(edge,edge) <= f32(pathNoise >> 22u) / 1024.0) { return vec4f(0); }
+  let light = textureLoad(previousDiffuse,q,0).rgb;
+  if (!all(light >= vec3f(0)) || !all(light < vec3f(65504))) { return vec4f(0); }
+  return vec4f(light / PI, 1.0);
+}
+`;
+
 // Read the color for the reflected surface, not the reflecting receiver.
 // Reprojection has already checked its previous ID, normal and world depth.
 // The hit must face this ray. Glossy targets can return a completely different
@@ -123,10 +174,7 @@ fn reduceDepth(@builtin(workgroup_id) cell: vec3u, @builtin(local_invocation_id)
 const historyWGSL = /* wgsl */ `
 @group(0) @binding(36) var previousColor: texture_2d<f32>;
 
-fn interior(p: vec2i, size: vec2u) -> bool {
-  return all(p >= vec2i(1)) && all(p < vec2i(size) - 1);
-}
-
+${hitPixelWGSL}
 fn sameSurface(p: vec2i, id: u32) -> bool {
   return textureLoad(depth,p,0) < 1.0 && rowId(textureLoad(normals,p,0)) == id;
 }
@@ -150,22 +198,11 @@ fn atHit(p: vec2i, size: vec2u, info: vec4f, t: f32) -> vec4f {
 
 const projectHitWGSL = /* wgsl */ `
 fn projectHit(point: vec3f, dir: vec3f, t: f32, id: f32) -> vec4f {
-  let clip = params.clipFromWorld * vec4f(point,1);
-  if (clip.w <= 0.0 || clip.z <= 0.0 || clip.z >= clip.w) { return vec4f(0); }
-  let size = textureDimensions(depth);
-  let uv = clip.xy / clip.w * vec2f(0.5,-0.5) + 0.5;
-  let p = vec2i(floor(uv * vec2f(size)));
-  if (!interior(p, size)) { return vec4f(0); }
-  let attr = textureLoad(normals,p,0);
-  let info = movementAt(attr).info;
-  let n = decodeOct(attr.xy);
-  if (info.x != id || dot(n,dir) >= -0.08) { return vec4f(0); }
-  let z = textureLoad(depth,p,0);
-  if (z == 1.0) { return vec4f(0); }
-  let delta = unproject(p,size,z).xyz - point;
-  let pixel = 2.0 * clip.w * length(params.worldFromClip[0].xyz) / f32(size.x);
-  if (abs(dot(delta,n)) > pixel * 0.65 || dot(delta,delta) > pixel * pixel * 9.0) { return vec4f(0); }
-  return atHit(p, size, info, t);
+  let p = hitPixel(point, dir);
+  if (p.x < 0) { return vec4f(0); }
+  let info = movementAt(textureLoad(normals,p,0)).info;
+  if (info.x != id) { return vec4f(0); }
+  return atHit(p, textureDimensions(depth), info, t);
 }
 `;
 
@@ -249,6 +286,8 @@ export function reflectionWGSL(mode: ReflectionMode, counters: boolean) {
   const screen = mode === "screen-first";
   const reuse = mode === "hit-reuse";
   return {
+    // Both shortcuts already show what the last frame knew.
+    lightsHits: !screen && !reuse,
     code: screen || reuse ? historyWGSL + (screen ? screenWGSL : projectHitWGSL) : "",
     event: (key: Parameters<typeof count>[0]) => counters ? `if (specularRay) { ${count(key)} }` : "",
     before: counters || screen ? `

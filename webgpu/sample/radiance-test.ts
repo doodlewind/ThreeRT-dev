@@ -113,27 +113,43 @@ async function main() {
   await view.draw(camera, 90);
   near("restored", await read(box), lit, 0.1);
 
-  // A switched lamp says where it reached. Its light must go at once.
+  // A weak lamp that flickers is no reason to forget the strong one, with a
+  // range or without.
+  const weak = new T.PointLight(0xffffff, 0.02);
+  weak.position.set(0, 2, 0);
+  scene.add(weak);
+  for (const range of [12, 0]) {
+    weak.distance = range;
+    for (let i = 0; i < 24; i++) {
+      weak.intensity = i % 2 ? 0 : 0.02;
+      await view.draw(camera, 2);
+    }
+    near("flicker " + range, await read(box), lit, 0.05);
+  }
+  scene.remove(weak);
+  await view.draw(camera, 40);
+
+  // The only lamp takes all of the light with it, within a second.
   lamp.intensity = 0;
-  await view.draw(camera, 4);
+  await view.draw(camera, 60);
   const residue = mean(await read(box)) / mean(lit);
   console.log("radiance residue", residue.toFixed(4));
-  check(residue < 0.02, "light outlived its lamp " + residue);
+  check(residue < 0.05, "light outlived its lamp " + residue);
   await view.draw(camera, 20);
   lamp.intensity = 40;
   await view.draw(camera, 90);
   near("relit", await read(box), lit, 0.08);
   view.pass.dispose();
 
-  // Cells widen a gloss, so no single ray leaves its highlight in one. The
-  // floor must still receive the same light.
+  // Cells send the light of a gloss to all sides. The lobe of this panel faces
+  // the floor, which therefore receives a little less.
   const rough = panel.material;
   panel.material = new T.MeshStandardMaterial({ color: 0x804020, roughness: 0.26, metalness: 0.5 });
   const noMirror = { reflectionSamples: 0 };
   const sheen = await reference(scene, camera, box, noMirror);
   const glossy = setup(scene, noMirror);
   await glossy.draw(camera, 60);
-  near("glossy panel", await read(box), sheen, 0.1);
+  near("glossy panel", await read(box), sheen, 0.2);
   glossy.pass.dispose();
   panel.material = rough;
 
@@ -191,6 +207,9 @@ async function main() {
   block(8.2, 3, 0.1, 0, 1.5, -2.05);
   for (const x of [-4.05, 0.1, 4.05]) block(Math.abs(x) > 1 ? 0.1 : 0.04, 3, 4.2, x, 1.5, 0);
   block(8.2, 3, 0.1, 0, 1.5, 2.05);
+  const polish = new T.Mesh(new T.PlaneGeometry(1, 2), new T.MeshStandardMaterial({ metalness: 1, roughness: 0 }));
+  polish.position.set(2.5, 1.2, -1.98);
+  rooms.add(polish);
   const bulb = new T.PointLight(0xffffff, 3, 20);
   bulb.position.set(-2, 1.5, 0);
   bulb.castShadow = true;
@@ -212,6 +231,41 @@ async function main() {
   console.log("radiance rooms", bright.toFixed(4), dark.toFixed(6), foot.toFixed(6));
   check(bright > 0.1 && dark < 0.015 * bright && foot < 0.015 * bright, "light passed through a wall");
   leak.pass.dispose();
+
+  // A mirror needs more detail than a cell holds. It still finds the bounced
+  // light of what it shows, here a floor behind the camera without any lamp.
+  const hall = new T.Scene();
+  const shell = new T.Mesh(new T.BoxGeometry(8, 4, 8), new T.MeshStandardMaterial({ color: 0xbbbbbb, roughness: 1, side: T.DoubleSide }));
+  shell.position.y = 2;
+  shell.castShadow = shell.receiveShadow = true;
+  const uplight = new T.SpotLight(0xffffff, 60, 0, 0.6, 0.3);
+  uplight.position.set(2, 0.5, 0);
+  uplight.target.position.set(2, 4, 0);
+  uplight.castShadow = true;
+  const glass = new T.Mesh(new T.PlaneGeometry(6, 3), new T.MeshStandardMaterial({ metalness: 1, roughness: 0 }));
+  glass.position.set(0, 1.6, -3.95);
+  hall.add(shell, uplight, uplight.target, glass);
+  const visitor = new T.PerspectiveCamera(30, 1, 0.1, 60);
+  visitor.position.set(0, 2, 1.5);
+  visitor.lookAt(0, 1.2, -4);
+  const behind: Box = [0.3, 0.45, 0.7, 0.6];
+  const reflected = await reference(hall, visitor, behind);
+  check(mean(reflected) > 0.01, "dark reference " + reflected);
+  for (const [name, options] of Object.entries<HybridOptions>({
+    mirror: {}, "mirror sorted": { materialBinning: true, samplingCounters: false }, "mirror half": { rayScale: 0.5, coverageRepair: true },
+  })) {
+    const variant = setup(hall, options);
+    await variant.draw(visitor, 80);
+    near(name, await read(behind), reflected, 0.12);
+    // Nothing but bounced light is left here, and it fades from cell to cell.
+    uplight.intensity = 0;
+    await variant.draw(visitor, 120);
+    const rest = mean(await read(behind)) / mean(reflected);
+    console.log("radiance", name, "residue", rest.toFixed(4));
+    check(rest < 0.15, name + " kept the light of its lamp " + rest);
+    uplight.intensity = 60;
+    variant.pass.dispose();
+  }
 
   // Without a history there is nothing to accumulate.
   const spatial = setup(scene, { denoiser: "spatial" });

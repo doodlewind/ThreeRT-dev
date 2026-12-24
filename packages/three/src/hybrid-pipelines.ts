@@ -1,16 +1,19 @@
 /// <reference types="@webgpu/types" />
 
+import { radianceEntries, type RadianceEntry } from "./hybrid-radiance.ts";
 import type { RayScene } from "./three-compat.ts";
 
 export type PipelineSource = "render" | "compileAsync" | "cache";
 const hitEntries = ["traceHits", "hitOffsets", "groupHits", "shadeHits"] as const;
 type HitEntry = typeof hitEntries[number];
-type ViewEntry = "filterReflections" | "main" | "resolve" | "reproject" | "accumulate" | "indirectLight" | "resolveRadiance" | "occlude" | "widenRows" | "widenColumns" | "testCutouts" | "thinHorizontal" | "thinVertical";
+type ViewEntry = "filterReflections" | "main" | "resolve" | "reproject" | "accumulate" | "indirectLight" | RadianceEntry | "occlude" | "widenRows" | "widenColumns" | "testCutouts" | "thinHorizontal" | "thinVertical";
 type Entry = HitEntry | ViewEntry;
 type ViewSource = {
   code: string;
   traceLayout?: GPUPipelineLayout;
   hitLayout?: GPUPipelineLayout;
+  /** The indirect light has a dispatch of its own. */
+  split?: boolean;
   radianceCache?: boolean;
   thin?: boolean;
   occlusion?: boolean;
@@ -47,6 +50,10 @@ const labels: Record<Entry, string> = {
   shadeHits: "shade hits",
   indirectLight: "indirect light",
   resolveRadiance: "radiance resolve",
+  chooseCells: "radiance choice",
+  gatherLight: "radiance rays",
+  shareRows: "radiance rows",
+  shareColumns: "radiance columns",
   occlude: "ambient occlusion",
   widenRows: "light rows",
   widenColumns: "light columns",
@@ -88,14 +95,14 @@ export class VisibilityPipelines {
       compute: { module, entryPoint },
     });
     const descriptors = this.entries.map(name => entry(name, name === "main" ? traceLayout : undefined));
-    if (radianceCache) descriptors.push(entry("resolveRadiance"));
+    if (radianceCache) for (const name of radianceEntries) descriptors.push(entry(name, name === "gatherLight" ? traceLayout : undefined));
     if (cutouts) descriptors.push({ label: "ThreeRT cutouts", layout: "auto", compute: { module: cutouts, entryPoint: "testCutouts" } });
     if (view.occlusion) descriptors.push(entry("occlude"));
     if (view.sparseLight) descriptors.push(entry("widenRows"), entry("widenColumns"));
     if (view.reflectionDenoising) descriptors.push(entry("filterReflections"));
     if (view.thin) descriptors.push(entry("thinHorizontal"), entry("thinVertical"));
     if (hitLayout) for (const name of hitEntries) descriptors.push(entry(name, hitLayout));
-    if (traceLayout) descriptors.push(entry("indirectLight", hitLayout ?? traceLayout));
+    if (view.split) descriptors.push(entry("indirectLight", hitLayout ?? traceLayout));
     return descriptors;
   }
 

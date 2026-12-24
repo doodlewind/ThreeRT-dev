@@ -436,7 +436,9 @@ if (!log.includes("hardware ray queries: true")) {
     const shot = PNG.sync.read(readFileSync(file("compile-" + stage)));
     const at = (x: number, y: number, channel = 0) => shot.data[(y * shot.width + x) * 4 + channel];
     assert.ok(at(515, 180, 1) > 220 && at(515, 180) < 5, stage + " primary cutout");
-    assert.ok(at(320, 200, 2) > 220 && at(320, 200, 1) > 180, stage + " existing reflection");
+    // The mirror hides a part of the ambient light from the panel in it. A
+    // path traced to the end shows 199 and 229 here.
+    assert.ok(Math.abs(at(320, 200, 1) - 199) < 25 && Math.abs(at(320, 200, 2) - 229) < 25, stage + " existing reflection");
     assert.ok(at(449, 226) > 50, stage + " alpha hole");
     assert.ok(stage === "pending" ? at(449, 179) > 50 : at(449, 179) < 5, stage + " shadow");
   }
@@ -1402,10 +1404,18 @@ if (!log.includes("hardware ray queries: true")) {
   }
 
 
+  // These checks compare two pictures pixel by pixel. The order in which rays
+  // reach the radiance cache varies, so they run without it.
+  const exact = { upscaler: "off", radianceCache: false } as const;
+  const uncached = join(out, "test/uncached.js");
+  await build({ entryPoints: [join(root, "webgpu/sample/hybrid.ts")], outfile: uncached, bundle: true,
+    format: "iife", target: "es2022", mainFields: ["module", "main"], loader: { ".glb": "binary" },
+    define: { __THREERT_HYBRID_OPTIONS__: JSON.stringify({ radianceCache: false }) } });
+
   // Compare an overridden transform getter (always recompute) with
   // cached instances on both standard and meshlet drawing pipelines.
   const history = await bundleHybridEntry(join(root, "webgpu/tests/entries/instance-history.ts"),
-    { defaults: { quality: "medium", upscaler: "off" } });
+    { defaults: { quality: "medium", ...exact } });
   const frames = 32;
   const baseline: Buffer[] = [];
   for (const mode of ["rescan", "tracked", "meshlet", "visibility"]) {
@@ -1451,7 +1461,7 @@ if (!log.includes("hardware ray queries: true")) {
     mkdirSync(dir, { recursive: true });
     const source = dir + ".js";
     const entry = join(root, "webgpu/tests/entries/retained-prepass.ts");
-    writeFileSync(source, await bundleHybridEntry(entry, { defaults: { quality: "medium", upscaler: "off", retainedPrepass } }));
+    writeFileSync(source, await bundleHybridEntry(entry, { defaults: { quality: "medium", ...exact, retainedPrepass } }));
     const paths = Array.from({ length: prepassFrames }, (_, i) => join(dir, String(i).padStart(5, "0") + ".png"));
     for (const p of paths) if (existsSync(p)) unlinkSync(p);
     const samples = readings(run(["--script", source, "--frames", String(prepassFrames), "--sequence", dir], true));
@@ -1563,8 +1573,8 @@ if (!log.includes("hardware ray queries: true")) {
   // them must not change the image or the requested cap.
   const traced = ["--scene","orrery","--live","--ray-scale","0.5","--upscaler","off","--frames","6","--ray-sampling","adaptive",
     "--reflection-samples","3","--reflection-mode","screen-first","--at","0","--duration","0.1"];
-  run([...traced,"--shot",file("uncounted")],true);
-  const diagnostic = run([...traced,"--sampling-counters","--reflection-counters","--shot",file("counted")],true);
+  run([...traced,"--script",uncached,"--shot",file("uncounted")],true);
+  const diagnostic = run([...traced,"--script",uncached,"--sampling-counters","--reflection-counters","--shot",file("counted")],true);
   compare("counted","uncounted",true);
   const budgets = [...diagnostic.matchAll(/\[log\] sampling-counters (\{.*\})/g)].map(m=>JSON.parse(m[1]));
   const queries = [...diagnostic.matchAll(/\[log\] reflection-counters (\{.*\})/g)].map(m=>JSON.parse(m[1]));
@@ -1669,9 +1679,9 @@ if (!log.includes("hardware ray queries: true")) {
   assert.ok(firstFsr.normalUploadBytes > 0);
   assert.partialDeepStrictEqual(fsr, { renderWidth: 428, renderHeight: 268 });
   checkFsr(capture("studio", "fsr-no-filter", ...sr, "--denoiser", "off", "--upscaler", "fsr"));
-  capture("studio", "temporalSR", ...sr, "--upscaler", "temporal");
+  capture("studio", "temporalSR", ...sr, "--script", uncached, "--upscaler", "temporal");
   if (process.platform !== "darwin") {
-    const fallback = capture("studio", "fallbackSR", ...sr, "--upscaler", "metalfx");
+    const fallback = capture("studio", "fallbackSR", ...sr, "--script", uncached, "--upscaler", "metalfx");
     assert.equal(fallback.upscaler, "temporal");
     assert.ok(fallback.reconstructionFallback);
     compare("temporalSR", "fallbackSR", true);
@@ -1737,7 +1747,7 @@ if (!log.includes("hardware ray queries: true")) {
     compare("fsr", "dlss");
     compare("dlss", "rr");
   } else if (!vendor) {
-    const fallback = capture("studio", "rrFallback", ...sr, "--denoiser", "dlss-rr");
+    const fallback = capture("studio", "rrFallback", ...sr, "--script", uncached, "--denoiser", "dlss-rr");
     assert.partialDeepStrictEqual(fallback, { upscaler: "temporal", denoiser: "temporal" });
     assert.ok(fallback.reconstructionFallback);
     compare("temporalSR", "rrFallback", true);

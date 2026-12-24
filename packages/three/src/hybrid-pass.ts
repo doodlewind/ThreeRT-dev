@@ -303,7 +303,7 @@ export class VisibilityPass {
       );
       this.bounceSamples[0] = Math.floor(clamp(options.diffuseSamples ?? 0, 0, 64));
       if (this.temporal) this.bounce.emissions = new EmissionHistory();
-      this.radiance = new RadianceCache();
+      if (options.radianceCache !== false) this.radiance = new RadianceCache();
       this.bounceSamples[1] = Math.floor(clamp(options.reflectionSamples ?? 0, 0, 64));
       this.bounceSamples[2] = options.reflectionBounces ?? 1;
       if (options.materialBinning !== false && options.splitVisibility !== false)
@@ -541,7 +541,8 @@ export class VisibilityPass {
       return {
         code: wgsl,
         reflectionDenoising,
-        ...(split && traceLayout(this.device, bounce, options, groups)),
+        split: split && !!bounceCode,
+        ...((split || radianceCache) && traceLayout(this.device, bounce, options, groups)),
         radianceCache,
         thin: stats.thinReflections && this.samplingPlan.resolve,
         occlusion: options.interleavedAO,
@@ -978,7 +979,9 @@ export class VisibilityPass {
     const repair = coverageRepair ? this.repair : undefined;
     const adaptive = stats.raySampling === "adaptive";
     if (!adaptive) stats.rayBudgetLevel = 0;
-    const traceMotion = adaptive || !!this.reflections?.reuse;
+    // Mirrors take the indirect light of the last frame where they can.
+    const reusesLight = !!resolveRadiance && !this.reflections?.reuse;
+    const traceMotion = adaptive || reusesLight || !!this.reflections?.reuse;
     // The resolve of the sparse light asks how long a pixel has been in the picture.
     const motionFirst = traceMotion || this.sparseLight;
     if (!stats.outputWidth) {
@@ -1035,8 +1038,6 @@ export class VisibilityPass {
       this.bounce ? this.hits.sceneLights : candidates.length ? candidates : lights,
       emission, this.standardCoordinates ? this.sky : undefined
     ) ?? 0;
-    // Tells the radiance cache to forget all of its samples.
-    params[144] = Number(this.temporal?.takeRelit() ?? false);
     params[regionStart+2] = Math.max(renderer.toneMappingExposure, 1e-5);
     stats.localLightRegions = params[regionStart]-params[regionStart+3];
     stats.localMotionRegions = params[regionStart+3];
@@ -1050,7 +1051,7 @@ export class VisibilityPass {
       stats.reflectionHistory = stats.reflectionHistoryReason === null;
       this.bounceSamples[3] = stats.reflectionHistory ? 1 : 0;
     }
-    const projected = reflections?.reuse || this.hits.projectedLighting;
+    const projected = reusesLight || reflections?.reuse || this.hits.projectedLighting;
     if (projected)
       this.matrix
         .multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
@@ -1154,7 +1155,9 @@ export class VisibilityPass {
       reflections?.bind(trace, depth, this.temporal?.velocity);
       if (traceMotion && !reflections?.reuse)
         trace.push({ binding: 32, resource: this.temporal!.velocity!.createView() });
-      if (resolveRadiance) this.radiance!.bind(device, trace, resolveRadiance, uniform);
+      // The shader does not read this without a lighting history.
+      if (reusesLight) trace.push({ binding: 34, resource: (this.temporal!.previousDiffuse ?? this.temporal!.velocity!).createView() });
+      if (resolveRadiance) this.radiance!.bind(device, trace, batch, uniform);
       if (this.probe) trace.push({ binding: counterBinding, resource: { buffer: this.probe.buffer } });
       for (const [i, texture] of targets.entries()) {
         const output = texture.createView();
@@ -1212,7 +1215,7 @@ export class VisibilityPass {
         this.occlusionGroup = device.createBindGroup({
           layout: occlude.getBindGroupLayout(0),
           // The visibility's own bindings, except for its targets, its motion feedback and the origins of its shadow rays.
-          entries: [...trace.filter(entry => ![3, 32, 48, 51, ...materials].includes(entry.binding)), target, ...light],
+          entries: [...trace.filter(entry => ![3, 32, 34, 48, 51, ...materials].includes(entry.binding)), target, ...light],
         });
       }
       if (testCutouts) this.cutouts!.bind(device, testCutouts, stats.rayWidth, stats.rayHeight, trace, []);
@@ -1243,7 +1246,7 @@ export class VisibilityPass {
     feedback?.encode(encoder, stats.historyFrames <= 1);
     if (this.probe) encoder.clearBuffer(this.probe.buffer);
     this.bounce?.updateLights(device, encoder);
-    if (resolveRadiance) this.radiance!.begin(encoder);
+    if (resolveRadiance) this.radiance!.begin(encoder, scene);
     if (motionFirst) this.temporal!.reprojectFirst(encoder, size.x, size.y);
     dispatch(pipeline, this.group, stats.rayWidth, stats.rayHeight);
     if (testCutouts) this.cutouts!.trace(encoder, testCutouts);
@@ -1255,7 +1258,7 @@ export class VisibilityPass {
       this.queue?.dispose();
       if (indirectLight) dispatch(indirectLight, this.group, stats.rayWidth, stats.rayHeight);
     }
-    if (resolveRadiance) this.radiance!.resolve(encoder, resolveRadiance);
+    if (resolveRadiance) this.radiance!.resolve(encoder, this.group);
     stats.radianceCacheBytes = this.radiance?.bytes ?? 0;
     if (thinHorizontal && thinVertical) {
       dispatch(thinHorizontal,this.paneHorizontal!,stats.reflectionRayWidth,stats.reflectionRayHeight);

@@ -50,7 +50,7 @@ fn cellAddress(cell: vec2u) -> u32 {
 }
 fn sampleAddress(cell: vec2u, ray: u32) -> u32 { return cellAddress(cell) + 1u + ray; }
 
-fn classifyHit(origin: vec3f, d: vec3f, address: u32, mirror: bool, spread: f32) {
+fn classifyHit(origin: vec3f, d: vec3f, address: u32, mirror: bool, spread: f32, leads: bool) {
   // A new path has its complete crossing and layer budgets. Candidate
   // coverage is identical to the inline query, including alpha discards.
   var q: ray_query;
@@ -70,7 +70,7 @@ fn classifyHit(origin: vec3f, d: vec3f, address: u32, mirror: bool, spread: f32)
     hitFrames[slot].model = transpose(hit.object_to_world);
     hitFrames[slot].inverse = transpose(hit.world_to_object);
   }
-  let flags = u32(hit.front_face) | (u32(mirror) << 1u);
+  let flags = u32(hit.front_face) | (u32(mirror) << 1u) | (u32(leads) << 2u);
   rayValues[address] = vec4f(d,f32(flags) + 0.5 * spread);
   let key = u32(resolveHit(slot,geo,prim).row.emission.w) % ${bins}u;
   let rank = atomicAdd(&hitQueue.bins[key].count,1u);
@@ -115,7 +115,7 @@ fn shadeHits(@builtin(global_invocation_id) id: vec3u) {
   let cell = rayTile.xy + vec2u(index % rayTile.z, index / rayTile.z);
   let sampleIndex = r.address % cellStride() - 1u;
   diffuseSeed = pathSeed(cell, sampleIndex, mirror);
-  ${sharesRadiance ? "beginPath(cell, sampleIndex, 2.0 * fract(ray.w));" : ""}` : ""}
+  ${sharesRadiance ? "beginPath(cell, sampleIndex, mirror, 2.0 * fract(ray.w), (flags & 4u) != 0u);" : ""}` : ""}
   rayValues[r.address] = incoming(origin,ray.xyz,select(${diffuseBounces}u,u32(params.bounce.z),mirror),mirror);
 }
 `;

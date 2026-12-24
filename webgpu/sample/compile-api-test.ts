@@ -61,7 +61,7 @@ async function main(){
     GPUDevice.prototype.createComputePipelineAsync=native;
   }
   const compileMS=performance.now()-start;
-  check(entries.join(",")==="main,resolve,reproject,accumulate,resolveRadiance,filterReflections","device entries "+entries);
+  check(entries.join(",")==="main,resolve,reproject,accumulate,resolveRadiance,chooseCells,gatherLight,shareRows,shareColumns,filterReflections","device entries "+entries);
   console.log("compile timings",JSON.stringify({submit:submit.reduce((a,b)=>a+b,0),max:Math.max(...submit),
     ready:ready-scheduled,total:compileMS}));
   check(reported>0 && reported===total && callbacks===1 && r.initialized,"init or progress "+JSON.stringify([reported,total,callbacks]));

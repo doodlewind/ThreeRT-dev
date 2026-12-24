@@ -34,7 +34,9 @@ export function traceLayout(device: GPUDevice, hits: BounceMaterials, inputs: Vi
   if (inputs.temporal) read(28);
   const reuse = inputs.reflection === "screen-first" || inputs.reflection === "hit-reuse";
   if (inputs.radianceLibrary) add(radianceBinding, { buffer: { type: "storage" } });
-  if (inputs.sampling === "adaptive" || reuse) load(32);
+  const reusesLight = !!inputs.radianceLibrary && !reuse;
+  if (inputs.sampling === "adaptive" || reuse || reusesLight) load(32);
+  if (reusesLight) load(34);
   if (reuse) load(36);
   if (inputs.reflection === "screen-first") read(37);
   if (inputs.counters) add(counterBinding, { buffer: { type: "storage" } });

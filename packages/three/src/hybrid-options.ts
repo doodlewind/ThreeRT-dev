@@ -116,6 +116,10 @@ export interface HybridOptions {
    * Traced light replaces all of the receiver's indirect diffuse light,
    * including the environment, ambient and hemisphere lights. */
   diffuseSamples?: number;
+  /** Share the light of traced surfaces between rays and frames, on by default.
+   * Set false to compare pictures pixel by pixel, because the order in which
+   * rays reach the cache varies from run to run. */
+  radianceCache?: boolean;
   /** Segment limit for diffuse paths. Defaults to one. Later segments
    * can sample diffuse or GGX at a standard surface. */
   diffuseBounces?: 1 | 2 | 3 | 4;
@@ -458,7 +462,7 @@ export function checkHybridOptions(options: RayTracingOptions) {
     throw new RangeError("reservedGpuMs must be a finite nonnegative number");
   if (options.distantRefits !== undefined && !(options.distantRefits >= 0))
     throw new RangeError("distantRefits must be a nonnegative number");
-  for (const name of ["finiteLightSpecular", "reflectionGuide", "specularAA", "reflectionDenoising", "materialBinning", "retainedPrepass", "visibleTriangles", "rayChunks", "nearLights", "interleavedAO", "interleavedGI", "tintedShadows", "cutoutPass"] as const) {
+  for (const name of ["finiteLightSpecular", "reflectionGuide", "specularAA", "reflectionDenoising", "radianceCache", "materialBinning", "retainedPrepass", "visibleTriangles", "rayChunks", "nearLights", "interleavedAO", "interleavedGI", "tintedShadows", "cutoutPass"] as const) {
     if (options[name] !== undefined && typeof options[name] !== "boolean")
       throw new TypeError(name + " must be a boolean");
   }

@@ -878,7 +878,6 @@ export class TemporalFilter {
   private parity = 0;
   private frame = 0;
   private historyFrames = 0;
-  private relit = false;
   private readonly shadowIds = [-1, -1, -1];
   private readonly shadowAges = [0, 0, 0];
   private readonly sky = new SkyHistory();
@@ -901,6 +900,10 @@ export class TemporalFilter {
     return image ? image.width * image.height * this.moments.length * 4 : 0;
   }
 
+  get previousDiffuse(): GPUTexture | undefined {
+    return this.history[1];
+  }
+
   // Motion guides may exist without a lighting history. A joint provider
   // takes ownership only for views where it actually runs.
   get usesLightingHistory() {
@@ -921,15 +924,6 @@ export class TemporalFilter {
   // an animated light cannot pin a half-resolution pass to one subpixel.
   invalidateLighting() {
     this.historyFrames = 0;
-    this.relit = true;
-  }
-
-  // World-space lighting outlives a camera cut, but not a change that
-  // reaches the whole scene. True once after each of those.
-  takeRelit() {
-    const relit = this.relit;
-    this.relit = false;
-    return relit;
   }
 
   hasView(scene: THREE.Scene, camera: THREE.Camera) {

@@ -16,7 +16,7 @@ test("split visibility waits for both entries and restores them together when sw
     createComputePipeline: () => ({ label: "single" }),
   } as unknown as GPUDevice;
   const cache = new VisibilityPipelines(device, false);
-  const split = () => ({ code: "split", traceLayout: {} as GPUPipelineLayout });
+  const split = () => ({ code: "split", split: true, traceLayout: {} as GPUPipelineLayout });
   const unexpected = () => assert.fail("regenerated a pending or cached pipeline");
   assert.equal(cache.defer("split", split), "pipeline-compiling");
   const ready = cache.compileAsync("split", unexpected);
@@ -287,7 +287,7 @@ test("background validation captures one view, and cancelled modules launch no p
     new Promise<GPUShaderModule>(done => queued.push({ code, done })));
   let code = "first";
   const layout = {} as GPUPipelineLayout;
-  const pending = cache.compileAsync(code, () => ({ code, traceLayout: layout }));
+  const pending = cache.compileAsync(code, () => ({ code, split: true, traceLayout: layout }));
   const duplicate = cache.compileAsync(code, () => assert.fail("duplicated module"));
   code = "next";
   assert.equal(queued.length, 1);

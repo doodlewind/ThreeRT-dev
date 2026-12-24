@@ -218,8 +218,34 @@ fn specularBase(m: MatOut, fx: PhysicalHit) -> vec3f {
 
 // Only compiled for multi-segment GI. A path reaching a standard material
 // has one continuation ray for both lobes, independent of its first lobe.
-export const indirectLighting = /* wgsl */ `
+export const indirectLighting = (models: boolean) => /* wgsl */ `
 struct IndirectSample { direction: vec3f, weight: vec3f }
+
+// The share of evenly spread light that a GGX lobe reflects: the analytic
+// split-sum fit from bsdf_lighting.wgsl. Both native path presets use
+// single-scattering GGX (energyCompensation = 0).
+fn glossShare(f0: vec3f, rough: f32, nv: f32) -> vec3f {
+  let r = rough*vec4f(-1,-0.0275,-0.572,0.022) + vec4f(1,0.0425,1.04,-0.04);
+  let a004 = min(r.x*r.x,exp2(-9.28*nv))*r.x + r.y;
+  let e = saturate(vec2f(-1.04,1.04)*a004+r.zw);
+  let f90 = vec3f(saturate(dot(f0,vec3f(50.0/3.0))));
+  return saturate(f0*e.x+f90*e.y);
+}
+
+// What a surface sends back of light that arrives evenly from all sides.
+// open = 1 for each layer that no ray follows: diffuse, base and coat.
+fn evenResponse(m: MatOut, fx: PhysicalHit, f0: vec3f, coatF: f32, nov: f32, transmit: f32, open: vec3f) -> vec3f {
+  ${models ? `let model = u32(fx.model.x);
+  if (model == MATCAP || model == NORMAL_VIEW || model == SHADOW_MASK || model == DIRECT_MODEL) { return vec3f(0); }
+  let physical = model == 0u || model == SSS;` : "let physical = true;"}
+  let body = open.x * m.base * (1.0-m.metallic) * (1.0-transmit) * (1.0-fx.backdrop.a);
+  if (!physical) { return body * saturate(fx.ao); }
+  let gloss = glossShare(saturate(f0),clamp(m.roughness,0.02,1.0),clamp(nov,1e-4,1.0));
+  let sheen = max(fx.sheen.r,max(fx.sheen.g,fx.sheen.b));
+  let sheenV = clothAlbedo(fx.sheenRoughness,nov);
+  let base = (body*(1.0-gloss) + open.y*gloss) * (1.0-saturate(sheen*sheenV)) + open.x*fx.sheen*sheenV;
+  return ((1.0-coatF)*base + open.z*coatF) * saturate(fx.ao);
+}
 
 fn indirectSample(m: MatOut, f0: vec3f, view: vec3f, pair: vec2f) -> IndirectSample {
   let n = m.normal;
@@ -228,14 +254,8 @@ fn indirectSample(m: MatOut, f0: vec3f, view: vec3f, pair: vec2f) -> IndirectSam
   let alpha = rough*rough;
   let a2 = alpha*alpha;
 
-  // Use the analytic split-sum fit from bsdf_lighting.wgsl for the
-  // diffuse share and sampling probability. Both native path presets
-  // use single-scattering GGX (energyCompensation = 0).
-  let r = rough*vec4f(-1,-0.0275,-0.572,0.022) + vec4f(1,0.0425,1.04,-0.04);
-  let a004 = min(r.x*r.x,exp2(-9.28*nv))*r.x + r.y;
-  let e = saturate(vec2f(-1.04,1.04)*a004+r.zw);
   let f90 = vec3f(saturate(dot(f0,vec3f(50.0/3.0))));
-  let albedo = saturate(f0*e.x+f90*e.y);
+  let albedo = glossShare(f0,rough,nv);
   let diffuse = saturate(m.base)*(1.0-m.metallic)*(1.0-albedo);
   let ws = dot(albedo,vec3f(0.3,0.6,0.1));
   let wd = dot(diffuse,vec3f(0.3,0.6,0.1));

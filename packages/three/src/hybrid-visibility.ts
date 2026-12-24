@@ -115,6 +115,7 @@ fn ${entry}(@builtin(global_invocation_id) ${tiled ? "local" : "thread"}: vec3u)
   const traceReflection = true;`}
   ${indirect && options.emitterFeedback ? "emitterPosition = (vec2f(pixel) + 0.5) * vec2f(emitterTiles) / vec2f(size);" : ""}
   ${thin ? "let reflectionCell = vec2u(pixel / reflectionStride);" : ""}
+  ${indirect && cache && recovery ? "gridRays = !repair;" : ""}
   let z = textureLoad(depth, pixel, 0);
   let material = receiver(pixel);
   ${direct ? "var result = vec4f(1.0);" : ""}

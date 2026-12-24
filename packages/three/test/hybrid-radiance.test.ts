@@ -21,39 +21,18 @@ test("the cache needs a history, a free binding and space for the whole table", 
   assert.equal(cache.blocker(false, 7, limits), "temporal-required");
 });
 
-test("cells are cleared once after each reset", () => {
+test("cells are cleared for a new scene and once after each reset", () => {
   const cache = new RadianceCache();
   let clears = 0;
   const encoder = { clearBuffer: () => { clears++; } } as unknown as GPUCommandEncoder;
-  for (let i = 0; i < 3; i++) cache.begin(encoder);
+  const scene = new T.Scene(), other = new T.Scene();
+  for (let i = 0; i < 3; i++) cache.begin(encoder, scene);
   assert.equal(clears, 1);
   cache.invalidate();
-  for (let i = 0; i < 3; i++) cache.begin(encoder);
+  for (let i = 0; i < 3; i++) cache.begin(encoder, scene);
   assert.equal(clears, 2);
-});
-
-test("a camera cut keeps world-space light, a lighting cut does not", () => {
-  const filter = new TemporalFilter(12);
-  const scene = new T.Scene();
-  const params = new Float32Array(152);
-  const draw = (camera: T.Camera, lights: T.Light[] = []) => {
-    const frames = filter.prepare(params, scene, camera, null, lights);
-    return [frames, filter.takeRelit()];
-  };
-  const camera = new T.PerspectiveCamera(), other = new T.PerspectiveCamera();
-  assert.deepEqual(draw(camera), [1, true]);
-  assert.deepEqual(draw(camera), [2, false]);
-  assert.deepEqual(draw(other), [1, false]);
-  other.position.x = 100;
-  other.updateMatrixWorld();
-  assert.deepEqual(draw(other), [1, false]);
-  const sun = new T.DirectionalLight();
-  assert.deepEqual(draw(other, [sun]), [1, true]);
-  assert.deepEqual(draw(other, [sun]), [2, false]);
-  // The two can happen in one frame.
-  assert.deepEqual(draw(camera), [1, true]);
-  sun.dispose();
-  filter.dispose();
+  for (let i = 0; i < 3; i++) cache.begin(encoder, other);
+  assert.equal(clears, 3);
 });
 
 test("animated lighting rejects stale history while all four subpixels keep rotating", () => {
