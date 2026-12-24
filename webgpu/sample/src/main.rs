@@ -35,7 +35,6 @@ thread_local! {
     static WANT_FRAME: Cell<bool> = const { Cell::new(false) };
     static EXIT: Cell<Option<i32>> = const { Cell::new(None) };
     static SHOT: RefCell<Option<String>> = const { RefCell::new(None) };
-    static RNG: Cell<u64> = const { Cell::new(0x9e37_79b9_7f4a_7c15) };
 }
 
 /// The bundles that every page of this window runs.
@@ -66,6 +65,7 @@ impl Page {
         let sys = c.object();
         native.set(c, "sys", sys);
         install_sys(c, sys);
+        system::install(c, sys);
         #[cfg(feature = "hybrid")]
         {
             o.demo.install(c, sys);
@@ -88,9 +88,10 @@ impl Page {
             cpu::install(c);
         }
         let boot = c.json(&format!(
-            r#"{{"platform":"{}","arch":"{}","url":"http://localhost/","width":{},"height":{},"dpr":{},"lang":"en-US","title":"ThreeRT WebGPU Sample"}}"#,
+            r#"{{"platform":"{}","arch":"{}","url":"http://localhost/","width":{},"height":{},"dpr":{},"title":"ThreeRT WebGPU Sample"}}"#,
             std::env::consts::OS, std::env::consts::ARCH, size.0, size.1, dpr
         ));
+        boot.set(c, "languages", c.array(&system::languages().iter().map(|l| c.str(l)).collect::<Vec<_>>()));
         if let Some(visit) = visit {
             boot.set(c, "visit", c.str(visit));
         }
@@ -257,23 +258,6 @@ fn install_sys(c: Ctx, sys: Value) {
         SHOT.with(|s| *s.borrow_mut() = Some(path));
         Ok(c.undefined())
     }));
-    def("randomBytes", c.function(|c, _, a| {
-        let v = a.first().copied().unwrap_or(c.undefined());
-        if let Some(b) = v.bytes(c) {
-            RNG.with(|r| {
-                let mut x = r.get();
-                for byte in b.iter_mut() {
-                    x ^= x << 13;
-                    x ^= x >> 7;
-                    x ^= x << 17;
-                    *byte = x as u8;
-                }
-                r.set(x);
-            });
-        }
-        Ok(v)
-    }));
-    def("locale", c.function(|c, _, _| Ok(c.str("en-US"))));
     // Do not advertise a placeholder resource API. Applications that detect
     // its absence can load packaged URLs through the standard fetch path.
     def("shell", c.function(|c, _, _| Ok(c.undefined())));

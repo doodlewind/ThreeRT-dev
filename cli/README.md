@@ -182,6 +182,8 @@ The game runs in a JavaScriptCore realm, not a browser. It has:
   tap or by the controller's A.
 - `fetch` for the game's own files, `ImageBitmapLoader` / `createImageBitmap`, `localStorage`, `requestAnimationFrame`,
   timers, `TextDecoder` and `console`.
+- `navigator.languages`: the user's, as the system has them. `crypto`: random values, `randomUUID()` and
+  `subtle.digest()`; the other methods of `subtle` reject with `NotSupportedError`.
 - `__boot.input.scheme`: `"touch"` or `"gamepad"`, how this device plays the game. Show touch controls only in touch
   mode; keep the controller and touches working in both. A packaged app has no settings page, so the mode follows
   the device: controller mode when it has a controller, touch mode otherwise. To try touch mode on a handheld, start

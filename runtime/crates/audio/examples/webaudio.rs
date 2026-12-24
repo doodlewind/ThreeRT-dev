@@ -24,7 +24,7 @@ fn main() {
     rt::begin_page(c);
     let native = c.object();
     c.global().set(c, "__native", native);
-    c.global().set(c, "__boot", c.json(r#"{"width":800,"height":600,"dpr":1,"url":"https://page.example/","title":"","lang":"en-US"}"#));
+    c.global().set(c, "__boot", c.json(r#"{"width":800,"height":600,"dpr":1,"url":"https://page.example/","title":""}"#));
     let sys = c.object();
     native.set(c, "sys", sys);
     let log = c.function(|c, _, a| {
@@ -34,7 +34,6 @@ fn main() {
     });
     sys.set(c, "now", c.function(|c, _, _| Ok(c.num(rt::page_now()))));
     sys.set(c, "log", log);
-    sys.set(c, "locale", c.function(|c, _, _| Ok(c.str("en-US"))));
     for name in ["wakeAt", "requestFrame", "navigate", "randomBytes"] {
         sys.set(c, name, c.function(|c, _, a| Ok(a.first().copied().unwrap_or_else(|| c.undefined()))));
     }

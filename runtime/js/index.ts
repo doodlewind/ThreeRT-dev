@@ -177,7 +177,7 @@ export function installRuntime() {
     referrer: session.referrer,
     get title() { return __boot.title ?? ""; },
     set title(_v: string) { /* the shell owns the window title */ },
-    documentElement: { lang: __boot.lang ?? "", style: {} },
+    documentElement: { lang: "", style: {} },
     fonts: surfaces.fonts,
     createElement(tag: string) {
       if (String(tag).toLowerCase() === "img" && g.Image) return new g.Image();

@@ -81,7 +81,8 @@ impl Viewport {
         map.insert("dpr".into(), self.scale.into());
         map.entry("url")
             .or_insert_with(|| "https://threert.local/".into());
-        map.entry("lang").or_insert_with(|| "en-US".into());
+        map.entry("languages")
+            .or_insert_with(|| system::languages().into());
         map.entry("title").or_insert_with(|| "ThreeRT".into());
         if let Some(gpu) = webgpu::gpu()
             && let Some(dev) = map.get_mut("deviceProfile").and_then(|v| v.as_object_mut())
@@ -251,7 +252,6 @@ fn install(c: Ctx, boot: &serde_json::Value, runtime: &str) -> Result<(), String
         }),
     );
 
-    let lang = boot["lang"].as_str().unwrap_or("en-US").to_owned();
     let def = |name, f| sys.set(c, name, f);
     def("now", c.function(|c, _, _| Ok(c.num(rt::page_now()))));
     def(
@@ -288,16 +288,7 @@ fn install(c: Ctx, boot: &serde_json::Value, runtime: &str) -> Result<(), String
             Ok(c.undefined())
         }),
     );
-    def(
-        "randomBytes",
-        c.function(|c, _, a| {
-            let v = *a.first().ok_or("Missing byte array")?;
-            let b = v.bytes(c).ok_or("Expected typed array")?;
-            getrandom::fill(b).map_err(|e| e.to_string())?;
-            Ok(v)
-        }),
-    );
-    def("locale", c.function(move |c, _, _| Ok(c.str(&lang))));
+    system::install(c, sys);
     // The game's localStorage. The shell says where its saves are and the name it knows this game by; a page never
     // supplies a path or a name. A launch without them (the library, a benchmark) keeps nothing.
     if let (Some(folder), Some(game)) = (boot["saves"]["folder"].as_str(), boot["saves"]["game"].as_str()) {

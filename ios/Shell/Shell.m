@@ -410,7 +410,6 @@ static void Sink(const char *message, void *context) {
             @"platform": @"ios",
             @"game": @{@"slug": @"app", @"title": title, @"input": self->_app[@"input"] ?: @{}},
             @"url": Page, @"title": title, @"tune": @"handheld", @"resolution": @(self->_drawable.height),
-            @"lang": NSLocale.preferredLanguages.firstObject ?: @"en-US",
             // Where the page library keeps what the game saves (its localStorage).
             @"saves": @{@"folder": [support stringByAppendingPathComponent:@"Saves"], @"game": @"app"},
             @"input": @{@"capabilities": caps, @"mode": mode, @"scheme": scheme},

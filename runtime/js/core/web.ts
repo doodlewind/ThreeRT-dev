@@ -272,6 +272,25 @@ export function base64ToBytes(s: string): Uint8Array {
 
 // ---------------------------------------------------------------- crypto
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+type Algorithm = string | { name: string };
+class SubtleCrypto {
+  async digest(algorithm: Algorithm, data: ArrayBuffer | ArrayBufferView): Promise<ArrayBuffer> {
+    const view = ArrayBuffer.isView(data);
+    if (!view && !(data instanceof ArrayBuffer)) throw new TypeError("crypto.subtle.digest expects an ArrayBuffer or a view of one");
+    const name = String(typeof algorithm === "object" ? algorithm?.name : algorithm).toUpperCase();
+    if (!/^SHA-(1|256|384|512)$/.test(name)) throw new DOMExceptionImpl(`Unrecognized digest: ${name}`, "NotSupportedError");
+    const bytes = view ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
+    return new Promise((done) => __native.sys.digest(name, bytes, done));
+  }
+}
+// The rest of the interface is there and says that it cannot, as a browser does of an algorithm it lacks.
+for (const name of ["encrypt", "decrypt", "sign", "verify", "generateKey", "deriveKey", "deriveBits", "importKey", "exportKey", "wrapKey", "unwrapKey"]) {
+  Object.defineProperty(SubtleCrypto.prototype, name, {
+    configurable: true, writable: true,
+    value: async () => { throw new DOMExceptionImpl(`crypto.subtle.${name} is not supported`, "NotSupportedError"); },
+  });
+}
+
 export const crypto = {
   getRandomValues<T extends ArrayBufferView | null>(a: T): T {
     if (!a) return a;
@@ -285,7 +304,7 @@ export const crypto = {
     const h = hex(b);
     return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
   },
-  subtle: undefined as any,
+  subtle: new SubtleCrypto(),
 };
 
 // ---------------------------------------------------------------- AbortController

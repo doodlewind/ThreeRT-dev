@@ -11,7 +11,7 @@ const bundle = (await build({
 
 function page(file?: { text: string | null; writes?: number; read?: () => string | null; write?: (s: string) => void }) {
   const log: string[] = [];
-  const sys: any = { now: () => 0, wakeAt() {}, requestFrame() {}, log: (_: string, m: string) => log.push(m), locale: () => "en-US", randomBytes: (a: any) => a };
+  const sys: any = { now: () => 0, wakeAt() {}, requestFrame() {}, log: (_: string, m: string) => log.push(m) };
   if (file) {
     sys.storageGet = file.read ?? (() => file.text);
     sys.storageSet = file.write ?? ((s: string) => { file.text = s; file.writes = (file.writes ?? 0) + 1; });

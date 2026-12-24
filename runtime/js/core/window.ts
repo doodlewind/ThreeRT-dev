@@ -95,12 +95,31 @@ export const localStorage = openLocalStorage();
 export const sessionStorage = new Storage(sessionItems, () => {});
 
 // ---------------------------------------------------------------- navigator / screen
-const lang = (() => { try { return sys.locale() || "en-US"; } catch { return "en-US"; } })();
+/** The name browsers have for a language. A system may name the script as well: its zh-Hans-CN is their zh-CN, while
+ *  sr-Latn-RS is not what sr-RS is read as. */
+function languageTag(name: string) {
+  const { language, script, region } = new Intl.Locale(name);
+  if (!script) return region ? `${language}-${region}` : language;
+  const usual = (tag: string) => new Intl.Locale(tag).maximize();
+  for (const place of [region, usual(`${language}-${script}`).region]) {
+    if (place && usual(`${language}-${place}`).script === script) return `${language}-${place}`;
+  }
+  return region ? `${language}-${script}-${region}` : `${language}-${script}`;
+}
+
+function userLanguages() {
+  const tags = (__boot.languages ?? []).flatMap((name) => {
+    // (Not every name is one: a Linux session without a language says "C".)
+    try { return languageTag(name); } catch { return []; }
+  });
+  return Object.freeze([...new Set(tags.length ? tags : ["en-US"])]);
+}
+const languages = userLanguages();
 export const navigator = {
   userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) ThreeRT/0.1 Safari/605.1.15",
   appName: "Netscape", appVersion: "5.0", vendor: "ThreeRT", product: "Gecko",
   platform: "MacIntel",
-  language: lang, languages: [lang, "en-US"],
+  language: languages[0], languages,
   hardwareConcurrency: 8, deviceMemory: 8, maxTouchPoints: 0,
   onLine: true, cookieEnabled: false, webdriver: false,
   clipboard: {

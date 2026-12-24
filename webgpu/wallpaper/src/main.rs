@@ -35,7 +35,6 @@ thread_local! {
     static WANT_FRAME: Cell<bool> = const { Cell::new(false) };
     static EXIT: Cell<Option<i32>> = const { Cell::new(None) };
     static SHOT: RefCell<Option<String>> = const { RefCell::new(None) };
-    static RNG: Cell<u64> = const { Cell::new(0x9e37_79b9_7f4a_7c15) };
 }
 
 struct Opts {
@@ -127,23 +126,6 @@ fn install_sys(c: Ctx, sys: Value, assets_dir: std::path::PathBuf) {
         SHOT.with(|s| *s.borrow_mut() = Some(path));
         Ok(c.undefined())
     }));
-    def("randomBytes", c.function(|c, _, a| {
-        let v = a.first().copied().unwrap_or(c.undefined());
-        if let Some(b) = v.bytes(c) {
-            RNG.with(|r| {
-                let mut x = r.get();
-                for byte in b.iter_mut() {
-                    x ^= x << 13;
-                    x ^= x >> 7;
-                    x ^= x << 17;
-                    *byte = x as u8;
-                }
-                r.set(x);
-            });
-        }
-        Ok(v)
-    }));
-    def("locale", c.function(|c, _, _| Ok(c.str("en-US"))));
     def("resource", c.function(move |c, _, a| {
         let rel = a.first().map(|v| v.to_string(c)).unwrap_or_default();
         let rel = rel.trim_start_matches("./");
@@ -344,14 +326,15 @@ fn main() {
     let sys = c.object();
     native.set(c, "sys", sys);
     install_sys(c, sys, assets_dir);
+    system::install(c, sys);
     canvas2d::install(c, native);
     webgpu::install(c, native);
     c.global().set(
         c,
         "__boot",
         c.json(&format!(
-            r#"{{"url":"http://localhost/","width":{},"height":{},"dpr":{},"lang":"en-US","title":"ThreeRT Wallpaper"}}"#,
-            boot_w, boot_h, boot_dpr
+            r#"{{"url":"http://localhost/","width":{},"height":{},"dpr":{},"languages":{},"title":"ThreeRT Wallpaper"}}"#,
+            boot_w, boot_h, boot_dpr, serde_json::json!(system::languages())
         )),
     );
     install_wallpaper_bridge(

@@ -26,6 +26,7 @@ jsc.workspace = true
 rt.workspace = true
 canvas2d.workspace = true
 threert-audio = { path = "../../runtime/crates/audio", optional = true }
+system = { package = "threert-system", path = "../../runtime/crates/system" }
 saves = { package = "threert-saves", path = "../../runtime/crates/saves", optional = true }
 threert-webgpu = { path = "..", default-features = false }
 wgpu.workspace = true

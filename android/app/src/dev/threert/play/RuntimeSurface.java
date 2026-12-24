@@ -157,6 +157,7 @@ final class RuntimeSurface extends SurfaceView implements SurfaceHolder.Callback
                 NativeHost.sink.set(this::receive);
                 NativeHost.waker.set(wakeSignal);
                 JSONObject config=parse(boot.toString());
+                put(config,"languages",new JSONArray(java.util.Arrays.asList(LocaleList.getDefault().toLanguageTags().split(","))));
                 put(config,"cacheDir",activity.getCodeCacheDir().getAbsolutePath());
                 if(!library && !boot.optBoolean("benchmark"))
                     put(config,"databaseDir",activity.getNoBackupFilesDir().getAbsolutePath());

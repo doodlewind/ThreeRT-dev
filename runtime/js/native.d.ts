@@ -32,6 +32,8 @@ interface NativeSys {
   storageSet?(json: string): void;
   /** fill a typed array with CSPRNG bytes (returns it) */
   randomBytes<T extends ArrayBufferView>(a: T): T;
+  /** SHA-1, SHA-256, SHA-384 or SHA-512 of the bytes as they are now, worked out on another thread */
+  digest(algorithm: string, bytes: Uint8Array, done: (digest: ArrayBuffer) => void): void;
 }
 
 /**
@@ -194,7 +196,9 @@ interface NativeHost {
 declare var __native: NativeHost;
 
 /** Boot parameters from the host. */
-declare var __boot: { platform?: string; arch?: string; url: string; width: number; height: number; dpr: number; lang: string; title: string;
+declare var __boot: { platform?: string; arch?: string; url: string; width: number; height: number; dpr: number; title: string;
+  /** The user's, the most wanted first, by the names the system has for them. */
+  languages?: string[];
   /** What the page before this one in the same window returned from `__rt.unload()`. */
   visit?: string };
 

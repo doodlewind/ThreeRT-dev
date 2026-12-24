@@ -66,9 +66,9 @@ const audio = {
 };
 
 const g = globalThis as any;
-g.__boot = { width: 800, height: 600, dpr: 1, url: "https://pet.example/", title: "", lang: "en-US" };
+g.__boot = { width: 800, height: 600, dpr: 1, url: "https://pet.example/", title: "" };
 g.__native = {
-  sys: { now: () => 0, wakeAt() {}, requestFrame() {}, log() {}, navigate() {}, locale: () => "en-US", randomBytes: (a: any) => a },
+  sys: { now: () => 0, wakeAt() {}, requestFrame() {}, log() {}, navigate() {}, randomBytes: (a: any) => a },
   audio,
 };
 // bundled first: its imports use TypeScript that node's type stripping doesn't take

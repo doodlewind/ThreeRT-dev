@@ -33,7 +33,6 @@ thread_local! {
     static WANT_FRAME: Cell<bool> = const { Cell::new(false) };
     static EXIT: Cell<Option<i32>> = const { Cell::new(None) };
     static SHOT: RefCell<Option<String>> = const { RefCell::new(None) };
-    static RNG: Cell<u64> = const { Cell::new(0x9e37_79b9_7f4a_7c15) };
 }
 
 #[derive(Clone)]
@@ -275,23 +274,6 @@ fn install_sys(c: Ctx, sys: Value) {
         SHOT.with(|s| *s.borrow_mut() = Some(path));
         Ok(c.undefined())
     }));
-    def("randomBytes", c.function(|c, _, a| {
-        let v = a.first().copied().unwrap_or(c.undefined());
-        if let Some(b) = v.bytes(c) {
-            RNG.with(|r| {
-                let mut x = r.get();
-                for byte in b.iter_mut() {
-                    x ^= x << 13;
-                    x ^= x >> 7;
-                    x ^= x << 17;
-                    *byte = x as u8;
-                }
-                r.set(x);
-            });
-        }
-        Ok(v)
-    }));
-    def("locale", c.function(|c, _, _| Ok(c.str("en-US"))));
     def("resource", c.function(|c, _, _| Ok(c.null())));
     def("shell", c.function(|c, _, _| Ok(c.undefined())));
     def("closeWindow", c.function(|c, _, _| {
@@ -366,6 +348,7 @@ fn setup_realm(o: &Opts) -> Result<jsc::Context, i32> {
     let sys = c.object();
     native.set(c, "sys", sys);
     install_sys(c, sys);
+    system::install(c, sys);
     canvas2d::install(c, native);
     #[cfg(not(windows))]
     net::install(c, native);
@@ -375,8 +358,8 @@ fn setup_realm(o: &Opts) -> Result<jsc::Context, i32> {
         c,
         "__boot",
         c.json(&format!(
-            r#"{{"platform":"{}","arch":"{}","url":"http://localhost/","width":{},"height":{},"dpr":{},"lang":"en-US","title":"ThreeRT Path Sample"}}"#,
-            std::env::consts::OS, std::env::consts::ARCH, o.width, o.height, o.dpr
+            r#"{{"platform":"{}","arch":"{}","url":"http://localhost/","width":{},"height":{},"dpr":{},"languages":{},"title":"ThreeRT Path Sample"}}"#,
+            std::env::consts::OS, std::env::consts::ARCH, o.width, o.height, o.dpr, json!(system::languages())
         )),
     );
 

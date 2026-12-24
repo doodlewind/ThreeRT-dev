@@ -1,0 +1,17 @@
+[package]
+name = "threert-system"
+description = "What a page learns from the system it runs on: random bytes, digests and the user's languages"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+jsc.workspace = true
+rt.workspace = true
+getrandom = "0.4"
+sha1 = "0.10"
+sha2 = "0.10"
+sys-locale = "0.3"
+
+[dev-dependencies]
+jsc = { package = "threert-jsc", path = "../jsc", features = ["jsc"] }

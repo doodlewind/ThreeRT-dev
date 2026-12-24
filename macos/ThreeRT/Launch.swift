@@ -85,17 +85,6 @@ func json(_ object: Any) -> String {
     return String(decoding: data, as: UTF8.self)
 }
 
-/// The language a browser would report (navigator.language) for the person's first language: Apple's "zh-Hans-CN"
-/// is a browser's "zh-CN" (pages read the region, and a script subtag made Lockdown pick Traditional Chinese).
-func pageLanguage() -> String {
-    guard let first = Locale.preferredLanguages.first else { return "en-US" }
-    let language = Locale(identifier: first).language
-    let code = language.languageCode?.identifier ?? "en"
-    var region = language.region?.identifier
-    if code == "zh", region == nil { region = language.script?.identifier == "Hant" ? "TW" : "CN" }
-    return region.map { "\(code)-\($0)" } ?? code
-}
-
 extension Notification.Name {
     static let pagePresented = Notification.Name("ThreeRT.pagePresented")
 }

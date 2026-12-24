@@ -1,0 +1,63 @@
+// What a page is told of the user's languages and what its `crypto` does, over a stand-in for the host
+// (runtime/crates/system has the host's own tests).
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import test from "node:test";
+import { runInNewContext } from "node:vm";
+import { build } from "esbuild";
+
+const bundle = (await build({
+  stdin: { contents: 'import { installRuntime } from "../../../runtime/js/index.ts"; installRuntime();', resolveDir: import.meta.dirname, loader: "ts" },
+  bundle: true, format: "iife", write: false, target: "es2022",
+})).outputFiles[0].text;
+
+function page(languages?: string[]) {
+  const sys = {
+    now: () => 0, wakeAt() {}, requestFrame() {}, log() {},
+    digest(algorithm: string, bytes: Uint8Array, done: (digest: ArrayBuffer) => void) {
+      const { buffer } = new Uint8Array(createHash(algorithm.replace("-", "")).update(bytes).digest());
+      setTimeout(done, 0, buffer);
+    },
+  };
+  const g: any = { __boot: { url: "http://localhost/", width: 1, height: 1, dpr: 1, languages }, __native: { sys } };
+  runInNewContext(bundle, g);
+  return g;
+}
+
+test("the languages are the system's, by the names browsers have for them", () => {
+  const of = (...names: string[]) => {
+    const { navigator } = page(names);
+    assert.equal(navigator.language, navigator.languages[0]);
+    assert.ok(Object.isFrozen(navigator.languages) && navigator.languages === navigator.languages);
+    return navigator.languages.join();
+  };
+  assert.equal(of("zh-CN", "en-US"), "zh-CN,en-US");
+  // Apple's systems and Android name the script of a language that is written in more than one.
+  assert.equal(of("zh-Hans-CN", "zh-Hans", "zh-Hans-US", "en-CN"), "zh-CN,en-CN");
+  assert.equal(of("zh-Hant-TW", "zh-Hant-HK", "zh-Hant"), "zh-TW,zh-HK");
+  assert.equal(of("sr-Latn-RS", "sr-Cyrl-RS", "es-419", "ja"), "sr-Latn-RS,sr-RS,es-419,ja");
+  assert.equal(of("en-US-u-mu-celsius", "de-DE"), "en-US,de-DE");
+  assert.equal(of("C", "fr-FR"), "fr-FR");
+  assert.equal(of("C"), "en-US");
+  assert.equal(page().navigator.language, "en-US");
+});
+
+test("crypto.subtle has digests, and says so of what it has not", async () => {
+  const { crypto, TextEncoder, DOMException } = page();
+  const hex = (b: ArrayBuffer) => Buffer.from(b).toString("hex");
+  const text = new TextEncoder().encode("abc");
+  const want = (name: string) => createHash(name).update("abc").digest("hex");
+  for (const [name, node] of [["SHA-1", "sha1"], ["sha-256", "sha256"], [{ name: "SHA-384" }, "sha384"], ["SHA-512", "sha512"]] as const) {
+    assert.equal(hex(await crypto.subtle.digest(name, text)), want(node));
+  }
+  const inside = new TextEncoder().encode("-abc-");
+  assert.equal(hex(await crypto.subtle.digest("SHA-256", inside.subarray(1, 4))), want("sha256"), "a view's own bytes only");
+  assert.equal(hex(await crypto.subtle.digest("SHA-256", new DataView(inside.buffer, 1, 3))), want("sha256"));
+  assert.equal(hex(await crypto.subtle.digest("SHA-256", text.buffer)), want("sha256"));
+
+  const refused = async (call: Promise<unknown>) => call.then(() => "done", (e: any) => (e instanceof DOMException ? "" : "not a DOMException ") + e.name);
+  assert.equal(await refused(crypto.subtle.digest("MD5", text)), "NotSupportedError");
+  assert.equal(await refused(crypto.subtle.digest({}, text)), "NotSupportedError");
+  assert.equal(await refused(crypto.subtle.importKey("raw", text, "HMAC", false, ["sign"])), "NotSupportedError");
+  await assert.rejects(crypto.subtle.digest("SHA-256", "abc"), /ArrayBuffer/);
+});

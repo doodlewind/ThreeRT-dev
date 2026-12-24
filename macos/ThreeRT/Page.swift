@@ -255,7 +255,6 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             "tune": hybrid ? "stock" : "handheld",
             "saves": Paths.saves(launch.id),
             "companion": false,
-            "lang": pageLanguage(),
             "desktop": "macos",
             "input": ["capabilities": device.capabilities.sorted(), "mode": device.mode.rawValue, "scheme": scheme.rawValue],
         ]

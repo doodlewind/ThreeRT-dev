@@ -344,7 +344,6 @@ public sealed class Page
             // Where the page library keeps what the title saves (its localStorage), by its library id.
             ["saves"] = new JsonObject { ["folder"] = Path.Combine(Paths.Support, "Saves"), ["game"] = launch.Id },
             ["companion"] = false,
-            ["lang"] = System.Globalization.CultureInfo.CurrentUICulture.Name is { Length: > 0 } lang ? lang : "en-US",
             ["desktop"] = "windows",
             ["input"] = new JsonObject
             {

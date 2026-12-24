@@ -22,11 +22,11 @@ canvas2d = { package = "threert-canvas2d", path = "../../runtime/crates/canvas2d
 net = { package = "threert-net", path = "../../runtime/crates/net" }
 audio = { package = "threert-audio", path = "../../runtime/crates/audio" }
 saves = { package = "threert-saves", path = "../../runtime/crates/saves" }
+system = { package = "threert-system", path = "../../runtime/crates/system" }
 pocket_host = { package = "threert-pocket-host", path = "../../runtime/crates/pocket-host" }
 raster = { package = "threert-raster", path = "../../raster" }
 webgpu = { package = "threert-webgpu", path = "../../webgpu" }
 wgpu = "31"
-getrandom = "0.3"
 flate2 = "1"
 log = "0.4"
 serde_json = "1"
@@ -45,6 +45,9 @@ jni = "0.22.4"
 ndk = { version = "0.9", features = ["api-level-28"] }
 raw-window-handle = "0.6"
 libc = "0.2"
+
+[dev-dependencies]
+getrandom = "0.4"
 
 [profile.release]
 opt-level = 3
