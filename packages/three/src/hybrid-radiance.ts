@@ -163,6 +163,9 @@ var<private> pathShaded: Shaded;
 var<private> pathMarks: u32;
 var<private> pathLights: u32; // the list of the cell's surface
 var<private> pathSpread: f32;
+var<private> pathFrom: f32; // it passes everything nearer
+var<private> pathReach: f32; // and ends here, unless zero
+var<private> pathBehind: bool; // it met the hidden side of a surface
 
 fn beginPath(cell: vec2u, ray: u32, mirror: bool, spread: f32, leads: bool) {
   let frame = u32(params.radii.w);
@@ -173,7 +176,9 @@ fn beginPath(cell: vec2u, ray: u32, mirror: bool, spread: f32, leads: bool) {
   pathTrains = gridRays && leads && (pcg(tile.x ^ pcg(tile.y)) + frame) % 8u == 0u;
   pathMarks = select(0u, select(WANTED, WANTED | MIRRORED, mirror), gridRays);
   pathSpread = spread;
+  pathReach = 0.0;
 }
+fn pathEnd() -> f32 { return select(params.up.w, min(pathReach, params.up.w), pathReach > 0.0); }
 
 // A cell spans a fixed part of the view, and more where few rays share it.
 fn halfView(p: vec3f) -> f32 {

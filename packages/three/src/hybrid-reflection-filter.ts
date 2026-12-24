@@ -239,7 +239,7 @@ fn updateReflection(p: vec2i, h: ReflectionHistory, age: f32, acceptance: f32, r
 // Filter only the displayed estimate. The input is the temporal result
 // copied into history before this dispatch, so the footprint cannot grow
 // through feedback. The guide and moments now refer to the current frame.
-export const reflectionSpatial = (guide: boolean) => /* wgsl */ `
+export const reflectionSpatial = (guide: boolean, probes = false) => /* wgsl */ `
 // Limit the log-luminance excursion of a noisy display estimate. Scale
 // all signed channels together, and never turn a miss into a reflection.
 fn stabilizeReflection(value: vec3f, state: ReflectionMoments, strength: f32,
@@ -274,7 +274,7 @@ fn filterReflections(@builtin(global_invocation_id) gid: vec3u) {
   // this image compresses it away. The history keeps the light.
   let unsure = max(cold,noise);
   let compression = params.relight.z*mix(0.1,10.0,cold);
-  if (strength < 0.02 || state.age == 0.0 || (center.w <= 0.0 && rough < 0.2)) {
+  if (${probes ? "rough >= 0.4 || " : ""}strength < 0.02 || state.age == 0.0 || (center.w <= 0.0 && rough < 0.2)) {
     textureStore(specularOut,p,center);
     return;
   }

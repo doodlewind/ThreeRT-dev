@@ -207,9 +207,11 @@ async function main() {
   inset.geometry.dispose();
   bent.dispose();
 
+  // With probes no lobe wider than 0.4 traces rays. Here only the widest skips them.
   const adaptive = createHybridPass(renderer, {
     ...settings,
     diffuseSamples: 1,
+    screenProbes: false,
     denoiser: "temporal",
     raySampling: "adaptive",
     samplingCounters: true,

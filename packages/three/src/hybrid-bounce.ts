@@ -168,6 +168,8 @@ export class BounceMaterials {
   shaderKey = "";
   // Rays read the radiance cache and fill it.
   sharesRadiance = false;
+  // Diffuse light comes from probes instead of a ray per receiver.
+  usesProbes = false;
   private program = "";
   dispatch?: SurfaceDispatch;
   uploadBytes = 0;
@@ -1542,6 +1544,9 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, band
   var step = 0u;
   var firstHit = 0.0;
   var localFallback = vec4f(0);
+  ${sharesRadiance ? `// Until the path bends it can start or end at a distance.
+  var begin = pathFrom;
+  var reach = pathEnd();` : "let begin = 0.0; let reach = params.up.w;"}
   var lights = ${sharesRadiance ? "select(u32(params.sky.w),pathLights,pathLights != 0u)" : "u32(params.sky.w)"};
   // Layer crossings and refractions do not consume the specular bounce budget.
   ${layers ? "var sheets = 0u; var lastSheet = -1.0; let layerBudget = u32(params.spotDirections[0].w);" : ""}
@@ -1549,7 +1554,7 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, band
   var crossings = 0u;
   ${sceneFog || localMedia ? "var travelled = 0.0;" : ""}
   for (var ix = 0u; ix < segments + crossingBudget${layers ? " + layerBudget" : ""}; ix++) {
-    ${layers ? "let passed = max(0.0, lastSheet);" : ""}
+    ${layers ? "let passed = max(begin, lastSheet);" : ""}
     ${queued ? "var hit = firstIntersection; if (ix > 0u) {" : ""}
     var q: ray_query;
     ${reflection.event("pathQueries")}
@@ -1560,9 +1565,9 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, band
     // original ray instead of nudging a rounded world position, which
     // can hit the same sheet twice at large distances or grazing angles.
     let advance = max(max(1e-5,params.settings.x*0.05),passed*2.3841858e-7);
-    let lower = select(0.0,min(passed + advance,params.up.w),lastSheet>=0.0);
+    let lower = select(begin,min(passed + advance,reach),lastSheet>=0.0);
     lastSheet = -1.0;` : ""}
-    ${traceQuery("q", "pathMask", "params.up.w", "d", candidates, false, layers, "pathMask", layers ? "lower" : "0.0")}
+    ${traceQuery("q", "pathMask", "reach", "d", candidates, false, layers, "pathMask", layers ? "lower" : "begin")}
     ${queued ? `let next = rayQueryGetCommittedIntersection(&q);
     hit = SurfaceIntersection(next.kind,next.t,next.instance_custom_data,next.geometry_index,next.primitive_index,
       next.barycentrics,next.front_face,next.object_to_world,next.world_to_object);
@@ -1572,14 +1577,14 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, band
     ${sceneFog ? `var inFog = false;
     if (hit.kind != 0u) {
       let opt = resolveHit(hit.instance_custom_data,hit.geometry_index,hit.primitive_index).row.optics;
-      inFog = properties[u32(select(opt.y,-1.0-opt.y,opt.y<0.0))].bump.w == 0.0;
+      inFog = (u32(properties[u32(select(opt.y,-1.0-opt.y,opt.y<0.0))].bump.w) & 1u) == 0u;
     }` : ""}
-    let endpoint = origin+d*select(hit.t,params.up.w,hit.kind==0u);
-    let air = mediumSegment(${layers ? "origin+d*passed" : "origin"},endpoint,travelled,${sceneFog ? "inFog" : "false"});
+    let endpoint = origin+d*select(hit.t,reach,hit.kind==0u);
+    let air = mediumSegment(origin+d*${layers ? "passed" : "begin"},endpoint,travelled,${sceneFog ? "inFog" : "false"});
     result += throughput * air.rgb;
     throughput *= air.w;` : ""}
     if (hit.kind == 0u) {
-      result += throughput * select(distantRadiance(d,lights), localFallback.xyz, localFallback.w > 0.0);
+      result += throughput * select(${sharesRadiance ? "farLight(d,lights,reach < params.up.w)" : "distantRadiance(d,lights)"}, localFallback.xyz, localFallback.w > 0.0);
       break;
     }
     if (ix == 0u) { firstHit = min(hit.t, 65504.0); }
@@ -1593,12 +1598,16 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, band
     ${soft ? "if (row.inputs.x < 0.0 && (u32(row.inputs.y) & 4u) != 0u) { h.input.power = nextOpaqueDistance(p,d); }" : ""}
     let ng = h.input.ng;
     let props = properties[u32(select(row.optics.y, -1.0-row.optics.y, row.optics.y < 0.0))];
+    ${sharesRadiance ? `if (begin > 0.0 && (u32(props.bump.w) >> 1u) == select(1u,2u,hit.front_face)) {
+      pathBehind = true;
+      break;
+    }` : ""}
     ${sceneFog && !localMedia ? `// The air in front of a surface belongs to the ray. The cache holds
     // what leaves the surface, so this comes before any use of it.
-    let air = mediumSegment(${layers ? "origin+d*passed" : "origin"},p,travelled,props.bump.w == 0.0);
+    let air = mediumSegment(origin+d*${layers ? "passed" : "begin"},p,travelled,(u32(props.bump.w) & 1u) == 0u);
     result += throughput * air.rgb;
     throughput *= air.w;` : ""}
-    ${sceneFog ? (layers ? "travelled += hit.t - passed;" : "travelled += hit.t;") : ""}
+    ${sceneFog ? (layers ? "travelled += hit.t - passed;" : "travelled += hit.t - begin;") : ""}
     ${sharesRadiance ? `// Opaque lit surfaces share their light between rays. A narrow lobe or
     // a nearby hit needs more detail than a cell holds. It only shares the
     // indirect light that arrives.
@@ -1760,6 +1769,7 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, band
         d = unitOr(mix(d,next,coverage*transmission),d);
         origin = p - ng * params.settings.x;
       }
+      ${sharesRadiance ? "begin = 0.0; reach = params.up.w;" : ""}
       continue;
     }
     step++;
@@ -1839,9 +1849,9 @@ fn incoming(start: vec3f, dir: vec3f, segments: u32, specularRay: bool) -> vec4f
   return rgb;` : "return spectralPath(start,dir,segments,specularRay,0.0);"}
 }
 ${sharesRadiance ? gatherWGSL(queued ? `var q: ray_query;
-  ${traceQuery("q", "4u", "params.up.w", "d", candidates)}
+  ${traceQuery("q", "4u", "pathEnd()", "d", candidates, false, false, "4u", "pathFrom")}
   let hit = rayQueryGetCommittedIntersection(&q);
-  if (hit.kind == 0u) { return vec4f(distantRadiance(d,select(u32(params.sky.w),pathLights,pathLights != 0u)),0); }
+  if (hit.kind == 0u) { return vec4f(farLight(d,select(u32(params.sky.w),pathLights,pathLights != 0u),pathEnd() < params.up.w),0); }
   firstIntersection = SurfaceIntersection(hit.kind,hit.t,hit.instance_custom_data,hit.geometry_index,hit.primitive_index,
     hit.barycentrics,hit.front_face,hit.object_to_world,hit.world_to_object);` : "") : ""}
 

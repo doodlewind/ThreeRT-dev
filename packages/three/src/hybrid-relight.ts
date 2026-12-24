@@ -6,11 +6,13 @@ import { LightWriter } from "./hybrid-lights.ts";
 export const regionStart = 152;
 export const regionCapacity = 16;
 export const historyControl = regionStart + 4 + 4 * regionCapacity;
-export const regionFloats = historyControl + 4 - regionStart;
+export const gainStart = historyControl + 4;
+export const regionFloats = gainStart + 4 - regionStart;
 export const regionFields = /* wgsl */ `
   relight: vec4f, // regions, any light moved, display exposure, moving regions
   regions: array<vec4f,${regionCapacity}>,
   historyValid: vec4f, // xyz = history weight limit per shadow channel, w = previous view transform
+  gain: vec4u, // the texel of an exposure meter, in half floats
 `;
 
 type Finite = T.PointLight | T.SpotLight;

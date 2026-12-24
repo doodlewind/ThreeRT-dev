@@ -41,7 +41,7 @@ async function main() {
   scene.add(plane,target,sun);
 
   const defaults: HybridOptions = { raySampling:"adaptive", denoiser:"temporal", rayScale:0.5, samplingCounters:true,
-    reflectionCounters:true, shadowSamples:6, aoSamples:7, diffuseSamples:3, reflectionSamples:4 };
+    reflectionCounters:true, shadowSamples:6, aoSamples:7, diffuseSamples:3, screenProbes:false, reflectionSamples:4 };
   const full = (c: SamplingCounters) => c.shadowRays === c.shadowLimit && c.aoRays === c.aoLimit &&
     c.diffuseRays === c.diffuseLimit && c.reflectionSamples === c.reflectionLimit;
   function setup(settings: HybridOptions = {}) {
@@ -77,6 +77,11 @@ async function main() {
   check(pass.stats.raySampling === "adaptive" && pass.stats.historyFrames === 1, "adaptive setup");
   check(cold.aoLimit === cold.receivers*7 && cold.diffuseLimit === cold.receivers*3 &&
     cold.reflectionLimit === cold.receivers*4 && cold.shadowLimit > 0, "unexpected limits");
+  // With probes no receiver traces diffuse light of its own.
+  const probes = setup({ screenProbes: true });
+  const budget = await probes.draw(true);
+  check(probes.pass.stats.screenProbes && budget.diffuseLimit === 0 && budget.reflectionLimit === cold.reflectionLimit, "budget with probes");
+  probes.pass.dispose();
   // A full grid has one invocation per pixel. The basic box is visible
   // to reflection rays but cannot build a lighting history of its own.
   const fullGrid = setup({ rayScale: 1 });

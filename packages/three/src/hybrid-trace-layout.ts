@@ -11,6 +11,8 @@ import { fieldBinding } from "./hybrid-fields.ts";
 import { mapSamplerBinding } from "./hybrid-surface.ts";
 import { scatterBinding } from "./hybrid-fog-scattering.ts";
 import { thinBinding } from "./hybrid-thin-reflections.ts";
+import { probeBinding } from "./hybrid-probes.ts";
+import { worldBinding } from "./hybrid-world-probes.ts";
 import { type VisibilityOptions } from "./hybrid-visibility.ts";
 
 // An automatic layout is exclusive to its entry point and drops resources
@@ -34,6 +36,7 @@ export function traceLayout(device: GPUDevice, hits: BounceMaterials, inputs: Vi
   if (inputs.temporal) read(28);
   const reuse = inputs.reflection === "screen-first" || inputs.reflection === "hit-reuse";
   if (inputs.radianceLibrary) add(radianceBinding, { buffer: { type: "storage" } });
+  if (inputs.probes) for (const binding of [probeBinding, worldBinding]) add(binding, { buffer: { type: "storage" } });
   const reusesLight = !!inputs.radianceLibrary && !reuse;
   if (inputs.sampling === "adaptive" || reuse || reusesLight) load(32);
   if (reusesLight) load(34);

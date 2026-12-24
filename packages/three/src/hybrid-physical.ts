@@ -78,7 +78,9 @@ export function physicalProperties(m: Surface, p: Float32Array, textures: Pick<H
     m.thickness ?? 0,
     m.dispersion ?? 0
   );
-  storeVec4(p, 92, 1 / (image?.width || 1), 1 / (image?.height || 1), m.bumpScale ?? 1, Number(m.fog === false));
+  storeVec4(p, 92, 1 / (image?.width || 1), 1 / (image?.height || 1), m.bumpScale ?? 1,
+    // Then twice the side that nobody sees: one for the back, two for the front.
+    Number(m.fog === false) + (m.side === THREE.DoubleSide ? 0 : m.side === THREE.BackSide ? 4 : 2));
   const flags = (p[60] || p[61] || p[62] || p[70] || p[71] || p[76] || p[77] || p[78] ? finishMaps : 0) |
     (p[82] || p[83] || p[84] || p[86] ? detailMaps : 0) | (p[88] || p[89] ? volumeMaps : 0) |
     (glass && (p[91] || used?.includes("dispersionNode")) ? spectral : 0);

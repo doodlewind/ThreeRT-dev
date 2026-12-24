@@ -31,7 +31,7 @@ async function main() {
     const scale = (bit: number) => mask & bit ? 0.5 : 1;
     const pass = createHybridPass(renderer, {
       shadowRayScale:scale(1), diffuseRayScale:scale(2), reflectionRayScale:scale(4),
-      shadowSamples:1, aoSamples:2, diffuseSamples:2, reflectionSamples:2,
+      shadowSamples:1, aoSamples:2, screenProbes:false, diffuseSamples:2, reflectionSamples:2,
       raySampling:"adaptive", denoiser:"temporal", samplingCounters:true,
       splitVisibility:!!(mask & 2), coverageRepair:!!(mask & 1),
     });
@@ -62,7 +62,7 @@ async function main() {
   plane.scale.x = 0.45 / innerWidth;
   plane.position.x = 3 / innerWidth - 1;
   for (const coverageRepair of [false,true]) {
-    const pass = createHybridPass(renderer, { diffuseRayScale:0.5, diffuseSamples:1, reflectionSamples:1,
+    const pass = createHybridPass(renderer, { diffuseRayScale:0.5, screenProbes:false, diffuseSamples:1, reflectionSamples:1,
       shadows:false, aoSamples:0, denoiser:"off", samplingCounters:true, coverageRepair });
     await next();
     pass.render(scene,camera);
@@ -87,7 +87,7 @@ async function main() {
   for (const reflectionRayScale of [0.5,1] as const) {
     for (const shadowRayScale of [0.5,1] as const) {
       const pass = createHybridPass(renderer, { shadowRayScale, reflectionRayScale,
-        aoSamples:1, aoRadius:0.1, diffuseRayScale:shadowRayScale, diffuseSamples:1, diffuseBounces:1,
+        aoSamples:1, aoRadius:0.1, diffuseRayScale:shadowRayScale, screenProbes:false, diffuseSamples:1, diffuseBounces:1,
         reflectionSamples:2, raySampling:"sobol", denoiser:"off", materialBinning:false });
       await next();
       pass.render(scene,camera);

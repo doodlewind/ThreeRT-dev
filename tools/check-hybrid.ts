@@ -848,6 +848,7 @@ if (!log.includes("hardware ray queries: true")) {
     equivalent("reflected-metal", "reflected-restored");
     // In the reverse scene a white wall receives colour from the metal.
     assert.ok(mean("white-2") > mean("white-1") + 40);
+    assert.ok(Math.abs(mean("white-probes") / mean("white-2") - 1) < 0.15);
     assert.ok(mean("white-2") > mean("white-rough") + 10);
     assert.ok(mean("white-rough") > mean("white-rough", 1) + 20);
     assert.ok(Math.abs(mean("white-open") - mean("white-open", 1)) < 1);
@@ -1308,6 +1309,7 @@ if (!log.includes("hardware ray queries: true")) {
       "mirror reprojection lost detail, ghosted or became unstable");
   }
   await runFixture("radiance", /radiance checks passed/);
+  await runFixture("probes", /probes checks passed/);
   await runFixture("reconstruction", /reconstruction checks passed/);
   await runFixture("ray-grid", /ray grid checks passed/);
   equivalent("grid-1-1", "grid-1-0.5");

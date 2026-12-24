@@ -106,7 +106,7 @@ test("physical hit vectors overwrite their full range without touching the neigh
   assert.ok(p.subarray(0, 56).every(v => v === -1));
   assert.ok(p.subarray(96).every(v => v === -1));
   assert.deepEqual([...p.subarray(56, 64)], [0.125, 0.25, 0.75, 0, 0, 13, 0, 0]);
-  assert.deepEqual([...p.subarray(80, 96)], [1, 1, 13, 13, 0, 1, 13, 3, 13, 0, 0.5, 0.25, 0.125, 0.25, 0.5, 0]);
+  assert.deepEqual([...p.subarray(80, 96)], [1, 1, 13, 13, 0, 1, 13, 3, 13, 0, 0.5, 0.25, 0.125, 0.25, 0.5, 2]);
   const plain = new T.MeshPhysicalNodeMaterial();
   const fresh = new Float32Array(propertyFloats);
   physicalProperties(plain, fresh, maps);

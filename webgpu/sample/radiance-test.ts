@@ -1,5 +1,6 @@
 // Surfaces off screen light the ones in view through the radiance cache. It
 // must agree with long uncached paths, follow every change and never leak.
+// Probes would average the rays that read it, and have a test of their own.
 import * as T from "three/webgpu";
 import { lights } from "three/tsl";
 import { createHybridPass, type HybridOptions } from "@threert/three/hybrid";
@@ -35,7 +36,7 @@ async function main() {
   function setup(scene: T.Scene, settings: HybridOptions = {}) {
     const pass = createHybridPass(renderer, {
       shadows: true, shadowSamples: 1, aoSamples: 0, diffuseSamples: 1, reflectionSamples: 1, rayScale: 1,
-      denoiser: "temporal", upscaler: "off", samplingCounters: true, ...settings,
+      denoiser: "temporal", upscaler: "off", samplingCounters: true, screenProbes: false, ...settings,
     });
     const draw = async (camera: T.Camera, frames = 1) => {
       for (let i = 0; i < frames; i++) {

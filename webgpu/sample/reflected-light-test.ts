@@ -40,9 +40,9 @@ async function main() {
     scene.add(mesh);
   }
 
-  async function capture(pass: ReturnType<typeof createHybridPass>, target: T.Scene, name: string) {
+  async function capture(pass: ReturnType<typeof createHybridPass>, target: T.Scene, name: string, frames = 5) {
     pass.resetHistory();
-    for (let i=0;i<5;i++) {
+    for (let i=0;i<frames;i++) {
       await next();
       pass.render(target,camera);
       if (!pass.stats.active || !pass.stats.tracedSky) throw Error(JSON.stringify(pass.stats));
@@ -92,7 +92,7 @@ async function main() {
     room.add(mesh);
   }
   for (const diffuseBounces of [1,2] as const) {
-    const pass = createHybridPass(renderer,{diffuseSamples:2,diffuseBounces,reflectionSamples:2,
+    const pass = createHybridPass(renderer,{diffuseSamples:2,diffuseBounces,reflectionSamples:2,screenProbes:false,
       reflectionBounces:1,aoSamples:0,raySampling:"sobol",denoiser:denoiserFor(diffuseBounces === 2),rayScale:0.5});
     await capture(pass, room, "white-" + diffuseBounces);
     if (diffuseBounces === 2) {
@@ -103,6 +103,14 @@ async function main() {
     }
     pass.dispose();
   }
+  // A probe ray has one segment. The metal must have gathered light first.
+  metal.visible = true;
+  metal.material.roughness = 0.08;
+  const probes = createHybridPass(renderer,{diffuseSamples:1,reflectionSamples:2,reflectionBounces:1,aoSamples:0,
+    denoiser:"temporal",rayScale:0.5});
+  await capture(probes, room, "white-probes", 90);
+  if (!probes.stats.screenProbes) throw Error("The probes did not run");
+  probes.dispose();
   console.log("reflected light checks passed");
   __native.sys.exit(0);
 }

@@ -112,7 +112,7 @@ test("shadow routing only rejects replaced channels, lighting cuts keep geometri
     selected.forEach((light,i) => {
       p[28+i] = writer.write(light,p,16+4*i,40+4*i,72+4*i,84+4*i);
     });
-    return [filter.prepare(p,scene,camera,null,selected,all), ...p.slice(historyControl)];
+    return [filter.prepare(p,scene,camera,null,selected,all), ...p.slice(historyControl, historyControl + 4)];
   }
   assert.deepEqual(frame(sun,spot,bulb), [1,0,0,0,0]);
   assert.deepEqual(frame(sun,spot,bulb), [2,1,1,1,1]);

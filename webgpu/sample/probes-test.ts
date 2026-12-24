@@ -1,0 +1,195 @@
+// Probes on the visible surfaces trace the diffuse light. They must agree with
+// long paths, follow a change, stop at walls and take any size of view. Where
+// they cannot run, the rays of each receiver do their work.
+import * as T from "three/webgpu";
+import { createHybridPass, type HybridOptions } from "@threert/three/hybrid";
+
+declare const __threertGpuCanvas: HTMLCanvasElement;
+declare const __native: { sys: { exit(code: number): void } };
+const next = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+
+function check(value: unknown, message: string): asserts value {
+  if (!value) throw new Error(message);
+}
+
+type Box = [left: number, top: number, right: number, bottom: number];
+
+async function main() {
+  const renderer = new T.WebGPURenderer({ canvas: __threertGpuCanvas, antialias: false });
+  renderer.setSize(innerWidth, innerHeight, false);
+  await renderer.init();
+  const target = new T.RenderTarget(256, 256, { type: T.HalfFloatType, depthTexture: new T.DepthTexture(256, 256) });
+  const read = async ([left, top, right, bottom]: Box) => {
+    const { width, height } = target;
+    const pixels = await renderer.readRenderTargetPixelsAsync(target, 0, 0, width, height) as Uint16Array;
+    const stride = pixels.length / height / 4, sum = [0, 0, 0];
+    let count = 0;
+    for (let y = Math.round(top * height); y < bottom * height; y++) for (let x = Math.round(left * width); x < right * width; x++) {
+      for (let c = 0; c < 3; c++) sum[c]! += T.DataUtils.fromHalfFloat(pixels[(y * stride + x) * 4 + c]!);
+      count++;
+    }
+    return sum.map(v => v / count);
+  };
+  const mean = (rgb: number[]) => rgb.reduce((a, b) => a + b) / 3;
+  function setup(scene: T.Scene, settings: HybridOptions = {}) {
+    const pass = createHybridPass(renderer, {
+      shadows: true, shadowSamples: 1, aoSamples: 0, diffuseSamples: 1, reflectionSamples: 1, rayScale: 1,
+      denoiser: "temporal", upscaler: "off", screenProbes: true, ...settings,
+    });
+    const draw = async (camera: T.Camera, frames = 1) => {
+      for (let i = 0; i < frames; i++) {
+        await next();
+        renderer.setRenderTarget(target);
+        pass.render(scene, camera);
+        renderer.setRenderTarget(null);
+        check(pass.stats.active, "tracing inactive " + pass.stats.rasterReason);
+      }
+    };
+    return { pass, draw };
+  }
+  const reference = async (scene: T.Scene, camera: T.Camera, box: Box) => {
+    const view = setup(scene, { denoiser: "off", diffuseSamples: 64, reflectionSamples: 16, diffuseBounces: 4, reflectionBounces: 4, shadowSamples: 16 });
+    await view.draw(camera, 2);
+    check(!view.pass.stats.screenProbes && view.pass.stats.screenProbesReason === "radiance-cache", "probes in a reference");
+    const value = await read(box);
+    view.pass.dispose();
+    return value;
+  };
+  const near = (name: string, value: number[], expected: number[], tolerance: number) => {
+    const error = mean(value.map((v, i) => Math.abs(v - expected[i]!))) / Math.max(mean(expected), 1e-6);
+    console.log("probes", name, value.map(v => v.toFixed(4)).join(" "), "/", expected.map(v => v.toFixed(4)).join(" "),
+      (100 * error).toFixed(1) + "%");
+    check(error <= tolerance, name + " off by " + (100 * error).toFixed(1) + "%");
+  };
+
+  // The lamp only reaches a panel above the camera. All of the light on the
+  // floor comes from there.
+  const scene = new T.Scene();
+  const floor = new T.Mesh(new T.PlaneGeometry(24, 24), new T.MeshStandardMaterial({ color: 0xbbbbbb, roughness: 0.8 }));
+  floor.rotation.x = -Math.PI / 2;
+  const panel = new T.Mesh(new T.PlaneGeometry(8, 8), new T.MeshStandardMaterial({ color: 0xff8040, roughness: 1 }));
+  panel.rotation.x = Math.PI / 2;
+  panel.position.y = 4;
+  const lamp = new T.SpotLight(0xffffff, 40, 12, 0.7, 0.3);
+  lamp.position.set(0, 1, 0);
+  lamp.target.position.set(0, 4, 0);
+  scene.add(floor, panel, lamp, lamp.target);
+  const camera = new T.PerspectiveCamera(40, 1, 0.1, 60);
+  camera.position.set(0, 1.8, 6);
+  camera.lookAt(0, 0, 0);
+  const box: Box = [0.2, 0.35, 0.8, 0.8];
+  const lit = await reference(scene, camera, box);
+  check(mean(lit) > 0.01, "no indirect light " + lit);
+
+  const view = setup(scene);
+  await view.pass.compileAsync(scene, camera);
+  await view.draw(camera, 90);
+  const { stats } = view.pass;
+  check(stats.screenProbes && stats.screenProbeBytes > 0 && !stats.screenProbesReason, "probes inactive " + stats.screenProbesReason);
+  near("settled", await read(box), lit, 0.1);
+
+  // The table of probes follows the size of the view.
+  for (const [width, height] of [[2560, 1440], [40, 24], [256, 12], [12, 256], [12, 12], [256, 256]] as const) {
+    target.setSize(width, height);
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+    await view.draw(camera, width === height && width === 256 ? 60 : 4);
+    check(view.pass.stats.screenProbes, "no probes at " + width + " x " + height);
+  }
+  near("resized", await read(box), lit, 0.1);
+
+  panel.material.color.set(0x2040ff);
+  const blue = await reference(scene, camera, box);
+  await view.draw(camera, 120);
+  near("recoloured", await read(box), blue, 0.15);
+  panel.material.color.set(0xff8040);
+  lamp.intensity = 0;
+  await view.draw(camera, 120);
+  const residue = mean(await read(box)) / mean(lit);
+  console.log("probes residue", residue.toFixed(4));
+  check(residue < 0.05, "light outlived its lamp " + residue);
+  lamp.intensity = 40;
+  view.pass.dispose();
+
+  for (const [name, options] of Object.entries<HybridOptions>({
+    split: { splitVisibility: true },
+    sorted: { materialBinning: true },
+    half: { rayScale: 0.5, coverageRepair: true },
+    adaptive: { raySampling: "adaptive" },
+  })) {
+    const variant = setup(scene, options);
+    await variant.draw(camera, 90);
+    check(variant.pass.stats.screenProbes, name + " without probes " + variant.pass.stats.screenProbesReason);
+    near(name, await read(box), lit, 0.1);
+    variant.pass.dispose();
+  }
+
+  // Without the cache each receiver traces its own diffuse light again.
+  const uncached = setup(scene, { radianceCache: false, diffuseBounces: 4 });
+  await uncached.draw(camera, 60);
+  check(!uncached.pass.stats.screenProbes && uncached.pass.stats.screenProbesReason === "radiance-cache", "probes without a cache");
+  near("without a cache", await read(box), lit, 0.1);
+  uncached.pass.dispose();
+
+  // Half of the hemisphere above this floor is a black wall, whatever the
+  // source of the sky. Some rays of a probe cross the plane of its own surface.
+  const above = new T.PerspectiveCamera(30, 1, 0.1, 20);
+  above.position.z = 4;
+  const sky = new T.DataTexture(new Float32Array(64 * 32 * 4).fill(1), 64, 32, T.RGBAFormat, T.FloatType);
+  sky.mapping = T.EquirectangularReflectionMapping;
+  sky.minFilter = sky.magFilter = T.LinearFilter;
+  sky.needsUpdate = true;
+  const strengths = { environment: [1, 0, 0], ambient: [0, 1, 0], hemisphere: [0, 0, 1], mixed: [0.5, 0.25, 0.25] };
+  for (const [name, [map, ambient, hemisphere]] of Object.entries(strengths)) {
+    const open = new T.Scene();
+    if (map) { open.environment = sky; open.environmentIntensity = map / 2; }
+    if (ambient) open.add(new T.AmbientLight(0xffffff, ambient * Math.PI / 2));
+    if (hemisphere) open.add(new T.HemisphereLight(0xffffff, 0xffffff, hemisphere * Math.PI / 2));
+    const wall = new T.Mesh(new T.PlaneGeometry(400, 400), new T.MeshBasicMaterial({ color: 0, side: T.DoubleSide }));
+    wall.rotation.y = Math.PI / 2;
+    wall.position.x = -0.9;
+    open.add(wall, new T.Mesh(new T.PlaneGeometry(200, 200), new T.MeshStandardMaterial({ color: 0xffffff, roughness: 1 })));
+    const beside = setup(open, { shadows: false, diffuseSamples: 8, reflectionSamples: 8 });
+    await beside.draw(above, 12);
+    near("beside a wall, " + name, await read([0.45, 0.45, 0.55, 0.55]), [0.25, 0.25, 0.25], 0.08);
+    beside.pass.dispose();
+  }
+
+  // A thin wall keeps the next room dark.
+  const rooms = new T.Scene();
+  const white = new T.MeshStandardMaterial({ color: 0xffffff, roughness: 1, side: T.DoubleSide });
+  const block = (w: number, h: number, d: number, x: number, y: number, z: number) => {
+    const mesh = new T.Mesh(new T.BoxGeometry(w, h, d), white);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = mesh.receiveShadow = true;
+    rooms.add(mesh);
+  };
+  block(8.2, 0.1, 4.2, 0, -0.05, 0);
+  block(8.2, 0.1, 4.2, 0, 3.05, 0);
+  block(8.2, 3, 0.1, 0, 1.5, -2.05);
+  for (const x of [-4.05, 0.1, 4.05]) block(Math.abs(x) > 1 ? 0.1 : 0.04, 3, 4.2, x, 1.5, 0);
+  block(8.2, 3, 0.1, 0, 1.5, 2.05);
+  const bulb = new T.PointLight(0xffffff, 3, 20);
+  bulb.position.set(-2, 1.5, 0);
+  bulb.castShadow = true;
+  rooms.add(bulb);
+  const inside = new T.PerspectiveCamera(75, 1, 0.05, 30);
+  const all: Box = [0.05, 0.05, 0.95, 0.95];
+  const leak = setup(rooms);
+  inside.position.set(-0.4, 1.5, 1.6);
+  inside.lookAt(-4, 0.8, -2);
+  await leak.draw(inside, 60);
+  const bright = mean(await read(all));
+  inside.position.set(0.5, 1.5, 1.6);
+  inside.lookAt(4, 0.8, -2);
+  await leak.draw(inside, 90);
+  const dark = mean(await read(all));
+  console.log("probes rooms", bright.toFixed(4), dark.toFixed(6), (100 * dark / bright).toFixed(2) + "%");
+  check(bright > 0.1 && dark < 0.03 * bright, "light passed through a wall");
+  leak.pass.dispose();
+
+  console.log("probes checks passed");
+  __native.sys.exit(0);
+}
+
+main().catch(error => { console.error(String(error), error.stack); __native.sys.exit(1); });

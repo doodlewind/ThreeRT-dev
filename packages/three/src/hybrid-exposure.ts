@@ -33,6 +33,10 @@ export function exposureSettings(options: ExposureOptions = {}) {
 const width=32, height=18;
 const target=(w:number,h:number)=>new T.RenderTarget(w,h,{type:T.HalfFloatType,depthBuffer:false,generateMipmaps:false});
 
+// The gain that each renderer gives its picture, for the passes before the meter.
+const gains=new WeakMap<object,T.Texture>();
+export const meteredGain=(renderer:object)=>gains.get(renderer);
+
 class ExposurePass extends T.Node<"vec4"> {
   private readonly input: T.TextureNode;
   private readonly settings: Required<ExposureOptions>;
@@ -44,6 +48,7 @@ class ExposurePass extends T.Node<"vec4"> {
   private readonly quad=new T.QuadMesh(this.downsample);
   private readonly temporal=uniform(new T.Vector2(1,1));
   private initialized=false;
+  private renderer?: object;
   private state?: T.RendererUtils.RendererState;
   // passTexture schedules custom dependency nodes as well as scene passes.
   readonly result=passTexture(this as unknown as T.PassNode,this.output.texture);
@@ -141,7 +146,7 @@ class ExposurePass extends T.Node<"vec4"> {
   }
 
   override updateBefore(frame:T.NodeFrame) {
-    const renderer=frame.renderer!;
+    const renderer=this.renderer=frame.renderer!;
     this.state=T.RendererUtils.resetRendererState(renderer,this.state??T.RendererUtils.saveRendererState(renderer));
     const x=this.temporal.value.x,y=this.temporal.value.y;
     try {
@@ -159,6 +164,7 @@ class ExposurePass extends T.Node<"vec4"> {
       renderer.setRenderTarget(null);
       renderer.copyTextureToTexture(this.output.texture,this.history.texture);
       this.initialized=true;
+      gains.set(renderer,this.output.texture);
     } finally {
       this.temporal.value.set(x,y);
       T.RendererUtils.restoreRendererState(renderer,this.state);
@@ -167,6 +173,7 @@ class ExposurePass extends T.Node<"vec4"> {
   }
 
   override dispose() {
+    if(this.renderer&&gains.get(this.renderer)===this.output.texture)gains.delete(this.renderer);
     this.downsample.dispose();
     this.reduce.dispose();
     this.grid.dispose();

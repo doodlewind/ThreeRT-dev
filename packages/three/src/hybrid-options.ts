@@ -120,6 +120,10 @@ export interface HybridOptions {
    * Set false to compare pictures pixel by pixel, because the order in which
    * rays reach the cache varies from run to run. */
   radianceCache?: boolean;
+  /** Diffuse light comes from probes on the visible surfaces, on by default when
+   * `diffuseSamples` is at least one. Needs the radiance cache. Set false for
+   * rays of each receiver. `stats.screenProbesReason` tells why they are in use. */
+  screenProbes?: boolean;
   /** Segment limit for diffuse paths. Defaults to one. Later segments
    * can sample diffuse or GGX at a standard surface. */
   diffuseBounces?: 1 | 2 | 3 | 4;
@@ -198,6 +202,10 @@ export interface HybridStats {
   radianceCache: boolean;
   radianceCacheBytes: number;
   radianceCacheReason: "temporal-required" | "storage-limit" | null;
+  /** Probes on the visible surfaces trace the diffuse light. */
+  screenProbes: boolean;
+  screenProbeBytes: number;
+  screenProbesReason: "radiance-cache" | "storage-limit" | null;
   reflectionMode: ReflectionMode | null;
   /** Per-pixel camera material inputs in the existing normal prepass. */
   reflectionGuide: boolean;
@@ -344,6 +352,9 @@ export const emptyStats = (): HybridStats => ({
   radianceCache: false,
   radianceCacheBytes: 0,
   radianceCacheReason: null,
+  screenProbes: false,
+  screenProbeBytes: 0,
+  screenProbesReason: null,
   reflectionMode: null,
   reflectionGuide: false,
   materialGuideBytes: 0,
@@ -462,7 +473,7 @@ export function checkHybridOptions(options: RayTracingOptions) {
     throw new RangeError("reservedGpuMs must be a finite nonnegative number");
   if (options.distantRefits !== undefined && !(options.distantRefits >= 0))
     throw new RangeError("distantRefits must be a nonnegative number");
-  for (const name of ["finiteLightSpecular", "reflectionGuide", "specularAA", "reflectionDenoising", "radianceCache", "materialBinning", "retainedPrepass", "visibleTriangles", "rayChunks", "nearLights", "interleavedAO", "interleavedGI", "tintedShadows", "cutoutPass"] as const) {
+  for (const name of ["finiteLightSpecular", "reflectionGuide", "specularAA", "reflectionDenoising", "radianceCache", "screenProbes", "materialBinning", "retainedPrepass", "visibleTriangles", "rayChunks", "nearLights", "interleavedAO", "interleavedGI", "tintedShadows", "cutoutPass"] as const) {
     if (options[name] !== undefined && typeof options[name] !== "boolean")
       throw new TypeError(name + " must be a boolean");
   }

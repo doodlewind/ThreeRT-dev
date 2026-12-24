@@ -124,7 +124,7 @@ async function main() {
     wall.rotation.y = Math.PI / 2;
     wall.position.x = -0.9;
     scene.add(floor, wall);
-    blocked.push(await draw(scene, both, 0.05));
+    blocked.push(await draw(scene, { ...both, screenProbes: false }, 0.05));
   }
   for (const [i, source] of Object.keys(sources).entries()) check("wall " + source, blocked[i]!, blocked[0]!, 0.02);
   if (!(blocked[0]! < 0.8 * level && blocked[0]! > 0.45 * level)) failures.push("wall occlusion " + blocked[0]);

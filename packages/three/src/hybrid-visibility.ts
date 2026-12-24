@@ -9,6 +9,7 @@ import { decodeNormal, reflectionGuide } from "./hybrid-guide.ts";
 import { depthWGSL } from "./hybrid-depth.ts";
 import { mediaFields } from "./hybrid-media.ts";
 import { shadowQuery, traceQuery } from "./hybrid-alpha.ts";
+import { probeWGSL, probeTraceWGSL } from "./hybrid-probes.ts";
 import { radianceWGSL } from "./hybrid-radiance.ts";
 import { scatterWGSL } from "./hybrid-fog-scattering.ts";
 import { thinDeclarations, thinTrace } from "./hybrid-thin-reflections.ts";
@@ -45,6 +46,7 @@ export interface VisibilityOptions {
   origins?: boolean;
   deformed?: boolean;
   guide?: boolean;
+  probes?: boolean;
   split?: boolean;
   materialBinning?: boolean;
   extraShadows?: boolean;
@@ -178,6 +180,14 @@ ${direct ? `    if (traceShadow) {
     // Store resolved irradiance and roughness rather than raw tap support.
     let value = ${filterIrradiance ? "limitRadiance(radiance[0].rgb,6.0*PI)" : "radiance[0].rgb"};
     radiance[0] = vec4f(value,${guide ? "reflectionLobe(pixel,material).w" : "material.w"});
+    ${options.probes ? `let at = probeOnPixel(pixel, size);
+    if (at.depth > 0.0) {
+      let around = probesAround(pixel, at, size);
+      let irradiance = probeIrradiance(around, at.normal);
+      radiance[0] = vec4f(select(vec3f(-1), irradiance, any(around.weights > vec4f(0))), radiance[0].w);
+      let share = probeShare(radiance[0].w);
+      if (share > 0.0) { radiance[1] = vec4f(mix(radiance[1].rgb, probeGloss(pixel, around, at, ${guide ? "reflectionLobe(pixel,material)" : "material"}, irradiance), share), select(radiance[1].w, -1.0, share >= 1.0)); }
+    }` : ""}
   }` : ""}
   // The unfiltered diffuse alpha also carries the reflection sample weight.
   if (traceDiffuse || (traceReflection${recovery ? " && !repair" : ""})) {
@@ -247,7 +257,7 @@ ${library}
 
 ${counters ? counterWGSL : ""}
 ${sampler.declarations}
-${bounce ? sampler.emitter + reflectionLimitWGSL : ""}
+${bounce ? sampler.emitter + reflectionLimitWGSL(options.probes) : ""}
 ${cache ? options.radianceLibrary + radianceWGSL(!!counters?.sampling) : ""}
 
 fn shadowLamp(i: u32) -> ShadowLamp {${extraShadows ? `
@@ -349,7 +359,7 @@ ${temporal || guide || options.thinReflections ? decodeNormal : ""}
 ${guide ? reflectionGuide : ""}
 ${temporal ? decodeMotion + temporalWGSL({
   bounce: !!bounce, adaptive: sampler.adaptive, deformed, guide, filterIrradiance,
-  independent: filterReflections, interleavedAO: !!options.interleavedAO, interleavedGI: !!options.interleavedGI,
+  probes: !!options.probes, independent: filterReflections, interleavedAO: !!options.interleavedAO, interleavedGI: !!options.interleavedGI,
 }) : rawReceiver}
 
 // The same mapping is used when generating and when filtering the rays.
@@ -370,11 +380,12 @@ fn sourcePixel(cell: vec2i, size: vec2u) -> vec2i {
   return gridPixel(cell,size,stride);
 }
 
+${options.probes ? probeWGSL + probeTraceWGSL : cache ? "fn farLight(d: vec3f, list: u32, short: bool) -> vec3f { return distantRadiance(d, list); }" : ""}
 ${trace(cutouts === "test" ? "testCutouts" : "main")}${options.materialBinning ? "\n\n" + trace("traceHits") : ""}${split && bounce ? "\n\n" + trace("indirectLight") : ""}
 
 ${options.interleavedGI ? gradientWGSL : ""}
 ${options.interleavedAO ? occlusionWGSL(!!options.interleavedGI) : ""}
 ${resolveWGSL(grid, { bounce: !!bounce, colored, extraShadows, filterIrradiance, filterReflections,
-  filterFull: options.filterFull ?? true, guide, recovery, interleavedAO: !!options.interleavedAO, interleavedGI: !!options.interleavedGI })}
+  filterFull: options.filterFull ?? true, guide, recovery, interleavedAO: !!options.interleavedAO, interleavedGI: !!options.interleavedGI, probes: !!options.probes })}
 `;
 }

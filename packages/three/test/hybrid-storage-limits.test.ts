@@ -5,6 +5,8 @@ import * as T from "three/webgpu";
 import { attribute, context, instanceIndex, lights, positionLocal, storage, texture, uv, vec3 } from "three/tsl";
 import { createHybridPass, type HybridOptions } from "../src/hybrid.ts";
 import { emitterBinding } from "../src/hybrid-emitter-feedback.ts";
+import { probeBinding } from "../src/hybrid-probes.ts";
+import { worldBinding, worldBytes } from "../src/hybrid-world-probes.ts";
 
 // Exercise the real preview and draw gathers, stopping at the first
 // background request. No GPU or native host is needed.
@@ -406,6 +408,34 @@ test("camera guides use the same layout at compile and draw, with a scalar fallb
       assert.equal(view.stats.reflectionGuideReason, reason);
       assert.equal(view.layouts[0]!.some(b => b.binding === 70), limit === null);
       assert.equal(view.modules[0]!.includes("var reflectionSurface:"), limit === null);
+    } finally {
+      view.dispose();
+    }
+  }
+});
+
+test("probes trace the diffuse light where two more tables fit, and otherwise each receiver does", async t => {
+  installUsageFlags(t);
+  for (const [limit, extra, reason] of [
+    [13, {}, null],
+    [12, {}, "storage-limit"],
+    [16, { bufferBytes: worldBytes - 1 }, "storage-limit"],
+    [16, { radianceCache: false }, "radiance-cache"],
+    [16, { denoiser: "spatial" }, "radiance-cache"],
+  ] as const) {
+    const { bufferBytes, ...options } = { bufferBytes: worldBytes, ...extra };
+    const view = fixture(limit, { denoiser: "temporal", diffuseSamples: 2, splitVisibility: true, samplingCounters: true,
+      screenProbes: true, ...options }, true);
+    view.limits.maxStorageBufferBindingSize = bufferBytes;
+    try {
+      assert.equal(view.draw(), "pipeline-compiling");
+      assert.equal(view.stats.screenProbesReason, reason);
+      await view.compile();
+      assert.equal(view.stats.screenProbes, !reason);
+      const bindings = new Set(view.layouts[0]!.map(entry => entry.binding));
+      for (const binding of [probeBinding, worldBinding]) assert.equal(bindings.has(binding), !reason);
+      assert.equal(view.pipelines.some(p => p.compute.entryPoint === "traceProbes"), !reason);
+      assert.ok(view.pipelines.some(p => p.compute.entryPoint === "indirectLight"));
     } finally {
       view.dispose();
     }

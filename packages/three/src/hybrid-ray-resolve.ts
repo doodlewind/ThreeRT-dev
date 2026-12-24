@@ -15,6 +15,7 @@ interface ResolveOptions {
   recovery: boolean;
   interleavedAO: boolean;
   interleavedGI: boolean;
+  probes: boolean;
 }
 
 export function resolveWGSL(grid: RayGrid, options: ResolveOptions) {
@@ -31,7 +32,7 @@ export function resolveWGSL(grid: RayGrid, options: ResolveOptions) {
   // alpha channel holds specular support even when diffuse RGB was skipped.
   const taps = (step: 1 | 2) => {
     const mask = grid.shadow === step;
-    const gi = bounce && grid.diffuse === step;
+    const gi = bounce && !options.probes && grid.diffuse === step;
     const spec = bounce && grid.reflection === step;
     if (!mask && !gi && !spec) return "";
     return /* wgsl */ `
@@ -170,9 +171,21 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
   let rest = max(diffuse.rgb-brightest.rgb,vec3f(0));
   let ceiling = 6.0 * PI * brightest.w + max(rest.r,max(rest.g,rest.b));
   let incident = rest + limitRadiance(brightest.rgb,max(ceiling,1e-6));` : "let incident = diffuse.rgb;"}
-  textureStore(diffuseOut, p, vec4f(incident / max(${filterIrradiance ? "diffuse.w" : "total" + grid.diffuse}, 1e-6), rough));
+  ${options.probes ? `let at = Probe(surface.xyz, abs(surface.w), n, 0u);
+  let around = probesAround(p, at, size);
+  let irradiance = probeIrradiance(around, n);
+  // A negative value is no light at all, which is not darkness.
+  textureStore(diffuseOut, p, vec4f(select(vec3f(-1), irradiance, any(around.weights > vec4f(0))), rough));` : `textureStore(diffuseOut, p, vec4f(incident / max(${filterIrradiance ? "diffuse.w" : "total" + grid.diffuse}, 1e-6), rough));`}
   // Misses still contribute to radiance normalization, never to hit depth.
-  let reflected = specular / max(vec4f(vec3f(specWeight),hitWeight),vec4f(1e-5));
+  let reflected = specular / max(vec4f(vec3f(specWeight),hitWeight),vec4f(1e-5));${options.probes ? `
+  let share = probeShare(rough);
+  if (share > 0.0) {
+    let rays = ${filterReflections ? "expandLight(reflected.rgb,compression)" : "reflected.rgb"};
+    let light = mix(rays, probeGloss(p, around, at, centerLobe, irradiance), select(share, 1.0, specWeight <= 0.0));
+    // A negative distance marks light from the probes alone.
+    textureStore(specularOut, p, vec4f(light, select(reflected.w, -1.0, share >= 1.0)));
+    return;
+  }` : ""}
   textureStore(specularOut, p, ${filterReflections ? "vec4f(expandLight(reflected.rgb,compression),reflected.w)" : "reflected"});` : ""}
 }
 `;

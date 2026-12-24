@@ -563,12 +563,13 @@ type TemporalOptions = {
   guide: boolean;
   filterIrradiance: boolean;
   independent: boolean;
+  probes?: boolean;
   interleavedAO?: boolean;
   interleavedGI?: boolean;
 };
 
 export const temporalWGSL = ({
-  bounce, adaptive, deformed, guide, filterIrradiance, independent, interleavedAO, interleavedGI,
+  bounce, adaptive, deformed, guide, filterIrradiance, independent, interleavedAO, interleavedGI, probes,
 }: TemporalOptions) => /* wgsl */ `
 ${historyCoordinates}
 ${skyMotionWGSL}
@@ -815,8 +816,12 @@ fn accumulate(@builtin(global_invocation_id) gid: vec3u) {
   ${bounce ? `
   // Keep the original tight bounds on fast motion and smooth mirrors.
   let stable = 1.0 - smoothstep(0.2,5.0,speed);
-  let diffuse = bounded(diffuseIn,previousDiffuse,p,q,textureLoad(previousDiffuse,q,0),
-    weight,0.015,stable,0.0,${filterIrradiance},DIFFUSE_SIGNAL,diffuseStride);
+  ${probes ? `// Light from the probes is a plain average of ten frames. Without any, the history counts for more.
+  let taken = textureLoad(diffuseIn,p,0);
+  let frames = select(0.0, min(max(v.z,1.0)-1.0,10.0), params.history.z > 0.0);
+  let part = 1.0/(1.0+frames*select(1.0,4.0,taken.r < 0.0));
+  let diffuse = vec4f(mix(textureLoad(previousDiffuse,q,0).rgb,max(taken.rgb,vec3f(0)),part),taken.a);` : `let diffuse = bounded(diffuseIn,previousDiffuse,p,q,textureLoad(previousDiffuse,q,0),
+    weight,0.015,stable,0.0,${filterIrradiance},DIFFUSE_SIGNAL,diffuseStride);`}
   let rough = textureLoad(diffuseIn,p,0).a;
   let broad = smoothstep(0.06,0.34,rough) * stable;
   let sharp = 1.0-smoothstep(MIRROR_WIDTH,0.17,rough);
@@ -832,15 +837,20 @@ fn accumulate(@builtin(global_invocation_id) gid: vec3u) {
   var prior = textureLoad(previousSpecular,specQ,0);
   if (sharp > 0.0 && mirror.z > 0.0) { prior = previousReflection(mirror.xy,specQ,prior); }
   let trustWeight = mirror.z;`}
-  let radiance = bounded(specularIn,previousSpecular,p,specQ,prior,
+  ${probes ? "var" : "let"} radiance = bounded(specularIn,previousSpecular,p,specQ,prior,
     trustWeight,0.006,broad,sharp,false,REFLECTION_SIGNAL,reflectionStride);
+  ${probes ? `if (rough >= 0.4) {
+    // A surface that was smooth has a history of rays, and shows a sharp image.
+    let before = textureLoad(previousSpecular,q,0);
+    radiance = vec4f(mix(before.rgb,textureLoad(specularIn,p,0).rgb,select(1.0,part,before.w < 0.0)),radiance.w);
+  }` : ""}
   ${independent ? "let moments = updateReflection(p,history,v.z,select(0.0,radiance.w,trustWeight>0.0),rough);" : ""}
   ${adaptive ? `let residual = encodeResidual(p,q,specQ,v.z,${independent ? "reflectionRisk(moments)" : "0.0"});
   textureStore(diffuseOut,p,vec4f(diffuse.rgb,residual));` : "textureStore(diffuseOut,p,diffuse);"}
   // Reprojection needs the current hit distance, never a trail of old depths.
   textureStore(specularOut,p,vec4f(radiance.rgb,textureLoad(specularIn,p,0).w));` : ""}
 }
-${independent ? reflectionSpatial(guide) : ""}
+${independent ? reflectionSpatial(guide, probes) : ""}
 `;
 
 // The stable output textures belong to Three's lighting context. A second

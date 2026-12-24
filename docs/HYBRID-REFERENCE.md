@@ -25,6 +25,7 @@ What `renderer.getHybridStats()`, `pass.stats` and the compatibility report say.
 | Field | Values |
 | --- | --- |
 | `radianceCacheReason` | `temporal-required`: the built-in temporal filter does not own the lighting history. `storage-limit`: no binding or buffer room. |
+| `screenProbesReason` | `radiance-cache`: the probes need the radiance cache, and it is not running. `storage-limit`: no binding or buffer room. Each receiver traces its own diffuse rays. |
 | `reflectionGuideReason` | `attachment-limit`, `texture-limit`: reflections use geometric normals and scalar roughness. |
 | `reflectionHistoryReason` | `history-reset`, `missing-color`, `medium`, `previous-medium`: the last frame's color cannot be reused. Hardware reflections and temporal denoising still run. |
 
