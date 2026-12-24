@@ -55,7 +55,7 @@ struct Page {
 
 impl Page {
     /// `visit`: what the page before it in this window returned as it went.
-    fn open(o: &Opts, size: (f64, f64), visit: Option<&str>) -> Self {
+    fn open(o: &Opts, size: (f64, f64), dpr: f64, visit: Option<&str>) -> Self {
         WAKE_AT.with(|w| w.set(f64::INFINITY));
         WANT_FRAME.with(|w| w.set(false));
         let cx = jsc::Context::new("threert-webgpu-sample");
@@ -88,7 +88,7 @@ impl Page {
         }
         let boot = c.json(&format!(
             r#"{{"platform":"{}","arch":"{}","url":"http://localhost/","width":{},"height":{},"dpr":{},"lang":"en-US","title":"ThreeRT WebGPU Sample"}}"#,
-            std::env::consts::OS, std::env::consts::ARCH, size.0, size.1, o.dpr
+            std::env::consts::OS, std::env::consts::ARCH, size.0, size.1, dpr
         ));
         if let Some(visit) = visit {
             boot.set(c, "visit", c.str(visit));
@@ -127,7 +127,8 @@ struct Opts {
     script: String,
     width: u32,
     height: u32,
-    dpr: f64,
+    /// The page's pixel ratio, where the command line fixes it.
+    dpr: Option<f64>,
     timeout: f64,
     fps: f64,
     format: wgpu::TextureFormat,
@@ -139,7 +140,7 @@ struct Opts {
 fn opts() -> Opts {
     let args: Vec<String> = std::env::args().collect();
     let get = |k: &str| args.iter().position(|x| x == k).and_then(|i| args.get(i + 1)).cloned();
-    let size = get("--size").unwrap_or_else(|| if cfg!(feature = "hybrid") { "1280x800@1" } else { "800x600@2" }.into());
+    let size = get("--size").unwrap_or_else(|| if cfg!(feature = "hybrid") { "1280x800" } else { "800x600@2" }.into());
     #[cfg(feature = "hybrid")]
     let bundle = |name: &str| {
         let adjacent = std::env::current_exe().unwrap().with_file_name(name);
@@ -147,10 +148,10 @@ fn opts() -> Opts {
     };
     #[cfg(not(feature = "hybrid"))]
     let bundle = |name: &str| format!("out/webgpu/{name}");
-    let (wh, dpr) = size.split_once('@').unwrap_or((&size, "1"));
+    let (wh, dpr) = size.split_once('@').map_or((size.as_str(), None), |(wh, dpr)| (wh, Some(dpr)));
     let (w, h) = wh.split_once('x').unwrap_or(("800", "600"));
-    let dpr = dpr.parse::<f64>().unwrap_or(1.0);
-    if !dpr.is_finite() || dpr <= 0.0 {
+    let dpr = dpr.map(|dpr| dpr.parse::<f64>().unwrap_or(1.0));
+    if dpr.is_some_and(|dpr| !dpr.is_finite() || dpr <= 0.0) {
         eprintln!("--size requires a finite positive pixel ratio");
         std::process::exit(1);
     }
@@ -328,7 +329,6 @@ fn write_shot(off: &webgpu::Offscreen, path: &str, opaque: bool, w: u32, h: u32)
 fn main() {
     let o = opts();
     let script = std::fs::read_to_string(&o.script).unwrap_or_else(|e| panic!("read {}: {e}", o.script));
-    let (pw, ph) = ((o.width as f64 * o.dpr).round() as u32, (o.height as f64 * o.dpr).round() as u32);
     let gpu_options = webgpu::GpuOptions {
         #[cfg(feature = "dlss")]
         allow_dlss: o.demo.allow_dlss(&script),
@@ -366,15 +366,20 @@ fn main() {
     let runtime = std::fs::read_to_string(&o.runtime).unwrap_or_else(|e| panic!("read {}: {e}", o.runtime));
 
     let code = Code { runtime, script };
-    let page = Page::open(&o, (o.width as f64, o.height as f64), None);
+    #[cfg(feature = "hybrid")]
+    if o.demo.window {
+        let code = window::run(&o, &code);
+        saves::flush();
+        std::process::exit(code);
+    }
+
+    let dpr = o.dpr.unwrap_or(1.0);
+    let (lw, lh) = (o.width as f64, o.height as f64);
+    let (pw, ph) = ((lw * dpr).round() as u32, (lh * dpr).round() as u32);
+    let page = Page::open(&o, (lw, lh), dpr, None);
     let (c, sys) = (page.c, page.sys);
 
     let off = webgpu::Offscreen::new(pw, ph, o.format);
-    let (lw, lh) = (o.width as f64, o.height as f64);
-    #[cfg(feature = "hybrid")]
-    let interactive = o.demo.window;
-    #[cfg(not(feature = "hybrid"))]
-    let interactive = false;
     let mut last_opaque = true;
     // A native frame can contain multiple scene draws, auxiliary targets, or
     // just a post-processing quad. Count acquired canvas images, not calls
@@ -423,20 +428,10 @@ fn main() {
     };
 
     let mut eval_failed = false;
-    let mut boot = || eval_failed = !page.run(&o, &code);
-    // Until a surface is ready, retain a synchronous first draw on the
-    // canvas. Present it when the native window opens.
-    if interactive { boot(); } else { turn(&mut boot); }
+    turn(&mut || eval_failed = !page.run(&o, &code));
     if eval_failed {
         drop(page);
         std::process::exit(1);
-    }
-
-    #[cfg(feature = "hybrid")]
-    if o.demo.window {
-        let code = window::run(&o, &code, page);
-        saves::flush();
-        std::process::exit(code);
     }
 
     #[cfg(feature = "hybrid")]

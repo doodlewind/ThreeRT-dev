@@ -100,6 +100,7 @@ Run `npm run check:hybrid:dom -- --out out/knot` from an interactive desktop to 
 The window behaves as a browser's page does.
 
 - **Title.** The `name` in `threert.json`, or the page's `<title>`.
+- **Size and scale.** `--size WxH` is in page pixels, 1280 × 800 by default. `devicePixelRatio` is the monitor's scale. When the window moves to a monitor of another scale, or the player changes the setting, the page gets `resize`, and then `matchMedia` lists send `change`. Choose the drawing resolution as in browsers, for instance with `renderer.setPixelRatio(Math.min(devicePixelRatio, 2))`. On Windows a new window is made to fit beside the taskbar. `--size WxH@D` fixes the ratio at `D`. Captures, tests and benchmarks use 1 when they give none.
 - **Full screen.** Call `element.requestFullscreen()` from a key, click or controller button handler. The promise resolves, then the page gets `resize` and `fullscreenchange`. The scene occupies the whole window, whichever element is asked for. `document.exitFullscreen()` returns to the window.
 - **Esc.** One press ends pointer lock and full screen together, and the page does not see that press. At any other time the key is the page's. After `navigator.keyboard.lock(["Escape"])` a full-screen page receives the key, and holding it for 1.5 seconds leaves.
 - **Visibility.** A window that is minimised, or covered where the system reports it, sets `document.hidden` and sends `visibilitychange`. So does a locked Windows session. Animation frames stop until the window can be seen. Timers continue.
@@ -109,7 +110,7 @@ The window behaves as a browser's page does.
 
 ### Pointer lock
 
-In a foreground application window, request pointer lock from a click or key handler. This works with a bare canvas and with the macOS and Windows overlays. The host hides the cursor and delivers relative device motion to the locked element. Its `pointermove` and `mousemove` events bubble to the document with fixed client coordinates. Read `movementX` and `movementY` from one of those events. Three.js `PointerLockControls` can use the same canvas.
+In a foreground application window, request pointer lock from a click or key handler. This works with a bare canvas and with the macOS and Windows overlays. The host hides the cursor and delivers relative device motion to the locked element. Its `pointermove` and `mousemove` events bubble to the document with fixed client coordinates. Read `movementX` and `movementY`, in page pixels, from one of those events. Three.js `PointerLockControls` can use the same canvas.
 
 ```js
 const canvas = renderer.domElement;

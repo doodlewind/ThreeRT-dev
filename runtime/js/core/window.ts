@@ -1,6 +1,6 @@
 // The window object's browser-shaped surface: navigator, storage, viewport, media
 // queries, and the host's window-level events.
-import { DOMExceptionImpl as DOMException, Event, EventTarget } from "./events.ts";
+import { DOMExceptionImpl as DOMException, defineHandlers, Event, EventTarget } from "./events.ts";
 import { sessionItems } from "./session.ts";
 
 const sys = __native.sys as NativeSys & { locale(): string };
@@ -119,6 +119,19 @@ export const screen = {
 };
 
 // ---------------------------------------------------------------- media queries
+/** `min-` and `max-` features are limits, the others are exact. */
+const within = (limit: string | undefined, is: number, asked: number) =>
+  limit === "min-" ? is >= asked : limit === "max-" ? is <= asked : is === asked;
+/** The device's pixels per page pixel, against a `<resolution>`. */
+function resolution(limit: string | undefined, asked: string) {
+  const m = /^(\d*\.?\d+)(dppx|x|dpi|dpcm)$/.exec(asked);
+  if (!m) return false;
+  const n = Number(m[1]);
+  // (A length in centimetres is no whole number of pixels: browsers compare two decimals.)
+  const round = (v: number) => Math.round(v * 100) / 100;
+  if (m[2] === "dpcm") return within(limit, round(viewport.dpr), round(n * 2.54 / 96));
+  return within(limit, Math.fround(viewport.dpr), Math.fround(m[2] === "dpi" ? n / 96 : n));
+}
 function evalMedia(q: string): boolean {
   return q.split(",").some((part) => {
     const p = part.trim().toLowerCase();
@@ -149,20 +162,50 @@ function evalMedia(q: string): boolean {
         case "hover": case "any-hover": return v === (navigator.maxTouchPoints ? "none" : "hover");
         case "pointer": case "any-pointer": return v === (navigator.maxTouchPoints ? "coarse" : "fine");
         case "orientation": return v === (viewport.width >= viewport.height ? "landscape" : "portrait");
-        case "min-resolution": return viewport.dpr * 96 >= parseFloat(v) * (v.endsWith("dppx") ? 96 : 1);
-        case "-webkit-min-device-pixel-ratio": return viewport.dpr >= px;
+        case "resolution": case "min-resolution": case "max-resolution":
+          return resolution(/^m(?:in|ax)-/.exec(f)?.[0], v);
+        case "-webkit-device-pixel-ratio": case "-webkit-min-device-pixel-ratio": case "-webkit-max-device-pixel-ratio":
+          return within(/m(?:in|ax)-/.exec(f)?.[0], Math.fround(viewport.dpr), Math.fround(px));
         default: return false;
       }
     });
   });
 }
-class MediaQueryList extends EventTarget {
-  onchange: any = null;
-  constructor(public media: string) { super(); }
+export class MediaQueryListEvent extends Event {
+  readonly media: string;
+  readonly matches: boolean;
+  constructor(type: string, init: EventInit & { media?: string; matches?: boolean } = {}) {
+    super(type, init);
+    this.media = init.media ?? "";
+    this.matches = init.matches ?? false;
+  }
+}
+/** The lists somebody listens to. They live as long as that, also where the page keeps only the listener. */
+const watched = new Set<MediaQueryList>();
+export class MediaQueryList extends EventTarget {
+  private told = false;
+  /** @internal */ constructor(readonly media: string) { super(); }
   get matches() { return evalMedia(this.media); }
+  override addEventListener(...args: Parameters<EventTarget["addEventListener"]>) {
+    super.addEventListener(...args);
+    if (watched.has(this) || !this._hasListener("change")) return;
+    this.told = this.matches;
+    watched.add(this);
+  }
+  override removeEventListener(...args: Parameters<EventTarget["removeEventListener"]>) {
+    super.removeEventListener(...args);
+    if (!this._hasListener("change")) watched.delete(this);
+  }
+  /** @internal */ report() {
+    const { matches, media } = this;
+    if (matches === this.told) return;
+    this.told = matches;
+    this.dispatchEvent(new MediaQueryListEvent("change", { matches, media }));
+  }
   addListener(f: any) { this.addEventListener("change", f); }
   removeListener(f: any) { this.removeEventListener("change", f); }
 }
+defineHandlers(MediaQueryList.prototype, ["change"]);
 export function matchMedia(q: string) { return new MediaQueryList(String(q)); }
 export { evalMedia };
 
@@ -178,6 +221,7 @@ export function windowEvent(win: EventTarget & any, doc: any, name: string, data
     case "resize":
       viewport.width = data[0]; viewport.height = data[1]; viewport.dpr = data[2];
       win.dispatchEvent(new Event("resize"));
+      for (const list of [...watched]) list.report();
       break;
     case "focus": case "blur":
       win.dispatchEvent(new Event(name));

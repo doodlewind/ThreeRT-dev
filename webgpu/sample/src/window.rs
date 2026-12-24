@@ -18,11 +18,13 @@ mod gamepads;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod hud;
 mod page;
+mod placement;
 mod pointer_lock;
 #[cfg(windows)]
 mod session;
 
 pub use page::Requests;
+use placement::{Viewport, page_scale};
 
 const SCENES: [&str; 5] = ["circuit", "gallery", "kaleido", "studio", "orrery"];
 
@@ -493,8 +495,10 @@ struct Preview<'a> {
     covered: bool,
     minimized: bool,
     focused: bool,
-    /// The size the window has come to, until the page is told.
-    resized: Option<PhysicalSize<u32>>,
+    /// The page's view of the window, as it was last told.
+    viewport: Viewport,
+    /// What the window has come to, until the page is told.
+    resized: Option<Viewport>,
     // Drop the child view before its parent and the native GPU surface.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     hud: hud::Hud,
@@ -509,6 +513,7 @@ struct Preview<'a> {
     scene: usize,
     input: u8,
     pointer_lock: pointer_lock::PointerLock,
+    /// In the window's pixels, which stay the same when the page's scale changes.
     cursor: Option<[f64; 2]>,
     buttons: u8,
     modifiers: u8,
@@ -564,8 +569,7 @@ impl Preview<'_> {
         let visit = leave(self.ctx);
         webgpu::wait_present();
         self.live = None;
-        let size = self.surface_size();
-        let page = Page::open(self.opts, (size.width as f64 / self.opts.dpr, size.height as f64 / self.opts.dpr), Some(&visit));
+        let page = Page::open(self.opts, self.viewport.logical(), self.viewport.scale, Some(&visit));
         (self.ctx, self.sys, self.page) = (page.c, page.sys, page.asks.clone());
         let ran = page.run(self.opts, self.code);
         self.live = Some(page);
@@ -588,9 +592,14 @@ impl Preview<'_> {
 
     /// A window can pass through several sizes at once, as on its way to the full screen. The page hears of the last.
     fn sync_size(&mut self) -> Result<(), String> {
-        let Some(size) = self.resized.take() else { return Ok(()) };
+        let Some(viewport) = self.resized.take() else { return Ok(()) };
+        let size = viewport.size;
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         self.hud.resize(size).map_err(|e| e.to_string())?;
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        if let Some(window) = &self.window {
+            self.hud.scale(viewport.scale, window.scale_factor()).map_err(|e| e.to_string())?;
+        }
         self.last = None;
         if let (Some(config), Some(surface)) = (&mut self.config, &self.surface)
             && (size.width, size.height) != (config.width, config.height)
@@ -599,7 +608,11 @@ impl Preview<'_> {
             config.height = size.height;
             webgpu::wait_present();
             configure_surface(surface, config);
-            self.window_event_js("resize", size.width, size.height);
+        }
+        if viewport != self.viewport {
+            self.viewport = viewport;
+            let (width, height) = viewport.logical();
+            self.window_event_js("resize", &[width, height, viewport.scale]);
         }
         Ok(())
     }
@@ -621,7 +634,7 @@ impl Preview<'_> {
         }
         self.focused = !self.focused;
         if self.focused {
-            self.window_event_js("focus", 0, 0);
+            self.window_event_js("focus", &[]);
             return;
         }
         self.forget_escape();
@@ -633,7 +646,7 @@ impl Preview<'_> {
         }
         self.release_pointer_lock();
         self.cursor = None;
-        self.window_event_js("blur", 0, 0);
+        self.window_event_js("blur", &[]);
     }
 
     /// The page looks after what it was given: an element it took out holds neither the screen nor the pointer.
@@ -656,7 +669,7 @@ impl Preview<'_> {
         }
         if hidden != self.hidden && self.opts.demo.attended() {
             self.hidden = hidden;
-            self.window_event_js("visibility", u32::from(!hidden), 0);
+            self.window_event_js("visibility", &[f64::from(!hidden)]);
         }
     }
 
@@ -680,25 +693,9 @@ impl Preview<'_> {
         self.last = None;
     }
 
-    fn open(&mut self, el: &ActiveEventLoop) -> Result<(), String> {
-        let dpr = self.opts.dpr;
-        let attrs = Window::default_attributes()
-            .with_inner_size(PhysicalSize::new(
-                (self.opts.width as f64 * dpr) as u32,
-                (self.opts.height as f64 * dpr) as u32,
-            ))
-            .with_resizable(true)
-            .with_visible(!self.opts.demo.smoke && !self.opts.demo.window_bench)
-            .with_title(if self.user_entry { self.title() } else { "ThreeRT | WebGPU + hardware ray queries".into() });
-        // WS_CLIPCHILDREN excludes the entire WebView2 rectangle from
-        // presentation, including its transparent pixels. The swapchain
-        // must paint the full client area underneath the overlay.
-        #[cfg(target_os = "windows")]
-        let attrs = {
-            use winit::platform::windows::WindowAttributesExtWindows;
-            attrs.with_clip_children(!self.user_entry)
-        };
-        let window = Arc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
+    /// The window shows, now that its page has run.
+    fn show(&mut self, window: Arc<Window>) -> Result<(), String> {
+        window.set_title(&if self.user_entry { self.title() } else { "ThreeRT | WebGPU + hardware ray queries".into() });
         #[cfg(windows)]
         if self.opts.demo.window_bench {
             if session::locked_at_start() {
@@ -730,10 +727,9 @@ impl Preview<'_> {
         config.usage |= caps.usages & wgpu::TextureUsages::COPY_SRC;
         configure_surface(&surface, &config);
         self.config = Some(config);
-        if size.width != (self.opts.width as f64 * dpr) as u32
-            || size.height != (self.opts.height as f64 * dpr) as u32
-        {
-            self.window_event_js("resize", size.width, size.height);
+        self.resized = Some(Viewport { size, scale: self.viewport.scale });
+        if !self.opts.demo.smoke && !self.opts.demo.window_bench {
+            window.set_visible(true);
         }
         self.window = Some(window);
         self.surface = Some(Rc::new(surface));
@@ -757,7 +753,7 @@ impl Preview<'_> {
             if benchmark { start.elapsed().as_micros() as u64 } else { 0 }
         };
         let enter = tick();
-        let logical = (config.width as f64 / self.opts.dpr, config.height as f64 / self.opts.dpr);
+        let logical = self.viewport.logical();
         // Three keeps requesting animation frames during compileAsync, even
         // before it has anything to present. Acquiring and discarding a
         // Vulkan image on every empty callback can exhaust the swapchain.
@@ -910,10 +906,12 @@ impl Preview<'_> {
                 self.key("KeyW", "w", self.frames == 7, false);
             }
             if self.user_entry && self.frames == 8 {
-                self.cursor = Some([60., 60.]);
+                let at = |x: f64, y: f64| Some([x, y].map(|v| v * self.viewport.scale));
+                let (from, to) = (at(60., 60.), at(85., 69.));
+                self.cursor = from;
                 self.buttons = 1;
                 self.pointer("pointerdown", 0, [0.; 2]);
-                self.cursor = Some([85., 69.]);
+                self.cursor = to;
                 self.pointer("pointermove", -1, [25., 9.]);
                 self.buttons = 0;
                 self.pointer("pointerup", 0, [0.; 2]);
@@ -946,15 +944,10 @@ impl Preview<'_> {
         Ok(())
     }
 
-    fn window_event_js(&self, name: &str, width: u32, height: u32) {
+    fn window_event_js(&self, name: &str, data: &[f64]) {
         let c = self.ctx;
         let rt = c.global().get(c, "__rt");
-        let args = [
-            c.str(name),
-            c.num(width as f64 / self.opts.dpr),
-            c.num(height as f64 / self.opts.dpr),
-            c.num(self.opts.dpr),
-        ];
+        let args: Vec<_> = std::iter::once(c.str(name)).chain(data.iter().map(|&n| c.num(n))).collect();
         if let Err(e) = c.call(rt.get(c, "windowEvent"), Some(rt), &args) {
             eprintln!("[hybrid] window callback: {e}");
         }
@@ -962,7 +955,7 @@ impl Preview<'_> {
 
     fn pointer(&self, event: &str, button: i16, delta: [f64; 2]) {
         let c = self.ctx;
-        let [x, y] = self.cursor.unwrap_or_default();
+        let [x, y] = self.cursor.unwrap_or_default().map(|v| v / self.viewport.scale);
         let args = [
             c.str(event),
             c.num(x),
@@ -1000,33 +993,28 @@ impl Preview<'_> {
     }
 }
 
-impl ApplicationHandler for Preview<'_> {
-    fn resumed(&mut self, el: &ActiveEventLoop) {
-        if self.window.is_none()
-            && let Err(e) = self.open(el)
-        {
-            self.fail(el, &e);
-        }
-    }
-
-    fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
+/// What the event loop brings, once the page and its window are there.
+impl Preview<'_> {
+    fn device_event(&mut self, event: DeviceEvent) {
         if self.pointer_lock.active
             && let DeviceEvent::MouseMotion { delta } = event
         {
             let c = self.ctx;
             let motion = self.sys.get(c, "pointerMotion");
-            if let Err(e) = c.call(motion, Some(self.sys), &[c.num(delta.0), c.num(delta.1)]) {
+            // The mouse reports in the screen's pixels, and a page's `movementX` is in its own.
+            let [x, y] = [delta.0, delta.1].map(|v| v / self.viewport.scale);
+            if let Err(e) = c.call(motion, Some(self.sys), &[c.num(x), c.num(y)]) {
                 eprintln!("[hybrid] pointer motion: {e}");
             }
         }
     }
 
-    fn exiting(&mut self, _: &ActiveEventLoop) {
+    fn exiting(&mut self) {
         webgpu::wait_present();
         self.release_pointer_lock();
     }
 
-    fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, el: &ActiveEventLoop, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::Occluded(covered) => self.covered = covered,
@@ -1042,10 +1030,9 @@ impl ApplicationHandler for Preview<'_> {
             WindowEvent::CursorMoved { position, .. }
                 if self.direct_pointer() && !self.pointer_lock.active =>
             {
-                let x = position.x / self.opts.dpr;
-                let y = position.y / self.opts.dpr;
+                let (x, y) = (position.x, position.y);
                 let [px, py] = self.cursor.replace([x, y]).unwrap_or([x, y]);
-                self.pointer("pointermove", -1, [x - px, y - py]);
+                self.pointer("pointermove", -1, [x - px, y - py].map(|v| v / self.viewport.scale));
             }
             WindowEvent::MouseInput { state, button, .. } if self.direct_pointer() => {
                 let (index, bit) = match button {
@@ -1067,7 +1054,7 @@ impl ApplicationHandler for Preview<'_> {
             WindowEvent::MouseWheel { delta, .. } if self.direct_pointer() => {
                 let pixels = match delta {
                     MouseScrollDelta::LineDelta(x, y) => [-40. * x as f64, -40. * y as f64],
-                    MouseScrollDelta::PixelDelta(p) => [-p.x / self.opts.dpr, -p.y / self.opts.dpr],
+                    MouseScrollDelta::PixelDelta(p) => [-p.x / self.viewport.scale, -p.y / self.viewport.scale],
                 };
                 self.pointer("wheel", 0, pixels);
             }
@@ -1136,14 +1123,16 @@ impl ApplicationHandler for Preview<'_> {
                     _ => {}
                 }
             }
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            // The window moved to another monitor, or the player changed the setting. (The size may stay as it is.)
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                if let Err(e) = self.hud.scale(self.opts.dpr, scale_factor) {
-                    self.fail(el, &e.to_string());
-                }
+                let size = self.resized.unwrap_or(self.viewport).size;
+                self.resized = Some(Viewport { size, scale: page_scale(self.opts, scale_factor) });
             }
             // (A minimised window can have no size.)
-            WindowEvent::Resized(size) if size.width != 0 && size.height != 0 => self.resized = Some(size),
+            WindowEvent::Resized(size) if size.width != 0 && size.height != 0 => {
+                let scale = self.resized.unwrap_or(self.viewport).scale;
+                self.resized = Some(Viewport { size, scale });
+            }
             WindowEvent::RedrawRequested if self.paused => self.last = None,
             _ => {}
         }
@@ -1319,65 +1308,136 @@ impl Drop for Preview<'_> {
     }
 }
 
-pub fn run(opts: &Opts, code: &Code, page: Page) -> i32 {
-    let (ctx, sys) = (page.c, page.sys);
-    let user_entry = sys.get(ctx, "userEntry").to_i32(ctx) == 1;
-    let mut preview = Preview {
-        opts,
-        code,
-        ctx,
-        sys,
-        user_entry,
-        page: page.asks.clone(),
-        live: Some(page),
-        screen: fullscreen::Screen::default(),
-        gamepads: None,
-        hidden: false,
-        covered: false,
-        minimized: false,
-        focused: false,
-        resized: None,
-        pointer_lock: pointer_lock::PointerLock::default(),
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        hud: hud::Hud::default(),
-        #[cfg(windows)]
-        session: None,
-        window: None,
-        surface: None,
-        config: None,
-        paused: false,
-        warmup: 0,
-        sampling: RAY_SAMPLING
-            .iter()
-            .position(|&mode| mode == sys.get(ctx, "raySampling").to_string(ctx))
-            .unwrap_or(0),
-        reflection: REFLECTION_MODES
-            .iter()
-            .position(|&mode| mode == sys.get(ctx, "reflectionMode").to_string(ctx))
-            .unwrap_or(0),
-        scene: opts.demo.scene,
-        input: 0,
-        cursor: None,
-        buttons: 0,
-        modifiers: 0,
-        raster: matches!(opts.demo.mode.as_str(), "raster" | "maps"),
-        maps: opts.demo.mode == "maps",
-        half_rays: sys.get(ctx, "rayScale").to_num(ctx) == 0.5,
-        polished: opts.demo.polished,
-        last: None,
-        frames: 0,
-        start: Instant::now(),
-        previous_present_us: 0,
-        present_times: Vec::new(),
-        present_parts: Vec::new(),
-        timing: FrameTiming::default(),
-        acquire_attempts: Vec::new(),
-        bounded_present: cfg!(windows) && webgpu::adapter().get_info().backend == wgpu::Backend::Vulkan,
-    };
-    if let Err(e) = EventLoop::new().and_then(|el| el.run_app(&mut preview)) {
+impl<'a> Preview<'a> {
+    /// The window comes first, so that the page starts with the size and the scale it will be shown at.
+    fn open(opts: &'a Opts, code: &'a Code, el: &ActiveEventLoop) -> Result<Self, String> {
+        let window = placement::open(opts, el)?;
+        let viewport = Viewport { size: window.inner_size(), scale: page_scale(opts, window.scale_factor()) };
+        let page = Page::open(opts, viewport.logical(), viewport.scale, None);
+        if !page.run(opts, code) {
+            return Err("the page's script failed".into());
+        }
+        let mut preview = Self::new(opts, code, page, viewport);
+        // (A synchronous first draw stays on the canvas until there is a surface to present it to.)
+        preview.show(window)?;
+        Ok(preview)
+    }
+
+    fn new(opts: &'a Opts, code: &'a Code, page: Page, viewport: Viewport) -> Self {
+        let (ctx, sys) = (page.c, page.sys);
+        let user_entry = sys.get(ctx, "userEntry").to_i32(ctx) == 1;
+        Self {
+            opts,
+            code,
+            ctx,
+            sys,
+            user_entry,
+            page: page.asks.clone(),
+            live: Some(page),
+            screen: fullscreen::Screen::default(),
+            gamepads: None,
+            hidden: false,
+            covered: false,
+            minimized: false,
+            focused: false,
+            viewport,
+            resized: None,
+            pointer_lock: pointer_lock::PointerLock::default(),
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            hud: hud::Hud::default(),
+            #[cfg(windows)]
+            session: None,
+            window: None,
+            surface: None,
+            config: None,
+            paused: false,
+            warmup: 0,
+            sampling: RAY_SAMPLING
+                .iter()
+                .position(|&mode| mode == sys.get(ctx, "raySampling").to_string(ctx))
+                .unwrap_or(0),
+            reflection: REFLECTION_MODES
+                .iter()
+                .position(|&mode| mode == sys.get(ctx, "reflectionMode").to_string(ctx))
+                .unwrap_or(0),
+            scene: opts.demo.scene,
+            input: 0,
+            cursor: None,
+            buttons: 0,
+            modifiers: 0,
+            raster: matches!(opts.demo.mode.as_str(), "raster" | "maps"),
+            maps: opts.demo.mode == "maps",
+            half_rays: sys.get(ctx, "rayScale").to_num(ctx) == 0.5,
+            polished: opts.demo.polished,
+            last: None,
+            frames: 0,
+            start: Instant::now(),
+            previous_present_us: 0,
+            present_times: Vec::new(),
+            present_parts: Vec::new(),
+            timing: FrameTiming::default(),
+            acquire_attempts: Vec::new(),
+            bounded_present: cfg!(windows) && webgpu::adapter().get_info().backend == wgpu::Backend::Vulkan,
+        }
+    }
+}
+
+/// The program: the event loop's side of the window, which can only open once the loop runs.
+struct Program<'a> {
+    opts: &'a Opts,
+    code: &'a Code,
+    preview: Option<Preview<'a>>,
+}
+
+impl ApplicationHandler for Program<'_> {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.preview.is_some() {
+            return;
+        }
+        match Preview::open(self.opts, self.code, el) {
+            Ok(preview) => self.preview = Some(preview),
+            Err(e) => {
+                eprintln!("[hybrid] preview: {e}");
+                EXIT.with(|v| v.set(Some(1)));
+                el.exit();
+            }
+        }
+    }
+
+    fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
+        if let Some(preview) = &mut self.preview {
+            preview.device_event(event);
+        }
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        if let Some(preview) = &mut self.preview {
+            preview.window_event(el, event);
+        }
+    }
+
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if let Some(preview) = &mut self.preview {
+            preview.about_to_wait(el);
+        }
+    }
+
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        if let Some(preview) = &mut self.preview {
+            preview.exiting();
+        }
+    }
+}
+
+pub fn run(opts: &Opts, code: &Code) -> i32 {
+    let mut program = Program { opts, code, preview: None };
+    if let Err(e) = EventLoop::new().and_then(|el| el.run_app(&mut program)) {
         eprintln!("[hybrid] window: {e}");
         return 1;
     }
+    let Some(mut preview) = program.preview else {
+        return EXIT.with(|e| e.get()).unwrap_or(1);
+    };
     let page = preview.live.take();
     drop(preview);
     // (Many games save their progress when their page is told that it goes.)

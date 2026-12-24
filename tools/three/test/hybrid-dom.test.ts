@@ -295,6 +295,41 @@ test("a page can ask for Escape, and hears when its window cannot be seen", asyn
   assert.deepEqual(seen, ["hidden true", "visible false"]);
 });
 
+test("a page hears when its window comes to another scale, after the resize and once for each answer that changes", async () => {
+  const { g } = await guest();
+  const seen: string[] = [];
+  const size = () => `${g.innerWidth}x${g.innerHeight}@${g.devicePixelRatio}`;
+  g.__rt.windowEvent("resize", 1280, 800, 1);
+  g.addEventListener("resize", () => seen.push("resize " + size()));
+  const answers = (...queries: string[]) => queries.map(q => g.matchMedia(q).matches);
+  assert.deepEqual(answers("(resolution: 1dppx)", "(resolution: 1x)", "(resolution: 96dpi)", "(max-resolution: 120dpi)",
+    "(-webkit-max-device-pixel-ratio: 1)"), [true, true, true, true, true]);
+  assert.deepEqual(answers("(min-resolution: 1.5dppx)", "(min-resolution: 60dpcm)", "(resolution: 1)"), [false, false, false]);
+
+  // (As pages follow the scale: a list for the present one, which nothing else keeps.)
+  const once = () => g.matchMedia(`(resolution: ${g.devicePixelRatio}dppx)`)
+    .addEventListener("change", (e: any) => { seen.push(`${e.media} ${e.matches} ${size()}`); once(); }, { once: true });
+  once();
+  const narrow = g.matchMedia("(max-width: 1000px)");
+  narrow.onchange = (e: any) => seen.push(`narrow ${e.matches} ${e.target === narrow} ${e instanceof g.MediaQueryListEvent}`);
+  const never = g.matchMedia("(min-resolution: 1.5dppx)"), unwanted = () => seen.push("removed");
+  never.addListener(unwanted);
+  never.removeListener(unwanted);
+
+  g.__rt.windowEvent("resize", 1280, 800, 1.5);
+  assert.deepEqual(answers("(resolution: 1.5dppx)", "(min-resolution: 1.5dppx)", "(max-resolution: 120dpi)", "(resolution: 56.69dpcm)"),
+    [true, true, false, true]);
+  assert.deepEqual(answers("(min-resolution: 56.69dpcm)", "(max-resolution: 56.7dpcm)"), [true, true]);
+  g.__rt.windowEvent("resize", 900, 700, 1.5);
+  narrow.onchange = null;
+  g.__rt.windowEvent("resize", 1280, 800, 2);
+  assert.deepEqual(seen, [
+    "resize 1280x800@1.5", "(resolution: 1dppx) false 1280x800@1.5",
+    "resize 900x700@1.5", "narrow true true true",
+    "resize 1280x800@2", "(resolution: 1.5dppx) false 1280x800@2",
+  ]);
+});
+
 test("each controller is a gamepad of its own from its first use until it is gone", async () => {
   const { doc, sys, g } = guest();
   let time = 1000;

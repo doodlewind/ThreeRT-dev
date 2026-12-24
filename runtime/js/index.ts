@@ -145,7 +145,8 @@ export function installRuntime() {
   Object.assign(g, {
     location: session.location, history: session.history, navigator: win.navigator, screen: win.screen,
     localStorage: win.localStorage, sessionStorage: win.sessionStorage, Storage: win.Storage,
-    matchMedia: win.matchMedia, alert: win.alert, confirm: win.confirm, prompt: win.prompt, open: win.open,
+    matchMedia: win.matchMedia, MediaQueryList: win.MediaQueryList, MediaQueryListEvent: win.MediaQueryListEvent,
+    alert: win.alert, confirm: win.confirm, prompt: win.prompt, open: win.open,
     close: () => __native.sys.closeWindow(), focus: () => {}, blur: () => {}, scrollTo: () => {}, scroll: () => {}, scrollBy: () => {},
     print: () => {}, stop: () => {}, postMessage: () => {},
   });

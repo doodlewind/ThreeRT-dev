@@ -142,8 +142,8 @@ impl Hud {
         Ok(())
     }
 
-    // --size WxH@DPR specifies the scene's CSS pixels, independently of
-    // the monitor's scale. Use the same mapping for layout and input.
+    // --size WxH@DPR fixes the page's pixel ratio, whatever the monitor's
+    // scale. Use the same mapping for layout and input.
     pub(super) fn scale(&self, dpr: f64, monitor: f64) -> wry::Result<()> {
         if let Some(view) = &self.view {
             view.zoom(dpr / monitor)?;
@@ -240,7 +240,7 @@ impl Preview<'_> {
         });
         self.hud.view = Some(view?);
         self.hud.loading = Some(Startup::new(Instant::now()));
-        self.hud.scale(self.opts.dpr, window.scale_factor())?;
+        self.hud.scale(self.viewport.scale, window.scale_factor())?;
         Ok(())
     }
 
@@ -266,7 +266,7 @@ impl Preview<'_> {
                     self.hud.loading = None;
                     reset = true;
                     self.hud
-                        .scale(self.opts.dpr, self.window.as_ref().unwrap().scale_factor())?;
+                        .scale(self.viewport.scale, self.window.as_ref().unwrap().scale_factor())?;
                     if self.pointer_lock.active {
                         self.hud.pointer_lock(true)?;
                     }
