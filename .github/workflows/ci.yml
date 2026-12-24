@@ -418,6 +418,7 @@ jobs:
             webgpu
             android/native
       - run: cd runtime && cargo test --release --locked
+      - run: cd runtime && cargo test --release --locked -p threert-net --features transport
       - run: cd gpu && cargo test --locked --workspace --features threert-reconstruction/hybrid
       - run: cd webgpu && cargo test --release --locked
       - run: cd webgpu && cargo test --locked --workspace --features threert-webgpu-sample/hybrid
@@ -445,7 +446,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libjavascriptcoregtk-4.1-dev pkg-config libssl-dev libwayland-dev libudev-dev libfontconfig1-dev libfreetype-dev
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libjavascriptcoregtk-4.1-dev pkg-config libwayland-dev libudev-dev libfontconfig1-dev libfreetype-dev
       - run: npm ci
       - uses: ./.github/actions/cargo-cache
         with:
@@ -455,6 +456,7 @@ jobs:
             webgpu
             webgpu/wallpaper
       - run: cd runtime && cargo test --release --locked
+      - run: cd runtime && cargo test --release --locked -p threert-net --features transport
       - run: cd gpu && cargo test --locked --workspace --features threert-reconstruction/hybrid
       - run: cd webgpu && cargo test --release --locked
       - run: cd webgpu && cargo test --locked --workspace --features threert-webgpu-sample/hybrid

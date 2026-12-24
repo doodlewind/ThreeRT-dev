@@ -350,7 +350,6 @@ fn setup_realm(o: &Opts) -> Result<jsc::Context, i32> {
     install_sys(c, sys);
     system::install(c, sys);
     canvas2d::install(c, native);
-    #[cfg(not(windows))]
     net::install(c, native);
     audio::install(c, native);
     path_host::install(c, native);

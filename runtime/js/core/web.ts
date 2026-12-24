@@ -322,7 +322,7 @@ export class AbortController {
     const s = this.signal;
     if (s.aborted) return;
     s.aborted = true;
-    s.reason = reason ?? new DOMExceptionImpl("This operation was aborted", "AbortError");
+    s.reason = reason ?? new DOMExceptionImpl("signal is aborted without reason", "AbortError");
     const e = new Event("abort");
     s.onabort?.(e);
     s.dispatchEvent(e);

@@ -81,10 +81,10 @@ node cli/threert.ts build ../my-game/index.html --renderer hybrid
 - The [bundler](../tools/hybrid-entry.ts) substitutes the [WebGPURenderer export](entry/renderer.ts) and shares the pinned three.js modules with the pass. It recognizes scene draws to a single native canvas and the scene behind a supported presentation pass. Omit the canvas, use `document.querySelector("canvas")`, or pass a fresh `document.createElement("canvas")` before it acquires another context. Existing event listeners stay on that element. Separate scratch canvases can hold 2D or offscreen WebGPU contexts. Nested draws and auxiliary targets remain under three.js control.
 - The entry adapter and `enableHybridRayTracing` follow a unique current color `pass(scene, camera)` or its `getTextureNode("output")` inside a presented `RenderPipeline`. For an earlier full-size scene draw, detection takes one successful presentation. The next draw must use the same target, scene and camera. Full-size post-processing quads can carry the color through depthless targets. A `QuadMesh` can use `fragmentNode`, `outputNode`, `colorNode` or a basic material's `map`. A named MRT beauty attachment can occupy any slot. Straight-alpha `mix(bg, fg, fg.a)` and premultiplied `fg + bg * (1 - fg.a)` identify the background when the same foreground sample supplies its own alpha. Independent masks and additive blends with multiple candidates remain ambiguous. Previous-frame reads and depth alone do not select a view.
 - To opt into the first draw or disambiguate sources, set `target.texture.userData.threeRTMainView = true`. Set it to `false` to keep a target on raster. For a second overlay draw into the same target, set the hint to `false` before the overlay, keep the depth attachment and disable automatic clearing. Use an ordinary colour pass without reconstruction when later draws need its original scene depth. With the same attachment formats, two cameras that see different light sets can evict each other's render objects in Three.js r188. ThreeRT gives the tagged main view its own draw ID for both hybrid lighting and raster fallback. It preserves any custom render hook. In a browser a mirror pass can supply its own stable ID via `renderer.setRenderObjectFunction` and the last argument of `renderer.renderObject`. Restore the previous hook after the draw.
-- Source assets can be inlined by importing a GLB as bytes or a PNG, JPEG or WebP as a data URL. `--assets` packs a dedicated project directory as opaque SHA-256 files. The host resolves local relative URLs, `new URL(path, import.meta.url)` in source modules, data URLs and blobs. The [loader fixture](sample/loader-test.ts) exercises a glTF file, texture maps, controls and resizing. Decoders, external services, workers and remote URLs need application-specific support.
+- Source assets can be inlined by importing a GLB as bytes or a PNG, JPEG or WebP as a data URL. `--assets` packs a dedicated project directory as opaque SHA-256 files. The host resolves local relative URLs, `new URL(path, import.meta.url)` in source modules, data URLs and blobs. The [loader fixture](sample/loader-test.ts) exercises a glTF file, texture maps, controls and resizing. The page reaches [other servers](#the-network) as well. Decoders and workers need application-specific support.
 - The host forwards keys, mouse pointers, wheel events, controllers and viewport changes, as [the window](#the-window) describes. Launch with `--shortcuts` to compare how the application is drawn: **F6** switches tracing, **F7** ray resolution, **F8** reflections and **F9** sampling, and the title shows the choice. Without it every key is the application's. Handle `resize` and update your camera and renderer as on the web. OrbitControls works with the window canvas.
 - A project can render once, on demand, or in a continuous animation loop. The native host counts completed canvas frames, so multiple draws inside a single callback count once. A packaged application's headless screenshot captures the first completed image by default. Use `--frames N` for a later frame or `--sequence existing-directory --frames N` to save each one. Supply a target count the application will actually draw.
-- Multiple presentation canvases, WebGL-only code, arbitrary downloaded bundles and network services are outside this desktop adapter. Custom composers and multiple views may require explicit integration.
+- Multiple presentation canvases, WebGL-only code and arbitrary downloaded bundles are outside this desktop adapter. Custom composers and multiple views may require explicit integration.
 
 ### Desktop DOM overlay
 
@@ -136,6 +136,18 @@ document.addEventListener("mousemove", event => {
 ```
 
 Listen for `pointerlockchange` to show or hide a menu. `document.exitPointerLock()`, **Esc**, focus loss and removal of the locked element release the cursor. A refused request rejects the promise and fires `pointerlockerror`. Headless builds and hidden window tests cannot grab the system cursor. For ordinary dragging with a visible cursor, use `setPointerCapture(event.pointerId)`.
+
+### The network
+
+`fetch` and `WebSocket` work as in a browser, with nothing to declare. A relative address, or any other at the page's own origin, is a file of the package. Every other address goes to the network.
+
+- **Trust.** The system judges certificates, with the authorities the player or their company added. The player's proxy settings apply, except on this machine's own addresses.
+- **Servers.** Nothing is checked against the CORS headers of an answer. Requests name `http://localhost` as their origin, so a server that admits only its own site has to admit that one too.
+- **Bodies.** `response.body` gives the whole body as one chunk after it has arrived. Use a `WebSocket` for what comes piece by piece.
+- **Leaving.** When the page loads again or the application closes, its requests end and its sockets close with code 1001. Sockets stay open while the window is hidden.
+- **Not there.** Cookies, an HTTP cache, `XMLHttpRequest`, `EventSource` and WebRTC. Keep a session's token in `localStorage` and send it with the request.
+
+`ThreeRT.capabilities.network` lists what the host has ([capabilities](../docs/CAPABILITIES.md)).
 
 ### Verify a game build
 

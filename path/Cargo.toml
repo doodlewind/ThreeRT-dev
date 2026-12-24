@@ -12,7 +12,7 @@ license = "MIT"
 jsc = { package = "threert-jsc", path = "../runtime/crates/jsc" }
 rt = { package = "threert-rt", path = "../runtime/crates/rt" }
 canvas2d = { package = "threert-canvas2d", path = "../runtime/crates/canvas2d" }
-net = { package = "threert-net", path = "../runtime/crates/net" }
+net = { package = "threert-net", path = "../runtime/crates/net", features = ["transport"] }
 audio = { package = "threert-audio", path = "../runtime/crates/audio" }
 threert-render = { path = "../renderer", default-features = false }
 wgpu = "31"

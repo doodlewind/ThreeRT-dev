@@ -11,7 +11,7 @@ import * as win from "./core/window.ts";
 import * as session from "./core/session.ts";
 import { installCanvas2D } from "./canvas2d.ts";
 import { surfaces, type ImageHost } from "./shared/surfaces.ts";
-import { installAssetFetch, installNet } from "./net.ts";
+import { installNet } from "./net.ts";
 import { installAudio } from "./audio.ts";
 import { installThreeRTCapabilities } from "./core/capabilities.ts";
 import { installOS } from "./os.ts";
@@ -158,8 +158,7 @@ export function installRuntime() {
   // optional native subsystems (only mounted when the host installs them on __native)
   installCanvas2D();
   if (__native.c2d && !g.Image) Object.assign(g, { Image: RuntimeImage, HTMLImageElement: RuntimeImage });
-  if (__native.net) installNet();
-  else if (__native.sys.readAsset) installAssetFetch();
+  if (__native.net || __native.sys.readAsset) installNet();
   installThreeRTCapabilities().setStorageFeatures(win.localStoragePersists ? ["local", "persistent"] : ["local"]);
   if (__native.audio) installAudio();
   installOS(); // ThreeRT.os: app icons, wallpaper, appearance... (empty without __native.os)

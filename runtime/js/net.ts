@@ -8,8 +8,11 @@ import { Event, EventTarget, MessageEvent, CloseEvent, DOMExceptionImpl as DOMEx
 import { URL, URLSearchParams, AbortSignal, base64ToBytes } from "./core/web.ts";
 import { location } from "./core/session.ts";
 import { navigator } from "./core/window.ts";
+import { installThreeRTCapabilities, type NetworkFeature } from "./core/capabilities.ts";
 
 interface NativeNet {
+  /** What a page reaches through this host's own connections. */
+  features?: NetworkFeature[];
   setHandler(fn: (kind: number, id: number, ...args: any[]) => void, userAgent: string): void;
   fetch(id: number, method: string, url: string, headers: string[], body: string | Uint8Array | null, redirect: number): void;
   fetchAbort(id: number): void;
@@ -415,7 +418,11 @@ abstract class Body {
   get bodyUsed() { return this._used; }
   get body(): any {
     if (!this._hasBody) return null;
-    return (this._stream ??= new ByteStream(this._peek().then((b) => (typeof b === "string" ? encodeUtf8(b) : b))));
+    return (this._stream ??= new ByteStream(this._peek().then(
+      (b) => (typeof b === "string" ? encodeUtf8(b) : b),
+      // (A connection that broke is reported in other words here than by text() and its like.)
+      (e) => { throw e instanceof TypeError ? new TypeError("network error") : e; },
+    )));
   }
   /** @internal the body without consuming it */
   _peek(): Promise<string | Uint8Array> {
@@ -670,6 +677,11 @@ export function fetch(input: any, init?: any): Promise<Response> {
       try { resolve(dataUrlResponse(url)); } catch (e) { reject(e); }
       return;
     }
+    if (__native.sys.readAsset && url.origin === location.origin) {
+      packagedResponse(req, url).then(resolve, reject);
+      return;
+    }
+    if (!native) { reject(new TypeError("This application loads local assets only")); return; }
     if (url.protocol !== "http:" && url.protocol !== "https:") {
       netLog(`Fetch API cannot load ${url.href}. URL scheme "${url.protocol.slice(0, -1)}" is not supported.`);
       reject(new TypeError("Failed to fetch"));
@@ -760,7 +772,7 @@ function onFetchError(id: number, message: string) {
     netLog(`${p.method} ${p.url.href} ${message}`);
     p.reject(new TypeError("Failed to fetch"));
   } else {
-    p.bodyReject?.(new TypeError("network error"));
+    p.bodyReject?.(new TypeError("Failed to fetch"));
   }
 }
 
@@ -898,47 +910,45 @@ function onSocketEvent(kind: number, id: number, a: any, b: any, c: any, d: any)
 
 // ---------------------------------------------------------------- install
 
-/** Offline desktop bundles can use the normal FileLoader, ImageBitmapLoader
- * and GLTFLoader paths without starting a server. Only packaged files, data
- * URLs and blobs created in this page are resolvable here. */
-export function installAssetFetch() {
+const blobs = new Map<string, Blob>();
+let nextBlobId = 1;
+
+/** What a packaged page finds at its own address: the files that came with it, and the blobs it gave an address. */
+async function packagedResponse(req: Request, url: URL): Promise<Response> {
+  if (req.method !== "GET" && req.method !== "HEAD") return new Response(null, { status: 405 });
+  const sys = __native.sys;
+  const local = sys.files?.[decodeURIComponent(url.pathname)];
+  const blob = blobs.get(url.href);
+  if (!blob && !local) return new Response(null, { status: 404 });
+  const bytes = blob ? await blob.bytes() : sys.readAsset!(local![0]);
+  if (req.signal.aborted) throw req.signal.reason;
+  const headers = { "content-type": blob?.type ?? local![1], "content-length": String(bytes.byteLength) };
+  const result = new Response(req.method === "GET" ? bytes : null, { status: 200, statusText: "OK", headers });
+  result._url = url.href;
+  result._type = "basic";
+  result.headers._guard = "immutable";
+  return result;
+}
+
+/** A packaged page's own files, for the usual FileLoader, ImageBitmapLoader and GLTFLoader paths without a server. */
+function installPackage() {
   // Identify the standalone host itself. GLTFLoader would otherwise detect a
   // pre-17 Safari and disable ImageBitmapLoader for embedded images.
   navigator.userAgent = "ThreeRT/0.1 (JavaScriptCore; WebGPU)";
-  const blobs = new Map<string, Blob>();
-  let serial = 0;
   URL.createObjectURL = (value: unknown) => {
     if (!(value instanceof Blob)) throw new TypeError("Expected a Blob");
-    const url = location.origin + "/__threert_blob/" + (++serial);
+    const url = location.origin + "/__threert_blob/" + nextBlobId++;
     blobs.set(url, value);
     return url;
   };
   URL.revokeObjectURL = value => { blobs.delete(String(value)); };
-  async function localFetch(input: unknown, init?: RequestInit) {
-    const req = new Request(input, init);
-    if (req.signal.aborted) throw req.signal.reason;
-    const url = new URL(req.url);
-    if (url.protocol === "data:") return dataUrlResponse(url);
-    if (url.origin !== location.origin) throw new TypeError("This application loads local assets only");
-    if (req.method !== "GET" && req.method !== "HEAD") return new Response(null, { status: 405 });
-    const sys = __native.sys;
-    const path = decodeURIComponent(url.pathname);
-    const local = sys.files?.[path];
-    const blob = blobs.get(url.href);
-    if (!blob && !local) return new Response(null, { status: 404 });
-    const bytes = blob ? await blob.bytes() : sys.readAsset!(local![0]);
-    if (req.signal.aborted) throw req.signal.reason;
-    const headers = { "content-type": blob?.type ?? local![1], "content-length": String(bytes.byteLength) };
-    const result = new Response(req.method === "GET" ? bytes : null, { status: 200, statusText: "OK", headers });
-    result._url = url.href;
-    result._type = "basic";
-    result.headers._guard = "immutable";
-    return result;
-  }
-  Object.assign(g, { fetch: localFetch, Request, Response, Headers, Blob, File, FormData });
 }
 
+/** `fetch` and `WebSocket`, as far as the host has them: a page's package, connections, or both. */
 export function installNet() {
+  if (__native.sys.readAsset) installPackage();
+  Object.assign(g, { fetch, Request, Response, Headers, Blob, File, FormData });
+  if (!native) return;
   if (gzip) Object.assign(g, { CompressionStream, DecompressionStream });
   native.setHandler((kind, id, a, b, c, d, e, f) => {
     switch (kind) {
@@ -948,7 +958,6 @@ export function installNet() {
       default: onSocketEvent(kind, id, a, b, c, d);
     }
   }, navigator.userAgent);
-  Object.assign(g, {
-    fetch, Request, Response, Headers, Blob, File, FormData, WebSocket,
-  });
+  g.WebSocket = WebSocket;
+  if (native.features) installThreeRTCapabilities().setNetworkFeatures(native.features);
 }

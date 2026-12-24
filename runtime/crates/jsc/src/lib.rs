@@ -16,3 +16,28 @@ pub use v8;
 
 #[cfg(not(any(feature = "jsc", feature = "v8")))]
 compile_error!("threert-jsc requires either the `jsc` or `v8` feature");
+
+/// An ArrayBuffer that takes `bytes` over (freed by the engine's collector): no copy.
+#[cfg(all(feature = "jsc", not(feature = "v8")))]
+pub fn array_buffer(c: Ctx, bytes: Vec<u8>) -> Value {
+    use std::ffi::c_void;
+    unsafe extern "C" fn free(bytes: *mut c_void, len: *mut c_void) {
+        unsafe { drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(bytes.cast::<u8>(), len as usize))) }
+    }
+    if bytes.is_empty() {
+        return c.typed_array(TypedArrayType::Uint8, 0, &[]).get(c, "buffer");
+    }
+    let len = bytes.len();
+    let p = Box::into_raw(bytes.into_boxed_slice()).cast::<u8>();
+    let o = unsafe { JSObjectMakeArrayBufferWithBytesNoCopy(c.0, p.cast(), len, Some(free), len as *mut c_void, std::ptr::null_mut()) };
+    if o.is_null() {
+        unsafe { free(p.cast(), len as *mut c_void) };
+        return c.undefined();
+    }
+    Value(o)
+}
+
+#[cfg(feature = "v8")]
+pub fn array_buffer(c: Ctx, bytes: Vec<u8>) -> Value {
+    c.array_buffer(bytes)
+}

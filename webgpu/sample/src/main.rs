@@ -82,6 +82,8 @@ impl Page {
         canvas2d::install(c, native);
         #[cfg(feature = "audio")]
         threert_audio::install(c, native);
+        #[cfg(feature = "net")]
+        net::install(c, native);
         webgpu::install(c, native);
         #[cfg(feature = "hybrid")]
         if o.demo.cpu_profile {
@@ -355,6 +357,8 @@ fn main() {
     if o.demo.window {
         let code = window::run(&o, &code);
         saves::flush();
+        #[cfg(feature = "net")]
+        net::finish();
         std::process::exit(code);
     }
 

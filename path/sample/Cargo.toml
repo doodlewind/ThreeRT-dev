@@ -14,12 +14,8 @@ jsc.workspace = true
 rt.workspace = true
 canvas2d.workspace = true
 audio.workspace = true
+net.workspace = true
 system = { package = "threert-system", path = "../../runtime/crates/system" }
 threert-path = { path = ".." }
 winit.workspace = true
 serde_json.workspace = true
-
-# The optional socket service uses Unix descriptors. The Windows host uses
-# the same offline fetch and ImageBitmap services as hybrid.
-[target.'cfg(not(windows))'.dependencies]
-net.workspace = true

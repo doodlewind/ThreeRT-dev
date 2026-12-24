@@ -1,5 +1,5 @@
 //! Content-Encoding decoding (gzip, deflate, br): macOS uses the system Compression framework
-//! (`libcompression`), other platforms use pure-Rust `flate2` and `brotli`.
+//! (`libcompression`), other platforms use pure-Rust `flate2` and `brotli-decompressor`.
 
 #[cfg(target_os = "macos")]
 mod imp {
@@ -132,7 +132,7 @@ mod imp {
     }
 
     pub fn inflate_brotli(data: &[u8]) -> Result<Vec<u8>, String> {
-        let mut dec = brotli::Decompressor::new(data, 4096);
+        let mut dec = brotli_decompressor::Decompressor::new(data, 4096);
         let mut out = Vec::new();
         dec.read_to_end(&mut out).map_err(|e| format!("brotli: {e}"))?;
         Ok(out)

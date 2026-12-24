@@ -14,6 +14,8 @@ default = ["jsc"]
 jsc = ["threert-webgpu/jsc"]
 # Web Audio, for hosts that make sound (tools/build.ts); a plain WebGPU host links no audio crates.
 audio = ["dep:threert-audio"]
+# `fetch` and `WebSocket` to any address, for games that are programs of their own (tools/build.ts).
+net = ["dep:net"]
 fsr = ["hybrid", "threert-webgpu/fsr"]
 dlss = ["hybrid", "threert-webgpu/dlss"]
 oidn = ["hybrid", "threert-webgpu/oidn"]
@@ -26,6 +28,7 @@ jsc.workspace = true
 rt.workspace = true
 canvas2d.workspace = true
 threert-audio = { path = "../../runtime/crates/audio", optional = true }
+net = { package = "threert-net", path = "../../runtime/crates/net", features = ["transport"], optional = true }
 system = { package = "threert-system", path = "../../runtime/crates/system" }
 saves = { package = "threert-saves", path = "../../runtime/crates/saves", optional = true }
 threert-webgpu = { path = "..", default-features = false }

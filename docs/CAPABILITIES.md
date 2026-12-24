@@ -80,6 +80,9 @@ const stereoChoice = ThreeRT.resolveRenderer({
 it keeps is there on the next visit). Without `persistent` a game runs all the same, and should say that progress is
 not saved. `indexedDB` is not among them: test for it as in a browser.
 
+`ThreeRT.capabilities.network` says what a page can reach of the network: `fetch` and `websocket`. A desktop game has both,
+to any address. The list is empty in the library's clients, which answer `fetch` by rules of their own.
+
 ### App and distribution manifests
 
 Use `rendererRequirements` in a project's `threert.json` to pass a `RendererPreference`.

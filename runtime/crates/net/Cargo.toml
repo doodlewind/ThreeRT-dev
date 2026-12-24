@@ -1,32 +1,49 @@
 [package]
 name = "threert-net"
-description = "fetch, WebSocket, system TLS and clipboard for ThreeRT runtime"
+description = "fetch, WebSocket and clipboard for ThreeRT runtime"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# Connections of the crate's own, for a host whose pages reach the network by themselves. (The Android, iOS and Windows
+# clients have shells that do: theirs decide what a page may reach.)
+transport = [
+    "dep:brotli-decompressor", "dep:flate2", "dep:httparse", "dep:libc", "dep:polling", "dep:rustls", "dep:rustls-platform-verifier", "dep:socket2",
+    "dep:tungstenite", "dep:windows-sys",
+]
+
 [dependencies]
 jsc.workspace = true
 rt.workspace = true
-
-# Windows: the client shell owns HTTPS and WS too (as on Android).
-[target.'cfg(not(any(target_os = "android", windows)))'.dependencies]
-libc = "0.2"
-httparse = "1.10"
-# System TLS (Security.framework on macOS, OpenSSL on Linux) instead of bundling rustls + ring.
-native-tls = "0.2"
-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+httparse = { version = "1.10", optional = true }
+polling = { version = "3", optional = true }
+# The same TLS on every system; whom to trust is the system's to say.
+rustls = { version = "0.23.46", optional = true, default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+rustls-platform-verifier = { version = "0.7", optional = true }
+socket2 = { version = "0.6", optional = true }
+tungstenite = { version = "0.30", optional = true, default-features = false, features = ["handshake"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
 
-[target.'cfg(not(any(target_os = "macos", target_os = "android", windows)))'.dependencies]
-flate2 = "1"
-brotli = { version = "7", default-features = false, features = ["std"] }
+[target.'cfg(not(any(target_os = "macos", target_os = "android")))'.dependencies]
+flate2 = { version = "1", optional = true }
+brotli-decompressor = { version = "6", optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
-# The app owns HTTPS and WS on Android.
-libc = "0.2"
-brotli = { version = "7", default-features = false, features = ["std"] }
+brotli-decompressor = "6"
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", optional = true, features = [
+    "Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Networking_WinSock", "Win32_System_IO",
+] }
+
+[dev-dependencies]
+jsc = { package = "threert-jsc", path = "../jsc", features = ["jsc"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }

@@ -8,7 +8,6 @@
 
 import { installRuntime, installThreeRTCapabilities } from "../../runtime/js/index.ts";
 import { Event, EventTarget } from "../../runtime/js/core/events.ts";
-import { installAssetFetch } from "../../runtime/js/net.ts";
 import { viewport } from "../../runtime/js/core/window.ts";
 
 interface NativePathBridge {
@@ -59,7 +58,6 @@ installRuntime();
 
 const g = globalThis as Record<string, any>;
 const N = g.__native?.path as NativePathBridge | undefined;
-if (N && !g.__native.net) installAssetFetch();
 
 class WindowPathCanvas extends EventTarget {
   readonly tagName = "CANVAS";

@@ -70,9 +70,9 @@ mod imp {
     }
 
     fn on_change(why: &str) {
-        crate::proxy::invalidate();
-        crate::http_clear_pool();
-        crate::probe_sockets(why);
+        crate::transport::proxy::invalidate();
+        crate::transport::http::clear_pool();
+        crate::transport::probe_sockets(why);
     }
 
     unsafe extern "C" fn store_changed(_store: CFTypeRef, _keys: CFArrayRef, _info: *mut c_void) {

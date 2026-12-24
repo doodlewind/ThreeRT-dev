@@ -53,6 +53,9 @@ export type AudioFeature = "output" | "graph" | "spatial" | "convolution" | "ana
 /** What becomes of a page's `localStorage`: `"local"` (it has one), `"persistent"` (which is there on the next visit). */
 export type StorageFeature = "local" | "persistent" | (string & {});
 
+/** What a page can reach of the network: `"fetch"` (any http(s) address), `"websocket"`. */
+export type NetworkFeature = "fetch" | "websocket" | (string & {});
+
 export type ComputeBackendId =
   | "webgpu-compute"
   | "metal-compute"
@@ -187,6 +190,8 @@ export interface ThreeRTCapabilitiesSnapshot {
   readonly audio: readonly AudioFeature[];
   /** what a game can keep here; without `"persistent"`, only until the page ends */
   readonly storage: readonly StorageFeature[];
+  /** what a page can reach of the network; empty on a host that decides over each address itself */
+  readonly network: readonly NetworkFeature[];
 }
 
 export interface ThreeRTRuntimeAPI {
@@ -196,6 +201,7 @@ export interface ThreeRTRuntimeAPI {
   setComputeCapabilities(caps: ComputeCapabilities): void;
   setAudioFeatures(features: readonly AudioFeature[]): void;
   setStorageFeatures(features: readonly StorageFeature[]): void;
+  setNetworkFeatures(features: readonly NetworkFeature[]): void;
   /**
    * Advertise an unbundled renderer descriptor (e.g. `installed: false, bundleId: "threert-path"`)
    * without linking or loading any of its implementation code.
@@ -254,6 +260,13 @@ function detectAudioFeatures(): readonly AudioFeature[] {
   const g = globalThis as Record<string, unknown>;
   if (g.__native || typeof g.AudioContext !== "function") return [];
   return ["output", "graph", "spatial", "convolution", "analyser", "decode"];
+}
+
+/** A browser's page reaches what its servers allow; a native host says what it has (runtime/js/net.ts). */
+function detectNetworkFeatures(): readonly NetworkFeature[] {
+  const g = globalThis as { __native?: unknown; fetch?: unknown; WebSocket?: unknown };
+  if (g.__native) return [];
+  return [...typeof g.fetch === "function" ? ["fetch"] : [], ...typeof g.WebSocket === "function" ? ["websocket"] : []];
 }
 
 /** A browser's page keeps what it stores, unless it is refused storage altogether; a native host says. */
@@ -357,6 +370,7 @@ export function createThreeRTRuntime(initialPlatform?: PlatformId): ThreeRTRunti
   let computeCaps: ComputeCapabilities = { backend: "js-fallback", workers: 1 };
   let audioFeatures: readonly AudioFeature[] = detectAudioFeatures();
   let storageFeatures: readonly StorageFeature[] | undefined;
+  let networkFeatures: readonly NetworkFeature[] | undefined;
 
   const plugins = new Map<RendererId, RendererPlugin<any>>();
   const advertised = new Map<RendererId, RendererDescriptor>();
@@ -468,6 +482,7 @@ export function createThreeRTRuntime(initialPlatform?: PlatformId): ThreeRTRunti
         os: [...(api.os?.providers ?? [])],
         audio: [...audioFeatures],
         storage: [...storageFeatures ?? detectStorageFeatures()],
+        network: [...networkFeatures ?? detectNetworkFeatures()],
       };
     },
     setPlatform(next) {
@@ -478,6 +493,9 @@ export function createThreeRTRuntime(initialPlatform?: PlatformId): ThreeRTRunti
     },
     setAudioFeatures(features) {
       audioFeatures = [...features];
+    },
+    setNetworkFeatures(features) {
+      networkFeatures = [...features];
     },
     setStorageFeatures(features) {
       storageFeatures = [...features];
