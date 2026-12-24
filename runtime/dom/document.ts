@@ -182,10 +182,11 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
     svg.getTotalLength=function(){return curve(this).getTotalLength();};
     svg.getPointAtLength=function(distance:number){return curve(this).getPointAtLength(distance);};
   }
+  set(doc,'referrer',{value:g.document?.referrer??''});
   g.document=doc;
   set(doc,'defaultView',{value:g});
-  set(doc,'baseURI',{value:g.location.href});
-  set(doc,'URL',{value:g.location.href});
+  set(doc,'baseURI',{get:()=>g.location.href});
+  set(doc,'URL',{get:()=>g.location.href});
   set(doc,'location',{value:g.location});
   const fonts=surfaces.fonts;
   Object.assign(doc,{readyState:'interactive',hasFocus:()=>true,fonts});
@@ -411,7 +412,17 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
     return anim;
   };
   if(!element.getAnimations)element.getAnimations=()=>[];
-  he.click=function(){if(!this.disabled)this.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));};
+  // What a click does when no listener prevents it: a link is followed.
+  const clicked=(el:any)=>{
+    const link=el.closest?.('a[href]');
+    if(!link||link.hasAttribute('download')||/^\s*javascript:/i.test(link.getAttribute('href')))return;
+    const target=link.getAttribute('target');
+    if(target&&!['_self','_top','_parent'].includes(target))g.open(link.getAttribute('href'));
+    else g.location.assign(link.getAttribute('href'));
+  };
+  he.click=function(){
+    if(!this.disabled&&this.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true})))clicked(this);
+  };
   // Linkedom delegates matches(), closest() and querySelector to css-select.
   // Its default adapter has no focus state. Use the active element of each
   // tree, including the host of an open shadow tree, for all three APIs.
@@ -807,7 +818,7 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
     const hit=chosen(x,y);
     return hit===doc.body||hit?.localName==='canvas'?primary??hit:hit;
   }
-  return {doc,flush,prepareLayout,primary:()=>primary,input:inputEvent,pick:pickAt,captures,
+  return {doc,flush,prepareLayout,primary:()=>primary,input:inputEvent,pick:pickAt,captures,clicked,
     target:(id:number,key:number)=>id?active.get(id):mutations.node(key),
     track,bindWindow,unbindWindow};
 }

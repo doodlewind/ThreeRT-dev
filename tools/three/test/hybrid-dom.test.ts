@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { runInNewContext } from "node:vm";
+import { runInContext, runInNewContext } from "node:vm";
 import { buildSync } from "esbuild";
 import { PerspectiveCamera } from "three";
 import { PointerLockControls } from "three/addons/controls/PointerLockControls.js";
@@ -17,13 +17,13 @@ const bundle = (entry: string) => buildSync({
 const runtime = bundle("webgpu/js/index.ts");
 const platform = bundle("webgpu/entry/platform.ts");
 
-function guest() {
-  const sys: any = { now: () => 0, readAsset() {}, log() {}, wakeAt() {}, requestFrame() {} };
+function guest(visit?: string, more = {}) {
+  const sys: any = { now: () => 0, readAsset() {}, log() {}, wakeAt() {}, requestFrame() {}, ...more };
   let creates = 0;
   const gpu = { windowInfo: () => [1600, 1200], windowCanvas: () => 1, canvasResize() {},
     canvasCreate: () => ++creates + 1 };
   const context: any = {
-    __boot: { url: "http://localhost/", width: 800, height: 600, dpr: 2 },
+    __boot: { url: "http://localhost/", width: 800, height: 600, dpr: 2, visit },
     __native: { sys, gpu },
   };
   runInNewContext(runtime, context);
@@ -475,4 +475,129 @@ test("the entry packages HTML as data, CSS imports, and project-local image asse
   assert.equal(mime, "image/svg+xml");
   assert.equal(readFileSync(join(out, "_assets", id), "utf8"), "<svg></svg>");
   await assert.rejects(bundleHybridEntry(path, { base, html: join(root, "README.md") }), /inside the project/);
+});
+
+test("a page that loads again goes on where the one before it stopped", async () => {
+  const log: string[] = [];
+  let asked = 0;
+  const visit = (before?: string) => {
+    const now = guest(before, { documentURL: "http://localhost/ui/index.html", navigate: () => asked++, log: (_: string, m: string) => log.push(m) });
+    const { g } = now;
+    const here = () => `${g.location.pathname}${g.location.search}${g.location.hash} ${JSON.stringify(g.history.state)} ${g.history.length}`;
+    for (const type of ["beforeunload", "pagehide", "hashchange", "popstate"]) g.addEventListener(type, () => log.push(`${type} ${here()}`));
+    now.doc.addEventListener("visibilitychange", () => log.push(`visibility ${now.doc.visibilityState}`));
+    return { ...now, here, type: () => g.performance.getEntriesByType("navigation")[0].type };
+  };
+  let time = 0;
+  const later = (g: any) => g.__rt.timers(time += 1);
+  // (Each of these is what a current browser does with the same page.)
+  let { g, doc, here, type } = visit();
+  later(g);
+  assert.deepEqual([here(), type(), doc.referrer], ["/ui/index.html null 1", "navigate", ""]);
+  g.history.replaceState({ a: 1 }, "", "?q=1#h");
+  assert.equal(doc.URL, "http://localhost/ui/index.html?q=1#h");
+  g.sessionStorage.seat = "3";
+  g.addEventListener("pagehide", () => g.sessionStorage.setItem("late", "yes"));
+  g.location.reload();
+  assert.equal(asked, 1);
+  let next = g.__rt.unload();
+  assert.deepEqual(log.splice(0), ['beforeunload /ui/index.html?q=1#h {"a":1} 1', 'pagehide /ui/index.html?q=1#h {"a":1} 1', "visibility hidden"]);
+
+  ({ g, doc, here, type } = visit(next));
+  assert.deepEqual([here(), type(), doc.referrer], ['/ui/index.html?q=1#h {"a":1} 1', "reload", "http://localhost/ui/index.html?q=1"]);
+  assert.deepEqual({ ...g.sessionStorage }, { seat: "3", late: "yes" });
+  // Within the page nothing is loaded.
+  g.location.hash = "b";
+  assert.deepEqual(log.splice(0), ["popstate /ui/index.html?q=1#b null 2"], "at once");
+  later(g);
+  assert.deepEqual(log.splice(0), ["hashchange /ui/index.html?q=1#b null 2"]);
+  g.location.hash = "b";
+  later(g);
+  assert.deepEqual(log.splice(0), []);
+  g.location.href = String(g.location);
+  g.location.search = "?q=1";
+  later(g);
+  assert.deepEqual(log.splice(0), Array(2).fill("popstate /ui/index.html?q=1#b null 2"));
+  assert.equal(asked, 1);
+  g.location.replace("#c");
+  later(g);
+  g.history.pushState({ p: 2 }, "", "?q=2");
+  g.history.back();
+  assert.equal(here(), '/ui/index.html?q=2 {"p":2} 3', "not at once");
+  later(g);
+  g.history.forward();
+  later(g);
+  g.history.go(-99);
+  later(g);
+  assert.deepEqual(log.splice(0), ["popstate /ui/index.html?q=1#c null 2", "hashchange /ui/index.html?q=1#c null 2",
+    "popstate /ui/index.html?q=1#c null 3", 'popstate /ui/index.html?q=2 {"p":2} 3']);
+  doc.body.innerHTML = '<a id=x href="#"><b>x</b></a><a id=no href="?no"></a><a id=js href="javascript:void 0"></a>';
+  doc.querySelector("#x b").click();
+  doc.querySelector("#js").click();
+  const no = doc.querySelector("#no");
+  no.addEventListener("click", (e: any) => e.preventDefault());
+  no.click();
+  assert.equal(asked, 1);
+  log.length = 0;
+
+  // The last to ask has it, and a query is another load of the page.
+  g.location.search = "?first";
+  g.location.replace("?last=1");
+  next = g.__rt.unload();
+  log.length = 0;
+  ({ g, doc, here, type } = visit(next));
+  assert.deepEqual([here(), type()], ["/ui/index.html?last=1 null 3", "navigate"]);
+  doc.body.innerHTML = '<a href="?m=1">x</a>';
+  doc.querySelector("a").click();
+  next = g.__rt.unload();
+  ({ g, doc, here, type } = visit(next));
+  assert.deepEqual([here(), type()], ["/ui/index.html?m=1 null 4", "navigate"]);
+  g.history.back();
+  later(g);
+  next = g.__rt.unload();
+  ({ g, doc, here, type } = visit(next));
+  assert.deepEqual([here(), type(), doc.referrer], ["/ui/index.html?last=1 null 4", "back_forward", "http://localhost/ui/index.html?q=2"]);
+
+  // Moves add up, and lead to an entry, not to a place. A page that goes cannot go elsewhere.
+  const go = (act: () => void) => {
+    act();
+    later(g);
+    next = g.__rt.unload();
+    ({ g, doc, here, type } = visit(next));
+    return [g.location.search, g.history.length, type()].join(" ");
+  };
+  for (const to of ["?b", "?c", "?d"]) go(() => { g.location.href = to; });
+  assert.equal(go(() => { g.history.back(); g.history.back(); }), "?b 6 back_forward");
+  assert.equal(go(() => { g.history.go(2); g.history.back(); }), "?c 6 back_forward");
+  assert.equal(go(() => { g.history.forward(); }), "?d 6 back_forward");
+  assert.equal(go(() => { g.history.back(); g.history.forward(); }), "?c 6 back_forward");
+  assert.equal(go(() => { g.history.back(); setTimeout(() => {}); later(g); g.history.pushState(1, "", "?p"); }), "?b 6 back_forward");
+  assert.equal(go(() => { g.history.forward(); g.history.forward(); }), "?p 6 back_forward");
+  assert.equal(go(() => { g.location.href = "?z"; g.history.back(); }), "?z 7 navigate");
+  log.length = 0;
+  assert.equal(go(() => {
+    for (const goes of ["beforeunload", "pagehide"]) g.addEventListener(goes, () => { g.location.href = "?other"; });
+    g.location.href = "?y";
+  }), "?y 8 navigate");
+  assert.equal(log.filter(line => line.startsWith("beforeunload")).length, 1);
+
+  // A state is any value that can be cloned.
+  const state = runInContext(`(() => {
+    const it = new Map([[1, new Date(5)], ["list", [undefined, null, 10n, NaN, /x/gi, new Set(["ö"])]]]);
+    return it.set("me", it).set("view", new Float32Array([1.5, 2]));
+  })()`, g);
+  go(() => { g.history.replaceState(state, ""); g.location.reload(); });
+  const kept = g.history.state, list = kept.get("list");
+  assert.ok(kept instanceof runInContext("Map", g) && kept.get("me") === kept);
+  assert.equal(kept.get(1).getTime(), 5);
+  assert.deepEqual([list.length, list[0], list[1], list[2], list[3], String(list[4]), [...list[5]]], [6, undefined, null, 10n, NaN, "/x/gi", ["ö"]]);
+  assert.deepEqual([...kept.get("view")], [1.5, 2]);
+
+  asked = log.length = 0;
+  g.location.assign("https://example.com/");
+  g.location.assign("credits.html");
+  assert.equal(asked, 0);
+  assert.match(log.join(), /blocked.*another page/);
+  assert.throws(() => { g.location.href = "http://["; }, (e: any) => e.name === "SyntaxError");
+  assert.throws(() => g.history.pushState(null, "", "https://example.com/"), (e: any) => e.name === "SecurityError");
 });

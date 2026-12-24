@@ -104,7 +104,8 @@ The window behaves as a browser's page does.
 - **Esc.** One press ends pointer lock and full screen together, and the page does not see that press. At any other time the key is the page's. After `navigator.keyboard.lock(["Escape"])` a full-screen page receives the key, and holding it for 1.5 seconds leaves.
 - **Visibility.** A window that is minimised, or covered where the system reports it, sets `document.hidden` and sends `visibilitychange`. So does a locked Windows session. Animation frames stop until the window can be seen. Timers continue.
 - **Controllers.** `navigator.getGamepads()` lists the connected controllers in the standard layout, each from its first button press or stick movement, with `gamepadconnected` and `gamepaddisconnected`. `pad.vibrationActuator` is present where the controller and system can vibrate. It is not available on macOS.
-- **Close.** `window.close()` ends the application.
+- **Loading again.** `location.reload()`, a new query (`location.search`, `assign`, `replace`, a link) and `history.back()` start the entry again in the same window and on the same GPU device. `sessionStorage`, the history and its states carry over. A change of the fragment loads nothing and sends `popstate` and `hashchange`. The new page starts outside full screen and pointer lock. An application has one page: another `.html` file or another origin is not opened.
+- **Close.** `window.close()` ends the application. The page gets `beforeunload`, `pagehide` and `visibilitychange` first, as it does before it loads again. There is no dialog that asks the player to stay.
 
 ### Pointer lock
 

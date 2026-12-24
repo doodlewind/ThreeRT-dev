@@ -16,6 +16,8 @@ pub struct Requests {
     pub(super) fullscreen: Rc<Cell<Option<bool>>>,
     /// The page has asked for Escape itself (`navigator.keyboard.lock`).
     pub(super) keeps_escape: Rc<Cell<bool>>,
+    /// Another page in place of this one.
+    pub(super) navigate: Rc<Cell<bool>>,
     pub(super) rumble: Rc<RefCell<Vec<Rumble>>>,
 }
 
@@ -31,6 +33,11 @@ impl Requests {
         let fullscreen = page.fullscreen.clone();
         sys.set(c, "setFullscreen", c.function(move |c, _, args| {
             fullscreen.set(Some(on(args)));
+            Ok(c.undefined())
+        }));
+        let navigate = page.navigate.clone();
+        sys.set(c, "navigate", c.function(move |c, _, _| {
+            navigate.set(true);
             Ok(c.undefined())
         }));
         let keeps_escape = page.keeps_escape.clone();

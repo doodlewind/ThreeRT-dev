@@ -6,6 +6,7 @@ import { installGamepads, type GamepadHost } from "../../runtime/dom/gamepad.ts"
 import { initializeRayScale } from "./lighting.ts";
 import { installPointerLock, type PointerLockHost } from "./pointer-lock.ts";
 
+declare const __boot: { visit?: string };
 declare const __native: { sys: PointerLockHost & FullscreenHost & GamepadHost & {
   userEntry: number; mode: string; rayScale: number; raySampling: string; reflectionMode: string; interactive: number; live: number;
   backgroundCompile?: number;
@@ -28,7 +29,8 @@ export const sys = __native.sys;
 initializeRayScale();
 sys.userEntry = 1;
 if (sys.platform) Object.assign(navigator, { platform: sys.platform });
-if (sys.documentURL) history.replaceState(null, "", sys.documentURL);
+// (A page after the first has the address it was asked for.)
+if (sys.documentURL && !__boot.visit) history.replaceState(null, "", sys.documentURL);
 let update: object | undefined;
 const hostDocument = document;
 const dom = installDocument(sys.html ?? "<html><head></head><body></body></html>", {
@@ -108,6 +110,7 @@ sys.documentReady = () => {
   document.dispatchEvent(new Event("DOMContentLoaded", { bubbles: true }));
   dom.doc.readyState = "complete";
   dispatchEvent(new Event("load"));
+  dispatchEvent(new PageTransitionEvent("pageshow"));
 };
 
 // The host asks at each turn, with an overlay or without one.
@@ -182,7 +185,11 @@ function mouse(target: Element, type: string, init: PointerEventInit & WheelEven
     return hit.dispatchEvent(event);
   };
   if (type === "wheel") return fire(new WheelEvent(type, init));
-  if (!type.startsWith("pointer")) return fire(new MouseEvent(type, init));
+  if (!type.startsWith("pointer")) {
+    const allowed = fire(new MouseEvent(type, init));
+    if (allowed && type === "click") dom.clicked(hit);
+    return allowed;
+  }
   const allowed = fire(new PointerEvent(type, init));
   if (type === "pointerup" || type === "pointercancel") dom.captures.delete(pointerId);
   if (allowed && type !== "pointercancel" && init.pointerType === "mouse") {

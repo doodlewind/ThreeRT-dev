@@ -159,7 +159,7 @@ fn install_sys(c: Ctx, sys: Value, assets_dir: std::path::PathBuf) {
             }
         }
     }));
-    for name in ["navigate", "shell", "closeWindow"] {
+    for name in ["shell", "closeWindow"] {
         def(name, c.function(|c, _, _| Ok(c.undefined())));
     }
 }

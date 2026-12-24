@@ -72,6 +72,7 @@ impl Startup {
 #[derive(Default)]
 pub(super) struct Hud {
     view: Option<WebView>,
+    page: String,
     #[cfg(target_os = "windows")]
     context: Option<wry::WebContext>,
     loading: Option<Startup>,
@@ -80,6 +81,18 @@ pub(super) struct Hud {
 }
 
 impl Hud {
+    /// Starts over with an empty view, for another page.
+    pub(super) fn restart(&mut self) -> wry::Result<()> {
+        self.inbox.borrow_mut().clear();
+        self.next_flush = 0.;
+        if let Some(view) = &self.view {
+            self.loading = Some(Startup::new(Instant::now()));
+            // (Not a reload: it may still be on its way to its first page.)
+            view.load_url(&self.page)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn active(&self) -> bool {
         self.view.is_some() && self.loading.is_none()
     }
@@ -159,6 +172,8 @@ impl Preview<'_> {
         let page = format!("threert://localhost{path}");
         // Wry registers the same custom protocol as an HTTP virtual host on Windows.
         let windows_page = format!("http://threert.localhost{path}");
+        // (It is known by that name once the view is there.)
+        self.hud.page = if cfg!(windows) { windows_page.clone() } else { page.clone() };
         let inbox = self.hud.inbox.clone();
         // The executable may live under Program Files. WebView2 needs a
         // writable profile directory even for an InPrivate controller.
@@ -241,7 +256,12 @@ impl Preview<'_> {
             if !event.is_object(c) {
                 continue;
             }
-            match event.get(c, "type").to_string(c).as_str() {
+            let kind = event.get(c, "type").to_string(c);
+            // (Until the view is ready, these are still of the page before.)
+            if self.hud.loading.is_some() && kind != "hud-ready" {
+                continue;
+            }
+            match kind.as_str() {
                 "hud-ready" => {
                     self.hud.loading = None;
                     reset = true;

@@ -293,9 +293,7 @@ fn install_sys(c: Ctx, sys: Value) {
     }));
     def("locale", c.function(|c, _, _| Ok(c.str("en-US"))));
     def("resource", c.function(|c, _, _| Ok(c.null())));
-    for name in ["navigate", "shell"] {
-        def(name, c.function(|c, _, _| Ok(c.undefined())));
-    }
+    def("shell", c.function(|c, _, _| Ok(c.undefined())));
     def("closeWindow", c.function(|c, _, _| {
         EXIT.with(|e| e.set(Some(0)));
         Ok(c.undefined())

@@ -1,56 +1,11 @@
-// The window object's browser-shaped surface: location, history, navigator, storage, viewport, media
+// The window object's browser-shaped surface: navigator, storage, viewport, media
 // queries, and the host's window-level events.
 import { DOMExceptionImpl as DOMException, Event, EventTarget } from "./events.ts";
-import { URL } from "./web.ts";
+import { sessionItems } from "./session.ts";
 
 const sys = __native.sys as NativeSys & { locale(): string };
 
 export const viewport = { width: __boot.width, height: __boot.height, dpr: __boot.dpr };
-
-// ---------------------------------------------------------------- location / history
-let current = new URL(__boot.url);
-const navigate = (href: string, replace = false) => {
-  const next = new URL(href, current.href);
-  if (next.origin !== current.origin) {
-    // Same-origin navigation guard: keep the window on the app's origin.
-    console.warn(`navigation outside ${current.origin} blocked: ${next.href}`);
-    return;
-  }
-  void replace;
-  sys.navigate(next.href);
-};
-
-export const location = {
-  get href() { return current.href; }, set href(v: string) { navigate(v); },
-  get origin() { return current.origin; },
-  get protocol() { return current.protocol; },
-  get host() { return current.host; },
-  get hostname() { return current.hostname; },
-  get port() { return current.port; },
-  get pathname() { return current.pathname; }, set pathname(v: string) { const u = new URL(current.href); u.pathname = v; navigate(u.href); },
-  get search() { return current.search; }, set search(v: string) { const u = new URL(current.href); u.search = v; navigate(u.href); },
-  get hash() { return current.hash; }, set hash(v: string) { current.hash = v; },
-  assign(v: string) { navigate(v); },
-  replace(v: string) { navigate(v, true); },
-  reload() { sys.navigate(current.href); },
-  toString() { return current.href; },
-};
-
-const stack: { state: any; url: string }[] = [{ state: null, url: current.href }];
-export const history = {
-  get length() { return stack.length; },
-  get state() { return stack[stack.length - 1].state; },
-  scrollRestoration: "auto",
-  pushState(state: any, _title: string, url?: string | URL | null) {
-    if (url != null) { const u = new URL(String(url), current.href); if (u.origin !== current.origin) throw new Error("SecurityError"); current = u; }
-    stack.push({ state, url: current.href });
-  },
-  replaceState(state: any, _title: string, url?: string | URL | null) {
-    if (url != null) { const u = new URL(String(url), current.href); if (u.origin !== current.origin) throw new Error("SecurityError"); current = u; }
-    stack[stack.length - 1] = { state, url: current.href };
-  },
-  back() {}, forward() {}, go() {},
-};
 
 // ---------------------------------------------------------------- storage
 interface Kept { items: Map<string, string>; size: number; changed(): void }
@@ -136,7 +91,8 @@ function openLocalStorage() {
   });
 }
 export const localStorage = openLocalStorage();
-export const sessionStorage = new Storage(new Map(), () => {});
+/** For as long as the window is there, through each of its pages. */
+export const sessionStorage = new Storage(sessionItems, () => {});
 
 // ---------------------------------------------------------------- navigator / screen
 const lang = (() => { try { return sys.locale() || "en-US"; } catch { return "en-US"; } })();

@@ -312,7 +312,7 @@ fn install(c: Ctx, boot: &serde_json::Value, runtime: &str) -> Result<(), String
             Ok(c.undefined())
         }),
     );
-    for name in ["navigate", "shell", "exit", "shot", "closeWindow"] {
+    for name in ["shell", "exit", "shot", "closeWindow"] {
         def(name, c.function(|c, _, _| Ok(c.undefined())));
     }
     page_data::install(c, sys, boot);

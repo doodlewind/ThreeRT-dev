@@ -102,7 +102,7 @@ fn install_sys(c: Ctx, sys: Value) {
         Ok(v)
     }));
     def("resource", c.function(|c, _, _| Ok(c.null())));
-    for name in ["navigate", "shell", "closeWindow"] {
+    for name in ["shell", "closeWindow"] {
         def(name, c.function(|c, _, _| Ok(c.undefined())));
     }
 }

@@ -6,7 +6,8 @@
 // decoded natively (`utf8Decode`), so no byte-by-byte JavaScript runs on network data.
 import { Event, EventTarget, MessageEvent, CloseEvent, DOMExceptionImpl as DOMException, defineHandlers } from "./core/events.ts";
 import { URL, URLSearchParams, AbortSignal, base64ToBytes } from "./core/web.ts";
-import { location, navigator } from "./core/window.ts";
+import { location } from "./core/session.ts";
+import { navigator } from "./core/window.ts";
 
 interface NativeNet {
   setHandler(fn: (kind: number, id: number, ...args: any[]) => void, userAgent: string): void;

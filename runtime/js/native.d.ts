@@ -12,8 +12,9 @@ interface NativeSys {
   /** ask for an animation frame (__rt.frame will be called) */
   requestFrame(): void;
   log(level: "log" | "info" | "warn" | "error" | "debug", message: string): void;
-  /** load a new page (navigation / reload) */
-  navigate(url: string): void;
+  /** The page wants to be replaced (navigation, reload). Once its turn ends, the host calls `__rt.unload()`, drops the
+   *  page, and starts a new one with what that returned as `__boot.visit`. Hosts that cannot do this have none. */
+  navigate?(): void;
   /** message to the host shell bridge */
   shell(name: string, ...args: string[]): void;
   closeWindow(): void;
@@ -191,7 +192,9 @@ interface NativeHost {
 declare var __native: NativeHost;
 
 /** Boot parameters from the host. */
-declare var __boot: { platform?: string; arch?: string; url: string; width: number; height: number; dpr: number; lang: string; title: string };
+declare var __boot: { platform?: string; arch?: string; url: string; width: number; height: number; dpr: number; lang: string; title: string;
+  /** What the page before this one in the same window returned from `__rt.unload()`. */
+  visit?: string };
 
 /** Entry points the host calls (defined by runtime/index.ts). */
 interface RuntimeEntry {
@@ -201,7 +204,8 @@ interface RuntimeEntry {
   /** animation-frame callbacks waiting; 0 → a frame would draw nothing (hosts may skip it) */
   pendingFrames(): number;
   windowEvent(name: string, ...data: number[]): void;
-  unload(): void;
+  /** The page goes. Returns what a next one in its place starts from. */
+  unload(): string;
   /** UI engine → DOM events (see runtime/dom/events) */
   [key: string]: any;
 }

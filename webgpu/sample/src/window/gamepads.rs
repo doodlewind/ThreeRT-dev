@@ -72,6 +72,11 @@ impl Gamepads {
         }
     }
 
+    /// Another page has yet to hear of any, once the player uses it.
+    pub(super) fn forget(&mut self) {
+        self.known.clear();
+    }
+
     /// Each change since the last call: the index, and the state unless it is gone.
     fn changes(&mut self, focused: bool) -> Vec<(usize, Option<State>)> {
         let mut out = Vec::new();
