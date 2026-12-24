@@ -5,6 +5,8 @@ interface NativeSys {
   /** Offline asset bundles, indexed by local URL path. */
   files?: Record<string, [string, string]>;
   readAsset?(id: string): Uint8Array;
+  /** Runs a classic script. What it declares at the top level is there for the scripts after it. */
+  evaluate?(source: string, url: string): void;
   /** page time in ms (performance.now()) */
   now(): number;
   /** wake the page at page time `ms` (earliest pending timer); Infinity cancels */

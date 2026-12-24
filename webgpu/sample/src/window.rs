@@ -57,6 +57,15 @@ pub fn install_assets(c: Ctx, sys: Value, script: &str) {
     );
 }
 
+/// Runs a script of the page as a browser does: what it declares is there for the scripts after it.
+pub fn install_scripts(c: Ctx, sys: Value) {
+    let evaluate = c.function(|c, _, a| {
+        let [source, url] = a else { return Err("Expected a script and its address".into()) };
+        c.eval(&source.to_string(c), &url.to_string(c))
+    });
+    sys.set(c, "evaluate", evaluate);
+}
+
 /// What a packaged game's publisher says of it, in the app.json beside its script.
 fn packaged(script: &str, field: &str) -> Option<String> {
     let app = std::fs::read(std::path::Path::new(script).with_file_name("app.json")).ok()?;

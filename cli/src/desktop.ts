@@ -12,7 +12,7 @@ export const desktopValueFlags = ["bundler", ...Object.keys(hybridValueFlags), "
 const toggles = ["coverage-repair", "prewarm", "with-dlss", "with-fsr", "with-oidn", "debug", "js-only", "analyze"];
 
 export function desktopArgs({ flags, _ }: Args) {
-  const source = _[1] && /\.[cm]?[jt]sx?$/i.test(_[1]) ? _[1] : undefined;
+  const source = _[1] && /\.(?:[cm]?[jt]sx?|html?)$/i.test(_[1]) ? _[1] : undefined;
   if (_[0] !== "build" || _[1] && _[1] !== "desktop" && !source || _.length > 2 || flags.get("renderer") !== "hybrid") {
     throw new Error("Use threert build [desktop] --renderer hybrid for desktop WebGPURenderer projects");
   }

@@ -21,7 +21,7 @@ The same file configures [`threert` app builds](../cli/README.md). The fields th
 | --- | --- |
 | `name`, `id`, `version`, `build` | As for any `threert` project. `version` is shown in the library. A player's saves (`localStorage`) are kept by the repository, whatever the version. |
 | `description` | One or two sentences for the library card, up to 400 characters. |
-| `entry` | The game's TypeScript or JavaScript entry. |
+| `entry` | The game's TypeScript or JavaScript entry. A desktop build also takes [the page of a Vite project](../webgpu/HYBRID.md#package-an-existing-source-entry), without `html`. |
 | `root` | The folder the page is served from, relative to the repository. Default: the repository root. `fetch("/scene/a.bin")` in the game reads `<root>/scene/a.bin`. |
 | `html` | The page's markup and styles: a canvas host, a HUD, key hints. Optional; the default is an empty black page. |
 | `assets` | The folder the game loads at run time. It must be inside `root`. |

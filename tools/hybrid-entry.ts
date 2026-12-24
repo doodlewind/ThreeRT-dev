@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { rayTracingOptions, type RayTracingOptions } from "../packages/three/src/hybrid-options.ts";
 import type { HybridSetting } from "../packages/three/src/hybrid-settings.ts";
 import type { RendererPreference } from "../runtime/js/core/capabilities.ts";
-import { checkScriptOutput, entryRoot, viteProject, withViteEntry, type EntryBundler, type ViteEntry } from "./hybrid-vite.ts";
+import { checkScriptOutput, entryRoot, isPage, viteProject, withViteEntry, type EntryBundler, type ViteEntry } from "./hybrid-vite.ts";
 import { rendererEntry } from "./renderer-entry.ts";
 
 export type HybridBuildDefaults = Pick<RayTracingOptions, HybridSetting | "retainedPrepass">;
@@ -143,6 +143,10 @@ export async function bundleHybridEntry(entry: string, opts: EntryOptions = {}) 
   const base = explicit ?? project ?? scriptRoot(path, opts.assets, opts.html);
   localPath(base, path);
   localPath(realpathSync(base), realpathSync(path));
+  if (isPage(path)) {
+    if (opts.html) throw new Error("The entry is a page already. Leave out html, or name the script as the entry");
+    if (!project) throw new Error("A page is built by its project's Vite. Declare vite in package.json, or name the script as the entry");
+  }
   if (project) return withViteEntry(project, path, opts.out, vite => linkEntry(vite.entry, base, opts, vite), opts.stageApp);
   return linkEntry(path, base, opts);
 }
@@ -151,7 +155,8 @@ async function linkEntry(path: string, base: string, opts: EntryOptions, vite?: 
   const root = join(import.meta.dirname, "..");
   const entryURL = moduleURL(vite?.dist ?? base, path);
   let html = vite?.html;
-  let documentURL = html === undefined ? undefined : moduleURL(base, join(base, "index.html"));
+  let documentURL = vite?.page ? moduleURL(vite.dist, vite.page)
+    : html === undefined ? undefined : moduleURL(base, join(base, "index.html"));
   if (opts.html) {
     const page = resolve(opts.html);
     documentURL = moduleURL(base, page);
@@ -252,7 +257,8 @@ async function linkEntry(path: string, base: string, opts: EntryOptions, vite?: 
   }
   const page = { files: collectAssets(base, opts, vite), html, css: vite?.css ?? css, documentURL };
   const source = bundle.outputFiles.find(file => file.path.endsWith(".js"))!.text;
+  const start = vite?.page ? "__native.sys.loadPage(__native.sys._run)" : "__native.sys._run()";
   return "Object.assign(__native.sys," + JSON.stringify(page) + ");\n" + source +
-    "\n__native.sys._run().then(()=>{ __native.sys.documentReady(); },e=>{ console.error('native entry failed', e, e.stack); __native.sys.exit(1); });" +
+    "\n" + start + ".then(()=>{ __native.sys.documentReady(); },e=>{ console.error('native entry failed', e, e.stack); __native.sys.exit(1); });" +
     reconstructionHint(opts.defaults);
 }

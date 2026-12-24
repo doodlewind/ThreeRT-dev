@@ -512,6 +512,46 @@ test("the entry packages HTML as data, CSS imports, and project-local image asse
   await assert.rejects(bundleHybridEntry(path, { base, html: join(root, "README.md") }), /inside the project/);
 });
 
+test("a page that is the entry runs its scripts in a browser's order", async () => {
+  const files: Record<string, string> = {
+    "/lib/early.js": "note('early', document.currentScript.src, document.readyState)",
+    "/lib/late.js": "note('late', document.readyState)",
+  };
+  const said: string[] = [], log: string[] = [];
+  const { g, doc, sys } = guest(undefined, {
+    html: `<html><head>
+      <script>let shared = 1; var seen = document.readyState; note('first', seen, document.getElementById('last')?.id)</script>
+      <script type="importmap">{"imports":{}}</script><script type="application/json">note('data')</script>
+      <script nomodule>note('nomodule')</script>
+      <script id="ext" src="../lib/early.js"></script>
+      <script defer src="/lib/late.js"></script>
+      <script type="module" src="/assets/entry.js"></script></head><body>
+      <script>note('before the failure'); missing()</script>
+      <script src="https://example.com/cdn.js"></script><script src="/lib/none.js"></script>
+      <script type="Text/JavaScript">note('shared', ++shared, window.seen)</script><p id="last"></p></body></html>`,
+    documentURL: "http://localhost/ui/index.html",
+    files: Object.fromEntries(Object.keys(files).map(name => [name, [name, "text/javascript"]])),
+    readAsset: (id: string) => new TextEncoder().encode(files[id]),
+    evaluate: (source: string, url: string) => runInContext(source, g, { filename: url }),
+    log: (_: string, message: string) => log.push(message),
+  });
+  g.note = (...words: unknown[]) => said.push(words.join(" "));
+  g.onerror = (message: string) => said.push("error " + message);
+  doc.addEventListener("readystatechange", () => said.push("now " + doc.readyState));
+  doc.addEventListener("DOMContentLoaded", () => said.push("content"));
+  doc.getElementById("ext").addEventListener("load", () => said.push("loaded " + doc.currentScript));
+  let finish!: () => void;
+  const page = sys.loadPage(() => { said.push("module " + doc.currentScript); return new Promise<void>(done => finish = done); });
+  assert.deepEqual(said.splice(0), ["first loading last", "early http://localhost/lib/early.js loading", "loaded null", "before the failure", "error missing is not defined",
+    "shared 2 loading", "now interactive", "late interactive", "module null"]);
+  assert.match(log.shift()!, /missing is not defined/);
+  assert.deepEqual(log, ["https://example.com/cdn.js", "/lib/none.js"].map(src => `The page's script ${src} is not in the package`));
+  finish();
+  await page;
+  sys.documentReady();
+  assert.deepEqual(said, ["content", "now complete"]);
+});
+
 test("a page that loads again goes on where the one before it stopped", async () => {
   const log: string[] = [];
   let asked = 0;

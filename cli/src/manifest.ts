@@ -85,6 +85,14 @@ export function loadManifest(root: string): AppManifest {
   return { ...app, build: m.build!, entry: m.entry!, ...normalizeQuality(m) };
 }
 
+/** The script a phone build or a package starts from. They are bundled without the project's Vite, which a page needs. */
+export function scriptEntry(root: string, m: AppManifest) {
+  if (/\.html?$/i.test(m.entry)) {
+    throw new Error(`${m.entry} is a page, which only desktop builds take as an entry. Name the game's script as "entry" and the page as "html"`);
+  }
+  return resolve(root, m.entry);
+}
+
 /** The profile used by the project's input schemes, for app.json and files.json. */
 export function projectInput(m: AppManifest, controls = m.controls) {
   return {

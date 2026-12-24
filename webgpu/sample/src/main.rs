@@ -70,6 +70,7 @@ impl Page {
         {
             o.demo.install(c, sys);
             window::install_assets(c, sys, &o.script);
+            window::install_scripts(c, sys);
             // A measurement starts the same every time.
             if !(o.demo.bench || o.demo.offscreen_bench) {
                 window::install_saves(c, sys, &o.script);

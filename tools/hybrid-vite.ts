@@ -22,8 +22,12 @@ export interface ViteEntry {
   entry: string;
   publicDir?: string;
   html?: string;
+  /** The built page, when the entry is one. Its scripts run and it links its own styles. */
+  page?: string;
   css?: string;
 }
+
+export const isPage = (entry: string) => /\.html?$/i.test(entry);
 
 // The project's Vite provides these hooks at run time. Keep the contract
 // local so an esbuild-only install does not need Vite or a particular major.
@@ -126,13 +130,18 @@ export async function withViteEntry<T>(
     });
     if (run.error) throw run.error;
     if (run.status !== 0) throw new Error("Project Vite build failed in " + project);
-    const { publicDir, file, root, styles } = JSON.parse(readFileSync(join(stage, "result.json"), "utf8"));
+    const { publicDir, file, page, root, styles } = JSON.parse(readFileSync(join(stage, "result.json"), "utf8"));
     const dist = join(stage, "dist");
     const bundle = resolve(dist, file);
     if (!lstatSync(dist).isDirectory() || !lstatSync(bundle).isFile())
       throw new Error("Expected a regular Vite output directory and entry");
     requireInside(dist, bundle);
     requireInside(project, root);
+    if (page) {
+      const built = resolve(dist, page);
+      requireInside(dist, built);
+      return await link({ dist, entry: bundle, publicDir, page: built, html: readFileSync(built, "utf8") });
+    }
     const index = join(root, "index.html");
     const html = lstatSync(index, { throwIfNoEntry: false })?.isFile() ? readFileSync(index, "utf8") : undefined;
     const css =
@@ -256,9 +265,14 @@ async function buildProject(entry: string, stage: string, vitePath: string, conf
     const styles = files
       .filter(item => item.type === "asset" && item.fileName.endsWith(".css"))
       .map(item => item.fileName);
+    // Vite writes a page under its path from the root, beside pages that plugins may add.
+    const page = isPage(entry) ? vite.normalizePath(relative(realpathSync(root), realpathSync(entry))) : undefined;
+    if (page && !files.some(item => item.type === "asset" && item.fileName === page))
+      throw new Error("Vite did not build the page " + entry + ". It must be inside the Vite root " + root);
+    if (page && !chunks.length) throw new Error("Expected a module script in the page " + entry);
     if (chunks.length !== 1 || !chunks[0].isEntry)
       throw new Error("The native Vite entry must produce a single JavaScript chunk");
-    writeFileSync(join(stage, "result.json"), JSON.stringify({ root, publicDir, styles, file: chunks[0].fileName }));
+    writeFileSync(join(stage, "result.json"), JSON.stringify({ root, publicDir, styles, page, file: chunks[0].fileName }));
   } finally {
     paths?.deregister();
   }

@@ -3,6 +3,7 @@
 import { installDocument } from "../../runtime/dom/document.ts";
 import { installFullscreen, type FullscreenHost } from "../../runtime/dom/fullscreen.ts";
 import { installGamepads, type GamepadHost } from "../../runtime/dom/gamepad.ts";
+import { runScripts } from "../../runtime/dom/scripts.ts";
 import { initializeRayScale } from "./lighting.ts";
 import { installPointerLock, type PointerLockHost } from "./pointer-lock.ts";
 
@@ -15,6 +16,10 @@ declare const __native: { sys: PointerLockHost & FullscreenHost & GamepadHost & 
   surfaces: typeof import("../../runtime/js/shared/surfaces.ts").surfaces;
   keepEscape?(on: boolean): void;
   html?: string; css?: string; documentURL?: string; platform?: string;
+  files?: Record<string, [string, string]>;
+  readAsset(id: string): Uint8Array;
+  evaluate(source: string, url: string): void;
+  loadPage(modules: () => Promise<unknown>): Promise<void>;
   documentReady(): void;
   check(): void;
   hudFlush(now: number, reset: boolean): object | undefined;
@@ -49,7 +54,7 @@ Object.assign(navigator, { keyboard: {
   async lock(codes?: string[]) { sys.keepEscape?.(!codes?.length || codes.includes("Escape")); },
   unlock() { sys.keepEscape?.(false); },
 } });
-sys.defineHandlers(document, ["pointerlockchange", "pointerlockerror", "fullscreenchange", "fullscreenerror", "visibilitychange",
+sys.defineHandlers(document, ["pointerlockchange", "pointerlockerror", "fullscreenchange", "fullscreenerror", "visibilitychange", "readystatechange",
   "pointermove", "mousemove", "wheel"]);
 sys.defineHandlers(Element.prototype, ["fullscreenchange", "fullscreenerror", "wheel"]);
 dom.doc.hasFocus = () => hostDocument.hasFocus();
@@ -106,9 +111,20 @@ function focus(element: HTMLElement | null, request: boolean) {
 HTMLElement.prototype.focus = function () { focus(this, true); };
 HTMLElement.prototype.blur = function () { if (document.activeElement === this) focus(null, true); };
 
+// An entry that is a page brings its own scripts. (The page of a script entry is only markup.)
+sys.loadPage = modules => runScripts(dom.doc, {
+  modules,
+  evaluate: sys.evaluate,
+  read(url) {
+    const file = url.origin === location.origin ? sys.files?.[decodeURIComponent(url.pathname)] : undefined;
+    return file && new TextDecoder().decode(sys.readAsset(file[0]));
+  },
+});
+
 sys.documentReady = () => {
   document.dispatchEvent(new Event("DOMContentLoaded", { bubbles: true }));
   dom.doc.readyState = "complete";
+  document.dispatchEvent(new Event("readystatechange"));
   dispatchEvent(new Event("load"));
   dispatchEvent(new PageTransitionEvent("pageshow"));
 };

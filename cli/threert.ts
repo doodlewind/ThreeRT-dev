@@ -22,7 +22,7 @@ const HELP = `threert: package a three.js game for mobile or desktop
   threert dev android|ios        run the game from a dev server and reload it on save
   threert run android|ios        build, install and launch the standalone app
   threert build android|ios      build an installable app (.apk, or .app for the iOS simulator)
-  threert build [app.ts] --renderer hybrid [--analyze]   build a native desktop WebGPURenderer game
+  threert build [app.ts|index.html] --renderer hybrid [--analyze]   build a native desktop WebGPURenderer game
   threert bundle                 bundle the game's script and stage its files
   threert package                stage what ThreeRT for macOS and Windows download to play the project
                                  (index.html, game.js, the assets, files.json); publish it and name its URL
@@ -30,7 +30,8 @@ const HELP = `threert: package a three.js game for mobile or desktop
   threert doctor                 check this machine's tools for each platform
 
 Options
-  --entry <file>     desktop entry inside the project (default: threert.json or the built-in demos)
+  --entry <file>     desktop entry inside the project, a script or the page of a Vite project
+                     (default: threert.json or the built-in demos)
   --bundler <mode>   auto (run declared Vite projects), vite or esbuild for desktop entries
   --html <file>      initial desktop markup and styles for the native window overlay
   --assets <dir>     package a folder of offline assets from this project

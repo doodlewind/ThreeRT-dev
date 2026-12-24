@@ -22,7 +22,7 @@ import { REPO, threeGlobals } from "./bundle.ts";
 import { projectControls, rendererRequirements } from "../../android/catalog/manifest.ts";
 import { packageHybrid } from "../../android/catalog/hybrid-package.ts";
 import { rendererCheck } from "../../tools/renderer-entry.ts";
-import { projectInput, type AppManifest } from "./manifest.ts";
+import { projectInput, scriptEntry, type AppManifest } from "./manifest.ts";
 
 const FILES = [".png", ".jpg", ".jpeg", ".webp", ".ktx2", ".glb", ".gltf", ".bin", ".hdr", ".mp3", ".ogg", ".wav", ".m4a", ".txt", ".woff2", ".ttf"];
 /** The page reads one script of up to this size. */
@@ -61,6 +61,7 @@ function builtWith() {
 const sha256 = (data: Buffer) => createHash("sha256").update(data).digest("hex");
 
 export async function packageProject(project: string, m: AppManifest, opts: PackageOptions = {}) {
+  const entry = scriptEntry(project, m);
   const out = resolve(opts.out ?? join(project, ".threert", "package"));
   const root = resolve(project, m.root ?? ".");
   rmSync(out, { recursive: true, force: true });
@@ -82,7 +83,7 @@ export async function packageProject(project: string, m: AppManifest, opts: Pack
     const result = await build({
       metafile: true,
       banner: guard && { js: "await (async () => {\n" + guard.outputFiles[0].text + "\n})();" },
-      entryPoints: [resolve(project, m.entry)],
+      entryPoints: [entry],
       outfile: join(out, "game.js"),
       bundle: true,
       // An ES module without imports: the page evaluates it as an async function body.

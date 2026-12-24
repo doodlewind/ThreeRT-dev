@@ -21,7 +21,7 @@ import { join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { rendererRequirements } from "../../android/catalog/manifest.ts";
 import { rendererEntry } from "../../tools/renderer-entry.ts";
-import { stagedApp, type AppManifest } from "./manifest.ts";
+import { scriptEntry, stagedApp, type AppManifest } from "./manifest.ts";
 
 export const REPO = resolve(import.meta.dirname, "../..");
 /** The single script the shells evaluate. Android reads assets of up to 24 MiB. */
@@ -66,7 +66,7 @@ export interface BundleOptions {
 
 function options(root: string, m: AppManifest, out: string, release: boolean, plugins: Plugin[] = []): BuildOptions {
   const renderer = rendererRequirements(m);
-  const entry = resolve(root, m.entry);
+  const entry = scriptEntry(root, m);
   return {
     // Link guarded games as modules so the deferred import can await the
     // game's top-level initialization. Both shells evaluate a classic script.

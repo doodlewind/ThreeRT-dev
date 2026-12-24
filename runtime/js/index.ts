@@ -101,6 +101,7 @@ export function installRuntime() {
     setTimeout: timers.setTimeout, setInterval: timers.setInterval, clearTimeout: timers.clearTimeout, clearInterval: timers.clearInterval,
     requestAnimationFrame: timers.requestAnimationFrame, cancelAnimationFrame: timers.cancelAnimationFrame,
     queueMicrotask: timers.queueMicrotask,
+    reportError: events.reportError,
     requestIdleCallback: (cb: any) => timers.setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 8 }), 1),
     cancelIdleCallback: timers.clearTimeout,
   });

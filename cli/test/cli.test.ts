@@ -284,6 +284,13 @@ test("package bundles one module, keeps assets under the site root and lists eve
   rmSync(root, { recursive: true, force: true });
 });
 
+test("phone builds and packages ask for the script when the entry is a page", async () => {
+  const root = project({ "index.html": "" }, { entry: "index.html" });
+  await assert.rejects(bundle(root, loadManifest(root)), /only desktop builds/);
+  await assert.rejects(packageProject(root, loadManifest(root)), /only desktop builds/);
+  rmSync(root, { recursive: true, force: true });
+});
+
 test("package refuses an entry that exports", async () => {
   const root = project({ "src/main.ts": "export const x = 1;\n" });
   await assert.rejects(packageProject(root, loadManifest(root)), /entry must be the game itself/);

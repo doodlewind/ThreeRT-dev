@@ -244,6 +244,11 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
       queueMicrotask(()=>el.dispatchEvent(new Event('load')));
     }
   };
+  // A script finds the files beside it from its own full address.
+  set(Object.getPrototypeOf(doc.createElement('script')),'src',{
+    get(){const src=this.getAttribute('src');return src!==null&&URL.canParse(src,doc.baseURI)?new URL(src,doc.baseURI).href:src??'';},
+    set(v:string){this.setAttribute('src',v);},
+  });
   const linkHref=lp&&Object.getOwnPropertyDescriptor(lp,'href');
   if(linkHref?.set)set(lp,'href',{get:linkHref.get,set(v:string){this.__trtLoaded=false;linkHref.set!.call(this,v);notifyLink(this);}});
   for(const fn of ['appendChild','insertBefore'] as const){

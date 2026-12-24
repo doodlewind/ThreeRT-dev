@@ -280,6 +280,17 @@ test("missing Vite is actionable and config errors clean up the isolated directo
   assert.equal(readFileSync(join(out, "runtime.js"), "utf8"), "previous-runtime");
 });
 
+test("a page is an entry only where Vite builds it, and brings its own markup", async t => {
+  const { root, save, out } = fixture(t);
+  const page = save("index.html", '<script type="module" src="/src/main.ts"></script>');
+  await assert.rejects(bundleHybridEntry(page, { out }), /built by its project's Vite/);
+  save("package.json", manifest);
+  await assert.rejects(bundleHybridEntry(page, { out, bundler: "esbuild" }), /built by its project's Vite/);
+  await assert.rejects(bundleHybridEntry(page, { out, html: page }), /a page already/);
+  const args = desktopArgs(parseArgs(["build", "game/index.html", "--renderer", "hybrid", "--project", root]));
+  assert.equal(args[args.indexOf("--entry") + 1], join(root, "game/index.html"));
+});
+
 // Set THREERT_TEST_VITE to an installed Vite project's root to exercise the
 // actual production bundler. ThreeRT itself has no runtime dependency on Vite.
 const installed = process.env.THREERT_TEST_VITE;
@@ -415,6 +426,25 @@ test(
     assert.match(alternate.html, /<main>alternate<\/main>/);
     assert.equal(alternate.css, css);
     assert.ok(!readdirSync(out).some(name => name.startsWith(".threert-vite-")));
+
+    // The page as the entry: Vite joins its modules and styles, and its classic scripts stay in it.
+    save("src/more.ts", 'console.log("marker-more")');
+    save("linked.css", "main { color: blue }");
+    const start = save("ui/game.html", '<link rel="stylesheet" href="../linked.css"><main></main><script>window.early = 1</script>' +
+      '<script type="module" src="/src/main.ts"></script><script type="module">import "/src/more.ts"</script>');
+    const built = await bundleHybridEntry(start, { out });
+    new Script(built);
+    const own = pageOf(built);
+    assert.equal(own.documentURL, "http://localhost/ui/game.html");
+    assert.match(own.html, /<script>window\.early = 1<\/script>/);
+    assert.equal(own.css, undefined);
+    const sheet = /<link rel="stylesheet"[^>]* href="([^"]+)"/.exec(own.html)![1];
+    const styles = readFileSync(join(out, "_assets", own.files[sheet][0]), "utf8");
+    assert.match(styles, /color:\s*blue/);
+    assert.match(styles, /color:\s*red/);
+    assert.ok(built.includes("marker-more") && built.includes("__native.sys.loadPage(__native.sys._run)"));
+    const still = save("still.html", "<main></main>");
+    await assert.rejects(bundleHybridEntry(still, { out }), /Vite build failed/);
 
     // Build from the parent of a nested Vite project. Both projects declare
     // Vite. The inner project owns its config, publicDir and source modules.
