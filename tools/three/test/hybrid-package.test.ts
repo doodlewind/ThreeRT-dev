@@ -27,7 +27,7 @@ test("format 1 can run with only the original hybrid object, without a preset vo
     shadowRayScale: 1, diffuseRayScale: 0.5, reflectionRayScale: 1,
   });
   assert.deepEqual(game.hybrid, {
-    renderScale: 0.75, rayScale: 0.5, shadowSamples: 10, aoSamples: 0, diffuseSamples: 4,
+    renderScale: 0.75, rayScale: 0.5, shadowSamples: 4, aoSamples: 0, diffuseSamples: 4,
     reflectionSamples: 4, reflectionBounces: 1, diffuseBounces: 1, maxTransparentLayers: 8,
     maxTransmissionCrossings: 8, upscaler: "auto", raySampling: "sobol",
   });

@@ -48,7 +48,7 @@ the following two fields.
 ```json
 {
   "hybrid": {
-    "renderScale": 0.87, "rayScale": 0.5, "shadowSamples": 10, "aoSamples": 0,
+    "renderScale": 0.87, "rayScale": 0.5, "shadowSamples": 4, "aoSamples": 0,
     "diffuseSamples": 4, "reflectionSamples": 4, "diffuseBounces": 1,
     "reflectionBounces": 1, "maxTransparentLayers": 8, "maxTransmissionCrossings": 8,
     "upscaler": "auto"

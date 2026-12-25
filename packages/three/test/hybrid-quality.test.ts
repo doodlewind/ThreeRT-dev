@@ -11,10 +11,10 @@ test("the API, packaged games and native quality flags share one profile", () =>
   assert.deepEqual(resolveLighting(host, {}), rayTracingOptions());
   assert.deepEqual(resolveLighting({ ...host, live: 0 }, {}), rayTracingOptions());
   for (const [quality, counts, renderScale, rayScale] of [
-    ["low", [4, 4, 0, 0, 1], 0.5, 0.5],
-    ["medium", [6, 0, 2, 2, 1], 2/3, 0.5],
-    ["high", [10, 0, 4, 4, 1], 0.87, 0.5],
-    ["ultra", [16, 0, 8, 8, 2], 1, 1],
+    ["low", [2, 4, 0, 0, 1], 0.5, 0.5],
+    ["medium", [4, 0, 2, 2, 1], 2/3, 0.5],
+    ["high", [4, 0, 4, 4, 1], 0.87, 0.5],
+    ["ultra", [4, 0, 8, 8, 2], 1, 1],
   ] as const) {
     const settings = rayTracingOptions({ quality });
     assert.equal("quality" in settings, false);

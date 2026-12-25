@@ -95,7 +95,7 @@ A format-1 example follows.
   "format": 1, "name": "EdinburghRT", "id": "app.threert.edinburgh", "version": "1.0.0",
   "renderer": "hybrid", "entry": "game.js", "html": "index.html", "resolution": 1080,
   "hybrid": { "renderScale": 0.667, "upscaler": "auto", "rayScale": 0.5,
-    "shadowSamples": 10, "aoSamples": 12, "diffuseSamples": 6, "reflectionSamples": 8,
+    "shadowSamples": 4, "aoSamples": 12, "diffuseSamples": 6, "reflectionSamples": 8,
     "reflectionBounces": 1, "maxTransparentLayers": 8, "maxTransmissionCrossings": 8 },
   "hybridV2": { "targetFps": 60 },
   "modules": { "game.js": { "sha256": "…", "length": 15312, "edits": [] } },

@@ -548,10 +548,12 @@ Call `await hybrid.readReflectionDebug(view)` after an active draw. The native e
 
 | Preset | Shadow / light | AO | Diffuse | Specular | Reflection segments | Ray dimensions | Render scale |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| low | 4 | 4 | 0 | 0 | 1 | ½ | ½ |
-| medium | 6 | 8 | 2 | 2 | 1 | ½ | ⅔ |
-| high | 10 | 12 | 4 | 4 | 1 | ½ | 0.87 |
-| ultra | 16 | 24 | 8 | 8 | 2 | 1 | 1 |
+| low | 2 | 4 | 0 | 0 | 1 | ½ | ½ |
+| medium | 4 | 8 | 2 | 2 | 1 | ½ | ⅔ |
+| high | 4 | 12 | 4 | 4 | 1 | ½ | 0.87 |
+| ultra | 4 | 24 | 8 | 8 | 2 | 1 | 1 |
+
+The four sample counts are rays per ray cell. At ray dimensions of ½ a cell covers four pixels of the primary view, so four shadow rays per light are one per pixel. An explicit `shadowSamples` replaces the count of the preset.
 
 ```ts
 import { rayTracingOptions, renderScales } from "@threert/three/hybrid";
