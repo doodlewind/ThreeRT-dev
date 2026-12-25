@@ -142,7 +142,7 @@ export type DirectHighlights = {
 // list stays shared with the other materials and cameras.
 export function directLights(builder: Builder, lights: T.LightsNode, { radius, visible, loop, filter }: DirectHighlights) {
   const m = builder.material as T.MeshPhysicalNodeMaterial & T.MeshPhysicalMaterial;
-  const model = (builder.context as { lightingModel?: T.LightingModel }).lightingModel;
+  const model = builder.context.lightingModel;
   if (filter && model) {
     // The material has assigned its roughness. Adjust it before the model
     // derives the energy terms every lobe shares. Three makes one per build.

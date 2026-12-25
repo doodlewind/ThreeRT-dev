@@ -503,6 +503,10 @@ if (!log.includes("hardware ray queries: true")) {
     assert.ok(r < 15 && g > 30 && b > 40, name + " missed the cyan panel " + [r, g, b]);
     assert.ok(sky[0] > 40 && sky[1] < 5 && sky[2] < 5, name + " missed the red sky " + sky);
   }
+  for (const [solid, pane, x] of [["tinted", "thin-tinted", 0.5], ["tinted", "thin-tinted", 0.63], ["ambient", "deeper", 0.63]] as const) {
+    const expected = sampleRGB("receiver-paint-" + solid, x), actual = sampleRGB("receiver-paint-" + pane, x);
+    assert.ok(expected.every((v, i) => Math.abs(v - actual[i]) <= 3), `${pane} reflects another sky than ${solid} at ${x}: ${actual}, ${expected}`);
+  }
   assert.ok(Math.max(...sampleRGB("receiver-paint-hidden")) < 5, "clearcoat leaked hidden specular");
   assert.ok(sampleRGB("receiver-paint-local")[0] > 40, "clearcoat lost its material environment");
   for (const name of ["mapped", "uniform", "product", "implicit", "override", "restored", "groups", "callback", "wrapped", "function"]) {

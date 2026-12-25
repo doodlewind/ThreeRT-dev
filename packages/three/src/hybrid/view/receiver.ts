@@ -299,11 +299,6 @@ function lobes(material: T.Material) {
   return { base: base.mul(weight.oneMinus()), coat: weight.mul(clearcoatRoughness.oneMinus()) };
 }
 
-export function reflectionResponse(material: T.Material) {
-  const { base, coat } = lobes(material);
-  return coat ? base.add(coat) : base;
-}
-
 // Three's EnvironmentNode accumulates the base and clearcoat separately.
 // Both need the traced incident light, before Three evaluates either BRDF.
 // At thin silhouettes keep each lobe's own environment fallback.
@@ -313,14 +308,17 @@ export function replaceRadiance(builder: T.NodeBuilder, incoming: T.Node<"vec3">
 
 /** Change the light a gloss and a clear coat reflect. */
 export function mapRadiance(builder: T.NodeBuilder, change: (incoming: T.Node<"vec3">) => T.Node<"vec3">) {
+  for (const target of gatheredRadiance(builder)) target.assign(change(target));
+}
+
+/** What the lights and the environment add up in, for the gloss and for the clear coat of a material that has one. */
+export function gatheredRadiance(builder: T.NodeBuilder) {
   const ctx = builder.context as {
     radiance: T.Node<"vec3">;
     lightingModel?: { clearcoatRadiance?: T.Node<"vec3"> | null };
   };
-  const replace = (target: T.Node<"vec3">) => target.assign(change(target));
-  replace(ctx.radiance);
   const coat = ctx.lightingModel?.clearcoatRadiance;
-  if (coat) replace(coat);
+  return coat ? [ctx.radiance, coat] : [ctx.radiance];
 }
 
 // Every active lobe is as wide as the hemisphere.

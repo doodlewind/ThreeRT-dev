@@ -47,7 +47,7 @@ import {
 } from "./scene/instances.ts";
 import { ShadowSet } from "./lights/shadow-set.ts";
 import { castsShadow, isDirectLight, isDistant, knownReach, sunOf, type DirectLight as Light } from "./lights/lights.ts";
-import { reflectionInput, supportsAlbedo, untracedEnvironment } from "./view/receiver.ts";
+import { ownsEnvironment, reflectionInput, supportsAlbedo, untracedEnvironment } from "./view/receiver.ts";
 import { type BounceMaterials, missingCoverage } from "./tracing/bounce.ts";
 
 type EffectObject = THREE.Sprite | THREE.Points | THREE.Mesh | THREE.Line;
@@ -762,7 +762,7 @@ export class SceneDraws {
         const m = material as Surface;
         if (layer !== "normal" || material.userData.threeRTThinReflection !== true ||
             !(material as THREE.MeshStandardMaterial).isMeshStandardMaterial || m.positionNode || m.displacementMap || m.lightsNode ||
-            m.envMap || m.envNode || m.opacity <= 0) continue;
+            ownsEnvironment(m, !!view.untracedEnvironment) || m.opacity <= 0) continue;
         stats.thinReflections = true;
         if (!preview) {
           let selected = this.panes.get(o);

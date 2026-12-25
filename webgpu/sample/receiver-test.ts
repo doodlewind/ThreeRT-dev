@@ -449,6 +449,25 @@ async function main() {
   pane.userData.threeRTThinReflection = true;
   await draw("paint-thin", pane, false, traced);
   check(traced.stats.thinReflections, "missing thin reflection");
+  // With a tint only the rays know the color of the sky. The coat must reflect the same as a pane and as a solid.
+  scene.userData.threeRTEnvironmentTint = new T.Color(0.25, 1, 1);
+  await draw("paint-tinted", paint, true, traced);
+  const sheet = pane.clone();
+  sheet.opacity = 1;
+  await draw("paint-thin-tinted", sheet, false, traced);
+  // Ambient light has a color of its own. A deeper pane has no rays and must add both up like them.
+  const ambient = new T.AmbientLight(0xffffff, 3);
+  scene.add(ambient);
+  await draw("paint-ambient", paint, true, traced);
+  const front = new T.Mesh(mirror.geometry, new T.MeshStandardMaterial({
+    color: 0, metalness: 1, roughness: 0.06, transparent: true, opacity: 0.01, depthWrite: false,
+  }));
+  front.material.userData.threeRTThinReflection = true;
+  front.position.z = 0.5;
+  scene.add(front);
+  await draw("paint-deeper", sheet, false, traced);
+  scene.remove(front, ambient);
+  delete scene.userData.threeRTEnvironmentTint;
   traced.dispose();
   sky.dispose();
   console.log("reflection surface checks passed", JSON.stringify({ dark, bright, split: c }));

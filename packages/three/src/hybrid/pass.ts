@@ -1095,7 +1095,7 @@ export class VisibilityPass {
         renderer.setMRT(this.singleOutput);
       }
       this.loops?.update(camera, this.lights, this.gbuffer);
-      if (this.current!.variant.interleavedGI) this.skyTint.update(this.params);
+      if (this.current!.variant.interleavedGI || stats.thinReflections) this.skyTint.update(this.params);
       renderer.contextNode = this.context(original, enabled);
       const before = this.warmup?.prepared ?? 0;
       if (this.projected) renderer.drawingPipeline = this.projected;

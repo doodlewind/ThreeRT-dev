@@ -261,7 +261,7 @@ export class MeshletVelocity {
     return this.finish();
   }
 
-  install<B extends { object: THREE.Object3D }>(overrides: Map<THREE.Node,(b: B)=>THREE.Node>,
+  install<B extends { object: THREE.Object3D }>(overrides: Map<THREE.Node,((b: B)=>THREE.Node)|null>,
       batch: (object: THREE.Object3D) => Slot | undefined) {
     const previous = this.previous!;
     const matrix = storage(previous,"mat4").toReadOnly();

@@ -130,7 +130,7 @@ ${!queues ? `
     specWeight += weight * glossShare;`}`;
 
 const indirectWGSL = (view: ViewProgram) => /* wgsl */ `
-fn indirect(pane: bool, ${sampleArguments}) -> mat2x4f {
+fn indirect(${sampleArguments}) -> mat2x4f {
   var diffuse = vec3f(0);
   var specular = vec4f(0);
   var hits = 0.0;
@@ -146,17 +146,13 @@ ${sampleDirections(view, false)}
       diffuse += limitRadiance(hit.rgb, ${view.filterIrradiance ? "48.0" : "6.0"}) * diffuseShare;
     }
     if (mirror || glossShare > 0.0) {
-      let ceiling = mix(48.0, 5.0, smoothstep(0.0,0.34,rough));
-      var light = limitRadiance(hit.rgb, ceiling);
+      let light = limitRadiance(hit.rgb, mix(48.0, 5.0, smoothstep(0.0,0.34,rough)));
       ${view.materialBinning ? "" : `// Only the ordinary sequence trains the distribution. Undo MIS
       // here so that successfully guiding a light cannot erase its vote.
       if (mirror && primaryEmitter != 0u && !fromCone) {
         learnEmitter(origin, light, weight, rough);
       }`}
       if (mirror && hit.w > 0.0) { hits += pdfRatio; }
-      // Three keeps the primary sky on transparent draws. Return only
-      // the change to it, including attenuation on an unobstructed ray.
-      if (pane) { light -= limitRadiance(distantRadiance(d,0u), ceiling); }
       specular += vec4f(light * weight * glossShare, select(0.0, hit.w * pdfRatio, mirror));
     }
   }
@@ -212,7 +208,7 @@ fn ${queues ? "traceHits" : "indirectLight"}(@builtin(global_invocation_id) ${qu
     ${queues ? "traceDirections(pos, bias, normal, lobe.xyz, lobe.w, metalness, id.xy, samples, mirrors, true);"
       : thin ? "query = EyeRay(pos, bias, normal, lobe.xyz, lobe.w, metalness, samples, mirrors);"
       // Repair writes resolved RGB and roughness, discarding tap support.
-      : `radiance = indirect(false, pos, bias, normal, lobe.xyz, lobe.w, metalness, id.xy, samples, mirrors, ${repairs ? "!repair" : "true"});`}
+      : `radiance = indirect(pos, bias, normal, lobe.xyz, lobe.w, metalness, id.xy, samples, mirrors, ${repairs ? "!repair" : "true"});`}
   }
   ${thin ? thinTrace(repairs) : ""}
   ${queues ? "" : `${repairs ? `if (repair) {
