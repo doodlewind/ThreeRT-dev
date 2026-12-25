@@ -14,6 +14,7 @@ import {
 } from "../view/receiver.ts";
 import { surfaceLayout } from "../view/gbuffer.ts";
 import type { SpecularAA } from "./specular-aa.ts";
+import type { TextureBias } from "./texture-bias.ts";
 import type { MotionTable } from "../view/motion.ts";
 import { flow, type Builder, type Context } from "../../three-compat.ts";
 
@@ -283,6 +284,11 @@ export class SurfaceContext {
   specularAA?: SpecularAA;
   private source?: Context;
   private version = -1;
+  private readonly textures?: TextureBias;
+
+  constructor(textures?: TextureBias) {
+    this.textures = textures;
+  }
 
   update(original: Context, aa?: SpecularAA) {
     if (this.source === original && this.version === original.version && this.specularAA === aa) return this.node!;
@@ -291,14 +297,16 @@ export class SurfaceContext {
     this.specularAA = aa;
     this.source = original;
     this.version = original.version;
-    return this.node = context(aa ? {
+    return this.node = context({
       ...coordinates,
-      getTextureGradient: aa.getTextureGradient,
-      // The unlit material writes its guide after getOutput.
-      getOutput(input: THREE.Node<"vec4">, builder: Builder) {
-        aa.filterMaterial(builder.material);
-        return input;
-      },
-    } : coordinates);
+      ...(this.textures && { getTextureBias: this.textures.getTextureBias }),
+      ...(aa && {
+        // The unlit material writes its guide after getOutput.
+        getOutput(input: THREE.Node<"vec4">, builder: Builder) {
+          aa.filterMaterial(builder.material);
+          return input;
+        },
+      }),
+    });
   }
 }

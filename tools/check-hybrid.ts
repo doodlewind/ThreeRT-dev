@@ -464,9 +464,21 @@ if (!log.includes("hardware ray queries: true")) {
     }
   }
   await runFixture("material-guide", /material guide checks passed/);
+  await runFixture("texture-bias", /texture bias checks passed/);
+  // The default coordinates, own ones and own gradients: four texels for a pixel are the second level, and at half
+  // size the built-in upscaler asks for 1.3 levels less than the third.
+  for (const [name, level] of [["native", 2], ["enlarged", 1.7]] as const) {
+    const shot = PNG.sync.read(readFileSync(file("texture-bias-" + name)));
+    const red = (x: number) => shot.data[(Math.floor(shot.height / 2) * shot.width + Math.floor(shot.width / 2 + x * shot.height / (8 * Math.tan(Math.PI / 6)))) * 4]! / 255;
+    for (const x of [-2.1, -0.7, 0.7]) {
+      const read = ((red(x) + 0.055) / 1.055) ** 2.4 * 255 / 28;
+      assert.ok(Math.abs(read - level) < 0.1, `${name} texture at ${x} is read at level ${read}`);
+    }
+    // The prepass and the camera pass keep the same part of a cutout, and the light on it.
+    assert.ok(red(2.1) > 0.7, name + " cutout");
+  }
   await runFixture("specular-aa", /specular sampling checks passed/);
   compare("spec-aa-off", "spec-aa-on");
-  compare("spec-aa-off", "spec-aa-custom", true);
   compare("spec-aa-native", "spec-aa-full", true);
   const widths = (name: string) => PNG.sync.read(readFileSync(file("spec-aa-width-" + name)));
   const originalWidths = widths("before"), filteredWidths = widths("after");

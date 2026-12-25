@@ -16,6 +16,7 @@ import type { Surface } from "../scene/sections.ts";
 import type { ShadowMask } from "../lighting/shadow-mask.ts";
 import type { SkyTint } from "./sky-tint.ts";
 import type { SpecularAA } from "./specular-aa.ts";
+import type { TextureBias } from "./texture-bias.ts";
 import { leanVaryings } from "./varyings.ts";
 import type { VisibilityVariant } from "../view/program.ts";
 import { flow, mapSkips, skippableMap, type Builder, type Context, type SkipsMap } from "../../three-compat.ts";
@@ -76,6 +77,8 @@ export interface CameraLightingSetup {
   media: HitMedia;
   writer: LightWriter;
   loops?: LightLoops;
+  /** Where the picture can be enlarged. */
+  textures?: TextureBias;
   grid: RayGrid;
   shadows: boolean;
   occlusion: boolean;
@@ -168,7 +171,7 @@ export class CameraLighting {
   // Context sources in r188 supply incident light and its coverage.
   // Retain the material BRDF and any application-provided lighting.
   private build(frame: CameraLightingFrame, lights: readonly DirectLight[], routed: boolean, moves: boolean) {
-    const { setup } = this, { variant, specularAA: aa } = frame, sparse = variant.interleavedGI;
+    const { setup } = this, { variant } = frame, sparse = variant.interleavedGI;
     const hooks = flow(frame.original);
     const receiver = frame.mixed ? uniform(0).onObjectUpdate(({ object, material }) =>
       setup.receives(object!, material!) ? 1 : 0).greaterThan(0) : null;
@@ -186,7 +189,7 @@ export class CameraLighting {
       return context({
         ...hooks,
         ...((shadows.used || moves) && { overrideNodes: overrides }),
-        ...(aa && { getTextureGradient: aa.getTextureGradient }),
+        ...(setup.textures && { getTextureBias: setup.textures.getTextureBias }),
         ...(setup.occlusion && !sparse && { ao: indirect.occlusion }),
         ...(setup.diffuse && !sparse && { indirectDiffuse: indirect.diffuse(diffuse.rgb.mul(diffuseVisibility)) }),
         ...(sparse && {

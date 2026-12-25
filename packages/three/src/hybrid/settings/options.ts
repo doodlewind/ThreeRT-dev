@@ -136,7 +136,7 @@ export interface HybridOptions {
   /** Use per-pixel material inputs for reflection rays when available.
    * Set false to use geometric normals and scalar roughness without the extra attachment. */
   reflectionGuide?: boolean;
-  /** Sample standard normal and roughness maps at the display footprint during temporal upscaling. */
+  /** Widen highlights by the relief of a normal map that a pixel of the display cannot show, during temporal upscaling. */
   specularAA?: boolean;
   /** Track reflection history separately in the temporal lighting filter. */
   reflectionDenoising?: boolean;

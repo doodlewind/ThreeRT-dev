@@ -10,6 +10,7 @@ import type { ReconstructionAPI, ReconstructionStatus } from "../../three-compat
 import { displayResolve } from "./resolve.ts";
 import { AttachmentResolve, canResolveAttachments } from "./attachments.ts";
 import { directPlan, type FramePlan } from "../view/frame-plan.ts";
+import { displayBias } from "../raster/texture-bias.ts";
 
 function halton(i: number, b: number) {
   let f = 1, s = 0;
@@ -100,6 +101,11 @@ export class Reconstruction {
     this.material.fragmentNode = textureLoad(this.mode === "off" ? this.single.texture : this.output, ivec2(screenCoordinate));
   }
 
+  /** Whether the display can be larger than the picture. */
+  get enlarges() {
+    return this.mode !== "off";
+  }
+
   get wantsMaterial() {
     return this.mode === "dlss-rr" || this.mode === "metalfx-denoised";
   }
@@ -156,6 +162,7 @@ export class Reconstruction {
     return {
       jitter: this.offset(provider,w,h,renew ? 0 : last,request?.jitter),
       joint: isJoint(provider?.method),
+      textureBias: provider ? displayBias(provider,w,h) : 0,
       resize, target, fallback,
       restart: cut || (renew && !resize),
       view: { key, size: [w,h], desired, renew, provider, preserve, redirect, request },

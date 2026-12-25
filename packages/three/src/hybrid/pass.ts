@@ -24,6 +24,7 @@ import { ViewRecording } from "./view/recording.ts";
 import { maskLayers } from "./view/shadow-channels.ts";
 import { reportBuilds, reportMaterials, reportSizes } from "./report.ts";
 import { SpecularAA } from "./raster/specular-aa.ts";
+import { TextureBias } from "./raster/texture-bias.ts";
 import { VisibilityPipelines } from "./pipelines.ts";
 import { reportVariant, signalSources, variantKey, visibilityVariant, type VariantSetup } from "./variant.ts";
 import type { VisibilityVariant, Batch } from "./view/program.ts";
@@ -77,7 +78,7 @@ export class VisibilityPass {
   private surface = surfaceLayout();
   private readonly retainedPrepass?: RetainedPrepass;
   private readonly normals = new NormalMaterials();
-  private readonly surfaceContext = new SurfaceContext();
+  private readonly surfaceContext: SurfaceContext;
   private readonly deformations: DeformationPass;
   private readonly effects = new RayEffects();
   private readonly particles: ParticlePass;
@@ -133,6 +134,7 @@ export class VisibilityPass {
   private readonly loops?: LightLoops;
   private readonly lighting: CameraLighting;
   private readonly specularAA?: SpecularAA;
+  private readonly textureBias?: TextureBias;
 
   constructor(
     renderer: THREE.WebGPURenderer,
@@ -180,7 +182,9 @@ export class VisibilityPass {
     if (plan.reconstruct) {
       if (options.specularAA && options.denoiser !== "oidn") this.specularAA = new SpecularAA();
       this.reconstruction = new Reconstruction(renderer, this.graph, rays, t => backend.get(t).texture, options);
+      if (this.reconstruction.enlarges) this.textureBias = new TextureBias();
     }
+    this.surfaceContext = new SurfaceContext(this.textureBias);
     if (plan.motion) {
       this.temporal = new TemporalFilter(
         device,
@@ -285,6 +289,7 @@ export class VisibilityPass {
       media: this.hits.media,
       writer: lightWriter,
       loops: this.loops,
+      textures: this.textureBias,
       grid: plan.grid,
       shadows: this.shadows,
       occlusion: params.occlusionSamples > 0 || !!this.bounce,
@@ -669,9 +674,9 @@ export class VisibilityPass {
   }
 
   /** Only a picture that will be enlarged has highlights finer than its pixels. */
-  private activeSpecularAA(original: Context, stats: HybridStats, { joint }: FramePlan) {
+  private activeSpecularAA(stats: HybridStats, { joint }: FramePlan) {
     const { specularAA: aa, size } = this;
-    return aa && !joint && stats.outputWidth && stats.outputHeight && SpecularAA.fits(flow(original)) &&
+    return aa && !joint && stats.outputWidth && stats.outputHeight &&
       aa.begin(size.x, size.y, stats.outputWidth, stats.outputHeight) ? aa : undefined;
   }
 
@@ -690,7 +695,8 @@ export class VisibilityPass {
     stats.visibleTriangles = !this.projected && !this.inspector?.visual && !!this.visible?.run(this.graph, camera, size.x, size.y);
     const { background, backgroundNode, matrixWorldAutoUpdate } = scene;
     const { autoClear, autoClearColor, autoClearDepth, contextNode, drawingPipeline } = renderer;
-    const specularAA = this.activeSpecularAA(contextNode, stats, plan);
+    this.textureBias?.begin(plan.textureBias);
+    const specularAA = this.activeSpecularAA(stats, plan);
     stats.specularAA = !!specularAA;
     const surfaces = this.surfaceContext.update(contextNode, specularAA);
     const restore = mutePrepassCallbacks(scene);

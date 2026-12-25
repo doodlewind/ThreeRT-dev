@@ -1,6 +1,6 @@
 // A moving mip boundary is easier to detect with a regular normal pattern.
 import * as T from "three/webgpu";
-import { clearcoatRoughness, context, output, roughness, vec4 } from "three/tsl";
+import { clearcoatRoughness, output, roughness, vec4 } from "three/tsl";
 import { createHybridPass } from "@threert/three/hybrid";
 declare const __threertGpuCanvas: HTMLCanvasElement;
 declare const __THREERT_SHOT_DIR__: string;
@@ -11,7 +11,6 @@ async function main() {
   const r = new T.WebGPURenderer({ canvas: __threertGpuCanvas, antialias: false });
   r.setSize(innerWidth, innerHeight, false);
   await r.init();
-  const saved = r.contextNode;
   const scene = new T.Scene();
   const cam = new T.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 20);
   cam.position.z = 4;
@@ -27,22 +26,19 @@ async function main() {
   const sun = new T.DirectionalLight(0xffffff, 2);
   sun.position.z = 3;
   scene.add(mesh, sun);
-  async function render(name: string, specularAA: boolean, renderScale = 0.5, override = false) {
+  async function render(name: string, specularAA: boolean, renderScale = 0.5) {
     const pass = createHybridPass(r, { denoiser: "temporal", upscaler: "temporal", renderScale,
       specularAA, reflectionSamples: 1, aoSamples: 0, diffuseSamples: 0, shadows: false });
-    if (override) r.contextNode = context({ getTextureGradient: () => null });
     await next();
     pass.render(scene, cam);
-    if (!pass.stats.active || pass.stats.specularAA !== (specularAA && renderScale < 1 && !override))
+    if (!pass.stats.active || pass.stats.specularAA !== (specularAA && renderScale < 1))
       throw Error(name + " unexpected sampling state");
     __native.sys.shot(__THREERT_SHOT_DIR__ + "/spec-aa-" + name + ".png");
     await next();
     pass.dispose();
-    r.contextNode = saved;
   }
   await render("off", false);
   await render("on", true);
-  await render("custom", true, 0.5, true);
   await render("native", false, 1);
   await render("full", true, 1);
   // Show the actual material widths, independent of light color and BRDF.

@@ -7,7 +7,9 @@ export interface FramePlan {
   readonly joint: boolean;
   /** Only the input size changes, so the last frame's surfaces and light carry over. */
   readonly resize: boolean;
+  /** Levels of detail that the textures gain because the picture is enlarged. */
+  readonly textureBias: number;
 }
 
 /** The scene is drawn into the caller's own target. */
-export const directPlan: FramePlan = Object.freeze({ jitter: [0, 0] as const, joint: false, resize: false });
+export const directPlan: FramePlan = Object.freeze({ jitter: [0, 0] as const, joint: false, resize: false, textureBias: 0 });
