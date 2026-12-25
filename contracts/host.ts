@@ -108,7 +108,7 @@ export function validateHost(raw: unknown, taken: ReadonlySet<string> = new Set(
   for (const [id, needs] of Object.entries(IMPLIES)) if (all.includes(id) && !all.includes(needs)) problems.push(`${id} needs ${needs}`);
   // Only a host that defines ids of its own may list ones the registry does not have, and never under ThreeRT's prefixes.
   for (const id of unknownCapabilities(all)) {
-    if (/^(input|display|frame|ui|audio|storage|widget)\./.test(id)) problems.push(`${id} is not a capability ThreeRT defines`);
+    if (/^(input|display|frame|ui|audio|storage|memory|widget)\./.test(id)) problems.push(`${id} is not a capability ThreeRT defines`);
   }
   const d = h.display.dynamicViewport;
   if (d && (d.min[0] > d.max[0] || d.min[1] > d.max[1])) problems.push("display.dynamicViewport: min is larger than max");

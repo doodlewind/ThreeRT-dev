@@ -1,6 +1,6 @@
 [package]
 name = "threert-system"
-description = "What a page learns from the system it runs on: random bytes, digests and the user's languages"
+description = "What a page learns from the system it runs on: random bytes, digests, the user's languages and the memory in use"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,6 +12,9 @@ getrandom = "0.4"
 sha1 = "0.10"
 sha2 = "0.10"
 sys-locale = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }
 
 [dev-dependencies]
 jsc = { package = "threert-jsc", path = "../jsc", features = ["jsc"] }

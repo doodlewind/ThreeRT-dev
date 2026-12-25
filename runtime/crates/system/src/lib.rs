@@ -1,5 +1,7 @@
 //! What a page learns from the system it runs on: random bytes and digests for its `crypto` (runtime/js/core/web.ts),
-//! and the languages the user reads (runtime/js/core/window.ts).
+//! the languages the user reads (runtime/js/core/window.ts), and the memory its process takes.
+
+mod memory;
 
 use std::sync::OnceLock;
 use std::sync::mpsc::{self, Sender};
@@ -15,8 +17,15 @@ pub fn languages() -> Vec<String> {
     sys_locale::get_locales().collect()
 }
 
-/// Mounts `randomBytes` and `digest` on `__native.sys`.
+/// Mounts `randomBytes`, `digest` and `memory` on `__native.sys`.
 pub fn install(c: Ctx, sys: Value) {
+    // (A system that does not tell has no `memory`.)
+    if memory::footprint().is_some() {
+        let o = c.object();
+        o.set(c, "features", c.array(&memory::FEATURES.iter().map(|f| c.str(f)).collect::<Vec<_>>()));
+        o.set(c, "footprint", c.function(|c, _, _| Ok(memory::footprint().map_or(c.null(), |bytes| c.num(bytes as f64)))));
+        sys.set(c, "memory", o);
+    }
     sys.set(
         c,
         "randomBytes",
@@ -122,6 +131,10 @@ mod tests {
         let random = read("random");
         let (a, b) = random.split_once(',').unwrap();
         assert!(a.len() == 32 && a != b && a != "0".repeat(32), "{random}");
+        // A page can hold a number against what it makes: here, in one process, only that there is one.
+        if cfg!(any(target_os = "macos", target_os = "windows", target_os = "linux")) {
+            assert_eq!(read("sys.memory.features[0] + (sys.memory.footprint() > 1e6)"), "footprinttrue");
+        }
         for bad in ["sys.digest('MD5', new Uint8Array(), () => {})", "sys.digest('SHA-1', 'abc', () => {})", "sys.randomBytes('abc')"] {
             assert!(c.eval(bad, "bad.js").is_err(), "{bad}");
         }

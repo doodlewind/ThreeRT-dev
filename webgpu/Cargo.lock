@@ -4059,6 +4059,7 @@ dependencies = [
  "sys-locale",
  "threert-jsc",
  "threert-rt",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

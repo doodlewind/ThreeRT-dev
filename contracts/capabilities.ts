@@ -33,6 +33,10 @@ export const CAPABILITIES = {
   "audio.output": "Web Audio reaches a loudspeaker",
   "storage.persistent": "localStorage is there on the next visit",
 
+  // ---- What the page can know of its own weight (ThreeRT.memory)
+  "memory.footprint": "ThreeRT.memory.footprint() says how much memory the page's process takes, as the system counts it",
+  "memory.footprint.gpu": "that number has in it what the GPU holds for the page",
+
   // ---- A thing on the desktop (docs/WIDGETS.md, ThreeRT.widget)
   "widget.shape": "the page says where its thing is; the rest of its rectangle belongs to what lies behind",
   "widget.move": "the thing can be picked up and put down; its place is kept",
@@ -52,6 +56,7 @@ export const CAPABILITY_RE = /^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$/;
 /** An id that makes no sense without another one. */
 export const IMPLIES: Partial<Record<KnownCapability, KnownCapability>> = {
   "input.touch.auxiliary": "display.auxiliary",
+  "memory.footprint.gpu": "memory.footprint",
 };
 
 /** The ids of a list that nobody can mean: misspelt, or ThreeRT's own prefix with a name it does not define. */
