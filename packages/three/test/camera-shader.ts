@@ -3,7 +3,7 @@ import { context } from "three/tsl";
 
 /** Builds the fragment shader of a material on the CPU, with the overrides the camera pass installs. */
 export function cameraShader(material: T.NodeMaterial, sources: T.Light[], overrides: (lights: T.LightsNode) => Map<T.Node, unknown>,
-  receiveShadow = false) {
+  receiveShadow = false, environment?: T.Node<"vec3">) {
   const mesh = new T.Mesh(new T.PlaneGeometry(), material);
   const target = new T.RenderTarget(1, 1);
   const renderer = new T.WebGPURenderer({ canvas: { width: 1, height: 1, style: {} } as HTMLCanvasElement });
@@ -22,6 +22,7 @@ export function cameraShader(material: T.NodeMaterial, sources: T.Light[], overr
     builder.camera = new T.PerspectiveCamera();
     builder.scene = new T.Scene();
     builder.lightsNode = lights;
+    if (environment) Object.assign(builder, { environmentNode: environment });
     Object.assign(builder.context, (node as unknown as { value: object }).value);
     builder.build();
     return builder.fragmentShader;

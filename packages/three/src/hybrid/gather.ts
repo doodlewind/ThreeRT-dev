@@ -47,7 +47,8 @@ import {
 } from "./scene/instances.ts";
 import { ShadowSet } from "./lights/shadow-set.ts";
 import { castsShadow, isDirectLight, isDistant, knownReach, sunOf, type DirectLight as Light } from "./lights/lights.ts";
-import { ownsEnvironment, reflectionInput, supportsAlbedo, untracedEnvironment } from "./view/receiver.ts";
+import { reflectionInput, reflectivePane, sharpPane, supportsAlbedo, untracedEnvironment } from "./view/receiver.ts";
+import type { Panes } from "./raster/panes.ts";
 import { type BounceMaterials, missingCoverage } from "./tracing/bounce.ts";
 
 type EffectObject = THREE.Sprite | THREE.Points | THREE.Mesh | THREE.Line;
@@ -223,7 +224,7 @@ export class SceneDraws {
   private readonly receivers = new Map<THREE.Object3D, THREE.Material | Set<THREE.Material>>();
   readonly reflectionSurfaces = new Set<THREE.Material>();
   readonly albedoSurfaces = new Set<THREE.Material>();
-  private readonly panes = new Map<THREE.Object3D, Set<THREE.Material>>();
+  readonly panes: Panes = { draws: new Map(), mapped: new Set() };
   private readonly selection = new ShadowSet();
   // Preserve the candidate list only for oversubscribed views. The material
   // graph sees the candidates, while the ray passes keep the selected list.
@@ -257,10 +258,6 @@ export class SceneDraws {
     return selection instanceof Set ? selection.has(material) : selection === material;
   }
 
-  thinReceiver(object: THREE.Object3D, material: THREE.Material) {
-    return this.panes.get(object)?.has(material) === true;
-  }
-
   collect(scene: THREE.Scene, camera: THREE.Camera, view: View) {
     const { renderer, rays, motion } = this.input;
     const { hits, effects, particles, lights, params, inspector, stats, preview, routed } = view;
@@ -276,7 +273,8 @@ export class SceneDraws {
       this.receivers.clear();
       this.reflectionSurfaces.clear();
       this.albedoSurfaces.clear();
-      this.panes.clear();
+      this.panes.draws.clear();
+      this.panes.mapped.clear();
       this.visible.length = 0;
       motion?.begin(cut);
       if (cut || motion?.renewed) {
@@ -725,6 +723,20 @@ export class SceneDraws {
     return true;
   }
 
+  private addPanes({ stats, preview, untracedEnvironment }: View, o: THREE.Mesh, parts: readonly Part[]) {
+    const { draws, mapped } = this.panes;
+    for (const { material } of parts) {
+      const sharp = reflectivePane(material, !!untracedEnvironment) && sharpPane(material, o);
+      if (!sharp) continue;
+      stats.thinReflections = true;
+      if (preview) return;
+      const selected = draws.get(o);
+      if (selected) selected.add(material);
+      else draws.set(o, new Set([material]));
+      if (sharp === "some") mapped.add(material);
+    }
+  }
+
   private addGroup(
     view: View,
     o: THREE.Mesh,
@@ -754,23 +766,6 @@ export class SceneDraws {
       decals,
       triangles,
     } = selection;
-    // The camera still composites the original transparent draw. Only
-    // collect rigid, alpha-blended standard materials with an unmodified
-    // lighting graph. Physical transmission has its own optical path.
-    if (layers && this.input.traceReflections && !shadowOnly && !animated && !effect && !batch) {
-      for (const {layer, material} of parts) {
-        const m = material as Surface;
-        if (layer !== "normal" || material.userData.threeRTThinReflection !== true ||
-            !(material as THREE.MeshStandardMaterial).isMeshStandardMaterial || m.positionNode || m.displacementMap || m.lightsNode ||
-            ownsEnvironment(m, !!view.untracedEnvironment) || m.opacity <= 0) continue;
-        stats.thinReflections = true;
-        if (!preview) {
-          let selected = this.panes.get(o);
-          if (!selected) this.panes.set(o, selected = new Set());
-          selected.add(material);
-        }
-      }
-    }
     if (!preview && opaque && !shadowOnly) {
       if (!split && parts.length === 1) meshes.set(o, parts[0].material);
       else {
@@ -839,6 +834,8 @@ export class SceneDraws {
         if (colorMorph && part.material.vertexColors) part.diagnostic?.compiled.push("morphColor");
       }
     }
+    // The camera still draws the see-through surface itself. This only finds the light for its reflection.
+    if ((layers || glass) && this.input.traceReflections && !shadowOnly && !effect && !batch) this.addPanes(view, o, parts);
     if (preview ? track : deformed?.track) view.vertexMotion = true;
     const participates = mask !== 0;
     // A shadow projection replaces positionNode in local space. It must

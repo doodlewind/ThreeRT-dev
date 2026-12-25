@@ -48,7 +48,8 @@ await renderer.setAnimationLoop(()=>{
   const step=Math.floor(frameId/stride)%9;
   orange.emissiveIntensity=blue.emissiveIntensity=step===0?0:18;
   shutter.position.y=step===2?1.4:8;
-  pane.roughness=step===3?0.46:0.045;
+  // The rays are for sharp reflections. Rougher glass has the environment, and here there is none.
+  pane.roughness=step===3?0.3:step===7?0.5:0.045;
   front.position.x=step===5?0:9;
   wall.visible=step!==6;
   // Restore the same reflection with the glass inside a render bundle.
@@ -58,19 +59,14 @@ await renderer.setAnimationLoop(()=>{
     bundle.add(glass);
     scene.add(bundle);
   }
-  const enabled=step!==7;
-  if(pane.userData.threeRTThinReflection!==enabled){
-    pane.userData.threeRTThinReflection=enabled;
-    pane.needsUpdate=true;
-  }
   controls.setIndirectSpecularVisible?.(step!==4);
   renderer.render(scene,camera);
   if(capture && frameId%stride===stride-2) {
     const stats=controls.getHybridStats?.();
-    if(!stats?.active || stats.skippedMeshes || stats.rasterReason || stats.thinReflections!==enabled) throw Error(JSON.stringify(stats));
+    if(!stats?.active || stats.skippedMeshes || stats.rasterReason || !stats.thinReflections) throw Error(JSON.stringify(stats));
     if(emitter.position.z<=camera.position.z || shutter.position.z<=camera.position.z) throw Error("Invalid off-screen source");
     __native.sys.shot(capture.directory+"/0"+step+".png");
-    console.log("glass",step,!!stats.thinReflections,stats.movingInstances);
+    console.log("glass",step,stats.movingInstances);
   }
   frameId++;
 });

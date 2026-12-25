@@ -184,21 +184,9 @@ function inspect(graph: T.Node, revision: number) {
   return safe;
 }
 
-// Camera reception is independent of how other rays shade this same mesh.
-export type ReflectionInput = "none" | "zero" | "scalar" | "surface" | "fallback";
-
-export function reflectionInput(
-  material: T.Material,
-  untracedEnvironment = false,
-  object?: T.Object3D
-): ReflectionInput {
-  const m = material as Surface;
-  if (!cameraReflection(m, untracedEnvironment) || m.fragmentNode) return "none";
-  if (m.contextNode && flow(m.contextNode).getOutput) return "none";
-  if (!standardVariants(m, object)) return "fallback";
-  if (unitRoughness(m)) return "zero";
-  if (!standardResponse(m)) return "fallback";
-  const mapped =
+// What a standard material reads anew at each pixel for its gloss.
+function mappedGloss(m: Surface) {
+  return (
     m.roughnessMap ||
     m.roughnessNode ||
     m.metalnessMap ||
@@ -213,8 +201,48 @@ export function reflectionInput(
     m.specularColorMap ||
     m.specularIntensityNode ||
     m.specularColorNode ||
-    m.iorNode;
-  if (!mapped) return "scalar";
+    m.iorNode
+  );
+}
+
+/** The limit of a sharp reflection. Of a rougher surface it is too blurred to be worth rays of its own. */
+export const sharpGloss = 0.4;
+
+/** A see-through surface that takes its reflection from the rays, where they have one. It says nothing about the
+ * roughness, which can change without a new shader. */
+export function reflectivePane(material: T.Material, untracedEnvironment: boolean) {
+  const m = material as Surface;
+  return !!m.isMeshStandardMaterial && !m.fragmentNode && !m.lightsNode && m.depthTest && m.colorWrite &&
+    (m.transmission > 0 || !!m.transmissionNode || (m.transparent && m.blending === T.NormalBlending)) &&
+    !ownsEnvironment(m, untracedEnvironment);
+}
+
+/** Whether it has sharp spots now, and whether only its pixels can tell where. */
+export function sharpPane(material: T.Material, object?: T.Object3D): "all" | "some" | undefined {
+  const m = material as Surface;
+  if (m.opacity <= 0) return;
+  const covers = m.map || m.alphaMap || m.vertexColors || m.colorNode || m.opacityNode || m.alphaTestNode || m.maskNode;
+  if ((covers || mappedGloss(m)) && standardVariants(m, object) && standardResponse(m) && repeatableInputs(m) &&
+      (!m.isNodeMaterial || coverageNodes.every(slot => !m[slot] || canRepeat(m[slot], m.version)))) {
+    if (m.roughnessMap || m.roughnessNode || m.clearcoat > 0 || m.clearcoatNode || m.roughness < sharpGloss) return "some";
+  } else if (receiverRoughness(m) < sharpGloss) return "all";
+}
+
+// Camera reception is independent of how other rays shade this same mesh.
+export type ReflectionInput = "none" | "zero" | "scalar" | "surface" | "fallback";
+
+export function reflectionInput(
+  material: T.Material,
+  untracedEnvironment = false,
+  object?: T.Object3D
+): ReflectionInput {
+  const m = material as Surface;
+  if (!cameraReflection(m, untracedEnvironment) || m.fragmentNode) return "none";
+  if (m.contextNode && flow(m.contextNode).getOutput) return "none";
+  if (!standardVariants(m, object)) return "fallback";
+  if (unitRoughness(m)) return "zero";
+  if (!standardResponse(m)) return "fallback";
+  if (!mappedGloss(m)) return "scalar";
   return repeatableInputs(m) ? "surface" : "fallback";
 }
 
@@ -358,6 +386,7 @@ const physicalMaps = [
   "specularColorMap",
 ] as const;
 const nodes = ["colorNode", "roughnessNode", "metalnessNode", "normalNode"] as const;
+const coverageNodes = ["opacityNode", "alphaTestNode", "maskNode"] as const;
 const physicalNodes = [
   ...nodes,
   "clearcoatNode",

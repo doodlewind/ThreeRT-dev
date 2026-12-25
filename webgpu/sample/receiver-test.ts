@@ -446,9 +446,9 @@ async function main() {
   const pane = paint.clone();
   pane.transparent = true;
   pane.opacity = 0.85;
-  pane.userData.threeRTThinReflection = true;
   await draw("paint-thin", pane, false, traced);
   check(traced.stats.thinReflections, "missing thin reflection");
+  await draw("paint-glass", new T.MeshPhysicalMaterial({ color: 0, roughness: 0.06, transmission: 1 }), false, traced);
   // With a tint only the rays know the color of the sky. The coat must reflect the same as a pane and as a solid.
   scene.userData.threeRTEnvironmentTint = new T.Color(0.25, 1, 1);
   await draw("paint-tinted", paint, true, traced);
@@ -462,10 +462,14 @@ async function main() {
   const front = new T.Mesh(mirror.geometry, new T.MeshStandardMaterial({
     color: 0, metalness: 1, roughness: 0.06, transparent: true, opacity: 0.01, depthWrite: false,
   }));
-  front.material.userData.threeRTThinReflection = true;
   front.position.z = 0.5;
   scene.add(front);
   await draw("paint-deeper", sheet, false, traced);
+  // One that is rough all over leaves the rays to the pane behind it, even if only its map tells.
+  front.material.roughness = 1;
+  front.material.roughnessMap = texels(255);
+  front.material.needsUpdate = true;
+  await draw("paint-behind", sheet, false, traced);
   scene.remove(front, ambient);
   delete scene.userData.threeRTEnvironmentTint;
   traced.dispose();

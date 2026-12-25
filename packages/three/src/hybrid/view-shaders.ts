@@ -36,7 +36,8 @@ export function viewShaders(view: ViewProgram, plan: Pick<ReturnType<typeof plan
       ...(view.reflectionDenoising ? ["filterReflections"] as const : view.probes ? ["mixReflections"] as const : []));
     if (view.probes) add("gloss history", glossHistoryWGSL(view), "accumulateGloss");
   }
-  if (view.thinReflections && plan.resolve) add("pane filter", thinFilterWGSL(view), "thinHorizontal", "thinVertical");
+  // It makes the roughness of the glass, also without a denoiser.
+  if (view.thinReflections) add("pane filter", thinFilterWGSL(view), "thinHorizontal", "thinVertical");
   if (view.radianceCache) add("radiance cache", cellRaysWGSL(view), ...radianceEntries);
   if (view.probes) add("probes", probeRaysWGSL(view), ...probeEntries);
   // Queue the most expensive one last.

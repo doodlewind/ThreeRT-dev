@@ -93,7 +93,8 @@ ${!queues ? `
         selected = sample.selected;
         h = normalize(view+d);
       } else {
-        if (rough > MIRROR_WIDTH || mirrors > 1u || params.historyLimit != 0u) {
+        // A width of zero asks for the mirror direction itself.
+        if (rough > MIRROR_WIDTH || mirrors > 1u || (width > 0.0 && params.historyLimit != 0u)) {
           h = sample_vndf(view,glossyFrame,a,point.x,point.y);
         }
         d = reflect(-view,h);

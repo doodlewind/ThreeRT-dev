@@ -11,7 +11,7 @@ import type { HitMedia } from "../materials/media.ts";
 import type { MeshletVelocity } from "./meshlet.ts";
 import { KeepLookup } from "./overrides.ts";
 import type { PaneReflections } from "./panes.ts";
-import { mapRadiance, ownsEnvironment, replaceRadiance, untracedEnvironment } from "../view/receiver.ts";
+import { mapRadiance, ownsEnvironment, reflectivePane, replaceRadiance, untracedEnvironment } from "../view/receiver.ts";
 import type { Surface } from "../scene/sections.ts";
 import type { ShadowMask } from "../lighting/shadow-mask.ts";
 import type { SkyTint } from "./sky-tint.ts";
@@ -103,6 +103,8 @@ export interface CameraLightingFrame {
   variant: VisibilityVariant;
   /** Rays that miss see the environment. */
   environment: boolean;
+  /** Glass can get its reflection from the rays, whether or not there is any now. */
+  glass: boolean;
   /** One draw can hold surfaces with and without light from the rays. */
   mixed: boolean;
   meshlets: boolean;
@@ -154,7 +156,7 @@ export class CameraLighting {
     const lights = routed ? candidates : frame.lights;
     const poses = frame.velocity?.finish();
     const key = [
-      original.version, frame.environment, this.setup.media.cameraCount, variant.scattering, variant.thinReflections, variant.colored, variant.extraShadows,
+      original.version, frame.environment, this.setup.media.cameraCount, variant.scattering, frame.glass, variant.colored, variant.extraShadows,
       variant.interleavedGI, routed, poses?.id, frame.meshlets, frame.mixed, !!frame.specularAA, frame.directSpecular, ...lights.map(light => light.id),
     ].join();
     if (!this.contexts || original !== this.previous || this.key !== key) {
@@ -216,7 +218,7 @@ export class CameraLighting {
     };
     const direct = { radius: writer.finiteLightSpecular ? writer.lampRadius : undefined, visible: directSpecular, filter: aa };
     // The light list of a material is where its lighting can change as a whole.
-    const lists = !!aa || !directSpecular || !!loops || direct.radius !== undefined || variant.thinReflections || sparse;
+    const lists = !!aa || !directSpecular || !!loops || direct.radius !== undefined || frame.glass || sparse;
     const loop = loops && {
       of: (list: THREE.LightsNode) => loops.of(list),
       shadow: (b: Builder, slot: THREE.Node<"int">) => {
@@ -242,7 +244,8 @@ export class CameraLighting {
       private light(node: THREE.Node) {
         if (!lists || !(node instanceof THREE.LightsNode)) return;
         return (b: Builder): THREE.Node => {
-          const pane = variant.thinReflections && panes.accepts(b.object, b.material);
+          // All of it looks for one, because a change of its roughness makes no new shader.
+          const pane = frame.glass && reflectivePane(b.material, untracedEnvironment(b.scene, frame.environment));
           if (pane) panes.light(b, grid.reflection === 2, specularVisibility);
           // Where Three's environment map still gives the gloss, it shows the sky the rays see.
           if (frame.environment && (pane || (sparse && traced(b)))) skyTint.apply(b, pane ? null : receiver);

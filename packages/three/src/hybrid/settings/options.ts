@@ -296,7 +296,7 @@ export interface HybridStats {
   materialWarmupMs: number;
   /** Single scattering from bounded sources, up to the first visible surface. */
   fogScattering: boolean;
-  /** The nearest opt-in alpha-blended surface has a separate glossy guide. */
+  /** Rays look for the reflection in the nearest sharp see-through surface. */
   thinReflections: boolean;
   volumes: number;
   skippedVolumes: number;

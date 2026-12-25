@@ -126,7 +126,7 @@ export class VisibilityPass {
   private readonly chunks?: RayChunks;
   // One for each effect, with its textures and its passes.
   private readonly interleaved: InterleavedRays;
-  private readonly panes = new PaneReflections((object, material) => this.draws.thinReceiver(object, material));
+  private readonly panes = new PaneReflections();
   private readonly fog = new FogLight();
   private readonly mask = new ShadowMask();
   private readonly maxShadowLights: number;
@@ -339,6 +339,12 @@ export class VisibilityPass {
     return !!this.diffuseRays && !!this.params.reflectionRays;
   }
 
+  /** Whether glass can get its reflection from the rays. A joint provider and the reflections of the last picture know
+   * only the solid surfaces. */
+  private tracesGlass(plan: FramePlan) {
+    return this.traceGloss && !this.reflections && !plan.joint;
+  }
+
   /** The program of a view, and the switches it is built with. */
   private variant(hits: BounceMaterials, stats: HybridStats, plan: FramePlan, surface: { origins: boolean; vertexMotion: boolean } = this.surface, groups?: boolean) {
     const variant = visibilityVariant(this.setup, {
@@ -513,8 +519,9 @@ export class VisibilityPass {
     const extra = Number(view.hits.tintedShadows && stats.lights > 0);
     // Only request both sampled bindings together. A device at its limit
     // keeps ordinary raster reflections without losing any scene maps.
-    stats.thinReflections &&= this.traceGloss && !this.reflections && !plan.joint &&
-      !scene.environmentNode &&
+    if (!preview) this.panes.used ||= stats.thinReflections;
+    stats.thinReflections ||= this.panes.used;
+    stats.thinReflections &&= this.tracesGlass(plan) &&
       this.device.limits.maxStorageTexturesPerShaderStage >= 4 + extra + Number(view.hits.media.scattering) &&
       view.hits.textures.reserveGuides(Number(origins) + Number(guide) + this.samplingPlan.historyTextures);
     if (!preview) {
@@ -727,7 +734,7 @@ export class VisibilityPass {
       }
       if (stats.thinReflections) {
         if (this.projected) renderer.drawingPipeline = drawingPipeline;
-        this.panes.draw(renderer, scene, camera, size.x, size.y, this.hits.discards);
+        this.panes.draw(renderer, camera, size.x, size.y, this.draws.panes, this.hits.discards, this.deformations);
       }
     } finally {
       restore?.();
@@ -867,6 +874,8 @@ export class VisibilityPass {
       coverageList: receivers, rayCounts, radiance: cache, ...probes,
     };
 
+    if (!variant.thinReflections) this.panes.clear();
+
     // The shadows take the occlusion of the same cells along, which has rays of its own.
     const occlusion = (name: string, width: number, height: number): Resources => {
       const open = batch.traceOcclusion && graph.createTexture({ name, width, height, format: "r32float" });
@@ -897,13 +906,14 @@ export class VisibilityPass {
     stats.screenProbeBytes = this.probes?.bytes ?? 0;
   }
 
-  private context(original: Context, rasterShadows: boolean) {
+  private context(original: Context, rasterShadows: boolean, glass: boolean) {
     return this.lighting.update({
       original,
       lights: this.lights,
       candidates: this.draws.shadowCandidates,
       variant: this.current!.variant,
       environment: this.params.environment !== 0,
+      glass,
       mixed: this.guides.mixed,
       meshlets: !!this.projected,
       directSpecular: this.directSpecular,
@@ -1095,8 +1105,9 @@ export class VisibilityPass {
         renderer.setMRT(this.singleOutput);
       }
       this.loops?.update(camera, this.lights, this.gbuffer);
-      if (this.current!.variant.interleavedGI || stats.thinReflections) this.skyTint.update(this.params);
-      renderer.contextNode = this.context(original, enabled);
+      const glass = this.tracesGlass(plan);
+      if (this.current!.variant.interleavedGI || glass) this.skyTint.update(this.params);
+      renderer.contextNode = this.context(original, enabled, glass);
       const before = this.warmup?.prepared ?? 0;
       if (this.projected) renderer.drawingPipeline = this.projected;
       else renderer.setRenderObjectFunction(this.stage(scene, camera, stats, lit, true));

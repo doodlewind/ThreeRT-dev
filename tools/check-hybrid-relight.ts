@@ -120,7 +120,7 @@ const panes=capture(build("relight-glass"),"glass","glass");
 const glass=panes.map(image=>red(image,0.482,0.475,0.518,0.525));
 const stripe=panes.map(image=>red(image,0.405,0.48,0.415,0.52));
 assert.ok([1,6,8].every(i=>glass[i]>140),"Expected a reflected source behind the camera, including against the sky");
-assert.ok([0,2,4,7].every(i=>glass[i]<3),"Reflection leaked through a shutter or remained when disabled");
+assert.ok([0,2,4,7].every(i=>glass[i]<3),"Reflection leaked through a shutter, remained when disabled or on rough glass");
 assert.ok(glass[3]>5 && glass[3]<glass[1]/2,"Roughness failed to broaden the reflected lobe");
 assert.ok(glass[5]<80 && stripe[5]>50,"Foreground geometry must occlude only its own part of the reflection");
 // Direction and strength of a *change* in the blocked wall. The measured
