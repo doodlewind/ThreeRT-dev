@@ -1,0 +1,15 @@
+{
+  "name": "Desk Clock",
+  "id": "com.example.deskclock",
+  "version": "1.0.0",
+  "build": 1,
+  "entry": "src/main.ts",
+  "icon": "icon.png",
+  "hosts": ["macos-widget"],
+  "viewport": { "fixed": [320, 340] },
+  "requires": ["display.clear", "widget.shape"],
+  "enhances": ["widget.menu", "storage.persistent"],
+  "input": {
+    "keyboard": { "needs": ["input.pointer"] }
+  }
+}

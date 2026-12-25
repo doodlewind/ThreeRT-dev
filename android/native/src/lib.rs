@@ -205,6 +205,8 @@ thread_local! {
     static PUMP_TIMERS: Cell<bool> = const { Cell::new(false) };
     static WAKE_AT: Cell<f64> = const { Cell::new(f64::INFINITY) };
     static FRAME: Cell<bool> = const { Cell::new(false) };
+    /// Nobody can see the page: its timers and sounds go on, its animation frames wait, as in a browser's hidden tab.
+    static COVERED: Cell<bool> = const { Cell::new(false) };
 }
 
 fn post(message: String) -> Result<(), String> {
@@ -406,6 +408,16 @@ fn drain_completions(c: Ctx) -> Result<bool, String> {
     Ok(FRAME.get() || WAKE_AT.get().is_finite())
 }
 
+/// How long the page can be left alone, in milliseconds: 0 when it asked for a frame or has something to finish,
+/// infinity when nothing is planned and only an event or the waker (`rt::set_waker`) can bring something.
+#[cfg_attr(target_os = "android", allow(dead_code))]
+fn rest() -> f64 {
+    if (FRAME.get() && !COVERED.get()) || rt::queued() || webgpu::pending_window_frame() || webgpu::waiting() {
+        return 0.0;
+    }
+    (WAKE_AT.get() - rt::page_now()).max(0.0)
+}
+
 fn advance(c: Ctx, timestamp: f64) -> Result<(), String> {
     #[cfg(target_os = "android")]
     trace::stage("completions");
@@ -426,7 +438,7 @@ fn advance(c: Ctx, timestamp: f64) -> Result<(), String> {
             if turn - now >= 2.0 || WAKE_AT.get() > turn { break; }
         }
     }
-    if FRAME.replace(false) {
+    if !COVERED.get() && FRAME.replace(false) {
         #[cfg(target_os = "android")]
         trace::stage("requestAnimationFrame");
         call(c, "frame", &[c.num(timestamp)])?;
@@ -445,6 +457,37 @@ mod tests {
             extra_features: wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_page_says_how_long_it_can_be_left_alone() {
+        let _guard = JS_THREAD.lock().unwrap();
+        let cx = jsc::Context::new("rest");
+        let c = cx.ctx();
+        install(c, &serde_json::json!({}), "globalThis.__rt={boot(){},timers(){},frame(){}}").unwrap();
+        assert_eq!(rest(), f64::INFINITY);
+        c.eval("__native.sys.wakeAt(__native.sys.now()+5000)", "timer.js").unwrap();
+        assert!((4000.0..=5000.0).contains(&rest()), "{}", rest());
+        c.eval("__native.sys.requestFrame()", "frame.js").unwrap();
+        assert_eq!(rest(), 0.0);
+        advance(c, 1.0).unwrap();
+        assert!(rest() > 4000.0);
+        rt::post(|| {});
+        assert_eq!(rest(), 0.0);
+        advance(c, 2.0).unwrap();
+        c.eval("__native.sys.wakeAt(Infinity)", "never.js").unwrap();
+        assert_eq!(rest(), f64::INFINITY);
+        // Out of sight, a frame waits without anybody being kept awake for it.
+        COVERED.set(true);
+        c.eval("frames=0; __rt.frame=()=>{frames++}; __native.sys.requestFrame()", "covered.js").unwrap();
+        assert_eq!(rest(), f64::INFINITY);
+        advance(c, 3.0).unwrap();
+        assert_eq!(c.eval("String(frames)", "count.js").unwrap().to_string(c), "0");
+        COVERED.set(false);
+        assert_eq!(rest(), 0.0);
+        advance(c, 4.0).unwrap();
+        assert_eq!(c.eval("String(frames)", "count.js").unwrap().to_string(c), "1");
+        rt::reset_page();
     }
 
     #[test]

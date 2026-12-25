@@ -1,0 +1,11 @@
+{
+  "format": "threert-host/1",
+  "id": "ios",
+  "about": "ThreeRT for iPhone and the apps of threert build ios (iphone, ios).",
+  "platform": "ios",
+  "form": "takeover",
+  "display": { "logicalViewports": [[960, 540]] },
+  "renderers": ["webgpu", "hybrid"],
+  "capabilities": ["input.touch", "audio.output", "storage.persistent"],
+  "varies": ["ui.html", "input.buttons", "input.analog.left", "input.analog.right"]
+}

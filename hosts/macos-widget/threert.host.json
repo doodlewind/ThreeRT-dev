@@ -1,0 +1,29 @@
+{
+  "format": "threert-host/1",
+  "id": "macos-widget",
+  "about": "A thing on the Mac's desktop without a window around it: threert build macos (macos/Widget).",
+  "platform": "macos",
+  "form": "widget",
+  "display": {
+    "logicalViewports": [[480, 480]],
+    "dynamicViewport": { "min": [48, 48], "max": [1920, 1200] }
+  },
+  "renderers": ["webgpu"],
+  "capabilities": [
+    "input.pointer",
+    "input.text",
+    "display.viewport.live",
+    "display.clear",
+    "frame.demand",
+    "ui.html",
+    "audio.output",
+    "storage.persistent",
+    "widget.shape",
+    "widget.move",
+    "widget.scale",
+    "widget.level",
+    "widget.menu",
+    "widget.near",
+    "widget.drop"
+  ]
+}

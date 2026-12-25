@@ -1,0 +1,171 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/meshy-dev/ThreeRT/main/contracts/schema/threert-host-1.json",
+  "title": "ThreeRT host contract, format 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "id",
+    "platform",
+    "form",
+    "display",
+    "renderers",
+    "capabilities"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "format": {
+      "const": "threert-host/1"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+      "description": "lowercase words with hyphens"
+    },
+    "about": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "platform": {
+      "enum": [
+        "macos",
+        "windows",
+        "ios",
+        "android",
+        "linux",
+        "web",
+        "any"
+      ]
+    },
+    "form": {
+      "enum": [
+        "takeover",
+        "window",
+        "widget",
+        "embedded"
+      ]
+    },
+    "display": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "logicalViewports"
+      ],
+      "properties": {
+        "logicalViewports": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 16384
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "dynamicViewport": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "min",
+            "max"
+          ],
+          "properties": {
+            "min": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 16384
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "max": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 16384
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          }
+        }
+      }
+    },
+    "renderers": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "webgpu",
+          "hybrid"
+        ]
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9]*(\\.[a-z][a-z0-9]*)+$",
+        "description": "a capability id such as input.pointer"
+      },
+      "uniqueItems": true
+    },
+    "varies": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9]*(\\.[a-z][a-z0-9]*)+$",
+        "description": "a capability id such as input.pointer"
+      },
+      "uniqueItems": true
+    },
+    "sections": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z][a-zA-Z0-9]{1,31}$",
+        "description": "a name such as song"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema"
+        ],
+        "properties": {
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!\\.{0,2}/)(?!.*/\\.{0,2}/)[^\\\\:%?#]+\\.json$",
+                "description": "the path of a JSON Schema beside the contract or below it"
+              },
+              {
+                "type": "object"
+              }
+            ]
+          },
+          "in": {
+            "enum": [
+              "project",
+              "collection"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

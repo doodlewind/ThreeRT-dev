@@ -1,5 +1,6 @@
 // Code runs in ThreeRT's per-page JavaScriptCore realm. Publisher HTML supplies
 // markup and JSON. Only digest-checked scripts are executable.
+import { afterTurns } from './demand.ts';
 import { applyGamepadKeycaps, applyPageQuality, installPageScripts } from './page-scripts.ts';
 import { installDocument } from './dom.ts';
 import { installRenderer } from './renderer.ts';
@@ -53,7 +54,8 @@ async function start(modules:Modules, coarsePointer:boolean){
   addEventListener('unhandledrejection',e=>fail((e as PromiseRejectionEvent).reason));
   status('Preparing WebGPU');
   // Don't spin the render thread on idle menus. Timers live and die with this realm.
-  setInterval(()=>{
+  if(host.__boot.demand)afterTurns(host,()=>dom.flush(performance.now()),dom.changed);
+  else setInterval(()=>{
     dom.flush(performance.now());
     checkTrial();
   },84);

@@ -13,6 +13,7 @@
 //   {type:"pointerLock", active}                     the window grabbed (or released) the cursor
 // Messages to the shell: {type:"cursor", grab}. The ray tracing switch is not
 // desktop-only: dom.ts answers it for every client (ThreeRT for iPhone too).
+import {sessionBoot} from './launch.ts';
 import { installPointerLock } from '../../webgpu/entry/pointer-lock.ts';
 
 interface Dom {
@@ -34,7 +35,8 @@ export function installDesktopInput(dom:Dom,post:(message:object)=>void){
   const mods={shiftKey:false,ctrlKey:false,altKey:false,metaKey:false};
   const at={clientX:0,clientY:0,screenX:0,screenY:0};
   let buttons=0;
-  setInterval(()=>lock.check(),250);
+  // (A host that rests between frames has no pointer lock to watch.)
+  if(!sessionBoot?.demand)setInterval(()=>lock.check(),250);
   addEventListener('blur',()=>{buttons=0;});
 
   function fire(target:any,type:string,init:Record<string,unknown>){

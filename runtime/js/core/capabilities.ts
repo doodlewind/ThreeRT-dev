@@ -194,9 +194,24 @@ export interface ThreeRTCapabilitiesSnapshot {
   readonly network: readonly NetworkFeature[];
 }
 
+/**
+ * What runs the page (docs/HOSTS.md): the id of its contract, how it shows a page, and the capabilities it has here and
+ * now. Ids are in contracts/capabilities.ts, or the host's own.
+ */
+export interface HostInfo {
+  readonly id: string;
+  readonly platform: PlatformId;
+  readonly form: "takeover" | "window" | "widget" | "embedded";
+  readonly capabilities: readonly string[];
+}
+
 export interface ThreeRTRuntimeAPI {
   readonly version: 1;
   readonly capabilities: ThreeRTCapabilitiesSnapshot;
+  readonly host: HostInfo;
+  /** Whether the host has a capability: `ThreeRT.has("widget.shape")`. */
+  has(capability: string): boolean;
+  setHost(host: HostInfo): void;
   setPlatform(platform: PlatformId): void;
   setComputeCapabilities(caps: ComputeCapabilities): void;
   setAudioFeatures(features: readonly AudioFeature[]): void;
@@ -370,6 +385,7 @@ export function createThreeRTRuntime(initialPlatform?: PlatformId): ThreeRTRunti
   let computeCaps: ComputeCapabilities = { backend: "js-fallback", workers: 1 };
   let audioFeatures: readonly AudioFeature[] = detectAudioFeatures();
   let storageFeatures: readonly StorageFeature[] | undefined;
+  let host: HostInfo | undefined;
   let networkFeatures: readonly NetworkFeature[] | undefined;
 
   const plugins = new Map<RendererId, RendererPlugin<any>>();
@@ -484,6 +500,15 @@ export function createThreeRTRuntime(initialPlatform?: PlatformId): ThreeRTRunti
         storage: [...storageFeatures ?? detectStorageFeatures()],
         network: [...networkFeatures ?? detectNetworkFeatures()],
       };
+    },
+    get host() {
+      return host ?? { id: "", platform, form: "window", capabilities: [] };
+    },
+    has(capability) {
+      return host?.capabilities.includes(capability) ?? false;
+    },
+    setHost(next) {
+      host = Object.freeze({ ...next, capabilities: Object.freeze([...next.capabilities]) });
     },
     setPlatform(next) {
       platform = next;

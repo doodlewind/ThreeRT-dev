@@ -16,10 +16,9 @@
 // the title's declaration, through the scheme admission picks. A title that
 // cannot be played in a way a device has says so in that device's library.
 //
-// The idea follows PocketJS (pocket-nexus/pocketjs, contracts/spec/
-// capabilities.ts, modality.ts and admission.ts): a registry of ids, a
-// profile per host, a requirement per application, and a list of misses
-// instead of a yes or no.
+// These are the input ids of the registry in contracts/capabilities.ts, which
+// also has what a page's host gives it besides (docs/HOSTS.md).
+import type { KnownCapability } from "../../contracts/capabilities.ts";
 
 export const CAPABILITIES = [
   // A D-pad, face buttons, shoulders and Start, normalized by Pad.java.
@@ -38,7 +37,7 @@ export const CAPABILITIES = [
   "input.text",
   // A second screen beside the game, used by the menu.
   "display.auxiliary",
-] as const;
+] as const satisfies readonly KnownCapability[];
 export type Capability = typeof CAPABILITIES[number];
 
 /** The ways to play a title. A device offers the schemes it has the capabilities for:

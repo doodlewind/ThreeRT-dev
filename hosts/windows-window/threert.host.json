@@ -1,0 +1,11 @@
+{
+  "format": "threert-host/1",
+  "id": "windows-window",
+  "about": "ThreeRT for Windows: a project in the app's window (windows/app).",
+  "platform": "windows",
+  "form": "window",
+  "display": { "logicalViewports": [[960, 540]] },
+  "renderers": ["webgpu", "hybrid"],
+  "capabilities": ["input.pointer", "input.text", "ui.html", "audio.output", "storage.persistent"],
+  "varies": ["input.buttons", "input.analog.left", "input.analog.right"]
+}

@@ -70,6 +70,7 @@ star-hop/
 | `entry` | The module bundled into `game.js`. A desktop build of a Vite project can name its page, `index.html`, instead. |
 | `assets` | A folder copied as-is. The game reads `assets/level.json` with `fetch("assets/level.json")`. |
 | `icon` | A square PNG, 1024 px. Without one the app uses the ThreeRT mark. |
+| `hosts`, `viewport`, `requires`, `enhances` | Which hosts it is for and what it needs of them: [docs/HOSTS.md](../docs/HOSTS.md). |
 | `splash` | What shows from launch to the game's first frame. Without it, the ThreeRT mark turns on a dark screen. See [Splash](#splash). |
 | `resolution` | Height of the image the game draws: 540, 720 (default), 900 or 1080. The shell scales it to the screen. |
 | `renderer` | Select `"webgpu"` (default) or `"hybrid"` for downloadable projects. |
@@ -125,13 +126,14 @@ build, catalog and download commands.
 
 | Command | |
 | --- | --- |
-| `threert init <dir> [--name N] [--id I]` | A new project from [templates/game](../templates/game) |
+| `threert init <dir> [--name N] [--id I] [--template game\|widget]` | A new project from [templates/game](../templates/game), or a thing on the desktop from [templates/widget](../templates/widget) |
 | `threert dev android\|ios` | Installs a development app once, then serves the game from this computer and relaunches it on every save |
-| `threert run android\|ios` | Builds, installs and launches the standalone app |
-| `threert build android\|ios` | `build/android/<Name>.apk`, or `build/ios/<Name>.app` for the simulator |
+| `threert run android\|ios\|macos` | Builds, installs and launches the standalone app |
+| `threert build android\|ios\|macos` | `build/android/<Name>.apk`, `build/ios/<Name>.app` for the simulator, or `build/macos/<Name>.app`, a widget ([docs/WIDGETS.md](../docs/WIDGETS.md)) |
+| `threert check [--host H]` | `threert.json`, and which hosts it fits ([docs/HOSTS.md](../docs/HOSTS.md)) |
 | `threert bundle` | Only the script and files, staged in `.threert/bundle` |
 | `threert package [--out D]` | The package ThreeRT for macOS, Windows and iPhone downloads to play the project from GitHub: `.threert/package` ([docs/PROJECTS.md](../docs/PROJECTS.md)) |
-| `threert doctor` | Checks the tools for both platforms |
+| `threert doctor` | Checks the tools for each platform |
 
 Options: `--project <dir>` (default: the current folder), `--release`, `--device <adb serial | simulator UDID or name>`,
 `--port <n>` for the dev server (default 8642), `--rebuild` to reinstall the development app.

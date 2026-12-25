@@ -92,6 +92,11 @@ pub fn drain() -> usize {
     n
 }
 
+/// Something was posted and not run yet.
+pub fn queued() -> bool {
+    !QUEUE.lock().unwrap().is_empty()
+}
+
 /// Milliseconds since process start (monotonic).
 pub fn now_ms() -> f64 {
     START.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.0

@@ -1,0 +1,12 @@
+{
+  "name": "Widget Test",
+  "id": "com.example.widgettest",
+  "version": "1.0.0",
+  "build": 1,
+  "entry": "main.ts",
+  "html": "index.html",
+  "hosts": ["macos-widget"],
+  "viewport": { "dynamic": { "initial": [300, 200], "min": [200, 200], "max": [600, 400] } },
+  "requires": ["display.viewport.live", "widget.shape", "widget.near", "widget.drop", "ui.html"],
+  "input": { "keyboard": { "needs": ["input.pointer", "input.text"] } }
+}

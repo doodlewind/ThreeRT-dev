@@ -66,6 +66,10 @@ export function checks(): Record<string, Check[]> {
       [!!deviceSdk && targets.has("aarch64-apple-ios"), "iPhone builds (iOS SDK, aarch64-apple-ios)", "rustup target add aarch64-apple-ios (only for --iphone)"],
       [identities > 0, `${identities} Apple signing identit${identities === 1 ? "y" : "ies"}`, "Only for --iphone: sign in to Xcode with your Apple account"],
     ] : [[false, "iOS needs a Mac with Xcode"]],
+    macOS: mac ? [
+      [!!read("xcrun", ["-sdk", "macosx", "-f", "swiftc"]), "Xcode's command line tools (swiftc)", "xcode-select --install"],
+      [targets.has("aarch64-apple-darwin"), "Rust target aarch64-apple-darwin", "rustup target add aarch64-apple-darwin"],
+    ] : [[false, "Widgets for the Mac need a Mac"]],
   };
 }
 

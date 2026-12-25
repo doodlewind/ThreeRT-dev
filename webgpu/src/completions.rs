@@ -101,6 +101,11 @@ pub(crate) fn reset() {
     drop(REQUESTS.take());
 }
 
+/// The page waits for a map or a queue notification: somebody has to keep polling the device.
+pub fn waiting() -> bool {
+    REQUESTS.with_borrow(|q| !q.is_empty())
+}
+
 pub(crate) fn ready() -> bool {
     REQUESTS.with_borrow(|q| q.front().is_some_and(|r| r.signal.result().is_some()))
 }

@@ -70,8 +70,9 @@ jobs:
           # The browser module (renderer/web, on the engine's library) and tools/web-engine.ts: the module in Node with
           # the physics hello world's bundle (games/, packages/, the bundler's and the build's tools, the npm manifests).
           job web '^(gpu/|renderer/|presets/|games/|packages/|tools/(web-engine\.ts|bundle-game\.ts|lib/)|package(-lock)?\.json$|rust-toolchain\.toml$)'
-          # The native WebGPU renderer (webgpu/), shared runtime (runtime/), build CLI, and size/isolation gate.
-          job webgpu '^(gpu/|renderer/third_party/wgpu|android/native/|raster/|runtime/|webgpu/|packages/three/|tools/(build\.ts|check-webgpu-gate\.ts|hybrid-entry\.ts|check-hybrid\.ts|windows-jsc\.ts|gpu/)|package(-lock)?\.json$|rust-toolchain\.toml$)'
+          # The native WebGPU renderer (webgpu/), shared runtime (runtime/), build CLI, and size/isolation gate; the Mac's
+          # widget host (macos/Widget, hosts/, contracts/) and what `threert build macos` builds.
+          job webgpu '^(gpu/|renderer/third_party/wgpu|android/(native|runtime|tests)/|android/build\.ts$|cli/|contracts/|hosts/|ios/Shell/threert\.h$|macos/Widget/|templates/widget/|raster/|runtime/|webgpu/|packages/three/|tools/(build\.ts|check-webgpu-gate\.ts|hybrid-entry\.ts|check-hybrid\.ts|windows-jsc\.ts|gpu/)|package(-lock)?\.json$|rust-toolchain\.toml$)'
           # The renderer's tests on a GPU: the renderer's inputs, the render tests, and what they make their scenes
           # with (packages/, the bundler, the npm manifests).
           job gpu '^(gpu/|renderer/|presets/|packages/|tests/render/|tools/(test-render\.ts|bundle-game\.ts|lib/)|package(-lock)?\.json$|rust-toolchain\.toml$)' '^renderer/web/'
@@ -431,6 +432,8 @@ jobs:
       # Offline cargo metadata reads the full lockfile before applying its Android target filter.
       - run: cargo fetch --locked --manifest-path android/native/Cargo.toml
       - run: cd android && npm ci && npm test
+      # A thing on the desktop (docs/WIDGETS.md): the host's Swift, the whole app, and that it is signed.
+      - run: node cli/threert.ts build macos --project templates/widget && codesign --verify --deep --strict "templates/widget/build/macos/Desk Clock.app"
 
   webgpu-linux:
     name: "webgpu (Linux): runtime, release build, size & isolation gate"

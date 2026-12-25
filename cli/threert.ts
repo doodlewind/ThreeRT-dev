@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // threert: make, run and package three.js games for mobile and desktop.
 //
-//   threert init <dir> [--name "My Game"] [--id com.example.mygame]
+//   threert init <dir> [--name "My Game"] [--id com.example.mygame] [--template game|widget]
 //   threert dev android|ios          the game from a dev server, reloaded on save
-//   threert run android|ios          build, install and launch the standalone app
-//   threert build android|ios        an installable app: .apk, or .app for the simulator
+//   threert run android|ios|macos    build, install and launch the standalone app
+//   threert build android|ios|macos  an installable app: .apk, .app for the simulator, or .app for the Mac's desktop
 //   threert bundle                   only the game's script and files (.threert/bundle)
 //   threert package                  the desktop clients' download of a GitHub project (.threert/package)
+//   threert check [--host <id>]      threert.json, and the hosts the project fits (docs/HOSTS.md)
 //   threert doctor                   what this machine has for each platform
 //
 // Options: --project <dir> (default: the current folder), --release, --device <serial|udid>, --port <n>,
@@ -18,15 +19,19 @@ import { bundle } from "./src/bundle.ts";
 
 const HELP = `threert: package a three.js game for mobile or desktop
 
-  threert init <dir> [--name "My Game"] [--id com.example.mygame]
+  threert init <dir> [--name "My Game"] [--id com.example.mygame] [--template game|widget]
   threert dev android|ios        run the game from a dev server and reload it on save
-  threert run android|ios        build, install and launch the standalone app
+  threert run android|ios|macos  build, install and launch the standalone app
   threert build android|ios      build an installable app (.apk, or .app for the iOS simulator)
+  threert build macos            build a widget: an app that is a thing on the Mac's desktop, without a window
+                                 (docs/WIDGETS.md); signed for this Mac, or with --identity <name>
   threert build [app.ts|index.html] --renderer hybrid [--analyze]   build a native desktop WebGPURenderer game
   threert bundle                 bundle the game's script and stage its files
   threert package                stage what ThreeRT for macOS and Windows download to play the project
                                  (index.html, game.js, the assets, files.json); publish it and name its URL
                                  in threert.json "package"
+  threert check [--host <id>]    check threert.json, and which hosts the project fits: one of ThreeRT's, or
+                                 another program's by the path or https address of its threert.host.json
   threert doctor                 check this machine's tools for each platform
 
 Options
@@ -81,7 +86,7 @@ export function parseArgs(argv: string[]): Args {
     if (!arg.startsWith("--")) { _.push(arg); continue; }
     const [key, inline] = arg.slice(2).split(/=(.*)/s, 2);
     if (inline !== undefined) flags.set(key, inline);
-    else if (["project", "device", "port", "name", "id", "out", "identity", "profile", "renderer", "entry", "html", "assets", ...desktopValueFlags].includes(key) && argv[i + 1] && !argv[i + 1].startsWith("--")) flags.set(key, argv[++i]);
+    else if (["project", "device", "port", "name", "id", "out", "identity", "profile", "renderer", "entry", "html", "assets", "host", "template", ...desktopValueFlags].includes(key) && argv[i + 1] && !argv[i + 1].startsWith("--")) flags.set(key, argv[++i]);
     else flags.set(key, true);
   }
   return { _, flags };
@@ -99,7 +104,7 @@ async function main(argv: string[]) {
     case "init": {
       const { init } = await import("./src/init.ts");
       if (!platform) throw new Error("threert init <dir>");
-      return init(resolve(platform), { name: str(args, "name"), id: str(args, "id") });
+      return init(resolve(platform), { name: str(args, "name"), id: str(args, "id"), template: str(args, "template") });
     }
     case "bundle": {
       const m = loadManifest(project);
@@ -120,7 +125,14 @@ async function main(argv: string[]) {
       if (args.flags.has("renderer") || platform === "desktop") {
         return buildDesktop(args);
       }
-      if (platform !== "android" && platform !== "ios") throw new Error(`threert ${command} android|ios`);
+      if (platform === "macos" && command !== "dev") {
+        const target = await import("./src/macos.ts"), m = loadManifest(project), opts = { release, identity: str(args, "identity") };
+        if (command === "run") return target.launch(project, m, opts);
+        const path = await target.build(project, m, opts);
+        console.log(`\n${m.name} ${m.version} (${m.build}) → ${relative(process.cwd(), path)}`);
+        return;
+      }
+      if (platform !== "android" && platform !== "ios") throw new Error(`threert ${command} android|ios${command === "dev" ? "" : "|macos"}`);
       const target = platform === "android" ? await import("./src/android.ts") : await import("./src/ios.ts");
       const m = loadManifest(project);
       const opts = { release, device, iphone: args.flags.has("iphone"), identity: str(args, "identity"), profile: str(args, "profile") };
@@ -135,6 +147,12 @@ async function main(argv: string[]) {
       if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("--port must be from 1024 to 65535");
       const { dev } = await import("./src/dev.ts");
       return dev(project, m, target, { device, port, rebuild: args.flags.has("rebuild") });
+    }
+    case "check": {
+      const { check, print } = await import("./src/hosts.ts"), host = str(args, "host");
+      if (args.flags.has("host") && !host) throw new Error("--host needs an id, a path or an address");
+      if (!print(await check(project, host), !!host)) process.exitCode = 1;
+      return;
     }
     case "doctor": {
       const { doctor } = await import("./src/doctor.ts");

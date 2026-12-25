@@ -5,6 +5,8 @@ node_modules/
 .cf-access-token
 .lody/
 dist/
+/templates/*/build/
+/macos/Widget/tests/page/build/
 
 out/
 target/

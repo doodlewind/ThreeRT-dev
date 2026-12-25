@@ -12,6 +12,7 @@ import {
   normalizeQuality,
   rendererRequirements,
   validateManifestSchema,
+  type ManifestCheck,
   type ThreeRTManifest,
   type ResolutionHeight,
 } from "../../android/catalog/manifest.ts";
@@ -25,11 +26,11 @@ export interface AppManifest extends ThreeRTManifest {
 }
 
 /** Every problem with a parsed threert.json, as sentences. Empty when it is valid. */
-export function validateManifest(raw: unknown, root?: string): string[] {
+export function validateManifest(raw: unknown, root?: string, opts: Pick<ManifestCheck, "embedded" | "sections"> = {}): string[] {
   const isObj = !!raw && typeof raw === "object" && !Array.isArray(raw);
   const m = isObj ? (raw as Record<string, unknown>) : {};
   const isHosted = m.origin !== undefined;
-  const problems = validateManifestSchema(raw, { requireBuild: !isHosted });
+  const problems = validateManifestSchema(raw, { ...opts, requireBuild: !(isHosted || opts.embedded) });
   if (!isObj) return problems;
 
   if (!isHosted && root) {

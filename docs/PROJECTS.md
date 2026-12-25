@@ -34,6 +34,8 @@ The same file configures [`threert` app builds](../cli/README.md). The fields th
 | `input` | Declare the schemes the project implements and the hardware each needs. See [android/INPUT.md](../android/INPUT.md). |
 | `controls` | For a project that polls the Web Gamepad API use `{ "gamepad": "standard" }`. This is the package default when `input.gamepad` is present and `controls` is omitted. Explicit mappings take priority. |
 | `guide` | The library hint, initial instructions and button rows in the Android Controls page. |
+| `hosts`, `viewport`, `requires`, `enhances` | Which hosts it is for and what it needs of them: [HOSTS.md](HOSTS.md). |
+| `contents` | Instead of `entry`: a repository of several projects ([HOSTS.md](HOSTS.md#several-projects-in-one-repository)). The clients open single projects for now. |
 | `companion` | Optional second-screen shortcuts and the initial tab for a new player. |
 
 A shortened [EdinburghRT manifest](https://github.com/threert/EdinburghRT/blob/main/threert.json) shows how a single walk supports a phone, handheld and desktop.

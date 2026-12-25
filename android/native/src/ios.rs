@@ -89,7 +89,8 @@ impl Swapchain {
 struct MetalWindow(Rc<RefCell<Swapchain>>);
 
 impl MetalWindow {
-    fn new(layer: *mut c_void, view: Viewport) -> Result<Self, String> {
+    /// `clear`: where the page's canvas is clear, what lies behind the layer shows.
+    fn new(layer: *mut c_void, view: Viewport, clear: bool) -> Result<Self, String> {
         if layer.is_null() {
             return Err(format!("{SURFACE} missing"));
         }
@@ -118,8 +119,12 @@ impl MetalWindow {
             .ok_or_else(|| format!("No linear RGBA8 surface in {:?}", caps.formats))?;
         // three.js asks the canvas for COPY_SRC; matching it skips a full-screen blit.
         config.usage |= caps.usages & wgpu::TextureUsages::COPY_SRC;
-        if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
-            config.alpha_mode = wgpu::CompositeAlphaMode::Opaque;
+        // A page's colours are premultiplied, and so are a layer's.
+        let alpha = if clear { wgpu::CompositeAlphaMode::PreMultiplied } else { wgpu::CompositeAlphaMode::Opaque };
+        if caps.alpha_modes.contains(&alpha) {
+            config.alpha_mode = alpha;
+        } else if clear {
+            return Err(format!("{SURFACE} cannot be clear: it has {:?}", caps.alpha_modes));
         }
         config.present_mode = wgpu::PresentMode::Fifo;
         config.desired_maximum_frame_latency = 2;
@@ -278,9 +283,10 @@ pub extern "C" fn threert_start(
         init();
         drop(PAGE.take());
         take_messages();
+        super::COVERED.set(false);
         let view = Viewport::new(width, height, scale)?;
         let config = view.boot(serde_json::from_str(unsafe { text(boot)? }).map_err(|e| format!("Boot JSON: {e}"))?)?;
-        let window = MetalWindow::new(layer, view)?;
+        let window = MetalWindow::new(layer, view, config["clear"] == true)?;
         let guest = Guest::new(view, window.format(), config, unsafe { text(runtime)? }.to_owned(), "", &[])?;
         PAGE.set(Some(Page { window: Some(window), guest, last: 0.0 }));
         Ok(())
@@ -334,6 +340,22 @@ pub extern "C" fn threert_frame(presented: *mut bool) -> *mut c_char {
     })
 }
 
+/// How long the page can be left alone, in milliseconds: 0 when it wants to run now, a timer's time, or infinity when
+/// only an event or the waker can bring something. A host that asks after every call and then waits that long does
+/// nothing between a still page's frames.
+#[unsafe(no_mangle)]
+pub extern "C" fn threert_rest() -> f64 {
+    if PAGE.with_borrow(|page| page.is_none()) { f64::INFINITY } else { super::rest() }
+}
+
+/// `waker` is called, from any thread, when work done elsewhere (a decoded image, a worker's message) is ready for the
+/// page. Once per process, before the first page.
+#[unsafe(no_mangle)]
+pub extern "C" fn threert_set_waker(waker: extern "C" fn(*mut c_void), context: *mut c_void) {
+    let context = context as usize;
+    rt::set_waker(move || waker(context as *mut c_void));
+}
+
 /// The view changed size: a new drawable size and scale.
 #[unsafe(no_mangle)]
 pub extern "C" fn threert_resize(width: i32, height: i32, scale: f32) -> *mut c_char {
@@ -372,6 +394,19 @@ pub extern "C" fn threert_visible(visible: bool) -> *mut c_char {
                 saves::flush();
             }
             told
+        })
+    })
+}
+
+/// Whether nobody can see the page although its host runs on (a window behind others). Its timers and its sound go on;
+/// its animation frames wait, and `document.hidden` is true. A host whose whole app is put away says threert_visible.
+#[unsafe(no_mangle)]
+pub extern "C" fn threert_covered(covered: bool) -> *mut c_char {
+    invoke(|| {
+        operate(|page| {
+            if super::COVERED.replace(covered) == covered { return Ok(()) }
+            let c = page.guest.ctx()?;
+            call(c, "windowEvent", &[c.str("visibility"), c.num(if covered { 0.0 } else { 1.0 })])
         })
     })
 }

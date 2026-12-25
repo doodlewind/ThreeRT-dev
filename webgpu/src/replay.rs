@@ -47,6 +47,12 @@ impl Dispatcher {
         self.progress != Progress::Idle || self.present_in_flight
     }
 
+    /// Another turn of the page's host moves something on: recorded commands go out, or a present reports back. (A flush
+    /// that is queued needs nobody.)
+    pub(crate) fn unfinished(&self) -> bool {
+        self.progress == Progress::Encoding || self.present_in_flight
+    }
+
     fn drain_recycled(&mut self) {
         let Some(w) = &self.worker else { return };
         while let Ok(r) = w.recycled.try_recv() {

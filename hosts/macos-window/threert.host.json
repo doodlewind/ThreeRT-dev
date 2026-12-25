@@ -1,0 +1,11 @@
+{
+  "format": "threert-host/1",
+  "id": "macos-window",
+  "about": "ThreeRT for Mac: a project in the app's window (macos/ThreeRT).",
+  "platform": "macos",
+  "form": "window",
+  "display": { "logicalViewports": [[960, 540]] },
+  "renderers": ["webgpu", "hybrid"],
+  "capabilities": ["input.pointer", "input.text", "ui.html", "audio.output", "storage.persistent"],
+  "varies": ["input.buttons", "input.analog.left", "input.analog.right"]
+}

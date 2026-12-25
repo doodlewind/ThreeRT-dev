@@ -5,6 +5,7 @@ import { validateInput, type TitleInput } from "./capabilities.ts";
 import { hybridSettingError } from "../../packages/three/src/hybrid-settings.ts";
 import type { RendererPreference } from "../../runtime/js/core/capabilities.ts";
 import { rendererPreference } from "../../runtime/js/core/requirements.ts";
+import { validateHostFields, type HostFields } from "../../contracts/project.ts";
 
 export const RESOLUTIONS = [540, 720, 900, 1080] as const;
 export type ResolutionHeight = typeof RESOLUTIONS[number];
@@ -248,7 +249,8 @@ export interface TrialSpec {
   telemetry?: TrialTelemetrySpec;
 }
 
-export interface ThreeRTManifest {
+/** Where it can run (`hosts`, `viewport`, `requires`, `enhances`): docs/HOSTS.md. */
+export interface ThreeRTManifest extends HostFields {
   $schema?: string;
   schemaVersion?: 1;
   id: string;
@@ -294,6 +296,8 @@ export interface ThreeRTManifest {
   web?: string;
   /** Where `threert package` output is published: the https URL of its folder (or its files.json). */
   package?: string;
+  /** An SPDX expression ("MIT", "CC-BY-4.0"). */
+  license?: string;
 }
 
 const ID_RE = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/;
@@ -301,11 +305,13 @@ const VERSION_RE = /^\d+(\.\d+){0,2}$/;
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
 
-const KNOWN_FIELDS = new Set([
+/** What ThreeRT itself reads. Another name is a host's section (docs/HOSTS.md), or a mistake. */
+export const KNOWN_FIELDS: ReadonlySet<string> = new Set([
   "$schema", "schemaVersion", "id", "aliases", "name", "shortName", "author", "genre", "badge",
   "version", "build", "entry", "assets", "icon", "cover", "splash", "resolution", "origin",
   "input", "limits", "controls", "guide", "companion", "quality", "trial", "pgo",
   "description", "root", "html", "renderer", "rendererRequirements", "hybrid", "poster", "web", "package",
+  "license", "hosts", "viewport", "requires", "enhances", "contents",
 ]);
 
 /** A renderer object is shorthand for rendererRequirements. Keep the project's
@@ -497,15 +503,28 @@ function validateQuality(value: unknown, problems: string[], resolution: unknown
   }
 }
 
+export interface ManifestCheck {
+  requireBuild?: boolean;
+  /** For a host that embeds it: no app is made of it, so it needs no id, version, build or input. */
+  embedded?: boolean;
+  /** Names of the parts its host adds (docs/HOSTS.md). */
+  sections?: readonly string[];
+}
+
 /** Pure schema validation (no filesystem checks). */
-export function validateManifestSchema(raw: unknown, opts: { requireBuild?: boolean } = {}): string[] {
+export function validateManifestSchema(raw: unknown, opts: ManifestCheck = {}): string[] {
   if (!isRecord(raw)) return ["threert.json must be an object"];
   const m = raw;
   const problems: string[] = [];
 
   for (const key of Object.keys(m)) {
-    if (!KNOWN_FIELDS.has(key)) problems.push(`unknown field ${key}`);
+    if (!KNOWN_FIELDS.has(key) && !opts.sections?.includes(key)) problems.push(`unknown field ${key}`);
   }
+  if (m.contents !== undefined) problems.push("contents belongs to a collection, which has no entry");
+  if (m.license !== undefined && (typeof m.license !== "string" || !m.license.trim() || m.license.length > 80)) {
+    problems.push("license must be an SPDX expression such as MIT or CC-BY-4.0");
+  }
+  problems.push(...validateHostFields(m));
   if (m.description !== undefined && (typeof m.description !== "string" || !m.description.trim() || m.description.length > 400)) {
     problems.push("description must be 1 to 400 characters");
   }
@@ -540,7 +559,9 @@ export function validateManifestSchema(raw: unknown, opts: { requireBuild?: bool
   if (m.shortName !== undefined && (typeof m.shortName !== "string" || !m.shortName.trim() || m.shortName.length > 30)) {
     problems.push("shortName must be 1 to 30 characters");
   }
-  if (typeof m.id !== "string" || !ID_RE.test(m.id) || m.id.length > 150) {
+  if (opts.embedded && m.id === undefined) {
+    // The host knows it by where it lives (contracts/ref.ts).
+  } else if (typeof m.id !== "string" || !ID_RE.test(m.id) || m.id.length > 150) {
     problems.push("id must be a lowercase reverse-DNS name such as com.example.mygame (letters, digits and _; each part starts with a letter)");
   } else if (m.id.startsWith("dev.threert.")) {
     problems.push("id dev.threert.* belongs to ThreeRT's own apps; use your own domain");
@@ -550,12 +571,12 @@ export function validateManifestSchema(raw: unknown, opts: { requireBuild?: bool
       problems.push("aliases must be lowercase kebab-case identifiers");
     }
   }
-  if (typeof m.version !== "string" || !VERSION_RE.test(m.version)) {
+  if (!(opts.embedded && m.version === undefined) && (typeof m.version !== "string" || !VERSION_RE.test(m.version))) {
     problems.push("version must look like 1, 1.2 or 1.2.3");
   }
 
   const isHosted = m.origin !== undefined;
-  const needBuild = opts.requireBuild ?? !isHosted;
+  const needBuild = opts.requireBuild ?? !(isHosted || opts.embedded);
   if (needBuild || m.build !== undefined) {
     if (!Number.isInteger(m.build) || (m.build as number) < 1 || (m.build as number) > 2100000000) {
       problems.push("build must be a whole number from 1");
@@ -625,7 +646,7 @@ export function validateManifestSchema(raw: unknown, opts: { requireBuild?: bool
 
   problems.push(...validateSplash(m.splash));
 
-  problems.push(...validateInput(m.input, "input"));
+  if (!(opts.embedded && m.input === undefined)) problems.push(...validateInput(m.input, "input"));
 
   if (m.controls !== undefined) {
     if (!isRecord(m.controls)) {
