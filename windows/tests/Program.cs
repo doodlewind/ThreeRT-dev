@@ -41,3 +41,4 @@ Console.WriteLine($"admission: {n} fixtures pass");
 PackageTest.Run();
 await PublishedTest.Run();
 ReportTest.Run();
+await DownloadTest.Run();

@@ -514,22 +514,18 @@ public sealed class Library
                 while (queue.TryDequeue(out var item))
                 {
                     var url = new Uri(filesUrl, item.Key);
-                    // The stream gives decoded bytes; each file's share of its transfer size stands for them.
-                    long moves = Moves(item.Key, item.Value), decoded = 0, counted = 0;
-                    var file = await Http.Download(url.AbsoluteUri, cancel.Token, n =>
+                    long moves = Moves(item.Key, item.Value), counted = 0;
+                    var matches = await Http.Download(url, item.Value.Sha256, cancel.Token, travelled =>
                     {
-                        decoded += n;
-                        var now = item.Value.Bytes > 0 ? Math.Min(moves, decoded * moves / item.Value.Bytes) : 0;
+                        // (Less than before when a server without ranges starts the file again.)
+                        var now = Math.Min(moves, travelled);
                         Interlocked.Add(ref install.Done, now - counted);
                         counted = now;
                         if ((DateTime.UtcNow - last).TotalMilliseconds > 200) { last = DateTime.UtcNow; Notify(); }
                     });
                     Interlocked.Add(ref install.Done, moves - counted);
-                    if (!Blobs.Adopt(file, item.Value.Sha256))
-                    {
-                        try { File.Delete(file); } catch { }
+                    if (!matches)
                         throw new Failure($"{Path.GetFileName(url.AbsolutePath)} does not match the package's digest");
-                    }
                 }
             }
             try { await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(Worker))); }
@@ -553,6 +549,7 @@ public sealed class Library
             Installs.Remove(id);
             Notify();
             await Sweep();
+            Http.Prune();
         }
         catch (Exception e)
         {
