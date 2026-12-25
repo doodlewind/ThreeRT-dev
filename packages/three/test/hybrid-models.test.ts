@@ -6,7 +6,10 @@ import { float, lights, screenUV, uniform, uv, vec3, vec4 } from "three/tsl";
 import { compileNodeMaterial } from "../src/tsl.ts";
 import { hitModel, modelProperties, modelLighting } from "../src/hybrid/materials/models.ts";
 import { physicalProperties, propertyFloats } from "../src/hybrid/materials/physical.ts";
-import { MaterialLights } from "../src/hybrid/lights/lights.ts";
+import { LightLists } from "../src/hybrid/lights/light-lists.ts";
+import { LightList, SkyLight } from "../src/hybrid/lights/light-table.ts";
+import { sunOf } from "../src/hybrid/lights/lights.ts";
+import { Light, lightKind } from "../src/hybrid/view/light.ts";
 import { HybridInspector } from "../src/hybrid/materials/diagnostics.ts";
 import { BounceMaterials } from "../src/hybrid/tracing/bounce.ts";
 import { MotionTable } from "../src/hybrid/view/motion.ts";
@@ -193,65 +196,89 @@ test("line, particle and volume slots need the corresponding hit context",()=>{
 
 });
 
-test("the scene list covers non-shadow lights and extra hemispheres alongside material-local lists",()=>{
-  const lists=new MaterialLights();
-  const params=ViewParams.create();
-  const sun=new T.DirectionalLight();
+/** Light lists whose rows can be read by the struct in them. */
+function readableLists() {
+  const lists=new LightLists();
+  const rows:Float32Array<ArrayBuffer>[]=[];
+  const set=lists.rows.set.bind(lists.rows);
+  lists.rows.set=(slot,row)=>{rows[slot]=row.slice() as Float32Array<ArrayBuffer>;set(slot,row);};
+  return {lists,
+    head:(row=0)=>LightList.view(rows[row]!.buffer),
+    sky:(row:number)=>SkyLight.view(rows[row]!.buffer),
+    light:(row:number)=>Light.view(rows[row]!.buffer)};
+}
+
+test("the scene list has every light of the scene, with and without a shadow",()=>{
+  const {lists,head,sky,light}=readableLists();
+  const camera=new T.PerspectiveCamera();
+  const sun=new T.DirectionalLight(0xffffff,3);
   sun.castShadow=true;
-  const fill=new T.PointLight();
-  const sky=new T.HemisphereLight(0xffffff,0x000000,2);
+  const fill=new T.PointLight(0xffffff,5);
+  const hemisphere=new T.HemisphereLight(0xffffff,0x000000,2);
   const ambient=new T.AmbientLight(0xffffff,.5);
+  // Rays read a list even without any light in it.
   lists.begin();
-  lists.scene.push(ambient,sky,sun);
-  lists.finishScene([sun],params,new T.PerspectiveCamera());
-  assert.equal(lists.rows.bytes,0);
-  assert.deepEqual([...params.skyLight,...params.groundLight,params.lightList],[2.5,2.5,2.5,.5,.5,.5,0]);
-  lists.begin();params.lightList=0;
-  lists.scene.push(fill,sun,ambient,sky);
-  lists.finishScene([sun],params,new T.PerspectiveCamera());
-  assert.equal(params.lightList,1);
-  assert.equal(lists.rows.bytes,5*16*4);
-  lists.begin();params.lightList=0;
-  lists.scene.push(sky,new T.HemisphereLight());
-  lists.finishScene([],params,new T.PerspectiveCamera());
-  assert.equal(params.lightList,1);
-  assert.equal(lists.rows.bytes,4*16*4);
-  lists.begin();params.lightList=0;
+  lists.finishScene(camera);
+  assert.equal(head().count,0);
+  assert.equal(lists.rows.bytes,16*4);
+  lists.begin();
+  lists.scene.push(fill,sun,ambient,hemisphere);
+  lists.finishScene(camera);
+  const {ambient:open,count,first,skies,endless,stride}=head();
+  assert.deepEqual([...open,count,first,skies,endless,stride],[.5,.5,.5,2,2,1,1,0]);
+  assert.deepEqual([...sky(first-1).sky,...sky(first-1).ground],[2,2,2,0,0,0]);
+  // Lights are in the order of their creation, and only one with a shadow has casters.
+  assert.deepEqual([light(first).kind&255,light(first).kind>>8,light(first).color[0]],[lightKind.distant,1,3]);
+  assert.deepEqual([light(first+1).kind,light(first+1).color[0]],[lightKind.local,5]);
+  lists.begin();
+  lists.scene.push(hemisphere,new T.HemisphereLight());
+  lists.finishScene(camera);
+  assert.deepEqual([head().count,head().skies,head().first],[0,2,3]);
+  lists.begin();
   lists.scene.push(new T.RectAreaLight());
-  lists.finishScene([],params,new T.PerspectiveCamera());
+  lists.finishScene(camera);
   assert.deepEqual(lists.sceneMissing,[]);
   assert.equal(lists.sceneArea,true);
+  assert.equal(light(head().first).kind,lightKind.area);
   lists.begin();
   assert.deepEqual(lists.sceneMissing,[]);
 });
 
 test("only the scene list has a light grid, and its cells follow the usual range of a light",()=>{
   const grid=(...ranges:number[])=>{
-    const lists=new MaterialLights();
-    const params=ViewParams.create();
-    const rows:Float32Array[]=[];
-    const set=lists.rows.set.bind(lists.rows);
-    lists.rows.set=(slot,row)=>{rows[slot]=row.slice();set(slot,row);};
+    const {lists,head,sky}=readableLists();
     lists.begin();
     const own=lists.add(lights([new T.PointLight(),new T.HemisphereLight()]));
     assert.equal(lists.rows.tail,0);
     lists.scene.push(...ranges.map(range=>new T.PointLight(0xffffff,1,range)),new T.HemisphereLight());
-    lists.finishScene([],params,new T.PerspectiveCamera());
-    // Rays that hit nothing only read the hemisphere lights, so those are first.
-    const header=rows[params.lightList]!, local=rows[own.offset]!;
-    assert.deepEqual([local[3],local[9],local[10]],[2,0,1]);
-    assert.equal(rows[own.offset+1]![3],-1);
-    assert.equal(rows[params.lightList+1]![3],-1);
-    assert.equal(rows[0]![0],params.lightList);
-    assert.equal(header[8],lists.rows.capacity*4);
+    lists.finishScene(new T.PerspectiveCamera());
+    const local=head(own.offset), scene=head();
+    assert.deepEqual([local.count,local.skies,local.stride],[1,1,0]);
+    // Rays that hit nothing only read the hemisphere lights, so those are before all others.
+    for (const {first} of [local,scene]) assert.equal(sky(first-1).direction[1],1);
+    assert.equal(scene.cells,scene.stride && lists.rows.capacity*4);
     assert.ok(lists.rows.extent>=lists.rows.bytes+lists.rows.tail);
-    return {width:header[7]!,stride:header[9],endless:header[11]};
+    return {width:scene.width,stride:scene.stride,endless:scene.endless};
   };
   const near=grid(8,8,8,8);
   assert.deepEqual(near,{width:2,stride:1,endless:0});
   assert.ok(grid(8,8,8,1e6).width<=64*2*8*20);
-  assert.equal(grid(8,Infinity,0).endless,2);
-  assert.equal(grid(...Array<number>(128).fill(8)).stride,2);
+  assert.equal(grid(8,Infinity,0,8).endless,2);
+  assert.equal(grid(...Array<number>(128).fill(8)).stride,1);
+  assert.equal(grid(...Array<number>(129).fill(8)).stride,2);
+  // A few lights are all visited instead.
+  assert.equal(grid(8,8,8).stride,0);
+});
+
+test("the sun is the strongest distant light, and one with a shadow comes first",()=>{
+  const light=(intensity:number,castShadow=false)=>Object.assign(new T.DirectionalLight(0xffffff,intensity),{castShadow});
+  const pick=(...lights:T.DirectionalLight[])=>lights.reduce<ReturnType<typeof sunOf>>(sunOf,undefined);
+  const [day,moon,fill,off]=[light(3,true),light(.2,true),light(9),light(0,true)];
+  assert.equal(pick(fill,moon,day),day);
+  assert.equal(pick(day,moon,fill),day);
+  assert.equal(pick(off,moon),moon);
+  assert.equal(pick(off,fill),fill);
+  assert.equal(pick(off),undefined);
 });
 
 test("missing model inputs and unsupported lighting cannot silently claim full secondary coverage",()=>{
@@ -268,7 +295,7 @@ test("missing model inputs and unsupported lighting cannot silently claim full s
     const mesh=new T.Mesh(geometry,m);
     const row=inspector.record(mesh,m,-1,0,6);
     const {info}=hits.reserve(m,geometry,mesh);
-    hits.finishLights([],params,new T.PerspectiveCamera());
+    hits.finishLights(new T.PerspectiveCamera());
     hits.describe(inspector,row,m,geometry,info);
     return row;
   };

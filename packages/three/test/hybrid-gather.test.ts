@@ -104,6 +104,7 @@ function fixture() {
     occlusion: true,
   };
   const draws = new SceneDraws(input);
+  const params = ViewParams.create();
   function frame(commit = true, viewCamera: T.Camera = camera) {
     const stats = emptyStats();
     const view = draws.collect(scene, viewCamera, {
@@ -112,7 +113,7 @@ function fixture() {
       effects,
       particles,
       lights: [],
-      params: ViewParams.create(),
+      params,
       origins: false,
       vertexMotion: false,
     });
@@ -123,8 +124,29 @@ function fixture() {
     assert.equal(stats.reusedInstances, retained.length + direct.live - direct.changed);
     return stats;
   }
-  return { scene, camera, frame, draws, hits, submitted, retained, ranges, motion, buffers, rays, input, updates, direct };
+  return { scene, camera, frame, draws, params, hits, submitted, retained, ranges, motion, buffers, rays, input, updates, direct };
 }
+
+test("the parameters of a view have the sun with or without a shadow, and lose it with the light", () => {
+  const { scene, frame, draws, params } = fixture();
+  const lamp = new T.PointLight(0xffffff, 50), sun = new T.DirectionalLight(0xffffff, 2);
+  lamp.castShadow = true;
+  sun.position.set(0, 3, 4);
+  scene.add(lamp, sun);
+  frame();
+  assert.equal(draws.sun, sun);
+  assert.deepEqual([...params.sun.position].map(x => +x.toFixed(6)), [0, 0.6, 0.8]);
+  assert.deepEqual([...params.sun.color], [2, 2, 2]);
+  assert.equal(params.sun.shadow, 0);
+  sun.castShadow = true;
+  frame();
+  assert.equal(params.sun.shadow, 1);
+  assert.notEqual(params.sun.kind >> 8, 0);
+  sun.visible = false;
+  frame();
+  assert.equal(draws.sun, undefined);
+  assert.deepEqual([...params.sun.color], [0, 0, 0]);
+});
 
 test("retained scalar draws follow visibility, parents, layers, buffer replacement and failed frames", () => {
   const { scene, camera, frame, draws, submitted, motion, buffers } = fixture();

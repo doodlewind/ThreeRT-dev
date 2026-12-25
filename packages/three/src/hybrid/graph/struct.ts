@@ -122,6 +122,17 @@ export class Struct<F extends Fields = Fields> implements Type<Block<F>> {
     return block as unknown as Block<F>;
   }
 
+  /** A function that reads a block from a table of `vec4u`, whose rows can also hold blocks of other structs. */
+  reader(name: string, table: string, rowSize: number) {
+    const words = Object.entries(this.fields).map(([key, type]) => {
+      const word = this.offset(key) / 4, at = word % 4;
+      const value = `row${word >> 2}.${"xyzw".slice(at, at + type.size / 4)}`;
+      return type.name.includes("u") ? value : `bitcast<${type.name}>(${value})`;
+    });
+    const vectors = Array.from({ length: Math.ceil(this.size / 16) }, (_, i) => `  let row${i} = ${table}[${rowSize / 16}u * row + ${i}u];\n`);
+    return `fn ${name}(row: u32) -> ${this.name} {\n${vectors.join("")}  return ${this.name}(${words.join(", ")});\n}\n`;
+  }
+
   /** The memory of a block, up to `size`. */
   bytes(block: Block<F>, size = this.size) {
     const { [MEMORY]: memory, [START]: start } = block as unknown as Place;

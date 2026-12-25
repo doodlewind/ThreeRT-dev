@@ -3,7 +3,8 @@ import test from "node:test";
 import * as T from "three/webgpu";
 import { lights } from "three/tsl";
 import { directPlan } from "../src/hybrid/view/frame-plan.ts";
-import { LightWriter, MaterialLights } from "../src/hybrid/lights/lights.ts";
+import { LightLists } from "../src/hybrid/lights/light-lists.ts";
+import { LightWriter } from "../src/hybrid/lights/lights.ts";
 import { LightRegions } from "../src/hybrid/lights/relight.ts";
 import { TemporalFilter } from "../src/hybrid/lighting/temporal.ts";
 import type { SignalSources } from "../src/hybrid/view/program.ts";
@@ -71,9 +72,8 @@ test("only material light edits cut history when scene and material rows share a
     createBuffer: ({size}: {size: number}) => ({size}),
     queue: { writeBuffer() {} },
   } as unknown as GPUDevice;
-  const lists = new MaterialLights();
+  const lists = new LightLists();
   const view = new T.PerspectiveCamera();
-  const p = ViewParams.create();
   const lamp = new T.PointLight(0xffffff, 10, 5);
   const privateLight = new T.AmbientLight();
   const a = lights([privateLight]), b = lights([]);
@@ -83,8 +83,8 @@ test("only material light edits cut history when scene and material rows share a
     if (node) { lists.add(a); lists.add(b); }
     lists.bind(panel, node);
     if (sceneLight) lists.scene.push(lamp);
-    lists.finishScene([], p, view);
-    const bytes = lists.rows.bytes ? lists.rows.upload(device) : 0;
+    lists.finishScene(view);
+    const bytes = lists.rows.upload(device);
     return [lists.materialChanged, bytes > 0];
   }
   assert.deepEqual(tick(a), [true, true]);
@@ -94,8 +94,8 @@ test("only material light edits cut history when scene and material rows share a
   privateLight.intensity = 2;
   assert.deepEqual(tick(a), [true, true]);
   assert.deepEqual(tick(b), [true, false]);
-  assert.deepEqual(tick(b, false), [false, false]);
-  assert.deepEqual(tick(undefined, false), [true, false]);
+  assert.deepEqual(tick(b, false), [false, true]);
+  assert.deepEqual(tick(undefined, false), [true, true]);
   assert.deepEqual(tick(undefined, false), [false, false]);
 });
 

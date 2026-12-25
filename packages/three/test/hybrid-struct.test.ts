@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as d from "typegpu/data";
 import { array, f32, mat3x3f, mat4x4f, struct, Struct, u32, vec2f, vec2u, vec3f, vec4f, vec4u, type Type } from "../src/hybrid/graph/struct.ts";
+import * as table from "../src/hybrid/lights/light-table.ts";
+import * as light from "../src/hybrid/view/light.ts";
 import * as view from "../src/hybrid/view/view.ts";
 
 // Another implementation of the layout rules, made from the same fields.
@@ -26,7 +28,7 @@ test("fields are where the shading language puts them", () => {
     flag: u32, corner: vec2u, axis: vec3f, near: f32, far: f32, turn: mat3x3f, after: f32, project: mat4x4f, one: f32,
     ids: vec4u, rows: array(vec4f, 3), last: u32, inner: array(Inner, 2), end: vec3f,
   }));
-  for (const type of Object.values(view)) if (type instanceof Struct) agrees(type as unknown as Struct);
+  for (const type of Object.values({ ...view, ...light, ...table })) if (type instanceof Struct) agrees(type as unknown as Struct);
 });
 
 test("names read and write the memory that is uploaded", () => {

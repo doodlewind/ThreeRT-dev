@@ -130,7 +130,7 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
   let everywhere = receiverUse(p) == ${lightUse.raw}u;
   for (var j = 0u; j < params.lightCount; j++) {
     let lamp = params.lights[j];
-    let toLight = lamp.position - surface.xyz * lamp.local;
+    let toLight = towardsLight(lamp, surface.xyz);
     let dist = max(length(toLight),1e-5);
     if (everywhere || shadowRegion(lamp, j, dist, toLight / dist)) { live |= 1u << j; }
   }` : ""}

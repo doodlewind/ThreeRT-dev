@@ -1,6 +1,7 @@
 import * as T from "three/webgpu";
 import { LightWriter } from "./lights.ts";
-import { Light, regionCapacity, type ViewParams } from "../view/view.ts";
+import { Light } from "../view/light.ts";
+import { regionCapacity, type ViewParams } from "../view/view.ts";
 
 // The previous frame's region matters as much as the new one when a lamp
 // moves away. Overflow is conservative: a full cut, never a dropped lamp.

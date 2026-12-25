@@ -1,5 +1,5 @@
 /// <reference types="@webgpu/types" />
-import { raysWGSL, shadowMaskWGSL, traceQuery } from "../materials/alpha.ts";
+import { raysWGSL, traceQuery } from "../materials/alpha.ts";
 import { counterWGSL } from "../view/counters.ts";
 import { cellTraces, cellWGSL, coverageWGSL } from "../tracing/coverage.ts";
 import { skyMapWGSL } from "../lights/environment.ts";
@@ -125,7 +125,6 @@ ${light ? `${sparseLightWGSL}
 @group(0) var bounceOut: texture_storage_2d<rgba16float, write>;
 @group(0) var diffuseIn: texture_2d<f32>;
 @group(0) var previousColor: texture_2d<f32>;
-${shadowMaskWGSL}
 
 // What the last frame showed of a point, or a negative alpha.
 fn seenBefore(point: vec3f) -> vec4f {
@@ -155,14 +154,17 @@ fn bounced(point: vec3f, d: vec3f) -> vec3f {
   let seen = seenBefore(point);
   if (seen.w > 0.0) { return seen.rgb; }
   var light = PI * 0.5 * skyAt(normalize(vec3f(-d.x, abs(d.y) + 0.5, -d.z)));
-  if (params.lightCount > 0u && params.lights[0].local == 0.0 && any(params.lights[0].color > vec3f(0))) {
-    let sun = normalize(params.lights[0].position);
-    var query: ray_query;
-    rayQueryInitialize(&query, scene, RayDesc(0x84u, shadowMask(0u), 0.0, params.shadowDistance, point - d * 0.02, sun));
-    rayQueryProceed(&query);
+  let sun = params.sun;
+  if (any(sun.color > vec3f(0))) {
+    var arrives = 1.0;
+    if (sun.shadow > 0.0) {
+      var query: ray_query;
+      rayQueryInitialize(&query, scene, RayDesc(0x84u, lightCasters(sun), 0.0, params.shadowDistance, point - d * 0.02, sun.position));
+      rayQueryProceed(&query);
+      if (rayQueryGetCommittedIntersection(&query).kind != 0u) { arrives -= min(sun.shadow, 1.0); }
+    }
     // The surface turns towards the ray. Half of such a hemisphere faces the sun on average.
-    let facing = 0.5 - 0.5 * dot(sun, d);
-    if (rayQueryGetCommittedIntersection(&query).kind == 0u) { light += 0.6 * facing * params.lights[0].color; }
+    light += 0.6 * (0.5 - 0.5 * dot(sun.position, d)) * arrives * sun.color;
   }
   return 0.3 / PI * light;
 }

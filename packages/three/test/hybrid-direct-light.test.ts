@@ -187,7 +187,7 @@ test("the dispatch is present only in views with a custom model and reports proj
     const mesh = new T.Mesh(geometry, m);
     const row = inspector.record(mesh, m, -1, 0, 6);
     const { info } = hits.reserve(m, geometry, mesh);
-    hits.finishLights([], params, new T.PerspectiveCamera());
+    hits.finishLights(new T.PerspectiveCamera());
     hits.describe(inspector, row, m, geometry, info);
     hits.assemble();
     return row;
@@ -205,7 +205,7 @@ test("the dispatch is present only in views with a custom model and reports proj
   assert.equal(hits.projectedLighting, true);
   assert.match(hits.paths!("receivers"), /fn directModel\(/);
   assert.match(hits.paths!("receivers"), /directModel\(point,props,program,m,l,color,custom\)/);
-  assert.match(hits.paths!("receivers"), /color = energy\.rgb \* attenuation \* mix/);
+  assert.match(hits.paths!("receivers"), /color = lamp\.color \* attenuation \* mix/);
   assert.equal(inspect(new T.MeshLambertNodeMaterial()).coverage, "full");
   assert.doesNotMatch(hits.paths!("receivers"), /fn directModel\(/);
   assert.equal(hits.projectedLighting, false);

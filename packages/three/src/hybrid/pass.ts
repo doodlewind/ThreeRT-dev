@@ -7,7 +7,8 @@ import { MeshletTables, MeshletVelocity, MeshletView, meshletPipeline } from "./
 import { context, mrt, uniform } from "three/tsl";
 import type { ReflectionDebugView } from "./lighting/reflection-debug.ts";
 import { viewShaders } from "./view-shaders.ts";
-import { Light as SceneLight, shadowLightCapacity, ViewParams, writeCamera, writeSettings } from "./view/view.ts";
+import { Light as SceneLight } from "./view/light.ts";
+import { shadowLightCapacity, ViewParams, writeCamera, writeSettings } from "./view/view.ts";
 import { HitQueue } from "./tracing/hit-queue.ts";
 import { CoverageRepair } from "./tracing/coverage.ts";
 import { directPlan, type FramePlan } from "./view/frame-plan.ts";
@@ -738,9 +739,7 @@ export class VisibilityPass {
   private writeParams(scene: THREE.Scene, camera: THREE.Camera, stats: HybridStats, plan: FramePlan, batch: Batch) {
     const { params, lights, renderer, hits } = this;
     writeCamera(params, camera);
-    for (const [i, light] of lights.entries()) hits.lightWriter.write(light, params.lights[i]);
     params.lightCount = stats.lights;
-    params.secondaryLightCount = Math.min(lights.length, 3);
     // Keep the shadow budget independent from a large world-space camera.
     const far = (camera as THREE.PerspectiveCamera).far;
     params.secondaryDistance = this.secondaryDistance ?? (Number.isFinite(far) ? clamp(far, 1000, 1e8) : 1000);
@@ -750,14 +749,17 @@ export class VisibilityPass {
     // A material can reference lights outside the scene, with no bounds
     // in the scene's local light history.
     if (hits.materialLightsChanged) this.temporal?.invalidateLighting();
-    // Shadows-only views have no secondary list. Include all candidates
+    // Shadows-only views have no list for the rays. Include all candidates
     // even when the view budget selects a different subset this frame.
-    const candidates = this.draws.shadowCandidates;
+    const { shadowCandidates, sun } = this.draws, { variant } = this.current!;
+    let sources: readonly Light[] = shadowCandidates.length ? shadowCandidates : lights;
+    // Their interleaved light is that of the sun, with or without a shadow.
+    if (variant.interleavedGI && sun && !sources.includes(sun)) sources = [...sources, sun];
     stats.historyFrames = this.temporal?.prepare(
       params, scene, camera, renderer.getRenderTarget(),
       lights.length > 3 ? lights.slice(0, 3) : lights,
-      this.bounce ? hits.sceneLights : candidates.length ? candidates : lights,
-      hits.emissions?.finish() ?? false, this.surfaceContext.standard ? this.sky : undefined, plan, signalSources(this.current!.variant, !!hits.paths)
+      this.bounce ? hits.sceneLights : sources,
+      hits.emissions?.finish() ?? false, this.surfaceContext.standard ? this.sky : undefined, plan, signalSources(variant, !!hits.paths)
     ) ?? 0;
     stats.localMotionRegions = this.temporal?.movingRegions ?? 0;
     stats.localLightRegions = params.regionCount - stats.localMotionRegions;

@@ -8,7 +8,8 @@ import {
   Fn, If, Loop, clearcoatNormalView, getDistanceAttenuation, int, normalView, positionView, renderGroup, smoothstep,
   uniform, uniformArray, wgslFn,
 } from "three/tsl";
-import { sourceRadius, type LightWriter } from "./lights.ts";
+import { Light } from "../view/light.ts";
+import type { LightWriter } from "./lights.ts";
 import { nativeBackend, type Builder } from "../../three-compat.ts";
 import type { RenderGraph } from "../graph/graph.ts";
 import { LightTiles, TILE_LIGHTS } from "./light-tiles.ts";
@@ -47,7 +48,7 @@ export class LightLoop {
   private readonly matrix = new T.Matrix4();
   private readonly sphere = new T.Sphere();
   private readonly vector = new T.Vector3();
-  private readonly color = new T.Color();
+  private readonly lamp = Light.create();
 
   constructor(lights: Local[], tiled = false) {
     this.lights = lights;
@@ -57,30 +58,27 @@ export class LightLoop {
   }
 
   /** Put the lights that matter to this view first. `traced` has a slot for each light with a shadow. */
-  update(camera: T.Camera, traced: readonly T.Light[], radius: number | undefined) {
-    const { frustum, sphere, vector, color, rows } = this;
+  update(camera: T.Camera, traced: readonly T.Light[], writer: LightWriter) {
+    const { frustum, sphere, vector, lamp, rows } = this;
     frustum.setFromProjectionMatrix(
       this.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem, camera.reversedDepth);
     let n = 0;
     for (const light of this.lights) {
-      color.copy(light.color).multiplyScalar(light.intensity);
-      if (!color.r && !color.g && !color.b) continue;
-      sphere.center.setFromMatrixPosition(light.matrixWorld);
-      sphere.radius = light.distance;
-      if (light.distance > 0 && !frustum.intersectsSphere(sphere)) continue;
+      writer.write(light, lamp);
+      const { color: [r, g, b], range } = lamp;
+      if (!r && !g && !b) continue;
+      sphere.center.fromArray(lamp.position);
+      sphere.radius = range;
+      if (range > 0 && !frustum.intersectsSphere(sphere)) continue;
       const at = ROWS * n++;
       vector.copy(sphere.center).applyMatrix4(camera.matrixWorldInverse);
-      rows[at].set(vector.x, vector.y, vector.z, light.distance);
-      rows[at + 1].set(color.r, color.g, color.b, light.decay);
+      rows[at].set(vector.x, vector.y, vector.z, range);
+      rows[at + 1].set(r, g, b, lamp.decay);
+      vector.fromArray(lamp.direction).transformDirection(camera.matrixWorldInverse);
       // A point light is a cone that everything is inside of.
-      rows[at + 2].set(0, 0, 0, -2);
-      rows[at + 3].set(-1, traced.indexOf(light), radius === undefined ? 0 : sourceRadius(light, radius), 0);
-      if (light instanceof T.SpotLight) {
-        vector.setFromMatrixPosition(light.target.matrixWorld);
-        vector.subVectors(sphere.center, vector).transformDirection(camera.matrixWorldInverse);
-        rows[at + 2].set(vector.x, vector.y, vector.z, Math.cos(light.angle));
-        rows[at + 3].x = Math.cos(light.angle * (1 - light.penumbra));
-      }
+      const everywhere = lamp.outerCone <= -1;
+      rows[at + 2].set(vector.x, vector.y, vector.z, everywhere ? -2 : lamp.outerCone);
+      rows[at + 3].set(everywhere ? -1 : lamp.innerCone, traced.indexOf(light), writer.finiteLightSpecular ? lamp.radius : 0, 0);
     }
     this.count.value = n;
   }
@@ -126,7 +124,7 @@ export class LightLoops {
 
   private prepare(loop: LightLoop) {
     const { renderer, graph, writer, view: { camera, traced, surfaces } } = this, depth = surfaces.depthTexture!;
-    loop.update(camera, traced, writer.finiteLightSpecular ? writer.defaultRadius : undefined);
+    loop.update(camera, traced, writer);
     renderer.initTexture(depth);
     loop.tile(renderer, graph.device, graph, camera, nativeBackend(renderer).get(depth).texture, surfaces.width, surfaces.height);
   }

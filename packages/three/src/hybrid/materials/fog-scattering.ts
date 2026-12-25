@@ -28,9 +28,9 @@ export const scatterWGSL = /* wgsl */ `
 // Sample in angle about the light. For inverse square sources, dt/r²
 // becomes d(theta)/h. This concentrates the finite samples close to the
 // source even when the emitter occupies a small part of the eye segment.
-fn scatterSegment(eye: vec3f, ray: vec3f, limit: f32, lamp: Light, casterMask: u32) -> vec3f {
+fn scatterSegment(eye: vec3f, ray: vec3f, limit: f32, lamp: Light) -> vec3f {
   let radius = lamp.range;
-  if (lamp.local < 0.5 || radius<=0.0 || all(lamp.color<=vec3f(0))) { return vec3f(0); }
+  if (lightKind(lamp) != LOCAL_LIGHT || radius<=0.0 || all(lamp.color<=vec3f(0))) { return vec3f(0); }
   let v = lamp.position-eye;
   let axis = dot(v,ray);
   let normal = v-ray*axis;
@@ -78,23 +78,17 @@ fn scatterSegment(eye: vec3f, ray: vec3f, limit: f32, lamp: Light, casterMask: u
     let d2 = max(dot(toLight,toLight),1e-8);
     let d = sqrt(d2);
     let incoming = toLight/d;
-    var cone = 1.0;
-    if (lamp.outerCone > -1.0) {
-      let cosTheta = dot(incoming,lamp.direction);
-      if (cosTheta<=lamp.outerCone) { continue; }
-      cone = smoothstep(lamp.outerCone,max(lamp.outerCone+1e-6,lamp.innerCone),cosTheta);
-    }
-    let x = d2/(radius*radius);
-    let cutoff = saturate(1.0-x*x);
+    let cone = coneWindow(lamp,dot(incoming,lamp.direction));
+    if (cone <= 0.0) { continue; }
     let reach = max(d,lamp.radius);
-    let radial = cutoff*cutoff * (h*h+along*along) / max(0.01,pow(reach,lamp.decay));
+    let radial = rangeWindow(lamp,d) * (h*h+along*along) / max(0.01,pow(reach,lamp.decay));
     // d(1 - exp[-(rho*t)^2])/dt and Beer attenuation on the light leg.
     let volume = 2.0*rho2*t*exp(-rho2*(t*t+d2));
     let denom = max(0.01,1.0+g*g-2.0*g*dot(ray,incoming));
     let phase = (1.0-g*g)/(4.0*PI*denom*sqrt(denom));
     let weight = volume*phase*cone*radial*step/h;
     if (weight*max(max(lamp.color.r,lamp.color.g),lamp.color.b) < 1e-6) { continue; }
-    let through = lightVisibility(eye+t*ray,incoming,lampDistance(d,lamp.radius,vec2f(0)),casterMask);
+    let through = lightVisibility(eye+t*ray,incoming,lampDistance(d,lamp.radius,vec2f(0)),lightCasters(lamp));
     sum += weight*mix(vec3f(1),through,lamp.shadow);
   }
   return lamp.color*sum;
@@ -108,7 +102,7 @@ fn cameraScattering(pixel: vec2i, size: vec2u, z: f32) -> vec4f {
   let dir = (end-start)/len;
   var rgb = vec3f(0);
   for (var i=0u; i<params.lightCount; i++) {
-    rgb += scatterSegment(start,dir,len,params.lights[i],shadowMask(i));
+    rgb += scatterSegment(start,dir,len,params.lights[i]);
   }
   return min(vec4f(65504),vec4f(rgb*params.fogAlbedo,len));
 }

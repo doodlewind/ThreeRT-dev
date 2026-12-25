@@ -7,7 +7,7 @@ import { compileHybridView, enableHybridRayTracing, HybridRenderer, HybridViews 
 import { hasBeautyOutput, isRayTracingView } from "../src/hybrid/views.ts";
 import { VisibilityPipelines } from "../src/hybrid/pipelines.ts";
 import type { Entry } from "../src/hybrid/view/program.ts";
-import { MaterialLights } from "../src/hybrid/lights/lights.ts";
+import { LightLists } from "../src/hybrid/lights/light-lists.ts";
 import { materialIssue, rayCutout, cutout } from "../src/hybrid/scene/sections.ts";
 import { HitTextures } from "../src/hybrid/scene/surface.ts";
 import { compileNodeMaterial } from "../src/tsl.ts";
@@ -157,7 +157,7 @@ test("shadow masks, callbacks, projection space and diagnostics are independent 
 });
 
 test("lights([...]) preserves empty, shared, analytic and unsupported lists",()=>{
-  const lists=new MaterialLights();
+  const lists=new LightLists();
   const empty=lights([]);
   const group=lights([new T.AmbientLight(),new T.HemisphereLight(),new T.PointLight(),new T.DirectionalLight(),new T.SpotLight()]);
   lists.begin();

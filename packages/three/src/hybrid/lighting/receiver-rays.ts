@@ -156,7 +156,7 @@ ${sampleDirections(view, false)}
       if (mirror && hit.w > 0.0) { hits += pdfRatio; }
       // Three keeps the primary sky on transparent draws. Return only
       // the change to it, including attenuation on an unobstructed ray.
-      if (pane) { light -= limitRadiance(distantRadiance(d,params.lightList), ceiling); }
+      if (pane) { light -= limitRadiance(distantRadiance(d,0u), ceiling); }
       specular += vec4f(light * weight * glossShare, select(0.0, hit.w * pdfRatio, mirror));
     }
   }

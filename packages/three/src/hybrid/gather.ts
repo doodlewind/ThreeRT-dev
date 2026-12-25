@@ -46,7 +46,7 @@ import {
   WORLD_SYNC_STRIDE,
 } from "./scene/instances.ts";
 import { ShadowSet, temporalShadows } from "./lights/shadow-set.ts";
-import { knownReach, isDirectLight, type DirectLight as Light } from "./lights/lights.ts";
+import { castsShadow, isDirectLight, isDistant, knownReach, sunOf, type DirectLight as Light } from "./lights/lights.ts";
 import { reflectionInput, supportsAlbedo, untracedEnvironment } from "./view/receiver.ts";
 import { type BounceMaterials, missingCoverage } from "./tracing/bounce.ts";
 
@@ -190,6 +190,8 @@ export class SceneDraws {
   // Preserve the candidate list only for oversubscribed views. The material
   // graph sees the candidates, while the ray passes keep the selected list.
   readonly shadowCandidates: Light[] = [];
+  /** What the parameters of the view have as their sun. */
+  sun?: Light;
   private readonly positionGroups = new PositionGroups();
   private readonly visible: {
     o: THREE.Mesh;
@@ -273,9 +275,8 @@ export class SceneDraws {
     // A shadow proxy is often on a layer the main camera never draws.
     // Defer only those meshes until we know the lights, in either scene order.
     let proxies: THREE.Mesh[] | undefined;
-    params.casters.fill(0);
-    params.lightList = params.unknownReach = 0;
-    for (const light of [params.skyLight, params.groundLight, params.skyDirection]) light.fill(0);
+    params.unknownReach = 0;
+    let sun: Light | undefined;
     if (!preview && scene.matrixWorldAutoUpdate) scene.updateMatrixWorld();
     if (!preview && !camera.parent && camera.matrixWorldAutoUpdate) camera.updateMatrixWorld();
     const addMesh = (o: THREE.Mesh, shadowOnly = false) => {
@@ -318,13 +319,9 @@ export class SceneDraws {
       if (!preview && o instanceof THREE.LOD && o.autoUpdate) o.update(camera);
       if (this.input.bounce && o.userData.threeRTVolume) hits.media.add(o, o.userData.threeRTVolume, params);
       if (this.input.bounce && o instanceof THREE.Light) hits.sceneLight(o);
-      if (
-        (this.input.shadows || this.input.bounce) &&
-        o.castShadow &&
-        isDirectLight(o) &&
-        !o.shadow.shadowNode
-      ) {
-        lights.push(o);
+      if (isDirectLight(o)) {
+        if ((this.input.shadows || this.input.bounce) && castsShadow(o)) lights.push(o);
+        if (isDistant(o)) sun = sunOf(sun, o);
       }
       if (o instanceof THREE.Mesh && o.material instanceof THREE.VolumeNodeMaterial) {
         const m = o.material;
@@ -397,8 +394,6 @@ export class SceneDraws {
       } else inspector?.other(o);
     });
 
-    // Secondary hits can use the compact uniform for at most three
-    // lights. A fourth light already selects the full scene list.
     const { shadows, maxShadowLights } = this.input;
     const ranked = shadows && routed && lights.length > temporalShadows;
     if (!preview) {
@@ -414,9 +409,12 @@ export class SceneDraws {
       if (!knownReach(light)) params.unknownReach |= 1 << i;
       // Defer registration until the selected set is stable. Geometry masks
       // are assigned later at submission, including off-camera proxies.
-      params.casters[i >> 2] |= hits.shadowLayers.light(light) << ((i & 3) * 8);
+      hits.writeLight(light, params.lights[i]);
     }
-    if (this.input.bounce) hits.finishLights(lights.length > 3 ? lights.slice(0, 3) : lights, params, camera);
+    if (sun) hits.writeLight(sun, params.sun);
+    else params.sun.color.fill(0);
+    if (!preview) this.sun = sun;
+    if (this.input.bounce) hits.finishLights(camera);
     if (proxies) for (const proxy of proxies) if (hits.shadowLayers.caster(proxy)) addMesh(proxy, true);
     // A light can follow its caster in traversal order. Only count
     // projected shadows that survive the same layer test as submission.
@@ -1533,6 +1531,7 @@ export class SceneDraws {
     this.reflectionSurfaces.clear();
     this.albedoSurfaces.clear();
     this.shadowCandidates.length = 0;
+    this.sun = undefined;
     this.visible.length = 0;
     const s = this.sectionState;
     s.view = null as unknown as View;

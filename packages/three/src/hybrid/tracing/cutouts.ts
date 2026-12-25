@@ -4,14 +4,14 @@
 // solid surfaces with the fixed-function test alone and note the ray cells where
 // a cut-out is in the way of the light. A second, indirect dispatch with the full
 // test then writes those again.
-import { shadowMaskWGSL } from "../materials/alpha.ts";
+import { lampDistanceWGSL } from "../materials/alpha.ts";
 import { coverageWGSL } from "./coverage.ts";
 
 /** An instance with cut-out casters, in a scene traced without indirect light: there the bit is free. */
 export const cutoutMask = 16;
 
 export const findCutoutsWGSL = /* wgsl */ `
-${shadowMaskWGSL}
+${lampDistanceWGSL}
 ${coverageWGSL}
 var<private> cutoutMet: bool;
 fn lightVisibility(origin: vec3f, direction: vec3f, distance: f32, casterMask: u32) -> vec3f {

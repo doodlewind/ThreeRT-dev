@@ -44,7 +44,7 @@ test("optional fog scattering only applies to exponential fog, within its range"
 test("only the shadow pass evaluates scattering",()=>{
   assert.ok(!shadersOf().shadows.includes("cameraScattering"));
   const {shadows,...others}=shadersOf({paths:()=>"// indirect",extraShadows:true,scattering:true});
-  assert.match(shadows,/lightVisibility\(eye\+t\*ray,incoming,lampDistance\(d,lamp.radius,vec2f\(0\)\),casterMask\)/);
+  assert.match(shadows,/lightVisibility\(eye\+t\*ray,incoming,lampDistance\(d,lamp.radius,vec2f\(0\)\),lightCasters\(lamp\)\)/);
   assert.equal(shadows.split("textureStore(scattered,").length,2);
   assert.ok(others["receiver rays"]);
   for(const code of Object.values(others)) assert.ok(!code.includes("scattered"));

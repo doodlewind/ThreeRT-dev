@@ -4,8 +4,10 @@
 import * as T from "three/webgpu";
 import { writeGradient } from "./environment.ts";
 import type { LightRegions } from "./relight.ts";
+import { SkyLight } from "./light-table.ts";
 import { isDirectLight, LightWriter } from "./lights.ts";
-import { Light, type ViewParams } from "../view/view.ts";
+import { Light } from "../view/light.ts";
+import type { ViewParams } from "../view/view.ts";
 
 export function writeEnvironmentTint(params: ViewParams, scene: T.Scene, tracedSky: boolean) {
   writeGradient(params,scene,tracedSky);
@@ -75,7 +77,7 @@ export class LightHistory {
   private readonly rotation = new T.Quaternion();
   private readonly next = new T.Quaternion();
   private readonly light = Light.create();
-  private readonly extra = new Float32Array(16);
+  private readonly sky = SkyLight.create();
   writer?: LightWriter;
 
   private vector(x: number, y: number, z: number, floor: number, relative = 0) {
@@ -159,17 +161,19 @@ export class LightHistory {
           this.source(light, this.light);
         }
       }
-      const { extra } = this;
       if (light instanceof T.HemisphereLight) {
-        (this.writer ??= new LightWriter()).sky(light, extra);
-        this.vector(extra[8], extra[9], extra[10], 0.05, 0.45);
-        this.vector(extra[0], extra[1], extra[2], 0.35);
+        const { sky } = this, { ground, direction } = sky;
+        (this.writer ??= new LightWriter()).sky(light, sky);
+        this.vector(ground[0], ground[1], ground[2], 0.05, 0.45);
+        this.vector(direction[0], direction[1], direction[2], 0.35);
       } else if (light instanceof T.RectAreaLight) {
-        (this.writer ??= new LightWriter()).area(light, extra);
-        const dark = Math.hypot(extra[4], extra[5], extra[6]) < 0.05;
-        this.vector(extra[0], extra[1], extra[2], dark ? Infinity : 4);
+        const { light: data } = this, { color, position, direction } = data;
+        (this.writer ??= new LightWriter()).area(light, data);
+        const dark = Math.hypot(color[0], color[1], color[2]) < 0.05;
+        this.vector(position[0], position[1], position[2], dark ? Infinity : 4);
         // Half of the width and of the height tell the size, the direction and the roll.
-        for (const at of [8, 12]) this.vector(extra[at], extra[at+1], extra[at+2], dark ? Infinity : 0.005, 0.45);
+        this.vector(data.range, data.decay, data.outerCone, dark ? Infinity : 0.005, 0.45);
+        this.vector(direction[0], direction[1], direction[2], dark ? Infinity : 0.005, 0.45);
       }
     }
     if (before !== this.cursor) this.cut = true;

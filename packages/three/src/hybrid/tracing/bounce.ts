@@ -19,6 +19,7 @@ import { HitAttributes, drawInstances, resolver, inputShape, type Dependency } f
 import { SurfaceDispatch, SurfacePrograms } from "../materials/programs.ts";
 import { sameInputs, surfaceRevision } from "../materials/material-cache.ts";
 import { HitMedia } from "../materials/media.ts";
+import type { Light } from "../view/light.ts";
 import { volumeCapacity, type ViewParams } from "../view/view.ts";
 import type { RenderGraph, Resources } from "../graph/graph.ts";
 import { compileVolume, volumeShape } from "../materials/volumes.ts";
@@ -26,7 +27,8 @@ import { inputsWGSL, storageWGSL, surfaceMapMask } from "../materials/inputs.ts"
 import type { ParticleBatch } from "../scene/particles.ts";
 import { HitNormals } from "../scene/normals.ts";
 import type { EmissionHistory } from "../lights/light-history.ts";
-import { LightWriter, MaterialLights, ShadowLayers, type LightResult } from "../lights/lights.ts";
+import { LightLists, type LightResult } from "../lights/light-lists.ts";
+import { castsShadow, LightWriter, ShadowLayers, type DirectLight } from "../lights/lights.ts";
 import { attributeBuffer, failureMessage } from "../../three-compat.ts";
 import { LightingSelection, RegisteredLights } from "../materials/node-lights.ts";
 import { HitTextures, HitCorners } from "../scene/surface.ts";
@@ -59,7 +61,7 @@ type MaterialInfo = {
   entry: Program;
   fn?: TSLMaterial;
   bindingFailure?: string;
-  lights?: ReturnType<MaterialLights["add"]>;
+  lights?: ReturnType<LightLists["add"]>;
 };
 const instanceFloats = 24;
 const layerBase: Record<Exclude<BlendLayer, "custom">, number> = { normal: 2, additive: 5, node: 8, multiply: 11, subtract: 14 };
@@ -122,7 +124,8 @@ export class BounceMaterials {
   private spatialCoverage = false;
   private customBlending = false;
   private readonly seen = new Map<object,MaterialInfo>();
-  private lightLists?: MaterialLights;
+  /** For rays that shade what they hit. */
+  private readonly lightLists?: LightLists;
   readonly shadowLayers = new ShadowLayers();
   readonly lightWriter: LightWriter;
   private readonly registered = new RegisteredLights();
@@ -197,6 +200,7 @@ export class BounceMaterials {
     this.functions = new SurfacePrograms(previous?.functions);
     this.visibilityOnly = previous?.visibilityOnly ?? visibilityOnly;
     this.lightWriter = previous?.lightWriter ?? new LightWriter();
+    if (!this.visibilityOnly) this.lightLists = new LightLists(this.evaluateLight, this.shadowLayers, this.lightWriter);
     this.reflection = previous?.reflection ?? reflectionWGSL(mode, counters);
     this.reflectionKey = previous?.reflectionKey ?? `${mode}:${Number(counters)}`;
     this.textures = new HitTextures(renderer, device, get);
@@ -355,12 +359,13 @@ export class BounceMaterials {
     return rows;
   }
 
-  private lists() {
-    return this.lightLists ??= new MaterialLights(this.evaluateLight, this.shadowLayers, this.lightWriter);
+  private materialLights(material: THREE.Material, node?: THREE.LightsNode | null) {
+    return this.lightLists?.bind(material, node);
   }
 
-  private materialLights(material: THREE.Material, node?: THREE.LightsNode | null) {
-    return (node ? this.lists() : this.lightLists)?.bind(material, node);
+  /** One of the lights that the parameters of the view hold, with the mask of what casts its shadow. */
+  writeLight(light: DirectLight, data: Light) {
+    this.lightWriter.write(light, data, castsShadow(light) ? this.shadowLayers.light(light) : 0);
   }
 
   get sceneLights() { return this.lightLists?.scene; }
@@ -369,11 +374,11 @@ export class BounceMaterials {
   sceneLight(light: THREE.Light) {
     // r188 keeps LightProbe for loading old scenes, but the camera no
     // longer evaluates it. An explicit material-local list is still checked.
-    if (light.constructor !== THREE.LightProbe) this.lists().scene.push(light);
+    if (light.constructor !== THREE.LightProbe) this.lightLists?.scene.push(light);
   }
 
-  finishLights(lights: readonly THREE.Light[], params: ViewParams, camera: THREE.Camera) {
-    this.lightLists?.finishScene(lights,params,camera);
+  finishLights(camera: THREE.Camera) {
+    this.lightLists?.finishScene(camera);
     if (this.lightLists?.sceneMissing.length || this.lightLists?.sceneArea) this.partial += this.sceneLit;
   }
 
@@ -880,15 +885,14 @@ export class BounceMaterials {
       return 0;
     }
     const { rows, groups, materials, normals, corners, textures, attributes } = this;
-    const lists = this.lightLists?.rows;
-    const listed = !!lists?.bytes;
-    const before = lists?.buffer;
+    const lists = this.lightLists;
+    const before = lists?.rows.buffer;
     const a = rows.buffer, b = materials.buffer, c = normals.buffer, d = corners.buffer, e = groups.buffer, f = attributes.buffer;
-    const lightBytes = listed ? this.lightLists!.upload(device) : 0;
+    const lightBytes = lists?.upload(device) ?? 0;
     this.uploadBytes = lightBytes + rows.upload(device) + materials.upload(device) + textures.upload() +
       corners.upload(device) + attributes.upload(device) + (this.parts ? groups.upload(device) : 0);
     const bytes = this.visibilityOnly && !this.coverageSlots.size && !normals.bytes ? 0 : this.gpuNormals ?? normals.upload(device);
-    if (before !== lists?.buffer || a !== rows.buffer || b !== materials.buffer || c !== normals.buffer ||
+    if (before !== lists?.rows.buffer || a !== rows.buffer || b !== materials.buffer || c !== normals.buffer ||
         d !== corners.buffer || e !== groups.buffer || f !== attributes.buffer) this.version++;
     return bytes;
   }
@@ -938,13 +942,12 @@ export class BounceMaterials {
     if (textures.volumes && !this.functions.usesFields(this.visibilityOnly ? this.coverageSlots : undefined)) {
       textures.discardFields();
     }
-    const listed = !!this.lightLists?.rows.bytes;
     const mediumLayout = Math.min(2,this.media.count);
     const reflected = diffuseBounces > 1 && reflectionBounces > 1;
     const programs = this.functions.finish();
     if (chooseBinning && !this.visibilityOnly)
       this.materialBinning = chooseBinning(this.separateCoverage && this.functions.textureHeavy);
-    let layout = `${this.lightWriter.finiteLightSpecular},${this.materialBinning},${diffuseBounces},${reflected},${this.sharesRadiance},${listed},${textures.bindings},${!!textures.packed},${textures.cubes},${textures.volumes},${!!corners.bytes},${groups},${this.candidates},${this.decals},${this.layers},${this.tintedShadows},${this.physicalFlags},${this.mapFlags},${!!attributes.bytes},${this.channels},${this.particles},${this.soft},${this.soft && this.solidCandidates},${this.media.fog},${mediumLayout},vol`;
+    let layout = `${this.lightWriter.finiteLightSpecular},${this.materialBinning},${diffuseBounces},${reflected},${this.sharesRadiance},${textures.bindings},${!!textures.packed},${textures.cubes},${textures.volumes},${!!corners.bytes},${groups},${this.candidates},${this.decals},${this.layers},${this.tintedShadows},${this.physicalFlags},${this.mapFlags},${!!attributes.bytes},${this.channels},${this.particles},${this.soft},${this.soft && this.solidCandidates},${this.media.fog},${mediumLayout},vol`;
     if (this.volumeSlots.size === 1) {
       for (const s of this.volumeSlots) layout += "," + s;
     } else if (this.volumeSlots.size > 1) {
@@ -989,7 +992,7 @@ export class BounceMaterials {
       surfaces: functions.cases(false), decalSurfaces: functions.cases(true), volumes: functions.cases(false,this.volumeSlots),
       lights: functions.cases(false,this.lightSlots), directs: physicalFlags & directLighting ? functions.directCases() : "", outputs: functions.outputCases(),
       reflection: this.reflection, candidates: this.candidates, solidCandidates: this.solidCandidates,
-      decals: this.decals, layers: this.layers, soft: this.soft, listed, physicalFlags, sceneFog: this.media.fog, localMedia: mediumLayout,
+      decals: this.decals, layers: this.layers, soft: this.soft, physicalFlags, sceneFog: this.media.fog, localMedia: mediumLayout,
       finiteLightSpecular: this.lightWriter.finiteLightSpecular, sharesRadiance: this.sharesRadiance, bounces: diffuseBounces, reflected,
     };
     const surfaces = tables + inputs(Array.from(functions.programs)) + test;
@@ -1013,7 +1016,7 @@ export class BounceMaterials {
       ...groups && { groupMaterials: this.groups.buffer },
       ...!!this.corners.bytes && { corners: this.corners.buffer },
       ...!!this.attributes.bytes && { interpolants: this.attributes.buffer },
-      ...!!this.lightLists?.rows.bytes && { materialLights: this.lightLists.rows.buffer },
+      ...this.lightLists && { lightRows: this.lightLists.rows.buffer },
       ...Object.fromEntries(this.storage.map((_, k) => [`rtWords${k}`, this.bindings[k]])),
     } : {};
   }
@@ -1029,7 +1032,6 @@ export class BounceMaterials {
     this.textures.dispose();
     this.rows.buffer?.destroy();
     this.lightLists?.rows.buffer?.destroy();
-    this.lightLists = undefined;
     this.lightTerms.clear();
     this.selection.begin();
     this.groups.buffer?.destroy();

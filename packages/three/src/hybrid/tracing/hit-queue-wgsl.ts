@@ -58,7 +58,7 @@ fn classifyHit(origin: vec3f, d: vec3f, address: u32, mirror: bool, spread: f32,
   let hit = rayQueryGetCommittedIntersection(&q);
   if (hit.kind == 0u) {
     // A path includes the distant light even without a surface to queue.
-    rayValues[address] = vec4f(distantRadiance(d,params.lightList),0);
+    rayValues[address] = vec4f(distantRadiance(d,0u),0);
     return;
   }
   let slot = hit.instance_custom_data;

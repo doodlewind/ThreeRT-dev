@@ -254,8 +254,6 @@ fn hitLight(p: vec3f, n: vec3f, d: vec3f, arriving: bool) -> vec4f {
 fn countLookup(found: bool) {${counted ? `
   if (found) { ${record("cacheHits")} } else { ${record("cacheMisses")} }` : ""}
 }
-// Ambient light as it falls on an open surface, where nothing better is known.
-fn openLight(n: vec3f) -> vec3f { return mix(params.groundLight, params.skyLight, 0.5 + 0.5 * dot(n, params.skyDirection)) / PI; }
 `;
 };
 
@@ -284,7 +282,9 @@ fn resolveRadiance(@builtin(global_invocation_id) gid: vec3u) {
     let n = normalize(unpack4x8snorm(radiance.cells[i].normal).xyz);
     pathNoise = pcg(i ^ pcg(params.frame));
     let known = hitLight(p, n, vec3f(0), true);
-    light += vec4f(shareOf(radiance.cells[i].albedo) * select(openLight(n), known.rgb, known.w > 0.0), 0.0);
+    // The ambient light as it falls on an open surface, where nothing better is known.
+    let open = ambientIrradiance(n, lightList(marks >> 16u)) / PI;
+    light += vec4f(shareOf(radiance.cells[i].albedo) * select(open, known.rgb, known.w > 0.0), 0.0);
   }
   radiance.light[i] = pack(light);
   if ((marks & ASKS_ARRIVING) != 0u) { ages.y = 0u; }

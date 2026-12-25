@@ -70,71 +70,30 @@ export function volumeShape(o: T.Mesh) {
   return result;
 }
 
-export const localFalloff = /* wgsl */ `
-fn localAttenuation(f: vec4f, dist: f32, cosine: f32) -> f32 {
-  var attenuation = 1.0 / max(pow(dist, f.y), 0.01);
-  if (f.x > 0.0) {
-    let cutoff = saturate(1.0 - pow(dist / f.x, 4.0));
-    attenuation *= cutoff * cutoff;
-  }
-  if (f.z > -1.0) {
-    attenuation *= smoothstep(f.z, max(f.z + 0.00001, f.w), cosine);
-  }
-  return attenuation;
-}
-`;
-
 // No surface normal or N.L in a volume. Three's analytic volume response
 // receives distance-bearing lights, with a 0.01 density to extinction scale.
-export const volumeWGSL = (cases:string,listed:boolean) => /* wgsl */ `
-fn incidentMedium(p: vec3f, local: u32) -> vec3f {
-  var count = params.secondaryLightCount;
-  var cell = 0u;
-  ${listed ? `let list = select(params.lightList,local,local != 0u);
-  if (list != 0u) {
-    count = u32(listedVector(list,0u).w);
-    cell = lightCell(list,p);
-  }` : ""}
+export const volumeWGSL = (cases:string) => /* wgsl */ `
+fn incidentMedium(p: vec3f, lights: u32) -> vec3f {
+  let list = lightList(lights);
   var radiance = vec3f(0);
-  var walk = walkLights(count,cell);
-  for (var i = nextLight(&walk); i != NO_LIGHT; i = nextLight(&walk)) {
-    var source: vec4f;
-    var energy: vec4f;
-    var falloff: vec4f;
-    var spot: vec3f;
-    var casterMask: u32;
-    var radius: f32;
-    ${listed ? `if (list != 0u) {
-      let light = listedLight(list+1u+i);
-      source = listedSource(light);
-      energy = light.energy;
-      falloff = light.falloff;
-      spot = light.spot.xyz;
-      casterMask = listedMask(light);
-      radius = light.spot.w;
-    } else` : ""} {
-      let lamp = params.lights[i];
-      source = vec4f(lamp.position,lamp.local);
-      energy = vec4f(lamp.color,lamp.shadow);
-      falloff = vec4f(lamp.range,lamp.decay,lamp.outerCone,lamp.innerCone);
-      spot = lamp.direction;
-      casterMask = shadowMask(i);
-      radius = lamp.radius;
-    }
-    if (source.w < 0.5) { continue; }
-    let delta = source.xyz-p;
-    ${listed ? `if (source.w == 2.0) {
-      let projected = length(rectangleIrradiance(delta,falloff.xyz,spot))/PI;
-      radiance += pow(max(energy.rgb*projected,vec3f(0)),vec3f(1.5));
+  var walk = walkLights(list,p);
+  for (var at = nextLight(&walk); at != NO_LIGHT; at = nextLight(&walk)) {
+    let lamp = lightAt(at);
+    let kind = lightKind(lamp);
+    if (kind == AREA_LIGHT) {
+      let projected = length(rectangleIrradiance(lamp,p))/PI;
+      radiance += pow(max(lamp.color*projected,vec3f(0)),vec3f(1.5));
       continue;
-    }` : ""}
+    }
+    if (kind != LOCAL_LIGHT) { continue; }
+    let delta = lamp.position-p;
     let dist = max(length(delta),0.0001);
     let l = delta/dist;
-    let amount = localAttenuation(falloff,dist,dot(l,spot));
+    let amount = lightFalloff(lamp,dist,dot(l,lamp.direction));
     if (amount <= 0.0) { continue; }
-    var light = energy.rgb*amount;
-    if (energy.w > 0.0) {
-      light *= mix(vec3f(1),lightVisibility(p,l,lampDistance(dist,radius,vec2f(0)),casterMask),saturate(energy.w));
+    var light = lamp.color*amount;
+    if (lamp.shadow > 0.0) {
+      light *= mix(vec3f(1),lightVisibility(p,l,lampDistance(dist,lamp.radius,vec2f(0)),lightCasters(lamp)),saturate(lamp.shadow));
     }
     radiance += light;
   }

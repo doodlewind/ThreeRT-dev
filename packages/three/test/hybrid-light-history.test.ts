@@ -4,7 +4,8 @@ import * as T from "three/webgpu";
 import { LightWriter, type DirectLight } from "../src/hybrid/lights/lights.ts";
 import { EmissionHistory, writeEnvironmentTint } from "../src/hybrid/lights/light-history.ts";
 import { TemporalFilter } from "../src/hybrid/lighting/temporal.ts";
-import { Light, ViewParams } from "../src/hybrid/view/view.ts";
+import { Light } from "../src/hybrid/view/light.ts";
+import { ViewParams } from "../src/hybrid/view/view.ts";
 
 function view(tracedSky = false) {
   const filter = new TemporalFilter({} as GPUDevice, 12);

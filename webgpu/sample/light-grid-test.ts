@@ -3,49 +3,48 @@
 import * as T from "three/webgpu";
 import { RenderGraph } from "../../packages/three/src/hybrid/graph/graph.ts";
 import { lightWalkWGSL } from "../../packages/three/src/hybrid/lights/light-grid.ts";
-import { lightListsWGSL, MaterialLights } from "../../packages/three/src/hybrid/lights/lights.ts";
+import { LightLists } from "../../packages/three/src/hybrid/lights/light-lists.ts";
+import { lightListsWGSL } from "../../packages/three/src/hybrid/lights/light-table.ts";
 import { Shader } from "../../packages/three/src/hybrid/graph/shader.ts";
-import { ViewParams } from "../../packages/three/src/hybrid/view/view.ts";
-import { localFalloff } from "../../packages/three/src/hybrid/materials/volumes.ts";
+import { Light, lightWGSL } from "../../packages/three/src/hybrid/view/light.ts";
 
 declare const __threertGpuCanvas: HTMLCanvasElement;
 declare const __native: { sys: { exit(code: number): void } };
 
 const points = 1 << 16;
 const checkGrid = new Shader("light grid check", /* wgsl */ `
+const PI = 3.14159265;
+${Light.wgsl}${lightWGSL}
 ${lightListsWGSL}
-${localFalloff}
-${lightWalkWGSL(true)}
+${lightWalkWGSL}
 @group(0) var<storage, read> points: array<vec4f>;
 // The share of the light that the cell leaves out, the lights it lists, the
-// lights that arrive, and whether the order is wrong or a sky light is missing.
+// lights that arrive, and whether the order is wrong or a light without a place is missing.
 @group(0) var<storage, read_write> results: array<vec4f>;
 
 @compute @workgroup_size(64) fn check(@builtin(global_invocation_id) id: vec3u) {
   let p = points[id.x].xyz;
-  let list = u32(points[id.x].w);
-  let count = u32(listedVector(list, 0u).w);
-  var walk = walkLights(count, lightCell(list, p));
+  let list = lightList(0u);
+  var walk = walkLights(list, p);
   var next = nextLight(&walk);
   var missed = 0.0;
   var total = 0.0;
   var listed = 0.0;
   var arriving = 0.0;
   var wrong = 0.0;
-  for (var i = 0u; i < count; i++) {
-    let light = listedLight(list + 1u + i);
-    let kind = listedSource(light).w;
-    let delta = light.source.xyz - p;
+  for (var row = list.first; row < list.first + list.count; row++) {
+    let light = lightAt(row);
+    let delta = light.position - p;
     let dist = max(length(delta), 0.0001);
-    let found = next == i;
+    let found = next == row;
     if (found) { listed += 1.0; next = nextLight(&walk); }
-    if (kind != 1.0) {
+    if (lightKind(light) != LOCAL_LIGHT) {
       if (!found) { wrong = 1.0; }
       continue;
     }
-    let amount = localAttenuation(light.falloff, dist, dot(delta / dist, light.spot.xyz));
-    if (amount > 0.0 && !found && all(light.energy.rgb == vec3f(0))) { wrong = 1.0; }
-    let energy = amount * max(light.energy.r, max(light.energy.g, light.energy.b));
+    let amount = lightFalloff(light, dist, dot(delta / dist, light.direction));
+    if (amount > 0.0 && !found && all(light.color == vec3f(0))) { wrong = 1.0; }
+    let energy = amount * max(light.color.r, max(light.color.g, light.color.b));
     arriving += f32(energy > 0.0);
     total += energy;
     if (!found) { missed += energy; }
@@ -76,14 +75,13 @@ function sceneLights({ count, size, range, center = new T.Vector3() }: Scene) {
 }
 
 async function check(device: GPUDevice, scene: Scene) {
-  const lists = new MaterialLights();
+  const lists = new LightLists();
   const camera = new T.PerspectiveCamera();
   camera.position.copy(scene.eye);
   camera.updateMatrixWorld();
-  const params = ViewParams.create();
   lists.begin();
   lists.scene.push(...sceneLights(scene));
-  lists.finishScene([], params, camera);
+  lists.finishScene(camera);
   lists.upload(device);
 
   const data = new Float32Array(points * 4);
@@ -93,7 +91,6 @@ async function check(device: GPUDevice, scene: Scene) {
     const size = [0.02, 0.3, 1, 20][i % 4]! * scene.size;
     const p = [spread(size), spread(size) * 0.3, spread(size)].map((v, k) => v + ((i % 4 < 2 ? scene.eye : scene.center)?.getComponent(k) ?? 0));
     data.set(i % 16 < 4 ? p.map(v => Math.round(v * 2) / 2) : p, 4 * i);
-    data[4 * i + 3] = params.lightList;
   }
   const { STORAGE, COPY_DST, COPY_SRC, MAP_READ } = GPUBufferUsage;
   const input = device.createBuffer({ size: data.byteLength, usage: STORAGE | COPY_DST });
@@ -104,7 +101,7 @@ async function check(device: GPUDevice, scene: Scene) {
   graph.beginRecording(0);
   lists.updateGrid(graph);
   graph.addDispatch(checkGrid, { points: input, results: graph.import("results", output),
-    materialLights: graph.import("lights", lists.rows.buffer!) }, points / 64);
+    lightRows: graph.import("lights", lists.rows.buffer!) }, points / 64);
   graph.endRecordingAndExecute(encoder);
   encoder.copyBufferToBuffer(output, 0, read, 0, data.byteLength);
   device.queue.submit([encoder.finish()]);

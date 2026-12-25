@@ -1,5 +1,6 @@
 import { depthWGSL } from "./depth.ts";
 import { decodeNormal, reflectionGuide } from "./guide.ts";
+import { lightWGSL } from "./light.ts";
 import { decodeMotion } from "./motion.ts";
 import { unpackReceiver } from "./receiver.ts";
 import { groupedPhasesWGSL, interleavedPhaseWGSL, samplingWGSL } from "./sampling.ts";
@@ -27,7 +28,7 @@ export function pixelsWGSL({ library, grid, motion, guide, sampling, paths }: Vi
 const PI: f32 = 3.14159265358979;
 // Three's minimum width is 0.045. Include its nearest binary16 value.
 const MIRROR_WIDTH = 0.0451;
-${ViewParams.wgsl}@group(0) var<uniform> params: ViewParams;
+${ViewParams.wgsl}${lightWGSL}@group(0) var<uniform> params: ViewParams;
 @group(0) var depth: texture_depth_2d;
 @group(0) var normals: texture_2d<f32>;
 ${library}

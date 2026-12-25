@@ -9,7 +9,7 @@ import { KeepLookup } from "../src/hybrid/raster/overrides.ts";
 import { SpecularAA } from "../src/hybrid/raster/specular-aa.ts";
 import type { Builder } from "../src/three-compat.ts";
 import { LightWriter, sourceRadius } from "../src/hybrid/lights/lights.ts";
-import { Light } from "../src/hybrid/view/view.ts";
+import { Light } from "../src/hybrid/view/light.ts";
 
 test("only standard point and spot sources change the standard light list", () => {
   assert.throws(() => checkHybridOptions({ finiteLightSpecular: 1 as unknown as boolean }), /finiteLightSpecular/);
@@ -155,7 +155,9 @@ test("the loop holds the lights that reach the view, with the slot of a traced s
   cone.target.updateMatrixWorld();
   cone.userData.radius = 0.25;
   const loop = new LightLoop([off, behind, near, endless, cone]);
-  loop.update(camera, [cone, near], 0.06);
+  const writer = new LightWriter();
+  writer.finiteLightSpecular = true;
+  loop.update(camera, [cone, near], writer);
   assert.equal(loop.count.value, 3);
   const rows = loop.data.array as T.Vector4[], round = (v: T.Vector4) => v.toArray().map(x => +x.toFixed(4) + 0);
   assert.deepEqual(round(rows[0]!), [1, 2, -7, 5]);

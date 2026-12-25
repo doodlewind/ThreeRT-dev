@@ -324,8 +324,9 @@ test("the draw and compile preview enforce the same per-stage storage binding bu
   const view = fixture(8);
   try {
     assert.equal(view.draw(), "storage-limit");
-    // Dropping the material light list puts the same view back in budget.
-    view.material.lightsNode = null;
+    // Without a texture there is no table for its transform, which puts the same view back in budget.
+    view.material.map = null;
+    view.material.needsUpdate = true;
     assert.equal(view.draw(), "pipeline-compiling");
     await view.compile();
     assert.ok(view.modules.length);
@@ -381,13 +382,13 @@ test("every pass binds what its own entry point uses, and shadows alone have no 
       ["traceOcclusion", "traceShadows", "resolve", "reproject", "accumulateShadows", "accumulateDiffuse", "accumulateReflections", "filterReflections", "indirectLight"]
     );
     const [shadow, occlusion, resolve, indirect] = ["traceShadows", "traceOcclusion", "resolve", "indirectLight"].map(name => layouts.get(name)!);
-    assert.equal(indirect.get("materialLights")?.buffer?.type, "read-only-storage");
+    assert.equal(indirect.get("lightRows")?.buffer?.type, "read-only-storage");
     assert.equal(indirect.get("rayCounts")?.buffer?.type, "storage");
     assert.ok(indirect.get("specularOut")?.storageTexture && shadow.get("visibility")?.storageTexture);
     assert.ok(occlusion.get("occlusionOut")?.storageTexture && shadow.get("occlusionIn")?.texture);
     // An entry point has nothing that only another one needs.
-    assert.ok(!shadow.has("specularOut") && !shadow.has("materialLights") && !occlusion.has("visibility") && !indirect.has("visibility"));
-    assert.ok(!resolve.has("scene") && !resolve.has("materialLights"));
+    assert.ok(!shadow.has("specularOut") && !shadow.has("lightRows") && !occlusion.has("visibility") && !indirect.has("visibility"));
+    assert.ok(!resolve.has("scene") && !resolve.has("lightRows"));
     assert.equal(mixed.calls.begin, 0);
     await shadows.compile();
     assert.ok(!shadows.layouts.has("indirectLight"));

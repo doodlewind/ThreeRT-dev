@@ -3,30 +3,12 @@ import * as THREE from "three/webgpu";
 import { depthTransform } from "./depth.ts";
 import { clamp, occlusionSamples, type HybridOptions } from "../settings/options.ts";
 import { array, f32, mat3x3f, mat4x4f, struct, u32, vec2f, vec3f, vec4f, vec4u, type View } from "../graph/struct.ts";
+import { Light } from "./light.ts";
 
 export const regionCapacity = 16;
 export const volumeCapacity = 8;
 export const shadowLightCapacity = 11;
 export const emitterCapacity = 16;
-
-export const Light = struct("Light", {
-  /** Of a local light. A distant one has the direction towards it. */
-  position: vec3f,
-  local: f32,
-  color: vec3f,
-  /** How much of the light its shadow takes away. */
-  shadow: f32,
-  /** Zero has no end. */
-  range: f32,
-  decay: f32,
-  /** The cosines of the cone, -1 for every direction. */
-  outerCone: f32,
-  innerCone: f32,
-  /** From what the light aims at towards it. */
-  direction: vec3f,
-  radius: f32,
-});
-export interface Light extends View<typeof Light> {}
 
 export const LocalMedium = struct("LocalMedium", {
   worldToLocal: mat4x4f,
@@ -76,10 +58,6 @@ export const ViewParams = struct("ViewParams", {
   meteredExposure: vec4u,
 
   lightCount: u32,
-  /** How many of the lights also reach the hits of other rays. */
-  secondaryLightCount: u32,
-  /** The list of the lights at a hit, or zero for those here. */
-  lightList: u32,
   /** A bit for every light whose reach only its own nodes know. */
   unknownReach: u32,
   shadowSamples: u32,
@@ -111,10 +89,6 @@ export const ViewParams = struct("ViewParams", {
   glowExponent: f32,
   glowTint: vec3f,
   glowDirection: vec3f,
-  /** Ambient and hemisphere lights. */
-  skyLight: vec3f,
-  groundLight: vec3f,
-  skyDirection: vec3f,
 
   fogColor: vec3f,
   /** Of exponential fog. */
@@ -133,9 +107,9 @@ export const ViewParams = struct("ViewParams", {
   emitterPower: array(vec4f, emitterCapacity / 4),
   emitterBounds: array(vec4f, emitterCapacity),
 
-  /** Eight bits for each light: the ray mask of what casts its shadow. */
-  casters: vec4u,
-  /** Last, so that an upload can end after the lights there are. */
+  /** The strongest distant light, black without any. One with a shadow comes first. */
+  sun: Light,
+  /** Those with a shadow at the camera. Last, so that an upload can end after the lights there are. */
   lights: array(Light, shadowLightCapacity),
 });
 export interface ViewParams extends View<typeof ViewParams> {}

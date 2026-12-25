@@ -86,7 +86,7 @@ test("a scene light diagnostic preserves the stage and disappears after the ligh
     const params = ViewParams.create();
     hits.begin(new T.Scene(), new T.PerspectiveCamera(), params, 0);
     hits.sceneLight(light);
-    hits.finishLights([], params, new T.PerspectiveCamera());
+    hits.finishLights(new T.PerspectiveCamera());
     const row = inspect.record(mesh, mat, -1, 0, 6);
     hits.describe(inspect, row, mat, mesh.geometry, hits.reserve(mat, mesh.geometry, mesh).info);
     return row.issues.find(issue => issue.reason === "scene-light");

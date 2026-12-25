@@ -18,7 +18,7 @@ export const shadowRegionWGSL = /* wgsl */ `
 fn shadowRegion(lamp: Light, lightIndex: u32, distance: f32, dir: vec3f) -> bool {
   if (((params.unknownReach >> lightIndex) & 1u) != 0u) { return true; }
   if (lamp.shadow == 0.0 || all(lamp.color == vec3f(0))) { return false; }
-  if (lamp.local > 0.5) {
+  if (lightKind(lamp) == LOCAL_LIGHT) {
     let cone = lamp.outerCone;
     if (lamp.range > 0.0 && distance >= 1.5 * lamp.range) { return false; }
     if (cone > 0.0 && dot(dir,lamp.direction) < 2.0*cone*cone - 1.0) { return false; }
@@ -71,12 +71,12 @@ ${occlusion ? "@group(0) var occlusionIn: texture_2d<f32>;" : ""}
 
 fn shadow(pos: vec3f, front: vec3f, normal: vec3f, bias: f32, lightUse: u32, lamp: Light,
     cell: vec2u, flags: u32, lightIndex: u32) -> vec3f {
-  let behind = dot(normal, lamp.position - pos * lamp.local) <= 0.0;
+  let behind = dot(normal, towardsLight(lamp, pos)) <= 0.0;
   if (behind && lightUse == ${lightUse.front}u) { return vec3f(0); }
   // The rays leave on the side of the surface that the light is on. Measure
   // from there, since the bias of a distant receiver can exceed the lamp.
   let origin = select(front, pos - normal * bias, behind);
-  let toLight = lamp.position - origin * lamp.local;
+  let toLight = towardsLight(lamp, origin);
   let lengthToLight = max(length(toLight), 1e-5);
   let dir = toLight / lengthToLight;
   if (lightUse != ${lightUse.raw}u && !shadowRegion(lamp, lightIndex, lengthToLight, dir)) { return vec3f(1); }
@@ -85,7 +85,6 @@ fn shadow(pos: vec3f, front: vec3f, normal: vec3f, bias: f32, lightUse: u32, lam
   let count = ${adaptive ? "shadowCount(ceiling, flags, lightIndex)" : "ceiling"};
   ${tally(counted, "shadowRays", "count")}
   ${tally(counted, "shadowLimit", "ceiling")}
-  let casterMask = shadowMask(lightIndex);
   // A point light already has count == 1. Keep one call site so drivers
   // inline the candidate material program only once.
   var frame: mat3x3f;
@@ -98,8 +97,8 @@ fn shadow(pos: vec3f, front: vec3f, normal: vec3f, bias: f32, lightUse: u32, lam
       offset = disk(i, count, cell, lightIndex) * radius;
       d = normalize(frame * vec3f(offset, lengthToLight));
     }
-    let limit = select(params.shadowDistance, lampDistance(lengthToLight, radius, offset), lamp.local > 0.5);
-    lit += lightVisibility(origin,d,limit,casterMask);
+    let limit = select(params.shadowDistance, lampDistance(lengthToLight, radius, offset), lightKind(lamp) == LOCAL_LIGHT);
+    lit += lightVisibility(origin,d,limit,lightCasters(lamp));
   }
   return lit / f32(count);
 }

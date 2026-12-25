@@ -8,13 +8,12 @@ import { fieldsWGSL } from "../scene/fields.ts";
 import { diskWGSL } from "../lights/highlights.ts";
 import { hitRowsWGSL } from "../materials/hit-rows.ts";
 import { lightWalkWGSL } from "../lights/light-grid.ts";
-import { lightListsWGSL } from "../lights/lights.ts";
+import { lightListsWGSL } from "../lights/light-table.ts";
 import { mediaWGSL } from "../materials/media.ts";
 import { modelFunctions, modelLighting } from "../materials/models.ts";
 import { indirectLighting, physicalFields, physicalLighting, spectral } from "../materials/physical.ts";
 import { reflectionWGSL, screenLightWGSL } from "./reflections.ts";
 import type { PathUse } from "../view/program.ts";
-import { localFalloff } from "../materials/volumes.ts";
 
 // 40..47 are direct cube bindings. The r187 CubeTextureNode already
 // adjusts handedness in setupUV. Environment maps use the same flip below.
@@ -157,8 +156,6 @@ export interface PathLayout {
   decals: boolean;
   layers: boolean;
   soft: boolean;
-  /** Materials have lists of their own lights. */
-  listed: boolean;
   physicalFlags: number;
   sceneFog: boolean;
   localMedia: number;
@@ -173,7 +170,7 @@ export interface PathLayout {
 export function pathsWGSL(layout: PathLayout, use: PathUse) {
   const {
     surfaces, decalSurfaces, volumes, lights: lightCases, directs: directCases, outputs: outputCases, candidates, solidCandidates,
-    decals, layers, soft, listed, physicalFlags, sceneFog, localMedia, finiteLightSpecular, sharesRadiance, bounces, reflected,
+    decals, layers, soft, physicalFlags, sceneFog, localMedia, finiteLightSpecular, sharesRadiance, bounces, reflected,
   } = layout;
   const queued = use === "queue", receivers = queued || use === "receivers";
   // Neither the shortcuts of the reflections nor their counters are for any other ray.
@@ -193,10 +190,9 @@ ${outputCases ? `fn finalColor(i: MatIn, row: MaterialRow, m: Material, litOutpu
 ${decals ? shadeWGSL("decalSurface", decalSurfaces) : ""}
 
 ${physicalLighting}
-${localFalloff}
-${lightWalkWGSL(listed)}
+${lightListsWGSL}
+${lightWalkWGSL}
 ${physicalFlags & modelLighting ? modelFunctions : ""}
-${listed ? lightListsWGSL : ""}
 ${lightCases ? `
 fn lightTerm(i: MatIn, program: u32, m: Material) -> mat2x3f {
   var base: MatOut;
@@ -237,103 +233,73 @@ fn lighting(p: vec3f, m: MatOut, ng: vec3f, view: vec3f, f0: vec3f, coat: vec2f,
   let f90 = mix(m.specular,1.0,m.metallic);
   let sheen = max(fx.sheen.r,max(fx.sheen.g,fx.sheen.b));
   let sheenV = clothAlbedo(fx.sheenRoughness,nov);
-  var ambient = mix(params.groundLight, params.skyLight, 0.5 + 0.5 * dot(n, params.skyDirection));
-  var count = params.secondaryLightCount;
-  var cell = 0u;
-  ${listed ? `let localIndex = flags >> 10u;
-  let list = select(params.lightList,localIndex,localIndex != 0u);
-  if (list != 0u) {
-    let header = listedVector(list,0u);
-    ambient = header.rgb;
-    count = u32(header.w);
-    cell = lightCell(list,p);
-  }` : ""}
+  let ownLights = flags >> 10u;
+  let list = lightList(ownLights);
+  var ambient = vec3f(0);
+  if (open > 0.0) { ambient = open * ambientIrradiance(n,list); }
   let indirectDiffuse = diffuse*(1.0-saturate(sheen*sheenV)) + fx.sheen*sheenV/PI;
   let diffuseWeight = 1.0-fx.backdrop.a;
   let irradianceWeight = baseWeight * indirectDiffuse * (saturate(fx.ao)*diffuseWeight);
-  var light = irradianceWeight * (fx.irradiance + open * ambient) + baseWeight * fx.backdrop.rgb * fx.backdrop.a;
-  var walk = walkLights(count,cell);
-  for (var i = nextLight(&walk); i != NO_LIGHT; i = nextLight(&walk)) {
-    var source: vec4f;
-    var energy: vec4f;
-    var falloff: vec4f;
-    var spot: vec3f;
-    var radius: f32;
-    var casterMask: u32;
-    ${listed ? `if (list != 0u) {
-      let local = listedLight(list+1u+i);
-      source = listedSource(local);
-      energy = local.energy;
-      falloff = local.falloff;
-      spot = local.spot.xyz;
-      casterMask = listedMask(local);
-      radius = local.spot.w;
-      ${lightCases ? `if (source.w < -1.0) {
-        let term = lightTerm(point,u32(source.x),properties[u32(source.y)]);
-        if (source.w == -2.0) {
-          light += irradianceWeight * term[0];
-          continue;
-        }
-        source = vec4f(term[1],0);
-        energy = vec4f(term[0],0);
-        radius = 0.0;
-      }` : ""}
-      if (source.w < 0.0) {
-        light += open * irradianceWeight * mix(falloff.rgb, energy.rgb, 0.5 + 0.5 * dot(n,source.xyz));
+  var light = irradianceWeight * (fx.irradiance + ambient) + baseWeight * fx.backdrop.rgb * fx.backdrop.a;
+  var walk = walkLights(list,p);
+  for (var at = nextLight(&walk); at != NO_LIGHT; at = nextLight(&walk)) {
+    ${lightCases ? "var" : "let"} lamp = lightAt(at);
+    ${lightCases ? "var" : "let"} kind = lightKind(lamp);
+    ${lightCases ? `if (kind == IRRADIANCE_LIGHT || kind == RADIANCE_LIGHT) {
+      let term = lightTerm(point,u32(lamp.position.x),properties[u32(lamp.position.y)]);
+      if (kind == IRRADIANCE_LIGHT) {
+        light += irradianceWeight * term[0];
         continue;
       }
-    } else` : ""} {
-      let lamp = params.lights[i];
-      source = vec4f(lamp.position,lamp.local);
-      energy = vec4f(lamp.color,lamp.shadow);
-      falloff = vec4f(lamp.range,lamp.decay,lamp.outerCone,lamp.innerCone);
-      spot = lamp.direction;
-      casterMask = shadowMask(i);
-      radius = lamp.radius;
-    }
+      lamp.color = term[0];
+      lamp.position = term[1];
+      lamp.kind = DISTANT_LIGHT;
+      kind = DISTANT_LIGHT;
+    }` : ""}
+    var radius = lamp.radius;
     // Keep bindings stable while a light is switched off. A conventional
     // lobe contributes exactly zero here, including any cast shadow. A
     // catcher still needs its mask and a custom direct model may use the
     // direction alone, so both must retain the original invocation.
-    if (all(energy.rgb == vec3f(0))${physicalFlags & modelLighting ? " && model != SHADOW_MASK" : ""}${directCases ? " && model != DIRECT_MODEL" : ""}) { continue; }
-    let delta = source.xyz - p * min(1.0,source.w);
+    if (all(lamp.color == vec3f(0))${physicalFlags & modelLighting ? " && model != SHADOW_MASK" : ""}${directCases ? " && model != DIRECT_MODEL" : ""}) { continue; }
+    let delta = towardsLight(lamp,p);
     let dist = max(length(delta), 0.0001);
     var l = delta / dist;
     var attenuation = 1.0;
-    ${listed ? `if (source.w == 2.0) {
+    if (kind == AREA_LIGHT) {
       ${physicalFlags & modelLighting ? "if (model != 0u && model != SSS) { continue; }" : ""}
-      let vector = rectangleIrradiance(delta,falloff.xyz,spot);
+      let vector = rectangleIrradiance(lamp,p);
       attenuation = length(vector);
       if (attenuation < 1e-7) { continue; }
       l = vector/attenuation;
       radius = .5*dist*sqrt(attenuation/PI);
-    } else` : ""} if (source.w > 0.5) {
-      attenuation = localAttenuation(falloff, dist, dot(l,spot));
+    } else if (kind == LOCAL_LIGHT) {
+      attenuation = lightFalloff(lamp, dist, dot(l,lamp.direction));
     }
     let nol = max(0.0, dot(n,l));
     let col = saturate(dot(fx.coatNormal,l));
     let frontLit = max(nol,coat.x*col) > 0.0 && dot(ng,l) > 0.0;
     if (attenuation > 0.0 && (frontLit${physicalFlags & modelLighting ? " || model == TOON || model == SSS || model == SHADOW_MASK" : ""}${directCases ? " || model == DIRECT_MODEL" : ""})) {
-      let limit = select(params.shadowDistance, lampDistance(dist, radius, vec2f(0)), source.w > 0.5);
+      let limit = select(params.shadowDistance, lampDistance(dist, radius, vec2f(0)), kind != DISTANT_LIGHT);
       var visibility = vec3f(1);
-      if (energy.w > 0.0) {
+      if (lamp.shadow > 0.0) {
         let side = select(-ng,ng,dot(ng,l)>=0.0);
-        visibility = lightVisibility(p + side * params.normalBias, l, limit, casterMask);
+        visibility = lightVisibility(p + side * params.normalBias, l, limit, lightCasters(lamp));
       }
       ${physicalFlags & modelLighting ? `if (model == SHADOW_MASK) {
         // ShadowMaskModel keeps the receiver color and multiplies the
         // per-light shadow masks. No BRDF, irradiance or ambient fill.
-        unshadowed *= mix(1.0,visibility.r,saturate(energy.w));
+        unshadowed *= mix(1.0,visibility.r,saturate(lamp.shadow));
         continue;
       }` : ""}
       ${directCases ? `if (model == DIRECT_MODEL) {
-        let color = energy.rgb * attenuation * mix(vec3f(1), visibility, energy.w);
+        let color = lamp.color * attenuation * mix(vec3f(1), visibility, lamp.shadow);
         custom = directModel(point,props,program,m,l,color,custom);
         continue;
       }` : ""}
       let h = unitOr(view + l,n);
-      ${finiteLightSpecular ? `let disk = source.w == 1.0 && radius > 0.0 && dot(fx.grain,fx.grain) < 1e-6 &&
-        fx.retro <= 0.0${listed ? " && localIndex == 0u" : ""};
+      ${finiteLightSpecular ? `let disk = kind == LOCAL_LIGHT && radius > 0.0 && dot(fx.grain,fx.grain) < 1e-6 &&
+        fx.retro <= 0.0 && ownLights == 0u;
       let spread = select(radius / dist, 0.0, disk);` : "let spread = radius / dist;"}
       let a = clamp(max(m.roughness*m.roughness, spread), 0.035, 1.0);
       var response = vec3f(0);
@@ -369,7 +335,7 @@ fn lighting(p: vec3f, m: MatOut, ng: vec3f, view: vec3f, f0: vec3f, coat: vec2f,
         ${finiteLightSpecular ? "let weight = diskSpecularWeight(ca,cnh,vh,dot(fx.coatNormal,view),dist*dist,select(0.0,radius,disk));" : ""}
         response += vec3f(col * coat.x * lobe${finiteLightSpecular ? " * weight" : ""});
       }
-      light += response * energy.rgb * attenuation * mix(vec3f(1), visibility, energy.w);
+      light += response * lamp.color * attenuation * mix(vec3f(1), visibility, lamp.shadow);
     }
   }
   ${physicalFlags & modelLighting ? "if (model == SHADOW_MASK) { return vec4f(m.base,1.0-unshadowed); }" : ""}
@@ -389,26 +355,11 @@ fn environment(d: vec3f) -> vec3f {
   return mapAt(params.environment, vec2f(st.x,1.0-st.y), false).rgb * radiance;
 }
 
-// Ambient and hemisphere lights as radiance. Integrated over the cosine
-// lobe they give Three's irradiance, and since r188 they also light gloss.
-fn ambientRadiance(d: vec3f, list: u32) -> vec3f {
-  ${listed ? `if (list != 0u) {
-    var light = listedVector(list,0u).rgb;
-    let skies = u32(listedVector(list,2u).z);
-    for (var i = 0u; i < skies; i++) {
-      let l = listedLight(list+1u+i);
-      light += select(l.falloff.rgb,l.energy.rgb,dot(d,l.source.xyz) > 0.0);
-    }
-    return light / PI;
-  }` : ""}
-  return select(params.groundLight,params.skyLight,dot(d,params.skyDirection) > 0.0) / PI;
-}
-
 // Everything a ray can find beyond the geometry. A traced lobe replaces all
-// of Three's indirect light, so this is the only place that adds it. The list
-// names the lights of the surface the ray left.
-fn distantRadiance(d: vec3f, list: u32) -> vec3f {
-  let ambient = ambientRadiance(d,list);
+// of Three's indirect light, so this is the only place that adds it. The
+// lights are those of the surface the ray left.
+fn distantRadiance(d: vec3f, lights: u32) -> vec3f {
+  let ambient = ambientRadiance(d,lightList(lights));
   if (params.environment == 0.0) { return ambient; }
   return environment(d) + ambient;
 }
@@ -417,7 +368,7 @@ ${decals ? decalsWGSL : ""}
 ${reflection.code}
 ${sharesRadiance && receivers && reflection.lightsHits ? screenLightWGSL : ""}
 ${continued ? indirectLighting(!!(physicalFlags & modelLighting)) : ""}
-${sceneFog || localMedia ? mediaWGSL(sceneFog,localMedia,volumes,listed) : ""}
+${sceneFog || localMedia ? mediaWGSL(sceneFog,localMedia,volumes) : ""}
 ${physicalFlags & spectral ? "var<private> splitSpectrum: bool;" : ""}
 ${continued ? `var<private> diffuseSeed: u32;
 fn pathSeed(cell: vec2u, sampleSlot: u32, mirror: bool) -> u32 {
@@ -437,7 +388,7 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, band
   var begin = pathFrom;
   var stops = pathStops;
   var reach = pathEnd();` : "let begin = 0.0; let reach = params.secondaryDistance;"}
-  var lights = ${sharesRadiance ? "select(params.lightList,pathLights,pathLights != 0u)" : "params.lightList"};
+  var lights = ${sharesRadiance ? "pathLights" : "0u"};
   // Layer crossings and refractions do not consume the specular bounce budget.
   ${layers ? "var sheets = 0u; var lastSheet = -1.0; let layerBudget = params.transparentLayers;" : ""}
   let crossingBudget = params.transmissionCrossings;
@@ -578,7 +529,7 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, band
           if (pathMarks != 0u && (pathTrains || arriving.w == 0.0)) { markCell(findCell(p, ng, d, true, true), pathMarks | ASKS_ARRIVING, p, ng, u32(row.inputs.w) >> 10u); }
         }
       }
-      if (stores && arriving.w == 0.0) { arriving = vec4f(openLight(ng), 1.0); }
+      if (stores && arriving.w == 0.0) { arriving = vec4f(ambientIrradiance(ng, lightList(u32(row.inputs.w) >> 10u)) / PI, 1.0); }
       if (arriving.w > 0.0) { fill = 0.0; }` : ""}
       lit = lighting(p,m,ng,-d,f0,coat,baseWeight,fx,tangent,transmission,fill,u32(row.inputs.w)${directCases || lightCases ? ",h.input" : ""}${directCases ? ",props,u32(h.row.emission.w)" : ""});
       ${sharesRadiance ? `if (arriving.w > 0.0) {
@@ -663,8 +614,7 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, band
       continue;
     }
     step++;
-    ${listed ? `let ownLights = u32(row.inputs.w) >> 10u;
-    lights = select(params.lightList,ownLights,ownLights != 0u);` : ""}
+    lights = u32(row.inputs.w) >> 10u;
     ${continued ? `if (onward) {
       let pair = sobol_pair(params.frame, hash_hp(diffuseSeed ^ step));
       if (standard) {
