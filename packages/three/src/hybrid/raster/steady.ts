@@ -41,13 +41,14 @@ export function steadyVelocity(renderer: THREE.WebGPURenderer) {
     }
     return ++place.draws > SETTLED;
   };
+  const watch = (monitor: Monitor) => {
+    known.add(monitor);
+    const needs = monitor.needsVelocity;
+    if (typeof needs === "function") monitor.needsVelocity = r => moving && needs.call(monitor, r);
+  };
   nodes.needsRefresh = function (draw) {
     const monitor = draw.getMonitor();
-    if (!known.has(monitor)) {
-      known.add(monitor);
-      const needs = monitor.needsVelocity;
-      if (typeof needs === "function") monitor.needsVelocity = r => moving && needs.call(monitor, r);
-    }
+    if (!known.has(monitor)) watch(monitor);
     moving = !settled(draw);
     try {
       return original.call(this, draw);

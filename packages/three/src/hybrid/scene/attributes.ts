@@ -125,8 +125,11 @@ export class HitAttributes extends TriangleTable<Slot> {
     for (let i=1; mask && i<=3; i++) {
       if ((mask & (1<<i)) && inputShape(g,1,"uv"+i) !== 2) mask &= ~(1<<i);
     }
-    if (!declared?.length && !mask) return;
-    const {key, columns, channels} = this.plan(declared ?? noColumns,mask);
+    if (declared?.length || mask) return this.block(g, declared ?? noColumns, mask);
+  }
+
+  private block(g: T.BufferGeometry, declared: readonly HybridAttribute[], uvMask: number) {
+    const {key, columns, channels} = this.plan(declared,uvMask);
     this.usedLayouts.add(key);
     let cache = this.layouts.get(key);
     if (!cache) this.layouts.set(key, cache = new WeakMap());

@@ -45,8 +45,11 @@ export class PositionGroups {
   private next = -1;
 
   split(mesh: THREE.Mesh) {
-    if (!Array.isArray(mesh.material) || mesh.geometry.groups.length < 2 ||
-        !mesh.material.some(m=>m?.visible && separatePositions(m))) return;
+    if (Array.isArray(mesh.material) && mesh.geometry.groups.length >= 2 &&
+        mesh.material.some(m=>m?.visible && separatePositions(m))) return this.partition(mesh);
+  }
+
+  private partition(mesh: THREE.Mesh) {
     const groups = new Map<THREE.Material | undefined,PositionGroup>();
     drawSections(mesh,(material,group,start,count)=>{
       const separate = separatePositions(material) ? material : undefined;

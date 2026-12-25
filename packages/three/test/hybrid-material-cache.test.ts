@@ -284,28 +284,29 @@ test("shader UV requirements follow program changes and live texture bindings", 
   }
 
   m.roughnessNode = uv().x;
-  const first = draw();
-  assert.ok(first.info.fn);
+  // The next view uses its records again.
+  const first = draw(), program = first.info.fn;
+  assert.ok(program);
   assert.ok(first.attr);
-  assert.equal(draw().info.fn, first.info.fn);
+  assert.equal(draw().info.fn, program);
 
   m.roughnessNode = uniform(0.4);
   m.needsUpdate = true;
-  const constant = draw();
-  assert.ok(constant.info.fn);
-  assert.notEqual(constant.info.fn, first.info.fn);
+  const constant = draw(), changed = constant.info.fn;
+  assert.ok(changed);
+  assert.notEqual(changed, program);
   assert.equal(constant.attr, undefined);
 
   m.map = map;
   slot = 2;
   const textured = draw();
-  assert.equal(textured.info.fn, constant.info.fn);
+  assert.equal(textured.info.fn, changed);
   assert.ok(textured.attr);
   assert.equal(textured.values[12], 2);
   map.channel = 1;
   slot = 0;
   const missing = draw();
-  assert.equal(missing.info.fn, constant.info.fn);
+  assert.equal(missing.info.fn, changed);
   assert.equal(missing.info.uvMask, 2);
   assert.equal(missing.attr, undefined);
   slot = 3;

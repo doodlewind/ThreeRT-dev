@@ -27,6 +27,20 @@ interface Rest extends Stream {
   versions: (number | undefined)[];
 }
 
+function reads(attributes: Rest["attributes"], p: Attribute, n: Attribute | undefined, uv: Attribute | undefined, extras: Attribute[]) {
+  if (attributes.length !== extras.length + 3 || attributes[0] !== p || attributes[1] !== n || attributes[2] !== uv) return false;
+  for (let i=0;i<extras.length;i++) if (attributes[3+i] !== extras[i]) return false;
+  return true;
+}
+
+function edited({ attributes, versions }: Rest) {
+  for (let i=0;i<attributes.length;i++) {
+    const a = attributes[i], source = a && array(a);
+    if (source && (source.version !== versions[i] || source.usage === T.DynamicDrawUsage)) return true;
+  }
+  return false;
+}
+
 export class DeformationInputs {
   private readonly trackBounds: boolean;
   private readonly vertices = new Map<T.BufferGeometry,Rest[]>();
@@ -65,8 +79,8 @@ export class DeformationInputs {
     if (!layouts) this.vertices.set(g, layouts=[]);
     // The same material shader can reference different attributes of one
     // geometry. Compare the ordered sources, not just their lengths.
-    let s = layouts.find(({buffer,attributes:a}) => buffer.size===size &&
-      p===a[0] && n===a[1] && uv===a[2] && extras.length===a.length-3 && extras.every((x,i)=>x===a[3+i]));
+    let s: Rest | undefined;
+    for (const layout of layouts) if (layout.buffer.size === size && reads(layout.attributes, p, n, uv, extras)) { s = layout; break; }
     if (!s) {
       s={buffer:input(device,size),attributes:[p,n,uv,...extras],versions:[],frame:-1,changed:-1,magnitude:Infinity};
       layouts.push(s);
@@ -74,7 +88,7 @@ export class DeformationInputs {
     if (s.frame === this.frame) return s;
     s.frame = this.frame;
     const versions = s.versions;
-    if (s.attributes.some((a,i)=>a && (array(a).version!==versions[i] || array(a).usage===T.DynamicDrawUsage))) {
+    if (edited(s)) {
       const data = new Float32Array(stride*p.count);
       for (let k=0;k<p.count;k++) {
         const j = k*stride;
@@ -87,7 +101,10 @@ export class DeformationInputs {
       }
       device.queue.writeBuffer(s.buffer,0,data);
       if (this.trackBounds) s.magnitude=magnitude(data);
-      s.attributes.forEach((a,i)=>versions[i]=a && array(a).version);
+      for (let i=0;i<s.attributes.length;i++) {
+        const a = s.attributes[i];
+        versions[i] = a && array(a).version;
+      }
       s.changed=this.frame;
       this.bytes+=data.byteLength;
     }

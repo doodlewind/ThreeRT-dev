@@ -12,7 +12,7 @@ import { compileNodeMaterial, withPositionVaryings } from "../../tsl.ts";
 import { sourceGraph } from "../view/source.ts";
 import type { NodeMaterialFrame } from "../../types.ts";
 import type { HitNormals } from "./normals.ts";
-import type { HitCorners } from "./surface.ts";
+import { unfilterable, type HitCorners } from "./surface.ts";
 import type { TSLVertex as Vertex } from "../../tsl-placement.ts";
 
 type Attribute = T.BufferAttribute | T.InterleavedBufferAttribute;
@@ -36,7 +36,9 @@ function samplerInfo(t: T.Texture): GPUSamplerDescriptor {
 }
 
 export function placedVertex(o:T.Mesh, vertex:Vertex) {
-  return o instanceof T.InstancedMesh || drawInstances(o) > 1 || !!vertex.attributes?.some(a=>a.instanced);
+  if (o instanceof T.InstancedMesh || drawInstances(o) > 1) return true;
+  if (vertex.attributes) for (const { instanced } of vertex.attributes) if (instanced) return true;
+  return false;
 }
 
 function invalidInput(g: T.BufferGeometry, channel: string, width: number, count: number) {
@@ -270,6 +272,12 @@ const uniform = (device: GPUDevice, size: number) =>
   device.createBuffer({size,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
 
 
+function same<T>(a: readonly T[], b: readonly T[]) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 class Deformed {
   refittable = false;
   readonly geometry = new T.BufferGeometry();
@@ -339,7 +347,7 @@ class Deformed {
     const resized = this.uploadedCopies !== copies;
     const edited = resized || rebound || rest.changed === rest.frame || this.program !== kernel;
     if (rebound || this.program !== kernel || this.uniforms !== bindings ||
-        images.length !== this.images.length || images.some((v, i) => v !== this.images[i])) {
+        !same(images, this.images)) {
       const resources: Record<string, Bindable | undefined> = { source: rest.buffer, result: this.buffer, motion: bindings.buffer,
         shape: this.dimensions, placement: this.instances?.buffer, pose: this.pose?.buffer };
       for (const [k,{view,sampler}] of images.entries()) {
@@ -441,20 +449,23 @@ function faceKey(uv:boolean, wire:boolean, colors:boolean) {
   return "ThreeRT deformed faces " + (Number(uv)+2*Number(wire)+4*Number(colors));
 }
 
+/** Where a stream of the pose at rest is among the extra ones, or -1 without it. */
+function restStream(g: T.BufferGeometry, name: string, extras: Attribute[]) {
+  const a = g.getAttribute(name);
+  return a ? extras.push(a) - 1 : -1;
+}
+
 function vertexLayout(o:T.Mesh, vertex:Vertex, pose:boolean, track:boolean) {
   const g = o.geometry;
-  const extras = vertex.attributes?.filter(a=>!a.instanced).map(a=>a.source ?? g.getAttribute(a.name)) ?? [];
-  const columns = vertex.attributes?.filter(a=>a.instanced).map(a=>a.source ?? g.getAttribute(a.name)) ?? [];
+  const extras: Attribute[] = [], columns: Attribute[] = [];
+  if (vertex.attributes) for (const a of vertex.attributes) (a.instanced ? columns : extras).push(a.source ?? g.getAttribute(a.name));
   // CPU-prepared poses need explicit rest streams. GPU poses begin with
   // the original attributes and keep them separate from the local result.
   const animated = o instanceof T.SkinnedMesh || g.morphAttributes.position?.length || g.morphAttributes.normal?.length;
   const placed = placedVertex(o,vertex);
-  const original = (name: string, read: boolean) => {
-    const a = g.getAttribute(name);
-    return !pose && !placed && animated && a && read ? extras.push(a) - 1 : -1;
-  };
-  const restP = original("position", vertex.inputs.restPosition);
-  const restN = original("normal", vertex.inputs.restNormal);
+  const rest = !pose && !placed && animated;
+  const restP = rest && vertex.inputs.restPosition ? restStream(g, "position", extras) : -1;
+  const restN = rest && vertex.inputs.restNormal ? restStream(g, "normal", extras) : -1;
   const skin = pose && o instanceof T.SkinnedMesh ? extras.length : -1;
   if (skin >= 0) extras.push(g.getAttribute("skinIndex"),g.getAttribute("skinWeight"));
   const words = pose ? poseWords(o) : 0;
@@ -479,7 +490,7 @@ function vertexLayout(o:T.Mesh, vertex:Vertex, pose:boolean, track:boolean) {
   const matrix = o instanceof T.InstancedMesh;
   const placement = placed && (matrix || width > 0);
   const placementKey = placement ? width : placed ? "implicit" : -1;
-  const variant = [vertex.name,slots,extras.length,restP,restN,track,placementKey,skin,targets,relative,morphN,baseColor,morphC,alpha,tint].join(":");
+  const variant = `${vertex.name}:${slots}:${extras.length}:${restP}:${restN}:${track}:${placementKey}:${skin}:${targets}:${relative}:${morphN}:${baseColor}:${morphC}:${alpha}:${tint}`;
   const resultWidth = morphC >= 0 ? 8 : placed || pose ? 4 : 3;
   return {restP,restN,extras,columns,variant,placed,matrix,placement,width,targets,morphP,morphN,morphC,baseColor,alpha,tint,
     skin,words,relative,resultWidth,track,slots};
@@ -645,7 +656,7 @@ export class DeformationPass {
     this.renderer.initTexture(t);
     const gpu = this.texture(t);
     if (!gpu || gpu.dimension !== "2d" || gpu.depthOrArrayLayers !== 1 || gpu.sampleCount !== 1 ||
-        !(gpu.usage & GPUTextureUsage.TEXTURE_BINDING) || /sint|uint|stencil|depth/.test(gpu.format) ||
+        !(gpu.usage & GPUTextureUsage.TEXTURE_BINDING) || unfilterable.test(gpu.format) ||
         (gpu.format.includes("32float") && !this.device.features.has("float32-filterable"))) return;
     const key = [t.version,t.source.version,t.wrapS,t.wrapT,t.magFilter,t.minFilter].join(",");
     let entry = this.imageBindings.get(t);
@@ -699,10 +710,10 @@ export class DeformationPass {
     const prior = entries.get(vertex);
     if (prior && prior.track === track && prior.matrix === (o instanceof T.InstancedMesh) &&
         prior.placed === placedVertex(o, vertex)) {
-      let col = 0, extra = 0;
-      const same = !vertex.attributes || vertex.attributes.every(a =>
-        (a.source ?? g.getAttribute(a.name)) === (a.instanced ? prior.columns[col++] : prior.extras[extra++]));
-      if (same && col === prior.columns.length && extra === prior.extras.length) return prior;
+      let col = 0, extra = 0, current = true;
+      if (vertex.attributes) for (const a of vertex.attributes)
+        current &&= (a.source ?? g.getAttribute(a.name)) === (a.instanced ? prior.columns[col++] : prior.extras[extra++]);
+      if (current && col === prior.columns.length && extra === prior.extras.length) return prior;
     }
     const layout = vertexLayout(o,vertex,false,track);
     entries.set(vertex,layout);
@@ -766,7 +777,7 @@ export class DeformationPass {
         this.bytes += bytes;
         if (bytes) d.changed = true;
       }
-      const kernel = this.kernels.use(variant,() => this.shader(vertex,layout));
+      const kernel = this.kernels.get(variant) ?? this.kernels.add(variant,this.shader(vertex,layout));
       const before = this.inputs.bytes;
       const rest = this.inputs.rest(this.device,g,extras);
       this.bytes += this.inputs.bytes-before +
@@ -827,7 +838,14 @@ export class DeformationPass {
       const idx = facesPerCopy ? g.index : d.instances?.index ?? g.index;
       const n = d.instances?.indexCount || g.index?.count || d.total;
       const corners = d.corners.length > 0;
-      const textured = d.corners.some(a=>a?.textured), wire = d.corners.some(a=>a?.wire);
+      let textured = false, wire = false, colors = 0;
+      for (let i=0;i<d.corners.length;i++) {
+        const a = d.corners[i];
+        if (!a) continue;
+        textured ||= a.textured;
+        wire ||= a.wire;
+        if (a.morphed) colors |= 1 << i;
+      }
       const authored = !g.hasAttribute("normal") ? 0 : d.resultWidth > 3 ? 2 : 1;
       const { faces: layout } = this;
       layout.faces = n/3;
@@ -835,7 +853,6 @@ export class DeformationPass {
       layout.authored = authored;
       layout.vertices = d.capacity;
       for (let i=0;i<8;i++) layout.slots[i] = (d.corners[i]?.offset ?? -1)+1;
-      const colors = d.corners.reduce((mask,a,i) => a?.morphed ? mask | (1 << i) : mask,0);
       layout.morphed = colors;
       layout.facesPerCopy = facesPerCopy;
       layout.verticesPerCopy = d.count;
@@ -854,13 +871,13 @@ export class DeformationPass {
       if (!d.facesDirty && cached?.buffers[2] === hits.normals.buffer &&
           (d.normal.deviceOnly || !hits.normals.uploaded) &&
           (!corners || (cached.buffers[4] === hits.corners.buffer && !hits.corners.uploaded))) continue;
-      const kernel = this.kernels.use(faceKey(textured,wire,!!colors),
-        () => faceShader(textured,wire,!!colors));
+      const key = faceKey(textured,wire,!!colors);
+      const kernel = this.kernels.get(key) ?? this.kernels.add(key,faceShader(textured,wire,!!colors));
       const buffers = kernel.resources({ positions: d.buffer, indices: d.indices, normals: hits.normals.buffer, info: d.faceInfo,
         corners: hits.corners.buffer });
       // Table growth and index replacement invalidate resource bindings.
       // Changes to offsets alone go through faceInfo.
-      if (cached?.kernel !== kernel || buffers.some((b,i)=>b!==cached.buffers[i])) {
+      if (cached?.kernel !== kernel || !same(buffers, cached.buffers)) {
         d.faceGroup = { kernel, buffers, group: kernel.group(device,buffers) };
       }
       pass ??= encoder.beginComputePass();
@@ -884,11 +901,13 @@ export class DeformationPass {
   }
 
   private vertexNodes() {
-    return this.reader ??= vertexReader((object, material) => {
-      const entries = this.draws.get(object);
-      return entries instanceof Map ? entries.get(this.groupSources.get(material) ?? material) : entries;
-    });
+    return this.reader ??= vertexReader(this.current);
   }
+
+  private readonly current = (object: T.Object3D, material: T.Material) => {
+    const entries = this.draws.get(object);
+    return entries instanceof Map ? entries.get(this.groupSources.get(material) ?? material) : entries;
+  };
 
   private readonly prepassVertices: { position?: T.Node<"vec3">; delta?: T.Node<"vec3"> } = {};
 

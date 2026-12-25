@@ -61,6 +61,46 @@ type Part = DrawSection & {
   history?: ReturnType<TemporalFilter["motion"]["register"]>;
 };
 
+/** One mesh to trace, or the part of it that moves with one material. */
+interface Drawn {
+  o: THREE.Mesh;
+  geometry: THREE.BufferGeometry;
+  mask: number;
+  parts: Part[];
+  sections?: Uint32Array;
+  triangles: number;
+  shadowOnly?: boolean;
+  owner: { id: number };
+  /** Every draw of this mesh covers exactly its triangles. */
+  solid?: boolean;
+  deformed?: ReturnType<DeformationPass["add"]>;
+  batch?: ParticleBatch;
+}
+
+/** Copies whose transforms the native side compared with those of the last frame. */
+interface Copies {
+  o: THREE.Mesh;
+  parts: Part[];
+  batch: NonNullable<ReturnType<InstanceTracker["syncNative"]>>["batch"];
+  /** One record for all of the copies, and whether they already have it. */
+  surface?: Float32Array;
+  sameSurface: boolean;
+  tint?: THREE.InstancedBufferAttribute | null;
+  tracks?: Map<THREE.Material, NonNullable<Part["history"]>>;
+  emitter: ReturnType<ReflectionEmitters["prepare"]>;
+  reuse: boolean;
+}
+
+// Outside of the loops over the scene, where a function would be made again for every mesh.
+function waits(parts: readonly Part[], pending: ReadonlySet<number>) {
+  for (const { hit } of parts) if (hit && pending.has(hit.values[7])) return true;
+  return false;
+}
+function displaced(parts: readonly Part[]) {
+  for (const { material } of parts) if ((material as Surface).positionNode || (material as Surface).displacementMap) return true;
+  return false;
+}
+
 interface CachedOpaquePlan {
   shadows: boolean;
   bounce: boolean;
@@ -93,9 +133,7 @@ interface CachedOpaquePlan {
   receiveShadow: boolean;
   untracedEnvironment: boolean;
   reflectionSurface: boolean;
-  mask: number;
-  triangles: number;
-  parts: [Part];
+  draw: Drawn;
 }
 
 interface SceneInput {
@@ -193,20 +231,7 @@ export class SceneDraws {
   /** What the parameters of the view have as their sun. */
   sun?: Light;
   private readonly positionGroups = new PositionGroups();
-  private readonly visible: {
-    o: THREE.Mesh;
-    geometry: THREE.BufferGeometry;
-    mask: number;
-    parts: Part[];
-    sections?: Uint32Array;
-    triangles: number;
-    shadowOnly?: boolean;
-    owner: { id: number };
-    /** Every draw of this mesh covers exactly its triangles. */
-    solid?: boolean;
-    deformed?: ReturnType<DeformationPass["add"]>;
-    batch?: ParticleBatch;
-  }[] = [];
+  private readonly visible: Drawn[] = [];
   private readonly geometry: RayGeometry;
   private readonly instances = new InstanceTracker();
   /** Meshes that the chunks trace: only their motion is tracked, never a slot. */
@@ -687,16 +712,16 @@ export class SceneDraws {
     const copies = drawInstances(o);
     if (!copies) return true;
     this.receivers.set(o, m);
-    if (!c.mask && !this.input.motion) return true;
-    const part = c.parts[0];
-    part.hit = c.mask && this.input.bounce ? view.hits.reserve(m, g, o, part, undefined, undefined, false, g) : undefined;
+    const { draw } = c, part = draw.parts[0];
+    if (!draw.mask && !this.input.motion) return true;
+    part.hit = draw.mask && this.input.bounce ? view.hits.reserve(m, g, o, part, undefined, undefined, false, g) : undefined;
     part.history = undefined;
     if (this.input.materialGuides && !this.albedoSurfaces.has(m) && supportsAlbedo(m, o)) this.albedoSurfaces.add(m);
     if (c.reflectionSurface) {
       view.stats.reflectionGuide = true;
       this.reflectionSurfaces.add(m);
     }
-    this.visible.push({ o, owner: o, geometry: g, mask: c.mask, parts: c.parts, triangles: c.triangles, solid: true });
+    this.visible.push(draw);
     return true;
   }
 
@@ -853,7 +878,8 @@ export class SceneDraws {
         }
       }
       if (caster) {
-        const projected = parts.map(part => {
+        const projected: Part[] = [];
+        for (const part of parts) {
           const hit = hits.reserve(
             part.material,
             caster.geometry,
@@ -864,8 +890,8 @@ export class SceneDraws {
             colorMorph
           );
           caster.register(hit);
-          return { ...part, diagnostic: undefined, hit };
-        });
+          projected.push({ ...part, diagnostic: undefined, hit });
+        }
         visible.push({
           o,
           owner,
@@ -1029,9 +1055,7 @@ export class SceneDraws {
           receiveShadow: o.receiveShadow,
           untracedEnvironment: !!view.untracedEnvironment,
           reflectionSurface,
-          mask,
-          triangles,
-          parts: [cachedPart],
+          draw: { o, owner: o, geometry: o.geometry, mask, parts: [cachedPart], triangles, solid: true },
         });
       }
     }
@@ -1093,7 +1117,7 @@ export class SceneDraws {
       // A cutout with no compiled case must not block rays as a solid.
       // Preserve its camera draw, animation and history. Exclude the entire
       // instance when any of its material sections needs the new switch.
-      if (mask && pending && parts.some(p => p.hit && pending.has(p.hit.values[7]))) {
+      if (mask && pending && waits(parts, pending)) {
         mask = 0;
         waiting?.add(o);
         for (const part of parts) if (part.diagnostic) inspector?.reject(part.diagnostic, "surface-compiling");
@@ -1113,7 +1137,7 @@ export class SceneDraws {
         !particle &&
         (deformed.refittable ||
           ((!!deformed.pose || !!(o instanceof THREE.InstancedMesh && o.morphTexture)) &&
-            !parts.some(({ material }) => (material as Surface).positionNode || (material as Surface).displacementMap)));
+            !displaced(parts)));
       const idx = particle ? null : (placed?.index ?? geometry.index);
       if (mask) this.geometry.track(o.geometry, particle || deformed ? undefined : p, idx);
       const positions = mask ? (particle?.buffer ?? deformed?.buffer ?? attributeBuffer(renderer, p, 1)) : null;
@@ -1218,71 +1242,19 @@ export class SceneDraws {
         const slots = batch.slots;
         // Rust already has these transforms and slot IDs. Hit surfaces and
         // motion still use the same dirty stream as individual submission.
-        const highestBatch = batch.rayHighest;
-        const direct = highestBatch !== undefined;
+        const direct = batch.rayHighest !== undefined;
         const surface =
           first.hit && parts.length === 1
             ? hits.surface(first.hit, first.start / 3, first.decal, first.side, first.layer)
             : undefined;
         const sameSurface = surface && batch.sameSurface(surface) && !(history?.recolored && reuse);
-        const fastRuns = !tracks && (!first.hit || sameSurface) && !!rays.retainRange;
-        const retainRun = (runStart: number, runEnd: number) => {
-          const len = runEnd - runStart;
-          if (len <= 0) return;
-          if (emitter) emitters!.retainRange(emitter, o, slots, runStart, runEnd);
-          if (fastRuns && batch.singularCount === 0) {
-            if (len === 1) {
-              const s = slots[runStart];
-              if (!direct) rays.retain!(s);
-              if (history) motion!.retain(history, runStart);
-              if (first.hit) hits.retain(s);
-            } else {
-              const highest = highestBatch ?? rays.retainRange!(slots, runStart, runEnd);
-              if (history) motion!.retainRange(history, runStart, runEnd);
-              if (first.hit) hits.retain(highest);
-            }
-            stats.reusedInstances += len;
-            stats.instances += len;
-            return;
-          }
-          for (let j = runStart; j < runEnd; j++) {
-            const s = slots[j];
-            if (s < 0) continue;
-            if (fastRuns && j + 1 < runEnd && slots[j + 1] >= 0) {
-              let e = j + 2;
-              while (e < runEnd && slots[e] >= 0) e++;
-              const highest = highestBatch ?? rays.retainRange!(slots, j, e);
-              if (history) motion!.retainRange(history, j, e);
-              if (first.hit) hits.retain(highest);
-              stats.reusedInstances += e - j;
-              stats.instances += e - j;
-              j = e - 1;
-              continue;
-            }
-            if (!direct) rays.retain!(s);
-            if (tracks) {
-              for (const track of tracks.values()) motion!.retain(track, j);
-            } else if (history) motion!.retain(history, j);
-            if (first.hit) {
-              if (!surface) {
-                hits.startGroup(s);
-                for (const part of parts) {
-                  const data = hits.surface(part.hit!, part.start / 3, part.decal, part.side, part.layer);
-                  hits.add(data, s, tint ?? undefined, j, reuse ? part.history?.instances[j]?.id : undefined, true);
-                }
-              } else if (sameSurface) hits.retain(s);
-              else hits.add(surface, s, tint ?? undefined, j, reuse ? history?.instances[j]?.id : undefined);
-            }
-            stats.reusedInstances++;
-            stats.instances++;
-          }
-        };
+        const copies: Copies = { o, parts, batch, surface, sameSurface: !!sameSurface, tint, tracks, emitter, reuse };
         let cursor = 0;
         for (let k = 0; k < dirty; k++) {
           const off = k * WORLD_SYNC_STRIDE;
           const i = outU32[off];
           const df = outU32[off + 1];
-          if (i > cursor) retainRun(cursor, i);
+          if (i > cursor) this.retainRun(view, copies, cursor, i);
           cursor = i + 1;
           if ((df & DIRTY_VALID) === 0) {
             batch.setSlot(i, -1);
@@ -1341,7 +1313,7 @@ export class SceneDraws {
           }
           stats.instances++;
         }
-        if (cursor < count) retainRun(cursor, count);
+        if (cursor < count) this.retainRun(view, copies, cursor, count);
         if (rayIds) for (let i = 0; i < count; i++) rayIds[i] = slots[i] + 1;
         if (seen) for (let i = 0; i < count; i++) seen.occupy(slots[i], kind);
         stats.triangles += triangles * (stats.instances - start);
@@ -1495,6 +1467,66 @@ export class SceneDraws {
     particles.end();
     this.geometry.end();
     stats.preparedVertexBytes = this.geometry.preparedBytes;
+  }
+
+  // Copies that stay as they are, in as few calls as their slots allow.
+  private retainRun(view: View, copies: Copies, start: number, end: number) {
+    const { rays, motion, emitters } = this.input;
+    const { hits, stats } = view;
+    const { o, parts, batch, surface, sameSurface, tint, tracks, emitter, reuse } = copies;
+    const { slots, rayHighest } = batch;
+    const [first] = parts, { history } = first;
+    const direct = rayHighest !== undefined;
+    const fast = !tracks && (!first.hit || sameSurface) && !!rays.retainRange;
+    const length = end - start;
+    if (length <= 0) return;
+    if (emitter) emitters!.retainRange(emitter, o, slots, start, end);
+    if (fast && batch.singularCount === 0) {
+      if (length === 1) {
+        const s = slots[start];
+        if (!direct) rays.retain!(s);
+        if (history) motion!.retain(history, start);
+        if (first.hit) hits.retain(s);
+      } else {
+        const highest = rayHighest ?? rays.retainRange!(slots, start, end);
+        if (history) motion!.retainRange(history, start, end);
+        if (first.hit) hits.retain(highest);
+      }
+      stats.reusedInstances += length;
+      stats.instances += length;
+      return;
+    }
+    for (let j = start; j < end; j++) {
+      const s = slots[j];
+      if (s < 0) continue;
+      if (fast && j + 1 < end && slots[j + 1] >= 0) {
+        let e = j + 2;
+        while (e < end && slots[e] >= 0) e++;
+        const highest = rayHighest ?? rays.retainRange!(slots, j, e);
+        if (history) motion!.retainRange(history, j, e);
+        if (first.hit) hits.retain(highest);
+        stats.reusedInstances += e - j;
+        stats.instances += e - j;
+        j = e - 1;
+        continue;
+      }
+      if (!direct) rays.retain!(s);
+      if (tracks) {
+        for (const track of tracks.values()) motion!.retain(track, j);
+      } else if (history) motion!.retain(history, j);
+      if (first.hit) {
+        if (!surface) {
+          hits.startGroup(s);
+          for (const part of parts) {
+            const data = hits.surface(part.hit!, part.start / 3, part.decal, part.side, part.layer);
+            hits.add(data, s, tint ?? undefined, j, reuse ? part.history?.instances[j]?.id : undefined, true);
+          }
+        } else if (sameSurface) hits.retain(s);
+        else hits.add(surface, s, tint ?? undefined, j, reuse ? history?.instances[j]?.id : undefined);
+      }
+      stats.reusedInstances++;
+      stats.instances++;
+    }
   }
 
   // Publish on the same boundary as the native TLAS, including empty

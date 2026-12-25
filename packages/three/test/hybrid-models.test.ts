@@ -5,7 +5,7 @@ import * as T from "three/webgpu";
 import { float, lights, screenUV, uniform, uv, vec3, vec4 } from "three/tsl";
 import { compileNodeMaterial } from "../src/tsl.ts";
 import { hitModel, modelProperties, modelLighting } from "../src/hybrid/materials/models.ts";
-import { physicalProperties, propertyFloats } from "../src/hybrid/materials/physical.ts";
+import { physicalCoordinates, physicalProperties, propertyFloats } from "../src/hybrid/materials/physical.ts";
 import { LightLists } from "../src/hybrid/lights/light-lists.ts";
 import { LightList, SkyLight } from "../src/hybrid/lights/light-table.ts";
 import { sunOf } from "../src/hybrid/lights/lights.ts";
@@ -106,7 +106,7 @@ test("physical hit vectors overwrite their full range without touching the neigh
   m.dispersion = 0.25;
   const maps = { add: (t?: T.Texture | null) => t === map ? 13 : 0 };
   const p = new Float32Array(propertyFloats).fill(-1);
-  assert.ok(physicalProperties(m, p, maps).uv);
+  assert.ok(physicalCoordinates(m, physicalProperties(m, p, maps)));
   assert.ok(p.subarray(0, 56).every(v => v === -1));
   assert.ok(p.subarray(96).every(v => v === -1));
   assert.deepEqual([...p.subarray(56, 64)], [0.125, 0.25, 0.75, 0, 0, 13, 0, 0]);
@@ -114,7 +114,7 @@ test("physical hit vectors overwrite their full range without touching the neigh
   const plain = new T.MeshPhysicalNodeMaterial();
   const fresh = new Float32Array(propertyFloats);
   physicalProperties(plain, fresh, maps);
-  assert.equal(physicalProperties(plain, p, maps).uv, false);
+  assert.equal(physicalCoordinates(plain, physicalProperties(plain, p, maps)), false);
   assert.deepEqual(p.subarray(56, 96), fresh.subarray(56, 96));
 });
 

@@ -30,4 +30,11 @@ test("batched writeBuffer snapshots partial float views without changing packed 
   words.fill(0);
   rt.flushGpu();
   assert.deepEqual(uploads, [[0xffffffff, 0x7f800001, 0xff800123, 0x80000000]]);
+
+  // The integer can also follow ordinary floats, and those keep their bits too.
+  words.set([0, 0x3dcccccd, 0x00000001, 0x80000000, 0xffffffff]);
+  queue.writeBuffer(target, 8, source, 0, 4);
+  words.fill(0);
+  rt.flushGpu();
+  assert.deepEqual(uploads[1], [0x3dcccccd, 0x00000001, 0x80000000, 0xffffffff]);
 });

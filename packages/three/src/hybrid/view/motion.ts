@@ -239,6 +239,8 @@ class Appearance extends HistoryInputs {
   }
 }
 
+const byte = (x: number) => Math.round(Math.max(0, Math.min(1, x)) * 255);
+
 function colorMorphs(mesh: THREE.InstancedMesh, material: THREE.Material) {
   return material.vertexColors && mesh.geometry.morphAttributes.color?.length ? mesh.morphTexture : null;
 }
@@ -301,7 +303,6 @@ export class MotionTable {
     const m = (material ?? mesh.material) as THREE.MeshStandardMaterial;
     const receiver = packReceiver(m, mesh);
     const skipReflection = this.classifyReflections && zeroReflection(m, mesh);
-    const byte = (x: number) => Math.round(Math.max(0, Math.min(1, x)) * 255);
     const rgb = m.color ? byte(m.color.r) + byte(m.color.g)*256 + byte(m.color.b)*65536 : 0xffffff;
     // A node can read a new uniform without changing material.version.
     // Physical layers can also depend on the view (film, weave, glass).

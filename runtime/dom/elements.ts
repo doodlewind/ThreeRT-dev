@@ -4,7 +4,8 @@ import { DOMParser } from "linkedom";
 import { interfaces, plain } from "./standard.ts";
 
 type Class = { new (...args: any[]): any; prototype: any };
-const small = (name: string) => { name = `${name}`; return /[A-Z]/.test(name) ? name.toLowerCase() : name; };
+const capital = /[A-Z]/;
+const small = (name: string) => { name = `${name}`; return capital.test(name) ? name.toLowerCase() : name; };
 let classes: Map<string, Class> | undefined;
 
 /** The classes by name. The first call makes them, and every document parsed after it uses them. */

@@ -77,7 +77,7 @@ export function usesLight(material: T.Material, object?: T.Object3D): number {
   if (m.lightsNode || m.outputNode || m.fragmentNode || m.contextNode || updatesMaterial(object) ||
       m.onBeforeRender !== T.Material.prototype.onBeforeRender) return lightUse.raw;
   const own = material.constructor.prototype as Surface;
-  if (setups.some(name => m[name] !== own[name])) return lightUse.raw;
+  for (const name of setups) if (m[name] !== own[name]) return lightUse.raw;
   return material instanceof T.MeshSSSNodeMaterial && !material.useSSS ? lightUse.front : use;
 }
 
@@ -157,6 +157,10 @@ const repeatable = new WeakMap<T.Node, { version: number; revision: number; safe
 function canRepeat(graph: T.Node, revision: number) {
   const known = repeatable.get(graph);
   if (known && known.version === graph.version && known.revision === revision) return known.safe;
+  return inspect(graph, revision);
+}
+
+function inspect(graph: T.Node, revision: number) {
   const seen = new Set<T.Node>();
   function visit(n: T.Node): boolean {
     if (n === time || n === deltaTime || n === frameId || seen.has(n)) return true;

@@ -52,33 +52,42 @@ export class Handle<R extends Resource = Resource> {
 }
 
 type Commands = { compute: GPUComputePassEncoder } | { raster: GPURenderPassEncoder } | { encoder: GPUCommandEncoder };
-interface Use {
-  handle: Handle;
-  access: Access;
-  /** The version it finds. A write makes the next one. */
-  version: number;
-  usage: number;
-}
-interface Pass {
-  name: string;
-  kind: "compute" | "raster" | "unsafe";
-  attachments: { handle: Handle<GPUTexture>; access: Access }[];
-  culling: boolean;
-  uses: Use[];
+type Kind = "compute" | "raster" | "unsafe";
+
+/** Later recordings use the same passes again, so that a frame leaves few objects behind. */
+class Pass {
+  name = "";
+  kind: Kind = "compute";
+  culling = true;
+  kept = false;
   run?: (commands: never) => void;
-  kept: boolean;
+  readonly attachments: { handle: Handle<GPUTexture>; access: Access }[] = [];
+  // One entry for each resource it uses.
+  readonly handles: Handle[] = [];
+  readonly accesses: Access[] = [];
+  /** The version it finds. A write makes the next one. */
+  readonly versions: number[] = [];
+  readonly usages: number[] = [];
+  /** Instead of a function, a program with what it binds. */
+  kernel?: Kernel;
+  blit?: Blit;
+  readonly bound: (Handle | Bindable)[] = [];
+  /** The workgroups of the kernel, or the buffer that has them at the offset `x`. */
+  x = 0;
+  y = 1;
+  z = 1;
+  size?: Handle<GPUBuffer>;
+
+  clear() {
+    this.run = this.kernel = this.blit = this.size = undefined;
+    this.attachments.length = this.handles.length = this.accesses.length = this.versions.length = this.usages.length = this.bound.length = 0;
+  }
 }
 
 /** Declares what a pass uses. Everything its function touches has to be here. */
 export class PassBuilder<C extends Commands> {
-  private readonly pass: Pass;
-  private readonly recording: number;
-
-  /** @internal */
-  constructor(pass: Pass, recording: number) {
-    this.pass = pass;
-    this.recording = recording;
-  }
+  /** @internal */ readonly pass = new Pass();
+  /** @internal */ recording = 0;
 
   /** For a shader, unless there is another `usage`. */
   useTexture(handle: Handle<GPUTexture>, access: Access = Access.read, usage = (access & Access.read ? GPUTextureUsage.TEXTURE_BINDING : 0) |
@@ -113,15 +122,22 @@ export class PassBuilder<C extends Commands> {
 
   private use(handle: Handle, access: Access, usage: number) {
     const { pass } = this;
-    const fail = (reason: string) => new Error(`Pass "${pass.name}" ${reason} "${handle.name}"`);
-    if (handle.recording !== this.recording) throw fail("uses a resource of an earlier recording,");
+    if (handle.recording !== this.recording) throw this.error("uses a resource of an earlier recording,", handle);
     const version = handle.versions;
-    if (access & Access.read && !version && !handle.imported) throw fail("reads what no pass has written,");
+    if (access & Access.read && !version && !handle.imported) throw this.error("reads what no pass has written,", handle);
     if (access & Access.write) {
-      for (const use of pass.uses) if (use.handle === handle && use.access & Access.write) throw fail("writes twice to");
+      for (let i = 0; i < pass.handles.length; i++)
+        if (pass.handles[i] === handle && pass.accesses[i] & Access.write) throw this.error("writes twice to", handle);
       handle.versions++;
     }
-    pass.uses.push({ handle, access, version, usage });
+    pass.handles.push(handle);
+    pass.accesses.push(access);
+    pass.versions.push(version);
+    pass.usages.push(usage);
+  }
+
+  private error(reason: string, handle: Handle) {
+    return new Error(`Pass "${this.pass.name}" ${reason} "${handle.name}"`);
   }
 }
 
@@ -131,9 +147,24 @@ const staleFrames = 10;
 interface Pooled { texture: GPUTexture; order: number; used: number }
 interface Bound { resources: Bindable[]; versions: (number | undefined)[]; group: GPUBindGroup; used: number }
 
+// Handles have their resources once the pass runs.
+const resolved = (resource: Handle | Bindable) => resource instanceof Handle ? resource.resource! : resource;
+/** An acceleration structure stays the same object when it moves to other memory. */
+const versionOf = (resource: Bindable) => (resource as { version?: number }).version;
+
+function binds(entry: Bound, bound: readonly (Handle | Bindable)[]) {
+  for (let i = 0; i < bound.length; i++) {
+    const resource = resolved(bound[i]);
+    if (resource !== entry.resources[i] || versionOf(resource) !== entry.versions[i]) return false;
+  }
+  return true;
+}
+
 export class RenderGraph {
   readonly device: GPUDevice;
-  private passes: Pass[] = [];
+  private readonly builders: PassBuilder<Commands>[] = [];
+  /** So many of them belong to this recording. */
+  private count = 0;
   private recording = 0;
   private frame = 0;
   private running = false;
@@ -149,7 +180,7 @@ export class RenderGraph {
   /** A frame can have several recordings. */
   beginRecording(frame: number) {
     if (this.running) throw new Error("A recording cannot begin while the graph runs");
-    this.passes = [];
+    this.clear();
     this.recording++;
     this.frame = frame;
   }
@@ -178,22 +209,27 @@ export class RenderGraph {
 
   /** One dispatch of a kernel, which takes the resources that it names. */
   addDispatch(kernel: Kernel, resources: Resources, x: number, y = 1, z = 1) {
-    return this.addKernel(kernel, resources, compute => compute.dispatchWorkgroups(x, y, z));
+    const builder = this.addKernel(kernel, resources), { pass } = builder;
+    pass.x = x;
+    pass.y = y;
+    pass.z = z;
+    return builder;
   }
 
   addDispatchIndirect(kernel: Kernel, resources: Resources, size: Handle<GPUBuffer>, offset = 0) {
-    return this.addKernel(kernel, resources, compute => compute.dispatchWorkgroupsIndirect(size.resource!, offset)).useBuffer(size);
+    const builder = this.addKernel(kernel, resources), { pass } = builder;
+    pass.size = size;
+    pass.x = offset;
+    return builder.useBuffer(size);
   }
 
   /** Replaces all of the targets. */
   addBlit(blit: Blit, resources: Resources, ...targets: Handle<GPUTexture>[]) {
-    const builder = this.addRasterPass(blit.label), bound = this.use(builder, blit, resources);
-    targets.forEach((target, i) => builder.setRenderAttachment(target, i, Access.writeAll));
-    return builder.setRenderFunc(({ raster }) => {
-      raster.setPipeline(blit.pipeline(this.device));
-      raster.setBindGroup(0, this.group(blit, bound()));
-      raster.draw(3);
-    });
+    const builder = this.addRasterPass(blit.label);
+    builder.pass.blit = blit;
+    this.bind(builder, blit, resources);
+    for (let i = 0; i < targets.length; i++) builder.setRenderAttachment(targets[i], i, Access.writeAll);
+    return builder;
   }
 
   addClear(buffer: Handle<GPUBuffer>, offset?: number, size?: number) {
@@ -218,12 +254,12 @@ export class RenderGraph {
     this.running = true;
     try {
       this.compile();
-      for (const pass of this.passes) if (pass.kept) this.execute(pass, encoder);
+      for (let i = 0; i < this.count; i++) if (this.builders[i].pass.kept) this.execute(this.builders[i].pass, encoder);
     } finally {
       // Only after an error is something left here.
       for (const handle of this.taken.keys()) this.release(handle);
       this.running = false;
-      this.passes = [];
+      this.clear();
       this.purge();
     }
   }
@@ -234,26 +270,36 @@ export class RenderGraph {
     this.groups.clear();
   }
 
-  private add<C extends Commands>(name: string, kind: Pass["kind"]) {
+  private add<C extends Commands>(name: string, kind: Kind) {
     if (this.running) throw new Error(`Pass "${name}" was added while the graph runs`);
-    const pass: Pass = { name, kind, attachments: [], culling: true, uses: [], kept: false };
-    this.passes.push(pass);
-    return new PassBuilder<C>(pass, this.recording);
+    const builder = this.builders[this.count++] ??= new PassBuilder(), { pass } = builder;
+    builder.recording = this.recording;
+    pass.name = name;
+    pass.kind = kind;
+    pass.culling = true;
+    pass.kept = false;
+    return builder as PassBuilder<C>;
+  }
+
+  private clear() {
+    for (let i = 0; i < this.count; i++) this.builders[i].pass.clear();
+    this.count = 0;
   }
 
   // A write comes before its reads, so one walk from the end finds every pass that something visible depends on.
   private compile() {
-    for (let i = this.passes.length - 1; i >= 0; i--) {
-      const pass = this.passes[i];
-      if (!pass.run) throw new Error(`Pass "${pass.name}" has no function`);
+    for (let i = this.count - 1; i >= 0; i--) {
+      const { pass } = this.builders[i], { handles, accesses, versions } = pass;
+      if (!pass.run && !pass.kernel && !pass.blit) throw new Error(`Pass "${pass.name}" has no function`);
       pass.kept = !pass.culling;
-      for (const { handle, access, version } of pass.uses)
-        if (access & Access.write && (handle.imported || handle.needed[version + 1])) pass.kept = true;
+      for (let k = 0; k < handles.length; k++)
+        if (accesses[k] & Access.write && (handles[k].imported || handles[k].needed[versions[k] + 1])) pass.kept = true;
       if (!pass.kept) continue;
-      for (const { handle, access, version, usage } of pass.uses) {
+      for (let k = 0; k < handles.length; k++) {
+        const handle = handles[k], access = accesses[k], version = versions[k];
         // A write that keeps the rest of the resource needs the version before it only if its own is needed.
         if (access & Access.read || (!(access & Access.discard) && handle.needed[version + 1])) handle.needed[version] = true;
-        handle.usage |= usage;
+        handle.usage |= pass.usages[k];
         handle.first = pass;
         handle.last ??= pass;
       }
@@ -261,18 +307,28 @@ export class RenderGraph {
   }
 
   private execute(pass: Pass, encoder: GPUCommandEncoder) {
-    for (const { handle } of pass.uses) if (handle.first === pass && !handle.resource) this.acquire(handle);
+    const { kernel, blit, size } = pass;
+    for (const handle of pass.handles) if (handle.first === pass && !handle.resource) this.acquire(handle);
     if (pass.kind === "compute") {
       const compute = encoder.beginComputePass({ label: pass.name });
-      pass.run!({ compute } as never);
+      if (kernel) {
+        compute.setPipeline(kernel.pipeline(this.device));
+        compute.setBindGroup(0, this.group(kernel, pass.bound));
+        if (size) compute.dispatchWorkgroupsIndirect(size.resource!, pass.x);
+        else compute.dispatchWorkgroups(pass.x, pass.y, pass.z);
+      } else pass.run!({ compute } as never);
       compute.end();
     } else if (pass.kind === "raster") {
       const raster = encoder.beginRenderPass({ label: pass.name, colorAttachments: pass.attachments.map(({ handle, access }) =>
         ({ view: handle.resource!.createView(), loadOp: access & Access.discard ? "clear" : "load", storeOp: "store" })) });
-      pass.run!({ raster } as never);
+      if (blit) {
+        raster.setPipeline(blit.pipeline(this.device));
+        raster.setBindGroup(0, this.group(blit, pass.bound));
+        raster.draw(3);
+      } else pass.run!({ raster } as never);
       raster.end();
     } else pass.run!({ encoder } as never);
-    for (const { handle } of pass.uses) if (handle.last === pass && this.taken.has(handle)) this.release(handle);
+    for (const handle of pass.handles) if (handle.last === pass && this.taken.has(handle)) this.release(handle);
   }
 
   private acquire(handle: Handle) {
@@ -297,36 +353,35 @@ export class RenderGraph {
     handle.resource = undefined;
   }
 
-  private addKernel(kernel: Kernel, resources: Resources, dispatch: (compute: GPUComputePassEncoder) => void) {
-    const builder = this.addComputePass(kernel.label), bound = this.use(builder, kernel, resources);
-    return builder.setRenderFunc(({ compute }) => {
-      compute.setPipeline(kernel.pipeline(this.device));
-      compute.setBindGroup(0, this.group(kernel, bound()));
-      dispatch(compute);
-    });
+  private addKernel(kernel: Kernel, resources: Resources) {
+    const builder = this.addComputePass(kernel.label);
+    builder.pass.kernel = kernel;
+    this.bind(builder, kernel, resources);
+    return builder;
   }
 
-  // What the program names, once the pass runs.
-  private use<C extends Commands>(builder: PassBuilder<C>, program: Program, resources: Resources) {
-    const bound = program.resources(resources);
-    program.bindings.forEach(({ access, layout }, i) => {
-      const resource = bound[i];
-      if (!(resource instanceof Handle)) return;
+  private bind<C extends Commands>(builder: PassBuilder<C>, program: Program, resources: Resources) {
+    const { bound } = builder.pass;
+    program.resources(resources, bound);
+    for (let i = 0; i < bound.length; i++) {
+      const resource = bound[i], { access, layout } = program.bindings[i];
+      if (!(resource instanceof Handle)) continue;
       if (layout.buffer) builder.useBuffer(resource as Handle<GPUBuffer>, access);
       else builder.useTexture(resource as Handle<GPUTexture>, access);
-    });
-    return () => bound.map(resource => resource instanceof Handle ? resource.resource! : resource);
+    }
   }
 
-  private group(program: Program, resources: Bindable[]) {
-    let bound = this.groups.get(program);
-    if (!bound) this.groups.set(program, bound = []);
-    // An acceleration structure stays the same object when it moves to other memory.
-    const versions = resources.map(resource => (resource as { version?: number }).version);
-    let entry = bound.find(entry => entry.resources.every((resource, i) => resource === resources[i] && entry.versions[i] === versions[i]));
-    if (!entry) bound.push(entry = { resources, versions, group: program.group(this.device, resources), used: 0 });
-    entry.used = this.frame;
-    return entry.group;
+  private group(program: Program, bound: readonly (Handle | Bindable)[]) {
+    let entries = this.groups.get(program);
+    if (!entries) this.groups.set(program, entries = []);
+    for (const entry of entries) {
+      if (!binds(entry, bound)) continue;
+      entry.used = this.frame;
+      return entry.group;
+    }
+    const resources = bound.map(resolved), group = program.group(this.device, resources);
+    entries.push({ resources, versions: resources.map(versionOf), group, used: this.frame });
+    return group;
   }
 
   private purge() {

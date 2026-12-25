@@ -38,7 +38,11 @@ const IDLE_MATERIALS = 64;
 // Restore even inherited properties and their exact descriptors on failure.
 export function mutePrepassCallbacks(object: THREE.Object3D) {
   const proto = THREE.Object3D.prototype;
-  if (object.onBeforeRender === proto.onBeforeRender && object.onAfterRender === proto.onAfterRender) return;
+  if (object.onBeforeRender !== proto.onBeforeRender || object.onAfterRender !== proto.onAfterRender) return mute(object);
+}
+
+function mute(object: THREE.Object3D) {
+  const proto = THREE.Object3D.prototype;
   const restore: (()=>void)[] = [];
   for (const key of ["onBeforeRender","onAfterRender"] as const) {
     if (object[key] === proto[key]) continue;
@@ -149,42 +153,8 @@ export class NormalMaterials {
     const variant = grouped || cutout || origin || shaded || pulled ? base + 48 * (flags + 8 * (mat.id + 1)) : base;
     const key = pulled ? variant + (this.scalar ? "r" : "s") + (id?.id ?? "") + ":" + (pulled.row?.id ?? "") :
       delta || position ? variant + ":" + (delta?.id ?? "") + ":" + (position?.id ?? "") : variant;
-    let entry = this.entries.get(key);
-    if (!entry) {
-      const normal = shaded ? createReceiver(source) : new THREE.MeshBasicNodeMaterial();
-      normal.side = mat.side;
-      if (pulled) {
-        // Indirect draws have placeholder attributes. Use the color draw's
-        // vertex pulls and world matrices to produce the same surface.
-        const draw = source as THREE.NodeMaterial;
-        normal.contextNode = draw.contextNode;
-        normal.positionNode = draw.positionNode;
-      } else if (position) normal.positionNode = position;
-      normal.fog = normal.toneMapped = false;
-      // Geometry and coverage only. MeshBasicNodeMaterial normally sets
-      // lights=true even though its outgoing color is unlit.
-      normal.lights = false;
-      Object.assign(normal, { flatShading: flat });
-      const group = grouped ? mat : undefined;
-      const width = uniform(1).onObjectUpdate(({ object }) => {
-        const m = group ?? ((object as THREE.Mesh).material as THREE.MeshStandardMaterial);
-        return this.pane ? receiverRoughness(m) : packReceiver(m, object ?? undefined);
-      });
-      const n = flat ? normalWorldGeometry : negateOnBackSide(normalWorldGeometry);
-      const metal = this.pane && uniform(0).onObjectUpdate(({ object }) => {
-        const m = group ?? ((object as THREE.Mesh).material as THREE.MeshStandardMaterial);
-        return m.metalness ?? 0;
-      });
-      const data = motion ? motion.pack(n, group, pulled?.row) : metal ? vec4(packNormal(n), metal, width) : vec4(n, width);
-      if (cutout || this.attachments) normal.outputNode = data;
-      else normal.fragmentNode = data;
-      this.entries.set(key, (entry = { frame: -1, view: -1, version: source.version, material: normal }));
-      if (variant !== base) {
-        entry.source = source;
-        entry.release = () => this.drop(key);
-        source.addEventListener("dispose", entry.release);
-      }
-    }
+    const entry = this.entries.get(key) ??
+      this.create(key, source, { flat, grouped, shaded, position, pulled, motion, output: cutout || this.attachments, own: variant !== base });
     const normal = entry.material;
     if (this.cachePerFrame && entry.view === this.view) return normal;
     entry.frame = this.frame;
@@ -244,6 +214,50 @@ export class NormalMaterials {
       normal.opacity = mat.opacity;
     }
     return normal;
+  }
+
+  private create(key: number | string, source: THREE.Material, { flat, grouped, shaded, position, pulled, motion, output, own }: {
+    flat: boolean; grouped: boolean; shaded: boolean; output: boolean;
+    /** It goes with the source material. */
+    own: boolean;
+    position?: THREE.Node<"vec3">; pulled?: Pulled; motion?: MotionTable;
+  }) {
+    const mat = source as THREE.MeshStandardMaterial;
+    const normal = shaded ? createReceiver(source) : new THREE.MeshBasicNodeMaterial();
+    normal.side = mat.side;
+    if (pulled) {
+      // Indirect draws have placeholder attributes. Use the color draw's
+      // vertex pulls and world matrices to produce the same surface.
+      const draw = source as THREE.NodeMaterial;
+      normal.contextNode = draw.contextNode;
+      normal.positionNode = draw.positionNode;
+    } else if (position) normal.positionNode = position;
+    normal.fog = normal.toneMapped = false;
+    // Geometry and coverage only. MeshBasicNodeMaterial normally sets
+    // lights=true even though its outgoing color is unlit.
+    normal.lights = false;
+    Object.assign(normal, { flatShading: flat });
+    const group = grouped ? mat : undefined;
+    const width = uniform(1).onObjectUpdate(({ object }) => {
+      const m = group ?? ((object as THREE.Mesh).material as THREE.MeshStandardMaterial);
+      return this.pane ? receiverRoughness(m) : packReceiver(m, object ?? undefined);
+    });
+    const n = flat ? normalWorldGeometry : negateOnBackSide(normalWorldGeometry);
+    const metal = this.pane && uniform(0).onObjectUpdate(({ object }) => {
+      const m = group ?? ((object as THREE.Mesh).material as THREE.MeshStandardMaterial);
+      return m.metalness ?? 0;
+    });
+    const data = motion ? motion.pack(n, group, pulled?.row) : metal ? vec4(packNormal(n), metal, width) : vec4(n, width);
+    if (output) normal.outputNode = data;
+    else normal.fragmentNode = data;
+    const entry: Entry = { frame: -1, view: -1, version: source.version, material: normal };
+    this.entries.set(key, entry);
+    if (own) {
+      entry.source = source;
+      entry.release = () => this.drop(key);
+      source.addEventListener("dispose", entry.release);
+    }
+    return entry;
   }
 
   end(retained?: ReadonlySet<THREE.Material>) {

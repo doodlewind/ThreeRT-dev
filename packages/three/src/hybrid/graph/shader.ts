@@ -180,12 +180,14 @@ export abstract class Program<P extends GPUPipelineBase = GPUPipelineBase> {
   }
 
   /** Its own ones of a table of named resources, in the order of the bindings. */
-  resources<R>(table: Readonly<Record<string, R | undefined>>) {
-    return this.bindings.map(({ name }) => {
+  resources<R>(table: Readonly<Record<string, R | undefined>>, found: R[] = []) {
+    found.length = 0;
+    for (const { name } of this.bindings) {
       const resource = table[name];
       if (!resource) throw new Error(`"${this.label}" has no resource for "${name}"`);
-      return resource;
-    });
+      found.push(resource);
+    }
+    return found;
   }
 
   /** The resources in the order of the bindings. */
@@ -258,11 +260,15 @@ export class Blit extends Program<GPURenderPipeline> {
 export class Kernels {
   private readonly kernels = new Map<string, Kernel>();
 
-  use(key: string, shader: () => Shader) {
-    let kernel = this.kernels.get(key);
-    if (!kernel) this.kernels.set(key, kernel = shader().kernel("main"));
+  get(key: string) { return this.kernels.get(key); }
+
+  add(key: string, shader: Shader) {
+    const kernel = shader.kernel("main");
+    this.kernels.set(key, kernel);
     return kernel;
   }
+
+  use(key: string, shader: () => Shader) { return this.get(key) ?? this.add(key, shader()); }
 
   clear() { this.kernels.clear(); }
 }

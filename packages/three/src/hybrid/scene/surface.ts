@@ -197,6 +197,8 @@ export class HitCorners extends TriangleTable<CornerSlot> {
   }
 }
 
+/** Formats that no sampler filters. Here, since a literal inside a function is a new object on every call. */
+export const unfilterable = /uint|sint|depth|stencil/;
 const wrap = (v: THREE.Wrapping) => v === THREE.RepeatWrapping ? 1 : v === THREE.MirroredRepeatWrapping ? 2 : 0;
 
 // 53..68 are volume textures and samplers, 69..72 are motion/guide inputs.
@@ -289,34 +291,39 @@ export class HitTextures {
   private filterable(gpu: GPUTexture | undefined, layers: number | "3d"): gpu is GPUTexture {
     return !!gpu && gpu.sampleCount === 1 && (layers === "3d" ? gpu.dimension === "3d" :
       gpu.dimension === "2d" && gpu.depthOrArrayLayers === layers) &&
-      !!(gpu.usage & GPUTextureUsage.TEXTURE_BINDING) && !/uint|sint|depth|stencil/.test(gpu.format) &&
+      !!(gpu.usage & GPUTextureUsage.TEXTURE_BINDING) && !unfilterable.test(gpu.format) &&
       (!gpu.format.includes("32float") || this.device.features.has("float32-filterable"));
   }
   add(t?: THREE.Texture | null) {
-    if (!t) return 0;
-    const known = this.seen.get(t);
-    if (known !== undefined) return known;
-    const skip = () => { this.skipped++; this.seen.set(t, 0); return 0; };
+    return t ? this.seen.get(t) ?? this.place(t) : 0;
+  }
+  private skip(t: THREE.Texture) {
+    this.skipped++;
+    this.seen.set(t, 0);
+    return 0;
+  }
+  // Its first use in this view.
+  private place(t: THREE.Texture) {
     // A previously rendered atlas is a regular queue-ordered input. Borrow
     // its resolved view, never initialize a target or sample our own output.
-    if ((t as THREE.FramebufferTexture).isFramebufferTexture) return skip();
+    if ((t as THREE.FramebufferTexture).isFramebufferTexture) return this.skip(t);
     if (t.isRenderTargetTexture) {
       // CubeRenderTarget in r187 replaces its default texture without
       // populating texture.renderTarget. Check the actual output attachments
       // for feedback even when the reverse link is missing.
       const current = this.renderer.getRenderTarget?.();
-      if (current?.textures.includes(t) || (current && t.renderTarget === current)) return skip();
-      if (!(t as THREE.CubeTexture).isCubeTexture && !t.renderTarget?.textures.includes(t)) return skip();
+      if (current?.textures.includes(t) || (current && t.renderTarget === current)) return this.skip(t);
+      if (!(t as THREE.CubeTexture).isCubeTexture && !t.renderTarget?.textures.includes(t)) return this.skip(t);
     }
     if (isField(t)) {
       const remaining = this.budget(this.cubes, this.volumes + 1);
       const image = t.image as {width?:number;height?:number;depth?:number} | null;
       if (this.volumes >= 8 || this.volumes + 3 > this.device.limits.maxSamplersPerShaderStage ||
           remaining < 1 || this.count > remaining + Math.max(0,this.bank.limit-1) || t.isRenderTargetTexture ||
-          !image?.width || !image.height || !image.depth) return skip();
+          !image?.width || !image.height || !image.depth) return this.skip(t);
       this.renderer.initTexture(t);
       const gpu = this.view(t);
-      if (!this.filterable(gpu,"3d")) return skip();
+      if (!this.filterable(gpu,"3d")) return this.skip(t);
       const slot = this.fields.add(this.device,t,gpu);
       this.seen.set(t,slot);
       return slot;
@@ -326,13 +333,13 @@ export class HitTextures {
     if ((t as THREE.CubeTexture).isCubeTexture) {
       const remaining = this.budget(this.cubes + 1);
       if (this.cubes >= 8 || remaining < 1 || this.count > remaining + Math.max(0, this.bank.limit - 1) ||
-          (t as THREE.DepthTexture).isDepthTexture) return skip();
+          (t as THREE.DepthTexture).isDepthTexture) return this.skip(t);
       if (!t.isRenderTargetTexture) {
-        if (!Array.isArray(t.image) || t.image.length !== 6 || t.image.some(face => !face)) return skip();
+        if (!Array.isArray(t.image) || t.image.length !== 6 || t.image.some(face => !face)) return this.skip(t);
         this.renderer.initTexture(t);
       }
       const gpu = this.view(t);
-      if (!this.filterable(gpu, 6) || gpu.width !== gpu.height) return skip();
+      if (!this.filterable(gpu, 6) || gpu.width !== gpu.height) return this.skip(t);
       const slot = -this.probes.push(gpu);
       this.seen.set(t, slot);
       return slot;
@@ -340,10 +347,10 @@ export class HitTextures {
     const image = t.image as { width?: number; height?: number } | null;
     if (!this.max || this.count >= this.max + Math.max(0, this.bank.limit - 1) || (!Number.isInteger(t.channel) || t.channel < 0 || t.channel > 3) ||
         (t as THREE.VideoTexture).isVideoTexture ||
-        (t as THREE.DepthTexture).isDepthTexture || !image?.width || !image?.height) return skip();
+        (t as THREE.DepthTexture).isDepthTexture || !image?.width || !image?.height) return this.skip(t);
     if (!t.isRenderTargetTexture) this.renderer.initTexture(t);
     const gpu = this.view(t);
-    if (!this.filterable(gpu, 1)) return skip();
+    if (!this.filterable(gpu, 1)) return this.skip(t);
     const slot = this.count++;
     this.textures[slot] = gpu;
     this.images[slot] = t;

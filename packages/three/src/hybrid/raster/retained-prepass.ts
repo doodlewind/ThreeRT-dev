@@ -134,6 +134,12 @@ export function executePrepass(state: State, bundle: GPURenderBundle) {
   state.currentSets = { attributes: {}, bindingGroups: [], pipeline: null, index: null };
 }
 
+function sameDraws(a: readonly RecordDraw[], b: readonly RecordDraw[]) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 export class RetainedPrepass {
   private readonly renderer: Adapter;
   private draws = new Map<T.Mesh, RecordDraw>();
@@ -320,7 +326,7 @@ export class RetainedPrepass {
     const r = this.renderer;
     const first = this.pending[0];
     let run = this.runs.get(first);
-    if (!run || run.records.length !== n || run.records.some((draw, i) => draw !== this.pending[i])) {
+    if (!run || !sameDraws(run.records, this.pending)) {
       // Do not compile a new bundle whenever the camera reorders the list.
       // Admit a run only when its exact order survives a second frame.
       this.next.set(first, { records: this.pending.slice() });

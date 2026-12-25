@@ -24,6 +24,12 @@ interface BoundBatch {
   stale: boolean;
 }
 
+function sameWords(a: Uint32Array, b: Uint32Array) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 export class RayUpdates {
   private readonly batches = new WeakMap<Int32Array, BoundBatch>();
   private readonly owners: (BoundBatch | undefined)[] = [];
@@ -217,8 +223,8 @@ export class RayUpdates {
     const old = this.layouts.size ? this.layouts.get(slot) : undefined;
     // A direct move left the JS transform shadow behind. Force a refresh
     // on fallback even if the new transform equals that old shadow.
-    let dirty = this.owners[slot]?.stale === true || this.previous[base] !== w[i] || old !== layout && (!old || !layout || old.length !== layout.length ||
-      old.some((word, j) => word !== layout[j]));
+    let dirty = this.owners[slot]?.stale === true || this.previous[base] !== w[i] ||
+      old !== layout && (!old || !layout || !sameWords(old, layout));
     for (let j = 1; !dirty && j < RAY_STRIDE; j++) dirty = this.previous[base + j] !== w[i + j];
     if (dirty) {
       if (layout) {

@@ -217,9 +217,13 @@ export class RayGeometry {
   // that case only, canonicalize the index stream so the BLAS, normals and
   // UVs agree on primitive 0. The vertex attributes remain shared.
   align(mesh: object, g: THREE.BufferGeometry, parts: Range[]) {
+    let whole = (g.index?.count ?? g.getAttribute("position").count) % 3 === 0;
+    for (const { start } of parts) whole &&= start % 3 === 0;
+    return whole ? g : this.slice(mesh, g, parts);
+  }
+
+  private slice(mesh: object, g: THREE.BufferGeometry, parts: Range[]) {
     const source = g.index;
-    if ((source?.count ?? g.getAttribute("position").count) % 3 === 0 &&
-        parts.every(p => p.start % 3 === 0)) return g;
     let slice = this.slices.get(mesh);
     if (!slice || slice.source !== source || slice.version !== source?.version ||
         source?.usage === THREE.DynamicDrawUsage || slice.ranges.length !== parts.length ||

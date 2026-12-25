@@ -43,7 +43,7 @@ function fixture() {
     getDrawingBufferSize: (v: T.Vector2) => v.set(64, 64),
     getRenderTarget: () => null,
     shadowMap: { transmitted: false },
-    _attributes: { update() {}, delete(a: object) { buffers.delete(a); } },
+    _attributes: { get: () => ({}), update() {}, delete(a: object) { buffers.delete(a); } },
     backend: {
       get(a: object) {
         if (!buffers.has(a)) buffers.set(a, {} as GPUBuffer);

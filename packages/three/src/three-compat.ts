@@ -193,6 +193,7 @@ export function nativeBackend(renderer: T.WebGPURenderer) {
 export function geometryManagers(renderer: T.WebGPURenderer) {
   return renderer as unknown as { _geometries?: { attributeCall: WeakMap<T.BufferAttribute,number> }; _attributes: {
     has(a: T.BufferAttribute): boolean;
+    get(a: T.BufferAttribute): { version?: number };
     update(a: T.BufferAttribute, type: number): void;
     delete(a: T.BufferAttribute): void;
   } };
@@ -200,7 +201,9 @@ export function geometryManagers(renderer: T.WebGPURenderer) {
 
 // Update off-camera casters and storage through Three’s own manager.
 export function attributeBuffer(renderer: T.WebGPURenderer, attribute: T.BufferAttribute, type: 1 | 2 | 3) {
-  geometryManagers(renderer)._attributes.update(attribute, type);
+  const { _attributes: attributes } = geometryManagers(renderer);
+  // The condition of its update, which leaves an object behind even when there is nothing to do.
+  if (attributes.get(attribute).version !== attribute.version || attribute.usage === T.DynamicDrawUsage) attributes.update(attribute, type);
   return nativeBackend(renderer).get(attribute).buffer;
 }
 

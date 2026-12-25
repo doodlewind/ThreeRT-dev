@@ -1068,6 +1068,16 @@ function growWriteBatchBuf(need: number) {
   if (wbBytes) nu8.set(wbU8.subarray(0, wbBytes));
   wbBuf = nb; wbU8 = nu8; wbF32 = new Float32Array(nb); wbU32 = new Uint32Array(nb); wbI32 = new Int32Array(nb);
 }
+// Uniform blocks can mix floats and integers. Reading a float as a JS number can canonicalize
+// a NaN and change the bytes of an integer such as -1, so a range with one is copied as bytes.
+function batchFloats(data: Float32Array, start: number, count: number, dst: number) {
+  for (let i = 0; i < count; i++) {
+    const v = data[start + i];
+    if (v !== v) return false;
+    wbF32[dst + i] = v;
+  }
+  return true;
+}
 
 function throwWriteError(err: number): never {
   if (err === 1) throw new TypeError("writeBuffer data must be an ArrayBuffer or ArrayBufferView");
@@ -1183,10 +1193,8 @@ export class GPUQueue {
                 wbBytes = dstByte + byteSize;
               }
               if (kind === 1) {
-                // Uniform blocks can mix floats and integers. Reading a float as a JS number
-                // can canonicalize a NaN and change the bytes of an integer such as -1.
                 if (elemStart === 0 && elemCount === len) wbF32.set(data, dstByte >>> 2);
-                else wbU8.set(new Uint8Array(data.buffer, data.byteOffset + elemStart * bpe, byteSize), dstByte);
+                else if (elemCount > 32 || !batchFloats(data, elemStart, elemCount, dstByte >>> 2)) wbU8.set(new Uint8Array(data.buffer, data.byteOffset + elemStart * bpe, byteSize), dstByte);
               } else if (kind === 2) {
                 const dst = dstByte >>> 2;
                 if (elemStart === 0 && elemCount === len) wbU32.set(data, dst);

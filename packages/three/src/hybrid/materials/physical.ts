@@ -25,8 +25,13 @@ export const physicalMaps = [
 // switches. Numeric values, transforms and map *contents* are not variants.
 const finishMaps = 1, detailMaps = 2, volumeMaps = 4;
 export const spectral = 8;
-export function physicalProperties(m: Surface, p: Float32Array, textures: Pick<HitTextures,"add">, used?: readonly string[]) {
-  const map = (t: THREE.Texture | null | undefined, slot: string) => t && !used?.includes(slot) ? textures.add(t) : 0;
+type Maps = Pick<HitTextures, "add">;
+/** The slot of a map, unless a node of the material takes its place. */
+function mapSlot(textures: Maps, used: readonly string[] | undefined, t: THREE.Texture | null | undefined, node: string) {
+  return t && !used?.includes(node) ? textures.add(t) : 0;
+}
+
+export function physicalProperties(m: Surface, p: Float32Array, textures: Maps, used?: readonly string[]) {
   const sheen = m.sheen ?? 0;
   const strength = m.anisotropy ?? 0;
   const rotation = m.anisotropyRotation ?? 0;
@@ -36,9 +41,9 @@ export function physicalProperties(m: Surface, p: Float32Array, textures: Pick<H
   const image = bump?.image as { width?: number; height?: number } | undefined;
   storeVec4(p, 56, m.specularColor?.r ?? 1, m.specularColor?.g ?? 1, m.specularColor?.b ?? 1, m.diffuseRoughness ?? 0);
   storeVec4(p, 60,
-    map(m.specularIntensityMap, "specularIntensityNode"),
-    map(m.specularColorMap, "specularColorNode"),
-    map(m.diffuseRoughnessMap, "diffuseRoughnessNode"),
+    mapSlot(textures, used, m.specularIntensityMap, "specularIntensityNode"),
+    mapSlot(textures, used, m.specularColorMap, "specularColorNode"),
+    mapSlot(textures, used, m.diffuseRoughnessMap, "diffuseRoughnessNode"),
     m.retroreflectivity ?? 0
   );
   storeVec4(p, 64,
@@ -50,8 +55,8 @@ export function physicalProperties(m: Surface, p: Float32Array, textures: Pick<H
   storeVec4(p, 68,
     Math.cos(rotation) * strength,
     Math.sin(rotation) * strength,
-    sheen ? map(m.sheenColorMap, "sheenNode") : 0,
-    sheen || used?.includes("sheenNode") ? map(m.sheenRoughnessMap, "sheenRoughnessNode") : 0
+    sheen ? mapSlot(textures, used, m.sheenColorMap, "sheenNode") : 0,
+    sheen || used?.includes("sheenNode") ? mapSlot(textures, used, m.sheenRoughnessMap, "sheenRoughnessNode") : 0
   );
   storeVec4(p, 72,
     film,
@@ -60,31 +65,35 @@ export function physicalProperties(m: Surface, p: Float32Array, textures: Pick<H
     m.iridescenceThicknessMaximum ?? 400
   );
   storeVec4(p, 76,
-    film ? map(m.iridescenceMap, "iridescenceNode") : 0,
-    film || used?.includes("iridescenceNode") ? map(m.iridescenceThicknessMap, "iridescenceThicknessNode") : 0,
-    strength ? map(m.anisotropyMap, "anisotropyNode") : 0,
+    film ? mapSlot(textures, used, m.iridescenceMap, "iridescenceNode") : 0,
+    film || used?.includes("iridescenceNode") ? mapSlot(textures, used, m.iridescenceThicknessMap, "iridescenceThicknessNode") : 0,
+    strength ? mapSlot(textures, used, m.anisotropyMap, "anisotropyNode") : 0,
     Number(m.normalMapType === THREE.ObjectSpaceNormalMap)
   );
   storeVec4(p, 80,
     m.clearcoatNormalScale?.x ?? 1,
     m.clearcoatNormalScale?.y ?? 1,
-    m.clearcoat || used?.includes("clearcoatNode") ? map(m.clearcoatNormalMap, "clearcoatNormalNode") : 0,
-    map(bump, "normalNode")
+    m.clearcoat || used?.includes("clearcoatNode") ? mapSlot(textures, used, m.clearcoatNormalMap, "clearcoatNormalNode") : 0,
+    mapSlot(textures, used, bump, "normalNode")
   );
-  storeVec4(p, 84, map(m.aoMap, "aoNode"), m.aoMapIntensity ?? 1, textures.add(m.lightMap), m.lightMapIntensity ?? 1);
+  storeVec4(p, 84, mapSlot(textures, used, m.aoMap, "aoNode"), m.aoMapIntensity ?? 1, textures.add(m.lightMap), m.lightMapIntensity ?? 1);
   storeVec4(p, 88,
-    glass ? map(m.transmissionMap, "transmissionNode") : 0,
-    glass ? map(m.thicknessMap, "thicknessNode") : 0,
+    glass ? mapSlot(textures, used, m.transmissionMap, "transmissionNode") : 0,
+    glass ? mapSlot(textures, used, m.thicknessMap, "thicknessNode") : 0,
     m.thickness ?? 0,
     m.dispersion ?? 0
   );
   storeVec4(p, 92, 1 / (image?.width || 1), 1 / (image?.height || 1), m.bumpScale ?? 1,
     // Then twice the side that nobody sees: one for the back, two for the front.
     Number(m.fog === false) + (m.side === THREE.DoubleSide ? 0 : m.side === THREE.BackSide ? 4 : 2));
-  const flags = (p[60] || p[61] || p[62] || p[70] || p[71] || p[76] || p[77] || p[78] ? finishMaps : 0) |
+  return (p[60] || p[61] || p[62] || p[70] || p[71] || p[76] || p[77] || p[78] ? finishMaps : 0) |
     (p[82] || p[83] || p[84] || p[86] ? detailMaps : 0) | (p[88] || p[89] ? volumeMaps : 0) |
     (glass && (p[91] || used?.includes("dispersionNode")) ? spectral : 0);
-  return { flags, uv: !!((flags & ~spectral) || strength || used?.includes("anisotropyNode")) };
+}
+
+/** Whether what physicalProperties found needs the texture coordinates of the surface. */
+export function physicalCoordinates(m: Surface, flags: number, used?: readonly string[]) {
+  return !!((flags & ~spectral) || m.anisotropy || used?.includes("anisotropyNode"));
 }
 
 export const physicalFields = /* wgsl */ `
