@@ -169,33 +169,22 @@ public static class Http
         catch { return null; }
     }
 
-    /// Downloads `url` to a file of its own (for Blobs.Adopt); `progress` gets the bytes as they arrive (decoded: more
-    /// than travel when the server compresses the file).
-    public static async Task<string> Download(string url, CancellationToken cancel, Action<long>? progress = null)
+    static readonly Downloader Files = new(new HttpClient(new SocketsHttpHandler
     {
-        using var response = await Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancel);
-        if (response.StatusCode != HttpStatusCode.OK) throw new Failure($"HTTP {(int)response.StatusCode} for {Path.GetFileName(new Uri(url).AbsolutePath)}");
-        var file = Path.Combine(Paths.Cache, "dl-" + Guid.NewGuid().ToString("N"));
-        try
-        {
-            using var s = await response.Content.ReadAsStreamAsync(cancel);
-            using var to = File.Create(file);
-            var buffer = new byte[1 << 16];
-            int n;
-            while ((n = await s.ReadAsync(buffer, cancel)) > 0)
-            {
-                await to.WriteAsync(buffer.AsMemory(0, n), cancel);
-                Interlocked.Add(ref received, n);
-                progress?.Invoke(n);
-            }
-        }
-        catch
-        {
-            try { File.Delete(file); } catch { }
-            throw;
-        }
-        return file;
-    }
+        AutomaticDecompression = DecompressionMethods.None,
+        MaxConnectionsPerServer = 8,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+    })
+    { Timeout = Timeout.InfiniteTimeSpan, DefaultRequestHeaders = { { "User-Agent", $"ThreeRT/{Program.Version} (Windows)" } } });
+
+    /// Downloads `url` into Blobs, going on from what an interrupted download of it left (Download.cs); false when the
+    /// file is not what `sha` names. `progress` hears the bytes of it that have travelled so far.
+    public static Task<bool> Download(Uri url, string sha, CancellationToken cancel, Action<long>? progress = null) =>
+        Files.Fetch(url, Path.Combine(Paths.Cache, sha + ".part"), file => Blobs.Adopt(file, sha), cancel, progress,
+            n => Interlocked.Add(ref received, n), () => Blobs.Has(sha));
+
+    /// Removes interrupted downloads nobody came back to for two weeks.
+    public static void Prune() => Downloader.Prune(Paths.Cache, DateTime.UtcNow.AddDays(-14));
 
     public static void ClearCache()
     {
@@ -287,10 +276,8 @@ public sealed class Resources
                 {
                     if (!Blobs.Has(sha))
                     {
-                        var file = await Http.Download(url.AbsoluteUri, cancel.Token);
-                        if (!Blobs.Adopt(file, sha))
+                        if (!await Http.Download(url, sha, cancel.Token))
                         {
-                            try { File.Delete(file); } catch { }
                             reply(Error($"{Path.GetFileName(url.AbsolutePath)} is not the version this title was checked with"), null);
                             return;
                         }

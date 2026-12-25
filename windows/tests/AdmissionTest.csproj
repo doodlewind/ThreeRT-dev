@@ -15,9 +15,11 @@
     <Compile Include="../app/PackageFiles.cs" />
     <Compile Include="../app/Reports.cs" />
     <Compile Include="../app/Published.cs" />
+    <Compile Include="../app/Download.cs" />
     <Compile Include="PackageTest.cs" />
     <Compile Include="PublishedTest.cs" />
     <Compile Include="ReportTest.cs" />
+    <Compile Include="DownloadTest.cs" />
     <Compile Include="Program.cs" />
   </ItemGroup>
 </Project>
