@@ -56,6 +56,12 @@ export type StorageFeature = "local" | "persistent" | (string & {});
 /** What a page can reach of the network: `"fetch"` (any http(s) address), `"websocket"`. */
 export type NetworkFeature = "fetch" | "websocket" | (string & {});
 
+/**
+ * What `ThreeRT.memory` can say: `"footprint"` (how much memory the page's process takes), `"gpu"` (that number has in
+ * it what the GPU holds for the page).
+ */
+export type MemoryFeature = "footprint" | "gpu" | (string & {});
+
 export type ComputeBackendId =
   | "webgpu-compute"
   | "metal-compute"
@@ -192,6 +198,17 @@ export interface ThreeRTCapabilitiesSnapshot {
   readonly storage: readonly StorageFeature[];
   /** what a page can reach of the network; empty on a host that decides over each address itself */
   readonly network: readonly NetworkFeature[];
+  /** what `ThreeRT.memory` can say; empty on a host that does not count, and in a browser */
+  readonly memory: readonly MemoryFeature[];
+}
+
+/** The page's own weight (docs/CAPABILITIES.md). */
+export interface MemoryAPI {
+  /**
+   * Bytes the page's process takes, as the system counts them, or null where nobody tells. A cheap call, but a system
+   * call: for a gauge a few times a second. With `"gpu"` in `ThreeRT.capabilities.memory`, textures and buffers count.
+   */
+  footprint(): number | null;
 }
 
 /**
@@ -217,6 +234,9 @@ export interface ThreeRTRuntimeAPI {
   setAudioFeatures(features: readonly AudioFeature[]): void;
   setStorageFeatures(features: readonly StorageFeature[]): void;
   setNetworkFeatures(features: readonly NetworkFeature[]): void;
+  readonly memory: MemoryAPI;
+  /** `source`: what the host can say, and the call that says it. */
+  setMemorySource(source: { readonly features: readonly MemoryFeature[]; footprint(): number | null }): void;
   /**
    * Advertise an unbundled renderer descriptor (e.g. `installed: false, bundleId: "threert-path"`)
    * without linking or loading any of its implementation code.
@@ -387,6 +407,7 @@ export function createThreeRTRuntime(initialPlatform?: PlatformId): ThreeRTRunti
   let storageFeatures: readonly StorageFeature[] | undefined;
   let host: HostInfo | undefined;
   let networkFeatures: readonly NetworkFeature[] | undefined;
+  let memorySource: { readonly features: readonly MemoryFeature[]; footprint(): number | null } | undefined;
 
   const plugins = new Map<RendererId, RendererPlugin<any>>();
   const advertised = new Map<RendererId, RendererDescriptor>();
@@ -499,6 +520,7 @@ export function createThreeRTRuntime(initialPlatform?: PlatformId): ThreeRTRunti
         audio: [...audioFeatures],
         storage: [...storageFeatures ?? detectStorageFeatures()],
         network: [...networkFeatures ?? detectNetworkFeatures()],
+        memory: [...memorySource?.features ?? []],
       };
     },
     get host() {
@@ -521,6 +543,10 @@ export function createThreeRTRuntime(initialPlatform?: PlatformId): ThreeRTRunti
     },
     setNetworkFeatures(features) {
       networkFeatures = [...features];
+    },
+    memory: Object.freeze({ footprint: () => memorySource?.footprint() ?? null }),
+    setMemorySource(source) {
+      memorySource = source;
     },
     setStorageFeatures(features) {
       storageFeatures = [...features];

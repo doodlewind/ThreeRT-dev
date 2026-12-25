@@ -1,4 +1,4 @@
-// What a page is told of the user's languages and what its `crypto` does, over a stand-in for the host
+// What a page is told of the user's languages and of its own memory, and what its `crypto` does, over a stand-in for the host
 // (runtime/crates/system has the host's own tests).
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -11,13 +11,14 @@ const bundle = (await build({
   bundle: true, format: "iife", write: false, target: "es2022",
 })).outputFiles[0].text;
 
-function page(languages?: string[]) {
+function page(languages?: string[], memory?: { features: string[]; footprint(): number | null }) {
   const sys = {
     now: () => 0, wakeAt() {}, requestFrame() {}, log() {},
     digest(algorithm: string, bytes: Uint8Array, done: (digest: ArrayBuffer) => void) {
       const { buffer } = new Uint8Array(createHash(algorithm.replace("-", "")).update(bytes).digest());
       setTimeout(done, 0, buffer);
     },
+    memory,
   };
   const g: any = { __boot: { url: "http://localhost/", width: 1, height: 1, dpr: 1, languages }, __native: { sys } };
   runInNewContext(bundle, g);
@@ -40,6 +41,20 @@ test("the languages are the system's, by the names browsers have for them", () =
   assert.equal(of("C", "fr-FR"), "fr-FR");
   assert.equal(of("C"), "en-US");
   assert.equal(page().navigator.language, "en-US");
+});
+
+test("a page knows the memory it takes where the host counts it", () => {
+  let bytes: number | null = 5e9;
+  const { ThreeRT } = page(undefined, { features: ["footprint", "gpu"], footprint: () => bytes });
+  assert.equal([...ThreeRT.capabilities.memory].join(), "footprint,gpu");
+  assert.equal(ThreeRT.memory.footprint(), 5e9);
+  bytes = 3e9;
+  assert.equal(ThreeRT.memory.footprint(), 3e9, "asked each time");
+  bytes = null;
+  assert.equal(ThreeRT.memory.footprint(), null);
+  const without = page().ThreeRT;
+  assert.equal(without.capabilities.memory.length, 0);
+  assert.equal(without.memory.footprint(), null);
 });
 
 test("crypto.subtle has digests, and says so of what it has not", async () => {

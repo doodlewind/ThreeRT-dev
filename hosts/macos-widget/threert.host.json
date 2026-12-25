@@ -18,6 +18,8 @@
     "ui.html",
     "audio.output",
     "storage.persistent",
+    "memory.footprint",
+    "memory.footprint.gpu",
     "widget.shape",
     "widget.move",
     "widget.scale",

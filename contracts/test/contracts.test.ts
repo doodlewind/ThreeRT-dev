@@ -43,6 +43,15 @@ test("the hosts of this repository are valid, and what they say of input is what
   assert.deepEqual([...said("windows-window")].sort(), [...said("macos-window")].sort());
 });
 
+test("what the hosts say of memory is what the runtime reports on their systems", () => {
+  const [apple, others] = [...read("runtime/crates/system/src/memory.rs").matchAll(/const FEATURES: &\[&str\] = &\[(.*?)\];/g)].map(m => [...m[1].matchAll(/"(\w+)"/g)].map(f => f[1]));
+  assert.deepEqual([apple, others], [["footprint", "gpu"], ["footprint"]]);
+  for (const id of ids) {
+    const features = ["macos", "ios"].includes(host(id).platform) ? apple : others;
+    assert.deepEqual(host(id).capabilities.filter(c => c.startsWith("memory.")), features.map(f => (f === "footprint" ? "memory.footprint" : `memory.footprint.${f}`)), id);
+  }
+});
+
 test("the published schema is the one the check uses", () => {
   assert.deepEqual(JSON.parse(read("contracts/schema/threert-host-1.json")), JSON.parse(JSON.stringify(HOST_SCHEMA)));
 });
@@ -52,6 +61,8 @@ test("a host contract is refused for ids, sizes and sections that cannot be", ()
   assert.equal(bad({}), "");
   assert.match(bad({ capabilities: ["widget.glow"] }), /widget\.glow is not a capability ThreeRT defines/);
   assert.match(bad({ varies: ["song.clock"] }), /both capabilities and varies/);
+  assert.match(bad({ capabilities: ["memory.free"] }), /memory\.free is not a capability ThreeRT defines/);
+  assert.match(bad({ capabilities: ["memory.footprint.gpu"] }), /memory\.footprint\.gpu needs memory\.footprint/);
   assert.match(bad({ capabilities: ["input.touch.auxiliary"] }), /needs display\.auxiliary/);
   assert.match(bad({ sections: { input: { schema: {} } } }), /sections\.input is a field/);
   for (const path of ["../../secret.txt", "../secret.json", "a/../../x.json", "./x.json", "a//x.json", "/x.json", "a/%2e%2e/x.json", "C:/x.json", "a\\x.json", "x.json?y=.json"]) assert.match(bad({ sections: { song: { schema: path } } }), /schema must be the path/, path);

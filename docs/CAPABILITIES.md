@@ -83,6 +83,14 @@ not saved. `indexedDB` is not among them: test for it as in a browser.
 `ThreeRT.capabilities.network` says what a page can reach of the network: `fetch` and `websocket`. A desktop game has both,
 to any address. The list is empty in the library's clients, which answer `fetch` by rules of their own.
 
+`ThreeRT.capabilities.memory` says what a page can know of its own weight. With `footprint`,
+`ThreeRT.memory.footprint()` gives the bytes the page's process takes, as the system counts them. Without it, the
+answer is null, as in a browser. With `gpu` too, the number has in it the textures and buffers that the GPU holds: on
+macOS and iOS it is the number of Activity Monitor, and the one that iOS holds against an app's limit. On Windows,
+Linux and Android the number is the process's private memory alone, so a page cannot compare it with a Mac's. The call
+asks the system each time: a few times a second is enough for a gauge. A host contract has the same two as
+`memory.footprint` and `memory.footprint.gpu` ([HOSTS.md](HOSTS.md)).
+
 ### App and distribution manifests
 
 Use `rendererRequirements` in a project's `threert.json` to pass a `RendererPreference`.
