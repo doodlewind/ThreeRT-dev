@@ -2,6 +2,7 @@
 // native bindings, disk paths or GPU handles are installed in this realm.
 import { installHUD } from "../../runtime/dom/hud.ts";
 import { patchKey } from "../../runtime/dom/changes.ts";
+import { pressed } from "../../runtime/dom/actions.ts";
 
 declare const ipc: { postMessage(data: string): void };
 const send = (message: object) => ipc.postMessage(JSON.stringify(message));
@@ -16,7 +17,7 @@ function modifiers(e: MouseEvent | KeyboardEvent) {
   return { shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey };
 }
 
-installHUD(send);
+const hud = installHUD(send);
 // WKWebView owns the cursor over its subview. Keep the HUD visible while
 // locked, but don't let a click at the frozen position operate a control.
 const grabStyle = document.createElement("style");
@@ -46,20 +47,21 @@ for (const event of ["pointerdown", "pointerup", "pointermove", "pointercancel",
 }
 for (const event of ["keydown", "keyup"] as const) {
   document.addEventListener(event, e => {
-    // The game has these keys, not the view.
-    if (locked || /^(?:Escape|F\d+)$/.test(e.code)) e.preventDefault();
+    const composing = e.isComposing || e.keyCode === 229;
+    // The game has these keys, not the view. So it has those that press a button or send a form.
+    if (locked || /^(?:Escape|F\d+)$/.test(e.code) || !composing && pressed(e.composedPath()[0], e.key)) e.preventDefault();
     send({ type: "key", event, trusted: e.isTrusted, ...target(e), init: {
-      ...modifiers(e), code: e.code, key: e.key, repeat: e.repeat, isComposing: e.isComposing, location: e.location,
+      ...modifiers(e), code: e.code, key: e.key, repeat: e.repeat, isComposing: e.isComposing, location: e.location, keyCode: e.keyCode,
     } });
   }, true);
 }
 for (const event of ["focusin", "focusout"]) {
-  document.addEventListener(event, e => send({ type: "focus", ...target(e), focused: event === "focusin" }), true);
+  document.addEventListener(event, e => { if (!hud.applying()) send({ type: "focus", ...target(e), focused: event === "focusin", asked: hud.asked() }); }, true);
 }
 for (const event of ["compositionstart", "compositionupdate", "compositionend"] as const) {
   document.addEventListener(event, e => {
     send({ type: "composition", event, ...target(e), data: e.data.slice(0, 16384) });
   }, true);
 }
-for (const event of ["dragstart", "dragover", "drop", "submit"]) document.addEventListener(event, e => e.preventDefault(), true);
+for (const event of ["dragstart", "dragover", "drop"]) document.addEventListener(event, e => e.preventDefault(), true);
 send({ type: "hud-ready" });

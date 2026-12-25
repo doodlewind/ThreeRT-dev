@@ -106,13 +106,14 @@ export class KeyboardEvent extends UIEvent {
   static readonly DOM_KEY_LOCATION_STANDARD = 0;
   readonly key: string; readonly code: string; readonly location: number; readonly repeat: boolean; readonly isComposing: boolean;
   readonly ctrlKey: boolean; readonly shiftKey: boolean; readonly altKey: boolean; readonly metaKey: boolean;
+  readonly keyCode: number;
   constructor(type: string, init: KeyboardEventInit = {}) {
     super(type, init);
     this.key = init.key ?? ""; this.code = init.code ?? ""; this.location = init.location ?? 0; this.repeat = !!init.repeat;
     this.isComposing = !!init.isComposing;
+    this.keyCode = init.keyCode ?? legacyKeyCode(this.key, this.code);
     this.ctrlKey = !!init.ctrlKey; this.shiftKey = !!init.shiftKey; this.altKey = !!init.altKey; this.metaKey = !!init.metaKey;
   }
-  get keyCode() { return legacyKeyCode(this.key, this.code); }
   get which() { return this.keyCode; }
   get charCode() { return this.type === "keypress" && this.key.length === 1 ? this.key.charCodeAt(0) : 0; }
   getModifierState(k: string) { return k === "Shift" ? this.shiftKey : k === "Control" ? this.ctrlKey : k === "Alt" ? this.altKey : k === "Meta" ? this.metaKey : false; }
@@ -134,6 +135,14 @@ export class CompositionEvent extends UIEvent {
 export class SubmitEvent extends Event {
   readonly submitter: any;
   constructor(type: string, init: SubmitEventInit = {}) { super(type, init); this.submitter = init.submitter ?? null; }
+}
+
+export class ToggleEvent extends Event {
+  readonly oldState: string; readonly newState: string; readonly source: any;
+  constructor(type: string, init: EventInit & { oldState?: string; newState?: string; source?: any } = {}) {
+    super(type, init);
+    this.oldState = init.oldState ?? ""; this.newState = init.newState ?? ""; this.source = init.source ?? null;
+  }
 }
 
 export class ErrorEvent extends Event {
@@ -280,7 +289,7 @@ export function defineHandlers(proto: object, types: string[]) {
 }
 
 export const HANDLER_TYPES = [
-  "abort", "blur", "cancel", "change", "click", "close", "contextmenu", "dblclick", "error", "focus", "focusin", "focusout",
+  "abort", "beforetoggle", "blur", "cancel", "change", "click", "close", "contextmenu", "dblclick", "error", "focus", "focusin", "focusout",
   "input", "invalid", "keydown", "keypress", "keyup", "load", "mousedown", "mouseenter", "mouseleave", "mousemove", "mouseout",
   "mouseover", "mouseup", "pointerdown", "pointermove", "pointerup", "pointercancel", "pointerenter", "pointerleave", "pointerover",
   "pointerout", "reset", "resize", "scroll", "select", "submit", "toggle", "wheel", "animationend", "transitionend",

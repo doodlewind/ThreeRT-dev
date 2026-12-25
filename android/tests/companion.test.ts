@@ -21,7 +21,7 @@ class Mouse extends DomEvent {
 
 function page(game:object={slug:'test'}){
   const doc:any=new DOMParser().parseFromString(html,'text/html');
-  const posts:any[]=[];
+  const posts:any[]=[],acted:string[]=[];
   Object.assign(g,{
     document:doc,innerWidth:960,innerHeight:540,
     MouseEvent:Mouse,PointerEvent:Mouse,WheelEvent:Mouse,
@@ -32,15 +32,17 @@ function page(game:object={slug:'test'}){
     __domBridge:{
       captures:new Map(),
       pick:(x:number,y:number)=>x>=100&&x<180&&y>=200&&y<240?doc.getElementById('play'):doc.getElementById('stage'),
+      clicked:(el:any)=>acted.push(el.id),
+      keyed:(e:any)=>acted.push(e.type+':'+e.key),
     },
   });
   doc.exitPointerLock=()=>{doc.pointerLockElement=null;doc.dispatchEvent(new DomEvent('pointerlockchange'));};
   const dispose=installCompanion();
-  return {doc,posts,dispose:()=>{dispose?.();g.Event=nativeEvent;}};
+  return {doc,posts,acted,dispose:()=>{dispose?.();g.Event=nativeEvent;}};
 }
 
 test('the touchpad clicks what is under the pointer and drags without clicking',()=>{
-  const {doc,dispose}=page();
+  const {doc,acted,dispose}=page();
   const play:string[]=[],stage:string[]=[];
   for(const t of ['pointerdown','pointerup','click','pointermove','mousemove'])doc.getElementById('play').addEventListener(t,()=>play.push(t));
   for(const t of ['pointerdown','click','contextmenu','wheel'])doc.getElementById('stage').addEventListener(t,(e:any)=>stage.push(t+(e.deltaY?':'+e.deltaY:'')));
@@ -55,11 +57,14 @@ test('the touchpad clicks what is under the pointer and drags without clicking',
   g.__companion({op:'pointer',phase:'up',x:500,y:300,button:2,buttons:0});
   g.__companion({op:'wheel',x:500,y:300,dx:0,dy:-40});
   assert.deepEqual(stage,['pointerdown','pointerdown','contextmenu','wheel:-40']);
+  doc.getElementById('play').addEventListener('click',(e:any)=>e.preventDefault());
+  for(const phase of ['down','up'])g.__companion({op:'pointer',phase,x:120,y:210,button:0,buttons:0});
+  assert.deepEqual(acted,['play'],'a click that is not prevented does what it does');
   dispose();
 });
 
 test('keycaps send key events with modifiers, and Escape releases pointer lock',()=>{
-  const {doc,dispose}=page();
+  const {doc,acted,dispose}=page();
   const keys:string[]=[];
   doc.addEventListener('keydown',(e:any)=>keys.push(`${e.key}/${e.code}${e.shiftKey?'+shift':''}`));
   g.__companion({op:'key',code:'ShiftLeft',down:true});
@@ -68,6 +73,7 @@ test('keycaps send key events with modifiers, and Escape releases pointer lock',
   g.__companion({op:'key',code:'KeyE',down:false});
   g.__companion({op:'key',code:'ShiftLeft',down:false});
   assert.deepEqual(keys,['Shift/ShiftLeft+shift','E/KeyE+shift']);
+  assert.deepEqual(acted,['keydown:Shift','keydown:E','keyup:E','keyup:Shift']);
   doc.pointerLockElement=doc.getElementById('stage');
   doc.dispatchEvent(new DomEvent('pointerlockchange'));
   g.__companion({op:'key',code:'Escape',down:true});

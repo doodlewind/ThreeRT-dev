@@ -68,6 +68,6 @@ export function installDocument(html:string,coarse=true){
     if(desktopInput?.(event))return;
     if(!dom.input(event))g.__pad?.(event);
   };
-  g.__domBridge={pick:dom.pick,captures:dom.captures};
+  g.__domBridge={pick:dom.pick,captures:dom.captures,clicked:dom.clicked,keyed:dom.keyed};
   return dom;
 }

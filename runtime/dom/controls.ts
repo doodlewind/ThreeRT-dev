@@ -7,13 +7,21 @@ type Direction = "forward" | "backward" | "none";
 type Selection = [start: number, end: number, direction: Direction];
 /** `turn` counts what scripts have put in. The view says with an entry which of them it had seen. */
 export interface State { value?: string; checked?: boolean; selection?: Selection; turn?: number }
+/** `before` is the text a person began to change. The `change` event comes at the end of that, if the text is another then. */
+interface Kept extends State { before?: string }
 export interface Controls {
   /** Takes over what a person did in the view. Without an answer of `true` it came too late to count. */
-  entered(el: any, said: State): boolean;
+  entered(el: any, said: State & { event?: string }): boolean;
   /** What a click does to a box before its listeners run. The answer ends it: with `false` it is undone. */
   press(el: any): (allowed: boolean) => void;
   /** What the control has that its attributes do not say. */
   state(el: any): Readonly<State> | undefined;
+  /** What the button of a form does. */
+  act(button: any): void;
+  /** What Enter does in a field: it ends the entry and sends the form. */
+  enter(el: any): void;
+  /** The focus is about to go: that ends the entry too. */
+  leave(el: any): void;
 }
 
 const define = (o: object, key: string, d: { value?: (this: any, ...said: any[]) => void; get?(this: any): unknown; set?(this: any, value: any): void }) => Object.defineProperty(o, key, { configurable: true, enumerable: true, ...(d.value ? { writable: true } : {}), ...d });
@@ -68,7 +76,7 @@ function clean(el: any, value: string): string {
 /** `changed` hears what a script did to a control in the page, for the view to do as well. */
 export function installControls(doc: any, classes: Map<string, { prototype: any }>, changed: (el: any, what: "control" | "selection") => void,
   resetSelect: (el: any) => void): Controls {
-  const states = new WeakMap<object, State>();
+  const states = new WeakMap<object, Kept>();
   const of = (el: object) => { let state = states.get(el); if (!state) states.set(el, state = {}); return state; };
   const tell = (el: any, what: "control" | "selection") => {
     if (what === "control") { const state = of(el); state.turn = (state.turn ?? 0) + 1; }
@@ -80,12 +88,25 @@ export function installControls(doc: any, classes: Map<string, { prototype: any 
   // (A text area takes every line end as one character.)
   const tidy = (el: any, value: string) => el.localName === "textarea" ? value.replace(/\r\n?/g, "\n") : clean(el, value);
   const current = (el: any): string => tidy(el, states.get(el)?.value ?? written(el));
+  const typing = (el: any) => el.localName === "textarea" || el.localName === "input" && !BOX.test(el.type) && !FIXED.test(el.type) && !/^(?:file|color|range)$/.test(el.type);
+  function commit(el: any) {
+    const before = states.get(el)?.before;
+    if (before !== undefined) delete of(el).before;
+    return before !== undefined && before !== current(el);
+  }
   function put(el: any, value: string) {
     const before = current(el), state = of(el);
     state.value = tidy(el, value);
     if (state.value === before) return false;
     state.selection = [state.value.length, state.value.length, "forward"];
     return true;
+  }
+  function write(el: any, value: string) {
+    const state = of(el), same = state.before === current(el);
+    if (!put(el, value)) return;
+    // (What a script writes into a text that a person has changed is told as theirs.)
+    if (same) delete state.before;
+    tell(el, "control");
   }
   define(input, "value", {
     get() {
@@ -97,11 +118,11 @@ export function installControls(doc: any, classes: Map<string, { prototype: any 
       const said = value === null ? "" : `${value}`;
       if (BOX.test(this.type) || FIXED.test(this.type)) this.setAttribute("value", said);
       else if (this.type === "file") { if (said) throw wrong("InvalidStateError", "This input element accepts a filename, which may only be programmatically set to the empty string."); }
-      else if (put(this, said)) tell(this, "control");
+      else write(this, said);
     },
   });
   define(area, "defaultValue", { get() { return this.textContent; }, set(value: unknown) { this.textContent = `${value}`; } });
-  define(area, "value", { get() { return current(this); }, set(value: unknown) { if (put(this, value === null ? "" : `${value}`)) tell(this, "control"); } });
+  define(area, "value", { get() { return current(this); }, set(value: unknown) { write(this, value === null ? "" : `${value}`); } });
   define(input, "valueAsNumber", {
     get() { return /^(?:number|range)$/.test(this.type) && this.value ? Number(this.value) : NaN; },
     set(value: number) {
@@ -213,17 +234,62 @@ export function installControls(doc: any, classes: Map<string, { prototype: any 
     },
   });
 
+  const SUBMITS = "button,input[type=submit i],input[type=image i]", submits = (el: any) => !!el?.matches?.(SUBMITS) && /^(?:submit|image)$/.test(el.type);
+  const sending = new WeakSet<object>();
+  function submit(el: any, button: any) {
+    if (!el.isConnected || sending.has(el)) return;
+    sending.add(el);
+    const wanted = el.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: button }));
+    sending.delete(el);
+    if (wanted) send(el, button);
+  }
+  // An application has one page and no server of its own: a form that no listener takes goes nowhere, but it can close its dialog.
+  function send(el: any, button: any) {
+    if ((button?.hasAttribute("formmethod") ? button.formMethod : el.method) !== "dialog") console.warn("A form was not sent. Listen for its submit event.");
+    else el.closest("dialog")?.close(button?.getAttribute("value") ?? undefined);
+  }
+  define(form, "submit", { value(this: any) { if (this.isConnected) send(this, null); } });
+  define(form, "requestSubmit", {
+    value(this: any, button: any = null) {
+      if (button !== null) {
+        const failed = "Failed to execute 'requestSubmit' on 'HTMLFormElement': ";
+        if (!submits(button)) throw new TypeError(`${failed}The specified element is not a submit button.`);
+        if (owner(button) !== this) throw wrong("NotFoundError", `${failed}The specified element is not owned by this form element.`);
+      }
+      submit(this, button);
+    },
+  });
+
+  const leave = (el: any) => { if (typing(el) && commit(el)) el.dispatchEvent(new Event("change", { bubbles: true })); };
   return {
+    leave,
+    act(button) {
+      const to = owner(button);
+      if (submits(button)) submit(to, button);
+      else if (button.type === "reset") to.reset();
+    },
+    enter(el) {
+      leave(el);
+      const to = owner(el);
+      if (!to) return;
+      const button = Array.from(to.getRootNode().querySelectorAll(SUBMITS) as any[]).find((one) => submits(one) && owner(one) === to);
+      if (button) button.click();
+      else if (owned(to).filter((one) => one.localName === "input" && typing(one)).length < 2) submit(to, null);
+    },
     entered(el, said) {
       const late = (said.turn ?? 0) !== (states.get(el)?.turn ?? 0);
       // Text that was typed into what a script has replaced since: a chat line, say, that is emptied at Enter.
       if (late && typed(el)) return false;
       if (el.localName === "input" && BOX.test(el.type)) { if (said.checked !== undefined) check(el, said.checked); }
-      else if (said.value !== undefined && el.type !== "file") put(el, said.value);
+      else if (said.value !== undefined && el.type !== "file") {
+        if (typing(el)) of(el).before ??= current(el);
+        put(el, said.value);
+      }
       if (said.selection && typed(el)) of(el).selection = said.selection;
       // A slider or a box goes where the person has put it, and the view is about to hear otherwise.
       if (late) tell(el, "control");
-      return true;
+      // (The page may have told it already, at Enter.)
+      return said.event !== "change" || !typing(el) || commit(el);
     },
     press(el) {
       if (el.localName !== "input" || !BOX.test(el.type)) return () => {};

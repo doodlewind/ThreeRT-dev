@@ -12,7 +12,7 @@ function list(points:Point[]) {
   return Object.assign(points,{item:(i:number)=>points[i]??null});
 }
 
-export function installTouch(host:any, hit:(e:Contact)=>any, captures:Map<number,any>){
+export function installTouch(host:any, hit:(e:Contact)=>any, captures:Map<number,any>, clicked:(el:any)=>void){
   const fingers=new Map<number,Finger>();
   const TouchPoint=class {
     constructor(data:Point){Object.assign(this,data);}
@@ -66,7 +66,7 @@ export function installTouch(host:any, hit:(e:Contact)=>any, captures:Map<number
     if(!target.dispatchEvent(touch))finger.mouse=false;
     if(finger.primary&&finger.mouse&&phase!=='cancel'){
       dispatch(new host.MouseEvent('mouse'+phase,{...p,button:0}));
-      if(phase==='up'&&!finger.dragged&&!current.disabled)dispatch(new host.MouseEvent('click',p));
+      if(phase==='up'&&!finger.dragged&&!current.disabled&&dispatch(new host.MouseEvent('click',p)))clicked(current);
     }
     if(end){
       const owner=captures.get(id);

@@ -1,11 +1,16 @@
 // Appended to a private copy of hud.js by check-hybrid-dom. These events run
 // inside the real system view. There are no test hooks in the shipped bridge.
 (() => {
-  let sent = false;
+  let sent = false, asked = false;
   const tick = setInterval(() => {
     const output = document.querySelector("output");
     if (sent) {
-      if (output?.textContent === "updated" && document.activeElement === document.querySelector("button.done")) {
+      const dialog = document.querySelector("dialog"), field = dialog.querySelector("input");
+      if (!asked && dialog.matches(":modal") && document.activeElement === field) {
+        asked = true;
+        field.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter", code: "Enter" }));
+      }
+      if (output?.textContent === "updated" && !dialog.open && document.activeElement === document.querySelector("button.done")) {
         clearInterval(tick);
         // Let the desktop compositor present the final state for pixel checks.
         setTimeout(() => document.querySelector("button span").click(), 1500);
@@ -40,6 +45,8 @@
     choice.dispatchEvent(new Event("change", { bubbles: true }));
     const text = document.querySelector("input[type=text]");
     text.focus();
+    // (A window that is not in front hears of no focus.)
+    if (!document.hasFocus()) text.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
     text.dispatchEvent(new CompositionEvent("compositionend", { data: "文字", bubbles: true }));
     text.value = "文字";
     text.dispatchEvent(new InputEvent("input", { data: text.value, inputType: "insertText", bubbles: true }));

@@ -31,6 +31,7 @@ const choice = document.querySelector("select")!;
 // What is put in by property has to stand in the view before the driver goes on.
 Object.assign(input, { maxLength: 20, inputMode: "search" });
 range.value = "40";
+const dialog = document.querySelector("dialog")!;
 const events: string[] = [];
 let ready = false;
 document.addEventListener("DOMContentLoaded", () => { ready = true; });
@@ -64,13 +65,18 @@ button.onclick = e => {
       capture: canvas.hasPointerCapture(8), primary: canvas === renderer.domElement, unsafe: (window as any).unsafe }));
     __native.sys.exit(1);
   } else if (++clicks === 1) {
-    output.textContent = "updated";
-    button.classList.add("done");
-    button.focus();
+    dialog.showModal();
   } else {
     console.log("DOM round trip passed", innerWidth, innerHeight, devicePixelRatio, events.join());
     __native.sys.exit(0);
   }
+};
+// The driver presses Enter in its field, which sends the form, which closes the dialog.
+dialog.onclose = () => {
+  if (dialog.returnValue !== "yes" || dialog.open) return;
+  output.textContent = "updated";
+  button.classList.add("done");
+  button.focus();
 };
 new ResizeObserver(() => {
   if (Math.abs(button.offsetWidth - 160) < 1 && !clicks) output.textContent = "ready";

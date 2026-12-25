@@ -1,5 +1,6 @@
 // The application runs in JavaScriptCore. Only inert UI updates cross into
 // the system view. The presentation canvas always uses the native swapchain.
+import { holder } from "../../runtime/dom/actions.ts";
 import { installDocument } from "../../runtime/dom/document.ts";
 import { installFullscreen, type FullscreenHost } from "../../runtime/dom/fullscreen.ts";
 import { installGamepads, type GamepadHost } from "../../runtime/dom/gamepad.ts";
@@ -61,9 +62,9 @@ Object.assign(navigator, { keyboard: {
 } });
 sys.defineHandlers(document, ["pointerlockchange", "pointerlockerror", "fullscreenchange", "fullscreenerror", "visibilitychange", "readystatechange",
   "pointermove", "mousemove", "wheel"]);
-sys.defineHandlers(Element.prototype, ["fullscreenchange", "fullscreenerror", "wheel"]);
+sys.defineHandlers(Element.prototype, ["fullscreenchange", "fullscreenerror", "wheel", "beforetoggle"]);
 dom.doc.hasFocus = () => hostDocument.hasFocus();
-dom.doc.activeElement = document.body;
+dom.doc.activeElement = null;
 if (sys.css) {
   const sheet = document.createElement("style");
   sheet.textContent = sys.css;
@@ -93,25 +94,35 @@ export function unbindWindow(canvas: HTMLCanvasElement | OffscreenCanvas) {
 
 // focus() must reach the native control so that editing, selection and IME
 // stay with the browser. A native focus notification must never echo back.
-let focusRequest: HTMLElement | null | undefined;
+// `asked` counts the requests. What the view says of the focus before it has heard the last of them is out of date.
+let focusRequest: Element | null | undefined, asked = 0;
 let viewReady = false;
+/** Has the view show it. In the view the body always stands for nothing, also when it has the focus in the page. */
+function ask(element: Element | null) {
+  focusRequest = element === document.body ? null : element;
+  if (focusRequest) dom.track(focusRequest);
+}
 function focus(element: HTMLElement | null, request: boolean) {
-  const before = document.activeElement;
-  const after = element ?? document.body;
-  if (before === after || !after.isConnected) return;
-  if (request) {
-    if (element) dom.track(element);
-    focusRequest = element;
-  }
-  dom.doc.activeElement = after;
-  if (before && before !== document.body) {
+  const before = holder(document);
+  const refused = (to: HTMLElement) => !to.isConnected || request && dom.barred(to);
+  if (before === element || element && refused(element)) return;
+  // Nothing has it while the listeners of the last element run. If one of them gives it to another, it stays there.
+  dom.doc.activeElement = null;
+  if (before) {
+    if (request) dom.leave(before);
     before.dispatchEvent(new FocusEvent("blur", { relatedTarget: element }));
-    before.dispatchEvent(new FocusEvent("focusout", { relatedTarget: element, bubbles: true }));
+    before.dispatchEvent(new FocusEvent("focusout", { relatedTarget: holder(document) ? null : element, bubbles: true }));
+    if (holder(document)) return;
   }
-  if (element && element === document.activeElement) {
-    element.dispatchEvent(new FocusEvent("focus", { relatedTarget: before }));
-    element.dispatchEvent(new FocusEvent("focusin", { relatedTarget: before, bubbles: true }));
+  const after = element && !refused(element) ? element : null;
+  if (request) {
+    ask(after);
+    asked++;
   }
+  if (!after) return;
+  dom.doc.activeElement = after;
+  after.dispatchEvent(new FocusEvent("focus", { relatedTarget: before }));
+  if (document.activeElement === after) after.dispatchEvent(new FocusEvent("focusin", { relatedTarget: before, bubbles: true }));
 }
 HTMLElement.prototype.focus = function () { focus(this, true); };
 HTMLElement.prototype.blur = function () { if (document.activeElement === this) focus(null, true); };
@@ -145,14 +156,12 @@ sys.hudFlush = (now, reset) => {
   if (reset) {
     viewReady = true;
     dom.input({ type: "hud-ready" });
-    if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
-      focusRequest = document.activeElement;
-    }
+    ask(holder(document));
   } else dom.flush(now);
   // Focusing a canvas for keyboard input must keep a canvas-only window
   // on its direct path. The first real view will request focus on reset.
   if (focusRequest !== undefined && (viewReady || update)) {
-    update = Object.assign({}, update, { focus: Number(focusRequest?.getAttribute("data-trt-id") ?? 0) });
+    update = Object.assign({}, update, { focus: Number(focusRequest?.getAttribute("data-trt-id") ?? 0), asked });
     focusRequest = undefined;
   }
   return update;
@@ -176,6 +185,7 @@ sys.key = (code, key, down, repeat, modifiers) => {
   const event = new KeyboardEvent(type, { ...flags(modifiers), code, key, repeat: !!repeat });
   rememberKeys(event);
   (document.activeElement ?? document).dispatchEvent(event);
+  dom.keyed(event);
 };
 
 // Keep coordinates fixed at the last absolute sample. Device deltas are
@@ -251,10 +261,13 @@ sys.hudEvent = e => {
   } else if (e.type === "key") {
     if (e.trusted && e.event === "keydown" && !e.init.repeat) activate();
     rememberKeys(e.init);
-    (node ?? document).dispatchEvent(new KeyboardEvent(e.event, { ...e.init, bubbles: true, cancelable: true }));
+    const event = new KeyboardEvent(e.event, { ...e.init, bubbles: true, cancelable: true });
+    // (The focus is where the page has put it, also when the view does not know yet.)
+    (document.activeElement ?? document).dispatchEvent(event);
+    dom.keyed(event);
   } else if (e.type === "composition" && node) {
     node.dispatchEvent(new CompositionEvent(e.event, { data: e.data, bubbles: true }));
-  } else if (e.type === "focus" && node) {
+  } else if (e.type === "focus" && node && (e.asked ?? 0) >= asked) {
     if (e.focused) focus(node, false);
     else if (node === document.activeElement) focus(null, false);
   }

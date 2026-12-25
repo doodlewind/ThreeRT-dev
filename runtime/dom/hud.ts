@@ -1,7 +1,8 @@
 // A transparent CSS view with no game script or Java interface. Only styles,
 // text, inert presentation elements and input geometry cross this boundary.
 import {SHEETS,rootSelector,allowedAttribute,patchKey,type Patch} from './changes.ts';
-interface HUD {pointer?:'coarse'|'fine';shadows?:Array<[number,string]>;bodyAttrs?:Record<string,string>;htmlAttrs?:Record<string,string>;patches?:Patch[];images?:Array<[number,string]>;head?:string;body?:string;cls?:string;style?:string;htmlClass?:string;htmlStyle?:string;focus?:number;}
+import {target} from './actions.ts';
+interface HUD {pointer?:'coarse'|'fine';shadows?:Array<[number,string]>;bodyAttrs?:Record<string,string>;htmlAttrs?:Record<string,string>;patches?:Patch[];images?:Array<[number,string]>;head?:string;body?:string;cls?:string;style?:string;htmlClass?:string;htmlStyle?:string;focus?:number;asked?:number;modals?:number[];}
 // Only the handheld uses a fixed stage. Desktop CSS coordinates follow
 // the window, including changes to the monitor backing scale.
 export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:number}){
@@ -31,34 +32,64 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
     }
     return t.content;
   }
-  // Keep matching controls/canvases alive across changes to text, timers or meters.
-  // This preserves CSS animations, scrolling and captured fingers.
+  // The name that an element of the page keeps from one snapshot to the next.
+  const keyOf=(node:Node)=>node instanceof Element?node.getAttribute(stage?'data-trt-id':patchKey):null;
+  // The longest rising run of these places, as positions in the list. (A negative place is none.)
+  function rising(places:number[]){
+    const ends:number[]=[],before:number[]=[],run=new Set<number>();
+    places.forEach((place,i)=>{
+      if(place<0)return;
+      let low=0,high=ends.length;
+      while(low<high){const middle=low+high>>1;if(places[ends[middle]]<place)low=middle+1;else high=middle;}
+      before[i]=low?ends[low-1]:-1;
+      ends[low]=i;
+    });
+    for(let i=ends.at(-1)??-1;i>=0;i=before[i])run.add(i);
+    return run;
+  }
+  // An element that the page still has stays the same one here, whatever comes, goes or moves around it. So it keeps its
+  // CSS animations, scrolling, captured fingers, focus, entered text and place on top. As few as possible are moved, since
+  // to move one takes most of that away.
   function sync(parent:Node,fragment:Node){
+    const next=Array.from(fragment.childNodes),olds=Array.from(parent.childNodes),at=new Map<string,number>();
+    olds.forEach((old,i)=>{const key=keyOf(old);if(key)at.set(key,i);});
+    const places=next.map(fresh=>{
+      const key=keyOf(fresh)??'',i=at.get(key)??-1;
+      at.delete(key);
+      return i>=0&&olds[i].nodeName===fresh.nodeName?i:-1;
+    });
+    const still=rising(places),kept=new Set<Node|null>(places.map(i=>olds[i]));
     let child=parent.firstChild;
-    for(const fresh of Array.from(fragment.childNodes)){
-      if(!child){parent.appendChild(fresh);continue;}
-      const old=child;
-      child=old.nextSibling;
-      // (Another control does not take over what was entered in this one.)
-      if(old.nodeName!==fresh.nodeName||/^(?:INPUT|TEXTAREA)$/.test(old.nodeName)&&
-        (old as Element).getAttribute('data-trt-id')!==(fresh as Element).getAttribute('data-trt-id')){parent.replaceChild(fresh,old);continue;}
-      if(old.nodeType===Node.TEXT_NODE){
-        if(old.nodeValue!==fresh.nodeValue) old.nodeValue=fresh.nodeValue;
-      }else if(old instanceof Element&&fresh instanceof Element){
-        if(!stage&&old.getAttribute(patchKey)!==fresh.getAttribute(patchKey)){
-          parent.replaceChild(fresh,old);
-          continue;
-        }
-        for(const a of Array.from(old.attributes))if(!fresh.hasAttribute(a.name))old.removeAttribute(a.name);
-        for(const a of Array.from(fresh.attributes))if(old.getAttribute(a.name)!==a.value)old.setAttribute(a.name,a.value);
-        // Read form defaults before sync moves the fresh children.
-        const choice=fresh instanceof HTMLSelectElement&&!fresh.hasAttribute('data-trt-unselected')?fresh.selectedIndex:-1;
-        sync(old,fresh);
-        if(old instanceof HTMLSelectElement&&fresh instanceof HTMLSelectElement&&old!==document.activeElement)
-          old.selectedIndex=choice;
+    const drop=()=>{const old=child!;child=old.nextSibling;if(!kept.has(old))parent.removeChild(old);};
+    next.forEach((fresh,i)=>{
+      const same=olds[places[i]];
+      if(same){
+        if(still.has(i))while(child!==same)drop();
+        if(child===same)child=same.nextSibling;else parent.insertBefore(same,child);
+        morph(same,fresh);
+      }else if(!child||kept.has(child))parent.insertBefore(fresh,child);
+      else{
+        const old=child;
+        child=old.nextSibling;
+        // On the handheld a new element may continue one that the page has no more. It must not inherit entered text or a place on top.
+        if(old.nodeName===fresh.nodeName&&(keyOf(old)===keyOf(fresh)||stage&&!/^(?:INPUT|TEXTAREA|DIALOG)$/.test(old.nodeName)))morph(old,fresh);
+        else parent.replaceChild(fresh,old);
       }
+    });
+    while(child)drop();
+  }
+  function morph(old:Node,fresh:Node){
+    if(old.nodeType===Node.TEXT_NODE){
+      if(old.nodeValue!==fresh.nodeValue) old.nodeValue=fresh.nodeValue;
+    }else if(old instanceof Element&&fresh instanceof Element){
+      for(const a of Array.from(old.attributes))if(!fresh.hasAttribute(a.name))old.removeAttribute(a.name);
+      for(const a of Array.from(fresh.attributes))if(old.getAttribute(a.name)!==a.value)old.setAttribute(a.name,a.value);
+      // Read form defaults before sync moves the fresh children.
+      const choice=fresh instanceof HTMLSelectElement&&!fresh.hasAttribute('data-trt-unselected')?fresh.selectedIndex:-1;
+      sync(old,fresh);
+      if(old instanceof HTMLSelectElement&&fresh instanceof HTMLSelectElement&&old!==document.activeElement)
+        old.selectedIndex=choice;
     }
-    while(child){const next=child.nextSibling;parent.removeChild(child);child=next;}
   }
   function syncRoot(el:Element,attributes:Record<string,string>={}){
     for(const attr of Array.from(el.attributes)){
@@ -209,7 +240,39 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
   }
   // How often a script had put something into a control when a person did.
   const turns=new WeakMap<Element,number>();
+  // The page says which dialogs are modal, and in what order they stand above everything else.
+  let modals:HTMLDialogElement[]=[];
+  const idOf=(el:Element)=>Number(el.getAttribute('data-trt-id')??0);
+  function closeModals(wanted:number[]){
+    const close=(those:HTMLDialogElement[])=>{for(const el of those.reverse())el.close();};
+    modals=modals.filter(el=>el.isConnected&&el.matches(':modal'));
+    close(modals.filter(el=>!wanted.includes(idOf(el))));
+    modals=modals.filter(el=>el.open);
+    const other=modals.findIndex((el,i)=>idOf(el)!==wanted[i]);
+    if(other>=0)close(modals.splice(other));
+  }
+  function openModals(wanted:number[]){
+    // (One that was moved or made anew is not on top any more.)
+    closeModals(wanted);
+    for(const id of wanted.slice(modals.length)){
+      const el=first<HTMLDialogElement>('dialog[data-trt-id="'+Number(id)+'"]');
+      if(!el)continue;
+      el.removeAttribute('open');
+      el.showModal();
+      modals.push(el);
+    }
+  }
+  function focused(){
+    let el=document.activeElement;
+    while(el?.shadowRoot?.activeElement)el=el.shadowRoot.activeElement;
+    return el;
+  }
+  let applying=false,asked=0;
   (globalThis as any).applyHUD=(msg:HUD)=>{
+    applying=true;
+    try{apply(msg);}finally{applying=false;}
+  };
+  function apply(msg:HUD){
     const known=msg.body===undefined?undefined:new Set(all('input,textarea'));
     if(msg.body!==undefined){
       const newStyles=msg.head!==undefined&&head!==msg.head;
@@ -223,6 +286,8 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
       document.body.style.cssText=msg.style??'';
       document.documentElement.className=msg.htmlClass??'';
       document.documentElement.style.cssText=msg.htmlStyle??'';
+      const at=focused();
+      closeModals(msg.modals??[]);
       sync(document.body,inert(msg.body));
       nodes.clear();
       const previous=new Set(roots);
@@ -241,6 +306,14 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
         previous.delete(shadow);
       }
       for(const stale of previous)if(stale.host.isConnected)stale.replaceChildren();
+      openModals(msg.modals??[]);
+      // Opening and closing them moves the focus. In the page it has moved only if this says so.
+      const now=focused();
+      if(msg.focus===undefined&&now!==at){
+        const same=at?.isConnected?at:at&&idOf(at)?first('[data-trt-id="'+idOf(at)+'"]'):undefined;
+        if(same)(same as HTMLElement).focus();
+        else (now as HTMLElement|null)?.blur();
+      }
       if(stage&&msg.pointer)applyPointer(msg.pointer);
       for(const el of all<HTMLSelectElement>('select[data-trt-unselected]'))el.selectedIndex=-1;
       if(!stage){
@@ -306,8 +379,13 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
       }
     }
     if(!stage&&msg.focus!==undefined){
+      asked=msg.asked??0;
       if(msg.focus)first<HTMLElement>('[data-trt-id="'+Number(msg.focus)+'"]')?.focus();
       else if(document.activeElement instanceof HTMLElement)document.activeElement.blur();
+      // The page does not see what its styles hide. Such an element does not take the focus.
+      const at=focused();
+      if(!at||at===document.body){if(msg.focus)send({type:'focus',target:msg.focus,node:0,focused:false,asked});}
+      else if(idOf(at)!==msg.focus)send({type:'focus',target:idOf(at),node:Number(at.getAttribute(patchKey)??0),focused:true,asked});
     }
     if(needMeasure){
       const now=Date.now();
@@ -342,7 +420,7 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
       };
       img.src=src;
     }
-  };
+  }
   const remeasure=()=>measure(true);
   addEventListener('resize',remeasure);
   // The page's own load is told to the window. That of a sheet or a picture comes as far as the document.
@@ -355,7 +433,9 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
   const selected=(el:any)=>el.selectionStart==null?undefined:[el.selectionStart,el.selectionEnd,el.selectionDirection];
   // A box is on before the listeners of its click run.
   document.addEventListener('click',e=>{
-    const el=e.composedPath?.()[0]??e.target;
+    const el=(e.composedPath?.()[0]??e.target) as Element;
+    // The page does what a click on these does (actions.ts), and answers with what it has changed.
+    if(target(el))e.preventDefault();
     if(el instanceof HTMLInputElement&&/^(?:checkbox|radio)$/.test(el.type))
       send({type:'form',event:'click',target:Number(el.getAttribute('data-trt-id')??0),turn:turns.get(el),checked:el.checked});
   },true);
@@ -377,4 +457,12 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
         value:el.value.slice(0,16384),selection:selected(el),checked:/^(checkbox|radio)$/.test(el.type)?el.checked:undefined});
     },true);
   }
+  // Nothing is sent from here, and no dialog closes by itself.
+  for(const event of ['submit','cancel'])document.addEventListener(event,e=>e.preventDefault(),true);
+  return {
+    /** Whether the view is doing what the page said: what comes of it is no news to the page. */
+    applying:()=>applying,
+    /** Which of the page's requests for the focus was the last to arrive. */
+    asked:()=>asked,
+  };
 }

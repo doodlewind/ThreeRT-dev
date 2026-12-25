@@ -75,7 +75,7 @@ export function installRuntime() {
 
   // events
   for (const k of ["Event", "CustomEvent", "UIEvent", "FocusEvent", "MouseEvent", "PointerEvent", "WheelEvent", "KeyboardEvent",
-    "InputEvent", "CompositionEvent", "SubmitEvent", "ErrorEvent", "MessageEvent", "CloseEvent", "ProgressEvent", "EventTarget"] as const) {
+    "InputEvent", "CompositionEvent", "SubmitEvent", "ToggleEvent", "ErrorEvent", "MessageEvent", "CloseEvent", "ProgressEvent", "EventTarget"] as const) {
     g[k] = (events as any)[k];
   }
   g.DOMException = events.DOMExceptionImpl;

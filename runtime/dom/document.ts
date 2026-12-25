@@ -14,6 +14,7 @@ import { installFullscreen } from './fullscreen.ts';
 import { elementClasses } from './elements.ts';
 import { installReflection } from './reflect.ts';
 import { installControls } from './controls.ts';
+import { holder, installActions, within } from './actions.ts';
 import { installSheets } from './sheets.ts';
 import { ident } from 'css-tree/utils';
 import { windowCanvasElement } from './window-canvas.ts';
@@ -299,6 +300,8 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
   };
   range.getClientRects=function(){return [this.getBoundingClientRect()];};
   const controls=installControls(doc,classes,(el,what)=>mutations.control(el,what),el=>resetSelect(el));
+  // An element that is hidden loses the focus. The desktop's view says so, a phone's only measures it.
+  const actions=installActions(doc,classes,controls,el=>{const b=desktop?undefined:boxes.get(el);return !!b&&!b.width&&!b.height;});
   if(optimize){
     let nodeCur=element;
     while(nodeCur&&!Object.hasOwn(nodeCur,'textContent'))nodeCur=Object.getPrototypeOf(nodeCur);
@@ -391,7 +394,11 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
     if(el.isConnected&&!notifyingLayout)estimates.set(el,estimate);
     return estimate;
   };
-  const chosen=(x:number,y:number)=>pick(active.values(),el=>boxes.get(el),x,y,covered)||doc.querySelector('canvas')||stage()||doc.body;
+  // Under a modal dialog nothing else can be hit.
+  const chosen=(x:number,y:number)=>{
+    const top=actions.modals().at(-1),all=top?Array.from(active.values()).filter(el=>within(top,el)):active.values();
+    return pick(all,el=>boxes.get(el),x,y,covered)||top||doc.querySelector('canvas')||stage()||doc.body;
+  };
   doc.elementFromPoint=chosen;
   element.getBoundingClientRect=function(){return box(this);};
   element.getClientRects=function(){
@@ -430,19 +437,11 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
     return anim;
   };
   if(!element.getAnimations)element.getAnimations=()=>[];
-  // What a click does when no listener prevents it: a link is followed.
-  const clicked=(el:any)=>{
-    const link=el.closest?.('a[href]');
-    if(!link||link.hasAttribute('download')||/^\s*javascript:/i.test(link.getAttribute('href')))return;
-    const target=link.getAttribute('target');
-    if(target&&!['_self','_top','_parent'].includes(target))g.open(link.getAttribute('href'));
-    else g.location.assign(link.getAttribute('href'));
-  };
   he.click=function(){
     if(this.disabled)return;
     const done=controls.press(this),allowed=this.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));
     done(allowed);
-    if(allowed)clicked(this);
+    if(allowed)actions.clicked(this);
   };
   // Linkedom delegates matches(), closest() and querySelector to css-select.
   // Its default adapter has no focus state. Use the active element of each
@@ -461,7 +460,7 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
       if(!desktop&&focusHost?.getRootNode()!==doc)focusHost=null;
       return focusHost??doc.body??doc.documentElement;
     },
-    set:desktop?(element:any)=>{focusHost=element===doc.body?null:element;}:undefined,
+    set:desktop?(element:any)=>{focusHost=element;}:undefined,
   });
   const focused=(el:any)=>{
     const root=el.getRootNode();
@@ -471,14 +470,17 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
   Object.assign(pseudos,{
     checked:(el:any)=>(el.localName==='option'?el.selected:el.localName==='input'&&/^(?:checkbox|radio)$/.test(el.type)&&el.checked),
     focus:focused,
+    modal:(el:any)=>actions.modals().includes(el),
     'focus-visible':(el:any)=>focused(el)&&(keyboardFocus||el.matches('input,textarea,[contenteditable]')),
-    'focus-within':(el:any)=>el.contains(el.getRootNode()?.activeElement??null),
+    'focus-within':(el:any)=>{const root=el.getRootNode();return el.contains((root===doc?holder(doc):root?.activeElement)??null);},
   });
   he.focus=function(){
-    if(this.disabled||focused(this))return;
+    if(actions.barred(this)||focused(this))return;
     let prior=doc.activeElement;
     while(prior?.shadowRoot?.activeElement)prior=prior.shadowRoot.activeElement;
-    if(prior&&prior!==doc.body&&prior!==this)prior.blur?.();
+    if(focusHost)prior.blur?.();
+    // A listener of that may have given it to another, or taken this one out.
+    if(focusHost||!this.isConnected||actions.barred(this))return;
     let current=this,root;
     while((root=current.getRootNode?.())?.host){root.activeElement=current;current=root.host;}
     focusHost=current;
@@ -494,15 +496,6 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
     this.dispatchEvent(new Event('focusout',{bubbles:true}));
   };
   doc.getAnimations??=()=>[];
-  const dialog=g.HTMLDialogElement.prototype;
-  dialog.returnValue='';
-  dialog.showModal=dialog.show=function(){this.open=true;};
-  dialog.close=function(value?:string){
-    if(!this.open)return;
-    this.open=false;
-    if(value!==undefined)this.returnValue=String(value);
-    this.dispatchEvent(new Event('close'));
-  };
   // Route every ordinary 2D canvas to the same ThreeRT canvas implementation used on desktop.
   const cp=Object.getPrototypeOf(doc.createElement('canvas'));
   const previews=new CanvasPreviews();
@@ -646,7 +639,7 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
   g.Image=function(w?:number,h?:number){const im=doc.createElement('img');if(w!==undefined)im.width=w;if(h!==undefined)im.height=h;return im;};
   g.Image.prototype=ip;
 
-  const tracked='button,a,input,select,textarea,label,canvas,[role=button],[data-action],[tabindex],[data-trt-id]';
+  const tracked='button,a,input,select,textarea,label,summary,dialog,canvas,[role=button],[data-action],[tabindex],[data-trt-id]';
   const mutations=new OverlayChanges(doc,g.MutationObserver,desktop,controls.state);
   // The realm's canvases draw with the fonts of the page's style sheets, and
   // the HUD's text with those a script adds.
@@ -753,6 +746,8 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
         }else if(e.localName==='canvas'&&e._kind==='webgpu'&&e!==primary){
           previews.attach(e);
         }
+        // A press on a phone is given to the nearest element that is measured. One in a dialog is not one beside it.
+        if(!desktop&&e.localName==='dialog'&&e.open)for(const inside of e.children)track(inside);
       }
     });
     const images:Array<[number,string]>=[];
@@ -789,12 +784,12 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
     const cls=doc.body.className,style=doc.body.getAttribute('style')||'';
     const htmlClass=doc.documentElement.className,htmlStyle=doc.documentElement.getAttribute('style')||'';
     const bodyAttrs=rootAttributes(doc.body),htmlAttrs=rootAttributes(doc.documentElement);
-    const choices=mutations.choices;
-    const combined=JSON.stringify([cls,style,htmlClass,htmlStyle,bodyAttrs,htmlAttrs,choices,shadows])+'|'+body;
+    const choices=mutations.choices,modals=actions.modals().map(el=>el.__trtKey);
+    const combined=JSON.stringify([cls,style,htmlClass,htmlStyle,bodyAttrs,htmlAttrs,choices,shadows,modals])+'|'+body;
     if(head!==sentHead||combined!==sentBody){
       // A structural HUD change does not invalidate a previously sent
       // stylesheet. Keep an empty string significant when styles are removed.
-      post({type:'overlay',head:head===sentHead?undefined:head,body,shadows,pointer,cls,style,htmlClass,htmlStyle,bodyAttrs,htmlAttrs,images,patches:choices.length?choices:undefined});
+      post({type:'overlay',head:head===sentHead?undefined:head,body,shadows,pointer,cls,style,htmlClass,htmlStyle,bodyAttrs,htmlAttrs,images,patches:choices.length?choices:undefined,modals:modals.length?modals:undefined});
       sentHead=head;sentBody=combined;
     }else if(images.length)post({type:'overlay',images});
   }
@@ -819,7 +814,7 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
     await Promise.race([sheets,limit]);
     clearTimeout(late);
   }
-  const touch=installTouch(g,e=>active.get(e.target??0)??chosen(e.x,e.y),captures);
+  const touch=installTouch(g,e=>active.get(e.target??0)??chosen(e.x,e.y),captures,actions.clicked);
   function inputEvent(e:any){
     if(e.type==='hud-ready'){
       mutations.invalidate();sentHead=undefined;sentBody='';lastTime=-1e3;lastCanvasTime=-1e3;lastGpuTime=-1e3;
@@ -881,7 +876,7 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
     const hit=chosen(x,y);
     return hit===doc.body||hit?.localName==='canvas'?primary??hit:hit;
   }
-  return {doc,flush,changed:()=>mutations.dirty,prepareLayout,primary:stage,input:inputEvent,pick:pickAt,captures,clicked,
+  return {doc,flush,changed:()=>mutations.dirty,prepareLayout,primary:stage,input:inputEvent,pick:pickAt,captures,clicked:actions.clicked,keyed:actions.keyed,barred:actions.barred,leave:controls.leave,
     target:(id:number,key:number)=>id?active.get(id):mutations.node(key),
     track,bindWindow,unbindWindow};
 }

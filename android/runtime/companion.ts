@@ -10,6 +10,8 @@ const post = (m: object) => g.__androidPost(JSON.stringify({ type: 'companion', 
 type Bridge = {
   pick(x: number, y: number): any;
   captures: Map<number, any>;
+  clicked(el: any): void;
+  keyed(event: any): void;
 };
 const bridge = (): Bridge | undefined => g.__domBridge;
 
@@ -110,7 +112,9 @@ function key(code: string, down: boolean) {
   const target = doc ? (doc.activeElement && doc.activeElement !== doc.body ? doc.activeElement : doc.body) : g;
   const mods = modifiers();
   const init = { key: keyOf(code, mods.shiftKey), code, bubbles: true, cancelable: true, view: g, ...mods };
-  target.dispatchEvent(new g.KeyboardEvent(down ? 'keydown' : 'keyup', init));
+  const event = new g.KeyboardEvent(down ? 'keydown' : 'keyup', init);
+  target.dispatchEvent(event);
+  bridge()?.keyed(event);
 }
 
 // ---- Pointer -------------------------------------------------------------
@@ -196,7 +200,7 @@ function pointer(e: any) {
       if (!same) break b0;
       if (button === 2) { fire(target, 'contextmenu', x, y, { button }); break b0; }
       if (button !== 0) break b0;
-      fire(target, 'click', x, y, { button, detail: 1 });
+      if (fire(target, 'click', x, y, { button, detail: 1 })) bridge()?.clicked(target);
       const now = performance.now();
       if (now - lastClick < 400 && Math.hypot(x - lastClickX, y - lastClickY) < 16) {
         fire(target, 'dblclick', x, y, { button, detail: 2 });
