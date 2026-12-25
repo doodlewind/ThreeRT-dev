@@ -345,7 +345,9 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
   };
   const remeasure=()=>measure(true);
   addEventListener('resize',remeasure);
-  addEventListener('load',remeasure,true);
+  // The page's own load is told to the window. That of a sheet or a picture comes as far as the document.
+  addEventListener('load',remeasure);
+  document.addEventListener('load',remeasure,true);
   document.fonts?.addEventListener?.('loadingdone',remeasure);
   if(!stage){
     addEventListener('scroll',()=>measure(),true);

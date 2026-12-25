@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { buildSync } from "esbuild";
-import { chromium } from "playwright-core";
+import { chromium, type Route } from "playwright-core";
 import { page } from "./three/test/browser/page.ts";
 
 const { doc, sys } = page(`<html><head></head><body>
@@ -15,6 +15,10 @@ const script = buildSync({ entryPoints: [join(import.meta.dirname, "../webgpu/en
 const browser = await chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
 const view = await browser.newPage();
 await view.route("**/*", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html><html><head></head><body></body></html>" }));
+// (These come after the view has measured what they change.)
+const late = (type: string, body: string) => async (route: Route) => { await new Promise((done) => setTimeout(done, 150)); await route.fulfill({ contentType: type, body }); };
+await view.route("**/late.css", late("text/css", "#wide { width: 160px }"));
+await view.route("**/late.svg", late("image/svg+xml", '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"/>'));
 await view.goto("http://localhost/");
 await view.exposeFunction("up", (message: string) => { const event = JSON.parse(message); if (event.type !== "hud-ready") sys.hudEvent(event); });
 await view.evaluate(() => { (window as any).ipc = { postMessage: (message: string) => (window as any).up(message) }; });
@@ -105,6 +109,18 @@ $("form").reset();
 await turn();
 assert.deepEqual(await seen("#name", "maxLength", "inputMode", "placeholder", "enterKeyHint", "readOnly", "autocomplete", "value"), [10, "numeric", "p", "send", true, "off", "startABCD"]);
 assert.deepEqual([...await seen("#count", "min", "inert"), ...await seen("#field", "value")], ["1", true, "before"]);
+
+const link = doc.createElement("link"), wide = doc.createElement("button"), badge = doc.createElement("a");
+Object.assign(link, { rel: "stylesheet", href: "/late.css" });
+wide.id = "wide";
+badge.style.display = "inline-block";
+badge.innerHTML = "<img src=/late.svg>";
+doc.head.append(link);
+doc.body.append(wide, badge);
+await turn();
+assert.notEqual(wide.getBoundingClientRect().width, 160);
+await new Promise((done) => setTimeout(done, 400));
+assert.deepEqual([wide, badge].map((el) => el.getBoundingClientRect().width), [160, 24], "what a sheet or a picture changes when it comes is measured");
 
 const rename = doc.createElement("input");
 Object.assign(rename, { id: "rename", value: "New name" });
