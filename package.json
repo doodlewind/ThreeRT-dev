@@ -8,8 +8,9 @@
     "packages/*"
   ],
   "scripts": {
-    "typecheck": "tsc -p packages/scene && tsc -p packages/gameplay && tsc -p packages/voxel && tsc -p packages/three && tsc -p games && tsc -p tools && tsc -p tests && tsc -p renderer/web/www && tsc -p runtime/js && tsc -p webgpu/js && tsc -p webgpu/sample && tsc -p path/js && tsc -p path/sample && tsc -p console/js && tsc -p contracts && tsc -p cli && tsc -p templates/game && tsc -p templates/widget && tsc -p macos/Widget/tests/page",
-    "test": "node --test packages/*/test/*.test.ts tools/*/test/*.test.ts site/*.test.ts cli/test/*.test.ts contracts/test/*.test.ts",
+    "typecheck": "tsc -p packages/scene && tsc -p packages/gameplay && tsc -p packages/voxel && tsc -p packages/three && tsc -p games && tsc -p tools && tsc -p tests && tsc -p renderer/web/www && tsc -p runtime/js && tsc -p webgpu/js && tsc -p webgpu/sample && tsc -p path/js && tsc -p path/sample && tsc -p console/js && tsc -p contracts && tsc -p cli && tsc -p brand && tsc -p templates/game && tsc -p templates/widget && tsc -p macos/Widget/tests/page",
+    "brand": "node brand/build.ts",
+    "test": "node --test brand/test/*.test.ts packages/*/test/*.test.ts tools/*/test/*.test.ts site/*.test.ts cli/test/*.test.ts contracts/test/*.test.ts",
     "build": "node tools/build.ts",
     "build:hybrid": "node tools/build.ts --renderer hybrid",
     "check:hybrid": "node tools/check-hybrid.ts",

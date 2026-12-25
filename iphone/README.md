@@ -40,7 +40,7 @@ node iphone/build.ts --device --install           # signed, installed on the con
 
 The script bundles the page's JavaScript (`android/build.ts --js-only`, plus `three-hybrid.js`), builds
 `android/native` as a static library (`THREERT_IOS_TARGET_DIR` sets its cargo target folder), makes the asset catalog
-(icon from [AppIcon.svg](AppIcon.svg), launch colour), generates the Xcode project from [project.yml](project.yml) and
+(icon from [brand/](../brand/README.md), launch colour), generates the Xcode project from [project.yml](project.yml) and
 builds it. `--skip-js` and `--skip-cargo` reuse the last page and library.
 
 Signing is automatic for `THREERT_TEAM` (default `9FDAZCRAN3`) and `THREERT_BUNDLE_ID` (default `dev.threert.ios`,

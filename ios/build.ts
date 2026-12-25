@@ -55,7 +55,7 @@ run(clang, ["-isysroot", sysroot, "-target", `arm64-apple-ios${minimum}${device 
   "-lc++", "-liconv", "-lresolv", "-dead_strip", "-o", join(output, executable)]);
 for (const file of ["runtime.js", "three.js"]) copyFileSync(join(js, "assets", file), join(output, file));
 writeFileSync(join(output, "renderer.sha256"), await nativeHostDigest(triple + "-" + profile,
-  [library, join(root, "ios/Shell/Shell.m")]));
+  [library, join(root, "ios/Shell/Shell.m"), join(root, "ios/Shell/MarkShape.h")]));
 cpSync(appDir, join(output, "app"), { recursive: true });
 cpSync(join(js, "assets/licenses"), join(output, "licenses"), { recursive: true });
 

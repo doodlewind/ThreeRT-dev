@@ -1,18 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="ThreeRT">
-  <defs>
-    <radialGradient id="bg" cx="50%" cy="58%" r="70%"><stop offset="0" stop-color="#2A1A0E"/><stop offset=".55" stop-color="#0E0F13"/><stop offset="1" stop-color="#07080A"/></radialGradient>
-    <linearGradient id="ray" x1="11.59" y1="32" x2="32" y2="12.36" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FF6A13"/><stop offset=".5" stop-color="#FFB454"/><stop offset="1" stop-color="#FFEBC4"/></linearGradient>
-    <filter id="glow" x="-25%" y="-25%" width="150%" height="150%"><feGaussianBlur stdDeviation="1.8"/></filter>
-  </defs>
+  <!-- The app icon. Written by brand/build.ts from brand/mark.ts: change it there. -->
+  <defs><radialGradient id="bg" cx="50%" cy="58%" r="70%"><stop offset="0" stop-color="#2A1A0E"/><stop offset="0.55" stop-color="#0E0F13"/><stop offset="1" stop-color="#07080A"/></radialGradient><linearGradient id="ray" x1="11.59" y1="32" x2="32" y2="12.36" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FF6A13"/><stop offset=".5" stop-color="#FFB454"/><stop offset="1" stop-color="#FFEBC4"/></linearGradient><filter id="glow" x="-25%" y="-25%" width="150%" height="150%"><feGaussianBlur stdDeviation="1.8"/></filter></defs>
   <rect width="512" height="512" rx="114" fill="url(#bg)"/>
   <rect x="1.5" y="1.5" width="509" height="509" rx="112.5" fill="none" stroke="#fff" stroke-opacity=".08" stroke-width="3"/>
-  <!-- The mark, placed by eye. The triangle is tilted, so neither of the two computed places looks centred: with the
-       64-unit drawing's box on the plate's centre (translate(96 96)) the mark sits up and to the left, and with the
-       luminance-weighted centre of the lit drawing there (translate(117.9 117.4)) it reads low and to the right.
-       This is the place chosen by looking: 11 px left and 8 px up of the second, half way between the two. -->
   <g transform="translate(106.9 109.4) scale(5)">
     <path d="M11.59 32 L32 12.36 L38.81 39.86 Z" fill="none" stroke="#FFAD4E" stroke-width="6" stroke-linejoin="round" opacity=".5" filter="url(#glow)"/>
     <path d="M18.39 59.5 L4.78 4.5 L59.22 20.21 Z" fill="none" stroke="#ECE8E1" stroke-width="3" stroke-linejoin="round"/>
-    <path d="M11.59 32 L32 12.36 L38.81 39.86 Z" fill="url(#ray)" fill-opacity=".16" stroke="url(#ray)" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M11.59 32 L32 12.36 L38.81 39.86 Z" fill="none" stroke="url(#ray)" stroke-width="3" stroke-linejoin="round"/>
   </g>
 </svg>

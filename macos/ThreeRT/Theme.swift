@@ -185,26 +185,26 @@ extension View {
     func raised(_ radius: CGFloat = Radius.card, lit: Bool = false) -> some View { modifier(Raised(radius: radius, lit: lit)) }
 }
 
-/// The mark, "Three bounces", for places without a picture.
+/// The mark, "Three bounces" (MarkShape, from brand/mark.ts), for places without a picture.
 struct Mark: View {
     var size: CGFloat = 40
     var mono = true
     var body: some View {
         Canvas { ctx, s in
-            let k = s.width / 64
-            func tri(_ a: (Double, Double), _ b: (Double, Double), _ c: (Double, Double)) -> Path {
-                var p = Path()
-                p.move(to: CGPoint(x: a.0 * k, y: a.1 * k)); p.addLine(to: CGPoint(x: b.0 * k, y: b.1 * k)); p.addLine(to: CGPoint(x: c.0 * k, y: c.1 * k)); p.closeSubpath()
-                return p
+            let k = s.width / 64, shape = size < 40 ? MarkShape.small : .regular
+            func line(_ v: [Double], _ width: Double, _ color: GraphicsContext.Shading) {
+                ctx.stroke(Path { $0.addLines([0, 2, 4].map { CGPoint(x: v[$0] * k, y: v[$0 + 1] * k) }); $0.closeSubpath() }, with: color, style: StrokeStyle(lineWidth: width * k, lineJoin: .round))
             }
-            ctx.stroke(tri((18.39, 59.5), (4.78, 4.5), (59.22, 20.21)), with: .color(mono ? Ink.faint : Ink.bone), style: StrokeStyle(lineWidth: 3.2 * k, lineJoin: .round))
-            ctx.stroke(tri((11.59, 32), (32, 12.36), (38.81, 39.86)), with: .color(mono ? Ink.faint.opacity(0.6) : Ink.tungsten), style: StrokeStyle(lineWidth: 3 * k, lineJoin: .round))
+            let p = shape.path.map { $0 * k }
+            line(shape.mesh, shape.meshLine, .color(mono ? Ink.faint : Color(hex: MarkShape.bone)))
+            line(shape.path, shape.pathLine, mono ? .color(Ink.faint.opacity(0.6))
+                : .linearGradient(Gradient(colors: MarkShape.light.map { Color(hex: $0) }), startPoint: CGPoint(x: p[0], y: p[1]), endPoint: CGPoint(x: p[2], y: p[3])))
         }
         .frame(width: size, height: size)
     }
 }
 
-/// The lockup as the site draws it: the picture baked from the site's own markup (host/ui/tools/lockup.ts).
+/// The lockup as the site draws it: a picture brand/build.ts makes.
 struct Lockup: View {
     // The picture's canvas is 128 x 32 points; the lockup is its top left 112 x 31.
     static let image: PlatformImage? = {

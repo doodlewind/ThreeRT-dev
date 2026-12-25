@@ -20,6 +20,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, cop
 import { join, resolve } from "node:path";
 import sharp from "sharp";
 import { nativeThree } from "../android/tools/three-plugin.ts";
+import { appIcon } from "../brand/draw.ts";
 
 const here = import.meta.dirname;
 const root = resolve(here, "..");
@@ -82,8 +83,7 @@ mkdirSync(join(assets, "LaunchBackground.colorset"), { recursive: true });
 const info = { author: "xcode", version: 1 };
 writeFileSync(join(assets, "Contents.json"), JSON.stringify({ info }));
 writeFileSync(join(assets, "AppIcon.appiconset/Contents.json"), JSON.stringify({ images: [{ filename: "AppIcon-1024.png", idiom: "universal", platform: "ios", size: "1024x1024" }], info }, null, 2));
-const svg = readFileSync(join(here, "AppIcon.svg"), "utf8").replace(/rx="114"/, 'rx="0"').replace(/<rect x="1.5"[^>]*\/>/, "");
-await sharp(Buffer.from(svg), { density: 300 }).resize(1024, 1024).flatten({ background: "#07080a" }).png().toFile(join(assets, "AppIcon.appiconset/AppIcon-1024.png"));
+await sharp(Buffer.from(appIcon("bleed")), { density: 300 }).resize(1024, 1024).flatten({ background: "#07080a" }).png().toFile(join(assets, "AppIcon.appiconset/AppIcon-1024.png"));
 writeFileSync(join(assets, "LaunchBackground.colorset/Contents.json"), JSON.stringify({
   colors: [{ idiom: "universal", color: { "color-space": "srgb", components: { red: "0.024", green: "0.027", blue: "0.035", alpha: "1.000" } } }], info,
 }, null, 2));

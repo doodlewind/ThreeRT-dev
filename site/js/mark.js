@@ -1,107 +1,97 @@
-// The ThreeRT mark, live: "Three bounces" (brand/mark.svg says what it is) with one thing a file cannot do. On hover
-// the light path turns inside the mesh: its three bounce points slide along the edges, out to the corners (for a
-// moment the path is the mesh) and on to the next midpoints, a third of a turn, leaving afterimages that catch up
-// when it stops. It ends as it began, so it can go round again for as long as the pointer stays.
-//
-//   mark()   the lockup's <img> on every page (a.logo: nav and footer) becomes this drawing; the landing page's large
-//            mark (svg[data-mark]) gets the same turn. Without this script both stay as they are, still.
+// ThreeRT's mark, live: it turns while the pointer is on it.
+// Written by brand/build.ts from brand/live.ts and brand/mark.ts: change it there.
 
-const NS = "http://www.w3.org/2000/svg";
-/** The mesh triangle (bottom, top left, right), in the 64 box: the lockup's heavier drawing and the large one. */
-const SMALL = [[18.89, 58.5], [5.77, 5.5], [58.23, 20.64]];
-const LARGE = [[18.39, 59.5], [4.78, 4.5], [59.22, 20.21]];
-
-const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
-const clamp = (t) => Math.max(0, Math.min(1, t));
-/** The triangle inscribed in V whose corners have each gone `u` of the way along their edge (0.5: the light path at
- *  rest; 1: the mesh itself; 1.5: the path again, a third of a turn on). */
-function inscribed(V, u) {
+// brand/mark.ts
+var BOX = 64;
+var MARK = { mesh: [[18.39, 59.5], [4.78, 4.5], [59.22, 20.21]], meshLine: 3.2, pathLine: 3.2 };
+var SMALL = { mesh: [[18.89, 58.5], [5.77, 5.5], [58.23, 20.64]], meshLine: 4.4, pathLine: 5 };
+var MOVING = { mesh: MARK.mesh, meshLine: 2, pathLine: 1.8 };
+var COLOR = { bone: "#ECE8E1", ember: "#FF6A13", tungsten: "#FFB454", filament: "#FFEBC4", glow: "#FFAD4E" };
+function inscribed(mesh, u) {
   const at = (s) => {
-    s %= 3;
-    const i = Math.floor(s), f = s - i, a = V[i], b = V[(i + 1) % 3];
-    return `${(a[0] + (b[0] - a[0]) * f).toFixed(2)} ${(a[1] + (b[1] - a[1]) * f).toFixed(2)}`;
+    const r = s % 3, i = Math.floor(r), f = r - i, a = mesh[i], b = mesh[(i + 1) % 3];
+    return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
   };
-  return `M${at(u)} L${at(1 + u)} L${at(2 + u)} Z`;
+  return [at(u), at(1 + u), at(2 + u)];
+}
+var pathOf = (mesh) => inscribed(mesh, 0.5);
+var lightAxis = (mesh) => {
+  const p = pathOf(mesh);
+  return [p[0], p[1]];
+};
+var TURN = { ms: 1700, ghosts: 10, lag: 0.034, ghostLine: 0.6, ghostOpacity: 0.6, fade: 1.5 };
+var clamp = (t) => Math.max(0, Math.min(1, t));
+var ease = (t) => t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+function turning(t, { ghosts, lag } = TURN) {
+  const u = 0.5 + ease(clamp(t));
+  return { u, ghosts: Array.from({ length: ghosts }, (_, k) => ({ u: 0.5 + ease(clamp(t - (k + 1) * lag)), opacity: TURN.ghostOpacity * (1 - k / ghosts) ** TURN.fade })).filter((g) => u - g.u >= 3e-3) };
 }
 
-/**
- * Turns the light path of `svg` while the pointer is over `over`.
- *   [data-ray]         paths drawn along the light path (they all follow it)
- *   [data-ray="main"]  the one the afterimages copy their stroke from
- *   .trail             the <g> the afterimages go in
- * opts: V (the mesh), ghosts, lag (of each afterimage behind the one before, as a share of the turn), ms (a turn),
- *       lit(main, k): called with k in 0..1 (how far from rest), for what else changes while it turns.
- */
-function turn(svg, over, { V, ghosts, lag, ms, lit }) {
+// brand/draw.ts
+var num = (n) => String(Math.round(n * 100 + 1e-6) / 100);
+var d = (t) => `M${t.map((p) => p.map(num).join(" ")).join(" L")} Z`;
+var box = `${BOX} ${BOX}`;
+
+// brand/live.ts
+var NS = "http://www.w3.org/2000/svg";
+function turn(svg, over, how) {
   const rays = [...svg.querySelectorAll("[data-ray]")], main = svg.querySelector('[data-ray="main"]'), trail = svg.querySelector(".trail");
-  const width = Number(main.getAttribute("stroke-width"));
-  const gs = Array.from({ length: ghosts }, () => {
+  const ghosts = Array.from({ length: how.ghosts }, () => {
     const p = document.createElementNS(NS, "path");
-    for (const [k, v] of Object.entries({ fill: "none", stroke: main.getAttribute("stroke"), "stroke-width": (width * 0.6).toFixed(2), "stroke-linejoin": "round", display: "none" })) p.setAttribute(k, v);
+    for (const [k, v] of Object.entries({ fill: "none", stroke: main.getAttribute("stroke"), "stroke-width": num(Number(main.getAttribute("stroke-width")) * TURN.ghostLine), "stroke-linejoin": "round", display: "none" })) p.setAttribute(k, v);
     trail.append(p);
     return p;
   });
-  const rest = inscribed(V, 0.5), whole = 1 + ghosts * lag;
-  let t0 = 0, raf = 0, hovering = false;
-  function frame(now) {
-    const tau = (now - t0) / ms;
-    if (tau >= whole) {
-      for (const p of rays) p.setAttribute("d", rest);
-      for (const g of gs) g.setAttribute("display", "none");
-      lit?.(main, 0);
-      raf = 0;
-      if (hovering) start();
-      return;
-    }
-    const e = ease(clamp(tau)), d = inscribed(V, 0.5 + e);
-    for (const p of rays) p.setAttribute("d", d);
-    gs.forEach((g, k) => {
-      const ek = ease(clamp(tau - (k + 1) * lag));
-      if (e - ek < 0.003) return g.setAttribute("display", "none");
-      g.removeAttribute("display");
-      g.setAttribute("d", inscribed(V, 0.5 + ek));
-      g.setAttribute("opacity", (0.6 * (1 - k / ghosts) ** 1.5).toFixed(3));
+  const whole = 1 + how.ghosts * how.lag;
+  let began = 0, frame = 0, hovering = false;
+  function draw(now) {
+    const t = (now - began) / how.ms, over2 = t >= whole, at = turning(over2 ? 0 : t, how);
+    for (const p of rays) p.setAttribute("d", d(inscribed(how.mesh, at.u)));
+    ghosts.forEach((p, k) => {
+      const g = at.ghosts[k];
+      if (!g) return p.setAttribute("display", "none");
+      p.removeAttribute("display");
+      p.setAttribute("d", d(inscribed(how.mesh, g.u)));
+      p.setAttribute("opacity", g.opacity.toFixed(3));
     });
-    lit?.(main, Math.sin(Math.PI * clamp(tau)));
-    raf = requestAnimationFrame(frame);
+    how.lit?.(main, over2 ? 0 : Math.sin(Math.PI * Math.min(1, t)));
+    frame = over2 ? 0 : requestAnimationFrame(draw);
+    if (over2 && hovering) start();
   }
   function start() {
-    if (raf) return;
-    t0 = performance.now();
-    raf = requestAnimationFrame(frame);
+    if (frame) return;
+    began = performance.now();
+    frame = requestAnimationFrame(draw);
   }
-  over.addEventListener("pointerenter", () => { hovering = true; start(); });
-  over.addEventListener("pointerleave", () => { hovering = false; });   // the turn in progress finishes
-  over.addEventListener("focus", () => start());
+  over.addEventListener("pointerenter", () => {
+    hovering = true;
+    start();
+  });
+  over.addEventListener("pointerleave", () => {
+    hovering = false;
+  });
+  over.addEventListener("focus", start);
 }
-
-let serial = 0;
-/** The lockup's mark as an inline drawing (the small one: heavier strokes, the path filled). */
-function lockupMark() {
-  const id = `mark-ray-${serial++}`;
-  const svg = document.createElementNS(NS, "svg");
-  svg.setAttribute("viewBox", "0 0 64 64");
-  svg.setAttribute("class", "mark");
-  svg.setAttribute("aria-hidden", "true");
-  svg.innerHTML =
-    `<defs><linearGradient id="${id}" x1="12.33" y1="32" x2="32" y2="13.07" gradientUnits="userSpaceOnUse"><stop offset="0" style="stop-color:var(--ember)"/><stop offset=".5" style="stop-color:var(--tungsten)"/><stop offset="1" style="stop-color:var(--filament)"/></linearGradient></defs>` +
-    `<path d="${inscribed(SMALL, 0)}" fill="none" style="stroke:var(--bone)" stroke-width="5.2" stroke-linejoin="round"/>` +
-    `<g class="trail"></g>` +
-    `<path data-ray="main" d="${inscribed(SMALL, 0.5)}" fill="url(#${id})" stroke="url(#${id})" stroke-width="4.4" stroke-linejoin="round"/>`;
+var serial = 0;
+function small() {
+  const id = `mark-ray-${serial++}`, [a, b] = lightAxis(SMALL.mesh), svg = document.createElementNS(NS, "svg");
+  for (const [k, v] of Object.entries({ viewBox: `0 0 ${BOX} ${BOX}`, class: "mark", "aria-hidden": "true" })) svg.setAttribute(k, v);
+  svg.innerHTML = `<defs><linearGradient id="${id}" x1="${num(a[0])}" y1="${num(a[1])}" x2="${num(b[0])}" y2="${num(b[1])}" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${COLOR.ember}"/><stop offset=".5" stop-color="${COLOR.tungsten}"/><stop offset="1" stop-color="${COLOR.filament}"/></linearGradient></defs><path d="${d(SMALL.mesh)}" fill="none" stroke="${COLOR.bone}" stroke-width="${SMALL.meshLine}" stroke-linejoin="round"/><g class="trail"></g><path data-ray="main" d="${d(pathOf(SMALL.mesh))}" fill="none" stroke="url(#${id})" stroke-width="${SMALL.pathLine}" stroke-linejoin="round"/>`;
   return svg;
 }
-
-export function mark(root = document) {
+function mark(root = document) {
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   for (const img of root.querySelectorAll("a.logo img")) {
-    const svg = lockupMark();
+    const svg = small();
     img.replaceWith(svg);
-    // At rest the path is a filled shape; turning, it thins to its outline so the mesh and the afterimages show.
-    if (!still) turn(svg, svg.closest("a.logo"), { V: SMALL, ghosts: 5, lag: 0.055, ms: 1050, lit: (main, k) => main.setAttribute("fill-opacity", (1 - 0.88 * Math.min(1, k * 2.4)).toFixed(3)) });
+    if (!still) turn(svg, svg.closest("a.logo"), { mesh: SMALL.mesh, ms: 1050, ghosts: 5, lag: 0.055 });
   }
+  if (still) return;
   for (const svg of root.querySelectorAll("svg[data-mark]")) {
-    if (still) continue;
-    const base = Number(svg.querySelector('[data-ray="main"]').getAttribute("opacity") ?? 1);
-    turn(svg, svg, { V: LARGE, ghosts: 10, lag: 0.034, ms: 1700, lit: (main, k) => main.setAttribute("opacity", (base + (1 - base) * Math.min(1, k * 1.6)).toFixed(3)) });
+    const rest = Number(svg.querySelector('[data-ray="main"]').getAttribute("opacity") ?? 1);
+    turn(svg, svg, { mesh: MARK.mesh, ...TURN, lit: (main, k) => main.setAttribute("opacity", (rest + (1 - rest) * Math.min(1, k * 1.6)).toFixed(3)) });
   }
 }
+export {
+  mark
+};

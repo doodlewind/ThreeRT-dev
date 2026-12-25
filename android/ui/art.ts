@@ -1,6 +1,8 @@
 // Covers for the launcher: a title's own cover image (threert.json cover, which
 // catalog.json carries as coverImages), or else a small original category print.
 // Canvas 2D draws each once into an RGBA texture; PocketJS owns the GPU resource.
+import { COLOR, lightAxis, pathOf, SMALL } from "../../brand/mark.ts";
+
 type Context = OffscreenCanvasRenderingContext2D;
 type Ink = string | CanvasGradient;
 const tau = 2 * Math.PI;
@@ -295,7 +297,7 @@ function paint(c: Context, slugOrMotif: string) {
   }
 }
 
-// All paths belong to this shell, including the mark from site/brand/mark.svg.
+// All paths belong to this shell, but for ThreeRT's mark (brand/mark.ts).
 /**
  * A cover as 512 × 256 RGBA pixels, PocketJS's largest texture (spec TEX_MAX_DIM).
  * Library tiles round the top corners; the dual-screen stage rounds all four.
@@ -310,12 +312,11 @@ export function artwork(slug: string, corners: number[] = [20, 20, 0, 0]) {
     line(c, "#101115", 13, 55, 73, 109, 19);
   } else if (slug === "mark") {
     c.scale(2, 2);
-    c.lineJoin = "round";
-    c.lineWidth = 3.4;
-    c.strokeStyle = "#ece8e1";
-    c.stroke(new Path2D("M18.39 59.5 L4.78 4.5 L59.22 20.21 Z"));
-    c.strokeStyle = "#ff9c44";
-    c.stroke(new Path2D("M11.59 32 L32 12.36 L38.81 39.86 Z"));
+    const [from, to] = lightAxis(SMALL.mesh), light = c.createLinearGradient(...from, ...to);
+    [COLOR.ember, COLOR.tungsten, COLOR.filament].forEach((color, i) => light.addColorStop(i / 2, color));
+    const [m1, m2, m3] = SMALL.mesh, [p1, p2, p3] = pathOf(SMALL.mesh);
+    line(c, COLOR.bone, SMALL.meshLine, ...m1, ...m2, ...m3, ...m1);
+    line(c, light, SMALL.pathLine, ...p1, ...p2, ...p3, ...p1);
   } else {
     c.beginPath();
     c.roundRect(0, 0, 512, 256, corners);

@@ -7,6 +7,7 @@
 #import <UIKit/UIKit.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <GameController/GameController.h>
+#import "MarkShape.h"
 #include "threert.h"
 
 static NSString *const Page = @"https://app.threert.local/index.html";
@@ -62,7 +63,7 @@ static UIColor *Hex(id value) {
 /**
  * What shows until the game's first frame, from threert.json's splash (as
  * android/app/.../Splash.java): by default the ThreeRT mark turning as it does
- * at the end of threert.dev (Mark.java has the same drawing and timing);
+ * at the end of threert.dev (MarkShape.h; Mark.java has the same drawing);
  * otherwise the publisher's image on their colour, or only the colour.
  */
 @interface SplashView : UIView
@@ -71,8 +72,6 @@ static UIColor *Hex(id value) {
 - (void)start;
 - (void)stop;
 @end
-
-static const CGFloat Mesh[3][2] = {{18.39, 59.5}, {4.78, 4.5}, {59.22, 20.21}};
 
 static CGFloat Ease(CGFloat t) { return t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2; }
 static CGFloat Clamp(CGFloat t) { return MAX(0, MIN(1, t)); }
@@ -85,7 +84,7 @@ static CGPathRef Inscribed(CGFloat u, CGFloat *length) {
         CGFloat s = fmod(k + u, 3);
         int i = (int)s;
         CGFloat f = s - i;
-        const CGFloat *a = Mesh[i], *b = Mesh[(i + 1) % 3];
+        const CGFloat *a = MarkMesh[i], *b = MarkMesh[(i + 1) % 3];
         p[k] = CGPointMake(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f);
     }
     CGPathAddLines(path, NULL, p, 3);
@@ -107,7 +106,7 @@ static CGPathRef Inscribed(CGFloat u, CGFloat *length) {
     self.userInteractionEnabled = NO;
     self.contentMode = UIViewContentModeRedraw;
     CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
-    CGFloat stops[] = {1, 0x6a / 255.0, 0x13 / 255.0, 1, 1, 0xb4 / 255.0, 0x54 / 255.0, 1, 1, 0xeb / 255.0, 0xc4 / 255.0, 1};
+    CGFloat stops[] = {MARK_EMBER, 1, MARK_TUNGSTEN, 1, MARK_FILAMENT, 1};
     CGFloat at[] = {0, 0.5, 1};
     _light = CGGradientCreateWithColorComponents(rgb, stops, at, 3);
     CGColorSpaceRelease(rgb);
@@ -155,14 +154,14 @@ static CGPathRef Inscribed(CGFloat u, CGFloat *length) {
     CGContextSetLineJoin(c, kCGLineJoinRound);
     CGContextSetLineCap(c, kCGLineCapRound);
     double ms = _link ? (CACurrentMediaTime() - _since) * 1000 : 0;
-    // One 1.7 s turn, ten afterimages each 3.4 % behind, a breath, then the next.
-    const CGFloat turn = 1700, lag = 0.034, rest = 0.25;
-    const int ghosts = 10;
+    // One turn, its afterimages catching up, a breath, then the next.
+    const CGFloat turn = MarkTurn, lag = MarkLag, rest = 0.25;
+    const int ghosts = MarkGhosts;
     CGFloat tau = fmod(ms, turn * (1 + ghosts * lag + rest)) / turn, e = Ease(Clamp(tau)), lit = sin(M_PI * Clamp(tau));
 
     CGPathRef mesh = Inscribed(0, NULL);
-    CGContextSetRGBStrokeColor(c, 0xec / 255.0, 0xe8 / 255.0, 0xe1 / 255.0, 0.9);
-    CGContextSetLineWidth(c, 2);
+    CGContextSetRGBStrokeColor(c, MARK_BONE, 0.9);
+    CGContextSetLineWidth(c, MarkMeshLine);
     CGContextAddPath(c, mesh);
     CGContextStrokePath(c);
     CGPathRelease(mesh);
@@ -174,33 +173,27 @@ static CGPathRef Inscribed(CGFloat u, CGFloat *length) {
         CGContextAddPath(c, path);
         CGContextReplacePathWithStrokedPath(c);
         CGContextClip(c);
-        CGContextDrawLinearGradient(c, self->_light, CGPointMake(11.59, 32), CGPointMake(32, 12.36), kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
+        CGContextDrawLinearGradient(c, self->_light, MarkLightFrom, MarkLightTo, kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
         CGContextRestoreGState(c);
     };
     for (int k = 0; k < ghosts; k++) {
         CGFloat ek = Ease(Clamp(tau - (k + 1) * lag));
         if (e - ek < 0.003) continue;
         CGPathRef ghost = Inscribed(0.5 + ek, NULL);
-        stroke(ghost, 1.08, 0.6 * pow(1 - (CGFloat)k / ghosts, 1.5));
+        stroke(ghost, MarkPathLine * MarkGhostLine, MarkGhostOpacity * pow(1 - (CGFloat)k / ghosts, MarkFade));
         CGPathRelease(ghost);
     }
 
     // The path: faint at rest, lit while it turns.
     CGFloat length = 0, alpha = 0.45 + 0.55 * MIN(1, lit * 1.6);
     CGPathRef path = Inscribed(0.5 + e, &length);
-    CGContextSaveGState(c);
-    CGContextSetAlpha(c, 0.1 * alpha);
-    CGContextAddPath(c, path);
-    CGContextClip(c);
-    CGContextDrawLinearGradient(c, _light, CGPointMake(11.59, 32), CGPointMake(32, 12.36), kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
-    CGContextRestoreGState(c);
-    stroke(path, 1.8, alpha);
+    stroke(path, MarkPathLine, alpha);
 
     // The glint: a short dash running round the path, soft as the site's blur.
     CGFloat f = fmod(ms, 2400) / 2400, dash[] = {length * 0.09, length * 0.91};
     CGContextSaveGState(c);
     CGContextSetLineDash(c, length * (1 - f), dash, 2);
-    CGContextSetRGBStrokeColor(c, 1, 0xeb / 255.0, 0xc4 / 255.0, 1);
+    CGContextSetRGBStrokeColor(c, MARK_FILAMENT, 1);
     CGContextSetShadowWithColor(c, CGSizeZero, side / 64 * 2.4, [UIColor colorWithRed:1 green:0xb4 / 255.0 blue:0x54 / 255.0 alpha:0.9].CGColor);
     const CGFloat glow[3][2] = {{5, 0.16}, {3.2, 0.3}, {1.6, 0.7}};
     for (int g = 0; g < 3; g++) {

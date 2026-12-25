@@ -9,6 +9,8 @@ import android.text.TextUtils;
 import android.view.View;
 import android.view.animation.PathInterpolator;
 
+import dev.threert.play.MarkShape;
+
 /**
  * The game menu's design system. One palette, one type ramp and one set of
  * shapes for every page, in dp of whichever display hosts the menu (a Retroid
@@ -40,7 +42,7 @@ public final class Theme {
     public static final int WARN = 0xfff2c46d;
     public static final int BAD = 0xffff6f61;
     /** Traced light only (docs/RAY-TRACING-SWITCH.md: the lit lamp). The brand's tungsten, as in Mark. */
-    public static final int TUNGSTEN = 0xffffb454;
+    public static final int TUNGSTEN = MarkShape.TUNGSTEN;
 
     public static final Typeface REGULAR = Typeface.create("sans-serif", Typeface.NORMAL);
     public static final Typeface MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
@@ -255,9 +257,9 @@ public final class Theme {
     }
 
     /**
-     * The ThreeRT mark, exactly as the main screen's library draws it
-     * (android/ui/art.ts, from site/brand/mark.svg): an ivory triangle and the
-     * orange path of light inside it, in a 64-unit box at (x, y).
+     * The ThreeRT mark (brand/mark.ts), as the main screen's library draws it
+     * (android/ui/art.ts): the mesh and the path of light inside it, in a
+     * 64-unit box at (x, y).
      */
     public static void mark(Canvas c, Paint p, float x, float y, float size) {
         float k = size / 64f;
@@ -267,17 +269,20 @@ public final class Theme {
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeJoin(Paint.Join.ROUND);
         p.setStrokeCap(Paint.Cap.ROUND);
-        p.setStrokeWidth(3.4f);
-        p.setColor(0xffece8e1);
-        c.drawPath(MARK_OUTER, p);
-        p.setColor(0xffff9c44);
-        c.drawPath(MARK_INNER, p);
+        p.setStrokeWidth(MarkShape.SMALL_MESH_LINE);
+        p.setColor(MarkShape.BONE);
+        c.drawPath(MARK_MESH, p);
+        p.setStrokeWidth(MarkShape.SMALL_PATH_LINE);
+        p.setShader(MARK_LIGHT);
+        c.drawPath(MARK_PATH, p);
+        p.setShader(null);
         c.restore();
         p.setStyle(Paint.Style.FILL);
     }
 
-    private static final Path MARK_OUTER = triangle(18.39f, 59.5f, 4.78f, 4.5f, 59.22f, 20.21f);
-    private static final Path MARK_INNER = triangle(11.59f, 32f, 32f, 12.36f, 38.81f, 39.86f);
+    private static final Path MARK_MESH = triangle(MarkShape.SMALL_MESH), MARK_PATH = triangle(MarkShape.SMALL_PATH);
+    private static final Shader MARK_LIGHT = new LinearGradient(MarkShape.SMALL_PATH[0], MarkShape.SMALL_PATH[1], MarkShape.SMALL_PATH[2], MarkShape.SMALL_PATH[3],
+        new int[]{MarkShape.EMBER, MarkShape.TUNGSTEN, MarkShape.FILAMENT}, null, Shader.TileMode.CLAMP);
 
     private static Path triangle(float... v) {
         Path t = new Path();

@@ -17,7 +17,9 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, sta
 import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
+import sharp from "sharp";
 import { nativeThree } from "../android/tools/three-plugin.ts";
+import { appIcon } from "../brand/draw.ts";
 
 const here = import.meta.dirname;
 const root = resolve(here, "..");
@@ -70,7 +72,8 @@ const icns = join(out, "AppIcon.icns");
   const set = join(out, "AppIcon.iconset");
   rmSync(set, { recursive: true, force: true });
   mkdirSync(set);
-  const png = join(here, "ThreeRT/Resources/brand/AppIcon-1024.png");
+  const png = join(out, "AppIcon-1024.png");
+  await sharp(Buffer.from(appIcon("mac")), { density: 144 }).resize(1024, 1024).png().toFile(png);
   for (const px of [16, 32, 128, 256, 512]) {
     execFileSync("sips", ["-z", String(px), String(px), png, "--out", join(set, `icon_${px}x${px}.png`)], { stdio: "ignore" });
     execFileSync("sips", ["-z", String(px * 2), String(px * 2), png, "--out", join(set, `icon_${px}x${px}@2x.png`)], { stdio: "ignore" });

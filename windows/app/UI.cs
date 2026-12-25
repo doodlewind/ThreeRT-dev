@@ -231,22 +231,26 @@ public static class UI
 
     // -------------------------------------------------------------------------------------------- pictures
 
-    /// The mark, "Three bounces", for places without a picture.
+    /// The mark, "Three bounces" (MarkShape, from brand/mark.ts), for places without a picture.
     public static Canvas Mark(double size = 40, bool mono = true)
     {
         var k = size / 64;
+        var shape = size < 40 ? MarkShape.Small : MarkShape.Regular;
         Polygon Tri(double[] p, Brush stroke, double width) => new()
         {
             Points = { new Point(p[0] * k, p[1] * k), new Point(p[2] * k, p[3] * k), new Point(p[4] * k, p[5] * k) },
             Stroke = stroke, StrokeThickness = width * k, StrokeLineJoin = PenLineJoin.Round,
         };
         var c = new Canvas { Width = size, Height = size, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        c.Children.Add(Tri([18.39, 59.5, 4.78, 4.5, 59.22, 20.21], mono ? Ink.Faint : Ink.Bone, 3.2));
-        c.Children.Add(Tri([11.59, 32, 32, 12.36, 38.81, 39.86], mono ? new SolidColorBrush(Ink.C(0x5d636d, 0.6)) : Ink.Tungsten, 3));
+        var p = shape.Path;
+        var light = new LinearGradientBrush { MappingMode = BrushMappingMode.Absolute, StartPoint = new Point(p[0] * k, p[1] * k), EndPoint = new Point(p[2] * k, p[3] * k) };
+        for (var i = 0; i < 3; i++) light.GradientStops.Add(new GradientStop { Color = Ink.C(MarkShape.Light[i]), Offset = i / 2.0 });
+        c.Children.Add(Tri(shape.Mesh, mono ? Ink.Faint : Ink.Bone, shape.MeshLine));
+        c.Children.Add(Tri(p, mono ? new SolidColorBrush(Ink.C(0x5d636d, 0.6)) : light, shape.PathLine));
         return c;
     }
 
-    /// The lockup as the site draws it (Resources\brand\lockup@2x.png: a 128 x 32 canvas, the lockup its top left 112 x 31).
+    /// The lockup as the site draws it, made by brand/build.ts (Resources\brand\lockup@2x.png: a 128 x 32 canvas, the lockup its top left 112 x 31).
     public static FrameworkElement Lockup()
     {
         var file = System.IO.Path.Combine(Program.Resources, "brand", "lockup@2x.png");

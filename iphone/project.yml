@@ -29,6 +29,8 @@ targets:
         group: Shared
       - path: ../macos/ThreeRT/Library.swift
         group: Shared
+      - path: ../macos/ThreeRT/MarkShape.swift
+        group: Shared
       - path: ../macos/ThreeRT/PackageFiles.swift
         group: Shared
       - path: ../macos/ThreeRT/Published.swift
