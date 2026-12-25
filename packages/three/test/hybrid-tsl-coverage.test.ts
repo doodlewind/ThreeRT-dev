@@ -17,6 +17,7 @@ import {
 import { BounceMaterials, missingCoverage } from "../src/hybrid-bounce.ts";
 import { HybridInspector } from "../src/hybrid-diagnostics.ts";
 import { compileNodeMaterial } from "../src/tsl.ts";
+import { ViewParams } from "../src/hybrid-view.ts";
 
 function materials(visibilityOnly = false) {
   const hits = new BounceMaterials(
@@ -29,7 +30,7 @@ function materials(visibilityOnly = false) {
     false,
     visibilityOnly
   );
-  hits.begin(new T.Scene(), new T.PerspectiveCamera(), new Float32Array(512), 0);
+  hits.begin(new T.Scene(), new T.PerspectiveCamera(), ViewParams.create(), 0);
   return hits;
 }
 
@@ -43,7 +44,7 @@ test("an inactive pending cutout can reuse the ready switch only with matching b
   };
   const first = cutout("x"), second = cutout("y");
   const gather = (meshes: typeof first[], groups = false) => {
-    hits.begin(new T.Scene(), new T.PerspectiveCamera(), new Float32Array(512), 0);
+    hits.begin(new T.Scene(), new T.PerspectiveCamera(), ViewParams.create(), 0);
     for (const mesh of meshes) hits.reserve(mesh.material, geometry, mesh);
     hits.candidates = true;
     hits.assemble(groups);
@@ -82,7 +83,7 @@ test("a scene light diagnostic preserves the stage and disappears after the ligh
   const mat = new T.MeshStandardMaterial(),
     mesh = new T.Mesh(new T.PlaneGeometry(), mat);
   const draw = () => {
-    const params = new Float32Array(512);
+    const params = ViewParams.create();
     hits.begin(new T.Scene(), new T.PerspectiveCamera(), params, 0);
     hits.sceneLight(light);
     hits.finishLights([], params, new T.PerspectiveCamera());
@@ -118,10 +119,11 @@ test("an RGB-only derivative leaves an independent opacity mask in both ray path
       assert.match(info.fn!.coverageCode!, /o\.opacity = o\.opacity \*/);
       hits.candidates = true;
       hits.assemble();
-      assert.doesNotMatch(hits.coverage, /rtPixelDelta/);
+      // The helpers of the program come along; what counts is that no test uses them.
+      assert.doesNotMatch(hits.coverage, /rtPixelDelta\(hit,[01]u\)/);
       hits.tintedShadows = true;
       hits.assemble();
-      assert.match(hits.coverage, /rtPixelDelta/);
+      assert.match(hits.coverage, /rtPixelDelta\(hit,[01]u\)/);
     }
     assert.deepEqual(info.fn?.used, visibilityOnly ? ["opacityNode"] : ["colorNode", "opacityNode"]);
     assert.deepEqual([...values.slice(0, 3)], [0.25, 0.5, 0.75]);
@@ -252,20 +254,20 @@ test("coverage counts InstancedBufferGeometry including finite, empty and inferr
 test("changing reflection depth recompiles the indirect hit shader only across the single-segment boundary", () => {
   const hits = materials();
   hits.assemble(false,2,1);
-  const single = hits.code;
+  const single = hits.paths!("receivers");
   assert.match(single,/fn indirectSample/);
   assert.match(single,/step \+ 1u < segments && !specularRay/);
   assert.doesNotMatch(single,/!specularRay \|\| step \+ 1u </);
   hits.assemble(false,2,2);
-  const multi = hits.code;
+  const multi = hits.paths!("receivers");
   assert.match(multi,/fn indirectSample/);
   assert.match(multi,/!specularRay \|\| step \+ 1u < 2u/);
   hits.assemble(false,2,4);
-  assert.equal(hits.code,multi);
+  assert.equal(hits.paths!("receivers"),multi);
   hits.assemble(false,2,1);
-  assert.equal(hits.code,single);
+  assert.equal(hits.paths!("receivers"),single);
   hits.assemble(false,1,4);
-  assert.doesNotMatch(hits.code,/fn indirectSample/);
+  assert.doesNotMatch(hits.paths!("receivers"),/fn indirectSample/);
   hits.assemble(false,0,4);
-  assert.doesNotMatch(hits.code,/fn indirectSample/);
+  assert.doesNotMatch(hits.paths!("receivers"),/fn indirectSample/);
 });

@@ -1,4 +1,5 @@
 import type * as THREE from "three/webgpu";
+import { Shader, type Bindable } from "./hybrid-shader.ts";
 
 // Reserve a single sampled binding for overflow, only when a view exceeds
 // the direct texture budget. Fullscreen draws convert sRGB and arbitrary
@@ -13,24 +14,23 @@ export function packedMapLayout(needed: number, hardwareLayers: number) {
   const side = Math.min(256, 8*Math.floor(Math.sqrt(texelBudget/Math.max(1,layers))/8));
   return { limit, layers, side };
 }
-const blit = /* wgsl */ `
+const blit = new Shader("ThreeRT reduce secondary texture", /* wgsl */ `
 struct Vertex { @builtin(position) p: vec4f, @location(0) uv: vec2f }
 @vertex fn vertex(@builtin(vertex_index) i: u32) -> Vertex {
   let uv = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
   return Vertex(vec4f(uv * vec2f(2,-2) + vec2f(-1,1), 0, 1), uv);
 }
-@group(0) @binding(0) var image: texture_2d<f32>;
-@group(0) @binding(1) var linearSampler: sampler;
+@group(0) var image: texture_2d<f32>;
+@group(0) var linearSampler: sampler;
 @fragment fn fragment(v: Vertex) -> @location(0) vec4f {
   return textureSample(image, linearSampler, v.uv);
 }
-`;
+`).blit("vertex", "fragment", ["rgba16float"]);
 
 type Page = { sampler: GPUSampler; layer: number; version: number; source: number };
 
 export class HitTextureArray {
   private array?: GPUTexture;
-  private pipeline?: GPURenderPipeline;
   private readonly pages = new Map<GPUTexture, Page>();
   private readonly free: number[] = [];
   private readonly active = new Set<GPUTexture>();
@@ -67,13 +67,6 @@ export class HitTextureArray {
     this.pages.clear();
     this.free.length = 0;
     for (let i = layers - 1; i >= 0; --i) this.free.push(i);
-    if (this.pipeline) return;
-    const module = this.device.createShaderModule({ code: blit });
-    this.pipeline = this.device.createRenderPipeline({
-      label: "ThreeRT reduce secondary texture", layout: "auto",
-      vertex: { module, entryPoint: "vertex" },
-      fragment: { module, entryPoint: "fragment", targets: [{ format: "rgba16float" }] },
-    });
   }
 
   add(gpu: GPUTexture, image: THREE.Texture, sampler: GPUSampler) {
@@ -84,16 +77,13 @@ export class HitTextureArray {
     const live = image.isRenderTargetTexture || ("isStorageTexture" in image && image.isStorageTexture);
     if (!live && known && known.sampler === sampler && known.version === version && known.source === source) return known.layer;
     const layer = known?.layer ?? this.free.pop()!;
-    const pipeline = this.pipeline!;
-    const group = this.device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [
-      { binding: 0, resource: gpu.createView() }, { binding: 1, resource: sampler },
-    ] });
+    const group = blit.group(this.device, blit.resources<Bindable>({ image: gpu, linearSampler: sampler }));
     const view = this.array!.createView({ dimension: "2d", baseArrayLayer: layer, arrayLayerCount: 1 });
     const encoder = this.encoder ??= this.device.createCommandEncoder();
     const pass = encoder.beginRenderPass({ colorAttachments: [
       { view, loadOp: "clear", clearValue: [0,0,0,0], storeOp: "store" },
     ] });
-    pass.setPipeline(pipeline);
+    pass.setPipeline(blit.pipeline(this.device));
     pass.setBindGroup(0, group);
     pass.draw(3);
     pass.end();
@@ -107,6 +97,6 @@ export class HitTextureArray {
     this.encoder = undefined;
   }
 
-  view() { return this.array!.createView({ dimension: "2d-array" }); }
+  get texture() { return this.array; }
   dispose() { this.array?.destroy(); this.pages.clear(); this.active.clear(); }
 }

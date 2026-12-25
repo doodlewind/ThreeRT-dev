@@ -8,7 +8,7 @@ import { HitTextures } from "../src/hybrid-surface.ts";
 import { reflectionInput, lightUse, packReceiver, receiverRoughness, untracedEnvironment, usesLight, zeroReflection } from "../src/hybrid-receiver.ts";
 import { knownReach } from "../src/hybrid-lights.ts";
 import { rayTracingOptions } from "../src/hybrid-options.ts";
-import { MotionTable } from "../src/hybrid-temporal.ts";
+import { MotionTable } from "../src/hybrid-motion.ts";
 
 test("each material says what it does with the visibility of a light", () => {
   const object = new T.Mesh(), { front, both, raw } = lightUse;

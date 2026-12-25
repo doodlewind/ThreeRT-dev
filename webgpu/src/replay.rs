@@ -177,8 +177,28 @@ struct Packet {
     clears: Vec<u32>,
 }
 
+/// Native work can already reference staging memory of the page. The worker may submit that work as soon as a later job
+/// destroys a resource, and a chunk that is still mapped fails the whole submission. So a packet never leaves with one.
+/// The last encoder of the packet has the chunks mapped again, and the page neither reuses them early nor waits.
+fn close_belt(st: &mut State) {
+    if !mem::take(&mut st.writes.belt_active) {
+        return;
+    }
+    if st.frame.is_none() {
+        if let Some(g) = gpu::get() {
+            frame_encoder(&mut st.frame, g.as_ref());
+        }
+    }
+    let belt = st.writes.belt.as_mut().unwrap();
+    match &st.frame {
+        Some(encoder) => belt.finish_and_recall_on_submit(encoder),
+        None => belt.finish(),
+    }
+}
+
 impl Packet {
     fn take(st: &mut State) -> Self {
+        close_belt(st);
         let mut clears = Vec::new();
         for canvas in st.canvases.iter().flatten() {
             if canvas.current != 0
@@ -771,13 +791,12 @@ fn concurrent(st: &mut State) -> bool {
 }
 
 /// Destroy a resource in order with the commands before it. False where the page has to do that itself.
-pub(crate) fn doom(st: &mut State, g: &Gpu, id: u32, resource: Doomed) -> Result<(), Doomed> {
+pub(crate) fn doom(st: &mut State, id: u32, resource: Doomed) -> Result<(), Doomed> {
     if !st.replay.pending() || st.replay.worker.is_none() || cfg!(target_os = "macos") && matches!(resource, Doomed::Texture(_)) {
         return Err(resource);
     }
     // What the page has recorded for this resource goes first.
     if st.frame.is_some() || !st.finished.is_empty() || st.writes.ops.iter().any(|op| op.0 == id) {
-        finish_belt_later(st, g);
         if !enqueue(st, &mut Vec::new()) {
             return Err(resource);
         }
@@ -792,7 +811,6 @@ pub(crate) fn upload<F: FnOnce(&wgpu::Queue) + Send + 'static>(st: &mut State, g
     if !st.replay.pending() || !concurrent(st) {
         return false;
     }
-    finish_belt_later(st, g);
     let job = Job::Upload(Packet::take(st), Box::new(make()));
     if let Err(job) = st.replay.send(job) {
         let Job::Upload(packet, upload) = *job else {
@@ -810,11 +828,10 @@ pub(crate) fn upload<F: FnOnce(&wgpu::Queue) + Send + 'static>(st: &mut State, g
 
 /// Time a view on the worker. The page goes on recording it meanwhile. Gives the timer back where that isn't possible.
 #[cfg(feature = "ray-query")]
-pub(crate) fn begin_view(st: &mut State, g: &Gpu, id: u32, timer: Box<Timer>) -> Result<(), Box<Timer>> {
+pub(crate) fn begin_view(st: &mut State, id: u32, timer: Box<Timer>) -> Result<(), Box<Timer>> {
     if !concurrent(st) {
         return Err(timer);
     }
-    finish_belt_later(st, g);
     let job = Job::BeginView(Packet::take(st), timer);
     if let Err(job) = st.replay.send(job) {
         let Job::BeginView(packet, timer) = *job else {
@@ -829,9 +846,8 @@ pub(crate) fn begin_view(st: &mut State, g: &Gpu, id: u32, timer: Box<Timer>) ->
 }
 
 #[cfg(feature = "ray-query")]
-pub(crate) fn end_view(st: &mut State, g: &Gpu, id: u32) {
+pub(crate) fn end_view(st: &mut State, id: u32) {
     st.replay.view = None;
-    finish_belt_later(st, g);
     let job = Job::EndView(Packet::take(st), id);
     if let Err(job) = st.replay.send(job) {
         let Job::EndView(packet, _) = *job else {
@@ -846,20 +862,6 @@ pub(crate) fn end_view(st: &mut State, g: &Gpu, id: u32) {
 #[cfg(feature = "ray-query")]
 pub(crate) fn timed_views(st: &State) -> Vec<(u32, Box<Timer>)> {
     st.replay.worker.as_ref().map_or_else(Vec::new, |w| w.views.try_iter().collect())
-}
-
-/// Native work can already reference chunks allocated on the page. Attach their remapping to the last encoder in this
-/// submission, so future writes can proceed without either reusing them early or awaiting a page join.
-fn finish_belt_later(st: &mut State, g: &Gpu) {
-    if st.writes.belt_active {
-        let encoder = frame_encoder(&mut st.frame, g);
-        st.writes
-            .belt
-            .as_mut()
-            .unwrap()
-            .finish_and_recall_on_submit(encoder);
-        st.writes.belt_active = false;
-    }
 }
 
 pub(crate) fn submit(st: &mut State, g: &Gpu, streams: &mut Vec<Vec<u32>>) {
@@ -905,7 +907,6 @@ pub(crate) fn after_submit(
         register(&g.queue, submission);
         return;
     }
-    finish_belt_later(st, g);
     if let Err(register) = enqueue_callback(st, Box::new(register)) {
         let submission = flush_inline(st, g, false);
         register(&g.queue, submission);
@@ -1031,7 +1032,6 @@ pub(crate) fn present(
         }
         return;
     }
-    finish_belt_later(st, g);
     if let Err(frame) = enqueue_present(st, release, Some(frame)) {
         flush_inline(st, g, true);
         if let Some(frame) = frame {
@@ -1128,8 +1128,6 @@ pub(crate) fn flush(st: &mut State) {
     for &id in &release {
         st.slab.resend(id);
     }
-    // Native encoding on the producer can also have used its own staging belt.
-    st.writes.finish_belt();
     let clears = join(st, Job::Flush(packet, release));
     st.replay.progress = Progress::Idle;
     st.replay.sent_clears.clear();
@@ -1147,11 +1145,6 @@ pub(crate) fn flush(st: &mut State) {
     if st.command_words.capacity() == 0 {
         if let Some(words) = st.replay.free_words.pop() {
             st.command_words = words;
-        }
-    }
-    if !gpu::is_lost() {
-        if let Some(belt) = &mut st.writes.belt {
-            belt.recall();
         }
     }
     if let Some(clears) = clears {
@@ -1303,6 +1296,27 @@ mod tests {
         canvas.pending_clear = true;
         st.canvases.push(Some(canvas));
         (st, rx, tx, present_tx)
+    }
+
+    #[test]
+    fn a_packet_leaves_with_its_staging_memory_closed() {
+        let (mut st, rx, _tx, _ptx) = page();
+        let (dev, _queue) = wgpu::Device::noop(&Default::default());
+        let mut frame = dev.create_command_encoder(&Default::default());
+        st.writes.staging = vec![1, 2, 3, 4];
+        st.writes.ops.push((42, 0, 0, 4));
+        encode_writes_device(&mut st, &dev, &mut frame);
+        st.frame = Some(frame);
+        assert!(st.writes.belt_active);
+        assert!(enqueue_one(&mut st, vec![7]).is_ok());
+        assert!(!st.writes.belt_active);
+        // The chunk that the worker holds is out of reach for the next write.
+        let next = st.writes.belt.as_mut().unwrap().allocate(
+            wgpu::BufferSize::new(4).unwrap(),
+            wgpu::BufferSize::new(4).unwrap(),
+        );
+        assert_eq!(next.offset(), 0);
+        assert!(matches!(rx.try_recv(), Ok(Job::SubmitOne(packet, _)) if packet.frame.is_some()));
     }
 
     #[test]

@@ -1,7 +1,18 @@
+/// <reference types="@webgpu/types" />
+import type { Handle, RenderGraph, Resources } from "./hybrid-graph.ts";
+import { historyCoordinates, mirrorHistoryWGSL, previousPoseWGSL } from "./hybrid-history.ts";
+import { errorWGSL, neighbourhoodWGSL, SignalHistory } from "./hybrid-history-filter.ts";
+import type { Batch } from "./hybrid-pipelines.ts";
+import { pixelsWGSL } from "./hybrid-pixels.ts";
+import { probeShareWGSL } from "./hybrid-probes.ts";
+import type { ViewProgram } from "./hybrid-variant.ts";
+
+// What a mirror shows does not move with its surface, and a glossy lobe is noisier than any other light. So the
+// reflections have a filter of their own, where the other signals share one (hybrid-history-filter.ts).
+
 // The auxiliary history follows the radiance sample, not necessarily the
 // receiver. Keep the two log-energy estimates in one word alongside
 // deviation, age and last acceptance. Signed HDR radiance stays in FP16.
-export const reflectionStateBinding = 91;
 
 export const reflectionMoments = /* wgsl */ `
 struct ReflectionMoments {
@@ -39,6 +50,18 @@ fn packMoments(m: ReflectionMoments) -> u32 {
 }
 `;
 
+export const lightRangeWGSL = /* wgsl */ `
+// Average light in a compressed range, where one bright ray cannot outweigh
+// all the others. A strength of one maps the brightest displayed white to a
+// half. Keep the hue, and the sign of a correction to the environment.
+fn compressLight(value: vec3f, strength: f32) -> vec3f {
+  return value/(1.0+strength*dot(abs(value),vec3f(0.2126,0.7152,0.0722)));
+}
+fn expandLight(value: vec3f, strength: f32) -> vec3f {
+  return value/max(1e-3,1.0-strength*dot(abs(value),vec3f(0.2126,0.7152,0.0722)));
+}
+`;
+
 export const reflectionWeights = /* wgsl */ `
 // Keep a faster log-energy estimate even when local motion has shortened
 // the normal window to four frames. Subtracting the two weighted means
@@ -65,16 +88,6 @@ fn reflectionStability(speed: f32) -> f32 {
   return 1.0-smoothstep(0.2,5.0,speed);
 }
 
-// Average light in a compressed range, where one bright ray cannot outweigh
-// all the others. A strength of one maps the brightest displayed white to a
-// half. Keep the hue, and the sign of a correction to the environment.
-fn compressLight(value: vec3f, strength: f32) -> vec3f {
-  return value/(1.0+strength*dot(abs(value),vec3f(0.2126,0.7152,0.0722)));
-}
-fn expandLight(value: vec3f, strength: f32) -> vec3f {
-  return value/max(1e-3,1.0-strength*dot(abs(value),vec3f(0.2126,0.7152,0.0722)));
-}
-
 // Four changes projected onto the centre's colour shift. Subtract one
 // estimated standard error of the mean. A single extreme change then has
 // no evidence of coherent motion. Neighbours cannot justify a larger
@@ -94,9 +107,10 @@ fn reflectionBaseWeight(count: f32, reconstructed: bool, stable: f32, supported:
 
 export const reflectionTemporal = /* wgsl */ `
 ${reflectionMoments}
+${lightRangeWGSL}
 ${reflectionWeights}
-@group(0) @binding(${reflectionStateBinding}) var oldMoments: texture_2d<u32>;
-@group(0) @binding(${reflectionStateBinding+1}) var newMoments: texture_storage_2d<r32uint,write>;
+@group(0) var oldMoments: texture_2d<u32>;
+@group(0) var newMoments: texture_storage_2d<r32uint,write>;
 
 struct ReflectionHistory {
   color: vec4f,
@@ -138,7 +152,7 @@ fn reflectionSample(p: vec2i, q: vec2i, mirror: vec4f, rough: f32, age: f32, mot
   let current = textureLoad(specularIn,p,0);
   let hit = current.w;
   let speed = length(motion);
-  let coord = vec2f(p)+motion+params.jitter.xy-params.jitter.zw;
+  let coord = vec2f(p)+motion+params.jitter-params.previousJitter;
   let surface = previousReflection(coord,q,textureLoad(previousSpecular,q,0));
   let receiver = unpackMoments(textureLoad(oldMoments,q,0).x);
   let valid = hitConfidence(hit,surface.w,rough)*step(1.0,receiver.age);
@@ -273,7 +287,7 @@ fn filterReflections(@builtin(global_invocation_id) gid: vec3u) {
   // Without a history, a difference between neighbours is mostly noise. Only
   // this image compresses it away. The history keeps the light.
   let unsure = max(cold,noise);
-  let compression = params.relight.z*mix(0.1,10.0,cold);
+  let compression = params.exposure*mix(0.1,10.0,cold);
   if (${probes ? "rough >= 0.4 || " : ""}strength < 0.02 || state.age == 0.0 || (center.w <= 0.0 && rough < 0.2)) {
     textureStore(specularOut,p,center);
     return;
@@ -295,7 +309,7 @@ fn filterReflections(@builtin(global_invocation_id) gid: vec3u) {
   // frame, so what remains is fine grain and not a patch.
   let reach = max(2.0,24.0*smoothstep(0.08,0.35,rough)*unsure);
   let taps = select(4,12,strength > 0.35);
-  let turn = 2.0*PI*fract(52.9829189*fract(dot(vec2f(p)+5.588238*(params.radii.w%64.0),vec2f(0.06711056,0.00583715))));
+  let turn = 2.0*PI*fract(52.9829189*fract(dot(vec2f(p)+5.588238*f32(params.frame%64u),vec2f(0.06711056,0.00583715))));
   for (var i = 0; i < taps; i++) {
     // The golden angle spaces the taps evenly at any count.
     let angle = turn+2.3999632*f32(i);
@@ -346,3 +360,159 @@ fn filterReflections(@builtin(global_invocation_id) gid: vec3u) {
   textureStore(specularOut,p,vec4f(value,center.w));
 }
 `;
+
+/** The passes that blend the reflections with their history and, with moments, filter what the picture shows of it. */
+export function reflectionFilterWGSL(view: ViewProgram) {
+  const { deformed, guide, probes, reflectionDenoising: denoised } = view;
+  const adaptive = view.sampling === "adaptive", half = view.grid.reflection === 2;
+  return /* wgsl */ `
+${pixelsWGSL(view)}
+${historyCoordinates}
+${previousPoseWGSL(deformed)}
+${neighbourhoodWGSL}
+@group(0) var oldGuide: texture_2d<u32>;
+// The light of this frame. The diffuse one has the roughness in alpha, and the specular one the distance of the hit.
+@group(0) var diffuseIn: texture_2d<f32>;
+@group(0) var specularIn: texture_2d<f32>;
+@group(0) var previousSpecular: texture_2d<f32>;
+@group(0) var specularOut: texture_storage_2d<rgba16float, write>;
+${mirrorHistoryWGSL(guide, denoised)}
+${denoised ? reflectionTemporal : ""}
+${probes ? probeShareWGSL : ""}
+${adaptive ? /* wgsl */ `@group(0) var previousDiffuse: texture_2d<f32>;
+@group(0) var reflectionErrorOut: texture_storage_2d<r32uint, write>;
+${errorWGSL}` : ""}
+// The new reflection, and in alpha how far it agrees with its history.
+fn blendReflection(p: vec2i, q: vec2i, last: vec4f, weight: f32, broad: f32, sharp: f32) -> vec4f {
+  const dark = 0.006;
+  let value = textureLoad(specularIn,p,0);
+  if (weight <= 0.0) { return vec4f(value.rgb,0.0); }
+  let difference = value.rgb-last.rgb;
+  let contrast = dot(difference,difference);
+  // A changing reflection can move independently of the reflector.
+  let moves = max(sharp,select(0.0,1.0,lightMoves()));
+  let reactive = moves > 0.0 && contrast > 1e-5;${denoised ? `
+  // Motion tightens the history bounds, but the current samples still
+  // share a ray footprint. Estimate changes across it even during a pan.
+  let lobe = 1.0-sharp;` : ""}
+  // Adjacent resolved pixels share nearly all the same rays. For broad
+  // lobes use the radius of the spatial kernel to estimate the range of
+  // current light.
+  let jump = 1 + i32(round(${denoised ? "max(broad,lobe)" : "broad"} * f32(2*reflectionStride-1)));
+  let near = neighbourhood(specularIn,previousSpecular,p,q,value,jump,dark,reactive);
+  let old = withinReach(last,near,dark,broad,vec4f(0));
+  var kept = weight;
+  var trust = 1.0;
+  if (reactive) {
+    // Opposing errors cancel under sampling noise. A coherent shift
+    // across the same taps indicates stale radiance, even for equal
+    // luminance color changes or transparent layers at a fixed depth.
+    let change = near.change[0]+near.change[1]+near.change[2]+near.change[3];
+    ${denoised ? "var" : "let"} shift = max(0.0,dot(difference,change.rgb*0.25))*inverseSqrt(contrast);${denoised ? `
+    let centerShift = sqrt(contrast);
+    var projectedSquare = 0.0;
+    for (var i = 0; i < 4; i++) {
+      let projection = dot(difference,near.change[i].rgb);
+      projectedSquare += projection*projection;
+    }
+    shift = reflectionShift(shift,0.25*projectedSquare/contrast,centerShift,lobe);
+    // A moving reflected feature can be far outside the receiver's
+    // motion bounds. Shorten the radiance tail towards four observations
+    // only when the centre and its neighbours agree on a relative shift.
+    // The reprojection can still be valid, so keep the variance history.
+    if (weight > 0.75) {
+      let meanLevel = 0.5*(length(value.rgb)+length(last.rgb))+dark;
+      let lag = smoothstep(0.125,0.5,min(shift,centerShift)/meanLevel);
+      kept = mix(weight,0.75,lag);
+    }` : ""}${denoised && half ? `
+    // A broad reflection has already discounted the variation of stochastic
+    // coverage using its observed scatter. Applying both allowances leaves trails.` : ""}
+    trust -= moves*colorTrust(shift,value.rgb,last.rgb,near,${!half ? "0.0" : denoised ? "1.0-lobe" : "1.0"});
+  }
+  return vec4f(mix(value.rgb,old.rgb,kept*trust),trust);
+}
+
+@compute @workgroup_size(8,8)
+fn accumulateReflections(@builtin(global_invocation_id) id: vec3u) {
+  let size = textureDimensions(velocity);
+  if (any(id.xy >= size)) { return; }
+  let p = vec2i(id.xy);
+  let motion = textureLoad(velocity,p,0);
+  let age = min(motion.z,params.reflectionAge);
+  let q = historyPixel(p,size,motion.xy);
+  let value = textureLoad(specularIn,p,0);
+  let rough = textureLoad(diffuseIn,p,0).a;
+  // Keep the original tight bounds on fast motion and smooth mirrors.
+  let stable = 1.0 - smoothstep(0.2,5.0,length(motion.xy));
+  let broad = smoothstep(0.06,0.34,rough) * stable;
+  let sharp = 1.0-smoothstep(MIRROR_WIDTH,0.17,rough);
+  // In a half-rate view only one phase in four has a ray centred on
+  // this pixel. Trust an established, stationary footprint longer. A
+  // rejected guide always starts at age one with zero weight.
+  let warm = ${half ? "0.5" : "0.0"}*stable*smoothstep(4.0,10.0,age);
+  let weight = historyWeight(age,0.94);
+  let mirror = mirrorHistory(p,q,size,weight+(1.0-weight)*warm,motion.xy);
+  ${denoised ? `let history = reflectionSample(p,q,mirror,rough,age,motion.xy);
+  let source = history.pixel;
+  let last = history.color;
+  let kept = history.weight;` : `let source = vec2i(floor(mirror.xy+0.5));
+  var last = textureLoad(previousSpecular,source,0);
+  if (sharp > 0.0 && mirror.z > 0.0) { last = previousReflection(mirror.xy,source,last); }
+  let kept = mirror.z;`}
+  ${probes ? "var" : "let"} light = blendReflection(p,source,last,kept,broad,sharp);
+  ${probes ? `if (rough >= 0.4) {
+    // The probes light a lobe this broad. A surface that was smooth has a history of rays, and shows a sharp image.
+    let before = textureLoad(previousSpecular,q,0);
+    let part = probeShare(textureLoad(diffuseIn,p,0),age);
+    light = vec4f(mix(before.rgb,value.rgb,select(1.0,part,before.w < 0.0)),light.w);
+  }` : ""}
+  ${denoised ? "let moments = updateReflection(p,history,age,light.w,rough);" : ""}
+  ${adaptive ? `// Newly disoccluded or unstable highlights should not have to wait for the average of the errors to catch up.
+  let before = u32(textureLoad(previousDiffuse,q,0).a) >> 5u;
+  let error = nextError(before,value.rgb,textureLoad(previousSpecular,source,0).rgb,min(age,params.diffuseAge),${denoised ? "reflectionRisk(moments)" : "0.0"});
+  textureStore(reflectionErrorOut,p,vec4u(error,0,0,0));` : ""}
+  // Reprojection needs the current hit distance, never a trail of old depths.
+  textureStore(specularOut,p,vec4f(light.rgb,value.w));
+}
+${denoised ? reflectionSpatial(guide, probes) : ""}
+`;
+}
+
+/** The reflections as the last frame left them, with the moments of their light. */
+export class ReflectionHistory extends SignalHistory {
+  private readonly moments: GPUTexture[] = [];
+
+  constructor(device: GPUDevice) { super(device, "specular light"); }
+
+  /** Those of the last frame that was drawn. */
+  get state(): GPUTexture | undefined { return this.moments[0]; }
+
+  get bytes() { return this.moments.reduce((sum, { width, height }) => sum + width * height * 4, 0); }
+
+  /** Blends the reflections of this frame in `specularIn` with the history into `output`. */
+  record(graph: RenderGraph, { accumulateReflections, filterReflections }: Batch, resources: Resources,
+    surfaces: Handle<GPUTexture>, output: Handle<GPUTexture>) {
+    const { width, height } = output.resource!, x = Math.ceil(width / 8), y = Math.ceil(height / 8);
+    const previousSpecular = this.last(graph, output), table: Resources = { ...resources, previousSpecular, specularOut: output };
+    if (filterReflections) {
+      for (const i of [0, 1]) this.moments[i] ??= this.device.createTexture({
+        size: [width, height], format: "r32uint", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING,
+      });
+      table.oldMoments = graph.import("last reflection moments", this.moments[0]);
+      table.newMoments = graph.import("reflection moments", this.moments[1]);
+      this.moments.reverse();
+    }
+    graph.addDispatch(accumulateReflections!, table, x, y);
+    graph.addTextureCopy(output, previousSpecular);
+    if (filterReflections) graph.addDispatch(filterReflections, { ...table, oldGuide: surfaces, oldMoments: table.newMoments }, x, y);
+  }
+
+  /** Goes on from moments that were resampled to a new size. */
+  resume(state: GPUTexture) { this.moments.push(state); }
+
+  override release() {
+    super.release();
+    for (const texture of this.moments) texture.destroy();
+    this.moments.length = 0;
+  }
+}

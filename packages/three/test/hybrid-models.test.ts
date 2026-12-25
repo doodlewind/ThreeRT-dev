@@ -9,11 +9,12 @@ import { physicalProperties, propertyFloats } from "../src/hybrid-physical.ts";
 import { MaterialLights } from "../src/hybrid-lights.ts";
 import { HybridInspector } from "../src/hybrid-diagnostics.ts";
 import { BounceMaterials } from "../src/hybrid-bounce.ts";
-import { MotionTable } from "../src/hybrid-temporal.ts";
+import { MotionTable } from "../src/hybrid-motion.ts";
 import { compileParticles } from "../src/hybrid-particles.ts";
 import { compileVolume } from "../src/hybrid-volumes.ts";
 import { Line2 } from "three/addons/lines/webgpu/Line2.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
+import { ViewParams } from "../src/hybrid-view.ts";
 
 const slots = (m: T.Material) => Object.keys(m).filter(k=>k.endsWith("Node")).sort();
 const scatter = ["thicknessColorNode","thicknessDistortionNode","thicknessAmbientNode",
@@ -194,7 +195,7 @@ test("line, particle and volume slots need the corresponding hit context",()=>{
 
 test("the scene list covers non-shadow lights and extra hemispheres alongside material-local lists",()=>{
   const lists=new MaterialLights();
-  const params=new Float32Array(64);
+  const params=ViewParams.create();
   const sun=new T.DirectionalLight();
   sun.castShadow=true;
   const fill=new T.PointLight();
@@ -204,18 +205,18 @@ test("the scene list covers non-shadow lights and extra hemispheres alongside ma
   lists.scene.push(ambient,sky,sun);
   lists.finishScene([sun],params,new T.PerspectiveCamera());
   assert.equal(lists.rows.bytes,0);
-  assert.deepEqual([...params.slice(52,60)],[2.5,2.5,2.5,0,.5,.5,.5,0]);
-  lists.begin();params.fill(0);
+  assert.deepEqual([...params.skyLight,...params.groundLight,params.lightList],[2.5,2.5,2.5,.5,.5,.5,0]);
+  lists.begin();params.lightList=0;
   lists.scene.push(fill,sun,ambient,sky);
   lists.finishScene([sun],params,new T.PerspectiveCamera());
-  assert.equal(params[55],1);
+  assert.equal(params.lightList,1);
   assert.equal(lists.rows.bytes,5*16*4);
-  lists.begin();params.fill(0);
+  lists.begin();params.lightList=0;
   lists.scene.push(sky,new T.HemisphereLight());
   lists.finishScene([],params,new T.PerspectiveCamera());
-  assert.equal(params[55],1);
+  assert.equal(params.lightList,1);
   assert.equal(lists.rows.bytes,4*16*4);
-  lists.begin();params.fill(0);
+  lists.begin();params.lightList=0;
   lists.scene.push(new T.RectAreaLight());
   lists.finishScene([],params,new T.PerspectiveCamera());
   assert.deepEqual(lists.sceneMissing,[]);
@@ -227,7 +228,7 @@ test("the scene list covers non-shadow lights and extra hemispheres alongside ma
 test("only the scene list has a light grid, and its cells follow the usual range of a light",()=>{
   const grid=(...ranges:number[])=>{
     const lists=new MaterialLights();
-    const params=new Float32Array(64);
+    const params=ViewParams.create();
     const rows:Float32Array[]=[];
     const set=lists.rows.set.bind(lists.rows);
     lists.rows.set=(slot,row)=>{rows[slot]=row.slice();set(slot,row);};
@@ -237,11 +238,11 @@ test("only the scene list has a light grid, and its cells follow the usual range
     lists.scene.push(...ranges.map(range=>new T.PointLight(0xffffff,1,range)),new T.HemisphereLight());
     lists.finishScene([],params,new T.PerspectiveCamera());
     // Rays that hit nothing only read the hemisphere lights, so those are first.
-    const header=rows[params[55]!]!, local=rows[own.offset]!;
+    const header=rows[params.lightList]!, local=rows[own.offset]!;
     assert.deepEqual([local[3],local[9],local[10]],[2,0,1]);
     assert.equal(rows[own.offset+1]![3],-1);
-    assert.equal(rows[params[55]!+1]![3],-1);
-    assert.equal(rows[0]![0],params[55]);
+    assert.equal(rows[params.lightList+1]![3],-1);
+    assert.equal(rows[0]![0],params.lightList);
     assert.equal(header[8],lists.rows.capacity*4);
     assert.ok(lists.rows.extent>=lists.rows.bytes+lists.rows.tail);
     return {width:header[7]!,stride:header[9],endless:header[11]};
@@ -260,7 +261,7 @@ test("missing model inputs and unsupported lighting cannot silently claim full s
   const inspector=new HybridInspector();
   const geometry=new T.PlaneGeometry();
   const inspect=(m:T.Material,light?:T.Light)=>{
-    const params=new Float32Array(512);
+    const params=ViewParams.create();
     inspector.begin();
     hits.begin(new T.Scene(),new T.PerspectiveCamera(),params,0);
     if (light) hits.sceneLight(light);

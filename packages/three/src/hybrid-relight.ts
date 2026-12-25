@@ -1,20 +1,9 @@
 import * as T from "three/webgpu";
 import { LightWriter } from "./hybrid-lights.ts";
+import { Light, regionCapacity, type ViewParams } from "./hybrid-view.ts";
 
 // The previous frame's region matters as much as the new one when a lamp
 // moves away. Overflow is conservative: a full cut, never a dropped lamp.
-export const regionStart = 152;
-export const regionCapacity = 16;
-export const historyControl = regionStart + 4 + 4 * regionCapacity;
-export const gainStart = historyControl + 4;
-export const regionFloats = gainStart + 4 - regionStart;
-export const regionFields = /* wgsl */ `
-  relight: vec4f, // regions, any light moved, display exposure, moving regions
-  regions: array<vec4f,${regionCapacity}>,
-  historyValid: vec4f, // xyz = history weight limit per shadow channel, w = previous view transform
-  gain: vec4u, // the texel of an exposure meter, in half floats
-`;
-
 type Finite = T.PointLight | T.SpotLight;
 const finite = (l: T.Light): l is Finite =>
   (l instanceof T.PointLight || l instanceof T.SpotLight) && l.distance > 0 && Number.isFinite(l.distance);
@@ -25,7 +14,7 @@ export const regionWGSL = /* wgsl */ `
 // the whole headlight cone from scratch every frame.
 fn localAge(pos: vec3f, age: u32) -> u32 {
   var result = age;
-  for (var i = 0u; i < u32(params.relight.x); i++) {
+  for (var i = 0u; i < params.regionCount; i++) {
     let r = params.regions[i];
     let d = pos-r.xyz;
     if (dot(d,d) <= r.w*r.w) {
@@ -102,97 +91,96 @@ export class MotionRegions {
     else { this.include(old); this.include(next); }
   }
 
-  append(params: Float32Array, offset: number) {
-    let size = offset;
+  /** Adds them after the regions of the lights. The number of those that had room. */
+  append(params: ViewParams) {
+    const first = params.regionCount;
     for (let i=0; i<this.count; i++) {
-      if (size === regionCapacity) { this.incomplete = true; break; }
-      const at = regionStart + 4 + 4*size++;
-      const sphere = this.items[i];
-      sphere.center.toArray(params,at);
-      params[at+3] = -sphere.radius;
+      if (params.regionCount === regionCapacity) { this.incomplete = true; break; }
+      const sphere = this.items[i], at = 4*params.regionCount++;
+      sphere.center.toArray(params.regions,at);
+      params.regions[at+3] = -sphere.radius;
     }
-    params[regionStart] = size;
-    params[regionStart+3] = size-offset;
-    if (this.incomplete) params[regionStart+1] = 1;
+    if (this.incomplete) params.lightChanged = 1;
+    return params.regionCount-first;
   }
 }
 
-type State = { frame: number; row: Float32Array };
-function visible(row: Float32Array) {
-  return Math.max(row[4],row[5],row[6]) > 0.005;
+type State = { frame: number; light: Light };
+function peak({ color }: Light) {
+  return Math.max(color[0],color[1],color[2]);
 }
-function length(a: Float32Array, b: Float32Array, i: number) {
-  return Math.hypot(a[i]-b[i], a[i+1]-b[i+1], a[i+2]-b[i+2]);
+function visible(light: Light) {
+  return peak(light) > 0.005;
+}
+function length(a: Float32Array, b: Float32Array) {
+  return Math.hypot(a[0]-b[0], a[1]-b[1], a[2]-b[2]);
 }
 
 export class LightRegions {
   private readonly lights = new Map<number,State>();
-  private readonly scratch = new Float32Array(16);
+  private readonly scratch = Light.create();
   private readonly writer = new LightWriter();
   private frame = 0;
-  private count = 0;
   overflow = false;
   // A snapshot of the finite, pose-dependent part of scene lighting.
   // Leave unbounded sources and environment changes to LightHistory.
   handles = finite;
 
-  private add(params: Float32Array, row: Float32Array, hard: boolean, margin = 0) {
-    if (!visible(row)) return;
-    const radius = row[8] + margin;
-    if (this.count >= regionCapacity || !Number.isFinite(radius)) {
+  private add(params: ViewParams, light: Light, hard: boolean, margin = 0) {
+    if (!visible(light)) return;
+    const radius = light.range + margin;
+    if (params.regionCount >= regionCapacity || !Number.isFinite(radius)) {
       this.overflow = true;
       return;
     }
-    const i = regionStart + 4 + 4 * this.count++;
-    params[i] = row[0]; params[i+1] = row[1]; params[i+2] = row[2];
-    params[i+3] = hard ? radius : -radius;
+    const at = 4 * params.regionCount++;
+    params.regions.set(light.position, at);
+    params.regions[at+3] = hard ? radius : -radius;
   }
 
-  update(params: Float32Array, lights: readonly T.Light[], writer = this.writer, emission = false) {
-    this.count = 0;
+  update(params: ViewParams, lights: readonly T.Light[], writer = this.writer, emission = false) {
+    params.regionCount = 0;
     this.overflow = false;
     this.frame++;
-    const row = this.scratch;
+    const now = this.scratch;
     for (const lamp of lights) {
       if (!finite(lamp)) continue;
-      row.fill(0);
-      row[15] = writer.write(lamp,row,0,4,8,12);
+      writer.write(lamp,now);
       const state = this.lights.get(lamp.id);
       if (!state) {
-        this.lights.set(lamp.id,{ frame:this.frame, row:row.slice() });
-        this.add(params,row,true);
+        this.lights.set(lamp.id,{ frame:this.frame, light:Light.copy(now) });
+        this.add(params,now,true);
         continue;
       }
-      const old = state.row;
+      const old = state.light;
       state.frame = this.frame;
-      const move = length(row,old,0);
-      const size = Math.max(row[8],old[8]);
-      const aim = length(row,old,12);
-      const power = length(row,old,4);
-      const peak = Math.max(row[4],row[5],row[6],old[4],old[5],old[6]);
-      const hard = visible(row) !== visible(old) || power > 0.03 + 0.25*peak ||
+      const move = length(now.position,old.position);
+      const size = Math.max(now.range,old.range);
+      const aim = length(now.direction,old.direction);
+      const power = length(now.color,old.color);
+      const most = Math.max(peak(now),peak(old));
+      const hard = visible(now) !== visible(old) || power > 0.03 + 0.25*most ||
         move > 0.12*size || aim > 0.15 ||
-        Math.abs(row[8]-old[8]) > 0.15*size || Math.abs(row[9]-old[9]) > 0.2 ||
-        Math.abs(row[10]-old[10]) > 0.03 || Math.abs(row[11]-old[11]) > 0.03 ||
-        Math.abs(row[7]-old[7]) > 0.12 || Math.abs(row[15]-old[15]) > 0.002 + 0.25*Math.max(row[15],old[15]);
-      if (hard || move > 0.001*size || aim > 0.003 || power > 0.02 + 0.065*peak) {
-        if (!visible(row)) this.add(params,old,true);
+        Math.abs(now.range-old.range) > 0.15*size || Math.abs(now.decay-old.decay) > 0.2 ||
+        Math.abs(now.outerCone-old.outerCone) > 0.03 || Math.abs(now.innerCone-old.innerCone) > 0.03 ||
+        Math.abs(now.shadow-old.shadow) > 0.12 || Math.abs(now.radius-old.radius) > 0.002 + 0.25*Math.max(now.radius,old.radius);
+      if (hard || move > 0.001*size || aim > 0.003 || power > 0.02 + 0.065*most) {
+        if (!visible(now)) this.add(params,old,true);
         else if (move > size * 0.25) {
           this.add(params,old,true);
-          this.add(params,row,true);
-        } else this.add(params,row,hard,move + size - row[8]);
+          this.add(params,now,true);
+        } else this.add(params,now,hard,move + size - now.range);
       }
-      old.set(row);
+      Light.set(old,now);
     }
     for (const [id, state] of this.lights) {
       if (state.frame === this.frame) continue;
-      this.add(params,state.row,true);
+      this.add(params,state.light,true);
       this.lights.delete(id);
     }
-    params[regionStart] = this.count;
     // Emission can affect a distant mirror. Reject old radiance where
     // coherent image-space changes are observed, not at every pixel.
-    params[regionStart+1] = emission ? 1 : 0;
+    params.lightChanged = Number(emission);
     return this.overflow;
   }
 }

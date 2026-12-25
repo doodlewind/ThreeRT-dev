@@ -4,57 +4,58 @@ import * as T from "three/webgpu";
 import { LightWriter, type DirectLight } from "../src/hybrid-lights.ts";
 import { EmissionHistory, writeEnvironmentTint } from "../src/hybrid-light-history.ts";
 import { TemporalFilter } from "../src/hybrid-temporal.ts";
+import { Light, ViewParams } from "../src/hybrid-view.ts";
 
 function view(tracedSky = false) {
-  const filter = new TemporalFilter(12);
+  const filter = new TemporalFilter({} as GPUDevice, 12);
   const scene = new T.Scene();
   const camera = new T.PerspectiveCamera();
-  const params = new Float32Array(152);
+  const params = ViewParams.create();
   const writer = new LightWriter();
   filter.lighting.writer = writer;
   let sequence = 0;
   function frame(selected: DirectLight[] = [], lights?: T.Light[]) {
     selected.forEach((light, i) => {
-      params[28+i] = writer.write(light, params, 16 + 4*i, 40 + 4*i, 72 + 4*i, 84 + 4*i);
+      writer.write(light, params.lights[i]);
     });
-    params[96] = scene.environment ? 1 : 0;
+    params.environment = scene.environment ? 1 : 0;
     writeEnvironmentTint(params, scene, tracedSky);
     const age = filter.prepare(params, scene, camera, null, selected, lights);
-    assert.equal(params[145], Number(age > 1));
+    assert.equal(params.hasHistory, Number(age > 1));
     // A lighting cut invalidates accumulated light without restarting
     // the sample sequence. A moving light must still visit all four cells.
-    assert.equal(params[31], sequence);
-    assert.equal(params[147], [0, 3, 1, 2][sequence % 4]);
+    assert.equal(params.frame, sequence);
+    assert.equal(params.phase, [0, 3, 1, 2][sequence % 4]);
     sequence++;
     return age;
   }
-  return { frame, scene, writer };
+  return { frame, params, scene, writer };
 }
 
 test("individual light sizes use path units and restore the pass default", () => {
   const writer = new LightWriter();
   writer.defaultRadius = 0.13;
-  const data = new Float32Array(16);
-  const disk = (light: DirectLight) => writer.write(light, data, 0, 4, 8, 12);
+  const row = Light.create();
+  const disk = (light: DirectLight) => { writer.write(light, row); return row.radius; };
   const sun = new T.DirectionalLight();
   sun.userData.radius = 10;
-  assert.equal(disk(sun), 0.13);
+  assert.equal(disk(sun), Math.fround(0.13));
   sun.userData.angularDiameter = 0.5357;
-  assert.ok(Math.abs(disk(sun) - Math.tan(T.MathUtils.degToRad(0.5357/2))) < 1e-12);
+  assert.ok(Math.abs(disk(sun) - Math.tan(T.MathUtils.degToRad(0.5357/2))) < 1e-9);
   for (const invalid of [-1, 180, NaN, Infinity, "0"]) {
     sun.userData.angularDiameter = invalid;
-    assert.equal(disk(sun), 0.13);
+    assert.equal(disk(sun), Math.fround(0.13));
   }
   for (const lamp of [new T.PointLight(), new T.SpotLight()]) {
     lamp.userData.angularDiameter = 8;
     for (const size of [0.02, 0, 2]) {
       lamp.userData.radius = size;
-      assert.equal(disk(lamp), size);
+      assert.equal(disk(lamp), Math.fround(size));
     }
     lamp.userData.radius = -1;
-    assert.equal(disk(lamp), 0.13);
+    assert.equal(disk(lamp), Math.fround(0.13));
     delete lamp.userData.radius;
-    assert.equal(disk(lamp), 0.13);
+    assert.equal(disk(lamp), Math.fround(0.13));
   }
 });
 
@@ -69,6 +70,34 @@ test("abrupt changes to the sun's disk reset history, smooth changes converge", 
   sun.userData.angularDiameter = 12;
   assert.equal(frame(lights), 1);
   assert.equal(frame(lights), 2);
+});
+
+test("a panel or a sky that jumps, turns or grows resets history, a slow one converges", () => {
+  const { frame } = view();
+  const panel = new T.RectAreaLight(0xffffff, 5, 2, 1);
+  const sky = new T.HemisphereLight(0x8899ff, 0x443322, 1);
+  const lights = [panel, sky];
+  const step = () => frame([], lights);
+  assert.equal(step(), 1);
+  assert.equal(step(), 2);
+  for (const edit of [() => panel.position.set(0, 9, 0), () => panel.rotation.x = Math.PI / 2, () => panel.rotation.z = Math.PI / 2,
+    () => panel.width = 6, () => sky.position.set(1, 0, 0)]) {
+    edit();
+    assert.equal(step(), 1);
+    assert.equal(step(), 2);
+  }
+  for (let i = 3; i < 12; i++) {
+    panel.position.x += 0.2;
+    panel.rotation.y += 0.05;
+    panel.width *= 1.03;
+    sky.position.y += 0.1;
+    assert.equal(step(), i);
+  }
+  panel.intensity = 0;
+  assert.equal(step(), 1);
+  // An unlit panel can go wherever it wants.
+  panel.position.set(50, 0, 0);
+  assert.equal(step(), 2);
 });
 
 test("time-of-day cuts invalidate shadows, motion and reuse even with stable light IDs", () => {
@@ -123,11 +152,10 @@ test("a sky swap, an intensity cut, or a large sky rotation resets history once"
   assert.equal(frame(), 2);
 });
 
-test("sky tint uses only the three spare words and stays neutral for invalid or additive inputs", () => {
+test("sky tint stays neutral for invalid or additive inputs", () => {
   const scene = new T.Scene();
-  const params = new Float32Array(152).fill(9);
-  const previous = params.slice();
-  const channels = () => [params[103],params[107],params[111]];
+  const params = ViewParams.create();
+  const channels = () => [...params.environmentTint];
   scene.userData.threeRTEnvironmentTint = new T.Color(0,0.5,2);
   writeEnvironmentTint(params, scene, true);
   assert.deepEqual(channels(), [0,0.5,2]);
@@ -139,8 +167,6 @@ test("sky tint uses only the three spare words and stays neutral for invalid or 
     writeEnvironmentTint(params, scene, true);
     assert.deepEqual(channels(), [1,1,1]);
   }
-  for (const index of [103,107,111]) previous[index] = 1;
-  assert.deepEqual(params, previous);
 });
 
 test("a traced sky follows in-place tint edits and tests the combined radiance for cuts", () => {
@@ -271,7 +297,7 @@ test("lamps outside the shadow slots follow parent transforms, targets and sourc
 
 test("point and spot range, falloff and cone cuts work with and without a shadow slot", () => {
   for (const primary of [true, false]) {
-    const { frame } = view();
+    const { frame, params } = view();
     const lamp = new T.PointLight(0xffcc77, 18, 0);
     const spot = new T.SpotLight(0xffffff, 32, 20, 0.6, 0.1);
     const lights = [lamp, spot];
@@ -284,16 +310,23 @@ test("point and spot range, falloff and cone cuts work with and without a shadow
     assert.equal(render(), 1);
     lamp.decay = 1;
     assert.equal(render(), 1);
-    spot.distance = 2;
+    // A light with an end only restarts what it reaches.
+    let age = 1;
+    for (const change of [() => { spot.distance = 2; }, () => { spot.angle = 0.4; }, () => { spot.penumbra = 0.9; }]) {
+      change();
+      assert.equal(render(), ++age);
+      assert.equal(params.regionCount, 1);
+    }
+    spot.distance = 0;
     assert.equal(render(), 1);
-    spot.angle = 0.12;
-    assert.equal(render(), 1);
-    spot.penumbra = 0.9;
-    assert.equal(render(), 1);
+    for (const change of [() => { spot.angle = 0.9; }, () => { spot.penumbra = 0.1; }]) {
+      change();
+      assert.equal(render(), 1);
+      assert.equal(params.regionCount, 0);
+    }
     for (let i = 0; i < 16; i++) {
       spot.target.position.x += 0.01;
       spot.angle += 0.001;
-      spot.distance += 0.05;
       lamp.position.x += 0.1;
       assert.equal(render(), Math.min(12, i + 2));
     }

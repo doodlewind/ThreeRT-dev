@@ -1,7 +1,8 @@
 /// <reference types="@webgpu/types" />
 import { reflectionAngular } from "../../packages/three/src/hybrid-history.ts";
 import { reflectionPdfWGSL } from "../../packages/three/src/hybrid-emitter-sampling.ts";
-import { reflectionMoments, reflectionWeights } from "../../packages/three/src/hybrid-reflection-filter.ts";
+import { lightRangeWGSL, reflectionMoments, reflectionWeights } from "../../packages/three/src/hybrid-reflection-filter.ts";
+import { RenderGraph } from "../../packages/three/src/hybrid-graph.ts";
 import { TemporalUpscale } from "../../packages/three/src/hybrid-upscale.ts";
 import type { ViewTiming } from "../../packages/three/src/hybrid-resolution.ts";
 
@@ -11,6 +12,7 @@ declare const __native: { sys: { exit(code: number): void } };
 async function checkReflectionWeights(device: GPUDevice, read: GPUBuffer) {
   const module = device.createShaderModule({ code: `
 ${reflectionMoments}
+${lightRangeWGSL}
 ${reflectionWeights}
 ${reflectionPdfWGSL}
 ${reflectionAngular}
@@ -131,7 +133,7 @@ async function main() {
   const output = device.createTexture({ size: [4, 4], format: "rgba16float",
     usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC });
   const read = device.createBuffer({ size: 4 * 256, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-  const upscale = new TemporalUpscale(device);
+  const upscale = new TemporalUpscale(new RenderGraph(device));
   const fill = (texture: GPUTexture, pixel: number[]) => device.queue.writeTexture(
     { texture }, new Uint16Array([...pixel, ...pixel, ...pixel, ...pixel]), { bytesPerRow: 16 }, [2, 2]);
 
@@ -140,9 +142,9 @@ async function main() {
   const one = 0x3c00;
   fill(motion, [0, 0, 0x4800, 0]);
   fill(color, [one, 0, 0, one]);
-  upscale.resolve(color, motion, output, -0.25, -0.25, true);
+  upscale.resolve({ frame: 1, color, motion, output, dx: -0.25, dy: -0.25, reset: true });
   fill(color, [0, one, 0, one]);
-  upscale.resolve(color, motion, output, 0.25, -0.25, false);
+  upscale.resolve({ frame: 2, color, motion, output, dx: 0.25, dy: -0.25, reset: false });
   const encoder = device.createCommandEncoder();
   encoder.copyTextureToBuffer({ texture: output }, { buffer: read, bytesPerRow: 256 }, [4, 4]);
   device.queue.submit([encoder.finish()]);

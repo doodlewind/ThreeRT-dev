@@ -2,19 +2,17 @@
 // energy, not just their IDs. Compare consecutive frames (never the oldest
 // accumulated frame), so a slow orbit or a fade can keep converging.
 import * as T from "three/webgpu";
-import { gradientStart,writeGradient } from "./hybrid-environment.ts";
+import { writeGradient } from "./hybrid-environment.ts";
 import type { LightRegions } from "./hybrid-relight.ts";
 import { isDirectLight, LightWriter } from "./hybrid-lights.ts";
+import { Light, type ViewParams } from "./hybrid-view.ts";
 
-// The rotation is a padded 3x3 starting at word 100. Fill its three spare
-// words after gather, even without a temporal pass.
-export function writeEnvironmentTint(params: Float32Array, scene: T.Scene, tracedSky: boolean) {
+export function writeEnvironmentTint(params: ViewParams, scene: T.Scene, tracedSky: boolean) {
   writeGradient(params,scene,tracedSky);
   const c = tracedSky ? scene.userData.threeRTEnvironmentTint as T.Color | undefined : undefined;
   const valid = c?.isColor && Math.min(c.r,c.g,c.b) >= 0 && Number.isFinite(Math.fround(Math.max(c.r,c.g,c.b)));
-  params[103] = valid ? c.r : 1;
-  params[107] = valid ? c.g : 1;
-  params[111] = valid ? c.b : 1;
+  if (valid) c.toArray(params.environmentTint);
+  else params.environmentTint.fill(1);
 }
 
 // Compare the whole RGB vector. Adding a tiny blue component to a bright
@@ -76,6 +74,7 @@ export class LightHistory {
   private readonly radiance = new T.Color(0);
   private readonly rotation = new T.Quaternion();
   private readonly next = new T.Quaternion();
+  private readonly light = Light.create();
   private readonly extra = new Float32Array(16);
   writer?: LightWriter;
 
@@ -93,26 +92,27 @@ export class LightHistory {
 
   // Use the same world-space light representation for primary shadows and
   // secondary rays. The latter also see lights outside the three shadow slots.
-  private source(light: T.Light, data: Float32Array, at: number, power: number, aim: number, radius: number) {
+  private source(light: T.Light, data: Light) {
     const local = light instanceof T.PointLight || light instanceof T.SpotLight;
     // A sun can hand its slot to a dark moon at the horizon. Record its new
     // pose without invalidating the view until its energy changes abruptly.
-    const dark = data[power]**2 + data[power+1]**2 + data[power+2]**2 < 0.05**2;
-    this.vector(data[at], data[at+1], data[at+2], dark ? Infinity : local ? 4 : 0.35);
+    const { color, position, direction, radius } = data;
+    const dark = color[0]**2 + color[1]**2 + color[2]**2 < 0.05**2;
+    this.vector(position[0], position[1], position[2], dark ? Infinity : local ? 4 : 0.35);
     this.vector(radius, 0, 0, dark ? Infinity : 0.005, 0.45);
-    this.vector(data[power+3], local ? light.decay : 0, 0, dark ? Infinity : 0.35);
+    this.vector(data.shadow, local ? light.decay : 0, 0, dark ? Infinity : 0.35);
     if (local) {
       // Zero is unlimited. A change between a finite range and zero is
       // significant even when the scene is authored in very small units.
       this.vector(light.distance, 0, 0, dark ? Infinity : 0, 0.45);
     }
     if (light instanceof T.SpotLight) {
-      this.vector(data[aim], data[aim+1], data[aim+2], dark ? Infinity : 0.35);
+      this.vector(direction[0], direction[1], direction[2], dark ? Infinity : 0.35);
       this.vector(light.angle, light.angle * (1-light.penumbra), 0, dark ? Infinity : 0.005, 0.35);
     }
   }
 
-  update(params: Float32Array, scene: T.Scene, selected: readonly T.Light[], lights = selected, regions?: LightRegions) {
+  update(params: ViewParams, scene: T.Scene, selected: readonly T.Light[], lights = selected, regions?: LightRegions) {
     // Writing an appended light grows the array in place. Compare with
     // its size before this frame so additions invalidate history too.
     const before = this.values.length;
@@ -122,9 +122,10 @@ export class LightHistory {
     if (this.environment) {
       const value = scene.environmentIntensity;
       const old = this.radiance;
-      const r = params[96] ? value * params[103] : value;
-      const g = params[96] ? value * params[107] : value;
-      const b = params[96] ? value * params[111] : value;
+      const [tintR, tintG, tintB] = params.environmentTint;
+      const r = params.environment ? value * tintR : value;
+      const g = params.environment ? value * tintG : value;
+      const b = params.environment ? value * tintB : value;
       // A neutral tint retains the scalar intensity threshold exactly.
       const delta = Math.max(Math.abs(r-old.r), Math.abs(g-old.g), Math.abs(b-old.b));
       this.next.setFromEuler(scene.environmentRotation);
@@ -132,12 +133,13 @@ export class LightHistory {
           Math.abs(this.rotation.dot(this.next)) < 0.985) this.cut = true;
       old.setRGB(r,g,b);
       this.rotation.copy(this.next);
-      if (params[96] && params[gradientStart+3]>0) {
-        const a = gradientStart;
-        this.vector(params[a]*value,params[a+1]*value,params[a+2]*value,0.04,0.45);
-        this.vector(params[a+4]*value,params[a+5]*value,params[a+6]*value,0.06,0.45);
-        this.vector(params[a+3],params[a+7],0,0.2,0.45);
-        if (params[a+7]>0) this.vector(params[a+8],params[a+9],params[a+10],0.35);
+      if (params.environment && params.horizonFalloff>0) {
+        const { horizonTint: h, glowTint: g, glowDirection: d, glowExponent } = params;
+        this.vector(h[0]*value,h[1]*value,h[2]*value,0.04,0.45);
+        if (glowExponent>0) this.vector(g[0]*value,g[1]*value,g[2]*value,0.06,0.45);
+        else this.vector(0,0,0,0.06,0.45);
+        this.vector(params.horizonFalloff,glowExponent,0,0.2,0.45);
+        if (glowExponent>0) this.vector(d[0],d[1],d[2],0.35);
       }
     }
     // Keep the comparison layout in scene order. Camera-dependent shadow
@@ -151,16 +153,23 @@ export class LightHistory {
       this.vector(c.r*k, c.g*k, c.b*k, local ? 0.5 : 0.05, 0.45);
       if (isDirectLight(light)) {
         const slot = selected.indexOf(light);
-        if (slot >= 0 && slot < 3) {
-          this.source(light, params, 16 + 4*slot, 40 + 4*slot, 84 + 4*slot, params[28+slot]);
-        } else {
-          const radius = (this.writer ??= new LightWriter()).write(light, this.extra, 0, 4, 8, 12);
-          this.source(light, this.extra, 0, 4, 12, radius);
+        if (slot >= 0) this.source(light, params.lights[slot]);
+        else {
+          (this.writer ??= new LightWriter()).write(light, this.light);
+          this.source(light, this.light);
         }
       }
+      const { extra } = this;
       if (light instanceof T.HemisphereLight) {
-        const g = light.groundColor;
-        this.vector(g.r*k, g.g*k, g.b*k, 0.05, 0.45);
+        (this.writer ??= new LightWriter()).sky(light, extra);
+        this.vector(extra[8], extra[9], extra[10], 0.05, 0.45);
+        this.vector(extra[0], extra[1], extra[2], 0.35);
+      } else if (light instanceof T.RectAreaLight) {
+        (this.writer ??= new LightWriter()).area(light, extra);
+        const dark = Math.hypot(extra[4], extra[5], extra[6]) < 0.05;
+        this.vector(extra[0], extra[1], extra[2], dark ? Infinity : 4);
+        // Half of the width and of the height tell the size, the direction and the roll.
+        for (const at of [8, 12]) this.vector(extra[at], extra[at+1], extra[at+2], dark ? Infinity : 0.005, 0.45);
       }
     }
     if (before !== this.cursor) this.cut = true;

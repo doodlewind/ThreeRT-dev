@@ -1,12 +1,12 @@
 /// <reference types="@webgpu/types" />
 import * as T from "three/webgpu";
+import type { Handle, RenderGraph } from "./hybrid-graph.ts";
+import { Shader } from "./hybrid-shader.ts";
+import type { ViewParams } from "./hybrid-view.ts";
 
 // A proposal is a way of choosing a direction, never a cached visibility
 // result. IDs are one-based. Keep the optional lookup and score history
 // within a single spare storage binding, independent of render resolution.
-// Follow the twelve map samplers. Bindings 93 and above are a variable
-// length array of material storage buffers.
-export const emitterBinding = 85;
 export const emitterCapacity = 16;
 const maxRegions = 16384;
 const maxSlots = 65536;
@@ -26,7 +26,6 @@ const maxEmitterBytes = 4 * (pickWords + tableLimit + historyWords * maxRegions)
 // only a spare binding. Never change the shader variant as lights come and go.
 export function supportsEmitterFeedback(limits: GPUSupportedLimits, used: number) {
   return used < limits.maxStorageBuffersPerShaderStage &&
-    emitterBinding < limits.maxBindingsPerBindGroup &&
     maxEmitterBytes <= Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize) &&
     limits.maxComputeInvocationsPerWorkgroup >= 256 && limits.maxComputeWorkgroupSizeX >= 256;
 }
@@ -60,8 +59,6 @@ export class EmitterFeedback {
   private invalidEnd = 0;
   private table = new Uint32Array();
   private values = new Float32Array();
-  private reduce?: GPUComputePipeline;
-  private group?: GPUBindGroup;
   buffer?: GPUBuffer;
 
   begin() {
@@ -115,7 +112,6 @@ export class EmitterFeedback {
     const size = 4 * (pickWords + (this.active ? words + historyWords * this.regions : headerWords + 4));
     if (!this.buffer || this.buffer.size < size) {
       this.buffer?.destroy();
-      this.group = undefined;
       this.buffer = device.createBuffer({
         label: "ThreeRT reflection emitters",
         size: Math.min(maxEmitterBytes, Math.ceil(size / 4096) * 4096),
@@ -178,28 +174,17 @@ export class EmitterFeedback {
     this.rebuild = true;
   }
 
-  prepare(device: GPUDevice, params: Float32Array) {
+  prepare(device: GPUDevice, params: ViewParams) {
     // A small scene fits in the existing uniform. No ranking work needed.
     this.active = this.regions > emitterCapacity;
-    params[1] = Number(this.active);
+    params.ranksEmitters = Number(this.active);
     if (!this.active) this.rebuild = true;
-    const bytes = this.pack(device);
-    if (this.active && !this.group) {
-      this.reduce ??= device.createComputePipeline({
-        label: "ThreeRT reflection emitter selection",
-        layout: "auto",
-        compute: { module: device.createShaderModule({ code: reduceEmitters }), entryPoint: "rankEmitters" },
-      });
-      this.group = device.createBindGroup({
-        layout: this.reduce.getBindGroupLayout(0),
-        entries: [{ binding: 0, resource: { buffer: this.buffer! } }],
-      });
-    }
-    return bytes;
+    return this.pack(device);
   }
 
-  encode(encoder: GPUCommandEncoder, reset: boolean) {
-    if (!this.active) return;
+  record(graph: RenderGraph, reset: boolean) {
+    const table = graph.import("reflection emitters", this.buffer!);
+    if (!this.active) return table;
     const fresh = reset || !this.encodedFrame || this.encodedFrame + 1 !== this.frame;
     this.encodedFrame = this.frame;
     this.rebuild = false;
@@ -207,22 +192,15 @@ export class EmitterFeedback {
     const end = fresh ? this.regions : this.invalidEnd;
     this.invalidStart = maxRegions;
     this.invalidEnd = 0;
-    if (end > start)
-      encoder.clearBuffer(this.buffer!, this.buffer!.size - end * historyWords * 4, (end - start) * historyWords * 4);
-    if (end - start === this.regions) {
-      encoder.clearBuffer(this.buffer!, 0, pickWords * 4);
-      return;
-    }
-    const pass = encoder.beginComputePass({ label: "ThreeRT reflection emitter selection" });
-    pass.setPipeline(this.reduce!);
-    pass.setBindGroup(0, this.group!);
-    pass.dispatchWorkgroups(tileCount);
-    pass.end();
+    if (end > start) graph.addClear(table, this.buffer!.size - end * historyWords * 4, (end - start) * historyWords * 4);
+    if (end - start === this.regions) graph.addClear(table, 0, pickWords * 4);
+    else graph.addDispatch(ranking.kernel("rankEmitters"), { sources: table }, tileCount);
+    return table;
   }
 
   dispose() {
     this.buffer?.destroy();
-    this.buffer = this.group = undefined;
+    this.buffer = undefined;
     this.sources.clear();
     this.table = new Uint32Array();
     this.values = new Float32Array();
@@ -253,8 +231,8 @@ fn emitterScore(id: u32, tile: u32) -> u32 {
 fn emitterWord(i: u32) -> u32 { return atomicLoad(&sources.rows[i]); }
 fn emitterFloat(i: u32) -> f32 { return bitcast<f32>(emitterWord(i)); }
 `;
-const reduceEmitters = proposal + feedbackTable + /* wgsl */ `
-@group(0) @binding(0) var<storage, read_write> sources: EmitterTable;
+const ranking = new Shader("ThreeRT reflection emitter selection", proposal + feedbackTable + /* wgsl */ `
+@group(0) var<storage, read_write> sources: EmitterTable;
 var<workgroup> ranking: array<atomic<u32>, ${emitterCapacity}>;
 
 @compute @workgroup_size(256)
@@ -320,7 +298,7 @@ fn rankEmitters(@builtin(local_invocation_index) lane: u32, @builtin(workgroup_i
     sources.picks[${emitterCapacity}u * tile.x + lane] = pick;
   }
 }
-`;
+`);
 
 export function emitterFeedbackWGSL(enabled: boolean) {
   return proposal + /* wgsl */ `
@@ -328,7 +306,7 @@ var<private> primaryEmitter: u32;
 var<private> primaryEmission: f32;
 var<private> primaryPosition: vec3f;
 ${enabled ? feedbackTable + /* wgsl */ `
-@group(0) @binding(${emitterBinding}) var<storage, read_write> sources: EmitterTable;
+@group(0) var<storage, read_write> sources: EmitterTable;
 const emitterTiles = vec2u(${columns}, ${rows});
 // The regular grid and sparse repairs use different dispatch coordinates.
 // Both select and train the tile at the actual receiver pixel.
@@ -339,7 +317,7 @@ fn emitterOffset() -> u32 {
 }
 
 fn noteEmitter(slot: u32, triangle: u32, position: vec3f, emission: vec3f) {
-  if (params.emitterCount.y == 0.0) { return; }
+  if (params.ranksEmitters == 0u) { return; }
   let y = dot(emission, vec3f(0.2126, 0.7152, 0.0722));
   if (y <= primaryEmission || slot >= sources.slots || triangle >= emitterWord(2u * slot + 1u)) { return; }
   primaryEmitter = emitterWord(emitterWord(2u * slot) + triangle);
@@ -400,9 +378,9 @@ fn learnEmitter(origin: vec3f, light: vec3f, weight: f32, roughness: f32) {}
 `}
 
 fn loadEmitter(offset: u32, index: u32) -> ReflectionEmitter {
-  ${enabled ? /* wgsl */ `if (params.emitterCount.y != 0.0) {
+  ${enabled ? /* wgsl */ `if (params.ranksEmitters != 0u) {
     let pick = sources.picks[offset + index];
-    if (pick.power > 0.0 || index >= u32(params.emitterCount.x)) { return pick; }
+    if (pick.power > 0.0 || index >= params.emitterCount) { return pick; }
   }` : ""}
   return ReflectionEmitter(params.emitterBounds[index], params.emitterPower[index / 4u][index % 4u]);
 }

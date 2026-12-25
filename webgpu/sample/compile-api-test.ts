@@ -61,7 +61,7 @@ async function main(){
     GPUDevice.prototype.createComputePipelineAsync=native;
   }
   const compileMS=performance.now()-start;
-  check(entries.join(",")==="main,resolve,reproject,accumulate,resolveRadiance,chooseCells,gatherLight,shareRows,shareColumns,filterReflections","device entries "+entries);
+  check(entries.join(",")==="traceShadows,resolve,reproject,accumulateShadows,accumulateDiffuse,accumulateReflections,filterReflections,resolveRadiance,chooseCells,gatherLight,shareRows,shareColumns,indirectLight","device entries "+entries);
   console.log("compile timings",JSON.stringify({submit:submit.reduce((a,b)=>a+b,0),max:Math.max(...submit),
     ready:ready-scheduled,total:compileMS}));
   check(reported>0 && reported===total && callbacks===1 && r.initialized,"init or progress "+JSON.stringify([reported,total,callbacks]));
@@ -101,18 +101,18 @@ async function main(){
   const cold=createHybridPass(r,{...opts,backgroundCompile:true});
   await next();
   cold.render(scene,camera);
-  check(cold.stats.pipelineSource==="render" && cold.stats.active && cold.stats.visibilityPasses===1,"cold source");
+  check(cold.stats.pipelineSource==="render" && cold.stats.active,"cold source");
   __native.sys.shot(__THREERT_SHOT_DIR__+"/compile-cold.png");
   await next();
   cold.dispose();
   // Compare with compile-cold on the same device, including a grouped
   // mesh, a material light list and a displaced shadow receiver.
-  const prepared=createHybridPass(r,{...opts,splitVisibility:true});
+  const prepared=createHybridPass(r,opts);
   await prepared.compileAsync(scene,camera);
   check(!prepared.stats.active && !prepared.diagnostics,"manual preview changed status");
   await next();
   prepared.render(scene,camera);
-  check(prepared.stats.pipelineSource==="compileAsync" && prepared.stats.active && prepared.stats.visibilityPasses===2,"manual source");
+  check(prepared.stats.pipelineSource==="compileAsync" && prepared.stats.active,"manual source");
   __native.sys.shot(__THREERT_SHOT_DIR__+"/compile-manual.png");
   await next();
   prepared.dispose();
@@ -155,12 +155,12 @@ async function main(){
     await live.compileAsync(scene,camera);
     await next();
     live.render(scene,camera);
-    check(live.stats.active && live.stats.instances===3 && live.stats.visibilityPasses===2,"first mask");
+    check(live.stats.active && live.stats.instances===3,"first mask");
     const second=cutout(2,true);
     await next();
     live.render(scene,camera);
     check(live.stats.active && live.stats.pipelineSource==="cache" && live.stats.instances===3 &&
-      live.stats.pendingMeshes===1 && live.stats.pendingPrograms===1 && live.stats.visibilityPasses===2,
+      live.stats.pendingMeshes===1 && live.stats.pendingPrograms===1,
       "pending surface "+JSON.stringify(live.stats));
     check(live.diagnostics?.draws.some(d=>d.objectId===second.id && d.role==="raster" &&
       d.issues.some(i=>i.reason==="surface-compiling")),"pending draw diagnostic");

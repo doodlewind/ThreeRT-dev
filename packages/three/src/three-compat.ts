@@ -180,6 +180,7 @@ export function rendererTime(renderer: T.WebGPURenderer) {
   return frame?.time ?? performance.now() / 1000;
 }
 
+export type Draw = NonNullable<ReturnType<T.WebGPURenderer["getRenderObjectFunction"]>>;
 export type Context = T.WebGPURenderer["contextNode"];
 export type Builder = {
   context: LightingHooks;

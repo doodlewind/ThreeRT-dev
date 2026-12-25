@@ -1,4 +1,4 @@
-import { record as count, type SamplingCounters } from "./hybrid-counters.ts";
+import { record, type SamplingCounters } from "./hybrid-counters.ts";
 
 // Both modes share one sequence. Adaptive treats the configured sample
 // counts as per-effect ceilings.
@@ -33,59 +33,30 @@ fn groupRayPhases(thread: vec3u, size: vec2u) -> vec3u {
 // a grid at half the size has. Smooth lobes keep all of theirs.
 export const reflectionLimitWGSL = (probes = false) => /* wgsl */ `
 fn reflectionLimit(count: u32, width: f32) -> u32 {
-${probes ? "  if (width >= 0.4) { return 0u; }" : "  if (params.bounce.x == 0.0 || params.history.z <= 0.0) { return count; }"}
+${probes ? "  if (width >= 0.4) { return 0u; }" : "  if (params.diffuseRays == 0u || params.accumulates == 0u) { return count; }"}
   return u32(ceil(f32(count) * mix(1.0, 0.25, saturate((width - 0.3) * 10.0))));
 }
 `;
 
-// Keep probe atomics out of all production shaders, including adaptive.
-// `width` is the reflection lobe's, in the entry that traces reflections.
-export function samplingWGSL(mode: RaySampling, probe: boolean, mixed = false, width = "") {
-  const adaptive = mode === "adaptive";
-  const record = (name: keyof SamplingCounters, value: string) =>
-    probe ? count(name, value) : "";
-  return {
-    adaptive,
-    declarations: progressiveSequence + (adaptive ? adaptiveWGSL : ""),
-    // The emitter draw must not reuse the GGX pair.
-    emitter: /* wgsl */ `
-fn emitterPoint(cell: vec2u) -> vec2f {
-  return progressivePoint(0u, 1u, cell, 31u);
-}
-`,
-    budgets: `
-    let ceilings = vec3u(u32(params.sampling.z), u32(params.bounce.x), u32(params.bounce.y));
-    ${width ? "var" : "let"} limits = ${mixed ? "select(vec3u(0), ceilings, vec3<bool>(traceShadow, traceDiffuse, traceReflection))" : "ceilings"};
-    let allowed = limits.z;
-    ${width ? `limits.z = reflectionLimit(limits.z, ${width});` : ""}
-    ${adaptive ? `let motion = textureLoad(velocity,pixel,0);
-    let flags = u32(motion.w);
-    var counts = sampleCountsFor(limits, flags);` : "var counts = limits;"}
-    ${record("receivers","1u")}
-    ${adaptive ? record("cold","select(0u,1u,motion.z < 2.0)") : ""}
-    ${record("aoRays","counts.x")}
-    ${record("aoLimit","limits.x")}`,
-    indirect: `
-    ${record("diffuseRays","counts.y")}
-    ${record("diffuseLimit","limits.y")}
-    ${adaptive ? record("reflectionBypasses", "u32(allowed > 0u && counts.z == 0u)") : ""}
-    ${record("reflectionSamples","counts.z")}
-    ${record("reflectionLimit","limits.z")}
-    ${record("singleReflection","select(0u,1u,counts.z == 1u)")}
-    ${record("fullReflection","select(0u,1u,counts.z > 0u && counts.z == limits.z)")}`,
-    shadow: `let ceiling = select(u32(params.sampling.y), 1u, radius == 0.0);
-  let count = ${adaptive ? "shadowCount(ceiling, flags, lightIndex)" : "ceiling"};
-  ${record("shadowRays","count")}
-  ${record("shadowLimit","ceiling")}`,
-  };
-}
+/** Counts samples, only where the application asks for it. */
+export const tally = (counted: boolean, name: keyof SamplingCounters, value = "1u") => counted ? record(name, value) : "";
+/** Counts the receiver of a cell, in the one pass that visits all the cells. */
+export const tallyReceiver = (counted: boolean, adaptive: boolean) => tally(counted, "receivers") +
+  (adaptive ? tally(counted, "cold", "u32(textureLoad(velocity,pixel,0).z < 2.0)") : "");
+
+/** The sequence of every ray, and what the flags of a receiver say about its number of rays. */
+export const samplingWGSL = (mode: RaySampling) => progressiveSequence + (mode === "adaptive" ? adaptiveWGSL : "");
+
+/** The rays of an effect at a receiver that may have up to `limit` of them. */
+export const rayBudget = (mode: RaySampling, effect: "occlusion" | "diffuse" | "reflection", limit: string) =>
+  mode === "adaptive" ? `${effect}Count(${limit}, flags)` : limit;
 
 // Two-dimensional temporal jitter of a stratified disk. Adding spatial
 // rotations spreads the sample phases within the reconstruction footprint.
 // The sequence advances even when the per-cell sample count changes.
 const progressiveSequence = /* wgsl */ `
 fn progressivePoint(i: u32, count: u32, cell: vec2u, stream: u32) -> vec2f {
-  let shift = sobol_pair(u32(params.radii.w), hash_hp(stream * 0x9e3779b9u));
+  let shift = sobol_pair(params.frame, hash_hp(stream * 0x9e3779b9u));
   let p = vec2f(cell);
   let offsets = fract(52.982 * fract(vec2f(dot(p,vec2f(0.00583715,-0.06711056)), dot(p,vec2f(0.06711056,0.00583715)))));
   let sample = fract(shift + offsets);
@@ -114,12 +85,16 @@ const FULL_BUDGET = 7u | FULL_AO | FULL_DIFFUSE | SECOND_DIFFUSE | FULL_REFLECTI
 fn shadowCount(limit: u32, flags: u32, light: u32) -> u32 {
   return select(min(limit, 1u), limit, (flags & (1u << light)) != 0u);
 }
-fn sampleCountsFor(limit: vec3u, flags: u32) -> vec3u {
-  let ao = select(min(limit.x, 2u), limit.x, (flags & FULL_AO) != 0u);
+fn occlusionCount(limit: u32, flags: u32) -> u32 {
+  return select(min(limit, 2u), limit, (flags & FULL_AO) != 0u);
+}
+fn diffuseCount(limit: u32, flags: u32) -> u32 {
   let base = select(1u, 2u, (flags & SECOND_DIFFUSE) != 0u);
-  let diffuse = select(min(limit.y, base), limit.y, (flags & FULL_DIFFUSE) != 0u);
-  let spec = select(select(min(limit.z, 1u), min(limit.z, 2u), (flags & SECOND_REFLECTION) != 0u),
-    limit.z, (flags & FULL_REFLECTION) != 0u);
-  return vec3u(ao, diffuse, select(spec, 0u, (flags & SKIP_REFLECTION) != 0u));
+  return select(min(limit, base), limit, (flags & FULL_DIFFUSE) != 0u);
+}
+fn reflectionCount(limit: u32, flags: u32) -> u32 {
+  let base = select(1u, 2u, (flags & SECOND_REFLECTION) != 0u);
+  let count = select(min(limit, base), limit, (flags & FULL_REFLECTION) != 0u);
+  return select(count, 0u, (flags & SKIP_REFLECTION) != 0u);
 }
 `;

@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
 import { vec4 } from "three/tsl";
-import { skyMotionControl } from "../src/hybrid-environment.ts";
-import { historyControl } from "../src/hybrid-relight.ts";
+import { directPlan } from "../src/hybrid-frame-plan.ts";
 import { directionalSky, skyOccluder } from "../src/hybrid-sky-motion.ts";
 import { TemporalFilter } from "../src/hybrid-temporal.ts";
+import { ViewParams } from "../src/hybrid-view.ts";
 
 function view() {
   const scene = new T.Scene();
@@ -60,22 +60,23 @@ test("non-opaque coverage, particles and draw hooks make the view ambiguous", ()
 test("a sky vector needs a rotating view and the same covered background in both frames", () => {
   const { scene, camera } = view();
   const image = scene.background = new T.CubeTexture();
-  const filter = new TemporalFilter(12);
-  const params = new Float32Array(256);
+  const filter = new TemporalFilter({} as GPUDevice, 12);
+  const params = ViewParams.create();
+  let plan = directPlan;
   function draw(turn = 0.02, covered = true, bundle = false) {
     filter.motion.begin();
     if (bundle) filter.motion.hasBundle = true;
     camera.rotation.y += turn;
     camera.updateMatrixWorld();
-    filter.prepare(params, scene, camera, null, [], [], false, covered ? directionalSky(scene, camera) : undefined);
-    return params[skyMotionControl];
+    filter.prepare(params, scene, camera, null, [], [], false, covered ? directionalSky(scene, camera) : undefined, plan);
+    return params.skyMoves;
   }
   assert.equal(draw(), 0);
   assert.equal(draw(), 1);
   camera.position.set(1, 0.5, 0);
-  filter.jitter.set(0.25, -0.25);
+  plan = { ...directPlan, jitter: [0.25, -0.25] };
   assert.equal(draw(0), 0);
-  assert.equal(params[historyControl + 3], 1);
+  assert.equal(params.hasPreviousView, 1);
   assert.equal(draw(), 1);
   assert.equal(draw(0.02, false), 0);
   assert.equal(draw(), 0);
@@ -92,7 +93,7 @@ test("a sky vector needs a rotating view and the same covered background in both
   assert.equal(draw(), 0);
   assert.equal(draw(), 1);
   assert.equal(draw(Math.PI / 2), 0);
-  assert.equal(params[historyControl + 3], 0);
+  assert.equal(params.hasPreviousView, 0);
   assert.equal(draw(), 1);
   filter.reset();
   assert.equal(draw(), 0);

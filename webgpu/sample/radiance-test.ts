@@ -176,7 +176,6 @@ async function main() {
   const unglossy = { reflectionSamples: 0 };
   const matteOnly = await reference(scene, camera, box, unglossy);
   for (const [name, options] of Object.entries<HybridOptions>({
-    split: { splitVisibility: true },
     sorted: { materialBinning: true, samplingCounters: false },
     adaptive: { raySampling: "adaptive" },
     half: { rayScale: 0.5, coverageRepair: true },
@@ -282,7 +281,7 @@ async function main() {
   const plain = (await single.draw(camera)).counts!;
   check(!plain.reflectionBypasses && plain.reflectionSamples >= plain.receivers, "matte surface lost its only rays");
   single.pass.dispose();
-  const budget = setup(scene, { raySampling: "adaptive", diffuseSamples: 3, reflectionSamples: 4, splitVisibility: true });
+  const budget = setup(scene, { raySampling: "adaptive", diffuseSamples: 3, reflectionSamples: 4 });
   const matte = (await budget.draw(camera)).counts!;
   check(matte.reflectionBypasses === matte.receivers && !matte.reflectionSamples, "unused rays on a matte surface");
   const roughnessMap = new T.DataTexture(new Uint8Array([0, 45, 0, 255]), 1, 1);

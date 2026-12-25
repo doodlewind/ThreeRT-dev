@@ -90,12 +90,11 @@ async function main() {
   check(eligible && eligible.pixels.reduce((n,v,i) => n + Number(i%4 === 0 && v > 0), 0) === all.receivers,
     "sky or unlit surface counted as a reflection receiver");
   fullGrid.pass.dispose();
-  const split = setup({splitVisibility:true, reflectionDenoising:false});
+  const split = setup({reflectionDenoising:false});
   const splitCold = await split.draw(true);
   check(!split.pass.stats.reflectionDenoisingBytes && await split.pass.readReflectionDebug("motion") === null,
     "disabled filter retained history");
-  check(pass.stats.visibilityPasses === 1 && split.pass.stats.visibilityPasses === 2, "visibility entry selection");
-  check(JSON.stringify(splitCold) === JSON.stringify(cold), "split visibility changed the per-pixel sampling budgets");
+  check(JSON.stringify(splitCold) === JSON.stringify(cold), "the filter changed the per-pixel sampling budgets");
   shot("split");
   split.pass.dispose();
   for (let i=0;i<11;i++) await draw();
@@ -313,7 +312,7 @@ async function main() {
   // rays sample it too and the history gathers what single frames miss.
   for (const [roughness, settings, share] of [
     [0.3, {}, 1], [0.35, {}, 0.75], [0.4, {}, 0.25], [1, {}, 0.25],
-    [1, { splitVisibility: true }, 0.25], [1, { splitVisibility: true, materialBinning: true }, 0.25],
+    [1, { materialBinning: true }, 0.25],
     [1, { diffuseSamples: 0 }, 1], [1, { denoiser: "off" }, 1], [1, { denoiser: "spatial" }, 1],
     [1, { reflectionSamples: 1 }, 1], [1, { reflectionSamples: 2 }, 0.5],
   ] as [number, HybridOptions, number][]) {
@@ -327,7 +326,7 @@ async function main() {
   }
   plane.material.roughness = 0.32;
   for (const reflectionMode of ["hardware","screen-first","hit-reuse"] as const) {
-    const a = setup({ reflectionMode, splitVisibility:true, rayScale:1, reflectionSamples:1, shadowSamples:1, aoSamples:0, diffuseSamples:0 });
+    const a = setup({ reflectionMode, rayScale:1, reflectionSamples:1, shadowSamples:1, aoSamples:0, diffuseSamples:0 });
     await a.draw(true);
     const b = await a.draw();
     check(b.reflectionSamples === b.receivers && b.shadowRays === b.shadowLimit && b.aoRays+b.diffuseRays === 0,

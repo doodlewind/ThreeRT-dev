@@ -16,6 +16,8 @@ import { type ParticlePass, particleDraw, type ParticleBatch } from "./hybrid-pa
 import { effectSettings, type RayEffects } from "./hybrid-effects.ts";
 import { meshPose } from "./hybrid-pose.ts";
 import { type DeformationPass, deformationIssue, placedVertex } from "./hybrid-deform.ts";
+import type { Shader } from "./hybrid-shader.ts";
+import type { ViewParams } from "./hybrid-view.ts";
 import { drawInstances } from "./hybrid-attributes.ts";
 import { decalSettings } from "./hybrid-decals.ts";
 import {
@@ -131,7 +133,7 @@ export interface TraceEstimate {
 }
 
 export interface Preview extends ScenePrograms, TraceEstimate {
-  vertices: Map<string, () => string>;
+  vertices: Map<string, () => Shader>;
 }
 
 interface View extends ScenePrograms {
@@ -139,7 +141,7 @@ interface View extends ScenePrograms {
   preview?: Preview;
   projections?: { mesh: THREE.Mesh; grouped: boolean }[];
   lights: Light[];
-  params: Float32Array;
+  params: ViewParams;
   inspector?: HybridInspector;
   // Shadow layers are selected by a uniform, so lamps may change order.
   routed?: boolean;
@@ -267,12 +269,13 @@ export class SceneDraws {
     if (!preview) this.input.deformations.begin(scene, camera, clock);
     hits.begin(scene, camera, params, clock);
     if (view.projection?.canSimplify) view.origins = !this.input.reflections?.reuse || hits.textures.reserveOrigin();
-    view.untracedEnvironment = untracedEnvironment(scene, !!params[96]);
+    view.untracedEnvironment = untracedEnvironment(scene, !!params.environment);
     // A shadow proxy is often on a layer the main camera never draws.
     // Defer only those meshes until we know the lights, in either scene order.
     let proxies: THREE.Mesh[] | undefined;
-    params[95] = 0;
-    params.fill(0, 52, 64);
+    params.casters.fill(0);
+    params.lightList = params.unknownReach = 0;
+    for (const light of [params.skyLight, params.groundLight, params.skyDirection]) light.fill(0);
     if (!preview && scene.matrixWorldAutoUpdate) scene.updateMatrixWorld();
     if (!preview && !camera.parent && camera.matrixWorldAutoUpdate) camera.updateMatrixWorld();
     const addMesh = (o: THREE.Mesh, shadowOnly = false) => {
@@ -408,11 +411,10 @@ export class SceneDraws {
     }
     this.selection.select(lights, camera, maxShadowLights, !!preview, ranked);
     for (const [i,light] of lights.entries()) {
-      if (!knownReach(light)) params[59] += 2 ** i;
+      if (!knownReach(light)) params.unknownReach |= 1 << i;
       // Defer registration until the selected set is stable. Geometry masks
       // are assigned later at submission, including off-camera proxies.
-      const mask = hits.shadowLayers.light(light);
-      if (i < 3) params[95] |= mask << (i * 8);
+      params.casters[i >> 2] |= hits.shadowLayers.light(light) << ((i & 3) * 8);
     }
     if (this.input.bounce) hits.finishLights(lights.length > 3 ? lights.slice(0, 3) : lights, params, camera);
     if (proxies) for (const proxy of proxies) if (hits.shadowLayers.caster(proxy)) addMesh(proxy, true);
@@ -515,7 +517,7 @@ export class SceneDraws {
     // Transmissive surfaces participate in secondary paths only.
     if (decal) {
       if (diagnostic) diagnostic.role = "decal";
-      params[99] = Math.max(params[99], decal.depth);
+      params.decalDepth = Math.max(params.decalDepth, decal.depth);
       hits.decals = s.decals = true;
       stats.decalGroups++;
     } else if (layer) {

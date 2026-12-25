@@ -2,6 +2,8 @@
 // brightest regions on one compute lane, where a partial reduction drops them.
 import * as T from "three/webgpu";
 import { EmitterFeedback, emitterCapacity, type EmitterShape } from "../../packages/three/src/hybrid-emitter-feedback.ts";
+import { RenderGraph } from "../../packages/three/src/hybrid-graph.ts";
+import { ViewParams } from "../../packages/three/src/hybrid-view.ts";
 
 declare const __threertGpuCanvas: HTMLCanvasElement;
 declare const __native: { sys: { exit(code: number): void } };
@@ -22,13 +24,15 @@ async function main() {
 @compute @workgroup_size(64) fn copy(@builtin(global_invocation_id) id: vec3u) { dst[id.x] = src[id.x]; }
 ` }) },
   });
+  const graph = new RenderGraph(device);
+  let recording = 0;
   const copied = device.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
   const read = device.createBuffer({ size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
 
   // One lit region per fixture, or every region lit.
   async function check(fixtures: number, regions: number, dense = false) {
     const feedback = new EmitterFeedback();
-    const params = new Float32Array(4);
+    const params = ViewParams.create();
     const shape: EmitterShape = {
       regions: Array.from({ length: regions }, (_, i) => ({ sphere: new T.Sphere(new T.Vector3(i, 0, 0), 0.25), fill: 1 })),
       triangles: Uint16Array.from({ length: regions }, (_, i) => i),
@@ -43,7 +47,9 @@ async function main() {
       if (!buffer) throw Error("missing feedback");
       if (scores) device.queue.writeBuffer(buffer, buffer.size - scores.byteLength, scores);
       const encoder = device.createCommandEncoder();
-      feedback.encode(encoder, false);
+      graph.beginRecording(recording++);
+      feedback.record(graph, false);
+      graph.endRecordingAndExecute(encoder);
       const pass = encoder.beginComputePass();
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, device.createBindGroup({

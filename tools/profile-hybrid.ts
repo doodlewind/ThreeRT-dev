@@ -60,16 +60,16 @@ for (let trial = 0; trial < (paths ? 2 : 1); trial++) {
     const raw = samples.slice(warmup,-1).map(({ frame, ns, passes }, i) => {
       assert.equal(frame, warmup + i);
       assert.ok(ns && ns > 0);
-      const pass = (name: string) => {
-        const hit = passes.find(p => p.kind === name || p.labels.includes(name));
-        assert.ok(hit?.ns && hit.ns > 0, "missing timestamp for " + name);
-        return hit.ns / 1e6;
+      const pass = (...names: string[]) => {
+        const hits = passes.filter(p => names.some(name => p.kind === name || p.labels.includes(name)));
+        assert.ok(hits.length && hits.every(p => p.ns && p.ns > 0), "missing timestamp for " + names.join("/"));
+        return hits.reduce((sum, p) => sum + p.ns!, 0) / 1e6;
       };
       assert.ok(!passes.some(p => p.kind === "blas+tlas"), "unexpected geometry rebuild");
       const dynamic = passes.some(p => p.kind === "tlas");
       if (scene === "gallery") assert.ok(!dynamic, "the gallery only animates the view and lights");
-      return { queue: ns / 1e6, tlas: dynamic ? pass("tlas") : 0, trace: pass("ThreeRT visibility"),
-        resolve: pass("ThreeRT visibility resolve"), temporal: pass("ThreeRT reproject") };
+      return { queue: ns / 1e6, tlas: dynamic ? pass("tlas") : 0, trace: pass("ThreeRT shadows", "ThreeRT occlusion", "ThreeRT indirect light"),
+        resolve: pass("ThreeRT resolve"), temporal: pass("ThreeRT reproject") };
     });
     const keys = Object.keys(raw[0]) as (keyof typeof raw[number])[];
     const quantiles = Object.fromEntries(keys.map(key => {

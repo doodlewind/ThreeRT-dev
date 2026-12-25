@@ -1,15 +1,10 @@
 import * as T from "three/webgpu";
 import { emitterCapacity, type EmitterFeedback, type EmitterShape } from "./hybrid-emitter-feedback.ts";
+import type { ViewParams } from "./hybrid-view.ts";
 
 // Direction proposals only. A rejected or omitted source remains visible
 // to ordinary reflection rays. No proposal substitutes for a scene hit.
 export { emitterCapacity };
-export const emitterFloats = 4 + 5*emitterCapacity;
-export const emitterFields = /* wgsl */ `
-  emitterCount: vec4f,
-  emitterPower: array<vec4f, ${emitterCapacity/4}>,
-  emitterBounds: array<vec4f, ${emitterCapacity}>,
-`;
 
 type Shape = EmitterShape & {
   position: T.BufferAttribute; index: T.BufferAttribute | null;
@@ -79,16 +74,16 @@ export class ReflectionEmitters {
   private readonly world = new T.Matrix4();
   private weakest = 0;
 
-  private readonly data: Float32Array;
+  private readonly params: ViewParams;
 
-  constructor(data: Float32Array, feedback?: EmitterFeedback) {
-    this.data = data;
+  constructor(params: ViewParams, feedback?: EmitterFeedback) {
+    this.params = params;
     this.feedback = feedback;
   }
 
   begin() {
     this.feedback?.begin();
-    this.data[0] = this.data[1] = 0;
+    this.params.emitterCount = this.params.ranksEmitters = 0;
     this.weakest = 0;
   }
 
@@ -142,7 +137,7 @@ export class ReflectionEmitters {
       }
     }
     this.feedback?.track(slot, object.id, instance, shape, world, power);
-    if (this.data[0] === emitterCapacity && Math.fround(power * shape.maxFill) <= this.data[4 + this.weakest]) return;
+    if (this.params.emitterCount === emitterCapacity && Math.fround(power * shape.maxFill) <= this.params.emitterPower[this.weakest]) return;
     for (const region of shape.fallback) this.insert(region.sphere, world, power * region.fill);
   }
 
@@ -151,29 +146,26 @@ export class ReflectionEmitters {
     if (!(power > 0)) return;
     const s = this.sphere.copy(bounds).applyMatrix4(matrix);
     if (!(s.radius > 0) || !Number.isFinite(Math.fround(s.radius + s.center.length()))) return;
-    const data = this.data;
-    const count = data[0];
+    const { emitterPower: powers, emitterBounds: spheres, emitterCount: count } = this.params;
     let i = count < emitterCapacity ? count : this.weakest;
-    if (count === emitterCapacity && power <= data[4+i]) return;
+    if (count === emitterCapacity && power <= powers[i]) return;
     // Repeated bounds describe the same angular distribution.
     for (let j = 0; j < count; j++) {
-      const base = 4 + emitterCapacity + 4*j;
-      if (data[base+3] === Math.fround(s.radius) && data[base] === Math.fround(s.center.x) &&
-          data[base+1] === Math.fround(s.center.y) && data[base+2] === Math.fround(s.center.z)) {
-        if (data[4+j] >= power) return;
+      if (spheres[4*j+3] === Math.fround(s.radius) && spheres[4*j] === Math.fround(s.center.x) &&
+          spheres[4*j+1] === Math.fround(s.center.y) && spheres[4*j+2] === Math.fround(s.center.z)) {
+        if (powers[j] >= power) return;
         i = j;
         break;
       }
     }
-    const at = 4 + emitterCapacity + 4*i;
-    s.center.toArray(data,at);
-    data[at+3] = s.radius;
-    data[4+i] = power;
-    if (i === count) data[0]++;
-    if (data[0] === emitterCapacity) {
+    s.center.toArray(spheres,4*i);
+    spheres[4*i+3] = s.radius;
+    powers[i] = power;
+    if (i === count) this.params.emitterCount++;
+    if (this.params.emitterCount === emitterCapacity) {
       this.weakest = 0;
       for (let j = 1; j < emitterCapacity; j++)
-        if (data[4+j] < data[4+this.weakest]) this.weakest = j;
+        if (powers[j] < powers[this.weakest]) this.weakest = j;
     }
   }
 }
@@ -215,11 +207,11 @@ fn reflectionCones(origin: vec3f, n: vec3f, v: vec3f, alpha: f32, count: u32, sh
   if (count == 0u || alpha <= MIRROR_WIDTH * MIRROR_WIDTH) { return p; }
   // A lone normalized sample loses its PDF correction if the next
   // pass consumes only RGB. Keep its original distribution in that case.
-  if (count == 1u && (!sharedWeight || params.history.z <= 0.0)) { return p; }
+  if (count == 1u && (!sharedWeight || params.accumulates == 0u)) { return p; }
   let axis = reflect(-v, n);
   let width = alpha * alpha;
   let offset = emitterOffset();
-  let candidates = select(u32(params.emitterCount.x), ${emitterCapacity}u, params.emitterCount.y > 0.0);
+  let candidates = select(params.emitterCount, ${emitterCapacity}u, params.ranksEmitters != 0u);
   for (var i = 0u; i < candidates; i++) {
     let emitter = loadEmitter(offset, i);
     if (emitter.power <= 0.0) { continue; }

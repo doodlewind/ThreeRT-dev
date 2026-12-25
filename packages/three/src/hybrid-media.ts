@@ -3,6 +3,7 @@
 // including under nonuniform scale, a moving parent and a negative determinant.
 import { writeScattering } from "./hybrid-fog-scattering.ts";
 import { marchActive, volumeWGSL } from "./hybrid-volumes.ts";
+import { volumeCapacity, type ViewParams } from "./hybrid-view.ts";
 import * as THREE from "three/webgpu";
 import { cameraPosition, cameraWorldMatrix, positionView, positionWorld, uniform, vec4, wgslFn } from "three/tsl";
 
@@ -14,12 +15,6 @@ export interface HybridVolume {
   color: THREE.ColorRepresentation;
   intensity?: number;
 }
-
-export const volumeCapacity = 8;
-export const mediaFloats = 8+20*volumeCapacity;
-export const mediaFields = /* wgsl */ `
-  fog: vec4f, fogColor: vec4f, media: array<LocalMedium,${volumeCapacity}>,
-`;
 
 // Work in the normalized parameter of the world segment, so intersections
 // of different local coordinate systems may be compared directly.
@@ -120,7 +115,6 @@ const medium = () => ({
 export class HitMedia {
   private readonly color = new THREE.Color();
   private readonly entries: ReturnType<typeof medium>[] = [];
-  private start = 0;
   count = 0;
   private analytic = 0;
   get cameraCount() { return this.analytic; }
@@ -128,22 +122,20 @@ export class HitMedia {
   fog = false;
   scattering = false;
 
-  begin(scene: THREE.Scene, params: Float32Array) {
+  begin(scene: THREE.Scene, params: ViewParams) {
     this.count = this.analytic = this.skipped = 0;
-    this.start = params.length-mediaFloats;
-    const offset = this.start;
-    const f = scene.fog;
-    params.fill(0,offset,offset+8);
-    if (f instanceof THREE.Fog || f instanceof THREE.FogExp2) {
-      if (f instanceof THREE.Fog) params.set([1,f.near,Math.max(f.near+1e-5,f.far)],offset);
-      else params.set([2,Math.max(0,f.density)],offset);
-      f.color.toArray(params,offset+4);
-    }
-    this.fog = !!params[offset];
-    this.scattering = writeScattering(scene,params,offset);
+    const f = scene.fog, linear = f instanceof THREE.Fog, exponential = f instanceof THREE.FogExp2;
+    this.fog = linear || exponential;
+    if (linear || exponential) f.color.toArray(params.fogColor);
+    params.linearFog = Number(linear);
+    params.fogStart = linear ? f.near : 0;
+    params.fogEnd = linear ? Math.max(f.near+1e-5,f.far) : 0;
+    params.fogDensity = exponential ? Math.max(0,f.density) : 0;
+    params.fogAlbedo = params.fogAnisotropy = params.mediaCount = 0;
+    this.scattering = writeScattering(scene,params);
   }
 
-  add(o: THREE.Object3D, volume: HybridVolume, params: Float32Array) {
+  add(o: THREE.Object3D, volume: HybridVolume, params: ViewParams) {
     if (volume.density === 0) return;
     if (this.count >= volumeCapacity || !(volume.density > 0) || !Number.isFinite(volume.density) ||
         !Number.isFinite(volume.intensity ?? 1) || !o.matrixWorld.determinant() ||
@@ -153,20 +145,20 @@ export class HitMedia {
       return;
     }
     const entry = this.entries[this.analytic++] ??= medium();
-    const offset = this.start+8+20*this.count;
-    entry.inverse.value.copy(o.matrixWorld).invert().toArray(params,offset);
+    const field = params.media[this.count];
+    entry.inverse.value.copy(o.matrixWorld).invert().toArray(field.worldToLocal);
     const {r,g,b} = this.color.set(volume.color).multiplyScalar(Math.max(0,volume.intensity ?? 1));
-    entry.scattering.value.set(r,g,b,volume.shape === "box" ? -volume.density : volume.density).toArray(params,offset+16);
-    params[this.start+3] = ++this.count;
+    entry.scattering.value.set(r,g,b,volume.shape === "box" ? -volume.density : volume.density).toArray(field.scattering);
+    params.mediaCount = ++this.count;
   }
 
   // A nonzero signed scattering.w describes homogeneous media. A zero
   // marks a bounded material program. Keep the camera's own ray marcher.
-  addProgram(inverse: THREE.Matrix4, params: Float32Array, index: number, slot: number, steps: number) {
-    const offset = this.start+8+20*this.count;
-    inverse.toArray(params,offset);
-    params.set([index,slot,steps,0],offset+16);
-    params[this.start+3] = ++this.count;
+  addProgram(inverse: THREE.Matrix4, params: ViewParams, index: number, slot: number, steps: number) {
+    const { worldToLocal, scattering } = params.media[this.count];
+    inverse.toArray(worldToLocal);
+    scattering.set([index,slot,steps,0]);
+    params.mediaCount = ++this.count;
   }
 
   // Three owns the primary view's scene.fog. Only add bounded media, up to
@@ -224,14 +216,14 @@ ${fog ? `
 // transmittances at successive endpoints so a transparent interface cannot
 // restart the fog or make it denser merely by splitting one segment.
 fn sceneTransmission(distance: f32) -> f32 {
-  if (params.fog.x == 1.0) { return 1.0-smoothstep(params.fog.y,params.fog.z,distance); }
-  let optical = params.fog.y*distance;
+  if (params.linearFog != 0u) { return 1.0-smoothstep(params.fogStart,params.fogEnd,distance); }
+  let optical = params.fogDensity*distance;
   return exp(-optical*optical);
 }` : ""}
 fn mediumSegment(a: vec3f, b: vec3f, distance: f32, sceneFog: bool) -> Air {
   var medium = Air(vec3f(0),vec3f(1));
   ${local === 1 ? singleMedium(!!cases) : local ? `
-  let count = u32(params.fog.w);
+  let count = params.mediaCount;
   let pathLength = length(b-a);
   var spans: array<vec2f,${volumeCapacity}>;
   var sources: array<vec4f,${volumeCapacity}>;
@@ -254,7 +246,7 @@ fn mediumSegment(a: vec3f, b: vec3f, distance: f32, sceneFog: bool) -> Air {
   if (sceneFog) {
     let past = sceneTransmission(distance);
     let t = saturate(sceneTransmission(distance+length(b-a))/max(1e-7,past));
-    medium = Air(medium.rgb*t + params.fogColor.rgb*(1.0-t),medium.w*t);
+    medium = Air(medium.rgb*t + params.fogColor*(1.0-t),medium.w*t);
   }` : ""}
   return medium;
 }

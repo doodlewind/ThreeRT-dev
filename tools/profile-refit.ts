@@ -44,12 +44,13 @@ function host(s:HostPoint) {
 }
 function device(s:DevicePoint) {
   const sum=(name:string)=>s.passes.reduce((t,p)=>t+(p.kind===name || p.labels.some(l=>l.startsWith(name))?p.ns:0),0)/1e6;
-  const trace=s.passes.find(p=>p.labels.includes("ThreeRT visibility"));
-  assert.ok(trace,"Missing visibility pass at frame "+s.frame);
+  const rays=["ThreeRT shadows","ThreeRT occlusion","ThreeRT indirect light"];
+  const traces=s.passes.filter(p=>rays.some(l=>p.labels.includes(l)));
+  assert.ok(traces.length,"Missing ray passes at frame "+s.frame);
   assert.ok(s.ns!=null && s.ns>0,"Incomplete GPU interval at frame "+s.frame+" after "+s.batches+" batches");
   return {queue:s.ns/1e6,skin:sum("tslv_"),faces:sum("ThreeRT deformed faces"),blas:sum("blas"),
-    blasSamples:sum("blas-samples"),tlas:sum("tlas"),raster:sum("render"),trace:trace.ns/1e6,
-    resolve:sum("ThreeRT visibility resolve"),temporal:sum("ThreeRT reproject")};
+    blasSamples:sum("blas-samples"),tlas:sum("tlas"),raster:sum("render"),trace:traces.reduce((t,p)=>t+p.ns,0)/1e6,
+    resolve:sum("ThreeRT resolve"),temporal:sum("ThreeRT reproject")};
 }
 function summary(rows:Ms[]) {
   const result: Record<string, Record<string,number>>={};

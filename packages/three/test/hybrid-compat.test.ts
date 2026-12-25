@@ -11,6 +11,7 @@ import { GuidePipeline, NormalMaterials } from "../src/hybrid-prepass.ts";
 import { BounceMaterials } from "../src/hybrid-bounce.ts";
 import { compileNodeMaterial } from "../src/tsl.ts";
 import { hitModel } from "../src/hybrid-models.ts";
+import { ViewParams } from "../src/hybrid-view.ts";
 
 test("shadow graph ownership is local to a renderer and is released once per client",()=>{
   const a=Object.assign(new T.MeshBasicNodeMaterial(),{tint:new T.Color()});
@@ -119,7 +120,7 @@ test("alpha hash, coverage and wires opt into candidate queries and leave the pl
   const hits=new BounceMaterials({shadowMap:{transmitted:false}} as T.WebGPURenderer,
     {limits:{maxSampledTexturesPerShaderStage:16,maxTextureArrayLayers:256}} as GPUDevice,
     ()=>{throw Error("unexpected texture")},"hardware",false,true);
-  hits.begin(new T.Scene(),new T.PerspectiveCamera(),new Float32Array(512),0);
+  hits.begin(new T.Scene(),new T.PerspectiveCamera(),ViewParams.create(),0);
   const wire=new T.MeshBasicMaterial({wireframe:true});
   const part=hits.reserve(wire,geometry,new T.Mesh(geometry,wire));
   hits.layout(1<<24);
@@ -141,7 +142,7 @@ test("destination-dependent blending is enabled only for frames that need it",()
   const mesh=new T.Mesh(new T.PlaneGeometry(),material);
   const build=(mode:typeof material.blending)=>{
     material.blending=mode;
-    hits.begin(new T.Scene(),new T.PerspectiveCamera(),new Float32Array(512),0);
+    hits.begin(new T.Scene(),new T.PerspectiveCamera(),ViewParams.create(),0);
     hits.layers=hits.candidates=true;
     hits.reserve(material,mesh.geometry,mesh);
     hits.assemble();

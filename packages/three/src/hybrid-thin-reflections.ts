@@ -1,19 +1,26 @@
 import type * as THREE from "three/webgpu";
 import { Fn, cameraNear, float, ivec2, positionView, screenCoordinate, textureLoad, vec2, vec3, vec4 } from "three/tsl";
+import { pixelsWGSL } from "./hybrid-pixels.ts";
+import type { ViewProgram } from "./hybrid-variant.ts";
 
 // A second depth buffer keeps alpha-blended geometry out of the opaque
 // motion history and the screen-space shadow mask.
-export const thinBinding = { depth: 87, normal: 88, output: 89, input: 90 };
-
-export const thinDeclarations = /* wgsl */ `
-@group(0) @binding(${thinBinding.depth}) var thinDepth: texture_depth_2d;
-@group(0) @binding(${thinBinding.normal}) var thinGuide: texture_2d<f32>;
-@group(0) @binding(${thinBinding.output}) var thinOutput: texture_storage_2d<rgba16float,write>;
-@group(0) @binding(${thinBinding.input}) var thinInput: texture_2d<f32>;
+const thinTargets = /* wgsl */ `
+@group(0) var thinGuide: texture_2d<f32>;
+@group(0) var thinOutput: texture_storage_2d<rgba16float,write>;
+`;
+export const thinDeclarations = thinTargets + /* wgsl */ `
+@group(0) var thinDepth: texture_depth_2d;
 struct EyeRay {
   position: vec3f, bias: f32, normal: vec3f, gloss: vec3f,
   rough: f32, metal: f32, diffuse: u32, specular: u32
 }
+`;
+
+export const thinFilterWGSL = (view: ViewProgram) => /* wgsl */ `
+${pixelsWGSL(view)}
+${thinTargets}
+@group(0) var thinInput: texture_2d<f32>;
 
 // The opaque denoiser cannot reproject this layer. Use the actual guide
 // tap for each interleaved ray, widen the support with GGX alpha, and
@@ -65,9 +72,9 @@ export const thinTrace = (recover = false) => /* wgsl */ `
       let guide = textureLoad(thinGuide,pixel,0);
       let n = decodeOct(guide.xy);
       let p = unproject(pixel,size,paneZ);
-      let eye = select(unproject(pixel,size,0.0).xyz,params.eye.xyz,params.eye.w>0.5);
+      let eye = select(unproject(pixel,size,0.0).xyz,params.eye,params.perspective>0.5);
       reflected.a = min(length(eye-p.xyz),65504.0);
-      query = EyeRay(p.xyz,receiverBias(p,n,size),n,n,guide.w,guide.z,0u,u32(params.bounce.y));
+      query = EyeRay(p.xyz,receiverBias(p,n,size),n,n,guide.w,guide.z,0u,params.reflectionRays);
     }
     // A pane stores depth in alpha. Only opaque taps share the PDF weight.
     let light = indirect(layer==1u,query.position,query.bias,query.normal,query.gloss,query.rough,query.metal,

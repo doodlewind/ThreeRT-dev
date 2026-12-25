@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
 import { LightHistory,writeEnvironmentTint } from "../src/hybrid-light-history.ts";
-import { gradientStart,gradientFloats } from "../src/hybrid-environment.ts";
 import { packedMapLayout } from "../src/hybrid-textures.ts";
+import { ViewParams } from "../src/hybrid-view.ts";
 
 test("a directional HDR multiplier is world-space, finite and exclusive to traced sky",()=>{
-  const scene=new T.Scene(), data=new Float32Array(gradientStart+gradientFloats+168);
+  const scene=new T.Scene(), data=ViewParams.create();
   scene.environment=new T.Texture();
-  data[96]=1;
+  data.environment=1;
   const profile=scene.userData.threeRTEnvironmentGradient={
     horizon:new T.Color(1,2,3),falloff:4,forward:new T.Color(6,5,4),direction:new T.Vector3(3,0,4),exponent:16
   };
@@ -19,23 +19,21 @@ test("a directional HDR multiplier is world-space, finite and exclusive to trace
   };
   assert.equal(write(),true);
   assert.equal(write(),false);
-  assert.deepEqual([...data.slice(gradientStart,gradientStart+8)],[1,2,3,4,6,5,4,16]);
-  assert.ok(Math.abs(data[gradientStart+8]-0.6)<1e-6);
+  assert.deepEqual([...data.horizonTint,data.horizonFalloff,...data.glowTint,data.glowExponent],[1,2,3,4,6,5,4,16]);
+  assert.ok(Math.abs(data.glowDirection[0]-0.6)<1e-6);
   profile.direction.set(-1,0,0);
   assert.equal(write(),true);
   assert.equal(write(),false);
   profile.direction.set(0,0,0);
   write();
-  assert.ok(data.slice(gradientStart+4).every(v=>v===0));
+  assert.deepEqual([data.horizonFalloff,data.glowExponent],[4,0]);
   profile.horizon.r=Infinity;
   write();
-  assert.ok(data.slice(gradientStart).every(v=>v===0));
-  data[gradientStart+gradientFloats]=17;
+  assert.deepEqual([data.horizonFalloff,data.glowExponent],[0,0]);
   profile.horizon.r=1;
   write();
   writeEnvironmentTint(data,scene,false);
-  assert.equal(data[gradientStart+gradientFloats],17);
-  assert.ok(data.slice(gradientStart,gradientStart+gradientFloats).every(v=>v===0));
+  assert.deepEqual([data.horizonFalloff,data.glowExponent],[0,0]);
 });
 
 test("secondary texture growth respects hardware layer and memory limits",()=>{

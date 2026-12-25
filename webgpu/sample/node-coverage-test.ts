@@ -33,8 +33,7 @@ async function main() {
   panel.castShadow = true;
   const clipped = new T.PlaneGeometry(2.5,3).translate(1.25,0,0);
   const plain = new T.MeshBasicMaterial({side:T.DoubleSide,color:cut.color});
-  // The background has its own hit program, independent of the panel's
-  // cutout. Baking the panel down to geometry should rejoin the passes.
+  // The background has its own hit program, independent of the panel's cutout.
   const blue = new T.Color(0x078aff);
   const backing = new T.MeshBasicNodeMaterial({side:T.DoubleSide});
   backing.colorNode = vec3(blue.r, blue.g, blue.b);
@@ -62,10 +61,6 @@ async function main() {
       const s = pass.stats;
       check(s.active && !s.skippedMeshes && !s.partialMaterials && !s.fallbackMaterials,
         mode+" "+name+" "+JSON.stringify([s,pass.diagnostics]));
-      if (name === "mask" || name === "baked") {
-        const split = mode === "reflection" && name === "mask";
-        check(s.visibilityPasses === (split ? 2 : 1), mode+" "+name+" visibility passes "+s.visibilityPasses);
-      }
       __native.sys.shot(__THREERT_SHOT_DIR__+"/cut-"+mode+"-"+name+".png");
     };
     gate.value = 0.5;

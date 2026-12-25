@@ -33,7 +33,7 @@ async function main() {
       shadowRayScale:scale(1), diffuseRayScale:scale(2), reflectionRayScale:scale(4),
       shadowSamples:1, aoSamples:2, screenProbes:false, diffuseSamples:2, reflectionSamples:2,
       raySampling:"adaptive", denoiser:"temporal", samplingCounters:true,
-      splitVisibility:!!(mask & 2), coverageRepair:!!(mask & 1),
+      coverageRepair:!!(mask & 1),
     });
     const area = (bit: number) => Math.ceil(innerWidth*scale(bit))*Math.ceil(innerHeight*scale(bit));
     for (let i=0; i<4; i++) {

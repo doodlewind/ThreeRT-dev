@@ -90,7 +90,7 @@ pub(crate) mod view {
         timer.armed = true;
         timer.overflow = false;
         timer.token = id.into();
-        timer = match replay::begin_view(st, g, id, timer) {
+        timer = match replay::begin_view(st, id, timer) {
             Ok(()) => {
                 if let Some(Res::RayScene(scene)) = st.slab.get_mut(id) {
                     scene.view_away = true;
@@ -108,7 +108,7 @@ pub(crate) mod view {
 
     pub fn end(st: &mut State, g: &Gpu, id: u32) {
         if st.replay.view == Some(id) {
-            return replay::end_view(st, g, id);
+            return replay::end_view(st, id);
         }
         let Some(scope) = st.view_scope.as_mut() else { return };
         if scope.timer.token != i64::from(id) {

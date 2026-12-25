@@ -2,7 +2,7 @@
 // Three.js r188 still owns the render loop, lighting, TSL and presentation.
 // This pass supplies visibility to its lighting context from a GPU ray query.
 import * as THREE from "three/webgpu";
-import { nativeBackend } from "./three-compat.ts";
+import { nativeBackend, type Draw } from "./three-compat.ts";
 import { HybridViews, hasBeautyOutput, isRayTracingView } from "./hybrid-views.ts";
 import { meshletPipeline } from "./hybrid-meshlet.ts";
 import { MaterialWarmup } from "./hybrid-warmup.ts";
@@ -10,7 +10,7 @@ import { retainShadowSources } from "./hybrid-source.ts";
 import type { ReflectionDebugView, ReflectionDebugImage } from "./hybrid-reflection-debug.ts";
 import { HybridInspector } from "./hybrid-diagnostics.ts";
 import type { ReflectionCounters, SamplingCounters } from "./hybrid-counters.ts";
-import { VisibilityPass, type Draw } from "./hybrid-pass.ts";
+import { VisibilityPass } from "./hybrid-pass.ts";
 import {
   rayTracingOptions,
   checkHybridOptions,

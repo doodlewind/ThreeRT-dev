@@ -6,7 +6,7 @@ import { MeshletDrawingPipeline } from "three/addons/pipelines/MeshletDrawingPip
 import { MeshletTables, MeshletVelocity, MeshletView, meshletPipeline } from "../src/hybrid-meshlet.ts";
 import { displaySurface, normalTarget, surfaceLayout } from "../src/hybrid-gbuffer.ts";
 import { GuidePipeline, NormalMaterials } from "../src/hybrid-prepass.ts";
-import { MotionTable } from "../src/hybrid-temporal.ts";
+import { MotionTable } from "../src/hybrid-motion.ts";
 
 type Item = Parameters<T.StandardDrawingPipeline["pushRenderItem"]>;
 // r188 passes this internal list to DrawingPipeline.project as unknown.

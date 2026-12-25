@@ -1,5 +1,13 @@
 /// <reference types="@webgpu/types" />
+import { raysWGSL, shadowQuery } from "./hybrid-alpha.ts";
+import { counterWGSL } from "./hybrid-counters.ts";
+import type { RenderGraph, Resources } from "./hybrid-graph.ts";
 import type { HybridStats } from "./hybrid-options.ts";
+import { historyWGSL } from "./hybrid-history-filter.ts";
+import { pixelsWGSL } from "./hybrid-pixels.ts";
+import { radianceWGSL } from "./hybrid-radiance.ts";
+import type { Kernel } from "./hybrid-shader.ts";
+import type { ViewProgram } from "./hybrid-variant.ts";
 import { WorldProbes, worldBytes, worldLevels, worldSteps, worldTraceWGSL, worldWGSL } from "./hybrid-world-probes.ts";
 
 // Diffuse light from probes on the visible surfaces. A probe stands on one
@@ -7,7 +15,6 @@ import { WorldProbes, worldBytes, worldLevels, worldSteps, worldTraceWGSL, world
 // light came from in the last frame. Probes share their light with those
 // beside them direction by direction, and a pixel takes the light that falls on
 // its own normal from the four around it.
-export const probeBinding = 47;
 // This table and the one of the world probes.
 export const probeBuffers = 2;
 const spacing = 16;
@@ -23,16 +30,6 @@ const steps = [
 ] as const;
 export type ProbeEntry = typeof steps[number][0];
 export const probeEntries: ProbeEntry[] = steps.map(step => step[0]);
-const depthReaders = [1, 2, 4, 28];
-// The rest reads only the probes and the parameters.
-const inputs: Partial<Record<ProbeEntry, number[]>> = {
-  placeProbes: depthReaders, markProbes: depthReaders, spawnProbes: depthReaders, settleProbes: [1, 4], surveyProbes: [...depthReaders, 32],
-};
-const worldOnly: ProbeEntry[] = ["keepWorld", "seatWorld", "rankWorld", "pickWorld", "splitWorld", "filterWorld"];
-const both: ProbeEntry[] = ["markWorld", "spreadWorld"];
-const withoutParameters: ProbeEntry[] = ["rankWorld", "splitWorld"];
-/** These see the scene. */
-export const tracesProbes = (name: ProbeEntry) => name === "traceProbes" || name === "traceWorld";
 const headBytes = 48;
 const slotBytes = 2 * 32 + 7 * 16 + 4 * texels * 8 + 4 * (2 + extraSamples + 9 + 1);
 // A pixel lies between the probes of four tiles, so there are two each way at least.
@@ -41,10 +38,15 @@ const tilesOf = (width: number, height: number) => Math.max(Math.ceil(width / sp
 const bytesOf = (width: number, height: number) => headBytes + Math.ceil(tilesOf(width, height) * 1.5) * slotBytes;
 
 export class ScreenProbes {
-  private readonly world = new WorldProbes();
+  private readonly device: GPUDevice;
+  private readonly world: WorldProbes;
   private buffer?: GPUBuffer;
   private indirect?: GPUBuffer;
-  private passes: [typeof steps[number], GPUComputePipeline, GPUBindGroup | undefined][] = [];
+
+  constructor(device: GPUDevice) {
+    this.device = device;
+    this.world = new WorldProbes(device);
+  }
 
   blocker(buffers: number, limits: GPUSupportedLimits, width: number, height: number): HybridStats["screenProbesReason"] {
     const bytes = Math.max(worldBytes, bytesOf(width, height));
@@ -52,51 +54,35 @@ export class ScreenProbes {
       bytes > limits.maxStorageBufferBindingSize || bytes > limits.maxBufferSize ? "storage-limit" : null;
   }
 
-  bind(device: GPUDevice, trace: GPUBindGroupEntry[], filter: GPUBindGroupEntry[], batch: Partial<Record<ProbeEntry, GPUComputePipeline>>,
-    width: number, height: number) {
+  /** The tables, with what the last frame left in them. */
+  tables(graph: RenderGraph, width: number, height: number) {
     // Half as many again can be added where the even ones miss a surface.
     const size = bytesOf(width, height);
     if (this.buffer?.size !== size) {
       this.buffer?.destroy();
-      this.buffer = device.createBuffer({ label: "ThreeRT screen probes", size,
+      this.buffer = this.device.createBuffer({ label: "ThreeRT screen probes", size,
         usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
     }
-    this.indirect ??= device.createBuffer({ size: 12, usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST });
-    const own = { binding: probeBinding, resource: { buffer: this.buffer } };
-    const world = this.world.bind(device);
-    trace.push(own, world);
-    filter.push(own);
-    this.passes = steps.map(step => {
-      const [name] = step;
-      const pipeline = batch[name]!;
-      if (tracesProbes(name)) return [step, pipeline, undefined];
-      const tables = worldOnly.includes(name) ? [world] : both.includes(name) ? [own, world] : [own];
-      const uses = inputs[name] ?? (withoutParameters.includes(name) ? [] : [4]);
-      return [step, pipeline, device.createBindGroup({ layout: pipeline.getBindGroupLayout(0),
-        entries: [...tables, ...trace.filter(e => uses.includes(e.binding))] })];
-    });
+    this.indirect ??= this.device.createBuffer({ size: 12, usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST });
+    return { probeTable: graph.import("screen probes", this.buffer), worldTable: this.world.table(graph) };
   }
 
-  encode(encoder: GPUCommandEncoder, scene: object, rays: GPUBindGroup, width: number, height: number) {
-    const tiles = tilesOf(width, height);
-    encoder.clearBuffer(this.buffer!, 0, 16);
-    this.world.begin(encoder, scene);
-    let compute = encoder.beginComputePass();
-    for (const [[name, size], pipeline, group] of this.passes) {
+  record(graph: RenderGraph, scene: object, kernels: Partial<Record<ProbeEntry, Kernel>>, resources: Resources & ReturnType<ScreenProbes["tables"]>,
+    width: number, height: number) {
+    const tiles = tilesOf(width, height), { probeTable, worldTable } = resources;
+    const count = graph.import("probe count", this.indirect!), rays = this.world.rays(graph);
+    graph.addClear(probeTable, 0, 16);
+    this.world.begin(graph, worldTable, scene);
+    for (const [name, size] of steps) {
+      const kernel = kernels[name]!;
       // Indirect arguments must not alias a writable storage binding.
-      if (name === "surveyProbes" || name === "traceWorld") {
-        compute.end();
-        if (name === "traceWorld") this.world.count(encoder);
-        else encoder.copyBufferToBuffer(this.buffer!, 0, this.indirect!, 0, 12);
-        compute = encoder.beginComputePass();
-      }
-      compute.setPipeline(pipeline);
-      compute.setBindGroup(0, group ?? rays);
-      if (size === "probes") compute.dispatchWorkgroupsIndirect(this.indirect!, 0);
-      else if (size === "rays" || size === "texels") this.world.dispatch(compute, size);
-      else compute.dispatchWorkgroups(size === "tiles" ? Math.ceil(tiles / 64) : size === "samples" ? Math.ceil(tiles * extraSamples / 64) : size);
+      if (name === "surveyProbes") graph.addBufferCopy(probeTable, 0, count, 12);
+      if (name === "traceWorld") graph.addBufferCopy(worldTable, 0, rays, 32);
+      if (size === "probes") graph.addDispatchIndirect(kernel, resources, count);
+      else if (size === "rays") graph.addDispatchIndirect(kernel, resources, rays);
+      else if (size === "texels") graph.addDispatchIndirect(kernel, resources, rays, 16);
+      else graph.addDispatch(kernel, resources, size === "tiles" ? Math.ceil(tiles / 64) : size === "samples" ? Math.ceil(tiles * extraSamples / 64) : size);
     }
-    compute.end();
   }
 
   invalidate() {
@@ -114,7 +100,8 @@ export class ScreenProbes {
   }
 }
 
-export const probeWGSL = worldWGSL + /* wgsl */ `
+/** The light of the probes at a pixel, for whoever takes it. */
+export const probeLookupWGSL = /* wgsl */ `
 struct Probe {
   // A negative depth means that nothing here takes light.
   position: vec3f, depth: f32,
@@ -141,12 +128,12 @@ struct ProbeTable {
   views: array<ProbeView, 2>,
   slots: array<ProbeSlot>,
 }
-@group(0) @binding(${probeBinding}) var<storage, read_write> probeTable: ProbeTable;
+@group(0) var<storage, read_write> probeTable: ProbeTable;
 const PROBE_FAR = 65504.0;
 const PROBE_LEAST = 0.01;
 const PROBE_DEPTH_WEIGHT = -10000.0;
 
-fn probeNow() -> u32 { return u32(params.radii.w) & 1u; }
+fn probeNow() -> u32 { return params.frame & 1u; }
 fn probeGrid() -> vec2u { return max((textureDimensions(depth) + ${spacing - 1}u) / ${spacing}u, vec2u(2u)); }
 fn probeNoise(v: vec3u) -> vec2u {
   var p = v * 1664525u + 1013904223u;
@@ -209,7 +196,7 @@ fn probeOnPixel(p: vec2i, size: vec2u) -> Probe {
 fn probeTile(index: u32, probe: Probe) -> vec2u {
   let grid = probeGridNow();
   if (index < grid.x * grid.y) { return vec2u(index % grid.x, index / grid.x); }
-  return (probePixel(probe) - probeJitter(u32(params.radii.w))) / ${spacing}u;
+  return (probePixel(probe) - probeJitter(params.frame)) / ${spacing}u;
 }
 fn probeGridNow() -> vec2u { return probeTable.views[probeNow()].size; }
 fn probePixel(probe: Probe) -> vec2u { return vec2u(probe.pixel & 0xffffu, probe.pixel >> 16u); }
@@ -217,7 +204,7 @@ fn probePixel(probe: Probe) -> vec2u { return vec2u(probe.pixel & 0xffffu, probe
 struct ProbeCorners { tile: vec2u, weights: vec4f, fallback: vec4f }
 fn probeCorners(p: vec2f, offset: vec2f, at: Probe, size: vec2u) -> ProbeCorners {
   let grid = probeGrid();
-  let coordinate = vec2u(clamp(p - vec2f(probeJitter(u32(params.radii.w))) + offset, vec2f(0), vec2f(size) - 1.0));
+  let coordinate = vec2u(clamp(p - vec2f(probeJitter(params.frame)) + offset, vec2f(0), vec2f(size) - 1.0));
   let tile = min(coordinate / ${spacing}u, grid - 2u);
   let t = (vec2f(coordinate) - vec2f(tile * ${spacing}u) + 1.0) / ${spacing + 2}.0;
   let area = vec4f((1.0 - t.y) * (1.0 - t.x), (1.0 - t.y) * t.x, t.y * (1.0 - t.x), t.y * t.x);
@@ -242,13 +229,104 @@ fn probeAddedWeight(p: vec2f, at: Probe, other: Probe) -> vec2f {
   return exp2(vec2f(1.0, 0.1) * PROBE_DEPTH_WEIGHT * gap * gap) * corner;
 }
 
+struct ProbeSet { index: vec4u, weights: vec4f }
+fn probesAround(p: vec2i, at: Probe, size: vec2u) -> ProbeSet {
+  // Move the lookup by up to a probe, on the same plane. The history averages the grid away.
+  let width = mix(1.0, 0.5, saturate((at.depth - 5.0) / 5.0));
+  let shift = (progressivePoint(0u, 1u, vec2u(p), 45u) * 2.0 - 1.0) * ${spacing}.0 * width;
+  let moved = vec2i(clamp(vec2f(p) + shift, vec2f(0), vec2f(size) - 1.0));
+  var offset = vec2f(0);
+  let z = textureLoad(depth, moved, 0);
+  if (z < 1.0) {
+    let gap = dot(unproject(moved, size, z).xyz - at.position, at.normal) / at.depth;
+    if (exp2(-1e6 * gap * gap) > 0.01) { offset = shift; }
+  }
+  let corners = probeCorners(vec2f(p), offset, at, size);
+  let grid = probeGrid();
+  var weights = corners.weights;
+  var fallback = corners.fallback;
+  var index: vec4u;
+  for (var i = 0u; i < 4u; i++) {
+    let corner = corners.tile + vec2u(i & 1u, i >> 1u);
+    let tile = corner.y * grid.x + corner.x;
+    index[i] = tile;
+    if (weights[i] >= PROBE_LEAST) { continue; }
+    for (var k = 0u; k < atomicLoad(&probeTable.slots[tile].added); k++) {
+      let other = probeTable.slots[tile].list[k];
+      let w = probeAddedWeight(vec2f(p), at, probeTable.slots[other].probes[probeNow()]);
+      if (w.x > weights[i]) { weights[i] = w.x; fallback[i] = w.y; index[i] = other; }
+    }
+  }
+  if (dot(weights, vec4f(1)) < PROBE_LEAST) { weights = fallback; }
+  let total = dot(weights, vec4f(1));
+  return ProbeSet(index, select(vec4f(0), weights / max(total, PROBE_LEAST), total >= PROBE_LEAST));
+}
+fn probeIrradiance(probes: ProbeSet, n: vec3f) -> vec3f {
+  let lobe = probeLobe(n);
+  let a = vec4f(lobe[0], lobe[1], lobe[2], lobe[3]);
+  let b = vec4f(lobe[4], lobe[5], lobe[6], lobe[7]);
+  var light = vec3f(0);
+  for (var i = 0u; i < 4u; i++) {
+    if (probes.weights[i] <= 0.0) { continue; }
+    let at = probes.index[i];
+    var sum = probeTable.slots[at].sums[6].rgb * lobe[8];
+    for (var c = 0u; c < 3u; c++) { sum[c] += dot(probeTable.slots[at].sums[2u * c], a) + dot(probeTable.slots[at].sums[2u * c + 1u], b); }
+    light += sum * probes.weights[i];
+  }
+  return max(vec3f(0), 4.0 * PI * light);
+}
+fn probeLight(probes: ProbeSet, d: vec3f) -> vec3f {
+  let at = probeCoordinate(d) * ${resolution}.0 - 0.5;
+  let base = vec2i(floor(at));
+  let t = at - floor(at);
+  var light = vec3f(0);
+  for (var k = 0u; k < 4u; k++) {
+    let corner = vec2u(k & 1u, k >> 1u);
+    let area = select(1.0 - t.x, t.x, corner.x == 1u) * select(1.0 - t.y, t.y, corner.y == 1u);
+    let texel = probeWrap(base + vec2i(corner), ${resolution});
+    for (var i = 0u; i < 4u; i++) {
+      if (probes.weights[i] <= 0.0) { continue; }
+      light += halves(probeTable.slots[probes.index[i]].kept[probeNow()][texel]).rgb * area * probes.weights[i];
+    }
+  }
+  return light;
+}
+// A rough reflection has the light of the probes. Rays take over from here to a smoother surface.
+fn probeShare(rough: f32) -> f32 { return 1.0 - saturate((0.4 - rough) * 10.0); }
+fn probeGloss(p: vec2i, probes: ProbeSet, at: Probe, lobe: vec4f, irradiance: vec3f) -> vec3f {
+  let even = saturate((lobe.w - 0.7) * 10.0);
+  if (even >= 1.0) { return irradiance / PI; }
+  let rough = max(lobe.w, 0.2);
+  let a = rough * rough;
+  let view = normalize(params.eye - at.position * params.perspective);
+  let n = select(at.normal, lobe.xyz, dot(view, lobe.xyz) > 0.0);
+  let frame = basis(n);
+  let nv = clamp(dot(n, view), 1e-4, 1.0);
+  let seed = probeNoise(vec3u(vec2u(p), params.frame % 8u));
+  var sum = vec4f(0);
+  for (var i = 0u; i < 4u; i++) {
+    let u = probeSequence(i, 4u, seed);
+    let h = sample_vndf(view, frame, a, u.x, (u.y - 0.5) * 0.9 + 0.5);
+    let d = reflect(-view, h);
+    let nl = dot(n, d);
+    if (nl <= 0.0) { continue; }
+    let w = 2.0 * (nv + sqrt(mix(nv * nv, 1.0, a * a))) * nl * vis_smith_joint_approx(a * a, nv, nl);
+    let light = probeLight(probes, d);
+    sum += vec4f(light / (1.0 + probeLuminance(light)), 1.0) * w;
+  }
+  let light = sum.rgb / max(sum.w, 1e-6);
+  return mix(light / max(1e-3, 1.0 - probeLuminance(light)), irradiance / PI, even);
+}
+`;
+
+const passesWGSL = /* wgsl */ `
 @compute @workgroup_size(64)
 fn placeProbes(@builtin(global_invocation_id) id: vec3u) {
   let size = textureDimensions(depth);
   let grid = probeGrid();
   if (id.x >= grid.x * grid.y) { return; }
   let tile = vec2u(id.x % grid.x, id.x / grid.x);
-  let p = min(tile * ${spacing}u + probeJitter(u32(params.radii.w)), size - 1u);
+  let p = min(tile * ${spacing}u + probeJitter(params.frame), size - 1u);
   probeTable.slots[id.x].probes[probeNow()] = probeOnPixel(vec2i(p), size);
   atomicStore(&probeTable.slots[id.x].mask, 0u);
   atomicStore(&probeTable.slots[id.x].added, 0u);
@@ -256,7 +334,7 @@ fn placeProbes(@builtin(global_invocation_id) id: vec3u) {
 
 // Eight more pixels of every tile. Those that no probe covers may get their own.
 fn probeSample(tile: vec2u, i: u32) -> vec2u {
-  let frame = u32(params.radii.w) % 8u;
+  let frame = params.frame % 8u;
   let offset = vec2u(probeSequence(i, ${extraSamples}u, probeNoise(vec3u(tile, frame))) * ${spacing}.0);
   return tile * ${spacing}u + probeJitter(frame) + min(offset, vec2u(${spacing - 1}u));
 }
@@ -283,7 +361,7 @@ fn spawnProbes(@builtin(global_invocation_id) id: vec3u) {
   if (index >= grid.x * grid.y || (atomicLoad(&probeTable.slots[index].mask) & (1u << own)) == 0u) { return; }
   let p = probeSample(vec2u(index % grid.x, index / grid.x), own);
   let at = probeOnPixel(vec2i(p), size);
-  let coordinate = vec2u(clamp(vec2f(p) - vec2f(probeJitter(u32(params.radii.w))), vec2f(0), vec2f(size) - 1.0));
+  let coordinate = vec2u(clamp(vec2f(p) - vec2f(probeJitter(params.frame)), vec2f(0), vec2f(size) - 1.0));
   let first = min(coordinate / ${spacing}u, grid - 2u);
   // An earlier sample may cover this one already.
   var weights = vec4f(0);
@@ -309,7 +387,7 @@ fn settleProbes() {
   let grid = probeGrid();
   let tiles = grid.x * grid.y;
   let count = tiles + min(atomicLoad(&probeTable.extra), tiles / 2u);
-  probeTable.views[probeNow()] = ProbeView(grid, u32(params.radii.w) + 1u, count);
+  probeTable.views[probeNow()] = ProbeView(grid, params.frame + 1u, count);
   atomicStore(&probeTable.groups[0], count);
   atomicStore(&probeTable.groups[1], 1u);
   atomicStore(&probeTable.groups[2], 1u);
@@ -417,101 +495,13 @@ fn sumProbes(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_inde
   probeTable.slots[group.x].sums[6] = vec4f(probeSums[8], 0.0);
 }
 
-struct ProbeSet { index: vec4u, weights: vec4f }
-fn probesAround(p: vec2i, at: Probe, size: vec2u) -> ProbeSet {
-  // Move the lookup by up to a probe, on the same plane. The history averages the grid away.
-  let width = mix(1.0, 0.5, saturate((at.depth - 5.0) / 5.0));
-  let shift = (progressivePoint(0u, 1u, vec2u(p), 45u) * 2.0 - 1.0) * ${spacing}.0 * width;
-  let moved = vec2i(clamp(vec2f(p) + shift, vec2f(0), vec2f(size) - 1.0));
-  var offset = vec2f(0);
-  let z = textureLoad(depth, moved, 0);
-  if (z < 1.0) {
-    let gap = dot(unproject(moved, size, z).xyz - at.position, at.normal) / at.depth;
-    if (exp2(-1e6 * gap * gap) > 0.01) { offset = shift; }
-  }
-  let corners = probeCorners(vec2f(p), offset, at, size);
-  let grid = probeGrid();
-  var weights = corners.weights;
-  var fallback = corners.fallback;
-  var index: vec4u;
-  for (var i = 0u; i < 4u; i++) {
-    let corner = corners.tile + vec2u(i & 1u, i >> 1u);
-    let tile = corner.y * grid.x + corner.x;
-    index[i] = tile;
-    if (weights[i] >= PROBE_LEAST) { continue; }
-    for (var k = 0u; k < atomicLoad(&probeTable.slots[tile].added); k++) {
-      let other = probeTable.slots[tile].list[k];
-      let w = probeAddedWeight(vec2f(p), at, probeTable.slots[other].probes[probeNow()]);
-      if (w.x > weights[i]) { weights[i] = w.x; fallback[i] = w.y; index[i] = other; }
-    }
-  }
-  if (dot(weights, vec4f(1)) < PROBE_LEAST) { weights = fallback; }
-  let total = dot(weights, vec4f(1));
-  return ProbeSet(index, select(vec4f(0), weights / max(total, PROBE_LEAST), total >= PROBE_LEAST));
-}
-fn probeIrradiance(probes: ProbeSet, n: vec3f) -> vec3f {
-  let lobe = probeLobe(n);
-  let a = vec4f(lobe[0], lobe[1], lobe[2], lobe[3]);
-  let b = vec4f(lobe[4], lobe[5], lobe[6], lobe[7]);
-  var light = vec3f(0);
-  for (var i = 0u; i < 4u; i++) {
-    if (probes.weights[i] <= 0.0) { continue; }
-    let at = probes.index[i];
-    var sum = probeTable.slots[at].sums[6].rgb * lobe[8];
-    for (var c = 0u; c < 3u; c++) { sum[c] += dot(probeTable.slots[at].sums[2u * c], a) + dot(probeTable.slots[at].sums[2u * c + 1u], b); }
-    light += sum * probes.weights[i];
-  }
-  return max(vec3f(0), 4.0 * PI * light);
-}
-fn probeLight(probes: ProbeSet, d: vec3f) -> vec3f {
-  let at = probeCoordinate(d) * ${resolution}.0 - 0.5;
-  let base = vec2i(floor(at));
-  let t = at - floor(at);
-  var light = vec3f(0);
-  for (var k = 0u; k < 4u; k++) {
-    let corner = vec2u(k & 1u, k >> 1u);
-    let area = select(1.0 - t.x, t.x, corner.x == 1u) * select(1.0 - t.y, t.y, corner.y == 1u);
-    let texel = probeWrap(base + vec2i(corner), ${resolution});
-    for (var i = 0u; i < 4u; i++) {
-      if (probes.weights[i] <= 0.0) { continue; }
-      light += halves(probeTable.slots[probes.index[i]].kept[probeNow()][texel]).rgb * area * probes.weights[i];
-    }
-  }
-  return light;
-}
-// A rough reflection has the light of the probes. Rays take over from here to a smoother surface.
-fn probeShare(rough: f32) -> f32 { return 1.0 - saturate((0.4 - rough) * 10.0); }
-fn probeGloss(p: vec2i, probes: ProbeSet, at: Probe, lobe: vec4f, irradiance: vec3f) -> vec3f {
-  let even = saturate((lobe.w - 0.7) * 10.0);
-  if (even >= 1.0) { return irradiance / PI; }
-  let rough = max(lobe.w, 0.2);
-  let a = rough * rough;
-  let view = normalize(params.eye.xyz - at.position * params.eye.w);
-  let n = select(at.normal, lobe.xyz, dot(view, lobe.xyz) > 0.0);
-  let frame = basis(n);
-  let nv = clamp(dot(n, view), 1e-4, 1.0);
-  let seed = probeNoise(vec3u(vec2u(p), u32(params.radii.w) % 8u));
-  var sum = vec4f(0);
-  for (var i = 0u; i < 4u; i++) {
-    let u = probeSequence(i, 4u, seed);
-    let h = sample_vndf(view, frame, a, u.x, (u.y - 0.5) * 0.9 + 0.5);
-    let d = reflect(-view, h);
-    let nl = dot(n, d);
-    if (nl <= 0.0) { continue; }
-    let w = 2.0 * (nv + sqrt(mix(nv * nv, 1.0, a * a))) * nl * vis_smith_joint_approx(a * a, nv, nl);
-    let light = probeLight(probes, d);
-    sum += vec4f(light / (1.0 + probeLuminance(light)), 1.0) * w;
-  }
-  let light = sum.rgb / max(sum.w, 1e-6);
-  return mix(light / max(1e-3, 1.0 - probeLuminance(light)), irradiance / PI, even);
-}
 `;
 
-export const probeTraceWGSL = worldTraceWGSL + /* wgsl */ `
+const traceWGSL = /* wgsl */ `
 // The brightest light of one ray, as bright as ten on the screen.
 fn probeCeiling() -> f32 {
-  let gain = unpack2x16float(params.gain.x).x;
-  return 10.0 / (params.relight.z * select(1.0, gain, gain > 0.0));
+  let gain = unpack2x16float(params.meteredExposure.x).x;
+  return 10.0 / (params.exposure * select(1.0, gain, gain > 0.0));
 }
 var<workgroup> probeChance: array<f32, 64>;
 var<workgroup> probeOrder: array<u32, 64>;
@@ -525,9 +515,9 @@ fn probeBefore(probe: Probe, texel: u32) -> f32 {
   let size = vec2f(textureDimensions(depth));
   let old = probeTable.views[1u - now];
   let at = vec2f(probePixel(probe)) + 0.5 + textureLoad(velocity, vec2i(probePixel(probe)), 0).xy;
-  let frame = u32(params.radii.w);
+  let frame = params.frame;
   var sum = vec4f(0);
-  if (params.historyValid.w > 0.0 && old.stamp == frame && all(old.size == probeGrid()) && all(at >= vec2f(-0.5)) && all(at <= size + 0.5)) {
+  if (params.hasPreviousView != 0u && old.stamp == frame && all(old.size == probeGrid()) && all(at >= vec2f(-0.5)) && all(at <= size + 0.5)) {
     let first = (at - vec2f(probeJitter(frame + 7u)) - 0.5) / ${spacing}.0;
     for (var i = 0u; i < 4u; i++) {
       let tile = vec2u(clamp(first + vec2f(vec2u(i & 1u, i >> 1u)), vec2f(0), vec2f(old.size) - 1.0));
@@ -597,7 +587,7 @@ fn traceProbes(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_in
     pathStart = probe.position;
     pathLevel = worldLevel(probe.position);
     pathReach = select(0.0, worldReach(pathLevel), pathLevel < ${worldLevels}u);
-    let hit = cellRay(probe.position + probe.normal * receiverBias(world, probe.normal, size), d);
+    let hit = incoming(probe.position + probe.normal * receiverBias(world, probe.normal, size), d, 1u, false);
     let far = select(hit.w, select(pathBeyond, PROBE_FAR, pathBeyond <= 0.0), hit.w <= 0.0);
     var light = select(vec3f(0), hit.rgb, all(hit.rgb >= vec3f(0))) * select(0.25, 1.0, whole);
     let ceiling = probeCeiling();
@@ -625,3 +615,40 @@ fn traceProbes(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_in
   probeTable.slots[group.x].traced[lane] = pack(result);
 }
 `;
+
+/** The probes on the screen and in the world: where they stand, their rays, and what they share of their light. */
+export const probeRaysWGSL = (view: ViewProgram) => /* wgsl */ `
+${raysWGSL(view.paths!("probes"), shadowQuery(!!view.coverage, view.tinted))}
+${pixelsWGSL(view)}
+${view.counters ? counterWGSL : ""}
+${radianceWGSL(view)}
+${probeLookupWGSL}
+${worldWGSL}
+${worldTraceWGSL}
+${passesWGSL}
+${traceWGSL}
+`;
+
+/** How much this frame counts in the light of the probes. */
+export const probeShareWGSL = /* wgsl */ `
+// Light from the probes is a plain average of ten frames. Without any, the history counts for more.
+fn probeShare(light: vec4f, age: f32) -> f32 {
+  let frames = select(0.0, min(max(age,1.0)-1.0,10.0), params.accumulates != 0u);
+  return 1.0/(1.0+frames*select(1.0,4.0,light.r < 0.0));
+}
+`;
+
+/** The history of the diffuse light from the probes. */
+export const probeHistoryWGSL = (view: ViewProgram) => historyWGSL(view, {
+  entry: "accumulateDiffuse",
+  age: "params.diffuseAge",
+  format: "rgba16float",
+  blend: /* wgsl */ `
+${probeShareWGSL}
+fn blend(p: vec2i, q: vec2i, size: vec2u, motion: vec4f) -> vec4f {
+  let light = textureLoad(signalIn,p,0);
+  return vec4f(mix(textureLoad(signalBefore,q,0).rgb,max(light.rgb,vec3f(0)),probeShare(light,motion.z)),light.a);
+}
+`,
+  errors: view.sampling === "adaptive",
+});

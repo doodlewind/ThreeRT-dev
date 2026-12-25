@@ -1,4 +1,6 @@
 import { record } from "./hybrid-counters.ts";
+import type { Handle, RenderGraph, Resources } from "./hybrid-graph.ts";
+import { Shader } from "./hybrid-shader.ts";
 
 // Optional first-specular-segment shortcuts. All visibility, diffuse and
 // deeper paths continue to use the same native acceleration structure.
@@ -8,11 +10,7 @@ export class ReflectionPass {
   readonly mode: ReflectionMode;
   readonly reuse: boolean;
   private readonly device: GPUDevice;
-  private readonly reduce?: GPUComputePipeline;
   private ranges?: GPUBuffer;
-  private group?: GPUBindGroup;
-  private tilesX = 0;
-  private tilesY = 0;
   color?: GPUTexture;
   private previousMedium = false;
 
@@ -31,55 +29,39 @@ export class ReflectionPass {
     this.device = device;
     this.mode = mode;
     this.reuse = mode !== "hardware";
-    if (mode === "screen-first") this.reduce = device.createComputePipeline({
-      label: "ThreeRT reflection depth", layout: "auto",
-      compute: { module: device.createShaderModule({ code: depthWGSL }), entryPoint: "reduceDepth" },
-    });
+    if (mode === "screen-first") depthRanges.kernel("reduceDepth").pipeline(device);
   }
 
-  bind(entries: GPUBindGroupEntry[], depth: GPUTexture, velocity?: GPUTexture) {
-    if (!this.reuse) return;
-    // No previous draw on the first frame. The disabled lookup still needs
-    // a sampled texture in the layout, so alias the read-only motion input.
-    entries.push({ binding: 32, resource: velocity!.createView() },
-      { binding: 36, resource: (this.color ?? velocity!).createView() });
-    if (this.reduce) {
-      this.tilesX = Math.ceil(depth.width / 16);
-      this.tilesY = Math.ceil(depth.height / 16);
-      const size = this.tilesX * this.tilesY * 17 * 8;
+  /** `reads` says whether the last picture is of any use now. Otherwise there may be none. */
+  record(graph: RenderGraph, depth: Handle<GPUTexture>, velocity: Handle<GPUTexture>, reads: boolean): Resources {
+    if (!this.reuse) return {};
+    // The shader binds the picture in any case. Any other texture can stand in.
+    const found: Resources = { previousColor: this.color ? graph.import("last picture", this.color) : velocity };
+    if (this.mode === "screen-first") {
+      const columns = Math.ceil(depth.resource!.width / 16), lines = Math.ceil(depth.resource!.height / 16);
+      const size = columns * lines * 17 * 8;
       if (this.ranges?.size !== size) {
         this.ranges?.destroy();
         this.ranges = this.device.createBuffer({ size, usage: GPUBufferUsage.STORAGE });
       }
-      const ranges = { binding: 37, resource: { buffer: this.ranges } };
-      entries.push(ranges);
-      this.group = this.device.createBindGroup({ layout: this.reduce.getBindGroupLayout(0),
-        entries: [{ binding: 1, resource: depth.createView() }, ranges] });
+      const ranges = found.ranges = graph.import("reflection depth", this.ranges);
+      if (reads) graph.addDispatch(depthRanges.kernel("reduceDepth"), { depth, ranges }, columns, lines);
     }
-  }
-
-  encode(encoder: GPUCommandEncoder, ready: boolean) {
-    if (ready && this.reduce) {
-      const pass = encoder.beginComputePass();
-      pass.setPipeline(this.reduce);
-      pass.setBindGroup(0, this.group!);
-      pass.dispatchWorkgroups(this.tilesX, this.tilesY);
-      pass.end();
-    }
+    return found;
   }
 
   dispose() {
     this.ranges?.destroy();
-    this.color = this.group = undefined;
+    this.color = undefined;
   }
 }
 
 // A single dispatch builds min/max intervals for 16x16 and 4x4 tiles.
 // Workgroup-local reduction, no cross-workgroup barriers or mip copies.
 // Empty tiles have min > max. One 1080p view needs about 1.06 MiB.
-const depthWGSL = /* wgsl */ `
-@group(0) @binding(1) var depth: texture_depth_2d;
-@group(0) @binding(37) var<storage, read_write> ranges: array<vec2f>;
+const depthRanges = new Shader("ThreeRT reflection depth", /* wgsl */ `
+@group(0) var depth: texture_depth_2d;
+@group(0) var<storage, read_write> ranges: array<vec2f>;
 var<workgroup> pairs: array<vec2f, 64>;
 var<workgroup> quads: array<vec2f, 16>;
 
@@ -114,7 +96,7 @@ fn reduceDepth(@builtin(workgroup_id) cell: vec3u, @builtin(local_invocation_id)
     ranges[base] = bounds;
   }
 }
-`;
+`);
 
 // The pixel that shows the point a ray has hit, or -1.
 const hitPixelWGSL = /* wgsl */ `
@@ -144,10 +126,11 @@ fn hitPixel(point: vec3f, dir: vec3f) -> vec2i {
 // does. Take what arrived there in the last frame. The surface is shaded with
 // its own material and today's lamps, so this holds for glossy ones and in fog.
 export const screenLightWGSL = /* wgsl */ `
+@group(0) var previousDiffuse: texture_2d<f32>;
 ${hitPixelWGSL}
 fn screenLight(point: vec3f, dir: vec3f) -> vec4f {
-  // An external denoiser keeps the light of the last frame to itself.
-  if (params.history.z < 0.0) { return vec4f(0); }
+  // It can be new, or an external denoiser keeps it to itself.
+  if (params.diffuseAge < 2.0) { return vec4f(0); }
   let p = hitPixel(point, dir);
   if (p.x < 0) { return vec4f(0); }
   // Metals gather no diffuse light.
@@ -155,7 +138,7 @@ fn screenLight(point: vec3f, dir: vec3f) -> vec4f {
   let v = textureLoad(velocity,p,0);
   if (info.y < 0.0 || info.z < 0.0 || info.w > 0.45 || v.z < 2.0) { return vec4f(0); }
   let size = textureDimensions(depth);
-  let q = p + vec2i(floor(v.xy + params.jitter.xy - params.jitter.zw + 0.5));
+  let q = p + vec2i(floor(v.xy + params.jitter - params.previousJitter + 0.5));
   if (!interior(q, size)) { return vec4f(0); }
   // Hand over to the cells at random towards the edge, or it shows as a line.
   let place = max(abs(vec2f(p) / vec2f(size) - 0.5), abs(vec2f(q) / vec2f(size) - 0.5));
@@ -172,7 +155,7 @@ fn screenLight(point: vec3f, dir: vec3f) -> vec4f {
 // The hit must face this ray. Glossy targets can return a completely different
 // highlight to the camera or feed another mirror back into the history.
 const historyWGSL = /* wgsl */ `
-@group(0) @binding(36) var previousColor: texture_2d<f32>;
+@group(0) var previousColor: texture_2d<f32>;
 
 ${hitPixelWGSL}
 fn sameSurface(p: vec2i, id: u32) -> bool {
@@ -188,7 +171,7 @@ fn atHit(p: vec2i, size: vec2u, info: vec4f, t: f32) -> vec4f {
       !sameSurface(p + vec2i(0,1),id) || !sameSurface(p - vec2i(0,1),id)) { return vec4f(0); }
   let v = textureLoad(velocity,p,0);
   if (v.z < 2.0) { return vec4f(0); }
-  let q = p + vec2i(floor(v.xy + params.jitter.xy - params.jitter.zw + 0.5));
+  let q = p + vec2i(floor(v.xy + params.jitter - params.previousJitter + 0.5));
   if (!interior(q, size)) { return vec4f(0); }
   let c = textureLoad(previousColor,q,0);
   if (c.a < 0.99 || !all(abs(c.rgb) < vec3f(65504))) { return vec4f(0); }
@@ -207,7 +190,7 @@ fn projectHit(point: vec3f, dir: vec3f, t: f32, id: f32) -> vec4f {
 `;
 
 const screenWGSL = /* wgsl */ `
-@group(0) @binding(37) var<storage, read> ranges: array<vec2f>;
+@group(0) var<storage, read> ranges: array<vec2f>;
 
 // March in projected pixel units. The perspective divisor is retained to
 // recover a world-space distance, including for rays towards the camera.
@@ -235,7 +218,7 @@ fn screenHit(origin: vec3f, dir: vec3f) -> vec4f {
     let q = start + slope * s;
     let p = vec2i(floor(q.xy));
     if (!interior(p,size) || q.z <= 0.0 || q.z >= 1.0 ||
-        major - s * invW <= s / params.up.w) { break; }
+        major - s * invW <= s / params.secondaryDistance) { break; }
     let boundary = (floor(q.xy / f32(span)) + extra) * f32(span);
     let advance = (boundary - q.xy) * inverse;
     let ds = max(0.0, min(advance.x,advance.y)) + 0.002;
@@ -266,7 +249,7 @@ fn screenHit(origin: vec3f, dir: vec3f) -> vec4f {
           let t = dot(visible-origin,n) / facing;
           let w = 1.0 + t * invW;
           let u = t * major / max(w,1e-6);
-          if (w > 0.0 && t > params.settings.x && t < params.up.w &&
+          if (w > 0.0 && t > params.normalBias && t < params.secondaryDistance &&
               u >= s - 0.06 && u <= s + ds + 0.06) {
             return atHit(p, size, movementAt(attr).info, t);
           }
@@ -293,7 +276,7 @@ export function reflectionWGSL(mode: ReflectionMode, counters: boolean) {
     before: counters || screen ? `
   if (specularRay && band == 0.0) {
     ${count("rays")}
-    ${screen ? `if (params.bounce.w > 0.0) {
+    ${screen ? `if (params.reusesPicture != 0u) {
       let value = screenHit(start,dir);
       if (value.w > 0.0) { ${count("screenHits")} return value; }
     }` : ""}
@@ -301,7 +284,7 @@ export function reflectionWGSL(mode: ReflectionMode, counters: boolean) {
     hit: counters || reuse ? `
     if (specularRay && ix == 0u && band == 0.0) {
       ${count("hardwareHits")}
-      ${reuse ? `if (params.bounce.w > 0.0 && row.optics.z == 0.0 &&
+      ${reuse ? `if (params.reusesPicture != 0u && row.optics.z == 0.0 &&
           (row.geometry.w > 0.5 || (row.geometry.z >= 0.34 && row.albedo.w <= 0.45))) {
         let value = projectHit(start + dir * hit.t, dir, hit.t, abs(row.geometry.y));
         if (value.w > 0.0) { ${count("reusedHits")} return value; }

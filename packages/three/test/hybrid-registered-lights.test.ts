@@ -7,6 +7,7 @@ import { lights, positionWorld, texture, uniform, vec3 } from "three/tsl";
 import { LightingSelection, RegisteredLights } from "../src/hybrid-node-lights.ts";
 import { mutePrepassCallbacks } from "../src/hybrid-prepass.ts";
 import { compileNodeMaterial } from "../src/tsl.ts";
+import { Light, ViewParams } from "../src/hybrid-view.ts";
 
 const frame = {
   object: null,
@@ -57,19 +58,19 @@ test("SunLight uses its world position with infinite range, including in a mater
   assert.ok(isDirectLight(sun));
   assert.ok(!isDirectLight(new T.AmbientLight()));
   const writer = new LightWriter(),
-    data = new Float32Array(16);
-  writer.write(sun, data, 0, 4, 8, 12);
-  assert.deepEqual(data.slice(0, 8), new Float32Array([0.6, 0.8, 0, 0, 3, 3, 3, 0.5]));
+    data = Light.create();
+  writer.write(sun, data);
+  assert.deepEqual(new Float32Array([...data.position, data.local, ...data.color, data.shadow]), new Float32Array([0.6, 0.8, 0, 0, 3, 3, 3, 0.5]));
   const lights = new MaterialLights();
   lights.begin();
   lights.scene.push(sun);
-  lights.finishScene([], new Float32Array(64), new T.PerspectiveCamera());
+  lights.finishScene([], ViewParams.create(), new T.PerspectiveCamera());
   assert.deepEqual(lights.sceneMissing, []);
   assert.ok(lights.rows.bytes > 0);
   const directional = new T.DirectionalLight();
   directional.target.position.set(0, 1, -1);
-  writer.write(directional, data, 0, 4, 8, 12);
-  assert.deepEqual([...data.slice(0, 4)], [0, 0, 1, 0]);
+  writer.write(directional, data);
+  assert.deepEqual([...data.position, data.local], [0, 0, 1, 0]);
 });
 
 test("registered lighting follows late and replaced textures and updates its live uniforms", () => {

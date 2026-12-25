@@ -1,43 +1,36 @@
 import { lightUse } from "./hybrid-receiver.ts";
-import { occlusionTaps } from "./hybrid-occlusion.ts";
-import type { RayGrid } from "./hybrid-options.ts";
+import { coverageWGSL } from "./hybrid-coverage.ts";
+import { occlusionTaps, sparseTapsWGSL } from "./hybrid-occlusion.ts";
+import { pixelsWGSL } from "./hybrid-pixels.ts";
+import { probeLookupWGSL } from "./hybrid-probes.ts";
+import { limitRadianceWGSL } from "./hybrid-receiver-rays.ts";
+import { lightRangeWGSL } from "./hybrid-reflection-filter.ts";
+import { shadowRegionWGSL } from "./hybrid-shadows.ts";
+import type { ViewProgram } from "./hybrid-variant.ts";
+import { shadowLightCapacity } from "./hybrid-view.ts";
 
-export const extraShadowCapacity = 8;
-
-interface ResolveOptions {
-  bounce: boolean;
-  colored: boolean;
-  extraShadows: boolean;
-  filterIrradiance: boolean;
-  filterReflections: boolean;
-  filterFull: boolean;
-  guide: boolean;
-  recovery: boolean;
-  interleavedAO: boolean;
-  interleavedGI: boolean;
-  probes: boolean;
-}
-
-export function resolveWGSL(grid: RayGrid, options: ResolveOptions) {
-  const { bounce, colored, extraShadows, filterIrradiance, filterReflections, guide, recovery } = options;
+/** Expands the rays of a grid to the pixels, along the surfaces they were traced on. */
+export function resolveWGSL(view: ViewProgram) {
+  const { grid, colored, extraShadows, filterIrradiance, guide, probes, interleavedAO, interleavedGI, filterFull } = view;
+  const { reflectionDenoising: filterReflections, coverageRepair: recovery } = view, bounce = !!view.paths;
   // With many lamps most receivers only need a few layers. Iterate set
   // bits in increasing order on every tap, including the half-rate repair.
   const eachLayer = extraShadows
     ? `for (var slots = live; slots != 0u; slots &= slots - 1u) {
         let j = firstTrailingBit(slots);`
-    : "for (var j = 0u; j < u32(params.sampling.x); j++) {";
+    : "for (var j = 0u; j < params.lightCount; j++) {";
 
   // Share the plane and normal tests across signals on the same grid. In a
   // mixed dispatch the raw textures use full pixel coordinates. The diffuse
   // alpha channel holds specular support even when diffuse RGB was skipped.
   const taps = (step: 1 | 2) => {
     const mask = grid.shadow === step;
-    const gi = bounce && !options.probes && grid.diffuse === step;
+    const gi = bounce && !probes && grid.diffuse === step;
     const spec = bounce && grid.reflection === step;
     if (!mask && !gi && !spec) return "";
     return /* wgsl */ `
   var total${step} = 0.0;
-  const radius${step} = ${step === 1 && !options.filterFull ? 0 : options.interleavedAO ? 1 : 2}i;
+  const radius${step} = ${step === 1 && !filterFull ? 0 : interleavedAO ? 1 : 2}i;
   for (var y = -radius${step}; y <= radius${step}; y++) {
     for (var x = -radius${step}; x <= radius${step}; x++) {
       let logical = p / ${step}i + vec2i(x,y);
@@ -88,6 +81,21 @@ ${filterReflections ? "      specular += vec4f(compressLight(sample.rgb,compress
 `;
   };
   return /* wgsl */ `
+${pixelsWGSL(view)}
+@group(0) var raw: texture_2d<f32>;
+@group(0) var visibility: texture_storage_2d<rgba8unorm, write>;
+${colored ? `@group(0) var chromaIn: texture_2d_array<f32>;
+@group(0) var chroma: texture_storage_2d_array<rgba8unorm,write>;` : ""}
+${bounce || interleavedGI ? `@group(0) var diffuseIn: texture_2d<f32>;
+@group(0) var diffuseOut: texture_storage_2d<rgba16float, write>;` : ""}
+${bounce ? `@group(0) var specularIn: texture_2d<f32>;
+@group(0) var specularOut: texture_storage_2d<rgba16float, write>;` : ""}
+${extraShadows ? shadowRegionWGSL : ""}
+${recovery ? coverageWGSL : ""}
+${probes ? probeLookupWGSL : ""}
+${filterIrradiance ? limitRadianceWGSL : ""}
+${filterReflections ? lightRangeWGSL : ""}
+${interleavedAO ? sparseTapsWGSL(interleavedGI) : ""}
 // Cross-bilateral resolve. Test distance to the local tangent plane rather
 // than raw depth so a grazing floor can filter across several pixels without
 // bleeding a foreground silhouette into the shadows behind it.
@@ -99,10 +107,10 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
   let z = textureLoad(depth, p, 0);
   if (z >= 1.0 || receiver(p).w < 0.0) {
     textureStore(visibility, p, vec4f(1.0));
-    ${colored ? "for (var i = 0u; i < u32(params.sampling.x); i++) { textureStore(chroma,p,i,vec4f(1)); }" : ""}
+    ${colored ? "for (var i = 0u; i < params.lightCount; i++) { textureStore(chroma,p,i,vec4f(1)); }" : ""}
     ${bounce ? `
     textureStore(diffuseOut, p, vec4f(0));
-    textureStore(specularOut, p, vec4f(0));` : options.interleavedGI ? "textureStore(diffuseOut, p, vec4f(0));" : ""}
+    textureStore(specularOut, p, vec4f(0));` : interleavedGI ? "textureStore(diffuseOut, p, vec4f(0));" : ""}
     return;
   }
   let surface = unproject(p, size, z);
@@ -116,13 +124,13 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
   let reach = params.worldFromClip[1].xyz * (8.0 * surface.w / f32(size.y));
   var nearest = vec2i(-1);
   var nearest2 = dot(reach,reach);` : ""}
-  ${colored ? `var colors: array<vec4f,${extraShadows ? 3 + extraShadowCapacity : 3}>;` : ""}
+  ${colored ? `var colors: array<vec4f,${extraShadows ? shadowLightCapacity : 3}>;` : ""}
   ${extraShadows ? `// Avoid 25 texture reads per distant or inactive light.
   var live = 0u;
   let everywhere = receiverUse(p) == ${lightUse.raw}u;
-  for (var j = 0u; j < u32(params.sampling.x); j++) {
-    let lamp = shadowLamp(j);
-    let toLight = lamp.light.xyz - surface.xyz * lamp.light.w;
+  for (var j = 0u; j < params.lightCount; j++) {
+    let lamp = params.lights[j];
+    let toLight = lamp.position - surface.xyz * lamp.local;
     let dist = max(length(toLight),1e-5);
     if (everywhere || shadowRegion(lamp, j, dist, toLight / dist)) { live |= 1u << j; }
   }` : ""}
@@ -139,8 +147,8 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
   let rough = centerLobe.w;${filterReflections ? `
   // This estimate enters the history, so keep nearly all of its light. A
   // mirror has no noise to hold back.
-  let compression = 0.1 * params.relight.z * smoothstep(MIRROR_WIDTH,0.16,rough);` : ""}
-  let sharp = (1.0 - smoothstep(MIRROR_WIDTH, 0.29, rough)) * select(1.45, select(0.70,1.22,params.history.z > 0.0), reflectionStride == 2);` : ""}
+  let compression = 0.1 * params.exposure * smoothstep(MIRROR_WIDTH,0.16,rough);` : ""}
+  let sharp = (1.0 - smoothstep(MIRROR_WIDTH, 0.29, rough)) * select(1.45, select(0.70,1.22,params.accumulates != 0u), reflectionStride == 2);` : ""}
   ${taps(1)}${taps(2)}
   ${recovery ? `// An invalid support weight is distinct from a legitimate black
   // return. Never brighten a tested ray based on its colour.
@@ -155,11 +163,11 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
     }` : ""}
   }
   let maskWeight = select(total2,1.0,fill);` : "let maskWeight = total1;"}
-  ${colored ? `for (var j = 0u; j < u32(params.sampling.x); j++) {
+  ${colored ? `for (var j = 0u; j < params.lightCount; j++) {
     textureStore(chroma,p,j,select(vec4f(1),colors[j]/max(maskWeight,1e-6),maskWeight>1e-4${extraShadows ? " && (live & (1u << j)) != 0u" : ""}));
   }` : ""}
-  ${options.interleavedAO ? `var masks = select(vec4f(1), sum / max(maskWeight, 1e-6), maskWeight > 1e-4);
-  ${occlusionTaps(options.interleavedGI)}
+  ${interleavedAO ? `var masks = select(vec4f(1), sum / max(maskWeight, 1e-6), maskWeight > 1e-4);
+  ${occlusionTaps(interleavedGI)}
   textureStore(visibility, p, masks);` : "textureStore(visibility, p, select(vec4f(1), sum / max(maskWeight, 1e-6), maskWeight > 1e-4));"}
   ${bounce ? `
   // Carry the receiver's own roughness to the temporal filter. Resolved
@@ -171,13 +179,13 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
   let rest = max(diffuse.rgb-brightest.rgb,vec3f(0));
   let ceiling = 6.0 * PI * brightest.w + max(rest.r,max(rest.g,rest.b));
   let incident = rest + limitRadiance(brightest.rgb,max(ceiling,1e-6));` : "let incident = diffuse.rgb;"}
-  ${options.probes ? `let at = Probe(surface.xyz, abs(surface.w), n, 0u);
+  ${probes ? `let at = Probe(surface.xyz, abs(surface.w), n, 0u);
   let around = probesAround(p, at, size);
   let irradiance = probeIrradiance(around, n);
   // A negative value is no light at all, which is not darkness.
   textureStore(diffuseOut, p, vec4f(select(vec3f(-1), irradiance, any(around.weights > vec4f(0))), rough));` : `textureStore(diffuseOut, p, vec4f(incident / max(${filterIrradiance ? "diffuse.w" : "total" + grid.diffuse}, 1e-6), rough));`}
   // Misses still contribute to radiance normalization, never to hit depth.
-  let reflected = specular / max(vec4f(vec3f(specWeight),hitWeight),vec4f(1e-5));${options.probes ? `
+  let reflected = specular / max(vec4f(vec3f(specWeight),hitWeight),vec4f(1e-5));${probes ? `
   let share = probeShare(rough);
   if (share > 0.0) {
     let rays = ${filterReflections ? "expandLight(reflected.rgb,compression)" : "reflected.rgb"};

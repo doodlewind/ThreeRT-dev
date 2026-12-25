@@ -186,7 +186,7 @@ export class HitAttributes extends TriangleTable<Slot> {
 }
 
 export const attributesWGSL = /* wgsl */ `
-@group(0) @binding(50) var<storage, read> interpolants: array<vec4u>;
+@group(0) var<storage, read> interpolants: array<vec4u>;
 
 // The address is one-based so a regular surface can share the same shader.
 fn readAttribute(address: u32, tri: u32, b: vec2f, instance: u32, column: u32) -> vec4f {

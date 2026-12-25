@@ -1,5 +1,6 @@
 import { TriangleTable, type TriangleBlock } from "./hybrid-triangles.ts";
 import * as THREE from "three/webgpu";
+import type { Resources } from "./hybrid-graph.ts";
 import { FieldTextures, isField } from "./hybrid-fields.ts";
 import { HitTextureArray } from "./hybrid-textures.ts";
 import { floats, indices, type HitRecords } from "./hybrid-records.ts";
@@ -284,7 +285,6 @@ export class HitCorners extends TriangleTable<CornerSlot> {
 const wrap = (v: THREE.Wrapping) => v === THREE.RepeatWrapping ? 1 : v === THREE.MirroredRepeatWrapping ? 2 : 0;
 
 // 53..68 are volume textures and samplers, 69..72 are motion/guide inputs.
-export const mapSamplerBinding = 73;
 
 // Preserve full resolution when all textures fit. Larger views share one
 // array binding for the remaining textures, leaving scene UVs intact.
@@ -488,21 +488,20 @@ export class HitTextures {
     if (buffer !== this.transforms.buffer) this.version++;
     return bytes;
   }
-  bind(entries: GPUBindGroupEntry[]) {
-    this.fields.bind(entries);
-    if (!this.count && !this.cubes) return;
-    if (this.cubes || this.packed) entries.push({ binding: 15, resource: this.filter(4) });
-    this.boundProbes.forEach((t, i) => entries.push({ binding: 40+i, resource: t.createView({ dimension: "cube" }) }));
-    if (!this.count) return;
-    entries.push({ binding: 14, resource: { buffer: this.transforms.buffer! } });
-    const capacity = this.bindings;
-    for (let i=0; i<capacity; i++) {
+  resources() {
+    const found: Resources = this.fields.resources();
+    if (this.cubes || this.packed) found.linearSampler = this.filter(4);
+    this.boundProbes.forEach((texture, i) => { found[`probe${i}`] = texture; });
+    if (!this.count) return found;
+    found.transforms = this.transforms.buffer;
+    for (let i = 0; i < this.bindings; i++) {
       // Unreferenced bindings use a live view. Never retain a disposed map.
       const slot = i < this.bound.length ? i : 0;
-      entries.push({ binding: 16+i, resource: this.bound[slot].createView() },
-        { binding: mapSamplerBinding+i, resource: this.boundFilters[slot] });
+      found[`image${i}`] = this.bound[slot];
+      found[`filter${i}`] = this.boundFilters[slot];
     }
-    if (this.packed) entries.push({ binding: 16 + this.direct, resource: this.bank.view() });
+    if (this.packed) found.compactMaps = this.bank.texture;
+    return found;
   }
   dispose() {
     this.bank.dispose();

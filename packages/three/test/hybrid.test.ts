@@ -7,8 +7,8 @@ import { CHANGED, InstanceTracker } from "../src/hybrid-instances.ts";
 import { HitNormals } from "../src/hybrid-normals.ts";
 import { reflectionWGSL } from "../src/hybrid-reflections.ts";
 import { historyAttachment } from "../src/hybrid-reconstruction.ts";
-import { samplingWGSL } from "../src/hybrid-sampling.ts";
-import { MotionTable } from "../src/hybrid-temporal.ts";
+import { rayBudget, samplingWGSL, tally } from "../src/hybrid-sampling.ts";
+import { MotionTable } from "../src/hybrid-motion.ts";
 import { HitCorners, Rows } from "../src/hybrid-surface.ts";
 
 test("HDR history takes only the resolved linear beauty, regardless of depth or attachment order", () => {
@@ -494,13 +494,12 @@ test("sampling budgets and sample counters are independently opt-in", async () =
     assert.equal(await pass.readSamplingCounters(), null);
     assert.equal(pass.stats.raySampling, null);
     pass.dispose();
-    const plain = samplingWGSL(raySampling, false);
-    const counted = samplingWGSL(raySampling, true);
-    assert.doesNotMatch(Object.values(plain).join(""), /atomic|rayCounts\[/);
-    assert.match(counted.budgets, /atomicAdd/);
-    assert.match(counted.shadow, /atomicAdd/);
-    assert.equal(plain.budgets.includes("velocity"), raySampling === "adaptive");
-    assert.equal(plain.declarations.includes("sobol_pair"), true);
+    const declarations = samplingWGSL(raySampling);
+    assert.ok(declarations.includes("sobol_pair"));
+    assert.doesNotMatch(declarations, /atomic|rayCounts\[/);
+    assert.equal(rayBudget(raySampling, "diffuse", "limit"), raySampling === "adaptive" ? "diffuseCount(limit, flags)" : "limit");
+    assert.match(tally(true, "shadowRays", "count"), /atomicAdd/);
+    assert.equal(tally(false, "shadowRays", "count"), "");
   }
 });
 

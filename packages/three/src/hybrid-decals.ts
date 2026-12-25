@@ -32,7 +32,7 @@ struct DecalLayer {
 }
 
 fn projected(p: vec3f, ng: vec3f, view: vec3f, base: HitMaterial, depth: u32) -> HitMaterial {
-  let reach = params.env.w;
+  let reach = params.decalDepth;
   var q: ray_query;
   rayQueryInitialize(&q, scene, RayDesc(2u, 8u, 0.0, 2.0 * reach, p + ng * reach, -ng));
   var layers: array<DecalLayer,4>;

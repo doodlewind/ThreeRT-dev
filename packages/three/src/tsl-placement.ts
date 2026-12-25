@@ -26,8 +26,6 @@ export type TSLVertex = NonNullable<CompiledNodeMaterial["vertex"]> & {
     readonly restPosition: boolean;
     readonly restNormal: boolean;
     readonly time: boolean;
-    /** A texel load or size query only binds the texture itself. */
-    readonly samplerMask: number;
   };
 };
 
@@ -83,7 +81,7 @@ export function compileVertex(
   const { uv, normal, restPosition, restNormal, time } = builder.inputs;
   return {
     name,
-    inputs: { uv, normal, restPosition, restNormal, time, samplerMask: builder.vertexSamplers },
+    inputs: { uv, normal, restPosition, restNormal, time },
     code: body,
     helpers,
     params: paramsOf(builder),

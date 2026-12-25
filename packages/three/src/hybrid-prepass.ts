@@ -1,5 +1,5 @@
 import * as THREE from "three/webgpu";
-import { frontFacing, mrt, negateOnBackSide, normalWorldGeometry, output, positionWorld, uniform, vec3, vec4 } from "three/tsl";
+import { context, frontFacing, mrt, negateOnBackSide, normalWorldGeometry, output, positionWorld, uniform, vec3, vec4 } from "three/tsl";
 import { cutout as hasCutout, type Surface } from "./hybrid-sections.ts";
 import { sourceGraph } from "./hybrid-source.ts";
 import {
@@ -13,7 +13,9 @@ import {
   updatesMaterial,
 } from "./hybrid-receiver.ts";
 import { surfaceLayout } from "./hybrid-gbuffer.ts";
-import type { MotionTable } from "./hybrid-temporal.ts";
+import type { SpecularAA } from "./hybrid-specular-aa.ts";
+import type { MotionTable } from "./hybrid-motion.ts";
+import { flow, type Builder, type Context } from "./three-compat.ts";
 
 type Entry = {
   frame: number;
@@ -268,5 +270,35 @@ export class NormalMaterials {
 
   dispose() {
     for (const key of [...this.entries.keys()]) this.drop(key);
+  }
+}
+
+/** The application's context for the surface data of the prepass: its coordinates, without its light and its output. */
+export class SurfaceContext {
+  node?: Context;
+  /** The application changes no coordinates. A context that does can move camera-dependent uniforms into the object
+   * group, including high-precision model-view matrices. */
+  standard = false;
+  /** Of the last update. */
+  specularAA?: SpecularAA;
+  private source?: Context;
+  private version = -1;
+
+  update(original: Context, aa?: SpecularAA) {
+    if (this.source === original && this.version === original.version && this.specularAA === aa) return this.node!;
+    const { getOutput, shadow, shadowLight, ao, indirectDiffuse, indirectSpecular, ...coordinates } = flow(original);
+    this.standard = Object.keys(coordinates).length === 0;
+    this.specularAA = aa;
+    this.source = original;
+    this.version = original.version;
+    return this.node = context(aa ? {
+      ...coordinates,
+      getTextureGradient: aa.getTextureGradient,
+      // The unlit material writes its guide after getOutput.
+      getOutput(input: THREE.Node<"vec4">, builder: Builder) {
+        aa.filterMaterial(builder.material);
+        return input;
+      },
+    } : coordinates);
   }
 }

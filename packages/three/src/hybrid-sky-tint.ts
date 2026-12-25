@@ -2,7 +2,7 @@
 // pass, where Three's own image-based light still gives the gloss.
 import * as THREE from "three/webgpu";
 import { mix, uniform, vec3 } from "three/tsl";
-import { gradientStart } from "./hybrid-environment.ts";
+import type { ViewParams } from "./hybrid-view.ts";
 
 export class SkyTint {
   private readonly base = uniform(new THREE.Vector3(1, 1, 1)).setGroup(THREE.TSL.renderGroup);
@@ -11,13 +11,14 @@ export class SkyTint {
   private readonly direction = uniform(new THREE.Vector3(0, 1, 0)).setGroup(THREE.TSL.renderGroup);
 
   /** From the parameters the rays use. */
-  update(params: Float32Array) {
-    this.base.value.set(params[103], params[107], params[111]);
-    this.horizon.value.fromArray(params, gradientStart);
-    this.forward.value.fromArray(params, gradientStart + 4);
+  update(params: ViewParams) {
+    const { environmentTint, horizonTint: [r, g, b], glowTint, glowExponent } = params;
+    this.base.value.fromArray(environmentTint);
+    this.horizon.value.set(r, g, b, params.horizonFalloff);
     // No glow: any exponent of a black tint.
-    if (!(this.forward.value.w > 0)) this.forward.value.set(0, 0, 0, 1);
-    this.direction.value.fromArray(params, gradientStart + 8);
+    if (glowExponent > 0) this.forward.value.set(glowTint[0], glowTint[1], glowTint[2], glowExponent);
+    else this.forward.value.set(0, 0, 0, 1);
+    this.direction.value.fromArray(params.glowDirection);
   }
 
   at(d: THREE.Node<"vec3">) {

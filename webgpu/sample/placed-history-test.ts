@@ -5,6 +5,7 @@ import * as T from "three/webgpu";
 import { positionLocal, uv, vec3 } from "three/tsl";
 import { createHybridPass } from "@threert/three/hybrid";
 import { hitRowsWGSL } from "../../packages/three/src/hybrid-hit-rows.ts";
+import { Shader, type Bindable } from "../../packages/three/src/hybrid-shader.ts";
 
 type View = { device: GPUDevice; temporal: { guides: GPUTexture[]; parity: number } };
 declare const __threertGpuCanvas: HTMLCanvasElement;
@@ -14,22 +15,14 @@ function check(ok: unknown, reason: string) {
   if (!ok) throw Error(reason);
 }
 
-async function readWords(device: GPUDevice, code: string, inputs: GPUBindGroupEntry[], size: number, groups: number) {
-  const module = device.createShaderModule({ code });
-  const pipeline = device.createComputePipeline({ layout: "auto", compute: { module, entryPoint: "main" } });
+async function readWords(device: GPUDevice, code: string, inputs: Record<string, Bindable>, size: number, groups: number) {
+  const kernel = new Shader("read words", code).kernel("main");
   const dst = device.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
   const read = device.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
-  const group = device.createBindGroup({
-    layout: pipeline.getBindGroupLayout(0),
-    entries: [
-      ...inputs,
-      { binding: 1, resource: { buffer: dst } },
-    ],
-  });
   const enc = device.createCommandEncoder();
   const compute = enc.beginComputePass();
-  compute.setPipeline(pipeline);
-  compute.setBindGroup(0, group);
+  compute.setPipeline(kernel.pipeline(device));
+  compute.setBindGroup(0, kernel.group(device, kernel.bindings.map(({ name }) => name === "result" ? dst : inputs[name])));
   compute.dispatchWorkgroups(groups);
   compute.end();
   enc.copyBufferToBuffer(dst, 0, read, 0, size);
@@ -45,8 +38,8 @@ async function readWords(device: GPUDevice, code: string, inputs: GPUBindGroupEn
 async function readTiles({ device, temporal }: View) {
   const guide = temporal.guides[temporal.parity];
   const code = `
-    @group(0) @binding(0) var guide:texture_2d<u32>;
-    @group(0) @binding(1) var<storage,read_write> result:array<vec2u>;
+    @group(0) var guide:texture_2d<u32>;
+    @group(0) var<storage,read_write> result:array<vec2u>;
     @compute @workgroup_size(64)
     fn main(@builtin(global_invocation_id) p:vec3u) {
       let tile=vec2u(p.x%64u,p.x/64u);
@@ -54,7 +47,7 @@ async function readTiles({ device, temporal }: View) {
       result[p.x]=textureLoad(guide,xy,0).zw;
     }
   `;
-  return readWords(device, code, [{ binding: 0, resource: guide.createView() }], 64 * 40 * 8, 40);
+  return readWords(device, code, { guide }, 64 * 40 * 8, 40);
 }
 
 // An odd offset above 2^24 rounds in f32. Exercise the actual hit lookup
@@ -67,7 +60,7 @@ async function checkLargeHit(device: GPUDevice) {
   const buffer = device.createBuffer({ size: rows.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(buffer, 0, rows);
   const code = `${hitRowsWGSL(true)}
-    @group(0) @binding(1) var<storage, read_write> result: vec4u;
+    @group(0) var<storage, read_write> result: vec4u;
     @compute @workgroup_size(1)
     fn main() {
       let hit = resolveHit(0u, 0u, 17000024u);
@@ -76,7 +69,7 @@ async function checkLargeHit(device: GPUDevice) {
     }
   `;
   try {
-    const words = await readWords(device, code, [6, 39].map(binding => ({ binding, resource: { buffer } })), 16, 1);
+    const words = await readWords(device, code, { materials: buffer, groupMaterials: buffer }, 16, 1);
     check(
       words[0] === 1_000_001 && words[1] === 7 && words[2] === 17_000_017 && words[3] === 257 + 17_000_024,
       "large hit lost precision " + words

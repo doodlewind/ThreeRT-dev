@@ -116,7 +116,7 @@ export function surfaceDifferential(
 export const footprintWGSL = /* wgsl */ `
 fn rtPixelDelta(hit: MatIn, axis: u32) -> vec3f {
   let size = vec2f(textureDimensions(depth));
-  let distanceToEye = max(1e-4,length(params.eye.xyz - hit.wp*params.eye.w));
+  let distanceToEye = max(1e-4,length(params.eye - hit.wp*params.perspective));
   let scale = select(2.0,-2.0,axis==1u)*distanceToEye / max(size[axis],1.0);
   let offset = params.worldFromClip[axis].xyz * scale;
   let facing = dot(hit.ng,hit.view);

@@ -88,9 +88,9 @@ fn localAttenuation(f: vec4f, dist: f32, cosine: f32) -> f32 {
 // receives distance-bearing lights, with a 0.01 density to extinction scale.
 export const volumeWGSL = (cases:string,listed:boolean) => /* wgsl */ `
 fn incidentMedium(p: vec3f, local: u32) -> vec3f {
-  var count = u32(params.settings.w);
+  var count = params.secondaryLightCount;
   var cell = 0u;
-  ${listed ? `let list = select(u32(params.sky.w),local,local != 0u);
+  ${listed ? `let list = select(params.lightList,local,local != 0u);
   if (list != 0u) {
     count = u32(listedVector(list,0u).w);
     cell = lightCell(list,p);
@@ -113,12 +113,13 @@ fn incidentMedium(p: vec3f, local: u32) -> vec3f {
       casterMask = listedMask(light);
       radius = light.spot.w;
     } else` : ""} {
-      source = params.lights[i];
-      energy = params.intensities[i];
-      falloff = params.falloff[i];
-      spot = params.spotDirections[i].xyz;
+      let lamp = params.lights[i];
+      source = vec4f(lamp.position,lamp.local);
+      energy = vec4f(lamp.color,lamp.shadow);
+      falloff = vec4f(lamp.range,lamp.decay,lamp.outerCone,lamp.innerCone);
+      spot = lamp.direction;
       casterMask = shadowMask(i);
-      radius = params.radii[i];
+      radius = lamp.radius;
     }
     if (source.w < 0.5) { continue; }
     let delta = source.xyz-p;
@@ -164,7 +165,7 @@ fn mediumAt(k: u32, point: vec3f, direction: vec3f) -> MatOut {
   i.view = -direction;
   i.n = -direction;
   i.op = rayModel[3];
-  i.time = params.env.z;
+  i.time = params.time;
   i.wp = point;
   let value = mediumSample(i,m,u32(info.y));
   rayModel = savedModel;

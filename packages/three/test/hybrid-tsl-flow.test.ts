@@ -178,7 +178,6 @@ test("surface, position and shadow inputs belong to their own generated function
     restPosition: false,
     restNormal: false,
     time: false,
-    samplerMask: 0,
   });
   assert.deepEqual(fn.shadowVertex?.inputs, {
     uv: false,
@@ -186,7 +185,6 @@ test("surface, position and shadow inputs belong to their own generated function
     restPosition: true,
     restNormal: true,
     time: true,
-    samplerMask: 0,
   });
   m.castShadowPositionNode = m.positionNode;
   const shared = compileNodeMaterial(m, { hybrid: {} });
@@ -207,17 +205,18 @@ test("vertex texture reads distinguish texel loads, filtered reads and built-in 
   m.positionNode = positionLocal.add(texel);
   const load = compile();
   assert.deepEqual(load.textures, [a]);
-  assert.equal(load.inputs.samplerMask, 0);
+  assert.doesNotMatch(load.code, /vertexSampler/);
   assert.equal(load.inputs.uv, false);
   m.positionNode = positionLocal.add(texel).add(texture(b, uv()).rgb);
   const mixed = compile();
   assert.deepEqual(mixed.textures, [a, b]);
-  assert.equal(mixed.inputs.samplerMask, 2);
+  assert.match(mixed.code, /vertexSampler1/);
+  assert.doesNotMatch(mixed.code, /vertexSampler0/);
   assert.equal(mixed.inputs.uv, true);
   m.displacementMap = a;
   m.positionNode = positionLocal;
   const displaced = compile();
-  assert.equal(displaced.inputs.samplerMask, 1);
+  assert.match(displaced.code, /vertexSampler0/);
   assert.equal(displaced.inputs.normal, true);
   assert.equal(displaced.inputs.uv, true);
   assert.equal(displaced.inputs.restNormal, false);

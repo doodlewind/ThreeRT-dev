@@ -7,13 +7,13 @@ import { RayUpdates } from "../../../webgpu/js/ray-updates.ts";
 import { BounceMaterials } from "../src/hybrid-bounce.ts";
 import { DeformationPass } from "../src/hybrid-deform.ts";
 import { EmitterFeedback } from "../src/hybrid-emitter-feedback.ts";
-import { emitterCapacity, emitterFloats, ReflectionEmitters } from "../src/hybrid-emitter-sampling.ts";
+import { emitterCapacity, ReflectionEmitters } from "../src/hybrid-emitter-sampling.ts";
 import { RayEffects } from "../src/hybrid-effects.ts";
 import { SceneDraws } from "../src/hybrid-gather.ts";
 import { emptyStats } from "../src/hybrid-options.ts";
 import { ParticlePass } from "../src/hybrid-particles.ts";
 import { NormalMaterials } from "../src/hybrid-prepass.ts";
-import { MotionTable } from "../src/hybrid-temporal.ts";
+import { MotionTable } from "../src/hybrid-motion.ts";
 import type { NativeWorld, RayScene } from "../src/three-compat.ts";
 import {
   DIRTY_COLOR,
@@ -30,6 +30,7 @@ import {
   SYNC_WORLD_UNCHANGED,
   WORLD_SYNC_STRIDE,
 } from "../src/hybrid-instances.ts";
+import { ViewParams } from "../src/hybrid-view.ts";
 
 // Exercise collection, slot allocation, material rows and motion history.
 // Only GPU buffers and the native build are stand-ins.
@@ -111,7 +112,7 @@ function fixture() {
       effects,
       particles,
       lights: [],
-      params: new Float32Array(128),
+      params: ViewParams.create(),
       origins: false,
       vertexMotion: false,
     });
@@ -285,12 +286,9 @@ test("group changes invalidate the slot and each material retains its own histor
 });
 
 function vertexFixture(t: TestContext) {
-  const usage = Object.getOwnPropertyDescriptor(globalThis, "GPUBufferUsage");
-  if (!usage)
-    Object.defineProperty(globalThis, "GPUBufferUsage", {
-      value: { STORAGE: 1, COPY_DST: 2, UNIFORM: 4 },
-      configurable: true,
-    });
+  const constants = { GPUBufferUsage: { STORAGE: 1, COPY_DST: 2, UNIFORM: 4 }, GPUShaderStage: { COMPUTE: 4 } };
+  const missing = Object.entries(constants).filter(([name]) => !(name in globalThis));
+  for (const [name, value] of missing) Object.defineProperty(globalThis, name, { value, configurable: true });
   const shaders: string[] = [];
   const uniforms = new Set<GPUBuffer>();
   const uploads: GPUBuffer[] = [];
@@ -315,7 +313,9 @@ function vertexFixture(t: TestContext) {
       return buffer;
     },
     createBindGroup: () => ({}),
-    createComputePipeline: () => ({ getBindGroupLayout: () => ({}) }),
+    createBindGroupLayout: () => ({}),
+    createPipelineLayout: () => ({}),
+    createComputePipeline: () => ({}),
     createShaderModule: ({ code }: GPUShaderModuleDescriptor) => {
       shaders.push(code);
       return {};
@@ -331,7 +331,7 @@ function vertexFixture(t: TestContext) {
   );
   t.after(() => {
     pass.dispose();
-    if (!usage) Reflect.deleteProperty(globalThis, "GPUBufferUsage");
+    for (const [name] of missing) Reflect.deleteProperty(globalThis, name);
   });
   return { pass, shaders, uniforms, uploads, state };
 }
@@ -353,7 +353,7 @@ test("vertex bindings refresh per view, retain object callbacks and rebind named
   const vertex: Vertex = {
     name: "place",
     code: "return vert.p;",
-    inputs: { uv: false, normal: false, restPosition: false, restNormal: false, time: false, samplerMask: 0 },
+    inputs: { uv: false, normal: false, restPosition: false, restNormal: false, time: false },
     helpers: "",
     perObject: false,
     attributes: [
@@ -422,7 +422,7 @@ test("growing placement buffers retains the material view and distinguishes expl
   const vertex: Parameters<DeformationPass["add"]>[3] = {
     name: "instanceIndex",
     code: "return vert.p;",
-    inputs: { uv: false, normal: false, restPosition: false, restNormal: false, time: false, samplerMask: 0 },
+    inputs: { uv: false, normal: false, restPosition: false, restNormal: false, time: false },
     helpers: "",
     perObject: false,
     params: () => new Array(32).fill(0),
@@ -506,7 +506,7 @@ test("BounceMaterials.shaderKey is deterministic across instances and tracks cov
   const meshB = new T.Mesh(g, b);
 
   const run = (hits: BounceMaterials, list: T.Mesh[], candidates: boolean) => {
-    const params = new Float32Array(128);
+    const params = ViewParams.create();
     hits.begin(scene, camera, params, 0);
     hits.candidates = candidates;
     for (const m of list) hits.reserve(m.material as T.Material, g, m);
@@ -937,7 +937,7 @@ function nativeFixture() {
 test("retained light batches can exceed the uniform shortlist and preserve sparse ray slots", () => {
   for (const make of [fixture, nativeFixture]) {
     const { scene, frame, input } = make();
-    const data = new Float32Array(emitterFloats);
+    const data = ViewParams.create();
     const feedback = new EmitterFeedback();
     const emitters = new ReflectionEmitters(data, feedback);
     Object.assign(input, { emitters });
@@ -948,7 +948,7 @@ test("retained light batches can exceed the uniform shortlist and preserve spars
     scene.add(mesh);
     frame();
     const pose = (i: number) => feedback.retained(i, mesh.id, i)?.elements[12];
-    assert.equal(data[0], emitterCapacity);
+    assert.equal(data.emitterCount, emitterCapacity);
     assert.equal(pose(63), 63);
     assert.equal(frame().reusedInstances, 64);
     assert.equal(pose(63), 63);
@@ -969,7 +969,7 @@ test("retained light batches can exceed the uniform shortlist and preserve spars
 
 test("a custom instance pose is evaluated once for the ray and its direction proposal", () => {
   const { scene, frame, input } = fixture();
-  const data = new Float32Array(emitterFloats);
+  const data = ViewParams.create();
   Object.assign(input, { emitters: new ReflectionEmitters(data) });
   const mesh = new T.InstancedMesh(new T.PlaneGeometry(),
     new T.MeshBasicMaterial({ color: new T.Color(3, 2, 1) }), 1);
@@ -979,7 +979,7 @@ test("a custom instance pose is evaluated once for the ray and its direction pro
   scene.add(mesh);
   frame();
   assert.equal(reads, 1);
-  assert.equal(data[4 + emitterCapacity], 1);
+  assert.equal(data.emitterBounds[0], 1);
 });
 
 test("native RetainedWorld instanced sync streams dirty deltas, retains runs, handles colors/singulars, and falls back on error", () => {

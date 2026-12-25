@@ -29,9 +29,6 @@ export interface HybridOptions {
   /** Keep rendering during background compilation. Compatible surfaces
    * can still be traced. Explicit compileAsync waits for the full view. */
   backgroundCompile?: boolean;
-  /** Trace shadows and AO separately from indirect light. By default this
-   * applies when custom coverage and separate surface programs coexist. */
-  splitVisibility?: boolean;
   /** Group secondary hits by material before shading. Automatically selected
    * for diverse, texture-heavy programs with mixed coverage. */
   materialBinning?: boolean;
@@ -182,8 +179,6 @@ export type RasterReason =
 export interface HybridStats {
   /** How the visibility compute pipelines for this draw were obtained. */
   pipelineSource: PipelineSource | null;
-  /** Separate direct and indirect phases, excluding subpasses within each. */
-  visibilityPasses: 0 | 1 | 2;
   materialBinning: boolean;
   materialBinningReason: "inline" | "reflection-mode" | "counters" | "media" | "coverage-repair" | "thin-reflections" | "dispersion" | "limits" | "budget" | null;
   materialBinTiles: number;
@@ -205,7 +200,7 @@ export interface HybridStats {
   /** Probes on the visible surfaces trace the diffuse light. */
   screenProbes: boolean;
   screenProbeBytes: number;
-  screenProbesReason: "radiance-cache" | "storage-limit" | null;
+  screenProbesReason: "joint-denoiser" | "radiance-cache" | "storage-limit" | null;
   reflectionMode: ReflectionMode | null;
   /** Per-pixel camera material inputs in the existing normal prepass. */
   reflectionGuide: boolean;
@@ -220,6 +215,10 @@ export interface HybridStats {
   reflectionHistory: boolean;
   /** Only populated for a requested color shortcut. The hardware path remains available. */
   reflectionHistoryReason: "medium" | "previous-medium" | "history-reset" | "missing-color" | null;
+  /** Whether the options of these names are in use. Each needs more than its switch. */
+  interleavedAO: boolean;
+  interleavedGI: boolean;
+  cutoutPass: boolean;
   lights: number;
   instances: number;
   skippedMeshes: number;
@@ -339,7 +338,6 @@ export function clamp(v: number, lo: number, hi: number) {
 
 export const emptyStats = (): HybridStats => ({
   pipelineSource: null,
-  visibilityPasses: 0,
   materialBinning: false,
   materialBinningReason: null,
   materialBinTiles: 0,
@@ -364,6 +362,9 @@ export const emptyStats = (): HybridStats => ({
   reflectionGuideReason: null,
   reflectionHistory: false,
   reflectionHistoryReason: null,
+  interleavedAO: false,
+  interleavedGI: false,
+  cutoutPass: false,
   lights: 0,
   instances: 0,
   skippedMeshes: 0,

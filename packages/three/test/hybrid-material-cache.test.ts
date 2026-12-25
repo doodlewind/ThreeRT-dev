@@ -18,6 +18,7 @@ import {
   vec4,
 } from "three/tsl";
 import { BounceMaterials } from "../src/hybrid-bounce.ts";
+import { ViewParams } from "../src/hybrid-view.ts";
 
 function table(previous?: BounceMaterials) {
   const device = { limits: { maxTextureArrayLayers: 256 } } as GPUDevice;
@@ -121,7 +122,7 @@ test("section selection follows shared attributes and rechecks converted input l
   const mesh = new T.Mesh(g, m);
   g.setAttribute("paint", g.getAttribute("normal").clone());
   m.colorNode = attribute("paint", "vec3");
-  hits.begin(new T.Scene(), new T.PerspectiveCamera(), new Float32Array(128), 0);
+  hits.begin(new T.Scene(), new T.PerspectiveCamera(), ViewParams.create(), 0);
   const program = hits.compileMaterial(m, g, 1);
   assert.ok(program.fn);
   const view = g.clone();
@@ -278,7 +279,7 @@ test("shader UV requirements follow program changes and live texture bindings", 
   let slot = 0;
   hits.textures.add = t => (t === map ? slot : 0);
   function draw() {
-    hits.begin(scene, camera, new Float32Array(128), 0);
+    hits.begin(scene, camera, ViewParams.create(), 0);
     return hits.reserve(m, geometry, mesh);
   }
 
@@ -326,7 +327,7 @@ test("UV streams follow the selected shader when a texture becomes unavailable",
   let available = true;
   hits.textures.add = t => (t === image && available ? 1 : 0);
   function draw() {
-    hits.begin(scene, camera, new Float32Array(128), 0);
+    hits.begin(scene, camera, ViewParams.create(), 0);
     return hits.reserve(m, geometry, mesh);
   }
 

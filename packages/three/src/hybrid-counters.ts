@@ -17,9 +17,9 @@ export type SamplingCounters = Record<typeof samples[number], number>;
  * diffuse rays are separate. All counters are opt-in and per frame. */
 export type ReflectionCounters = Record<typeof reflections[number] | "hardwareQueries" | "shadedHits", number>;
 
-export const counterBinding = 38;
+
 export const counterWGSL =
-  `@group(0) @binding(${counterBinding}) var<storage, read_write> rayCounts: array<atomic<u32>, ${fields.length}>;`;
+  `@group(0) var<storage, read_write> rayCounts: array<atomic<u32>, ${fields.length}>;`;
 export const record = (field: Field, value = "1u") => `atomicAdd(&rayCounts[${fields.indexOf(field)}], ${value});`;
 
 export class RayProbe {

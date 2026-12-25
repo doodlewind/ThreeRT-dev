@@ -1,4 +1,6 @@
 import { reflectionMoments } from "./hybrid-reflection-filter.ts";
+import { Shader, type Bindable } from "./hybrid-shader.ts";
+import { struct, u32 } from "./hybrid-struct.ts";
 import { adaptiveWGSL, interleavedPhaseWGSL, type RaySampling } from "./hybrid-sampling.ts";
 
 export const reflectionDebugViews = [
@@ -11,37 +13,32 @@ export type ReflectionDebugImage = { width: number; height: number; pixels: Uint
 
 export type ReflectionDebugGrid = { sampling: RaySampling; phase: number; spacing: number; samples: number };
 
+const Settings = struct("Settings", { mode: u32, limit: u32, phase: u32, spacing: u32, samples: u32, adaptive: u32 });
+
 // Compile and read back on demand only. A buffer avoids row padding at odd
 // sizes. No diagnostic color ever enters a lighting or display history.
-const kernels = new WeakMap<GPUDevice, GPUComputePipeline>();
-function pipeline(device: GPUDevice) {
-  let kernel = kernels.get(device);
-  if (kernel) return kernel;
-  const code = /* wgsl */ `
+const kernel = new Shader("ThreeRT reflection diagnostics", /* wgsl */ `
 ${reflectionMoments}
 ${adaptiveWGSL}
 ${interleavedPhaseWGSL}
 
-struct Settings {
-  mode: u32, limit: u32, phase: i32, spacing: i32,
-  samples: u32, adaptive: u32,
-}
-@group(0) @binding(0) var<uniform> settings: Settings;
-@group(0) @binding(1) var velocity: texture_2d<f32>;
-@group(0) @binding(2) var diffuse: texture_2d<f32>;
-@group(0) @binding(3) var specular: texture_2d<f32>;
-@group(0) @binding(4) var moments: texture_2d<u32>;
-@group(0) @binding(5) var<storage,read_write> pixels: array<u32>;
+${Settings.wgsl}@group(0) var<uniform> settings: Settings;
+@group(0) var velocity: texture_2d<f32>;
+@group(0) var diffuse: texture_2d<f32>;
+@group(0) var specular: texture_2d<f32>;
+@group(0) var moments: texture_2d<u32>;
+@group(0) var<storage,read_write> pixels: array<u32>;
 
 fn budget(p: vec2i) -> f32 {
-  let cell = p/settings.spacing;
-  let phase = interleavedPhase(cell,settings.phase);
-  let offset = vec2i(phase & 1,phase >> 1u)*(settings.spacing-1);
-  let q = min(cell*settings.spacing+offset,vec2i(textureDimensions(velocity))-1);
+  let spacing = i32(settings.spacing);
+  let cell = p/spacing;
+  let phase = interleavedPhase(cell,i32(settings.phase));
+  let offset = vec2i(phase & 1,phase >> 1u)*(spacing-1);
+  let q = min(cell*spacing+offset,vec2i(textureDimensions(velocity))-1);
   if (textureLoad(moments,q,0).x == 0u) { return 0.0; }
   if (settings.adaptive == 0u) { return 1.0; }
   let flags = u32(textureLoad(velocity,q,0).w);
-  return f32(sampleCountsFor(vec3u(0,0,settings.samples),flags).z)/f32(settings.samples);
+  return f32(reflectionCount(settings.samples,flags))/f32(settings.samples);
 }
 
 fn visualize(p: vec2i) -> vec3f {
@@ -69,12 +66,7 @@ fn inspectReflection(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= size)) { return; }
   pixels[id.y*size.x+id.x] = pack4x8unorm(vec4f(visualize(vec2i(id.xy)),1.0));
 }
-`;
-  kernel = device.createComputePipeline({ label: "ThreeRT reflection diagnostics", layout: "auto",
-    compute: { module: device.createShaderModule({ code }), entryPoint: "inspectReflection" } });
-  kernels.set(device, kernel);
-  return kernel;
-}
+`).kernel("inspectReflection");
 
 export async function readReflectionDebug(device: GPUDevice, view: ReflectionDebugView,
     images: [GPUTexture, GPUTexture, GPUTexture, GPUTexture], limit: number, grid: ReflectionDebugGrid): Promise<ReflectionDebugImage> {
@@ -84,7 +76,6 @@ export async function readReflectionDebug(device: GPUDevice, view: ReflectionDeb
   const size = width * height * 4;
   if (size > Math.min(device.limits.maxBufferSize, device.limits.maxStorageBufferBindingSize))
     throw new RangeError("Diagnostic image exceeds the storage buffer limit");
-  const kernel = pipeline(device);
   const resources: GPUBuffer[] = [];
   function allocate(bytes: number, usage: GPUBufferUsageFlags) {
     const buffer = device.createBuffer({ size: bytes, usage });
@@ -92,19 +83,17 @@ export async function readReflectionDebug(device: GPUDevice, view: ReflectionDeb
     return buffer;
   }
   try {
-    const settings = allocate(32, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    const settings = allocate(Settings.size, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     const output = allocate(size, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
     const staging = allocate(size, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
-    device.queue.writeBuffer(settings, 0, new Uint32Array([mode, limit, grid.phase, grid.spacing, grid.samples,
-      Number(grid.sampling === "adaptive"), 0, 0]));
+    const values = Object.assign(Settings.create(), { mode, limit, phase: grid.phase, spacing: grid.spacing, samples: grid.samples,
+      adaptive: Number(grid.sampling === "adaptive") });
+    device.queue.writeBuffer(settings, 0, Settings.bytes(values));
     const encoder = device.createCommandEncoder();
     const pass = encoder.beginComputePass();
-    pass.setPipeline(kernel);
-    pass.setBindGroup(0, device.createBindGroup({ layout: kernel.getBindGroupLayout(0), entries: [
-      { binding: 0, resource: { buffer: settings } },
-      ...images.map((t, i) => ({ binding: i+1, resource: t.createView() })),
-      { binding: 5, resource: { buffer: output } },
-    ] }));
+    pass.setPipeline(kernel.pipeline(device));
+    const [velocity, diffuse, specular, moments] = images;
+    pass.setBindGroup(0, kernel.group(device, kernel.resources<Bindable>({ settings, velocity, diffuse, specular, moments, pixels: output })));
     pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8));
     pass.end();
     encoder.copyBufferToBuffer(output, 0, staging, 0, size);

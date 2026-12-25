@@ -2,14 +2,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
+import { RenderGraph } from "../src/hybrid-graph.ts";
 import { EmitterFeedback } from "../src/hybrid-emitter-feedback.ts";
-import { emitterCapacity, emitterFloats, ReflectionEmitters } from "../src/hybrid-emitter-sampling.ts";
+import { emitterCapacity, ReflectionEmitters } from "../src/hybrid-emitter-sampling.ts";
+import { ViewParams } from "../src/hybrid-view.ts";
 
 function proposals() {
-  const data = new Float32Array(emitterFloats);
+  const data = ViewParams.create();
   const feedback = new EmitterFeedback();
   const emitters = new ReflectionEmitters(data, feedback);
-  const bounds = (i: number) => data.subarray(4 + emitterCapacity + 4*i, 8 + emitterCapacity + 4*i);
+  const bounds = (i: number) => data.emitterBounds.subarray(4*i, 4*i + 4);
   emitters.begin();
   function add(object: T.Mesh, geometry: T.BufferGeometry, power: number, count: number, start: number, length: number) {
     const emitter = emitters.prepare(geometry, power, count, start, length);
@@ -29,7 +31,7 @@ test("merged luminous islands have separate bounds, refreshed on edits and draw 
   geometry.setIndex([0, 1, 2, 3, 4, 5]);
   const mesh = new T.Mesh(geometry);
   add(mesh, geometry, 8, 1, 0, 6);
-  assert.equal(data[0], 2);
+  assert.equal(data.emitterCount, 2);
   assert.equal(bounds(0)[0], -4);
   assert.equal(bounds(1)[0], 4);
   assert.equal(bounds(0)[3], Math.fround(Math.SQRT2));
@@ -41,7 +43,7 @@ test("merged luminous islands have separate bounds, refreshed on edits and draw 
   assert.equal(bounds(1)[0], 5);
   emitters.begin();
   add(mesh, geometry, 8, 1, 3, 3);
-  assert.equal(data[0], 1);
+  assert.equal(data.emitterCount, 1);
   assert.equal(bounds(0)[0], 5);
   emitters.begin();
   geometry.index!.set([0, 1, 2], 3);
@@ -55,16 +57,16 @@ test("shared emission bounds keep the brightest proposal and respect the fixed c
   const geometry = new T.PlaneGeometry().toNonIndexed();
   const mesh = new T.Mesh(geometry);
   for (const power of [1, 3, 2]) add(mesh, geometry, power, 1, 0, 6);
-  assert.equal(data[0], 1);
-  assert.ok(Math.abs(data[4] - 6 / Math.PI) < 1e-6);
+  assert.equal(data.emitterCount, 1);
+  assert.ok(Math.abs(data.emitterPower[0] - 6 / Math.PI) < 1e-6);
   for (let i = 1; i <= emitterCapacity; i++) {
     mesh.matrixWorld.makeTranslation(i, 0, 0);
     add(mesh, geometry, 4, 1, 0, 6);
   }
-  assert.equal(data[0], emitterCapacity);
+  assert.equal(data.emitterCount, emitterCapacity);
   assert.equal(bounds(0)[0], emitterCapacity);
   emitters.begin();
-  assert.equal(data[0], 0);
+  assert.equal(data.emitterCount, 0);
 });
 
 test("instance and parent transforms update without refitting static geometry", () => {
@@ -74,7 +76,7 @@ test("instance and parent transforms update without refitting static geometry", 
   mesh.matrixWorld.makeScale(2, 1, 1);
   mesh.setMatrixAt(1, new T.Matrix4().makeTranslation(3, 0, 0));
   add(mesh, geometry, 5, 2, 0, 6);
-  assert.equal(data[0], 2);
+  assert.equal(data.emitterCount, 2);
   assert.equal(bounds(1)[0], 6);
   assert.equal(bounds(1)[3], Math.fround(Math.SQRT2));
   emitters.begin();
@@ -87,11 +89,11 @@ test("instance and parent transforms update without refitting static geometry", 
   add(mesh, geometry, 5, 2, 0, 9);
   geometry.index!.setUsage(T.DynamicDrawUsage);
   add(mesh, geometry, 5, 2, 0, 6);
-  assert.equal(data[0], 0);
+  assert.equal(data.emitterCount, 0);
 });
 
 test("uniform-only views bound the CPU walk without keeping per-instance transforms", () => {
-  const data = new Float32Array(emitterFloats);
+  const data = ViewParams.create();
   const emitters = new ReflectionEmitters(data);
   const geometry = new T.PlaneGeometry();
   const mesh = new T.InstancedMesh(geometry, new T.MeshBasicMaterial(), emitterCapacity);
@@ -100,8 +102,8 @@ test("uniform-only views bound the CPU walk without keeping per-instance transfo
   const light = emitters.prepare(geometry, 2, 100000, 0, 6)!;
   assert.equal(light.limit, emitterCapacity);
   emitters.retainRange(light, mesh, Int32Array.from({ length: emitterCapacity }, (_, i) => i), 0, 100000);
-  assert.equal(data[0], emitterCapacity);
-  assert.equal(data[1], 0);
+  assert.equal(data.emitterCount, emitterCapacity);
+  assert.equal(data.ranksEmitters, 0);
   assert.equal(emitters.feedback, undefined);
 });
 
@@ -137,9 +139,9 @@ test("welds unindexed seams but preserves every disconnected piece in the hit lo
 });
 
 test("slot order, moving emitters, removals, resets and slot reuse preserve only valid scores", t => {
-  if (!("GPUBufferUsage" in globalThis)) {
-    Reflect.set(globalThis, "GPUBufferUsage", { STORAGE: 128, COPY_DST: 8 });
-    t.after(() => { Reflect.deleteProperty(globalThis, "GPUBufferUsage"); });
+  for (const [key, value] of Object.entries({ GPUBufferUsage: { STORAGE: 128, COPY_DST: 8 }, GPUShaderStage: { COMPUTE: 4 } })) if (!(key in globalThis)) {
+    Reflect.set(globalThis, key, value);
+    t.after(() => { Reflect.deleteProperty(globalThis, key); });
   }
   let table = new Uint32Array(), bytes = 0, releases = 0, ranked = 0;
   const clears: number[] = [];
@@ -155,7 +157,9 @@ test("slot order, moving emitters, removals, resets and slot reuse preserve only
       },
     },
     createShaderModule() { return {}; },
-    createComputePipeline() { return { getBindGroupLayout: () => ({}) }; },
+    createComputePipeline() { return {}; },
+    createBindGroupLayout() { return {}; },
+    createPipelineLayout() { return {}; },
     createBindGroup() { return {}; },
   } as unknown as GPUDevice;
   const encoder = {
@@ -168,6 +172,7 @@ test("slot order, moving emitters, removals, resets and slot reuse preserve only
       dispatchWorkgroups() { ranked++; },
     }),
   } as unknown as GPUCommandEncoder;
+  const graph = new RenderGraph(device);
   const { emitters, data, feedback } = proposals();
   const geometry = new T.PlaneGeometry();
   const list = Array.from({ length: 18 }, (_, i) => {
@@ -182,11 +187,13 @@ test("slot order, moving emitters, removals, resets and slot reuse preserve only
       emitters.place(emitters.prepare(geometry, 2, 1, 0, 6)!, object, 0, slot);
     feedback.end();
     assert.equal(feedback.prepare(device, data), bytes);
-    feedback.encode(encoder, reset);
+    graph.beginRecording(1);
+    feedback.record(graph, reset);
+    graph.endRecordingAndExecute(encoder);
     return bytes;
   }
   assert.ok(render(list) > 0);
-  assert.equal(data[1], 1);
+  assert.equal(data.ranksEmitters, 1);
   assert.equal(ranked, 0);
   assert.equal(clears.length, 2);
   const [slots, bounds, regions] = table;
@@ -218,7 +225,7 @@ test("slot order, moving emitters, removals, resets and slot reuse preserve only
   assert.equal(ranked, 0);
   assert.ok(clears.includes(18 * single));
   assert.equal(render(list.slice(0, 4)), 0);
-  assert.equal(data[1], 0);
+  assert.equal(data.ranksEmitters, 0);
   assert.equal(ranked, 0);
   render(list);
   assert.equal(ranked, 0);

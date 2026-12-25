@@ -1,7 +1,8 @@
 // Local-space positionNode for the native hybrid pass. A single, tightly
 // packed GPU result drives the visible surface, depth/normal pass and BLAS.
 import * as T from "three/webgpu";
-import { ComputePrograms } from "./hybrid-pipelines.ts";
+import { Kernels, Shader, type Bindable, type Kernel } from "./hybrid-shader.ts";
+import { array, f32, struct, u32, vec4f, vec4u, type View } from "./hybrid-struct.ts";
 import { InstanceVertices, instanceNormalWGSL, trianglesPerCopy } from "./hybrid-instance-vertices.ts";
 import { drawInstances } from "./hybrid-attributes.ts";
 import { MeshPose, poseWords, skinningWGSL } from "./hybrid-pose.ts";
@@ -68,33 +69,34 @@ fn packed(v: vec3f) -> u32 {
   return u.x | (u.y << 10u) | (u.z << 20u);
 }
 `;
+/** What the material's own program reads. */
+const motion = (slots:number) => struct("Motion", { params: array(vec4f,slots), clock: f32 });
+/** Vertices of one copy, and those that the buffers have room for. */
+const Dimensions = struct("Dimensions", { count: u32, copies: u32, capacity: u32 });
 const inputs = (slots:number) => /* wgsl */ `
 ${packNormal}
 struct Source { posU: vec4f, normalV: vec4f }
 struct VertIn { p: vec3f, n: vec3f, uv: vec2f, time: f32, id: u32, restP: vec3f, restN: vec3f, displacementAxis: vec3f, copy: u32 }
-struct Motion { params: array<vec4f,${slots}>, clock: f32 }
-struct Dimensions { count: u32, copies: u32, capacity: u32 }
-@group(0) @binding(0) var<storage,read> source: array<Source>;
-@group(0) @binding(1) var<storage,read_write> result: array<f32>;
-@group(0) @binding(2) var<uniform> motion: Motion;
-@group(0) @binding(3) var<uniform> shape: Dimensions;
+${motion(slots).wgsl}${Dimensions.wgsl}@group(0) var<storage,read> source: array<Source>;
+@group(0) var<storage,read_write> result: array<f32>;
+@group(0) var<uniform> motion: Motion;
+@group(0) var<uniform> shape: Dimensions;
 `;
 type VertexLayout = ReturnType<typeof vertexLayout>;
 function positionShader(v: Vertex, layoutInfo: VertexLayout) {
   const {restP,restN,extras,placed,width,targets,morphP,morphN,skin,words,relative,baseColor,morphC,alpha,tint} = layoutInfo;
   const maps = v.textures?.map((_,k) => `
-@group(0) @binding(${4+2*k}) var vertexMap${k}: texture_2d<f32>;
-@group(0) @binding(${5+2*k}) var vertexSampler${k}: sampler;
+@group(0) var vertexMap${k}: texture_2d<f32>;
+@group(0) var vertexSampler${k}: sampler;
 `).join("") ?? "";
   const input = inputs(layoutInfo.slots);
   const layout = extras.length ? input.replace("normalV: vec4f", "normalV: vec4f, extra: array<vec4f,"+extras.length+">") : input;
-  const poseBinding = 4+2*(v.textures?.length ?? 0);
   const placement = layoutInfo.placement ? /* wgsl */ `
 struct Placement { matrix: mat4x4f, ${width ? "extra: array<vec4f,"+width+">" : ""} }
-@group(0) @binding(${poseBinding}) var<storage,read> placement: array<Placement>;
+@group(0) var<storage,read> placement: array<Placement>;
 ${instanceNormalWGSL}
 ` : words ? /* wgsl */ `
-@group(0) @binding(${poseBinding}) var<storage,read> pose: array<vec4f>;
+@group(0) var<storage,read> pose: array<vec4f>;
 fn poseMatrix(i: u32) -> mat4x4f { return mat4x4f(pose[i],pose[i+1u],pose[i+2u],pose[i+3u]); }
 ` : "";
   return layout + maps + placement + v.helpers + /* wgsl */ `
@@ -156,17 +158,27 @@ ${v.code}
 // Rewrite the geometric normal in the existing hit table. Per-vertex
 // shading normals stay authored, just as in Three's position-only override.
 // Recompute tangent frames for all combinations of UV and vertex color.
-const faceShader = (uv: boolean, wire: boolean, colors: boolean) => /* wgsl */ `
+const Layout = struct("Layout", {
+  faces: u32,
+  /** The first normal of the draw. */
+  start: u32,
+  /** Zero without normals, two when the program changes them. */
+  authored: u32,
+  vertices: u32,
+  /** The table of corners for each attribute, one higher so that zero is none. */
+  slots: array(vec4u,2),
+  /** A bit for each attribute that the program changes. */
+  morphed: u32,
+  facesPerCopy: u32,
+  verticesPerCopy: u32,
+});
+const faceShader = (uv: boolean, wire: boolean, colors: boolean) => new Shader(faceKey(uv,wire,colors), /* wgsl */ `
 ${packNormal}
-struct Layout {
-  faces: u32, start: u32, authored: u32, vertices: u32, slots: array<vec4u,2>,
-  morphed: u32, facesPerCopy: u32, verticesPerCopy: u32,
-}
-@group(0) @binding(0) var<storage,read> positions: array<f32>;
-@group(0) @binding(1) var<storage,read> indices: array<u32>;
-@group(0) @binding(2) var<storage,read_write> normals: array<vec4u>;
-@group(0) @binding(3) var<uniform> info: Layout;
-${uv || wire || colors ? "@group(0) @binding(4) var<storage,read_write> corners: array<vec4u>;" : ""}
+${Layout.wgsl}@group(0) var<storage,read> positions: array<f32>;
+@group(0) var<storage,read> indices: array<u32>;
+@group(0) var<storage,read_write> normals: array<vec4u>;
+@group(0) var<uniform> info: Layout;
+${uv || wire || colors ? "@group(0) var<storage,read_write> corners: array<vec4u>;" : ""}
 fn surfaceNormal(i: u32) -> u32 {
   return bitcast<u32>(positions[3u*info.vertices+i]) & 0x3fffffffu;
 }
@@ -244,17 +256,12 @@ fn tangent(at: u32, b: vec3f, c: vec3f) {
     updateEdges(edges.w+1u+3u*k,b,c);
   }` : ""}
 }
-`;
+`);
 
-function dispatch(pass: GPUComputePassEncoder, pipeline: GPUComputePipeline, group: GPUBindGroup, count: number) {
-  pass.setPipeline(pipeline);
+function dispatch(pass: GPUComputePassEncoder, device: GPUDevice, kernel: Kernel, group: GPUBindGroup, count: number) {
+  pass.setPipeline(kernel.pipeline(device));
   pass.setBindGroup(0, group);
   pass.dispatchWorkgroups(Math.ceil(count/64));
-}
-
-function bind(device: GPUDevice, pipeline: GPUComputePipeline, ...buffers: GPUBuffer[]) {
-  return device.createBindGroup({ layout: pipeline.getBindGroupLayout(0),
-    entries: buffers.map((buffer,binding) => ({ binding, resource: { buffer } })) });
 }
 
 const uniform = (device: GPUDevice, size: number) =>
@@ -285,7 +292,7 @@ class Deformed {
   private readonly dimensions: GPUBuffer;
   private uniforms?: VertexBindings;
   private uniformRevision = 0;
-  readonly layout = new Uint32Array(16);
+  readonly layout = Layout.create();
   private images: ImageBinding[] = [];
   private bundles?: Set<{ group: WeakRef<T.BundleGroup>; version: number }>;
   readonly views = new Map<T.Material,T.Material>();
@@ -294,10 +301,10 @@ class Deformed {
   revision = 0;
   changed = false;
   group?: GPUBindGroup;
-  program?: GPUComputePipeline;
+  program?: Kernel;
   indices?: GPUBuffer;
   faceInfo?: GPUBuffer;
-  faceGroup?: { pipeline: GPUComputePipeline; buffers: GPUBuffer[]; group: GPUBindGroup };
+  faceGroup?: { kernel: Kernel; buffers: GPUBuffer[]; group: GPUBindGroup };
   normal?: NonNullable<Hit["normal"]>;
   readonly corners: Hit["attr"][] = [];
   facesDirty = true;
@@ -317,36 +324,30 @@ class Deformed {
     this.output = new T.StorageBufferAttribute(floats, 1);
     this.buffer = allocate(this.output);
     this.track = track;
-    this.dimensions = uniform(device, 4 * Uint32Array.BYTES_PER_ELEMENT);
+    this.dimensions = uniform(device, Dimensions.size);
   }
 
-  update(device: GPUDevice, g: T.BufferGeometry, pipeline: GPUComputePipeline, bindings: VertexBindings,
-      rest: ReturnType<DeformationInputs["rest"]>, vertex: Vertex, limit: number) {
+  update(device: GPUDevice, g: T.BufferGeometry, kernel: Kernel, bindings: VertexBindings,
+      rest: ReturnType<DeformationInputs["rest"]>, limit: number) {
     const { images } = bindings;
     this.geometry.attributes = g.attributes;
     this.geometry.setIndex(g.index);
     const rebound = this.source !== rest.buffer;
     const copies = this.instances?.count ?? 1;
     const resized = this.uploadedCopies !== copies;
-    const edited = resized || rebound || rest.changed === rest.frame || this.program !== pipeline;
-    if (rebound || this.program !== pipeline || this.uniforms !== bindings ||
+    const edited = resized || rebound || rest.changed === rest.frame || this.program !== kernel;
+    if (rebound || this.program !== kernel || this.uniforms !== bindings ||
         images.length !== this.images.length || images.some((v, i) => v !== this.images[i])) {
-      const entries: GPUBindGroupEntry[] = [rest.buffer, this.buffer, bindings.buffer, this.dimensions].map((buffer,binding) =>
-        ({binding,resource:{buffer}}));
-      // An automatic pipeline layout omits the sampler on a texel-only
-      // input. Keep subsequent bindings at their declared (sparse) indices.
+      const resources: Record<string, Bindable | undefined> = { source: rest.buffer, result: this.buffer, motion: bindings.buffer,
+        shape: this.dimensions, placement: this.instances?.buffer, pose: this.pose?.buffer };
       for (const [k,{view,sampler}] of images.entries()) {
-        entries.push({binding:4+2*k,resource:view});
-        if (vertex.inputs.samplerMask & (1 << k)) {
-          entries.push({binding:5+2*k,resource:sampler});
-        }
+        resources["vertexMap"+k] = view;
+        resources["vertexSampler"+k] = sampler;
       }
-      const pose = this.instances ?? this.pose;
-      if (pose?.buffer) entries.push({binding:4+2*images.length,resource:{buffer:pose.buffer}});
-      this.group = device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries});
+      this.group = kernel.group(device, kernel.resources(resources));
       this.source = rest.buffer;
       this.uniforms = bindings;
-      this.program = pipeline;
+      this.program = kernel;
       this.images = images;
       this.changed = true;
     }
@@ -355,8 +356,8 @@ class Deformed {
     this.enabled = !resized && this.changed && this.revision > 0 ? 1 : 0;
     if (!this.changed) return 0;
     if (resized) {
-      const shape = new Uint32Array([this.count, copies, this.capacity, 0]);
-      device.queue.writeBuffer(this.dimensions, 0, shape);
+      const shape = Object.assign(Dimensions.create(), { count: this.count, copies, capacity: this.capacity });
+      device.queue.writeBuffer(this.dimensions, 0, Dimensions.bytes(shape));
       this.uploadedCopies = copies;
     }
     if (edited) this.sourceRevision++;
@@ -521,7 +522,8 @@ function vertexReader(lookup: (object: T.Object3D, material: T.Material) => Defo
 // uniforms once, and keep draw dimensions separate from material inputs.
 class VertexBindings {
   readonly buffer: GPUBuffer;
-  private readonly data: Float32Array<ArrayBuffer>;
+  private readonly struct: ReturnType<typeof motion>;
+  private readonly motion: View<ReturnType<typeof motion>>;
   private uploaded = false;
   frame = -1;
   revision = 0;
@@ -529,22 +531,23 @@ class VertexBindings {
   images: ImageBinding[] = [];
 
   constructor(device: GPUDevice, slots: number) {
-    this.data = new Float32Array(slots * 4 + 4);
-    this.buffer = uniform(device, this.data.byteLength);
+    this.struct = motion(slots);
+    this.motion = this.struct.create();
+    this.buffer = uniform(device, this.struct.size);
   }
 
   update(device: GPUDevice, params: number[], clock: number) {
-    const data = this.data, offset = data.length - 4;
-    if (this.uploaded && data[offset] === Math.fround(clock) &&
-        params.every((n, i) => data[i] === Math.fround(n))) return 0;
+    const { struct, motion } = this;
+    if (this.uploaded && motion.clock === Math.fround(clock) &&
+        params.every((n, i) => motion.params[i] === Math.fround(n))) return 0;
     this.uploaded = false;
-    data.set(params);
-    data[offset] = clock;
-    device.queue.writeBuffer(this.buffer, 0, data);
+    motion.params.set(params);
+    motion.clock = clock;
+    device.queue.writeBuffer(this.buffer, 0, struct.bytes(motion));
     this.uploaded = true;
-    this.magnitude = magnitude(data, offset + 1);
+    this.magnitude = Math.max(magnitude(motion.params), Math.abs(motion.clock));
     this.revision++;
-    return data.byteLength;
+    return struct.size;
   }
 }
 
@@ -562,11 +565,12 @@ export class DeformationPass {
   private originals = new WeakMap<T.Material,T.Material>();
   private draws = new Map<T.Object3D, Deformed | Map<T.Material,Deformed>>();
   private live: Deformed[] = [];
-  private readonly pipelines = new ComputePrograms();
+  private readonly kernels = new Kernels();
   private readonly limits = new Map<string,number>();
   private readonly vertexInputLimit?: (shader: string)=>number;
   private readonly layouts = new WeakMap<T.BufferGeometry,WeakMap<Vertex,VertexLayout>>();
   private frame = 0;
+  private readonly faces = Layout.create();
   private readonly device: GPUDevice;
   private readonly allocate: ReadStorage;
   private readonly params: NodeMaterialFrame;
@@ -595,17 +599,17 @@ export class DeformationPass {
   }
 
   private shader(vertex: Vertex, layout: VertexLayout) {
-    const code = positionShader(vertex,layout);
+    const shader = new Shader(layout.variant,positionShader(vertex,layout));
     // The native analysis covers the position expression and the fixed
     // instance transform. Other inputs need their own bounds first.
     if (this.vertexInputLimit && !layout.words && !layout.targets && !vertex.textures?.length && !vertex.helpers.trim())
-      this.limits.set(layout.variant,this.vertexInputLimit(code));
-    return code;
+      this.limits.set(layout.variant,this.vertexInputLimit(shader.code));
+    return shader;
   }
 
   // Preview only needs layouts and shader source. Avoid allocating
   // per-object buffers or advancing a skeleton, clock or user uniform.
-  preview(programs: Map<string,()=>string>, o: T.Mesh, vertex: Vertex, hits: (Hit|undefined)[], pose=false, track=false) {
+  preview(programs: Map<string,()=>Shader>, o: T.Mesh, vertex: Vertex, hits: (Hit|undefined)[], pose=false, track=false) {
     const layout=vertexLayout(o,vertex,pose,track);
     const {variant}=layout;
     programs.set(variant,()=>this.shader(vertex,layout));
@@ -617,8 +621,8 @@ export class DeformationPass {
     }
   }
 
-  async compileAsync(programs: Map<string,()=>string>) {
-    await Promise.all(Array.from(programs,([key,code])=>this.pipelines.compileAsync(this.device,key,code)));
+  async compileAsync(programs: Map<string,()=>Shader>) {
+    await Promise.all(Array.from(programs,([key,shader])=>this.kernels.use(key,shader).compileAsync(this.device)));
   }
 
   private morphOnly?: Vertex;
@@ -760,11 +764,11 @@ export class DeformationPass {
         this.bytes += bytes;
         if (bytes) d.changed = true;
       }
-      const pipeline = this.pipelines.use(this.device,variant,() => this.shader(vertex,layout));
+      const kernel = this.kernels.use(variant,() => this.shader(vertex,layout));
       const before = this.inputs.bytes;
       const rest = this.inputs.rest(this.device,g,extras);
       this.bytes += this.inputs.bytes-before +
-        d.update(this.device,g,pipeline,bindings,rest,vertex,this.limits.get(variant) ?? 0);
+        d.update(this.device,g,kernel,bindings,rest,this.limits.get(variant) ?? 0);
       d.frame = this.frame;
       d.normal = undefined;
       d.corners.length = 0;
@@ -794,7 +798,7 @@ export class DeformationPass {
       if (!d.changed) continue;
       encoder ??= this.device.createCommandEncoder();
       pass ??= encoder.beginComputePass();
-      dispatch(pass,d.program!,d.group!,d.total);
+      dispatch(pass,this.device,d.program!,d.group!,d.total);
       this.dispatched += d.total;
     }
     if (encoder && pass) {
@@ -823,38 +827,42 @@ export class DeformationPass {
       const corners = d.corners.length > 0;
       const textured = d.corners.some(a=>a?.textured), wire = d.corners.some(a=>a?.wire);
       const authored = !g.hasAttribute("normal") ? 0 : d.resultWidth > 3 ? 2 : 1;
-      const layout = [n/3,d.normal.offset,authored,d.capacity];
-      for (let i=0;i<8;i++) layout.push((d.corners[i]?.offset ?? -1)+1);
+      const { faces: layout } = this;
+      layout.faces = n/3;
+      layout.start = d.normal.offset;
+      layout.authored = authored;
+      layout.vertices = d.capacity;
+      for (let i=0;i<8;i++) layout.slots[i] = (d.corners[i]?.offset ?? -1)+1;
       const colors = d.corners.reduce((mask,a,i) => a?.morphed ? mask | (1 << i) : mask,0);
-      layout.push(colors, facesPerCopy, d.count);
+      layout.morphed = colors;
+      layout.facesPerCopy = facesPerCopy;
+      layout.verticesPerCopy = d.count;
       const stream = this.inputs.faces(device, idx, idx?.count ?? (facesPerCopy ? d.count : d.capacity));
       if (stream.buffer !== d.indices || stream.changed === this.frame) {
         d.indices = stream.buffer;
         d.facesDirty = true;
       }
-      if (!d.faceInfo || layout.some((v,i)=>d.layout[i]!==v)) {
-        d.faceInfo ??= uniform(device,d.layout.byteLength);
-        d.layout.set(layout);
-        device.queue.writeBuffer(d.faceInfo,0,d.layout);
-        this.bytes += d.layout.byteLength;
+      if (Layout.set(d.layout,layout) || !d.faceInfo) {
+        d.faceInfo ??= uniform(device,Layout.size);
+        device.queue.writeBuffer(d.faceInfo,0,Layout.bytes(d.layout));
+        this.bytes += Layout.size;
         d.facesDirty = true;
       }
       const cached = d.faceGroup;
       if (!d.facesDirty && cached?.buffers[2] === hits.normals.buffer &&
           (d.normal.deviceOnly || !hits.normals.uploaded) &&
           (!corners || (cached.buffers[4] === hits.corners.buffer && !hits.corners.uploaded))) continue;
-      const pipeline = this.pipelines.use(device,faceKey(textured,wire,!!colors),
+      const kernel = this.kernels.use(faceKey(textured,wire,!!colors),
         () => faceShader(textured,wire,!!colors));
-      const buffers = [d.buffer,d.indices,hits.normals.buffer,d.faceInfo];
-      if (corners) buffers.push(hits.corners.buffer!);
+      const buffers = kernel.resources({ positions: d.buffer, indices: d.indices, normals: hits.normals.buffer, info: d.faceInfo,
+        corners: hits.corners.buffer });
       // Table growth and index replacement invalidate resource bindings.
       // Changes to offsets alone go through faceInfo.
-      if (cached?.pipeline !== pipeline || cached.buffers.length !== buffers.length ||
-          buffers.some((b,i)=>b!==cached.buffers[i])) {
-        d.faceGroup = { pipeline, buffers, group: bind(device,pipeline,...buffers) };
+      if (cached?.kernel !== kernel || buffers.some((b,i)=>b!==cached.buffers[i])) {
+        d.faceGroup = { kernel, buffers, group: kernel.group(device,buffers) };
       }
       pass ??= encoder.beginComputePass();
-      dispatch(pass,pipeline,d.faceGroup!.group,n/3);
+      dispatch(pass,device,kernel,d.faceGroup!.group,n/3);
       d.facesDirty = false;
     }
     pass?.end();
@@ -1006,7 +1014,7 @@ export class DeformationPass {
     this.entries.clear();
     this.draws.clear();
     this.live.length = 0;
-    this.pipelines.clear();
+    this.kernels.clear();
     this.limits.clear();
   }
 }

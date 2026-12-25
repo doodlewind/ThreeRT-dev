@@ -272,7 +272,7 @@ export class MotionResolve extends T.Node<"vec4"> {
     renderer.initRenderTarget(this.current);
     const [color,z,velocity,output]=[image,depth,vectors,this.current.texture].map(t=>backend.get(t).texture);
     this.superResolution??=new SuperResolution(backend.device);
-    this.superResolution.render({color:color!,depth:z!,velocity:velocity!,output:output!,camera:this.camera,projection:this.projection,
+    this.superResolution.render({frame:renderer.info.frame,color:color!,depth:z!,velocity:velocity!,output:output!,camera:this.camera,projection:this.projection,
       dx:this.shift.value.x,dy:this.shift.value.y,reset:!this.initialized});
     this.initialized=true;
     return true;

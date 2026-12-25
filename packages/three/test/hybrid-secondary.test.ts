@@ -8,10 +8,11 @@ import {
 import { compileNodeMaterial } from "../src/tsl.ts";
 import { MaterialWarmup, renderRasterView } from "../src/hybrid.ts";
 import { HitAttributes, inputShape, resolver, type Dependency } from "../src/hybrid-attributes.ts";
-import { HitMedia, mediaFloats, volumeCapacity } from "../src/hybrid-media.ts";
+import { HitMedia } from "../src/hybrid-media.ts";
+import { ViewParams, volumeCapacity } from "../src/hybrid-view.ts";
 import { SurfaceDispatch, SurfacePrograms } from "../src/hybrid-programs.ts";
-import { HitTextures, mapSamplerBinding, Rows } from "../src/hybrid-surface.ts";
-import { MotionTable } from "../src/hybrid-temporal.ts";
+import { HitTextures, Rows } from "../src/hybrid-surface.ts";
+import { MotionTable } from "../src/hybrid-motion.ts";
 import type { NodeMaterialFrame } from "../src/types.ts";
 
 const frame: NodeMaterialFrame = { camera:null,scene:null,renderer:null,material:null,object:null,time:0 };
@@ -351,10 +352,9 @@ test("secondary maps share samplers and refresh their bindings on filter-only ed
     maps.add(a);
     maps.add(b);
     maps.upload();
-    const entries: GPUBindGroupEntry[] = [];
-    maps.bind(entries);
-    assert.ok(!entries.some(e=>e.binding===15));
-    return entries.filter(e=>e.binding>=mapSamplerBinding).map(e=>e.resource);
+    const found = maps.resources();
+    assert.ok(!found.linearSampler);
+    return Object.keys(found).filter(name=>name.startsWith("filter")).map(name=>found[name]);
   }
   const [first,second] = gather();
   assert.deepEqual(first,{magFilter:"nearest",minFilter:"nearest",mipmapFilter:"linear"});
@@ -410,7 +410,7 @@ test("sparse rows send only changed words even after a cancelled frame",()=>{
 
 test("bounded media use world distance, handle singular transforms and clear old fog flags",()=>{
   const media = new HitMedia();
-  const buffer = new Float32Array(152+mediaFloats);
+  const buffer = ViewParams.create();
   const scene = new T.Scene();
   scene.fog = new T.Fog(0xabcdef,1,8);
   media.begin(scene,buffer);
@@ -425,16 +425,16 @@ test("bounded media use world distance, handle singular transforms and clear old
   media.add(child,v,buffer);
   assert.equal(media.count,1);
   const world = new T.Vector3(1,0,-1).applyMatrix4(child.matrixWorld);
-  const local = world.applyMatrix4(new T.Matrix4().fromArray(buffer,160));
+  const local = world.applyMatrix4(new T.Matrix4().fromArray(buffer.media[0].worldToLocal));
   assert.ok(local.distanceTo(new T.Vector3(1,0,-1))<1e-5);
-  assert.deepEqual(Array.from(buffer.slice(176,180)),[0.25,0,0,-2]);
+  assert.deepEqual(Array.from(buffer.media[0].scattering),[0.25,0,0,-2]);
   for (let k=0;k<volumeCapacity;k++) media.add(child,v,buffer);
   assert.equal(media.count,volumeCapacity);
   assert.equal(media.skipped,1);
   scene.fog = null;
   media.begin(scene,buffer);
   assert.equal(media.fog,false);
-  assert.equal(buffer[155],0);
+  assert.equal(buffer.mediaCount,0);
   child.scale.y=0;
   parent.updateMatrixWorld();
   media.add(child,v,buffer);

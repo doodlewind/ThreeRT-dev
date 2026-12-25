@@ -3,25 +3,21 @@ import test from "node:test";
 import { planRayGrid } from "../src/hybrid-options.ts";
 import * as T from "three/webgpu";
 import { NormalMaterials } from "../src/hybrid-prepass.ts";
-import { visibilityWGSL } from "../src/hybrid-visibility.ts";
+import { shadersOf } from "./view-program.ts";
 
-test("only the indirect dispatch traces panes and shares one material program with opaque receivers",()=>{
-  const base={bounce:"// test",temporal:true,grid:planRayGrid({rayScale:0.5}),guide:true};
-  const plain=visibilityWGSL("",base);
-  assert.ok(!plain.includes("thinGuide"));
-  for(const split of [true,false]){
-    const code=visibilityWGSL("",{...base,split,thinReflections:true});
-    const main=code.slice(code.indexOf("fn main("),code.indexOf("fn resolve("));
-    assert.equal(main.split("indirect(").length-1,1);
-    assert.equal(main.split("textureStore(thinOutput").length-1,1);
-    assert.ok(main.indexOf("paneZ>=z")>main.indexOf("fn indirectLight("));
-    assert.ok(main.includes("query = EyeRay("));
-    assert.ok(main.includes("query.specular,layer==0u)"));
-    const repair=visibilityWGSL("",{...base,split,thinReflections:true,coverageRepair:true});
-    assert.ok(repair.includes("query.specular,layer==0u && !repair)"));
-    const bindings=Array.from(code.matchAll(/@binding\((\d+)\)/g),m=>Number(m[1]));
-    assert.equal(new Set(bindings).size,bindings.length);
-  }
+test("the rays of the receivers trace panes too and share one material program with them",()=>{
+  const base={paths:()=>"// test",motion:true,grid:planRayGrid({rayScale:0.5}),guide:true};
+  for(const code of Object.values(shadersOf(base))) assert.ok(!code.includes("thinGuide"));
+  const {"receiver rays":rays,"pane filter":filter,...others}=shadersOf({...base,thinReflections:true});
+  const main=rays.slice(rays.indexOf("fn indirectLight("));
+  assert.equal(main.split("indirect(").length-1,1);
+  assert.equal(main.split("textureStore(thinOutput").length-1,1);
+  assert.ok(main.includes("paneZ>=z") && main.includes("query = EyeRay("));
+  assert.ok(main.includes("query.specular,layer==0u)"));
+  assert.ok(filter.includes("fn thinHorizontal(") && filter.includes("fn thinVertical("));
+  for(const code of Object.values(others)) assert.ok(!code.includes("thinGuide"));
+  const repair=shadersOf({...base,thinReflections:true,coverageRepair:true})["receiver rays"];
+  assert.ok(repair.includes("query.specular,layer==0u && !repair)"));
 });
 
 test("a thin guide writes independent depth and preserves the source alpha blend",()=>{

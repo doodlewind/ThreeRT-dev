@@ -3,18 +3,12 @@ import { particleHit, particleUV, readParticle } from "./hybrid-particles.ts";
 import { physicalSurface, physicalTypes } from "./hybrid-physical.ts";
 import { footprintWGSL } from "./hybrid-footprint.ts";
 
-// 53..68 belong to 3D fields, 69..72 to guides, 73..84 to 2D samplers.
-// 85 holds optional reflection emitter feedback.
-// 86–90 hold optional scattering and thin reflection images.
-// 91..92 are the sampled and storage views of reflection moments.
-export const storageBinding = 93;
-
 // Read the actual WebGPU storage bindings, including changes made by
 // renderer.compute(). Three pads vec3 storage attributes to a vec4 stride.
 export function storageWGSL(count:number) {
   const indices=Array.from({length:count},(_,i)=>i);
   return /* wgsl */ `
-${indices.map(i=>`@group(0) @binding(${storageBinding+i}) var<storage,read> rtWords${i}: array<u32>;`).join("\n")}
+${indices.map(i=>`@group(0) var<storage,read> rtWords${i}: array<u32>;`).join("\n")}
 fn rtStorage(m: Material, k: u32, index: u32, size: u32) -> vec4u {
   var value = vec4u(0);
   ${count ? `let stride = select(size,4u,size==3u);
@@ -45,7 +39,7 @@ export function surfaceMapMask(row: Float32Array, props: Float32Array) {
 export const inputsWGSL = (
   helpers: string, uv: boolean, physicalFlags: number, extra: boolean, particles: boolean, maps: number
 ) => /* wgsl */ `
-@group(0) @binding(11) var<storage, read> triangles: array<vec4u>;
+@group(0) var<storage, read> triangles: array<vec4u>;
 
 fn rtArrayElement(m: Material, k: u32) -> vec4f {
   if (k < 8u) { return m.mp[k]; }
@@ -150,7 +144,7 @@ fn readSurface(hit: ResolvedHit, b: vec2f, p: vec3f, d: vec3f, depth: u32) -> Sh
   i.n = n;
   i.ng = ng;
   i.view = -d;
-  i.time = params.env.z;
+  i.time = params.time;
   i.depth = depth;
   i.power = 1.0;
   i.bary = b;

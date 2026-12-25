@@ -5,34 +5,43 @@
 // The first pass runs at the size of the scene: the motion of the nearest surface around each sample, and whether
 // what was there a frame ago is still in sight. The second one filters the samples onto the output grid.
 import * as THREE from "three/webgpu";
+import { RenderGraph } from "./hybrid-graph.ts";
+import { Shader } from "./hybrid-shader.ts";
+import { f32, struct, vec2f, vec4f } from "./hybrid-struct.ts";
 
 /** Samples an output pixel can hold at rest. A longer memory converges further, and follows light more slowly. */
 const MEMORY = 14;
 
-const common = /* wgsl */ `
-struct View {
-  size: vec2f, outputSize: vec2f,
-  jitter: vec2f, oldJitter: vec2f,
-  // The lens: x scale, y scale, x shift, y shift. Then the two terms of the depth.
+const View = struct("View", {
+  size: vec2f,
+  outputSize: vec2f,
+  jitter: vec2f,
+  oldJitter: vec2f,
+  /** The lens: x scale, y scale, x shift, y shift. */
   lens: vec4f,
-  depth: vec2f, reset: f32, pad: f32,
-  // Where a point of this view was in the previous one: its distance, and its clip coordinates.
-  old: vec4f, oldX: vec4f, oldY: vec4f,
-}
-@group(0) @binding(0) var<uniform> view: View;
+  depthScale: f32,
+  depthOffset: f32,
+  /** 1 without a past, -1 without the distances of one. */
+  reset: f32,
+  /** Where a point of this view was in the previous one: its distance, and its clip coordinates. */
+  old: vec4f,
+  oldX: vec4f,
+  oldY: vec4f,
+});
+
+const shader = new Shader("ThreeRT super resolution", /* wgsl */ `
+${View.wgsl}@group(0) var<uniform> view: View;
 @vertex fn corner(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
   return vec4f(vec2f(f32(i & 1u), f32(i >> 1u)) * 4.0 - 1.0, 0.0, 1.0);
 }
-`;
 
-const surfaces = /* wgsl */ `${common}
-@group(0) @binding(1) var depth: texture_depth_2d;
-@group(0) @binding(2) var velocity: texture_2d<f32>;
-@group(0) @binding(3) var before: texture_2d<f32>;
+@group(0) var depth: texture_depth_2d;
+@group(0) var velocity: texture_2d<f32>;
+@group(0) var before: texture_2d<f32>;
 struct Surface { @location(0) motion: vec4f, @location(1) distance: f32 }
 // Either direction of the depth range. The far end of an endless one divides by zero.
 fn away(z: f32) -> f32 {
-  let d = view.depth.y / (z + view.depth.x);
+  let d = view.depthOffset / (z + view.depthScale);
   return select(1e6, d, d > 0.0 && d < 1e6);
 }
 @fragment fn surface(@builtin(position) at: vec4f) -> Surface {
@@ -76,13 +85,11 @@ fn away(z: f32) -> f32 {
   let still = (ndc - vec2f(dot(view.oldX, there), dot(view.oldY, there)) / max(dot(view.old, there), 1e-4)) * vec2f(0.5, -0.5);
   return Surface(vec4f(motion, known, length((motion - still) * view.outputSize)), own);
 }
-`;
 
-const samples = /* wgsl */ `${common}
-@group(0) @binding(1) var scene: texture_2d<f32>;
-@group(0) @binding(2) var motions: texture_2d<f32>;
-@group(0) @binding(3) var history: texture_2d<f32>;
-@group(0) @binding(4) var linear: sampler;
+@group(0) var scene: texture_2d<f32>;
+@group(0) var motions: texture_2d<f32>;
+@group(0) var history: texture_2d<f32>;
+@group(0) var linear: sampler;
 struct Resolved { @location(0) color: vec4f, @location(1) history: vec4f }
 
 // Average in a space where one bright sample does not outweigh all others, and bound along luma and chroma.
@@ -189,9 +196,10 @@ fn remember(uv: vec2f) -> vec4f {
   if (!(all(abs(color) < vec3f(4.0)))) { color = now; }
   return Resolved(vec4f(decode(color), alpha / soft.w), vec4f(color, total));
 }
-`;
+`);
 
 export interface SuperResolutionInput {
+  frame: number;
   color: GPUTexture;
   depth: GPUTexture;
   /** The change of normalized device coordinates, as three/tsl's velocity. */
@@ -207,123 +215,81 @@ export interface SuperResolutionInput {
 }
 
 export class SuperResolution {
-  private readonly device: GPUDevice;
-  private readonly view: GPUBuffer;
-  private readonly params = new Float32Array(28);
+  private readonly graph: RenderGraph;
+  private readonly buffer: GPUBuffer;
+  private readonly view = View.create();
   private readonly sampler: GPUSampler;
-  private first?: GPURenderPipeline;
-  private second?: GPURenderPipeline;
-  private outputFormat?: GPUTextureFormat;
-  private motions?: GPUTexture;
   private distances: GPUTexture[] = [];
   private histories: GPUTexture[] = [];
-  private groups: GPUBindGroup[] = [];
-  private inputs: GPUTexture[] = [];
   private flip = 0;
   private readonly inverse = new THREE.Matrix4();
   private readonly previous = new THREE.Matrix4();
 
   constructor(device: GPUDevice) {
-    this.device = device;
-    this.view = device.createBuffer({ size: 112, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.graph = new RenderGraph(device);
+    this.buffer = device.createBuffer({ size: View.size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.sampler = device.createSampler({ minFilter: "linear", magFilter: "linear" });
   }
 
   render(input: SuperResolutionInput) {
-    const { device, params: v } = this, { color, depth, velocity, output, camera, projection: { elements: p } } = input;
+    const { graph, view, graph: { device } } = this, { color, output, camera, projection: { elements: p } } = input;
     const resized = this.resize(input);
     const reset = input.reset || resized === "display" ? 1 : resized ? -1 : 0;
-    const before = this.flip;
-    this.flip ^= 1;
-    v[0] = color.width; v[1] = color.height;
-    v[2] = output.width; v[3] = output.height;
-    v[6] = v[4]; v[7] = v[5];
-    v[4] = input.dx; v[5] = input.dy;
-    const lens = v.slice(8, 12);
-    v[8] = p[0]!; v[9] = p[5]!; v[10] = p[8]!; v[11] = p[9]!;
-    v[12] = p[10]!; v[13] = p[14]!; v[14] = reset;
+    const before = this.flip, now = this.flip ^= 1;
+    view.size.set([color.width, color.height]);
+    view.outputSize.set([output.width, output.height]);
+    view.oldJitter.set(view.jitter);
+    view.jitter.set([input.dx, input.dy]);
+    const [scaleX, scaleY, shiftX, shiftY] = view.lens;
+    view.lens.set([p[0]!, p[5]!, p[8]!, p[9]!]);
+    view.depthScale = p[10]!;
+    view.depthOffset = p[14]!;
+    view.reset = reset;
     // The previous view's axes, read from this one.
     const old = this.inverse.multiplyMatrices(this.previous, camera.matrixWorld).elements;
     for (let i = 0; i < 4; i++) {
-      v[16 + i] = -old[4 * i + 2]!;
-      v[20 + i] = lens[0]! * old[4 * i]! + lens[2]! * old[4 * i + 2]!;
-      v[24 + i] = lens[1]! * old[4 * i + 1]! + lens[3]! * old[4 * i + 2]!;
+      view.old[i] = -old[4 * i + 2]!;
+      view.oldX[i] = scaleX! * old[4 * i]! + shiftX! * old[4 * i + 2]!;
+      view.oldY[i] = scaleY! * old[4 * i + 1]! + shiftY! * old[4 * i + 2]!;
     }
     this.previous.copy(camera.matrixWorldInverse);
-    device.queue.writeBuffer(this.view, 0, v);
+    device.queue.writeBuffer(this.buffer, 0, View.bytes(view));
+    graph.beginRecording(input.frame);
+    const settings = graph.import("resolve settings", this.buffer);
+    const motions = graph.createTexture({ name: "surface motion", width: color.width, height: color.height, format: "rgba16float" });
+    graph.addBlit(shader.blit("corner", "surface", ["rgba16float", "r32float"], "ThreeRT surface motion"), {
+      view: settings, depth: graph.import("depth", input.depth), velocity: graph.import("velocity", input.velocity),
+      before: graph.import("last distances", this.distances[before]!),
+    }, motions, graph.import("distances", this.distances[now]!));
+    graph.addBlit(shader.blit("corner", "resolve", [output.format, "rgba16float"]), {
+      view: settings, scene: graph.import("rendered picture", color), motions, linear: this.sampler,
+      history: graph.import("last samples", this.histories[before]!),
+    }, graph.import("picture", output), graph.import("samples", this.histories[now]!));
     const encoder = device.createCommandEncoder();
-    const draw = (label: string, pipeline: GPURenderPipeline, targets: GPUTexture[], group: GPUBindGroup) => {
-      const pass = encoder.beginRenderPass({
-        label, colorAttachments: targets.map(t => ({ view: t.createView(), loadOp: "clear", storeOp: "store" })),
-      });
-      pass.setPipeline(pipeline);
-      pass.setBindGroup(0, group);
-      pass.draw(3);
-      pass.end();
-    };
-    const first = this.first!, second = this.second!, now = this.flip;
-    draw("ThreeRT surface motion", first, [this.motions!, this.distances[now]!],
-      this.group(before, () => [
-        depth.createView({ aspect: "depth-only" }), velocity.createView(), this.distances[before]!.createView(),
-      ], first));
-    draw("ThreeRT super resolution", second, [output, this.histories[now]!],
-      this.group(2 + before, () => [
-        color.createView(), this.motions!.createView(), this.histories[before]!.createView(), this.sampler,
-      ], second));
+    graph.endRecordingAndExecute(encoder);
     device.queue.submit([encoder.finish()]);
   }
 
-  private group(index: number, inputs: () => GPUBindingResource[], pipeline: GPURenderPipeline) {
-    return this.groups[index] ??= this.device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
-      entries: [{ buffer: this.view }, ...inputs()].map((resource, binding) => ({ binding, resource })),
-    });
-  }
-
   /** What a new size leaves without a past: the whole display, or only the distances of the input. */
-  private resize({ color, depth, velocity, output }: SuperResolutionInput): "display" | "input" | undefined {
-    const { device } = this, inputs = [color, depth, velocity, output];
-    if (inputs.every((t, i) => t === this.inputs[i])) return;
-    this.inputs = inputs;
-    this.groups = [];
-    if (!this.first || output.format !== this.outputFormat) {
-      this.outputFormat = output.format;
-      const pipeline = (label: string, code: string, entryPoint: string, formats: GPUTextureFormat[]) => {
-        const module = device.createShaderModule({ label, code });
-        return device.createRenderPipeline({
-          label, layout: "auto", vertex: { module, entryPoint: "corner" },
-          fragment: { module, entryPoint, targets: formats.map(format => ({ format })) },
-        });
-      };
-      this.first = pipeline("ThreeRT surface motion", surfaces, "surface", ["rgba16float", "r32float"]);
-      this.second = pipeline("ThreeRT super resolution", samples, "resolve", [output.format, "rgba16float"]);
-    }
-    const texture = (width: number, height: number, format: GPUTextureFormat) => device.createTexture({
-      size: [width, height], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-    });
-    const fits = (t: GPUTexture | undefined, { width, height }: GPUTexture) => t?.width === width && t.height === height;
-    let changed: "display" | "input" | undefined;
-    if (!fits(this.motions, color)) {
-      changed = "input";
-      for (const t of [this.motions, ...this.distances]) t?.destroy();
-      this.motions = texture(color.width, color.height, "rgba16float");
-      this.distances = [0, 1].map(() => texture(color.width, color.height, "r32float"));
-    }
-    if (!fits(this.histories[0], output)) {
-      changed = "display";
-      for (const t of this.histories) t.destroy();
-      this.histories = [0, 1].map(() => texture(output.width, output.height, "rgba16float"));
-    }
-    return changed;
-  }
-
-  private release() {
-    for (const t of [this.motions, ...this.distances, ...this.histories]) t?.destroy();
+  private resize({ color, output }: SuperResolutionInput): "display" | "input" | undefined {
+    const pair = (old: GPUTexture[], { width, height }: GPUTexture, format: GPUTextureFormat) => {
+      if (old[0]?.width === width && old[0].height === height) return old;
+      for (const texture of old) texture.destroy();
+      return [0, 1].map(() => this.graph.device.createTexture({
+        size: [width, height], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+      }));
+    };
+    const { distances, histories } = this;
+    this.distances = pair(distances, color, "r32float");
+    this.histories = pair(histories, output, "rgba16float");
+    return histories !== this.histories ? "display" : distances !== this.distances ? "input" : undefined;
   }
 
   dispose() {
-    this.release();
-    this.groups = [];
-    this.view.destroy();
+    for (const texture of [...this.distances, ...this.histories]) texture.destroy();
+    this.distances = [];
+    this.histories = [];
+    this.graph.dispose();
+    this.buffer.destroy();
   }
 }

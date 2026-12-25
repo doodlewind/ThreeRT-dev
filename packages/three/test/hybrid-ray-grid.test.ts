@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { planRayGrid, planSampling, rayTracingOptions } from "../src/hybrid-options.ts";
-import { visibilityWGSL } from "../src/hybrid-visibility.ts";
+import { shadersOf } from "./view-program.ts";
 
 test("per-effect grids inherit the profile and reject unsupported scales", () => {
   for (const key of ["shadowRayScale", "diffuseRayScale", "reflectionRayScale"] as const) {
@@ -31,9 +31,9 @@ test("uniform overrides compile the same sampling and filter programs as rayScal
     const settings = { diffuseSamples: 1, reflectionSamples: 1 };
     const grid = planRayGrid({ ...settings, rayScale: scale });
     const explicit = planRayGrid({ ...settings, shadowRayScale: scale, diffuseRayScale: scale, reflectionRayScale: scale });
-    const code = (grid: typeof explicit) => visibilityWGSL("", { grid, bounce: "bounce", temporal: true, sampling: "adaptive" });
-    assert.equal(code(explicit), code(grid));
-    assert.equal(code(grid).match(/for \(var y = -radius/g)?.length, 1);
+    const code = (grid: typeof explicit) => shadersOf({ grid, paths: () => "// secondary lighting", motion: true, sampling: "adaptive" });
+    assert.deepEqual(code(explicit), code(grid));
+    assert.equal(code(grid).resolve.match(/for \(var y = -radius/g)?.length, 1);
   }
 });
 
@@ -42,7 +42,7 @@ test("the interleaved bounce brings its wide estimate, and nothing else pays for
     denoiser: "temporal" } as const;
   assert.equal(planSampling({ ...settings, diffuseSamples: 0, reflectionSamples: 0 }).interleavedGI, true);
   const code = (interleavedAO: boolean, interleavedGI: boolean) =>
-    visibilityWGSL("", { grid: planRayGrid({}), temporal: true, interleavedAO, interleavedGI });
+    Object.values(shadersOf({ motion: true, interleavedAO, interleavedGI })).join("");
   for (const entry of ["fn widenRows", "fn widenColumns", "wideIn"]) {
     assert.ok(code(true, true).includes(entry), entry);
     assert.ok(!code(true, false).includes(entry) && !code(false, false).includes(entry), entry);

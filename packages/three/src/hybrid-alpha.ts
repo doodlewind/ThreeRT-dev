@@ -48,7 +48,7 @@ fn spatiallyCovered(row: MaterialRow, triangle: u32, b: vec2f, p: vec3f, d: vec3
   let bits = u32(row.inputs.w);
   let size = vec2f(textureDimensions(depth));
   let lens = max(length(params.worldFromClip[0].xyz)/size.x,length(params.worldFromClip[1].xyz)/size.y);
-  let pixel = max(1e-8,2.0*lens*length(params.eye.xyz - p*params.eye.w));
+  let pixel = max(1e-8,2.0*lens*length(params.eye - p*params.perspective));
   ${corners ? `if ((bits & 128u) != 0u) {
     let fields = u32(row.optics.x >= 0.0) + u32(row.optics.y < 0.0);
     let start = u32(select(-1.0-row.optics.x,row.optics.x,row.optics.x >= 0.0));
@@ -214,7 +214,7 @@ fn covered(hit: ResolvedHit, b: vec2f, front: bool, mask: u32, p: vec3f, d: vec3
 export const softParticleGap = (candidates:boolean) => /* wgsl */ `
 fn nextOpaqueDistance(origin: vec3f, d: vec3f) -> f32 {
   var q: ray_query;
-  ${traceQuery("q","2u","params.up.w","d",candidates)}
+  ${traceQuery("q","2u","params.secondaryDistance","d",candidates)}
   let h = rayQueryGetCommittedIntersection(&q);
   return select(1e20,h.t,h.kind != 0u);
 }
@@ -224,10 +224,9 @@ fn nextOpaqueDistance(origin: vec3f, d: vec3f) -> f32 {
 // transmittance of every accepted candidate. The product is independent of
 // BVH traversal order. Any opaque blocker still terminates the ray early.
 export const shadowMaskWGSL = /* wgsl */ `
-// Three 8-bit instance masks fit exactly in a float. Candidate shading
-// still uses the logical shadow flag 1, independent of the TLAS bit.
+// Candidate shading still uses the logical shadow flag 1, independent of the TLAS bit.
 fn shadowMask(i: u32) -> u32 {
-  return (u32(params.spotDirections[2].w) >> (i*8u)) & 255u;
+  return (params.casters[i/4u] >> (i%4u*8u)) & 255u;
 }
 // A lamp is a ball that shines from its surface. A ray towards a point of the disk through its centre ends there,
 // so that nothing within the ball, like the glass of a bulb, stands in the way. At the lamp it keeps the same
@@ -235,7 +234,7 @@ fn shadowMask(i: u32) -> u32 {
 fn lampDistance(distance: f32, radius: f32, offset: vec2f) -> f32 {
   let far = dot(offset, offset);
   let along = distance * distance / (distance * distance + far);
-  return max(0.0, distance * sqrt(along) - sqrt(max(0.0, radius * radius - far * along)) - params.settings.x);
+  return max(0.0, distance * sqrt(along) - sqrt(max(0.0, radius * radius - far * along)) - params.normalBias);
 }
 `;
 
@@ -273,3 +272,12 @@ fn lightVisibility(origin: vec3f, direction: vec3f, distance: f32, casterMask: u
 }
 `;
 }
+
+/** The scene of the rays, with the text that tests what they meet and the visibility of a light. */
+export const raysWGSL = (hits: string, visibility: string) => /* wgsl */ `
+enable wgpu_ray_query;
+@group(0) var scene: acceleration_structure;
+${hits}
+// Mask bits 1/64/128 select shadow cameras, 2 AO and 4 secondary shading.
+${visibility}
+`;

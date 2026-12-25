@@ -9,6 +9,7 @@ import { KeepLookup } from "../src/hybrid-overrides.ts";
 import { SpecularAA } from "../src/hybrid-specular-aa.ts";
 import type { Builder } from "../src/three-compat.ts";
 import { LightWriter, sourceRadius } from "../src/hybrid-lights.ts";
+import { Light } from "../src/hybrid-view.ts";
 
 test("only standard point and spot sources change the standard light list", () => {
   assert.throws(() => checkHybridOptions({ finiteLightSpecular: 1 as unknown as boolean }), /finiteLightSpecular/);
@@ -51,16 +52,17 @@ test("only standard point and spot sources change the standard light list", () =
 test("explicit radius agrees with shadow sampling while the implicit shadow default stays separate", () => {
   const light = new T.SpotLight();
   const writer = new LightWriter();
-  const radius = () => writer.write(light, new Float32Array(16), 0, 4, 8, 12);
+  const row = Light.create();
+  const radius = () => { writer.write(light, row); return row.radius; };
   for (const value of [0, 0.25, 2, 2000]) {
     light.userData.radius = value;
     assert.equal(sourceRadius(light, 0), Math.min(1000, value));
-    assert.equal(radius(), sourceRadius(light, 0));
+    assert.equal(radius(), Math.fround(sourceRadius(light, 0)));
   }
   for (const value of [undefined, NaN, -1, Infinity, "1"]) {
     light.userData.radius = value;
     assert.equal(sourceRadius(light, 0), 0);
-    assert.equal(radius(), writer.defaultRadius);
+    assert.equal(radius(), Math.fround(writer.defaultRadius));
   }
 });
 

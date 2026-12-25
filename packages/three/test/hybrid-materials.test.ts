@@ -8,7 +8,7 @@ import { RayGeometry } from "../src/hybrid-geometry.ts";
 import { drawSections, geometryIssue, materialIssue, sectionPacket, type DrawSection } from "../src/hybrid-sections.ts";
 import { decalSettings } from "../src/hybrid-decals.ts";
 import { HybridInspector } from "../src/hybrid-diagnostics.ts";
-import { MotionTable } from "../src/hybrid-temporal.ts";
+import { MotionTable } from "../src/hybrid-motion.ts";
 
 function sections(o: T.Mesh) {
   const out: DrawSection[] = [];

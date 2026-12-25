@@ -6,7 +6,9 @@ import { emptyStats, planSampling, rayTracingOptions, viewUpscaler } from "../sr
 import { Reconstruction, type ReconstructionAPI } from "../src/hybrid-reconstruction.ts";
 import { normalTarget, surfaceLayout } from "../src/hybrid-gbuffer.ts";
 import { TemporalFilter } from "../src/hybrid-temporal.ts";
+import type { RenderGraph } from "../src/hybrid-graph.ts";
 import { ViewBudget, ViewTimer, primarySize } from "../src/hybrid-resolution.ts";
+import { ViewParams } from "../src/hybrid-view.ts";
 
 test("screen percentage rounds odd dimensions up and observes an absolute pixel ceiling", () => {
   assert.deepEqual(primarySize(641,401,0.5), [321,201]);
@@ -115,10 +117,10 @@ test("missing GPU timestamps preserve both successful reconstruction and real fa
   };
   const gbuffer = normalTarget();
   for (const denoiser of ["off", "oidn"] as const) {
-    const pass = new Reconstruction(renderer, {} as GPUDevice, native, () => ({} as GPUTexture),
+    const pass = new Reconstruction(renderer, {} as RenderGraph, native, () => ({} as GPUTexture),
       { targetFps: 60, upscaler: "fsr", renderScale: 0.5, denoiser });
     const stats = emptyStats();
-    pass.render(camera, undefined, [], stats, () => gbuffer, false);
+    pass.render(pass.plan(camera, stats), camera, undefined, [], stats, () => gbuffer, false);
     assert.equal(stats.upscaler, "fsr");
     assert.equal(stats.reconstructionFallback, denoiser === "oidn" ? "OIDN is unavailable in this build" : null);
     assert.equal(stats.dynamicResolution, false);
@@ -151,22 +153,22 @@ test("a budget step transfers valid history but cuts and output resizes restart 
     },
   };
   const gbuffer = normalTarget();
-  const pass = new Reconstruction(renderer, {} as GPUDevice, native, () => ({} as GPUTexture),
+  const pass = new Reconstruction(renderer, {} as RenderGraph, native, () => ({} as GPUTexture),
     {targetFps:60,upscaler:"fsr",renderScale:0.75});
-  const temporal = new TemporalFilter(12);
+  const temporal = new TemporalFilter({} as GPUDevice, 12);
   const stats = emptyStats();
   const scene = new THREE.Scene();
-  const params = new Float32Array(256);
+  const params = ViewParams.create();
   const frame = () => {
-    let transfer = false;
-    pass.render(camera,temporal,[],stats,previous=>{
-      transfer = temporal.dynamicResize;
-      if (transfer) assert.equal(previous,undefined,"resized color has no prior contents");
+    // A frame that is planned but not drawn changes nothing for the next.
+    pass.plan(camera,stats);
+    const plan = pass.plan(camera,stats);
+    pass.render(plan,camera,temporal,[],stats,previous=>{
+      if (plan.resize) assert.equal(previous,undefined,"resized color has no prior contents");
       stats.historyFrames = temporal.prepare(params,scene,camera,null,[]);
       return gbuffer;
     },false);
-    assert.equal(temporal.dynamicResize,false);
-    return [status.input[0],transfer,reset];
+    return [status.input[0],plan.resize,reset];
   };
   assert.deepEqual(frame(),[960,false,1]);
   for (let i=1;i<11;i++) assert.deepEqual(frame(),[960,false,0]);
@@ -264,6 +266,44 @@ test("MRT reconstruction owns its depth and preserves attachment order including
   target.dispose();
 });
 
+test("a joint provider that gives up leaves the view moving but no light to blend with", () => {
+  const camera = new THREE.PerspectiveCamera();
+  const renderer = {
+    autoClear: true, autoClearColor: true, autoClearDepth: true, coordinateSystem: camera.coordinateSystem,
+    getRenderTarget: () => null, getMRT: () => null, getDrawingBufferSize: () => new THREE.Vector2(640, 400),
+    setRenderTarget() {}, initTexture() {}, render() {}, info: { frame: 1 },
+  } as unknown as THREE.WebGPURenderer;
+  let status: ReturnType<ReconstructionAPI["reconstruct"]> = { method: "dlss-rr", reason: null, input: [320, 200] };
+  const native: ReconstructionAPI = {
+    hasOidn: false, denoiseHdr: () => false, prepareReconstruction: () => status, reconstruct: () => status,
+  };
+  const gbuffer = normalTarget();
+  const pass = new Reconstruction(renderer, {} as RenderGraph, native, () => ({} as GPUTexture), { denoiser: "dlss-rr" });
+  // Our own upscale needs a real device.
+  Object.assign(pass, { upscale: { resolve() {}, dispose() {} } });
+  const temporal = new TemporalFilter({} as GPUDevice, 12);
+  const scene = new THREE.Scene();
+  const params = ViewParams.create();
+  const frame = () => {
+    const stats = emptyStats();
+    const plan = pass.plan(camera, stats);
+    pass.render(plan, camera, temporal, [], stats, () => {
+      stats.historyFrames = temporal.prepare(params, scene, camera, null, [], undefined, false, undefined, plan);
+      return gbuffer;
+    }, false);
+    return [plan.joint, stats.historyFrames, params.hasHistory, stats.upscaler, temporal.hasPreviousView];
+  };
+  frame();
+  assert.deepEqual(frame(), [true, 2, 1, "dlss-rr", true]);
+  status = { method: "temporal", reason: "lost", input: [320, 200] };
+  assert.deepEqual(frame(), [true, 3, 1, "temporal", true]);
+  assert.deepEqual(frame(), [false, 1, 0, "temporal", true]);
+  assert.deepEqual(frame(), [false, 2, 1, "temporal", true]);
+  temporal.dispose();
+  gbuffer.dispose();
+  pass.dispose();
+});
+
 test("joint denoisers receive the shading lobe independently of geometry and motion", () => {
   const camera = new THREE.PerspectiveCamera();
   const renderer = {
@@ -274,7 +314,7 @@ test("joint denoisers receive the shading lobe independently of geometry and mot
   for (const method of ["dlss-rr", "metalfx-denoised", "dlss"] as const) {
     const joint = method !== "dlss";
     const status = { method, reason: null, input: [320,200] as [number,number] };
-    const temporal = new TemporalFilter(12);
+    const temporal = new TemporalFilter({} as GPUDevice, 12);
     const expected: (THREE.Texture | undefined)[] = [];
     const native: ReconstructionAPI = {
       hasOidn: false, denoiseHdr: () => false, prepareReconstruction: () => status,
@@ -285,7 +325,7 @@ test("joint denoisers receive the shading lobe independently of geometry and mot
         return status;
       },
     };
-    const pass = new Reconstruction(renderer, {} as GPUDevice, native, t => t as unknown as GPUTexture,
+    const pass = new Reconstruction(renderer, {} as RenderGraph, native, t => t as unknown as GPUTexture,
       { upscaler: "dlss", denoiser: method === "dlss" ? "dlss-rr" : method });
     // The provider may negotiate ordinary upscaling after the scene was collected.
     assert.ok(pass.wantsMaterial);
@@ -294,10 +334,12 @@ test("joint denoisers receive the shading lobe independently of geometry and mot
       expected.length = 0;
       expected.push(target.texture);
       if (joint) expected.push(target.reflectionSurface, target.materialAlbedo);
-      pass.render(camera, temporal, [], emptyStats(), () => {
-        assert.equal(temporal.joint, joint);
-        return target;
-      }, false);
+      // The first compile sees the same provider as the first frame.
+      assert.equal(pass.plan(camera).joint, joint);
+      const stats = emptyStats();
+      const plan = pass.plan(camera, stats);
+      assert.equal(plan.joint, joint);
+      pass.render(plan, camera, temporal, [], stats, () => target, false);
       target.dispose();
     }
     temporal.dispose();

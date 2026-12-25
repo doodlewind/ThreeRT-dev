@@ -8,7 +8,7 @@ import { DeformationPass, deformationIssue } from "../src/hybrid-deform.ts";
 import { DeformationInputs } from "../src/hybrid-deform-inputs.ts";
 import { effectSettings, RayEffects } from "../src/hybrid-effects.ts";
 import { MeshPose, meshPose, poseWords } from "../src/hybrid-pose.ts";
-import { MotionTable } from "../src/hybrid-temporal.ts";
+import { MotionTable } from "../src/hybrid-motion.ts";
 
 test("instance morphs accept both coordinate modes, colors and one active slot, rejecting malformed streams",()=>{
   const g=new T.PlaneGeometry();

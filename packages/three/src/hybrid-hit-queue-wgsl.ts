@@ -33,17 +33,17 @@ struct SurfaceIntersection {
   barycentrics: vec2f, front_face: bool,
   object_to_world: mat4x3f, world_to_object: mat4x3f,
 }
-@group(1) @binding(0) var<storage,read_write> hitQueue: HitQueue;
-@group(1) @binding(1) var<storage,read_write> hitFrames: array<ObjectFrame>;
-@group(1) @binding(2) var<storage,read_write> rayValues: array<vec4f>;
-@group(1) @binding(3) var<storage,read_write> hitOrder: array<u32>;
-@group(1) @binding(4) var<uniform> rayTile: vec4u;
+@group(0) var<storage,read_write> hitQueue: HitQueue;
+@group(0) var<storage,read_write> hitFrames: array<ObjectFrame>;
+@group(0) var<storage,read_write> rayValues: array<vec4f>;
+@group(0) var<storage,read_write> hitOrder: array<u32>;
+@group(0) var<uniform> rayTile: vec4u;
 var<private> firstIntersection: SurfaceIntersection;
 
 // Each cell owns one origin followed by its sample slots in sequence order.
 // Shading replaces the direction in its own slot with the resulting radiance.
 // No origin is overwritten, even when workgroups shade neighboring samples.
-fn cellStride() -> u32 { return 1u + u32(params.bounce.x + params.bounce.y); }
+fn cellStride() -> u32 { return 1u + params.diffuseRays + params.reflectionRays; }
 fn cellAddress(cell: vec2u) -> u32 {
   let local = cell - rayTile.xy;
   return (local.y * rayTile.z + local.x) * cellStride();
@@ -54,11 +54,11 @@ fn classifyHit(origin: vec3f, d: vec3f, address: u32, mirror: bool, spread: f32,
   // A new path has its complete crossing and layer budgets. Candidate
   // coverage is identical to the inline query, including alpha discards.
   var q: ray_query;
-  ${traceQuery("q", "4u", "params.up.w", "d", candidates)}
+  ${traceQuery("q", "4u", "params.secondaryDistance", "d", candidates)}
   let hit = rayQueryGetCommittedIntersection(&q);
   if (hit.kind == 0u) {
     // A path includes the distant light even without a surface to queue.
-    rayValues[address] = vec4f(distantRadiance(d,u32(params.sky.w)),0);
+    rayValues[address] = vec4f(distantRadiance(d,params.lightList),0);
     return;
   }
   let slot = hit.instance_custom_data;
@@ -116,7 +116,7 @@ fn shadeHits(@builtin(global_invocation_id) id: vec3u) {
   let sampleIndex = r.address % cellStride() - 1u;
   diffuseSeed = pathSeed(cell, sampleIndex, mirror);
   ${sharesRadiance ? "beginPath(cell, sampleIndex, mirror, 2.0 * fract(ray.w), (flags & 4u) != 0u);" : ""}` : ""}
-  rayValues[r.address] = incoming(origin,ray.xyz,select(${diffuseBounces}u,u32(params.bounce.z),mirror),mirror);
+  rayValues[r.address] = incoming(origin,ray.xyz,select(${diffuseBounces}u,params.reflectionBounces,mirror),mirror);
 }
 `;
 }

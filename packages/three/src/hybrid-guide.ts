@@ -1,6 +1,5 @@
 // Geometry still owns visibility, motion and ray offsets. The optional
 // reflection attachment describes the lobe of the visible material only.
-export const reflectionBinding = 70;
 
 export const decodeNormal = /* wgsl */ `
 fn decodeOct(xy: vec2f) -> vec3f {
@@ -11,7 +10,7 @@ fn decodeOct(xy: vec2f) -> vec3f {
 `;
 
 export const reflectionGuide = /* wgsl */ `
-@group(0) @binding(${reflectionBinding}) var reflectionSurface: texture_2d<f32>;
+@group(0) var reflectionSurface: texture_2d<f32>;
 
 fn resolvedLobe(g: vec4f, geometry: vec4f) -> vec4f {
   if (g.z < 0.0 || geometry.w < 0.0) { return geometry; }

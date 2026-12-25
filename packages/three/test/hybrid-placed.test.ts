@@ -4,7 +4,7 @@ import * as T from "three/webgpu";
 import { float } from "three/tsl";
 import { DeformationInputs } from "../src/hybrid-deform-inputs.ts";
 import { InstanceVertices, trianglesPerCopy } from "../src/hybrid-instance-vertices.ts";
-import { MotionTable } from "../src/hybrid-temporal.ts";
+import { MotionTable } from "../src/hybrid-motion.ts";
 
 function buffers(t: TestContext) {
   if (!("GPUBufferUsage" in globalThis)) {

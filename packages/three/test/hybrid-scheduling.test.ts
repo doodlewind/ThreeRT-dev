@@ -4,12 +4,14 @@ import test from "node:test";
 import * as T from "three/webgpu";
 import { positionLocal, texture, uv, vec3 } from "three/tsl";
 import { DeformationWarmup } from "../src/hybrid-deformation-warmup.ts";
+import { RenderGraph } from "../src/hybrid-graph.ts";
 import { HitQueue, planTiles, rayCapacity } from "../src/hybrid-hit-queue.ts";
 import { frameBytes, headerBytes, maxBinHits, rayBytes, shadeWidth } from "../src/hybrid-hit-queue-wgsl.ts";
 import { inputsWGSL, surfaceMapMask } from "../src/hybrid-inputs.ts";
 import { checkHybridOptions, emptyStats } from "../src/hybrid-options.ts";
 import type { HitBatch } from "../src/hybrid-pipelines.ts";
 import { SurfacePrograms } from "../src/hybrid-programs.ts";
+import { Shader } from "../src/hybrid-shader.ts";
 import { compileNodeMaterial } from "../src/tsl.ts";
 
 test("scheduling options accept zero and reject invalid budgets and switches", () => {
@@ -186,9 +188,7 @@ const limits = {
   maxStorageBuffersPerShaderStage: 16,
   maxStorageBufferBindingSize: 128 * MiB,
   maxBufferSize: 256 * MiB,
-  maxBindGroups: 4,
   maxUniformBuffersPerShaderStage: 12,
-  maxDynamicUniformBuffersPerPipelineLayout: 8,
   minUniformBufferOffsetAlignment: 256,
   maxComputeWorkgroupsPerDimension: 65535,
 } as GPUSupportedLimits;
@@ -238,6 +238,7 @@ test("a single allocation covers odd edge tiles and follows pipeline switches an
     Reflect.set(globalThis, "GPUBufferUsage", { STORAGE: 128, UNIFORM: 64, COPY_DST: 8, COPY_SRC: 4, INDIRECT: 256 });
     t.after(() => { Reflect.deleteProperty(globalThis, "GPUBufferUsage"); });
   }
+  Reflect.set(globalThis, "GPUShaderStage", { COMPUTE: 4 });
   let created = 0, destroyed = 0, groups = 0, copies = 0, direct = 0, indirect = 0;
   let offsets = new Uint32Array();
   const device = {
@@ -247,6 +248,10 @@ test("a single allocation covers odd edge tiles and follows pipeline switches an
       return { size, destroy() { destroyed++; } };
     },
     createBindGroup() { groups++; return {}; },
+    createBindGroupLayout() { return {}; },
+    createPipelineLayout() { return {}; },
+    createShaderModule() { return {}; },
+    createComputePipeline() { return {}; },
     queue: {
       writeBuffer(_buffer: GPUBuffer, _offset: number, data: Uint32Array) {
         offsets = data.slice();
@@ -268,11 +273,25 @@ test("a single allocation covers odd edge tiles and follows pipeline switches an
       };
     },
   } as unknown as GPUCommandEncoder;
-  const batch = () => ({ traceHits: { getBindGroupLayout() { return {}; } } }) as unknown as HitBatch;
+  // Each entry point sees the tile and the queue.
+  const names = ["traceHits", "hitOffsets", "groupHits", "shadeHits", "indirectLight"];
+  const batch = () => {
+    const shader = new Shader("hits", `@group(0) var<uniform> rayTile: vec4u;
+@group(0) var<storage, read_write> hitQueue: array<vec4u>;
+${names.map(name => `fn ${name}() { hitQueue[0] = rayTile; }`).join("\n")}`);
+    return Object.fromEntries(names.map(name => [name, shader.kernel(name)])) as HitBatch;
+  };
+  const graph = new RenderGraph(device);
+  let frame = 0;
+  const record = (kernels: HitBatch, slots: number) => {
+    graph.beginRecording(++frame);
+    queue.record(graph, kernels, {}, slots, stats);
+    graph.endRecordingAndExecute(encoder);
+  };
   const stats = { ...emptyStats(), rayWidth: 641, rayHeight: 401 };
   const queue = new HitQueue(device, 5, 16);
-  const trace = batch(), group = {} as GPUBindGroup;
-  queue.encode(encoder, trace, group, 8, stats);
+  const trace = batch();
+  record(trace, 8);
   const count = stats.materialBinTiles;
   assert.ok(count > 1 && stats.materialBinBytes <= 16 * MiB);
   assert.equal(offsets.byteLength, count * 256);
@@ -284,14 +303,14 @@ test("a single allocation covers odd edge tiles and follows pipeline switches an
   }
   assert.equal(area, stats.rayWidth * stats.rayHeight);
   assert.deepEqual([copies, direct, indirect], [count, 3 * count, 2 * count]);
-  queue.encode(encoder, trace, group, 8, stats);
-  assert.deepEqual([created, groups, destroyed], [6, 1, 0]);
-  queue.encode(encoder, batch(), group, 8, stats);
-  assert.deepEqual([created, groups, destroyed], [6, 2, 0]);
-  queue.encode(encoder, trace, group, 9, stats);
+  record(trace, 8);
+  assert.deepEqual([created, groups, destroyed], [6, 5 * count, 0]);
+  record(batch(), 8);
+  assert.deepEqual([created, groups, destroyed], [6, 10 * count, 0]);
+  record(trace, 9);
   assert.equal(created - destroyed, 6);
   stats.rayHeight++;
-  queue.encode(encoder, trace, group, 9, stats);
+  record(trace, 9);
   assert.equal(created - destroyed, 6);
   queue.dispose();
   queue.dispose();

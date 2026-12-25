@@ -105,17 +105,18 @@ for (const [trial, order] of orders.entries()) {
         const profiles: Profile[] = log.split("\n").filter(line=>line.startsWith("[gpu-profile] "))
           .map(line => JSON.parse(line.slice(14)));
         const gpu = measuredOnly(profiles);
-        const pass = (label: string) => gpu.map(f => {
-          const slice = f.passes.find(p=>p.labels.includes(label));
-          assert.ok(slice && slice.ns > 0, "Missing GPU timestamp for " + label);
-          return slice.ns / 1e6;
+        const pass = (...labels: string[]) => gpu.map(f => {
+          // A driver may merge adjacent passes, so count a region once.
+          const slices = f.passes.filter(p=>labels.some(label=>p.labels.includes(label)));
+          assert.ok(slices.length && slices.every(p=>p.ns > 0), "Missing GPU timestamp for " + labels.join("/"));
+          return slices.reduce((sum,p)=>sum+p.ns,0) / 1e6;
         });
         const samples = gpu.map((f, i) => {
           assert.equal(f.frame,warmup + i);
           assert.ok(f.ns > 0);
           return f.ns / 1e6;
         });
-        record = { scene, mode, trial, probe, samples, trace: pass("ThreeRT visibility"),
+        record = { scene, mode, trial, probe, samples, trace: pass("ThreeRT shadows", "ThreeRT occlusion", "ThreeRT indirect light"),
           denoise: gpu.some(f => f.passes.some(p => p.labels.includes("ThreeRT reflection denoise")))
             ? pass("ThreeRT reflection denoise") : undefined,
           reduce: mode === "screen-first" ? pass("ThreeRT reflection depth") : undefined };

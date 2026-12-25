@@ -215,7 +215,6 @@ async function main() {
     denoiser: "temporal",
     raySampling: "adaptive",
     samplingCounters: true,
-    splitVisibility: true,
   });
   const split = new T.MeshStandardMaterial({ ...metal, roughness: 1, roughnessMap: texels(255, 32) });
   // Avoid nearest-sampling ties in the centre column of an odd-sized view.

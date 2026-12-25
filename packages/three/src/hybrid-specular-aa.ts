@@ -55,6 +55,11 @@ export class SpecularAA {
     return x < 1 || y < 1;
   }
 
+  /** Whether an application's context leaves the place for it. */
+  static fits(hooks: object) {
+    return !("getUV" in hooks || "getTextureGradient" in hooks || "getTextureLevel" in hooks);
+  }
+
   filterMaterial(material: T.Material) {
     const m = receiverSource(material) as Mapped;
     if (!m.isMeshStandardMaterial || m.transparent || m.fragmentNode || m.contextNode ||

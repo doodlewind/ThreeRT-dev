@@ -1,0 +1,152 @@
+// The parameters of a pass are declared once, here in script. The text of the shader's struct and the place of every
+// field follow from that, and code reads and writes them by name:
+//
+//   const Fog = struct("Fog", { color: vec3f, density: f32 });
+//   const fog = Fog.create();          // memory with the layout of a uniform buffer
+//   fog.density = 0.1;                 // numbers are assigned,
+//   scene.fog.color.toArray(fog.color) // vectors and matrices are arrays over that memory
+//   device.queue.writeBuffer(buffer, 0, Fog.bytes(fog));
+
+type Words = Float32Array<ArrayBuffer> | Uint32Array<ArrayBuffer>;
+
+/** A type of the shading language. Sizes are in bytes. */
+export interface Type<V = unknown> {
+  readonly name: string;
+  readonly size: number;
+  readonly align: number;
+  /** Its value in script, at this byte of the memory. */
+  view(memory: ArrayBuffer, offset: number): V;
+}
+/** The value is the number itself, so a struct has a property for it in place of a view. */
+export interface Scalar extends Type<Words> { readonly scalar: true }
+
+type Fields = Readonly<Record<string, Type>>;
+type Names<F, S> = { [K in keyof F]: F[K] extends Scalar ? S extends true ? K : never : S extends true ? never : K }[keyof F];
+/** Numbers can be assigned. The others are changed in place. */
+export type Block<F extends Fields = Fields> =
+  { [K in Names<F, true>]: number } & { readonly [K in Names<F, false>]: F[K] extends Type<infer V> ? V : never };
+export type View<S> = S extends Struct<infer F> ? Block<F> : never;
+
+const floats = (words: number) => (memory: ArrayBuffer, offset: number) => new Float32Array(memory, offset, words);
+const integers = (words: number) => (memory: ArrayBuffer, offset: number) => new Uint32Array(memory, offset, words);
+
+export const f32: Scalar = { name: "f32", size: 4, align: 4, view: floats(1), scalar: true };
+/** Also for what is on or off, as 1 or 0. */
+export const u32: Scalar = { name: "u32", size: 4, align: 4, view: integers(1), scalar: true };
+export const vec2f = { name: "vec2f", size: 8, align: 8, view: floats(2) };
+export const vec3f = { name: "vec3f", size: 12, align: 16, view: floats(3) };
+export const vec4f = { name: "vec4f", size: 16, align: 16, view: floats(4) };
+export const vec2u = { name: "vec2u", size: 8, align: 8, view: integers(2) };
+export const vec4u = { name: "vec4u", size: 16, align: 16, view: integers(4) };
+/** Three columns, each with an unused fourth word. */
+export const mat3x3f = { name: "mat3x3f", size: 48, align: 16, view: floats(12) };
+export const mat4x4f = { name: "mat4x4f", size: 64, align: 16, view: floats(16) };
+
+const roundUp = (n: number, multiple: number) => Math.ceil(n / multiple) * multiple;
+
+/** Vectors lie in one array after each other. Structs are an array of blocks. */
+export function array<F extends Fields>(element: Struct<F>, count: number): Type<readonly Block<F>[]>;
+export function array(element: typeof vec4f, count: number): Type<Float32Array<ArrayBuffer>>;
+export function array(element: typeof vec4u, count: number): Type<Uint32Array<ArrayBuffer>>;
+export function array(element: Type, count: number): Type {
+  const { size: stride, align } = element;
+  // A uniform buffer has room for a multiple of 16 bytes between two elements, which no smaller type fills.
+  if (stride % 16) throw new Error(`An array of ${element.name} has gaps in a uniform buffer`);
+  return {
+    name: `array<${element.name}, ${count}>`, size: stride * count, align,
+    view: element instanceof Struct
+      ? (memory, offset) => Array.from({ length: count }, (_, i) => element.view(memory, offset + i * stride))
+      : (memory, offset) => new (element === vec4u ? Uint32Array : Float32Array)(memory, offset, stride / 4 * count),
+    ...(element instanceof Struct && { element }),
+  };
+}
+
+const MEMORY = Symbol("memory"), START = Symbol("start"), FLOATS = Symbol("floats"), INTEGERS = Symbol("integers");
+interface Place { [MEMORY]: ArrayBuffer; [START]: number; [FLOATS]: Float32Array; [INTEGERS]: Uint32Array }
+
+export class Struct<F extends Fields = Fields> implements Type<Block<F>> {
+  readonly name: string;
+  readonly size: number;
+  readonly align: number;
+  /** The declaration, after those of the structs that it has inside. */
+  readonly wgsl: string;
+  readonly fields: F;
+  private readonly offsets = new Map<PropertyKey, number>();
+  private readonly prototype: object;
+  private readonly views: [string, Type, number][] = [];
+
+  constructor(name: string, fields: F) {
+    this.name = name;
+    this.fields = fields;
+    this.prototype = {};
+    const inner = new Set<string>();
+    let end = 0, align = 4;
+    for (const [key, type] of Object.entries<Type & { element?: Struct }>(fields)) {
+      const offset = roundUp(end, type.align);
+      this.offsets.set(key, offset);
+      const struct = type instanceof Struct ? type : type.element;
+      if (struct) inner.add(struct.wgsl);
+      if (type === f32 || type === u32) {
+        const words = type === f32 ? FLOATS : INTEGERS, word = offset / 4;
+        Object.defineProperty(this.prototype, key, {
+          enumerable: true,
+          get(this: Place) { return this[words][this[START] + word]; },
+          set(this: Place, value: number) { this[words][this[START] + word] = value; },
+        });
+      } else this.views.push([key, type, offset]);
+      end = offset + type.size;
+      align = Math.max(align, type.align);
+    }
+    this.align = align;
+    this.size = roundUp(end, align);
+    this.wgsl = `${[...inner].join("")}struct ${name} {\n${Object.entries(fields).map(([key, type]) => `  ${key}: ${type.name},\n`).join("")}}\n`;
+  }
+
+  /** Where a field starts, in bytes. */
+  offset(field: keyof F) {
+    return this.offsets.get(field)!;
+  }
+
+  create() {
+    return this.view(new ArrayBuffer(roundUp(this.size, 16)));
+  }
+
+  view(memory: ArrayBuffer, offset = 0): Block<F> {
+    const block = Object.create(this.prototype) as Place;
+    block[MEMORY] = memory;
+    block[START] = offset / 4;
+    block[FLOATS] = new Float32Array(memory);
+    block[INTEGERS] = new Uint32Array(memory);
+    // Not writable, or an assignment would leave the memory as it was.
+    for (const [key, type, at] of this.views) Object.defineProperty(block, key, { enumerable: true, value: type.view(memory, offset + at) });
+    return block as unknown as Block<F>;
+  }
+
+  /** The memory of a block, up to `size`. */
+  bytes(block: Block<F>, size = this.size) {
+    const { [MEMORY]: memory, [START]: start } = block as unknown as Place;
+    return new Uint8Array(memory, start * 4, size);
+  }
+
+  copy(block: Block<F>) {
+    const copy = this.create();
+    this.set(copy, block);
+    return copy;
+  }
+
+  /** Gives a block the values of another one, and tells whether that changed any. */
+  set(block: Block<F>, from: Block<F>) {
+    const { [INTEGERS]: to, [START]: at } = block as unknown as Place;
+    const { [INTEGERS]: words, [START]: start } = from as unknown as Place;
+    let changed = false;
+    for (let i = 0; i < this.size / 4; i++) {
+      if (to[at + i] === words[start + i]) continue;
+      to[at + i] = words[start + i];
+      changed = true;
+    }
+    return changed;
+  }
+}
+
+/** Declares a struct of the shading language. */
+export const struct = <const F extends Fields>(name: string, fields: F) => new Struct(name, fields);

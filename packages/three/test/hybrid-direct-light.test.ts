@@ -23,9 +23,7 @@ import { BounceMaterials } from "../src/hybrid-bounce.ts";
 import { HybridInspector } from "../src/hybrid-diagnostics.ts";
 import { hitModel } from "../src/hybrid-models.ts";
 import { SurfacePrograms } from "../src/hybrid-programs.ts";
-import { emitterFields } from "../src/hybrid-emitter-sampling.ts";
-import { mediaFields, mediaFloats } from "../src/hybrid-media.ts";
-import { visibilityWGSL } from "../src/hybrid-visibility.ts";
+import { ViewParams } from "../src/hybrid-view.ts";
 
 type LightData = Parameters<T.LightingModel["direct"]>[0];
 const frame = { camera: new T.PerspectiveCamera(), scene: null, renderer: null, material: null, object: null, time: 0 };
@@ -180,12 +178,12 @@ test("the dispatch is present only in views with a custom model and reports proj
   const geometry = new T.PlaneGeometry();
   const inspector = new HybridInspector();
   const inspect = (m: T.Material) => {
-    const params = new Float32Array(152 + mediaFloats);
+    const params = ViewParams.create();
     const scene = new T.Scene();
     scene.fog = new T.Fog(0xffffff, 0.5, 10);
     inspector.begin();
     hits.begin(scene, new T.PerspectiveCamera(), params, 0);
-    assert.deepEqual([...params.slice(152, 155)], [1, 0.5, 10]);
+    assert.deepEqual([params.linearFog, params.fogStart, params.fogEnd], [1, 0.5, 10]);
     const mesh = new T.Mesh(geometry, m);
     const row = inspector.record(mesh, m, -1, 0, 6);
     const { info } = hits.reserve(m, geometry, mesh);
@@ -205,18 +203,12 @@ test("the dispatch is present only in views with a custom model and reports proj
   assert.equal(hits.partial, 1);
   assert.equal(hits.dropped, 0);
   assert.equal(hits.projectedLighting, true);
-  assert.match(hits.code, /fn directModel\(/);
-  assert.match(hits.code, /directModel\(point,props,program,m,l,color,custom\)/);
-  assert.match(hits.code, /color = energy\.rgb \* attenuation \* mix/);
+  assert.match(hits.paths!("receivers"), /fn directModel\(/);
+  assert.match(hits.paths!("receivers"), /directModel\(point,props,program,m,l,color,custom\)/);
+  assert.match(hits.paths!("receivers"), /color = energy\.rgb \* attenuation \* mix/);
   assert.equal(inspect(new T.MeshLambertNodeMaterial()).coverage, "full");
-  assert.doesNotMatch(hits.code, /fn directModel\(/);
+  assert.doesNotMatch(hits.paths!("receivers"), /fn directModel\(/);
   assert.equal(hits.projectedLighting, false);
-  for (const reuse of [true, false]) {
-    const code = visibilityWGSL("", { bounce: hits.code, temporal: true, reflection: reuse ? "hit-reuse" : "hardware" });
-    const layout = code.replace(/\s+/g, " ");
-    const fields = [mediaFields, emitterFields, "clipFromWorld: mat4x4f"].join(" ").replace(/\s+/g, " ").trim();
-    assert.ok(layout.includes(fields), "projection must follow the media and emitter uniforms");
-  }
   hits.dispose();
   geometry.dispose();
 });

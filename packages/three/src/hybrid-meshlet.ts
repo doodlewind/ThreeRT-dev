@@ -2,7 +2,7 @@ import * as THREE from "three/webgpu";
 import { instanceIndex, uniform, modelWorldMatrix, overrideNodes, positionGeometry, positionPrevious, storage, velocity } from "three/tsl";
 import type { GuidePipeline } from "./hybrid-prepass.ts";
 import { nodeCoverage, type Surface } from "./hybrid-sections.ts";
-import type { MotionTable } from "./hybrid-temporal.ts";
+import type { MotionTable } from "./hybrid-motion.ts";
 
 // Borrow the scene/camera list supplied by r188, including batches built
 // during compileAsync. The addon owns its entries, culling and materials.

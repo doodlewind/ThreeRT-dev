@@ -2,32 +2,35 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
 import { lights } from "three/tsl";
+import { directPlan } from "../src/hybrid-frame-plan.ts";
 import { LightWriter, MaterialLights } from "../src/hybrid-lights.ts";
-import { historyControl, LightRegions, regionStart, regionFloats, regionCapacity } from "../src/hybrid-relight.ts";
+import { LightRegions } from "../src/hybrid-relight.ts";
 import { TemporalFilter } from "../src/hybrid-temporal.ts";
+import type { SignalSources } from "../src/hybrid-variant.ts";
+import { regionCapacity, ViewParams } from "../src/hybrid-view.ts";
 
 test("bounded lighting records both old and new volumes and handles stable traversal", () => {
   const regions = new LightRegions();
-  const p = new Float32Array(regionStart+regionFloats);
+  const p = ViewParams.create();
   const group = new T.Group();
   const red = new T.PointLight(0xff0000,10,5);
   const green = new T.SpotLight(0x00ff00,10,7);
   green.position.set(1,2,3);
   group.add(red);
-  const run = (lights:T.Light[]) => { assert.equal(regions.update(p,lights),false); return p[regionStart]; };
+  const run = (lights:T.Light[]) => { assert.equal(regions.update(p,lights),false); return p.regionCount; };
   assert.equal(run([red,green]),2);
   assert.equal(run([green,red]),0);
   red.intensity = 0;
   assert.equal(run([green,red]),1);
-  assert.deepEqual([...p.slice(regionStart+4,regionStart+8)],[0,0,0,5]);
+  assert.deepEqual([...p.regions.slice(0,4)],[0,0,0,5]);
   red.intensity = 50;
   assert.equal(run([green,red]),1);
   group.position.z = 18;
   assert.equal(run([red,green]),2);
-  assert.deepEqual([...p.slice(regionStart+4,regionStart+12)],[0,0,0,5,0,0,18,5]);
+  assert.deepEqual([...p.regions.slice(0,8)],[0,0,0,5,0,0,18,5]);
   group.position.z += 0.2;
   assert.equal(run([red,green]),1);
-  assert.ok(p[regionStart+7]<-5);
+  assert.ok(p.regions[3]<-5);
   green.target.position.y += 5;
   assert.equal(run([red,green]),1);
   assert.equal(run([]),2);
@@ -35,8 +38,8 @@ test("bounded lighting records both old and new volumes and handles stable trave
 });
 
 test("a finite lamp does not discard distant history, unbounded changes and overflow still cut", () => {
-  const filter = new TemporalFilter(24);
-  const p = new Float32Array(regionStart+regionFloats);
+  const filter = new TemporalFilter({} as GPUDevice, 24);
+  const p = ViewParams.create();
   const scene = new T.Scene();
   const camera = new T.PerspectiveCamera();
   const lights = [new T.PointLight(0xffffff,0,6)];
@@ -45,10 +48,10 @@ test("a finite lamp does not discard distant history, unbounded changes and over
   assert.equal(tick(),2);
   lights[0].intensity=30;
   assert.equal(tick(true),3);
-  assert.equal(p[regionStart],1);
-  assert.equal(p[regionStart+1],1);
+  assert.equal(p.regionCount,1);
+  assert.equal(p.lightChanged,1);
   assert.equal(tick(),4);
-  assert.equal(p[regionStart],0);
+  assert.equal(p.regionCount,0);
   lights[0].distance=0;
   assert.equal(tick(),1);
   assert.equal(tick(),2);
@@ -70,7 +73,7 @@ test("only material light edits cut history when scene and material rows share a
   } as unknown as GPUDevice;
   const lists = new MaterialLights();
   const view = new T.PerspectiveCamera();
-  const p = new Float32Array(regionStart + regionFloats);
+  const p = ViewParams.create();
   const lamp = new T.PointLight(0xffffff, 10, 5);
   const privateLight = new T.AmbientLight();
   const a = lights([privateLight]), b = lights([]);
@@ -97,7 +100,7 @@ test("only material light edits cut history when scene and material rows share a
 });
 
 test("shadow routing only rejects replaced channels, lighting cuts keep geometric motion", () => {
-  const filter = new TemporalFilter(12);
+  const filter = new TemporalFilter({} as GPUDevice, 12);
   const scene = new T.Scene();
   const camera = new T.PerspectiveCamera();
   const sun = new T.DirectionalLight();
@@ -107,12 +110,12 @@ test("shadow routing only rejects replaced channels, lighting cuts keep geometri
   const all = [sun, spot, bulb, other];
   const writer = new LightWriter();
   filter.lighting.writer = writer;
-  const p = new Float32Array(regionStart + regionFloats);
+  const p = ViewParams.create();
   function frame(...selected: typeof all) {
     selected.forEach((light,i) => {
-      p[28+i] = writer.write(light,p,16+4*i,40+4*i,72+4*i,84+4*i);
+      writer.write(light,p.lights[i]);
     });
-    return [filter.prepare(p,scene,camera,null,selected,all), ...p.slice(historyControl, historyControl + 4)];
+    return [filter.prepare(p,scene,camera,null,selected,all), ...p.shadowHistory.subarray(0, 3), p.hasPreviousView];
   }
   assert.deepEqual(frame(sun,spot,bulb), [1,0,0,0,0]);
   assert.deepEqual(frame(sun,spot,bulb), [2,1,1,1,1]);
@@ -130,34 +133,58 @@ test("shadow routing only rejects replaced channels, lighting cuts keep geometri
   assert.deepEqual(frame(sun,other,bulb), [1,0,0,0,0]);
 });
 
+test("a signal that is made in another way starts over alone", () => {
+  const filter = new TemporalFilter({} as GPUDevice, 3);
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera(), sun = new T.DirectionalLight();
+  const p = ViewParams.create();
+  const frame = (sources: SignalSources, plan = directPlan) => {
+    const frames = filter.prepare(p, scene, camera, null, [sun], undefined, false, undefined, plan, sources);
+    return [frames, p.shadowHistory[0], p.shadowHistory[3], p.diffuseAge, p.reflectionAge];
+  };
+  const rays = { occlusion: "rays", diffuse: "rays", reflections: "rays" }, probes = { ...rays, diffuse: "probes" };
+  assert.deepEqual(frame(rays), [1, 0, 0, 1, 1]);
+  // Every surface is as new as its light. Nothing else has to hold the history back.
+  assert.deepEqual(frame(rays), [2, 1, 1, 4, 4]);
+  assert.deepEqual(frame(probes), [3, 1, 1, 1, 4]);
+  assert.deepEqual(frame(probes), [3, 1, 1, 2, 4]);
+  assert.deepEqual(frame({ ...probes, occlusion: "sparse rays" }), [3, 1, 0, 3, 4]);
+  assert.deepEqual(frame({ occlusion: "sparse rays" }), [3, 1, 0.5, 0, 0]);
+  assert.deepEqual(frame({ ...rays, occlusion: "sparse rays" }), [3, 1, Math.fround(2 / 3), 1, 1]);
+  // A provider takes all of the light away, and nothing is left when it returns.
+  assert.deepEqual(frame(rays, { ...directPlan, joint: true }).slice(3), [0, 0]);
+  assert.equal(p.accumulates, 0);
+  assert.deepEqual(frame(rays), [1, 0, 0, 1, 1]);
+  filter.dispose();
+});
+
 test("a provider receiving motion guides keeps local light changes scoped", () => {
   for (const joint of [false, true]) {
-    const filter = new TemporalFilter(12, joint);
-    filter.joint = joint;
-    assert.equal(filter.usesLightingHistory, false);
+    const filter = new TemporalFilter({} as GPUDevice, 12, joint);
+    const plan = { ...directPlan, joint };
+    assert.equal(filter.keepsLight(plan), false);
     const scene = new T.Scene();
     const camera = new T.PerspectiveCamera();
     const lamp = new T.SpotLight(0xffffff, 0, 5);
-    const p = new Float32Array(regionStart + regionFloats);
-    const tick = (emission = false) => filter.prepare(p, scene, camera, null, [], [lamp], emission);
+    const p = ViewParams.create();
+    const tick = (emission = false) => filter.prepare(p, scene, camera, null, [], [lamp], emission, undefined, plan);
     assert.equal(tick(), 1);
-    assert.equal(p[historyControl+3], 0);
+    assert.equal(p.hasPreviousView, 0);
     lamp.intensity = 2;
     assert.equal(tick(), 2);
-    assert.equal(p[regionStart], 1);
-    assert.equal(p[regionStart+7], 5);
+    assert.equal(p.regionCount, 1);
+    assert.equal(p.regions[3], 5);
     lamp.position.x += 0.02;
     assert.equal(tick(), 3);
-    assert.ok(p[regionStart+7] < -5);
+    assert.ok(p.regions[3] < -5);
     assert.equal(tick(true), 4);
-    assert.equal(p[regionStart], 0);
-    assert.equal(p[regionStart+1], 1);
+    assert.equal(p.regionCount, 0);
+    assert.equal(p.lightChanged, 1);
     lamp.distance = 0;
     assert.equal(tick(), 1);
-    assert.equal(p[historyControl+3], 1);
+    assert.equal(p.hasPreviousView, 1);
     camera.position.z += 10;
     assert.equal(tick(), 1);
-    assert.equal(p[historyControl+3], 0);
+    assert.equal(p.hasPreviousView, 0);
     filter.dispose();
   }
 });

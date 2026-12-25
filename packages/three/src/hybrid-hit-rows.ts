@@ -1,8 +1,8 @@
 // Shared by committed hits, candidate coverage and projected decals.
 export const hitRowsWGSL = (groups: boolean) => /* wgsl */ `
 struct MaterialRow { albedo: vec4f, emission: vec4f, geometry: vec4f, maps: vec4f, optics: vec4f, inputs: vec4f }
-@group(0) @binding(6) var<storage, read> materials: array<MaterialRow>;
-${groups ? "@group(0) @binding(39) var<storage,read> groupMaterials: array<MaterialRow>;" : ""}
+@group(0) var<storage, read> materials: array<MaterialRow>;
+${groups ? "@group(0) var<storage,read> groupMaterials: array<MaterialRow>;" : ""}
 // Keep both addresses in integers. Attributes use the original triangle;
 // normals, UVs and coverage also need the offset into the deformed stream.
 // A shared batch can span more triangles than f32 can index exactly.

@@ -89,7 +89,6 @@ export class HitBuilder extends Builder {
     particleDepth: false,
     litOutput: false,
   };
-  vertexSamplers = 0;
   bindingsUsed?: BindingReads;
   private readsField = false;
   private readsStorage = false;
@@ -215,7 +214,6 @@ export class HitBuilder extends Builder {
     const h = this.hit;
     const kept = {
       inputs: { ...this.inputs },
-      vertexSamplers: this.vertexSamplers,
       bindingsUsed: this.bindingsUsed && { ...this.bindingsUsed },
       attributes: this.attributes.length,
       storage: this.storage.length,
@@ -234,7 +232,6 @@ export class HitBuilder extends Builder {
     };
     return () => {
       this.inputs = kept.inputs;
-      this.vertexSamplers = kept.vertexSamplers;
       this.bindingsUsed = kept.bindingsUsed;
       this.attributes.length = kept.attributes;
       this.storage.length = kept.storage;
@@ -742,7 +739,6 @@ export class HitBuilder extends Builder {
         this.missing("more than 8 vertex textures");
         return "vec4<f32>(0.0)";
       }
-      this.vertexSamplers |= 1 << k;
       return `textureSampleLevel(vertexMap${k}, vertexSampler${k}, ${uv}, ${lod ? "f32(" + lod + ")" : "0.0"})`;
     }
     if (this.kind !== "hit") {

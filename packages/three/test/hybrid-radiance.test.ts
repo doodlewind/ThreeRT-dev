@@ -2,12 +2,17 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
 import { float, vec4 } from "three/tsl";
+import type { RenderGraph } from "../src/hybrid-graph.ts";
 import { RadianceCache, radianceBytes } from "../src/hybrid-radiance.ts";
-import { MotionTable, TemporalFilter } from "../src/hybrid-temporal.ts";
-import { visibilityWGSL } from "../src/hybrid-visibility.ts";
+import { TemporalFilter } from "../src/hybrid-temporal.ts";
+import { MotionTable } from "../src/hybrid-motion.ts";
+import { ViewParams } from "../src/hybrid-view.ts";
+import { shadersOf } from "./view-program.ts";
+
+Object.assign(globalThis, { GPUBufferUsage: { STORAGE: 128, INDIRECT: 256, COPY_DST: 8, COPY_SRC: 4 } });
 
 test("the cache needs a history, a free binding and space for the whole table", () => {
-  const cache = new RadianceCache();
+  const cache = new RadianceCache({ createBuffer: () => ({}) } as unknown as GPUDevice);
   const limits = {
     maxStorageBuffersPerShaderStage: 8,
     maxBufferSize: radianceBytes,
@@ -22,47 +27,47 @@ test("the cache needs a history, a free binding and space for the whole table", 
 });
 
 test("cells are cleared for a new scene and once after each reset", () => {
-  const cache = new RadianceCache();
+  const cache = new RadianceCache({ createBuffer: () => ({}) } as unknown as GPUDevice);
   let clears = 0;
-  const encoder = { clearBuffer: () => { clears++; } } as unknown as GPUCommandEncoder;
+  const graph = { import: () => ({}), addClear: () => { clears++; } } as unknown as RenderGraph;
   const scene = new T.Scene(), other = new T.Scene();
-  for (let i = 0; i < 3; i++) cache.begin(encoder, scene);
+  for (let i = 0; i < 3; i++) cache.begin(graph, scene);
   assert.equal(clears, 1);
   cache.invalidate();
-  for (let i = 0; i < 3; i++) cache.begin(encoder, scene);
+  for (let i = 0; i < 3; i++) cache.begin(graph, scene);
   assert.equal(clears, 2);
-  for (let i = 0; i < 3; i++) cache.begin(encoder, other);
+  for (let i = 0; i < 3; i++) cache.begin(graph, other);
   assert.equal(clears, 3);
 });
 
 test("animated lighting rejects stale history while all four subpixels keep rotating", () => {
-  const filter = new TemporalFilter(12);
+  const filter = new TemporalFilter({} as GPUDevice, 12);
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera();
-  const params = new Float32Array(152);
+  const params = ViewParams.create();
   const prepare = (lights: T.Light[] = []) => filter.prepare(params, scene, camera, null, lights);
   const phases = new Set<number>();
   for (let i = 0; i < 4; i++) {
     filter.invalidateLighting();
     assert.equal(prepare(), 1);
-    assert.equal(params[145], 0);
-    assert.equal(params[31], i);
-    phases.add(params[147]!);
+    assert.equal(params.hasHistory, 0);
+    assert.equal(params.frame, i);
+    phases.add(params.phase);
   }
   assert.equal(phases.size, 4);
   assert.equal(prepare(), 2);
-  assert.equal(params[145], 1);
+  assert.equal(params.hasHistory, 1);
   const sun = new T.DirectionalLight();
   assert.equal(prepare([sun]), 1);
-  assert.equal(params[145], 0);
-  assert.equal(params[31], 5);
+  assert.equal(params.hasHistory, 0);
+  assert.equal(params.frame, 5);
   assert.equal(prepare(), 1);
-  assert.equal(params[31], 6);
+  assert.equal(params.frame, 6);
   sun.dispose();
   filter.reset();
   assert.equal(prepare(), 1);
-  assert.equal(params[31], 0);
-  assert.equal(params[147], 0);
+  assert.equal(params.frame, 0);
+  assert.equal(params.phase, 0);
   filter.dispose();
 });
 
@@ -115,22 +120,15 @@ test("only a known zero camera response bypasses reflection samples", () => {
   coat.dispose();
 });
 
-test("each lookup and update is counted once in either trace layout", () => {
-  const options = {
-    bounce: "// full lighting",
-    temporal: true,
-    sampling: "adaptive" as const,
-    counters: { sampling: true },
-  };
-  const ordinary = visibilityWGSL("", options);
-  assert.doesNotMatch(ordinary, /RadianceCell|resolveRadiance/);
-  const cached = { ...options, radianceLibrary: "// shared cell helpers" };
-  const combined = visibilityWGSL("", cached);
-  const split = visibilityWGSL("", { ...cached, split: true });
-  for (const code of [combined, split]) {
-    assert.equal(code.match(/fn resolveRadiance\(/g)?.length, 1);
-  }
-  const diagnostics = (s: string) => s.match(/atomicAdd\(&rayCounts\[.*\);/g)?.sort();
-  assert.deepEqual(diagnostics(combined), diagnostics(split));
-  assert.equal(diagnostics(visibilityWGSL("", { ...cached, counters: undefined })), undefined);
+test("the cache traces for itself, and only the rays that read it have its table", () => {
+  const options = { paths: () => "// secondary lighting", motion: true, counters: { sampling: true }, library: "// shared functions" };
+  for (const code of Object.values(shadersOf(options))) assert.doesNotMatch(code, /RadianceCell|resolveRadiance/);
+  const cached = { ...options, radianceCache: true, radianceLibrary: "// shared cell helpers" };
+  const { "radiance cache": cells, "receiver rays": rays, ...others } = shadersOf(cached);
+  for (const code of [cells, rays]) assert.equal(code.match(/struct RadianceCell|shared cell helpers/g)?.length, 2);
+  assert.ok(cells.includes("fn resolveRadiance(") && !rays.includes("fn resolveRadiance("));
+  for (const code of Object.values(others)) assert.doesNotMatch(code, /RadianceCell/);
+  // Diagnostics cost nothing unless somebody asks for them.
+  assert.match(cells, /atomicAdd\(&rayCounts/);
+  for (const code of Object.values(shadersOf({ ...cached, counters: undefined }))) assert.doesNotMatch(code, /rayCounts/);
 });

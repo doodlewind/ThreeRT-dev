@@ -8,8 +8,9 @@ import {
   Fn, If, Loop, clearcoatNormalView, getDistanceAttenuation, int, normalView, positionView, renderGroup, smoothstep,
   uniform, uniformArray, wgslFn,
 } from "three/tsl";
-import { sourceRadius } from "./hybrid-lights.ts";
-import type { Builder } from "./three-compat.ts";
+import { sourceRadius, type LightWriter } from "./hybrid-lights.ts";
+import { nativeBackend, type Builder } from "./three-compat.ts";
+import type { RenderGraph } from "./hybrid-graph.ts";
 import { LightTiles, TILE_LIGHTS } from "./hybrid-light-tiles.ts";
 
 type Local = T.PointLight | T.SpotLight;
@@ -85,11 +86,55 @@ export class LightLoop {
   }
 
   /** Before the picture is drawn, with its depth. */
-  tile(renderer: T.WebGPURenderer, device: GPUDevice, camera: T.Camera, depth: GPUTexture, width: number, height: number) {
-    this.tiles?.run(renderer, device, camera, depth, width, height, this.rows, ROWS, this.count.value);
+  tile(renderer: T.WebGPURenderer, device: GPUDevice, graph: RenderGraph, camera: T.Camera, depth: GPUTexture, width: number, height: number) {
+    this.tiles?.run(renderer, device, graph, camera, depth, width, height, this.rows, ROWS, this.count.value);
   }
 
   dispose() { this.tiles?.dispose(); }
+}
+
+/** The loops of a view, one for each list of lights that its materials use. */
+export class LightLoops {
+  private readonly loops = new Map<T.LightsNode, LightLoop>();
+  private readonly renderer: T.WebGPURenderer;
+  private readonly graph: RenderGraph;
+  private readonly writer: LightWriter;
+  private view!: { camera: T.Camera; traced: readonly T.Light[]; surfaces: T.RenderTarget };
+
+  constructor(renderer: T.WebGPURenderer, graph: RenderGraph, writer: LightWriter) {
+    this.renderer = renderer;
+    this.graph = graph;
+    this.writer = writer;
+  }
+
+  /** Before the camera pass, with the depth of its surfaces. */
+  update(camera: T.Camera, traced: readonly T.Light[], surfaces: T.RenderTarget) {
+    this.view = { camera, traced, surfaces };
+    for (const loop of this.loops.values()) this.prepare(loop);
+  }
+
+  of(list: T.LightsNode) {
+    const lights = list.getLights().filter(loops) as Local[];
+    let loop = this.loops.get(list);
+    if (!loop || loop.lights.length !== lights.length || lights.some((light, i) => light !== loop!.lights[i])) {
+      loop?.dispose();
+      this.loops.set(list, loop = new LightLoop(lights, true));
+      this.prepare(loop);
+    }
+    return loop;
+  }
+
+  private prepare(loop: LightLoop) {
+    const { renderer, graph, writer, view: { camera, traced, surfaces } } = this, depth = surfaces.depthTexture!;
+    loop.update(camera, traced, writer.finiteLightSpecular ? writer.defaultRadius : undefined);
+    renderer.initTexture(depth);
+    loop.tile(renderer, graph.device, graph, camera, nativeBackend(renderer).get(depth).texture, surfaces.width, surfaces.height);
+  }
+
+  dispose() {
+    for (const loop of this.loops.values()) loop.dispose();
+    this.loops.clear();
+  }
 }
 
 /** Whether the depth buffer has the surface of a draw. */

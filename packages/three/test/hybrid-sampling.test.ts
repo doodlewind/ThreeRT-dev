@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { directPlan } from "../src/hybrid-frame-plan.ts";
 import { planSampling, effectiveSampling } from "../src/hybrid-options.ts";
 import { TemporalFilter } from "../src/hybrid-temporal.ts";
 
@@ -23,11 +24,11 @@ test("adaptive sampling only reads feedback with a built-in temporal filter", ()
 test("a joint provider can release ownership without rebuilding the pass", () => {
   const plan = planSampling({ denoiser: "dlss-rr", raySampling: "adaptive", reflectionSamples: 2 });
   assert.ok(plan.reconstruct && plan.motion && plan.validateColor && plan.classifyReflections);
-  const filter = new TemporalFilter(12, plan.accumulate, plan.validateColor);
+  const filter = new TemporalFilter({} as GPUDevice, 12, plan.accumulate, plan.validateColor);
   for (const joint of [true, false, true]) {
-    filter.joint = joint;
-    assert.equal(effectiveSampling(plan.requested, filter.usesLightingHistory), joint ? "sobol" : "adaptive");
-    assert.equal(effectiveSampling("sobol", filter.usesLightingHistory), "sobol");
+    const history = filter.keepsLight({ ...directPlan, joint });
+    assert.equal(effectiveSampling(plan.requested, history), joint ? "sobol" : "adaptive");
+    assert.equal(effectiveSampling("sobol", history), "sobol");
   }
 });
 

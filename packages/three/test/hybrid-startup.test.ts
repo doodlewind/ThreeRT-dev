@@ -2,34 +2,46 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { planRayGrid } from "../src/hybrid-options.ts";
 import * as THREE from "three/webgpu";
-import { VisibilityPipelines } from "../src/hybrid-pipelines.ts";
-import { HitTextures, mapSamplerBinding } from "../src/hybrid-surface.ts";
+import { VisibilityPipelines, type Entry } from "../src/hybrid-pipelines.ts";
+import type { EffectShader } from "../src/hybrid-view-shaders.ts";
+import { HitTextures } from "../src/hybrid-surface.ts";
 import { BounceMaterials } from "../src/hybrid-bounce.ts";
-import { visibilityWGSL } from "../src/hybrid-visibility.ts";
+import { ViewParams } from "../src/hybrid-view.ts";
+import { shadersOf } from "./view-program.ts";
 
-test("split visibility waits for both entries and restores them together when switching views", async () => {
+Object.assign(globalThis, { GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 } });
+/** A shader that has nothing but its name and its entry points. */
+const program = (name: string, ...others: Entry[]) => {
+  const entries: Entry[] = ["traceShadows", ...others];
+  return [{ label: "ThreeRT test", entries, code: `// ${name}\n` + entries.map(entry => `@compute @workgroup_size(1) fn ${entry}() {}`).join("\n") }];
+};
+const nameOf = ({ code }: { code: string }) => /\/\/ (.*)/.exec(code)![1];
+const layouts = { createBindGroupLayout: () => ({}), createPipelineLayout: () => ({}) };
+
+test("a view waits for all of its entries and restores them together when switching views", async () => {
   const jobs = new Map<string, () => void>();
   const device = {
+    ...layouts,
     createShaderModule: () => ({}),
     createComputePipelineAsync: ({ compute }: GPUComputePipelineDescriptor) =>
-      new Promise(resolve => jobs.set(compute.entryPoint!, () => resolve({ label: compute.entryPoint }))),
-    createComputePipeline: () => ({ label: "single" }),
+      new Promise(resolve => jobs.set(compute.entryPoint!, () => resolve({ entryPoint: compute.entryPoint }))),
+    createComputePipeline: () => ({}),
   } as unknown as GPUDevice;
-  const cache = new VisibilityPipelines(device, false);
-  const split = () => ({ code: "split", split: true, traceLayout: {} as GPUPipelineLayout });
+  const cache = new VisibilityPipelines(device);
+  const split = () => program("split", "indirectLight");
   const unexpected = () => assert.fail("regenerated a pending or cached pipeline");
   assert.equal(cache.defer("split", split), "pipeline-compiling");
   const ready = cache.compileAsync("split", unexpected);
-  jobs.get("main")!();
+  jobs.get("traceShadows")!();
   await new Promise<void>(resolve => setImmediate(resolve));
   assert.equal(cache.defer("split", unexpected), "pipeline-compiling");
   jobs.get("indirectLight")!();
   await ready;
   const first = cache.use("split", unexpected);
   assert.equal(first.source, "compileAsync");
-  assert.equal(first.batch.main.label, "main");
-  assert.equal(first.batch.indirectLight?.label, "indirectLight");
-  assert.equal(cache.use("other", () => "other").batch.indirectLight, undefined);
+  assert.deepEqual(first.batch.traceShadows.pipeline(device), { entryPoint: "traceShadows" });
+  assert.deepEqual(first.batch.indirectLight?.pipeline(device), { entryPoint: "indirectLight" });
+  assert.equal(cache.use("other", () => program("other")).batch.indirectLight, undefined);
   const restored = cache.use("split", unexpected);
   assert.equal(restored.source, "cache");
   assert.equal(restored.batch, first.batch);
@@ -37,49 +49,87 @@ test("split visibility waits for both entries and restores them together when sw
   cache.dispose();
 });
 
-test("split rays use the same sampling budgets and record diagnostic atomics once", () => {
-  const options = {
-    bounce: "// secondary lighting",
-    sampling: "adaptive" as const,
+test("a view that changes one effect keeps the shaders and pipelines of the others", async () => {
+  const modules: string[] = [], pipelines: string[] = [];
+  const device = {
+    ...layouts,
+    createShaderModule: (shader: { code: string }) => { modules.push(nameOf(shader)); return {}; },
+    createComputePipeline: ({ compute }: GPUComputePipelineDescriptor) => { pipelines.push(compute.entryPoint!); return {}; },
+    createComputePipelineAsync: async ({ compute }: GPUComputePipelineDescriptor) => { pipelines.push(compute.entryPoint!); return {}; },
+  } as unknown as GPUDevice;
+  const effect = (name: string, entry: Entry): EffectShader =>
+    ({ label: "ThreeRT " + name, code: `// ${name}\nfn ${entry}() {}`, entries: [entry] });
+  const view = (...rays: string[]) => () => [effect("shadows", "traceShadows"), ...rays.map(name => effect(name, "indirectLight"))];
+  const cache = new VisibilityPipelines(device);
+  const first = cache.use("first", view("soft")).batch;
+  const second = cache.use("second", view("sharp")).batch;
+  assert.equal(second.traceShadows, first.traceShadows);
+  assert.notEqual(second.indirectLight, first.indirectLight);
+  await cache.compileAsync("third", view());
+  assert.equal(cache.use("third", view()).batch.traceShadows, first.traceShadows);
+  assert.deepEqual(modules, ["shadows", "soft", "sharp"]);
+  assert.deepEqual(pipelines, ["traceShadows", "indirectLight", "indirectLight"]);
+  cache.dispose();
+});
+
+test("every effect has its own rays and targets, and counts its rays once", () => {
+  const shaders = shadersOf({
+    paths: () => "// secondary lighting",
+    sampling: "adaptive",
     counters: { sampling: true },
-    temporal: true,
+    motion: true,
+    occlusion: true,
     colored: true,
     origins: true,
     grid: planRayGrid({ rayScale: 0.5 }),
-  };
-  const single = visibilityWGSL("", options);
-  const split = visibilityWGSL("", { ...options, split: true });
-  const direct = split.slice(split.indexOf("fn main("), split.indexOf("fn indirectLight("));
-  const indirect = split.slice(split.indexOf("fn indirectLight("), split.indexOf("fn resolve("));
-  assert.doesNotMatch(single, /fn indirectLight\(/);
-  assert.match(direct, /textureStore\(chroma/);
-  assert.match(direct, /textureLoad\(shadowDelta/);
-  assert.doesNotMatch(direct, /radiance|diffuseOut|specularOut/);
-  assert.match(indirect, /textureDimensions\(diffuseOut\)/);
-  assert.match(indirect, /textureStore\(specularOut/);
-  assert.doesNotMatch(indirect, /chroma|shadowDelta|ambient\(|textureStore\(visibility/);
-  for (const code of [direct, indirect]) assert.match(code, /sampleCountsFor\(limits, flags\)/);
-  // Only the pass that traces the reflections knows how wide they are, so it counts its own rays.
-  assert.doesNotMatch(direct, /atomicAdd\(.*(counts|limits)\.[yz]/);
-  assert.doesNotMatch(indirect, /atomicAdd\(.*(counts|limits)\.x/);
-  assert.deepEqual(split.match(/atomicAdd\(.*\);/g), single.match(/atomicAdd\(.*\);/g));
+  });
+  const { shadows, occlusion, "receiver rays": rays, ...others } = shaders;
+  assert.match(shadows, /textureStore\(chroma/);
+  assert.match(shadows, /textureLoad\(shadowDelta/);
+  assert.doesNotMatch(shadows, /diffuseOut|specularOut|fn ambient\(/);
+  assert.match(rays, /textureDimensions\(diffuseOut\)/);
+  assert.match(rays, /textureStore\(specularOut/);
+  assert.doesNotMatch(rays, /chroma|shadowDelta|fn ambient\(|textureStore\(visibility/);
+  assert.match(occlusion, /fn ambient\(/);
+  assert.doesNotMatch(occlusion, /chroma|diffuseOut|lightVisibility/);
+  for (const [code, budget] of [[shadows, "shadowCount"], [occlusion, "occlusionCount"], [rays, "diffuseCount"], [rays, "reflectionCount"]])
+    assert.match(code, new RegExp(`let \\w+ = ${budget}\\(\\w+(\\.\\w+)?, flags`));
+  const counted = (code: string) => [...code.matchAll(/atomicAdd\(&rayCounts\[(\d+)/g)].map(match => match[1]);
+  const all = [shadows, occlusion, rays].flatMap(counted);
+  assert.equal(new Set(all).size, all.length);
+  assert.ok(all.length > 8);
+  for (const code of Object.values(others)) assert.deepEqual(counted(code), []);
+});
+
+test("the pass that visits every cell counts the receivers, whichever effect has the finest grid", () => {
+  for (let mask = 0; mask < 8; mask++) {
+    const scale = (bit: number) => mask & bit ? 0.5 : 1;
+    const grid = planRayGrid({ shadowRayScale: scale(1), diffuseRayScale: scale(2), reflectionRayScale: scale(4) });
+    const { shadows, "receiver rays": rays } = shadersOf({
+      paths: () => "// secondary lighting", sampling: "adaptive", counters: { sampling: true }, motion: true, grid,
+    });
+    const counts = (code: string) => Number(/&rayCounts\[10\]/.test(code)) + Number(/&rayCounts\[11\]/.test(code));
+    const everywhere = grid.shadow === grid.dispatch;
+    assert.deepEqual([counts(shadows), counts(rays)], everywhere ? [2, 0] : [0, 2], `grids ${mask}`);
+  }
 });
 
 test("continuous rendering coalesces changed and pending variants and keeps the prepared scene", async () => {
   const jobs: ((p: GPUComputePipeline) => void)[] = [];
   const modules: string[] = [];
   const device = {
-    createShaderModule: ({ code }: { code: string }) => {
-      modules.push(code);
+    ...layouts,
+    createShaderModule: (shader: { code: string }) => {
+      modules.push(nameOf(shader));
       return {};
     },
     createComputePipeline: () => assert.fail("render waited for the driver"),
     createComputePipelineAsync: () => new Promise<GPUComputePipeline>(resolve => jobs.push(resolve)),
   } as unknown as GPUDevice;
-  const cache = new VisibilityPipelines(device, true);
-  const draw = (key: string) => cache.defer(key, () => key) ?? cache.use(key, () => key).source;
+  const cache = new VisibilityPipelines(device);
+  const draw = (key: string) => cache.defer(key, () => program(key, "resolve")) ?? cache.use(key, () => program(key, "resolve")).source;
   const finish = () => jobs.splice(0).forEach(resolve => resolve({} as GPUComputePipeline));
-  const warm = cache.compileAsync("preview", () => "preview");
+  const warm = cache.compileAsync("preview", () => program("preview", "resolve"));
   assert.equal(draw("preview"), "pipeline-compiling");
   finish();
   await warm;
@@ -101,16 +151,17 @@ test("continuous rendering coalesces changed and pending variants and keeps the 
 test("continuous draws combine a burst of streamed materials and bound the wait", async () => {
   const modules: string[] = [];
   const device = {
-    createShaderModule: ({ code }: { code: string }) => {
-      modules.push(code);
+    ...layouts,
+    createShaderModule: (shader: { code: string }) => {
+      modules.push(nameOf(shader));
       return {};
     },
     createComputePipelineAsync: async () => ({}),
     createComputePipeline: () => assert.fail("unexpected synchronous driver call"),
   } as unknown as GPUDevice;
-  const cache = new VisibilityPipelines(device, false);
-  const draw = (key: string, n: number) => cache.defer(key, () => key + "-" + n, n);
-  await cache.compileAsync("prepared", () => "prepared");
+  const cache = new VisibilityPipelines(device);
+  const draw = (key: string, n: number) => cache.defer(key, () => program(key + "-" + n), n);
+  await cache.compileAsync("prepared", () => program("prepared"));
   for (const [i, key] of ["a", "a", "b", "c", "c"].entries()) {
     assert.equal(draw(key, i), "pipeline-compiling");
     assert.equal(draw("prepared", i), null);
@@ -122,7 +173,7 @@ test("continuous draws combine a burst of streamed materials and bound the wait"
   for (let i = 6; i <= 8; i++) assert.equal(draw("d", i), "pipeline-compiling");
   await cache.compileAsync("d", () => assert.fail("stable variant did not start"));
   assert.equal(draw("e", 9), "pipeline-compiling");
-  await cache.compileAsync("e", () => "explicit");
+  await cache.compileAsync("e", () => program("explicit"));
   assert.equal(draw("e", 10), null);
   assert.deepEqual(modules, ["prepared", "c-4", "d-8", "explicit"]);
   cache.dispose();
@@ -133,6 +184,7 @@ test("a failed background job is reported once and an explicit retry can recover
   let failed = true,
     attempts = 0;
   const device = {
+    ...layouts,
     createShaderModule: () => ({}),
     async createComputePipelineAsync() {
       attempts++;
@@ -140,8 +192,8 @@ test("a failed background job is reported once and an explicit retry can recover
       return {};
     },
   } as unknown as GPUDevice;
-  const cache = new VisibilityPipelines(device, false);
-  const draw = () => cache.defer("new", () => "program");
+  const cache = new VisibilityPipelines(device);
+  const draw = () => cache.defer("new", () => program("new"));
   assert.equal(draw(), "pipeline-compiling");
   await new Promise<void>(done => setImmediate(done));
   assert.equal(draw(), "pipeline-error");
@@ -149,11 +201,11 @@ test("a failed background job is reported once and an explicit retry can recover
   assert.equal(attempts, 1);
   assert.equal(logged.mock.callCount(), 1);
   failed = false;
-  await cache.compileAsync("new", () => "fixed");
+  await cache.compileAsync("new", () => program("fixed"));
   assert.equal(draw(), null);
-  assert.equal(cache.use("new", () => "").source, "compileAsync");
+  assert.equal(cache.use("new", () => program("")).source, "compileAsync");
   failed = true;
-  cache.defer("cancel", () => "");
+  cache.defer("cancel", () => program("cancel"));
   cache.dispose();
   await new Promise<void>(done => setImmediate(done));
   assert.equal(logged.mock.callCount(), 1);
@@ -189,23 +241,19 @@ test("secondary filters change bindings without duplicating the material graph o
     const textures = hits.textures;
     const texture = new THREE.DataTexture(new Uint8Array([5, 6, 7, 255]), 1, 1);
     const step = () => {
-      hits.begin(new THREE.Scene(), new THREE.PerspectiveCamera(), new Float32Array(1024), 0);
+      hits.begin(new THREE.Scene(), new THREE.PerspectiveCamera(), ViewParams.create(), 0);
       assert.equal(textures.add(texture), 1);
       hits.assemble();
       textures.upload();
-      const resources: GPUBindGroupEntry[] = [];
-      textures.bind(resources);
-      assert.deepEqual(
-        resources.map(r => r.binding),
-        [14, 16, mapSamplerBinding]
-      );
+      const resources = textures.resources();
+      assert.deepEqual(Object.keys(resources), ["transforms", "image0", "filter0"]);
       assert.equal(textures.copies, 0);
-      return resources[2].resource;
+      return resources.filter0;
     };
     texture.magFilter = THREE.NearestFilter;
     texture.minFilter = THREE.NearestMipmapLinearFilter;
     const first = step(),
-      code = hits.code,
+      code = hits.paths!("receivers"),
       version = textures.version;
     assert.deepEqual(first, { magFilter: "nearest", minFilter: "nearest", mipmapFilter: "linear" });
     assert.equal(step(), first);
@@ -213,23 +261,22 @@ test("secondary filters change bindings without duplicating the material graph o
     texture.minFilter = THREE.LinearMipmapNearestFilter;
     assert.deepEqual(step(), { magFilter: "nearest", minFilter: "linear", mipmapFilter: "nearest" });
     assert.ok(textures.version > version);
-    assert.equal(hits.code, code);
-    assert.equal(code.match(/incoming\(origin,/g)?.length, 1);
+    assert.equal(hits.paths!("receivers"), code);
+    assert.equal(code.match(/ surface\(h\.input,/g)?.length, 1);
     assert.match(code, /textureSampleLevel\(image0, filter0/);
     const maps = Array.from({ length: 12 }, () => texture.clone());
     const variant = (n: number) => {
-      hits.begin(new THREE.Scene(), new THREE.PerspectiveCamera(), new Float32Array(1024), 0);
+      hits.begin(new THREE.Scene(), new THREE.PerspectiveCamera(), ViewParams.create(), 0);
       for (const t of maps.slice(0, n)) textures.add(t);
       hits.assemble();
       textures.upload();
-      const list: GPUBindGroupEntry[] = [];
-      textures.bind(list);
+      const list = Object.values(textures.resources());
       assert.equal(textures.count, n);
       assert.equal(textures.packed, 0);
       assert.equal(textures.copies, 0);
       assert.equal(list.length, 1 + 2 * textures.bindings);
-      assert.ok(list.every(e => e.resource));
-      return hits.code;
+      assert.ok(list.every(Boolean));
+      return hits.paths!("receivers");
     };
     assert.equal(variant(12), variant(11));
     assert.equal(variant(9), variant(12));
@@ -277,17 +324,17 @@ test("background validation captures one view, and cancelled modules launch no p
   const queued: { code: string; done: (m: GPUShaderModule) => void }[] = [];
   const submissions: GPUComputePipelineDescriptor[] = [];
   const device = {
+    ...layouts,
     createShaderModule: () => assert.fail("synchronous shader validation"),
     async createComputePipelineAsync(desc: GPUComputePipelineDescriptor) {
       submissions.push(desc);
       return {};
     },
   } as unknown as GPUDevice;
-  const cache = new VisibilityPipelines(device, false, undefined, ({ code }) =>
-    new Promise<GPUShaderModule>(done => queued.push({ code, done })));
+  const cache = new VisibilityPipelines(device, shader =>
+    new Promise<GPUShaderModule>(done => queued.push({ code: nameOf(shader), done })));
   let code = "first";
-  const layout = {} as GPUPipelineLayout;
-  const pending = cache.compileAsync(code, () => ({ code, split: true, traceLayout: layout }));
+  const pending = cache.compileAsync(code, () => program(code, "indirectLight"));
   const duplicate = cache.compileAsync(code, () => assert.fail("duplicated module"));
   code = "next";
   assert.equal(queued.length, 1);
@@ -296,11 +343,11 @@ test("background validation captures one view, and cancelled modules launch no p
   const module = {} as GPUShaderModule;
   queued[0].done(module);
   await Promise.all([pending, duplicate]);
-  assert.equal(cache.use("first", () => "").source, "compileAsync");
+  assert.equal(cache.use("first", () => program("")).source, "compileAsync");
   assert.equal(submissions.length, 2);
-  assert.ok(submissions.every(p => p.compute.module === module && p.layout === layout));
-  const superseded = cache.compileAsync("superseded", () => "discard");
-  const next = cache.compileAsync(code, () => code);
+  assert.ok(submissions.every(p => p.compute.module === module));
+  const superseded = cache.compileAsync("superseded", () => program("discard"));
+  const next = cache.compileAsync(code, () => program(code));
   queued[1].done(module);
   await superseded;
   assert.equal(submissions.length, 2);

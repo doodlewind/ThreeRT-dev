@@ -720,7 +720,7 @@ fn buffer_destroy(c: Ctx, a: &[Value]) -> NativeResult {
         b.map = MapState::Unmapped;
         b.destroyed = true;
         let buf = b.buf.clone();
-        let Err(doomed) = replay::doom(st, g.as_ref(), id, replay::Doomed::Buffer(buf, mapped)) else { return };
+        let Err(doomed) = replay::doom(st, id, replay::Doomed::Buffer(buf, mapped)) else { return };
         // A material change can retire hundreds of old uniform buffers
         // interleaved with writes to their replacements. An unrelated
         // staged write cannot observe this destroy. Preserve every real
@@ -1211,7 +1211,7 @@ fn texture_destroy(c: Ctx, a: &[Value]) -> NativeResult {
         if let Some(g) = gpu::get() {
             // canvas textures belong to the canvas (the host's target must stay usable)
             if let Some(tex) = st.slab.texture(id).ok().filter(|t| !t.canvas).map(|t| t.tex.clone())
-                && replay::doom(st, g.as_ref(), id, replay::Doomed::Texture(tex)).is_ok()
+                && replay::doom(st, id, replay::Doomed::Texture(tex)).is_ok()
             {
                 #[cfg(feature = "native-raster")]
                 st.slab.mark_raster(id, crate::res::RasterAccess::Destroyed);
