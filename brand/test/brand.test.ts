@@ -45,6 +45,12 @@ test("a turn begins and ends at rest, a third of the way round", () => {
   assert.ok(half.every((g, i) => i === 0 || (g.u <= half[i - 1].u && g.opacity < half[i - 1].opacity)), "older is further behind and fainter");
 });
 
+test("in a still picture the afterimages are all from one side of the mesh's corners, so they cannot cross into a net", () => {
+  const { u, ghosts } = draw.still();
+  assert.equal(ghosts.length, 10);
+  assert.ok(ghosts.every((g) => g.u > 1 && g.u < u));
+});
+
 test("another repository: its copies are written, checked, and a hand-drawn one is reported", () => {
   const dir = mkdtempSync(join(tmpdir(), "brand-")), sync = (...more: string[]) => spawnSync("node", [join(ROOT, "brand/sync.ts"), dir, ...more], { encoding: "utf8" });
   execFileSync("git", ["init", "-q"], { cwd: dir });

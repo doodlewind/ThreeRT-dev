@@ -1,6 +1,6 @@
 # The mark
 
-<img src="../site/brand/mark.svg" width="120" alt="ThreeRT's mark"> <img src="../site/brand/mark-moving.svg" width="120" alt="The mark in the middle of its turn">
+<img src="../site/brand/mark.svg" width="120" alt="ThreeRT's mark"> <img src="../site/brand/mark-moving.svg" width="120" alt="The mark near the end of its turn">
 
 "Three bounces": three.js's triangle, and inside it the closed path of light that bounces off its three edges. The path
 is light, so it is a line at every size and never a filled triangle. When the mark moves, the bounces slide along the

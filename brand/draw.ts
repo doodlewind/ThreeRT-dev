@@ -15,10 +15,13 @@ const BLUR = `<filter id="glow" x="-25%" y="-25%" width="150%" height="150%"><fe
 const line = (t: Triangle, stroke: string, width: number, more = "") => `<path d="${d(t)}" fill="none" stroke="${stroke}" stroke-width="${num(width)}" stroke-linejoin="round"${more}/>`;
 const glow = (g: Drawing) => line(pathOf(g.mesh), COLOR.glow, g.pathLine + 2.8, ` opacity=".5" filter="url(#glow)"`);
 const lines = (g: Drawing, c: Colors) => [line(g.mesh, c.bone, g.meshLine), line(pathOf(g.mesh), "url(#ray)", g.pathLine)];
-/** In the middle of a turn: the path at rest, and the way it came. */
-const moving = (g: Drawing, c: Colors, t: number, how: { ghosts: number; lag: number }) => {
-  const now = turning(t, how);
-  return [line(g.mesh, c.bone, g.meshLine), ...now.ghosts.reverse().map((x) => line(inscribed(g.mesh, x.u), "url(#ray)", g.pathLine * TURN.ghostLine, ` opacity="${num(x.opacity)}"`)), line(inscribed(g.mesh, now.u), "url(#ray)", g.pathLine)];
+/** A turn in a picture that cannot move: the path has all but come to rest, with the way it came behind it. That way begins
+ *  where the path lay on the mesh (u = 1, half the turn) and no earlier: before that the path leans to the other side, and
+ *  afterimages from both sides cross into a net. */
+export const still = (t = 0.8, ghosts = 10) => turning(t, { ghosts, lag: (t - 0.5) / (ghosts + 1) });
+const moving = (g: Drawing, c: Colors) => {
+  const now = still();
+  return [...now.ghosts.reverse().map((x) => line(inscribed(g.mesh, x.u), "url(#ray)", g.pathLine * TURN.ghostLine, ` opacity="${num(x.opacity)}"`)), line(g.mesh, c.bone, g.meshLine), line(inscribed(g.mesh, now.u), "url(#ray)", g.pathLine)];
 };
 
 const NOTE = "Written by brand/build.ts from brand/mark.ts: change it there.";
@@ -29,9 +32,7 @@ export const mark = () => file(box, "ThreeRT's mark, \"Three bounces\".", gradie
 export const markLight = () => file(box, "On a light page.", gradient("ray", MARK, COLOR_ON_LIGHT), lines(MARK, COLOR_ON_LIGHT));
 export const markMono = () => file(box, "", "", [line(MARK.mesh, "currentColor", MARK.meshLine), line(pathOf(MARK.mesh), "currentColor", MARK.pathLine, ` opacity=".72"`)]);
 export const markSmall = () => file(box, "For 16 to 40 px.", gradient("ray", SMALL, COLOR), lines(SMALL, COLOR));
-/** The path has all but come to rest, and what is left of its turn still hangs in the mesh. */
-export const REST_OF_A_TURN = 0.86;
-export const markMoving = () => file(box, "In the middle of its turn, for places where it cannot move.", gradient("ray", MOVING, COLOR), moving(MOVING, COLOR, REST_OF_A_TURN, { ghosts: 10, lag: 0.045 }));
+export const markMoving = () => file(box, "Near the end of its turn, for places where it cannot move.", gradient("ray", MOVING, COLOR), moving(MOVING, COLOR));
 
 /** For a round crop (X, Discord): the corners sit equally far from the rim. */
 export function avatar(): string {
