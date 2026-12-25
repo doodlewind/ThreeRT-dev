@@ -40,7 +40,7 @@ const lowest = wgslFn(/* wgsl */ `fn lowestBit(bits: u32) -> i32 { return i32(co
 export class LightLoop {
   readonly lights: Local[];
   private readonly rows: T.Vector4[];
-  /** Absent with more lights than a square has bits for. Then every fragment looks at all of them. */
+  /** Absent with more than TILE_LIGHTS. Then every fragment looks at all of them. */
   readonly tiles?: LightTiles;
   readonly data;
   readonly count = uniform(0, "int").setGroup(renderGroup);
@@ -54,7 +54,7 @@ export class LightLoop {
     this.lights = lights;
     this.rows = Array.from({ length: lights.length * ROWS }, () => new T.Vector4());
     this.data = uniformArray(this.rows, "vec4").setGroup(renderGroup);
-    if (tiled && lights.length <= TILE_LIGHTS) this.tiles = new LightTiles();
+    if (tiled && lights.length <= TILE_LIGHTS) this.tiles = new LightTiles(lights.length);
   }
 
   /** Put the lights that matter to this view first. `traced` has a slot for each light with a shadow. */
@@ -173,14 +173,19 @@ export class LoopedLights extends T.LightsNode {
     const { data, count, tiles } = this.loop, b = builder as unknown as Builder;
     const shadowed = b.object.receiveShadow && b.renderer.shadowMap.enabled ? this.shadow : undefined;
     Fn(() => {
-      const bits = tiles?.at(!this.behind(builder)).toVar();
       const each = (body: (i: T.Node<"int">) => void) => {
-        if (!bits) return Loop(count, ({ i }) => body(int(i)));
-        return Loop(bits.notEqual(0) as unknown as T.Node<"int">, () => {
-          const i = lowest(bits).toVar();
-          bits.assign(bits.bitAnd(bits.sub(1)));
-          body(i);
-        });
+        if (!tiles) return Loop(count, ({ i }) => body(int(i)));
+        const solid = !this.behind(builder);
+        const word = (first?: T.Node<"int">) => {
+          const bits = tiles.at(solid, first).toVar();
+          Loop(bits.notEqual(0) as unknown as T.Node<"int">, () => {
+            const i = lowest(bits).toVar();
+            bits.assign(bits.bitAnd(bits.sub(1)));
+            body(first ? i.add(first.mul(32)) : i);
+          });
+        };
+        if (tiles.words === 1) return word();
+        return Loop(tiles.words, ({ i }) => word(int(i).toVar()));
       };
       each(i => {
         const row = (k: number) => data.element(i.mul(ROWS).add(k)) as unknown as T.Node<"vec4">;

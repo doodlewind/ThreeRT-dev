@@ -609,7 +609,7 @@ The options below make a traced city fit into 33 ms on an Adreno 740. All are of
 | --- | --- |
 | `visibleTriangles` | One camera ray per pixel finds the triangles in view, and the raster passes draw only those. The image is the same. |
 | `rayChunks` | Static opaque meshes that overlap in space are traced as chunks that lie apart, four times as fast in this scene. Costs four bytes per triangle and a rebuild when one of the meshes changes. Unavailable with reflections or indirect light. |
-| `nearLights` | The camera pass skips point and spot lights out of a pixel's reach. The image is the same. |
+| `nearLights` | The camera pass skips point and spot lights out of a pixel's reach. The image is the same. With more than 256 lights it only skips those out of the camera's view. |
 | `tintedShadows: false` | Light passes through transparent surfaces unchanged. Needed for `cutoutPass`. |
 | `cutoutPass` | Cut-out materials run in a second, indirect dispatch, only for shadow rays that meet one. The shadows are the same, four to five times as fast. Occlusion rays skip cut-outs. |
 | `distantRefits` | From this distance on, a deforming mesh refits its acceleration structure every second frame, from three times as far every fourth. Only its shadow is late. |

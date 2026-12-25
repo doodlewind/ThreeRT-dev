@@ -23,7 +23,8 @@ export interface HybridOptions {
    * reflections or indirect light. Default false. */
   rayChunks?: boolean;
   /** Skip point and spot lights that cannot reach a pixel in the camera pass: beyond their distance, or behind the
-   * surface. The image is the same. Worth it with many lights of a limited range. Default false. */
+   * surface. The image is the same. Worth it with many lights of a limited range, up to 256 of them: with more, only
+   * lights out of the camera's view are left out. Default false. */
   nearLights?: boolean;
   /** Opt in to preparing hidden and offscreen node materials on first use of a view. */
   prewarm?: boolean;
