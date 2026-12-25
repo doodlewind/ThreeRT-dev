@@ -2,8 +2,8 @@
 import * as T from "three/webgpu";
 import {mrt,output,pass,positionWorld,uniform,vec4,velocity} from "three/tsl";
 import type {createMotionResolve,HybridStats} from "@threert/three/hybrid";
-import {surfaceLayout} from "../../../packages/three/src/hybrid-gbuffer.ts";
-import {NormalMaterials} from "../../../packages/three/src/hybrid-prepass.ts";
+import {surfaceLayout} from "../../../packages/three/src/hybrid/view/gbuffer.ts";
+import {NormalMaterials} from "../../../packages/three/src/hybrid/raster/prepass.ts";
 declare const __native:{sys:{shot(path:string):void}};
 const renderer=new T.WebGPURenderer({antialias:false}) as T.WebGPURenderer & {
   createMotionResolve: typeof createMotionResolve;

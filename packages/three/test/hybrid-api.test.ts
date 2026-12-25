@@ -4,11 +4,12 @@ import * as T from "three/webgpu";
 import { context, Discard, float, Fn, lights, mrt, normalView, output, pass, positionGeometry, positionWorld,
   screenUV, texture, uniform, uv, vec2, vec3, vec4, wgsl, wgslFn } from "three/tsl";
 import { compileHybridView, enableHybridRayTracing, HybridRenderer, HybridViews } from "@threert/three/hybrid";
-import { hasBeautyOutput, isRayTracingView } from "../src/hybrid-views.ts";
-import { VisibilityPipelines, type Entry } from "../src/hybrid-pipelines.ts";
-import { MaterialLights } from "../src/hybrid-lights.ts";
-import { materialIssue, rayCutout, cutout } from "../src/hybrid-sections.ts";
-import { HitTextures } from "../src/hybrid-surface.ts";
+import { hasBeautyOutput, isRayTracingView } from "../src/hybrid/views.ts";
+import { VisibilityPipelines } from "../src/hybrid/pipelines.ts";
+import type { Entry } from "../src/hybrid/view/program.ts";
+import { MaterialLights } from "../src/hybrid/lights/lights.ts";
+import { materialIssue, rayCutout, cutout } from "../src/hybrid/scene/sections.ts";
+import { HitTextures } from "../src/hybrid/scene/surface.ts";
 import { compileNodeMaterial } from "../src/tsl.ts";
 
 test("preparing a named MRT beauty uses the same attachment rule as rendering",async()=>{

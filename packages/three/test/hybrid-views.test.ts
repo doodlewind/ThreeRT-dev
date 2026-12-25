@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
 import { mix, mrt, normalView, output, pass, renderOutput, texture, vec4 } from "three/tsl";
-import { HybridViews } from "../src/hybrid-views.ts";
+import { HybridViews } from "../src/hybrid/views.ts";
 
 test("a same-frame MSAA change expires only the pass whose live depth view changed", () => {
   const views = new HybridViews(),

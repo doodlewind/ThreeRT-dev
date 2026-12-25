@@ -3,7 +3,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { coverageColors, type Coverage, type HybridReport } from "../packages/three/src/hybrid-diagnostics.ts";
+import { coverageColors, type Coverage, type HybridReport } from "../packages/three/src/hybrid/materials/diagnostics.ts";
 
 import type { Timeline } from "../webgpu/entry/timeline.ts";
 

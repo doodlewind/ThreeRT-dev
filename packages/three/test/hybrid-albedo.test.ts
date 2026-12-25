@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
 import { mrt, output, time, uniform, uvec2, vec3, vec4, viewportTexture } from "three/tsl";
-import { createReceiver, materialAlbedo, supportsAlbedo, syncReceiver } from "../src/hybrid-receiver.ts";
+import { createReceiver, materialAlbedo, supportsAlbedo, syncReceiver } from "../src/hybrid/view/receiver.ts";
 
 test("opaque albedo keeps dielectric maps and vertex colors without changing reflection-only receivers", () => {
   const map = new T.Texture();

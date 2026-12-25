@@ -3,10 +3,10 @@ import { test } from "node:test";
 import * as T from "three/webgpu";
 import { modelWorldMatrix, overrideNodes, storage, uint, varying } from "three/tsl";
 import { MeshletDrawingPipeline } from "three/addons/pipelines/MeshletDrawingPipeline.js";
-import { MeshletTables, MeshletVelocity, MeshletView, meshletPipeline } from "../src/hybrid-meshlet.ts";
-import { displaySurface, normalTarget, surfaceLayout } from "../src/hybrid-gbuffer.ts";
-import { GuidePipeline, NormalMaterials } from "../src/hybrid-prepass.ts";
-import { MotionTable } from "../src/hybrid-motion.ts";
+import { MeshletTables, MeshletVelocity, MeshletView, meshletPipeline } from "../src/hybrid/raster/meshlet.ts";
+import { displaySurface, normalTarget, surfaceLayout } from "../src/hybrid/view/gbuffer.ts";
+import { GuidePipeline, NormalMaterials } from "../src/hybrid/raster/prepass.ts";
+import { MotionTable } from "../src/hybrid/view/motion.ts";
 
 type Item = Parameters<T.StandardDrawingPipeline["pushRenderItem"]>;
 // r188 passes this internal list to DrawingPipeline.project as unknown.

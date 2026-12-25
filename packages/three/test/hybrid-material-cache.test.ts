@@ -17,8 +17,8 @@ import {
   vec3,
   vec4,
 } from "three/tsl";
-import { BounceMaterials } from "../src/hybrid-bounce.ts";
-import { ViewParams } from "../src/hybrid-view.ts";
+import { BounceMaterials } from "../src/hybrid/tracing/bounce.ts";
+import { ViewParams } from "../src/hybrid/view/view.ts";
 
 function table(previous?: BounceMaterials) {
   const device = { limits: { maxTextureArrayLayers: 256 } } as GPUDevice;

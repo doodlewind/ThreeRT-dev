@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
-import { depthTransform } from "../src/hybrid-depth.ts";
+import { depthTransform } from "../src/hybrid/view/depth.ts";
 
 // Reproduce storage rounding, including rounding each matrix to the
 // precision of the uniform buffer. The CPU reference inverts the very

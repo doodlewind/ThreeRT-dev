@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
 import { vec4 } from "three/tsl";
-import { directPlan } from "../src/hybrid-frame-plan.ts";
-import { directionalSky, skyOccluder } from "../src/hybrid-sky-motion.ts";
-import { TemporalFilter } from "../src/hybrid-temporal.ts";
-import { ViewParams } from "../src/hybrid-view.ts";
+import { directPlan } from "../src/hybrid/view/frame-plan.ts";
+import { directionalSky, skyOccluder } from "../src/hybrid/lighting/sky-motion.ts";
+import { TemporalFilter } from "../src/hybrid/lighting/temporal.ts";
+import { ViewParams } from "../src/hybrid/view/view.ts";
 
 function view() {
   const scene = new T.Scene();

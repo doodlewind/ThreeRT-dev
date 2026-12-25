@@ -4,17 +4,17 @@ import test from "node:test";
 import * as T from "three/webgpu";
 import { float, lights, screenUV, uniform, uv, vec3, vec4 } from "three/tsl";
 import { compileNodeMaterial } from "../src/tsl.ts";
-import { hitModel, modelProperties, modelLighting } from "../src/hybrid-models.ts";
-import { physicalProperties, propertyFloats } from "../src/hybrid-physical.ts";
-import { MaterialLights } from "../src/hybrid-lights.ts";
-import { HybridInspector } from "../src/hybrid-diagnostics.ts";
-import { BounceMaterials } from "../src/hybrid-bounce.ts";
-import { MotionTable } from "../src/hybrid-motion.ts";
-import { compileParticles } from "../src/hybrid-particles.ts";
-import { compileVolume } from "../src/hybrid-volumes.ts";
+import { hitModel, modelProperties, modelLighting } from "../src/hybrid/materials/models.ts";
+import { physicalProperties, propertyFloats } from "../src/hybrid/materials/physical.ts";
+import { MaterialLights } from "../src/hybrid/lights/lights.ts";
+import { HybridInspector } from "../src/hybrid/materials/diagnostics.ts";
+import { BounceMaterials } from "../src/hybrid/tracing/bounce.ts";
+import { MotionTable } from "../src/hybrid/view/motion.ts";
+import { compileParticles } from "../src/hybrid/scene/particles.ts";
+import { compileVolume } from "../src/hybrid/materials/volumes.ts";
 import { Line2 } from "three/addons/lines/webgpu/Line2.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
-import { ViewParams } from "../src/hybrid-view.ts";
+import { ViewParams } from "../src/hybrid/view/view.ts";
 
 const slots = (m: T.Material) => Object.keys(m).filter(k=>k.endsWith("Node")).sort();
 const scatter = ["thicknessColorNode","thicknessDistortionNode","thicknessAmbientNode",

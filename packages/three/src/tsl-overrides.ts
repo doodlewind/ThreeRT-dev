@@ -1,6 +1,6 @@
 // Node substitutions and synthetic Three nodes for a material flow.
 import * as THREE from "three/webgpu";
-import { surfaceDifferential } from "./hybrid-footprint.ts";
+import { surfaceDifferential } from "./hybrid/materials/footprint.ts";
 import { T, type Node, type Override } from "./tsl-compat.ts";
 import { fromFloats } from "./tsl-inputs.ts";
 

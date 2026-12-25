@@ -26,7 +26,7 @@ import {
   wgslFn,
 } from "three/tsl";
 import { compileNodeMaterial, withPositionVaryings } from "../src/tsl.ts";
-import { resolver } from "../src/hybrid-attributes.ts";
+import { resolver } from "../src/hybrid/scene/attributes.ts";
 
 const frame = { camera: new T.PerspectiveCamera(), scene: null, renderer: null, material: null, object: null, time: 0 };
 

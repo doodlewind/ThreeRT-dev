@@ -3,15 +3,15 @@ import { test } from "node:test";
 import * as T from "three/webgpu";
 import { materialReference, uv, vec3 } from "three/tsl";
 import { createHybridPass, rayTracingOptions, renderRasterView } from "../src/hybrid.ts";
-import { retainShadowSources, sourceGraph } from "../src/hybrid-source.ts";
-import { blendLayer, geometryIssue, materialIssue, nodeCoverage, sectionPacket } from "../src/hybrid-sections.ts";
-import { customBlendCode } from "../src/hybrid-blend.ts";
+import { retainShadowSources, sourceGraph } from "../src/hybrid/view/source.ts";
+import { blendLayer, geometryIssue, materialIssue, nodeCoverage, sectionPacket } from "../src/hybrid/scene/sections.ts";
+import { customBlendCode } from "../src/hybrid/scene/blend.ts";
 import { MeshletDrawingPipeline } from "three/addons/pipelines/MeshletDrawingPipeline.js";
-import { GuidePipeline, NormalMaterials } from "../src/hybrid-prepass.ts";
-import { BounceMaterials } from "../src/hybrid-bounce.ts";
+import { GuidePipeline, NormalMaterials } from "../src/hybrid/raster/prepass.ts";
+import { BounceMaterials } from "../src/hybrid/tracing/bounce.ts";
 import { compileNodeMaterial } from "../src/tsl.ts";
-import { hitModel } from "../src/hybrid-models.ts";
-import { ViewParams } from "../src/hybrid-view.ts";
+import { hitModel } from "../src/hybrid/materials/models.ts";
+import { ViewParams } from "../src/hybrid/view/view.ts";
 
 test("shadow graph ownership is local to a renderer and is released once per client",()=>{
   const a=Object.assign(new T.MeshBasicNodeMaterial(),{tint:new T.Color()});

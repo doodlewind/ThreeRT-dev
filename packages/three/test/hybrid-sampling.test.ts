@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { directPlan } from "../src/hybrid-frame-plan.ts";
-import { planSampling, effectiveSampling } from "../src/hybrid-options.ts";
-import { TemporalFilter } from "../src/hybrid-temporal.ts";
+import { directPlan } from "../src/hybrid/view/frame-plan.ts";
+import { planSampling, effectiveSampling } from "../src/hybrid/settings/options.ts";
+import { TemporalFilter } from "../src/hybrid/lighting/temporal.ts";
 
 test("adaptive sampling only reads feedback with a built-in temporal filter", () => {
   const plain = planSampling({});

@@ -1,10 +1,10 @@
 /// <reference types="@webgpu/types" />
-import { reflectionAngular } from "../../packages/three/src/hybrid-history.ts";
-import { reflectionPdfWGSL } from "../../packages/three/src/hybrid-emitter-sampling.ts";
-import { lightRangeWGSL, reflectionMoments, reflectionWeights } from "../../packages/three/src/hybrid-reflection-filter.ts";
-import { RenderGraph } from "../../packages/three/src/hybrid-graph.ts";
-import { TemporalUpscale } from "../../packages/three/src/hybrid-upscale.ts";
-import type { ViewTiming } from "../../packages/three/src/hybrid-resolution.ts";
+import { reflectionAngular } from "../../packages/three/src/hybrid/lighting/history.ts";
+import { reflectionPdfWGSL } from "../../packages/three/src/hybrid/lights/emitter-sampling.ts";
+import { lightRangeWGSL, reflectionMoments, reflectionWeights } from "../../packages/three/src/hybrid/lighting/reflection-filter.ts";
+import { RenderGraph } from "../../packages/three/src/hybrid/graph/graph.ts";
+import { TemporalUpscale } from "../../packages/three/src/hybrid/upscaling/upscale.ts";
+import type { ViewTiming } from "../../packages/three/src/three-compat.ts";
 
 declare const __native: { sys: { exit(code: number): void } };
 

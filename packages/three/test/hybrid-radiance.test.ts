@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
 import { float, vec4 } from "three/tsl";
-import type { RenderGraph } from "../src/hybrid-graph.ts";
-import { RadianceCache, radianceBytes } from "../src/hybrid-radiance.ts";
-import { TemporalFilter } from "../src/hybrid-temporal.ts";
-import { MotionTable } from "../src/hybrid-motion.ts";
-import { ViewParams } from "../src/hybrid-view.ts";
+import type { RenderGraph } from "../src/hybrid/graph/graph.ts";
+import { RadianceCache, radianceBytes } from "../src/hybrid/lighting/radiance.ts";
+import { TemporalFilter } from "../src/hybrid/lighting/temporal.ts";
+import { MotionTable } from "../src/hybrid/view/motion.ts";
+import { ViewParams } from "../src/hybrid/view/view.ts";
 import { shadersOf } from "./view-program.ts";
 
 Object.assign(globalThis, { GPUBufferUsage: { STORAGE: 128, INDIRECT: 256, COPY_DST: 8, COPY_SRC: 4 } });

@@ -5,9 +5,9 @@ import { build } from "esbuild";
 import { packageHybrid, readPackageHybrid } from "../../../android/catalog/hybrid-package.ts";
 import { hybridLaunchOptions } from "../../../android/runtime/policy.ts";
 import { nativeThree } from "../../../android/tools/three-plugin.ts";
-import { rayTracingOptions } from "../../../packages/three/src/hybrid-options.ts";
-import { qualityProfiles } from "../../../packages/three/src/hybrid-quality.ts";
-import { hybridChoices } from "../../../packages/three/src/hybrid-settings.ts";
+import { rayTracingOptions } from "../../../packages/three/src/hybrid/settings/options.ts";
+import { qualityProfiles } from "../../../packages/three/src/hybrid/settings/quality.ts";
+import { hybridChoices } from "../../../packages/three/src/hybrid/settings/settings.ts";
 import { checkPackageCompatibility } from "../../check-package-compat.ts";
 
 test("the minified player can create and toggle a renderer for old and new projects", async () => {

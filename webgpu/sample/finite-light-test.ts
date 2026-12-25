@@ -1,7 +1,7 @@
 // A black dielectric isolates the direct highlight from diffuse colour.
 // Each pair has the same camera and light position. Only the radius changes.
 import * as T from "three/webgpu";
-import { diskWGSL } from "../../packages/three/src/hybrid-highlights.ts";
+import { diskWGSL } from "../../packages/three/src/hybrid/lights/highlights.ts";
 import { lights } from "three/tsl";
 import { createHybridPass } from "@threert/three/hybrid";
 

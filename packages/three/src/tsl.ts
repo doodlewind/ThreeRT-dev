@@ -37,7 +37,7 @@
 import * as THREE from "three/webgpu";
 import { PathTracedRenderer as PathRenderer } from "./renderer.ts";
 import { failureDetail } from "./three-compat.ts";
-import { customLighting } from "./hybrid-models.ts";
+import { customLighting } from "./hybrid/materials/models.ts";
 import type { CompiledNodeMaterial, NodeMaterialContext, PathTracedRendererParameters } from "./types.ts";
 import { T, buildFailure, type Flow, type Node } from "./tsl-compat.ts";
 import { HitBuilder, block, fnv1a, type BindingReads } from "./tsl-builder.ts";

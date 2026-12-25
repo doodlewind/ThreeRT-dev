@@ -1,0 +1,283 @@
+import { customBlendWGSL } from "../scene/blend.ts";
+
+// A fully opaque frame still uses one Proceed with ForceOpaque. Mixed
+// frames visit only the BLAS geometries marked non-opaque at build time.
+export function traceQuery(query: string, mask: string, distance: string, direction: string, candidates: boolean, any = false, skipLayers = false, coverageMask = mask, minimum = "0.0") {
+  const flags = (any ? 4 : 0) | Number(!candidates);
+  const init = `rayQueryInitialize(&${query}, scene, RayDesc(${flags}u, ${mask}, ${minimum}, ${distance}, origin, ${direction}));`;
+  if (!candidates) return init + `\n    rayQueryProceed(&${query});`;
+  return /* wgsl */ `${init}
+    while (rayQueryProceed(&${query})) {
+      let c = rayQueryGetCandidateIntersection(&${query});
+      let resolved = resolveHit(c.instance_custom_data, c.geometry_index, c.primitive_index);
+      ${skipLayers ? "if (sheets >= layerBudget && resolved.row.optics.z >= 2.0) { continue; }" : ""}
+      if (covered(resolved, c.barycentrics, c.front_face, ${coverageMask}, origin+${direction}*c.t, ${direction}, c.object_to_world, c.world_to_object)) {
+        rayQueryConfirmIntersection(&${query});
+      }
+    }`;
+}
+
+// Estimate a ray's footprint from the primary camera at the hit. Rays have
+// no adjacent fragment derivatives. Quantize in object space so a moving
+// mesh carries its coverage pattern with it, even outside the camera frustum.
+function spatialCoverageWGSL(corners: boolean) {
+  return /* wgsl */ `
+fn coverageNoise(cell: vec3f) -> f32 {
+  let c = bitcast<vec3u>(vec3i(cell));
+  var h = c.x*0x8da6b343u ^ c.y*0xd8163841u ^ c.z*0xcb1ab31fu;
+  h = (h ^ (h >> 16u)) * 0x7feb352du;
+  h = (h ^ (h >> 15u)) * 0x846ca68bu;
+  return (f32((h ^ (h >> 16u)) & 0xffffffu)+0.5) / 16777216.0;
+}
+fn alphaThreshold(local: vec3f, pixel: f32) -> f32 {
+  let level = clamp(log2(20.0 / max(pixel,1e-12)),-24.0,24.0);
+  let pos = local * exp2(floor(level));
+  let t = fract(level);
+  let x = mix(coverageNoise(floor(pos)),coverageNoise(floor(2.0*pos)),t);
+  // CDF of two interpolated uniforms. Without it half-way levels
+  // systematically thin out low-opacity surfaces.
+  let a = min(t,1.0-t);
+  let tail = max(2.0*a*(1.0-a),1e-8);
+  if (x < a) { return x*x/tail; }
+  if (x > 1.0-a) { return 1.0-(1.0-x)*(1.0-x)/tail; }
+  return (x-0.5*a)/(1.0-a);
+}
+fn spatiallyCovered(row: MaterialRow, triangle: u32, b: vec2f, p: vec3f, d: vec3f,
+    model: mat4x3f, inverse: mat4x3f, alpha: f32) -> bool {
+  if (alpha < 0.0) { return false; }
+  let bits = u32(row.inputs.w);
+  let size = vec2f(textureDimensions(depth));
+  let lens = max(length(params.worldFromClip[0].xyz)/size.x,length(params.worldFromClip[1].xyz)/size.y);
+  let pixel = max(1e-8,2.0*lens*length(params.eye - p*params.perspective));
+  ${corners ? `if ((bits & 128u) != 0u) {
+    let fields = u32(row.optics.x >= 0.0) + u32(row.optics.y < 0.0);
+    let start = u32(select(-1.0-row.optics.x,row.optics.x,row.optics.x >= 0.0));
+    let packed = corners[start + (1u+fields)*triangle + fields];
+    let x = unpack2x16float(packed.x);
+    let y = unpack2x16float(packed.y);
+    let z = unpack2x16float(packed.z);
+    let scale = bitcast<f32>(packed.w & ~7u);
+    let open = vec3f((vec3u(packed.w) >> vec3u(0,1,2)) & vec3u(1));
+    let u = model * vec4f(vec3f(x.x,y.x,z.x)*scale,0);
+    let v = model * vec4f(vec3f(x.y,y.y,z.y)*scale,0);
+    let area = abs(dot(cross(u,v),d));
+    let edges = vec3f(length(cross(v-u,d)),length(cross(v,d)),length(cross(u,d)));
+    if (all(area * vec3f(1.0-b.x-b.y,b) > edges * (0.5*pixel) * (1.0+open))) { return false; }
+  }` : ""}
+  if ((bits & 320u) != 0u && alpha < 1.0) {
+    let localPixel = pixel * max(length(inverse[0]),max(length(inverse[1]),length(inverse[2])));
+    return alpha >= alphaThreshold(inverse * vec4f(p,1),localPixel);
+  }
+  return true;
+}
+`;
+}
+
+type CoverageLayout = {
+  corners: boolean; layers: boolean; custom: boolean; particles: boolean;
+  solidCoverage: boolean; spatial: boolean; customBlending: boolean;
+};
+
+export function coverageWGSL({corners,layers,custom,particles,solidCoverage,spatial,customBlending}: CoverageLayout) {
+  return /* wgsl */ `
+${spatial ? spatialCoverageWGSL(corners) : ""}
+// Specialize all candidate, shadow and continuation tests together. A
+// normal transparent layer never needs a second material evaluation for
+// destination-dependent factors, even at zero opacity.
+fn customLayer(z: f32) -> bool { return ${customBlending ? "z >= 17.0" : "false"}; }
+fn sampleCoverage(hit: ResolvedHit, b: vec2f, m: vec4f) -> vec4f {
+  let row = hit.row;
+  var triangle = hit.triangle;
+  ${particles && corners ? "if (row.inputs.x < 0.0 && row.inputs.z > 0.0) { triangle %= u32(row.inputs.z); }" : ""}
+  setChannels(row,triangle,b);
+  var opacity = m.x;
+  var coords = vec2f(0);
+  var tint = vec3f(1);
+  ${particles ? "if (row.inputs.x < 0.0 && row.inputs.z == 0.0) { coords = billboardUV(triangle,b); }" + (corners ? " else {" : "") : ""}
+  ${corners ? `
+  let colored = row.optics.y < 0.0;
+  let textured = row.optics.x >= 0.0;
+  var at = u32(select(-1.0-row.optics.x, row.optics.x, textured)) +
+    (hit.copyOffset + triangle) * (select(1u, 2u, colored && textured)${spatial ? " + ((u32(row.inputs.w)>>7u)&1u)" : ""});
+  let weights = vec3f(1.0-b.x-b.y, b);
+  if (colored) {
+    let packed = corners[at];
+    opacity *= 1.0 - dot(weights, vec3f(packed.xyz >> vec3u(24)) / 255.0);
+    tint = (unpack4x8unorm(packed.x).rgb * weights.x + unpack4x8unorm(packed.y).rgb * b.x +
+      unpack4x8unorm(packed.z).rgb * b.y) * bitcast<f32>(packed.w);
+    at += 1u;
+  }
+  if (textured) {
+    let uv = corners[at];
+    coords = unpack2x16float(uv.x) * weights.x + unpack2x16float(uv.y) * b.x + unpack2x16float(uv.z) * b.y;
+  }` : ""}
+  ${particles && corners ? "}" : ""}
+  // r187 MaterialNode.OPACITY converts alphaMap to float (red channel).
+  let color = mapAt(row.maps.x, coords, true);
+  opacity *= color.a * mapAt(m.z, coords, true).r;
+  return vec4f(color.rgb * tint, saturate(opacity));
+}
+fn coverageOf(row: MaterialRow) -> vec4f {
+  let colored = row.optics.y < 0.0;
+  return properties[u32(select(row.optics.y, -1.0-row.optics.y, colored))].coverage;
+}
+${layers ? `
+${customBlendWGSL}
+// optics.z is 0 for opaque, (0,1] for glass, <0 for decals. Higher
+// values encode the blend equation in groups of three and Three's side (0..2).
+fn acceptsFace(row: MaterialRow, front: bool) -> bool {
+  let side = (u32(row.optics.z) - 2u) % 3u;
+  return side == 2u || (front == (side == 0u));
+}` : ""}
+// The optional candidate program contains only materials that actually
+// control coverage. A light query may interrupt an ongoing glass path.
+fn candidateSample(hit: ResolvedHit, b: vec2f, front: bool, p: vec3f, d: vec3f,
+    model: mat4x3f, inverse: mat4x3f, shadow: bool) -> vec4f {
+  let row = hit.row;
+  ${custom ? `let bits = u32(row.inputs.w);
+  if ((bits & select(1u,41u,shadow)) != 0u) {
+    let priorModel = rayModel;
+    let priorInverse = rayInverse;
+    let priorSide = rayFront;
+    rayModel = model;
+    rayInverse = inverse;
+    rayFront = front;
+    let h = readSurface(hit,b,p,d,1u);
+    let props = properties[u32(select(row.optics.y,-1.0-row.optics.y,row.optics.y<0.0))];
+    let finish = candidateSurface(h.input,h.row,props);
+    let m = finish.value;
+    var opacity = m.opacity * h.input.custom.a * props.coverage.x * mapAt(props.coverage.z,h.uv,true).r;
+    if (shadow && row.maps.x < 0.0) { opacity *= mapAt(-row.maps.x,h.uv,true).a; }
+    let a = saturate(opacity);
+    rayModel = priorModel;
+    rayInverse = priorInverse;
+    rayFront = priorSide;
+    let fx = finish.fx;
+    let keep = select(fx.keep,fx.shadowKeep,shadow && (bits & 8u) != 0u);
+    if (!keep || select(fx.drop,fx.shadowDrop,shadow)) { return vec4f(-1); }
+    if (shadow && (bits & 16u) != 0u) {
+      let ink = saturate(a*fx.shadowInk.a);
+      return vec4f(fx.shadowInk.rgb,select(0.0,ink,ink > fx.cut));
+    }
+    let color = select(m.base,m.emissive,row.geometry.w > 0.5);
+    // Straight opacity alone does not cut holes in an opaque material.
+    let opaque = row.optics.z < 2.0 && (bits & 320u) == 0u && fx.cut <= 0.0;
+    return vec4f(color,select(-1.0,select(a,1.0,opaque),opaque || a > fx.cut || (fx.cut <= 0.0 && customLayer(row.optics.z))));
+  }` : ""}
+  let props = coverageOf(row);
+  let sample = sampleCoverage(hit,b,props);
+  let pigment = select(row.albedo.rgb,row.emission.rgb,row.geometry.w > 0.5);
+  return vec4f(pigment*sample.rgb,select(-1.0,sample.a,sample.a > props.y || (props.y <= 0.0 && customLayer(row.optics.z))));
+}
+fn candidateColor(hit: ResolvedHit, b: vec2f, front: bool, p: vec3f, d: vec3f,
+    model: mat4x3f, inverse: mat4x3f, shadow: bool) -> vec4f {
+  let color = candidateSample(hit,b,front,p,d,model,inverse,shadow);
+  ${spatial ? `if ((u32(hit.row.inputs.w) & 448u) != 0u && !spatiallyCovered(hit.row,hit.copyOffset+hit.triangle,b,p,d,model,inverse,color.a)) { return vec4f(-1); }` : ""}
+  return color;
+}
+fn covered(hit: ResolvedHit, b: vec2f, front: bool, mask: u32, p: vec3f, d: vec3f,
+    model: mat4x3f, inverse: mat4x3f) -> bool {
+  let row = hit.row;
+  if (row.optics.z < 0.0 || (mask < 4u && row.optics.z > 0.0) ||
+      (mask == 16u && row.optics.z > 0.0 && row.optics.z < 2.0)) { return false; }
+  // A shadow-specific mask has priority over the material mask only on light rays.
+  ${layers ? `if (row.optics.z >= 2.0 && !acceptsFace(row,front)) { return false; }` : ""}
+  // One dispatch for all programmable coverage. Drivers inline this
+  // material switch into each query. Keep the constant mask test so
+  // translucent-only programs disappear from opaque shadow and AO paths.
+  ${spatial || layers || custom ? `if (${[
+    spatial && "(u32(row.inputs.w) & 448u) != 0u",
+    layers && "customLayer(row.optics.z)",
+    custom && "("+(solidCoverage ? "" : "mask >= 4u && ")+"(u32(row.inputs.w) & select(1u,41u,mask==1u)) != 0u)",
+  ].filter(Boolean).join(" || ")}) {
+    let a = candidateColor(hit,b,front,p,d,model,inverse,mask==1u).a;
+    return a > 0.0 || (a == 0.0 && customLayer(row.optics.z));
+  }` : ""}
+  let m = coverageOf(row);
+  // Fully invisible texels must not consume a scarce compositing layer.
+  ${layers ? `if (row.optics.z >= 2.0) {
+    if (m.x <= 0.0) { return false; }
+    if (row.optics.y < 0.0 || row.maps.x > 0.0 || m.z > 0.0) {
+      return sampleCoverage(hit,b,m).a > m.y;
+    }
+    return m.x > m.y;
+  }` : ""}
+  if (m.y <= 0.0) { return true; }
+  return sampleCoverage(hit,b,m).a > m.y;
+}
+`;
+}
+
+// Only a committed soft billboard asks for the next opaque distance.
+// Candidate alpha uses an unbounded gap. Intervening transparent sheets
+// must not act as an opaque depth buffer, including another soft particle.
+export const softParticleGap = (candidates:boolean) => /* wgsl */ `
+fn nextOpaqueDistance(origin: vec3f, d: vec3f) -> f32 {
+  var q: ray_query;
+  ${traceQuery("q","2u","params.secondaryDistance","d",candidates)}
+  let h = rayQueryGetCommittedIntersection(&q);
+  return select(1e20,h.t,h.kind != 0u);
+}
+`;
+
+// Thin sheets have no volumetric path length. Multiply the colored
+// transmittance of every accepted candidate. The product is independent of
+// BVH traversal order. Any opaque blocker still terminates the ray early.
+export const shadowMaskWGSL = /* wgsl */ `
+// Candidate shading still uses the logical shadow flag 1, independent of the TLAS bit.
+fn shadowMask(i: u32) -> u32 {
+  return (params.casters[i/4u] >> (i%4u*8u)) & 255u;
+}
+// A lamp is a ball that shines from its surface. A ray towards a point of the disk through its centre ends there,
+// so that nothing within the ball, like the glass of a bulb, stands in the way. At the lamp it keeps the same
+// distance to other surfaces as at its origin.
+fn lampDistance(distance: f32, radius: f32, offset: vec2f) -> f32 {
+  let far = dot(offset, offset);
+  let along = distance * distance / (distance * distance + far);
+  return max(0.0, distance * sqrt(along) - sqrt(max(0.0, radius * radius - far * along)) - params.normalBias);
+}
+`;
+
+export function shadowQuery(candidates: boolean, tinted: boolean) {
+  return /* wgsl */ `
+${shadowMaskWGSL}
+fn lightVisibility(origin: vec3f, direction: vec3f, distance: f32, casterMask: u32) -> vec3f {
+  var query: ray_query;
+  ${tinted ? `
+  var through = vec3f(1);
+  rayQueryInitialize(&query, scene, RayDesc(4u,casterMask,0.0,distance,origin,direction));
+  while (rayQueryProceed(&query)) {
+    let c = rayQueryGetCandidateIntersection(&query);
+    let resolved = resolveHit(c.instance_custom_data, c.geometry_index, c.primitive_index);
+    let row = resolved.row;
+    let ink = (u32(row.inputs.w) & 16u) != 0u;
+    if (row.optics.z >= 2.0 || (ink && row.optics.z >= 0.0)) {
+      if (row.optics.z >= 2.0 &&
+          ((row.optics.z >= 5.0 && row.optics.z < 8.0) || !acceptsFace(row,c.front_face))) { continue; }
+      let sampled = candidateColor(resolved,c.barycentrics,c.front_face,
+        origin+direction*c.t,direction,c.object_to_world,c.world_to_object,true);
+      if (sampled.a < 0.0) { continue; }
+      let dye = saturate(sampled.rgb);
+      let filterColor = mix(vec3f(1),dye,sampled.a);
+      if (customLayer(row.optics.z)) { through *= saturate(customBlend(row.optics.z,dye,sampled.a).weight); }
+      else if (row.optics.z >= 14.0) { through *= 1.0-sampled.a*dye; }
+      else if (row.optics.z >= 11.0) { through *= filterColor; }
+      else { through *= select((1.0-sampled.a)*filterColor,filterColor,ink); }
+      if (max(max(through.r,through.g),through.b) < 0.001) { return vec3f(0); }
+    } else if (covered(resolved,c.barycentrics,c.front_face,1u,origin+direction*c.t,direction,c.object_to_world,c.world_to_object)) {
+      rayQueryConfirmIntersection(&query);
+    }
+  }` : traceQuery("query", "casterMask", "distance", "direction", candidates, true, false, "1u")}
+  return select(${tinted ? "through" : "vec3f(1)"}, vec3f(0), rayQueryGetCommittedIntersection(&query).kind != 0u);
+}
+`;
+}
+
+/** The scene of the rays, with the text that tests what they meet and the visibility of a light. */
+export const raysWGSL = (hits: string, visibility: string) => /* wgsl */ `
+enable wgpu_ray_query;
+@group(0) var scene: acceleration_structure;
+${hits}
+// Mask bits 1/64/128 select shadow cameras, 2 AO and 4 secondary shading.
+${visibility}
+`;

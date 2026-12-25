@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Texture } from "three/webgpu";
 import { texture } from "three/tsl";
-import { createExposureMeter, exposureSettings } from "../src/hybrid-exposure.ts";
+import { createExposureMeter, exposureSettings } from "../src/hybrid/exposure.ts";
 
 test("exposure validates gain, elapsed time and half-lives",()=>{
   assert.deepEqual(exposureSettings({minimum:1}),{middleGrey:.18,minimum:1,maximum:8,brighten:.48,dim:.16});

@@ -1,0 +1,624 @@
+// Reprojection data for a view. The prepass writes octahedral world normals
+// and two exact base-2048 digits to one RGBA16F attachment. The sign of
+// the high digit distinguishes packed copies from individual rows.
+import * as THREE from "three/webgpu";
+import { instanceIndex, uniform, vec4 } from "three/tsl";
+import { packNormal, packReceiver, unpackReceiver, zeroReflection } from "./receiver.ts";
+import { Rows } from "../graph/rows.ts";
+import type { NativeWorld } from "../../three-compat.ts";
+import { regionCapacity, type ViewParams } from "./view.ts";
+
+// Tight world bounds for rigid motion. Fold nearby parts of a rigid
+// assembly together before using a slot. Unbounded geometry only raises
+// the residual test, it must not restart the whole temporal filter.
+class MotionRegions {
+  private readonly items: THREE.Sphere[] = [];
+  private readonly first = new THREE.Sphere();
+  private readonly second = new THREE.Sphere();
+  count = 0;
+  incomplete = false;
+
+  begin() { this.count = 0; this.incomplete = false; }
+
+  private include(s: THREE.Sphere) {
+    if (!(s.radius > 0) || !Number.isFinite(s.radius + s.center.length())) {
+      this.incomplete = true;
+      return;
+    }
+    for (let i=0; i<this.count; i++) {
+      const other = this.items[i];
+      if (other.center.distanceToSquared(s.center) < Math.max(other.radius,s.radius)**2) {
+        other.union(s);
+        return;
+      }
+    }
+    if (this.count >= regionCapacity) { this.incomplete = true; return; }
+    (this.items[this.count++] ??= new THREE.Sphere()).copy(s);
+  }
+
+  moved(g: THREE.BufferGeometry, from: THREE.Matrix4, to: THREE.Matrix4) {
+    if (!g.boundingSphere) g.computeBoundingSphere();
+    const bounds = g.boundingSphere;
+    if (!bounds) { this.incomplete = true; return; }
+    const old = this.first.copy(bounds).applyMatrix4(from);
+    const next = this.second.copy(bounds).applyMatrix4(to);
+    // Include the receiving surfaces right outside the blocker. Distant
+    // cast shadows are handled by the coherent radiance test.
+    old.radius *= 1.5;
+    next.radius *= 1.5;
+    if (old.intersectsSphere(next)) this.include(old.union(next));
+    else { this.include(old); this.include(next); }
+  }
+
+  /** Transform bounding sphere directly by affine row-major 3×4 matrices. */
+  moved3x4(g: THREE.BufferGeometry, from: Float32Array, fromOff: number, to: Float32Array, toOff: number) {
+    if (!g.boundingSphere) g.computeBoundingSphere();
+    const bounds = g.boundingSphere;
+    if (!bounds) { this.incomplete = true; return; }
+    const cx = bounds.center.x, cy = bounds.center.y, cz = bounds.center.z, r = bounds.radius * 1.5;
+    const apply = (dst: THREE.Sphere, m: Float32Array, o: number) => {
+      const m0 = m[o], m1 = m[o + 1], m2 = m[o + 2], m3 = m[o + 3];
+      const m4 = m[o + 4], m5 = m[o + 5], m6 = m[o + 6], m7 = m[o + 7];
+      const m8 = m[o + 8], m9 = m[o + 9], m10 = m[o + 10], m11 = m[o + 11];
+      dst.center.set(m0 * cx + m1 * cy + m2 * cz + m3, m4 * cx + m5 * cy + m6 * cz + m7, m8 * cx + m9 * cy + m10 * cz + m11);
+      const s0 = m0 * m0 + m4 * m4 + m8 * m8;
+      const s1 = m1 * m1 + m5 * m5 + m9 * m9;
+      const s2 = m2 * m2 + m6 * m6 + m10 * m10;
+      dst.radius = r * Math.sqrt(Math.max(s0, s1, s2));
+    };
+    const old = this.first, next = this.second;
+    apply(old, from, fromOff);
+    apply(next, to, toOff);
+    if (old.intersectsSphere(next)) this.include(old.union(next));
+    else { this.include(old); this.include(next); }
+  }
+
+  /** Adds them after the regions of the lights. The number of those that had room. */
+  append(params: ViewParams) {
+    const first = params.regionCount;
+    for (let i=0; i<this.count; i++) {
+      if (params.regionCount === regionCapacity) { this.incomplete = true; break; }
+      const sphere = this.items[i], at = 4*params.regionCount++;
+      sphere.center.toArray(params.regions,at);
+      params.regions[at+3] = -sphere.radius;
+    }
+    if (this.incomplete) params.lightChanged = 1;
+    return params.regionCount-first;
+  }
+}
+
+type Previous = {
+  matrix?: THREE.Matrix4;
+  moved: boolean;
+  nativeWorld?: NativeWorld;
+  id: number;
+  tint?: THREE.Color;
+  colorWeights?: Float32Array;
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material;
+  materialVersion: number;
+  positions: THREE.BufferAttribute;
+  indices: THREE.BufferAttribute | null;
+  position: number;
+  index: number;
+};
+
+type MotionBatch = {
+  instances: Previous[];
+  prevWorlds?: Float32Array;
+  registered: number;
+  frame: number;
+  frames?: Float64Array;
+  copies: number;
+  span: number;
+  offset: number;
+  receiver: number;
+  skipReflection: boolean;
+  color: number;
+  metalness: number;
+  rewrite: boolean;
+  appearance?: Appearance;
+  recolored?: boolean;
+};
+
+const MAX_ROWS = 2048 * 2048;
+// A power of two leaves the low bits for an individual copy's history ID.
+// Fall back to dense rows if a packed address would exceed 22 bits.
+const COPIES_PER_ROW = 64;
+
+class HistoryInputs {
+  private readonly values: unknown[] = [];
+  private at = 0;
+  private count = 0;
+  protected changed = false;
+
+  protected begin() {
+    this.at = 0;
+    this.changed = false;
+  }
+
+  protected remember(value: unknown) {
+    const i = this.at++;
+    if (this.values[i] !== value) {
+      this.values[i] = value;
+      this.changed = true;
+    }
+  }
+
+  protected finish() {
+    const changed = this.count > 0 && (this.changed || this.at !== this.count);
+    if (this.count !== this.at) this.values.length = this.count = this.at;
+    return changed;
+  }
+}
+
+// The shader version alone misses live edits to color, maps and UV
+// transforms. Inspect these once per material during view submission.
+class MaterialAppearance extends HistoryInputs {
+  readonly uvs: string[] = [];
+  frame = -1;
+  revision = 0;
+
+  private texture(t: THREE.Texture | null | undefined) {
+    this.remember(t);
+    if (!t) return;
+    this.remember(t.version);
+    this.remember(t.source.version);
+    this.remember(t.channel);
+    const name = t.channel ? "uv" + t.channel : "uv";
+    if (!this.uvs.includes(name)) this.uvs.push(name);
+    this.remember(t.matrixAutoUpdate);
+    if (t.matrixAutoUpdate) {
+      this.remember(t.offset.x); this.remember(t.offset.y);
+      this.remember(t.repeat.x); this.remember(t.repeat.y);
+      this.remember(t.center.x); this.remember(t.center.y);
+      this.remember(t.rotation);
+    } else {
+      for (const element of t.matrix.elements) this.remember(element);
+    }
+    // These can acquire new pixels on the GPU without a version change.
+    if (t.isRenderTargetTexture || t instanceof THREE.VideoTexture || t instanceof THREE.StorageTexture) this.changed = true;
+  }
+
+  update(m: THREE.MeshStandardMaterial, frame: number) {
+    this.begin();
+    this.uvs.length = 0;
+    this.remember(m.version);
+    this.remember(m.color?.r); this.remember(m.color?.g); this.remember(m.color?.b);
+    this.remember(m.emissive?.r); this.remember(m.emissive?.g); this.remember(m.emissive?.b);
+    this.remember(m.emissiveIntensity); this.remember(m.roughness); this.remember(m.metalness);
+    this.remember(m.opacity); this.remember(m.alphaTest); this.remember(m.alphaHash);
+    this.remember(m.alphaToCoverage); this.remember(m.wireframe);
+    this.remember((m as THREE.MeshPhysicalMaterial).clearcoat);
+    this.remember((m as THREE.MeshPhysicalMaterial).clearcoatRoughness);
+    this.remember(m.vertexColors);
+    this.texture(m.map); this.texture(m.alphaMap); this.texture(m.emissiveMap);
+    this.texture(m.roughnessMap); this.texture(m.metalnessMap);
+    this.texture(m.normalMap); this.texture(m.bumpMap);
+    this.texture(m.aoMap); this.texture(m.lightMap);
+    if (m.normalMap) {
+      this.remember(m.normalScale.x); this.remember(m.normalScale.y);
+    }
+    if (m.bumpMap) this.remember(m.bumpScale);
+    if (m.aoMap) this.remember(m.aoMapIntensity);
+    if (m.lightMap) this.remember(m.lightMapIntensity);
+    if (this.finish()) this.revision++;
+    this.frame = frame;
+  }
+}
+
+// Distinct meshes sharing the same material still have independent UV,
+// normal, color and pose histories, even when their TLAS slots are retained.
+class Appearance extends HistoryInputs {
+  private attribute(a?: THREE.BufferAttribute | THREE.InterleavedBufferAttribute) {
+    this.remember(a);
+    if (!a) return;
+    const data = a instanceof THREE.InterleavedBufferAttribute ? a.data : a;
+    this.remember(data.version);
+    if (data.usage === THREE.DynamicDrawUsage) this.changed = true;
+  }
+
+  update(mesh: THREE.Mesh, m: THREE.MeshStandardMaterial, appearance: MaterialAppearance) {
+    const g = mesh.geometry;
+    this.begin();
+    this.remember(appearance);
+    this.remember(appearance.revision);
+    if (m.vertexColors) {
+      this.attribute(g.getAttribute("color"));
+      const colors = g.morphAttributes.color;
+      if (colors?.length) {
+        this.remember(g.morphTargetsRelative);
+        for (const color of colors) this.attribute(color);
+        if (mesh.morphTargetInfluences) for (const w of mesh.morphTargetInfluences) this.remember(w);
+      }
+    }
+    this.attribute(g.getAttribute("normal"));
+    if (m.normalMap) this.attribute(g.getAttribute("tangent"));
+    for (const name of appearance.uvs) this.attribute(g.getAttribute(name));
+    return this.finish();
+  }
+}
+
+function colorMorphs(mesh: THREE.InstancedMesh, material: THREE.Material) {
+  return material.vertexColors && mesh.geometry.morphAttributes.color?.length ? mesh.morphTexture : null;
+}
+
+export class MotionTable {
+  classifyReflections = false;
+  // A replayed bundle can bypass the per-draw visibility callback.
+  hasBundle = false;
+  readonly rows = new Rows(16);
+  readonly bounds = new MotionRegions();
+  private objects = new WeakMap<THREE.Object3D, MotionBatch>();
+  private groups = new WeakMap<THREE.Object3D, WeakMap<THREE.Material, MotionBatch>>();
+  private readonly appearances = new WeakMap<THREE.Material, MaterialAppearance>();
+  private readonly validateColor: boolean;
+  private readonly packCopies: boolean;
+  private readonly transform = new THREE.Matrix4();
+  private readonly values = new Float32Array(16);
+  private frame = 0;
+  private next = 0;
+  private count = 0;
+  private records = 0;
+  moving = 0;
+  renewed = false;
+
+  // Callers that address per-copy hit IDs require dense history by default.
+  constructor(validateColor = false, packCopies = !validateColor) {
+    this.validateColor = validateColor;
+    this.packCopies = packCopies;
+  }
+
+  begin(discontinuous = false) {
+    // Stable IDs cross the shader interface as float32. Always reserve room
+    // for a full frame of fresh IDs before assigning any, including after a
+    // long run of dynamic geometry where every pose uses a new identity.
+    this.renewed = this.next > 2 ** 24 - MAX_ROWS;
+    if (this.renewed) {
+      this.objects = new WeakMap();
+      this.groups = new WeakMap();
+      this.next = 0;
+    }
+    this.count = this.records = this.moving = 0;
+    this.hasBundle = false;
+    this.bounds.begin();
+    this.rows.begin();
+    // Leave a gap so neither scalar nor packed copies can use a pose
+    // from a failed submission or from a different view.
+    this.frame += discontinuous ? 2 : 1;
+  }
+
+  register(mesh: THREE.Mesh, count: number, material?: THREE.Material, placed = false) {
+    let groups = this.groups.get(mesh);
+    if (material && !groups) this.groups.set(mesh, groups = new WeakMap());
+    let batch = material ? groups!.get(material) : this.objects.get(mesh);
+    if (!batch) {
+      batch = { offset: 0, instances: [], registered: this.frame, frame: 0, copies: 1, span: 1, receiver: 0,
+        skipReflection: false, color: 0, metalness: 0, rewrite: false };
+      if (material) groups!.set(material, batch);
+      else this.objects.set(mesh, batch);
+    }
+    const m = (material ?? mesh.material) as THREE.MeshStandardMaterial;
+    const receiver = packReceiver(m, mesh);
+    const skipReflection = this.classifyReflections && zeroReflection(m, mesh);
+    const byte = (x: number) => Math.round(Math.max(0, Math.min(1, x)) * 255);
+    const rgb = m.color ? byte(m.color.r) + byte(m.color.g)*256 + byte(m.color.b)*65536 : 0xffffff;
+    // A node can read a new uniform without changing material.version.
+    // Physical layers can also depend on the view (film, weave, glass).
+    // A negative tag keeps motion reprojection but rejects camera color.
+    const color = this.validateColor && (m instanceof THREE.NodeMaterial || m instanceof THREE.MeshPhysicalMaterial ||
+      m instanceof THREE.MeshNormalMaterial || m instanceof THREE.ShadowMaterial || m instanceof THREE.NodeMaterialInstance ||
+      m instanceof THREE.MeshPhongMaterial || m instanceof THREE.MeshToonMaterial || m instanceof THREE.MeshMatcapMaterial)
+      ? -1-rgb : rgb;
+    const metalness = m.metalness ?? 0;
+    if (this.validateColor) {
+      // Color edits do not require material.needsUpdate in Three. Reject
+      // stale radiance without rebuilding the instance transform or BLAS.
+      let inputs = this.appearances.get(m);
+      if (!inputs) this.appearances.set(m, inputs = new MaterialAppearance());
+      if (inputs.frame !== this.frame) inputs.update(m, this.frame);
+      batch.recolored = (batch.appearance ??= new Appearance()).update(mesh, m, inputs);
+    }
+    // Placed copies get local motion from the vertex pass. Adaptive sampling
+    // validates the shared material once, then uses a range of distinct IDs.
+    // Hit reuse needs individual CPU IDs, and a tint or a color morph can
+    // invalidate one copy without invalidating its neighbours.
+    const shared = placed && count > 1 && (!this.validateColor || (this.packCopies &&
+      !(mesh instanceof THREE.InstancedMesh && (mesh.instanceColor || colorMorphs(mesh, m)))));
+    const copies = shared ? count : 1;
+    const span = this.packCopies && copies >= COPIES_PER_ROW && this.records * COPIES_PER_ROW + count <= MAX_ROWS
+      ? COPIES_PER_ROW : 1;
+    // Addresses can change on reordering even when TLAS slots stay put.
+    batch.rewrite = batch.offset !== this.records || batch.span !== span || batch.receiver !== receiver ||
+      batch.skipReflection !== skipReflection || batch.color !== color || batch.metalness !== metalness;
+    batch.registered = this.frame;
+    batch.offset = this.records;
+    batch.span = span;
+    batch.receiver = receiver;
+    batch.skipReflection = skipReflection;
+    batch.color = color;
+    batch.metalness = metalness;
+    this.count += count;
+    this.records += Math.ceil(count / span);
+    if (batch.copies !== copies) batch.instances.length = 0;
+    batch.copies = copies;
+    const length = count / copies;
+    batch.instances.length = length;
+    // Keep timestamps contiguous for retained runs, without allocating a
+    // separate array for a single mesh. Negative stamps mark moving rows.
+    if (length > 1 && (!batch.frames || batch.frames.length < length)) {
+      const frames = new Float64Array(Math.max(length, (batch.frames?.length ?? 0) * 2));
+      if (batch.frames) frames.set(batch.frames);
+      else frames[0] = batch.frame;
+      batch.frames = frames;
+    }
+    return batch;
+  }
+
+  retain(batch: MotionBatch, instance: number) {
+    const old = batch.instances[instance];
+    if (batch.frames) batch.frames[instance] = this.frame;
+    else batch.frame = this.frame;
+    // A stopped instance must cease reprojecting to its last moving pose.
+    if (batch.recolored) old.id = ++this.next;
+    if (old.moved || batch.rewrite || batch.recolored) {
+      old.moved = false;
+      this.transform.identity();
+      this.write(batch, instance, old.id);
+    } else this.rows.retain(batch.offset + instance);
+  }
+
+  // A retained run has one history entry per copy. A stopped copy still
+  // needs one identity transform, even when both neighbours are static.
+  retainRange(batch: MotionBatch, start: number, end: number) {
+    const frames = batch.frames;
+    if (!frames || batch.rewrite || batch.recolored) {
+      for (let i = start; i < end; i++) this.retain(batch, i);
+      return;
+    }
+    for (let i = start; i < end; i++) {
+      if (frames[i] < 0) this.retain(batch, i);
+      else frames[i] = this.frame;
+    }
+    this.rows.retain(batch.offset + end - 1);
+  }
+
+  add(mesh: THREE.Mesh, batch: MotionBatch, instance: number, world: THREE.Matrix4, g = mesh.geometry, material?: THREE.Material, positionVersion?: number) {
+    const m = (material ?? mesh.material) as THREE.MeshStandardMaterial;
+    const p = g.getAttribute("position") as THREE.BufferAttribute;
+    const idx = g.index?.version ?? 0;
+    const revision = positionVersion ?? p.version;
+    let old = batch.instances[instance];
+    const previous = old ? Math.abs(batch.frames ? batch.frames[instance] : batch.frame) : -1;
+    let valid = old && !old.nativeWorld && !batch.recolored && previous === this.frame - 1 && old.geometry === g && old.material === m &&
+      old.materialVersion === m.version && old.positions === p && old.indices === g.index &&
+      old.position === revision && old.index === idx && p.usage !== THREE.DynamicDrawUsage &&
+      g.index?.usage !== THREE.DynamicDrawUsage;
+    if (!old) {
+      old = batch.instances[instance] = { id: 0, matrix: new THREE.Matrix4(), moved: false,
+        material: m, materialVersion: m.version, geometry: g, positions: p, indices: g.index,
+        position: revision, index: idx };
+    } else if (old.nativeWorld) {
+      old.nativeWorld = undefined;
+    }
+    const matrix = old.matrix ??= new THREE.Matrix4();
+    if (this.validateColor && mesh instanceof THREE.InstancedMesh) {
+      // A morph texture can update many rows in one upload. Invalidate
+      // only the instances whose color weights actually changed.
+      const texture = colorMorphs(mesh, m);
+      if (texture) {
+        const {width,data} = texture.image;
+        const count = width-1;
+        if (old.colorWeights?.length !== count) {
+          old.colorWeights = new Float32Array(count);
+          valid = false;
+        }
+        for (let i=0;i<count;i++) {
+          const weight = data![instance*width+1+i];
+          if (old.colorWeights[i] !== weight) valid=false;
+          old.colorWeights[i]=weight;
+        }
+      } else if (old.colorWeights) {
+        old.colorWeights = undefined;
+        valid = false;
+      }
+      const tint = mesh.instanceColor;
+      if (tint) {
+        const r = tint.getX(instance), g = tint.getY(instance), b = tint.getZ(instance);
+        valid = valid && old.tint?.r === r && old.tint.g === g && old.tint.b === b;
+        (old.tint ??= new THREE.Color()).setRGB(r,g,b);
+      } else if (old.tint) {
+        old.tint = undefined;
+        valid = false;
+      }
+    }
+    const stopped = old.moved;
+    old.moved = !!valid && !matrix.equals(world);
+    if (old.moved) {
+      this.moving += batch.copies;
+      if (batch.copies === 1) this.bounds.moved(g, matrix, world);
+      else this.bounds.incomplete = true;
+      this.transform.copy(world).invert().premultiply(matrix);
+    } else this.transform.identity();
+    // Invalidate the identity across a missing frame or vertex edit. A
+    // reused TLAS slot must never inherit another object's history.
+    if (!valid && previous !== this.frame) {
+      old.id = this.next + 1;
+      this.next += batch.copies;
+    }
+    if (batch.copies === 1) this.write(batch, instance, old.id);
+    else if (valid && !old.moved && !stopped && !batch.rewrite) {
+      this.rows.retain(batch.offset + Math.ceil(batch.copies / batch.span) - 1);
+    } else {
+      for (let i = 0; i < batch.copies; i += batch.span) this.write(batch, i / batch.span, old.id + i);
+    }
+    const stamp = old.moved ? -this.frame : this.frame;
+    if (batch.frames) batch.frames[instance] = stamp;
+    else batch.frame = stamp;
+    old.material = m;
+    old.materialVersion = m.version;
+    old.geometry = g;
+    old.positions = p;
+    old.indices = g.index;
+    old.position = revision;
+    old.index = idx;
+    matrix.copy(world);
+  }
+
+  /** Fast path consuming precomputed row-major 3×4 world & motion transforms
+   *  streamed from native `RetainedWorld.syncInstanced` (no JS matrix invert/mul). */
+  addPrecomputed(
+    mesh: THREE.Mesh,
+    batch: MotionBatch,
+    instance: number,
+    nativeWorld: NativeWorld,
+    world3x4: Float32Array,
+    worldOff: number,
+    motion3x4: Float32Array,
+    motionOff: number,
+    movedHint: boolean,
+    colorChanged: boolean,
+    g = mesh.geometry,
+    material?: THREE.Material,
+    positionVersion?: number
+  ) {
+    const m = (material ?? mesh.material) as THREE.MeshStandardMaterial;
+    const p = g.getAttribute("position") as THREE.BufferAttribute;
+    const idx = g.index?.version ?? 0;
+    const revision = positionVersion ?? p.version;
+    let old = batch.instances[instance];
+    const previous = old ? Math.abs(batch.frames ? batch.frames[instance] : batch.frame) : -1;
+    let prevWorlds = batch.prevWorlds;
+    const need = batch.instances.length * 12;
+    if (!prevWorlds || prevWorlds.length < need) {
+      const next = new Float32Array(Math.max(need, (prevWorlds?.length ?? 0) * 2));
+      if (prevWorlds) next.set(prevWorlds);
+      prevWorlds = batch.prevWorlds = next;
+    }
+    const valid = old?.nativeWorld === nativeWorld && !batch.recolored && !(this.validateColor && colorChanged) &&
+      previous === this.frame - 1 && old.geometry === g && old.material === m &&
+      old.materialVersion === m.version && old.positions === p && old.indices === g.index &&
+      old.position === revision && old.index === idx && p.usage !== THREE.DynamicDrawUsage &&
+      g.index?.usage !== THREE.DynamicDrawUsage;
+    if (!old) {
+      old = batch.instances[instance] = {
+        id: 0, moved: false, nativeWorld,
+        material: m, materialVersion: m.version, geometry: g, positions: p, indices: g.index,
+        position: revision, index: idx,
+      };
+    } else {
+      old.nativeWorld = nativeWorld;
+    }
+    const prevOff = instance * 12;
+    const stopped = old.moved;
+    old.moved = valid && movedHint;
+    if (old.moved) {
+      this.moving += batch.copies;
+      if (batch.copies === 1) this.bounds.moved3x4(g, prevWorlds, prevOff, world3x4, worldOff);
+      else this.bounds.incomplete = true;
+    }
+    if (!valid && previous !== this.frame) {
+      old.id = this.next + 1;
+      this.next += batch.copies;
+    }
+    if (batch.copies === 1) {
+      this.write3x4(batch, instance, old.id, old.moved ? motion3x4 : undefined, motionOff);
+    } else if (valid && !old.moved && !stopped && !batch.rewrite) {
+      this.rows.retain(batch.offset + Math.ceil(batch.copies / batch.span) - 1);
+    } else {
+      const src = old.moved ? motion3x4 : undefined;
+      for (let i = 0; i < batch.copies; i += batch.span) this.write3x4(batch, i / batch.span, old.id + i, src, motionOff);
+    }
+    const stamp = old.moved ? -this.frame : this.frame;
+    if (batch.frames) batch.frames[instance] = stamp;
+    else batch.frame = stamp;
+    old.material = m;
+    old.materialVersion = m.version;
+    old.geometry = g;
+    old.positions = p;
+    old.indices = g.index;
+    old.position = revision;
+    old.index = idx;
+    for (let k = 0; k < 12; k++) prevWorlds[prevOff + k] = world3x4[worldOff + k];
+  }
+
+  private write3x4(batch: MotionBatch, instance: number, id: number, motion3x4: Float32Array | undefined, off: number) {
+    const a = this.values;
+    if (motion3x4) {
+      for (let k = 0; k < 12; k++) a[k] = motion3x4[off + k];
+    } else {
+      a[0] = 1; a[1] = 0; a[2] = 0; a[3] = 0;
+      a[4] = 0; a[5] = 1; a[6] = 0; a[7] = 0;
+      a[8] = 0; a[9] = 0; a[10] = 1; a[11] = 0;
+    }
+    a[12] = batch.skipReflection ? -id : id;
+    a[13] = batch.receiver;
+    a[14] = batch.color;
+    a[15] = batch.metalness;
+    this.rows.set(batch.offset + instance, a);
+  }
+
+  private write(batch: MotionBatch, instance: number, id: number) {
+    const e = this.transform.elements, a = this.values;
+    for (let i = 0; i < 3; i++) {
+      a[4*i] = e[i]; a[4*i+1] = e[i+4]; a[4*i+2] = e[i+8]; a[4*i+3] = e[i+12];
+    }
+    // IDs are positive exact f32 integers. Use the spare sign bit on the
+    // wire only. Keep material channels unchanged for native reconstruction.
+    a[12] = batch.skipReflection ? -id : id;
+    a[13] = batch.receiver;
+    a[14] = batch.color;
+    a[15] = batch.metalness;
+    this.rows.set(batch.offset + instance, a);
+  }
+
+  offset(object: THREE.Object3D, material?: THREE.Material) {
+    const batch = material ? this.groups.get(object)?.get(material) : this.objects.get(object);
+    // An old batch retains the previous poses even when this view skipped
+    // its material. Its former row may already belong to another draw.
+    if (batch?.registered !== this.frame) return;
+    return batch.span > 1 ? MAX_ROWS + batch.offset * batch.span : batch.offset;
+  }
+
+  prepassOffset(object: THREE.Object3D, material?: THREE.Material) {
+    return this.offset(object, material) ?? 0;
+  }
+
+  pack(n: THREE.Node<"vec3">, material?: THREE.Material, row?: THREE.Node<"float">) {
+    const index = row ?? uniform(0).onObjectUpdate(({ object }) =>
+      this.prepassOffset(object!, material)).add(instanceIndex.toFloat());
+    const oct = packNormal(n);
+    // Binary16 represents every integer from -2048 through 2048 exactly.
+    const high = index.div(2048).floor();
+    return vec4(oct, index.mod(2048), high.greaterThanEqual(2048).select(high.sub(4096), high));
+  }
+
+  get fits() { return this.count <= MAX_ROWS; }
+  dispose() { this.rows.buffer?.destroy(); }
+}
+
+export const decodeMotion = /* wgsl */ `
+struct PackedMovement { x: vec4f, y: vec4f, z: vec4f, info: vec4f }
+@group(0) var<storage,read> movement: array<PackedMovement>;
+struct Movement { x: vec4f, y: vec4f, z: vec4f, info: vec4f, skipReflection: bool, lightUse: u32 }
+${unpackReceiver}
+
+// Neighbour checks need a distinct address even for copies sharing a row.
+fn rowId(val: vec4f) -> u32 {
+  return u32(val.z) + u32(select(val.w, val.w + 4096.0, val.w < 0.0)) * 2048u;
+}
+fn movementAt(val: vec4f) -> Movement {
+  let id = rowId(val);
+  let packed = id >= ${MAX_ROWS}u;
+  let slot = select(id, (id % ${MAX_ROWS}u) / ${COPIES_PER_ROW}u, packed);
+  let row = movement[slot];
+  let copy = select(0u, id % ${COPIES_PER_ROW}u, packed);
+  let info = vec4f(abs(row.info.x) + f32(copy), lobeWidth(row.info.y), row.info.zw);
+  return Movement(row.x, row.y, row.z, info, row.info.x < 0.0, lightUse(row.info.y));
+}
+fn receiver(p: vec2i) -> vec4f {
+  let val = textureLoad(normals,p,0);
+  return vec4f(decodeOct(val.xy), movementAt(val).info.y);
+}
+fn receiverUse(p: vec2i) -> u32 { return movementAt(textureLoad(normals,p,0)).lightUse; }
+`;

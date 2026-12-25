@@ -3,15 +3,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
 import { positionLocal, texture, uv, vec3 } from "three/tsl";
-import { DeformationWarmup } from "../src/hybrid-deformation-warmup.ts";
-import { RenderGraph } from "../src/hybrid-graph.ts";
-import { HitQueue, planTiles, rayCapacity } from "../src/hybrid-hit-queue.ts";
-import { frameBytes, headerBytes, maxBinHits, rayBytes, shadeWidth } from "../src/hybrid-hit-queue-wgsl.ts";
-import { inputsWGSL, surfaceMapMask } from "../src/hybrid-inputs.ts";
-import { checkHybridOptions, emptyStats } from "../src/hybrid-options.ts";
-import type { HitBatch } from "../src/hybrid-pipelines.ts";
-import { SurfacePrograms } from "../src/hybrid-programs.ts";
-import { Shader } from "../src/hybrid-shader.ts";
+import { DeformationWarmup } from "../src/hybrid/deformation-warmup.ts";
+import { RenderGraph } from "../src/hybrid/graph/graph.ts";
+import { HitQueue, planTiles, rayCapacity } from "../src/hybrid/tracing/hit-queue.ts";
+import { frameBytes, headerBytes, maxBinHits, rayBytes, shadeWidth } from "../src/hybrid/tracing/hit-queue-wgsl.ts";
+import { inputsWGSL, surfaceMapMask } from "../src/hybrid/materials/inputs.ts";
+import { checkHybridOptions, emptyStats } from "../src/hybrid/settings/options.ts";
+import type { HitBatch } from "../src/hybrid/view/program.ts";
+import { SurfacePrograms } from "../src/hybrid/materials/programs.ts";
+import { Shader } from "../src/hybrid/graph/shader.ts";
 import { compileNodeMaterial } from "../src/tsl.ts";
 
 test("scheduling options accept zero and reject invalid budgets and switches", () => {

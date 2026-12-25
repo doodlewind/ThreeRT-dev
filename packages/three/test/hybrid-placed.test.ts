@@ -2,9 +2,9 @@ import { strict as assert } from "node:assert";
 import { test, type TestContext } from "node:test";
 import * as T from "three/webgpu";
 import { float } from "three/tsl";
-import { DeformationInputs } from "../src/hybrid-deform-inputs.ts";
-import { InstanceVertices, trianglesPerCopy } from "../src/hybrid-instance-vertices.ts";
-import { MotionTable } from "../src/hybrid-motion.ts";
+import { DeformationInputs } from "../src/hybrid/scene/deform-inputs.ts";
+import { InstanceVertices, trianglesPerCopy } from "../src/hybrid/scene/instance-vertices.ts";
+import { MotionTable } from "../src/hybrid/view/motion.ts";
 
 function buffers(t: TestContext) {
   if (!("GPUBufferUsage" in globalThis)) {

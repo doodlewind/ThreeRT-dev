@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
 import { texture } from "three/tsl";
-import { createMotionResolve, offsets, resolveSettings } from "../src/hybrid-resolve.ts";
+import { createMotionResolve, offsets, resolveSettings } from "../src/hybrid/upscaling/resolve.ts";
 
 test("motion resolve validates sample weights and starts centred",()=>{
   assert.deepEqual(offsets[0],[0,0]);

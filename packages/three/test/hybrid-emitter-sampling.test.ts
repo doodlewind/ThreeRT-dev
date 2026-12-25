@@ -2,10 +2,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
-import { RenderGraph } from "../src/hybrid-graph.ts";
-import { EmitterFeedback } from "../src/hybrid-emitter-feedback.ts";
-import { emitterCapacity, ReflectionEmitters } from "../src/hybrid-emitter-sampling.ts";
-import { ViewParams } from "../src/hybrid-view.ts";
+import { RenderGraph } from "../src/hybrid/graph/graph.ts";
+import { EmitterFeedback } from "../src/hybrid/lights/emitter-feedback.ts";
+import { emitterCapacity, ReflectionEmitters } from "../src/hybrid/lights/emitter-sampling.ts";
+import { ViewParams } from "../src/hybrid/view/view.ts";
 
 function proposals() {
   const data = ViewParams.create();

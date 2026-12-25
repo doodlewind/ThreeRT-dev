@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
-import { checkHybridOptions } from "../src/hybrid-options.ts";
+import { checkHybridOptions } from "../src/hybrid/settings/options.ts";
 import { context, vec3 } from "three/tsl";
-import { directLights, type DirectHighlights } from "../src/hybrid-highlights.ts";
-import { LightLoop } from "../src/hybrid-light-loop.ts";
-import { KeepLookup } from "../src/hybrid-overrides.ts";
-import { SpecularAA } from "../src/hybrid-specular-aa.ts";
+import { directLights, type DirectHighlights } from "../src/hybrid/lights/highlights.ts";
+import { LightLoop } from "../src/hybrid/lights/light-loop.ts";
+import { KeepLookup } from "../src/hybrid/raster/overrides.ts";
+import { SpecularAA } from "../src/hybrid/raster/specular-aa.ts";
 import type { Builder } from "../src/three-compat.ts";
-import { LightWriter, sourceRadius } from "../src/hybrid-lights.ts";
-import { Light } from "../src/hybrid-view.ts";
+import { LightWriter, sourceRadius } from "../src/hybrid/lights/lights.ts";
+import { Light } from "../src/hybrid/view/view.ts";
 
 test("only standard point and spot sources change the standard light list", () => {
   assert.throws(() => checkHybridOptions({ finiteLightSpecular: 1 as unknown as boolean }), /finiteLightSpecular/);

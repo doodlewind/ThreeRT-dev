@@ -1,12 +1,12 @@
 // Every light that reaches a point must be in the grid cell of that point.
 // Compare the lights a cell lists with a loop over the whole list.
 import * as T from "three/webgpu";
-import { RenderGraph } from "../../packages/three/src/hybrid-graph.ts";
-import { lightWalkWGSL } from "../../packages/three/src/hybrid-light-grid.ts";
-import { lightListsWGSL, MaterialLights } from "../../packages/three/src/hybrid-lights.ts";
-import { Shader } from "../../packages/three/src/hybrid-shader.ts";
-import { ViewParams } from "../../packages/three/src/hybrid-view.ts";
-import { localFalloff } from "../../packages/three/src/hybrid-volumes.ts";
+import { RenderGraph } from "../../packages/three/src/hybrid/graph/graph.ts";
+import { lightWalkWGSL } from "../../packages/three/src/hybrid/lights/light-grid.ts";
+import { lightListsWGSL, MaterialLights } from "../../packages/three/src/hybrid/lights/lights.ts";
+import { Shader } from "../../packages/three/src/hybrid/graph/shader.ts";
+import { ViewParams } from "../../packages/three/src/hybrid/view/view.ts";
+import { localFalloff } from "../../packages/three/src/hybrid/materials/volumes.ts";
 
 declare const __threertGpuCanvas: HTMLCanvasElement;
 declare const __native: { sys: { exit(code: number): void } };

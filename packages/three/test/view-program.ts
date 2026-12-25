@@ -1,6 +1,6 @@
-import { planRayGrid } from "../src/hybrid-options.ts";
-import type { ViewProgram } from "../src/hybrid-variant.ts";
-import { viewShaders } from "../src/hybrid-view-shaders.ts";
+import { planRayGrid } from "../src/hybrid/settings/options.ts";
+import type { ViewProgram } from "../src/hybrid/view/program.ts";
+import { viewShaders } from "../src/hybrid/view-shaders.ts";
 
 const shadows: ViewProgram = {
   sampling: "sobol", radianceCache: false, probes: false, filterIrradiance: false, reflectionDenoising: false, emitterFeedback: false,

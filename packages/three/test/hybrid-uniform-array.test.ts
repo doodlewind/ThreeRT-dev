@@ -18,7 +18,7 @@ import {
   vec3,
 } from "three/tsl";
 import { compileNodeMaterial } from "../src/tsl.ts";
-import { resolver } from "../src/hybrid-attributes.ts";
+import { resolver } from "../src/hybrid/scene/attributes.ts";
 
 const frame = {
   object: null,

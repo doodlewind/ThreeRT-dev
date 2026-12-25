@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { rayTracingOptions, renderScales, type RayTracingOptions } from "../src/hybrid.ts";
-import { planRayGrid, planSampling } from "../src/hybrid-options.ts";
+import { planRayGrid, planSampling } from "../src/hybrid/settings/options.ts";
 import { resolveLighting } from "../../../webgpu/entry/lighting.ts";
 
 const host = { mode: "hybrid", live: 1, interactive: 0 };

@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
 import { lights } from "three/tsl";
-import { directPlan } from "../src/hybrid-frame-plan.ts";
-import { LightWriter, MaterialLights } from "../src/hybrid-lights.ts";
-import { LightRegions } from "../src/hybrid-relight.ts";
-import { TemporalFilter } from "../src/hybrid-temporal.ts";
-import type { SignalSources } from "../src/hybrid-variant.ts";
-import { regionCapacity, ViewParams } from "../src/hybrid-view.ts";
+import { directPlan } from "../src/hybrid/view/frame-plan.ts";
+import { LightWriter, MaterialLights } from "../src/hybrid/lights/lights.ts";
+import { LightRegions } from "../src/hybrid/lights/relight.ts";
+import { TemporalFilter } from "../src/hybrid/lighting/temporal.ts";
+import type { SignalSources } from "../src/hybrid/view/program.ts";
+import { regionCapacity, ViewParams } from "../src/hybrid/view/view.ts";
 
 test("bounded lighting records both old and new volumes and handles stable traversal", () => {
   const regions = new LightRegions();

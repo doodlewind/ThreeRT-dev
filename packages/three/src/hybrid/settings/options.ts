@@ -1,0 +1,579 @@
+/// <reference types="@webgpu/types" />
+import { qualityProfiles, qualitySamples, type RayTracingQuality } from "./quality.ts";
+import { hybridSettingError, hybridSettingKeys } from "./settings.ts";
+
+export type PipelineSource = "render" | "compileAsync" | "cache";
+export type ReflectionMode = "hardware" | "screen-first" | "hit-reuse";
+export type Upscaler = "off" | "auto" | "temporal" | "fsr" | "dlss" | "metalfx";
+/** Reconstructs the picture and removes its noise in one go. */
+export type JointDenoiser = "dlss-rr" | "metalfx-denoised";
+/** Both share one sequence. Adaptive treats the configured sample counts as ceilings for each effect. */
+export type RaySampling = "sobol" | "adaptive";
+
+export interface HybridOptions {
+  /** Reuse native render bundles for rigid opaque G-buffer draws when supported. */
+  retainedPrepass?: boolean;
+  /** Find each view's visible triangles with one camera ray per pixel and draw only
+   * those. The image is the same. Worth it where triangles cost more than rays: a
+   * scene of millions of triangles on a mobile GPU. Off by default. */
+  visibleTriangles?: boolean;
+  /** Trace static opaque meshes that share a place in the scene as chunks of space, instead of one acceleration
+   * structure for each. Much faster where many large meshes overlap, such as a city exported by material. Costs four
+   * bytes of memory for each triangle, and a rebuild when one of the meshes changes. Not yet used together with
+   * reflections or indirect light. Default false. */
+  rayChunks?: boolean;
+  /** Skip point and spot lights that cannot reach a pixel in the camera pass: beyond their distance, or behind the
+   * surface. The image is the same. Worth it with many lights of a limited range. Default false. */
+  nearLights?: boolean;
+  /** Opt in to preparing hidden and offscreen node materials on first use of a view. */
+  prewarm?: boolean;
+  /** Amortized milliseconds per view for staging off-camera deformation
+   * node builds. Defaults to 2 with prewarm enabled, otherwise 0. */
+  materialWarmupMs?: number;
+  /** Keep rendering during background compilation. Compatible surfaces
+   * can still be traced. Explicit compileAsync waits for the full view. */
+  backgroundCompile?: boolean;
+  /** Group secondary hits by material before shading. Automatically selected
+   * for diverse, texture-heavy programs with mixed coverage. */
+  materialBinning?: boolean;
+  /** Total scratch budget in MiB per pass, including instance transforms.
+   * Defaults to 64. Smaller budgets split the work or select inline tracing. */
+  materialBinBudgetMiB?: number;
+  /** Include depth-tested world effects or only those marked with threeRTEffect. */
+  effects?: "marked" | "world";
+  /** Collect a JSON-compatible report for the last main view. Off by default. */
+  diagnostics?: boolean;
+  /** Replace main-view surface colors with the coverage legend. Implies diagnostics. */
+  debugView?: "coverage";
+  /** Trace shadows for directional, point and spot lights with castShadow enabled. */
+  shadows?: boolean;
+  /** Transparent surfaces dim and tint the traced shadows. False lets the light through them unchanged. Costs less
+   * memory and filtering, and lets cutoutPass work. Default true. */
+  tintedShadows?: boolean;
+  /** Test cut-out materials (alphaTest, maskNode, discard) in a pass of their own, only where a shadow ray meets one.
+   * The shadows are the same, and four to five times as fast on an Adreno 740. Occlusion rays skip cut-outs. Not used
+   * together with indirect light, reflections or tinted shadows. Default false. */
+  cutoutPass?: boolean;
+  /** From this many metres on, refit the acceleration structure of a deforming mesh every second frame, and from three
+   * times as far every fourth. The camera still draws its current pose; the shadows it casts are up to three frames
+   * late. Saves GPU time with a crowd of skinned meshes. Default: always refit. */
+  distantRefits?: number;
+  /** Primary shadow budget from 1 to 11, prioritized by view and influence. The default
+   * three use the temporal visibility mask. Extra lights use spatially
+   * filtered RGB layers, allocated only when those lights are present. */
+  maxShadowLights?: number;
+  /** Default disk size. Local lights can override the world-space radius with userData.radius.
+   * Distant lights use the tangent of the angular radius unless userData.angularDiameter gives the full angle in degrees. */
+  lightRadius?: number;
+  /** Integrate local source size into isotropic base and clearcoat highlights. */
+  finiteLightSpecular?: boolean;
+  shadowSamples?: number;
+  /** Sobol traces the configured sample counts. Adaptive uses temporal
+   * feedback within each count, and is the default with targetFps. */
+  raySampling?: RaySampling;
+  /** Diagnostic atomics, read explicitly using readSamplingCounters(). */
+  samplingCounters?: boolean;
+  /** World-space occlusion radius. Zero disables AO. */
+  aoRadius?: number;
+  /** Defaults to zero when both indirect lobes are traced, because their
+   * rays already find nearby occluders. */
+  aoSamples?: number;
+  aoStrength?: number;
+  /** Trace the occlusion of a quarter of the ray grid in each frame, and leave the rest to the filters. A quarter of
+   * the cost of the same aoSamples. Needs the built-in temporal filter. Default false. */
+  interleavedAO?: boolean;
+  /** One bounce of diffuse light at the cost of the ambient occlusion: a ray for one pixel of every 4×4 block, light
+   * from the environment map, from what the last frame showed where the ray lands, and an estimate for surfaces out of
+   * the picture. It takes the place of the occlusion in the diffuse light. Needs the built-in temporal filter and an
+   * equirectangular scene.environment. Ignored with globalIllumination, which is exact. Default false. */
+  interleavedGI?: boolean;
+  /** Temporal adds per-instance motion, disocclusion rejection and history clamping. */
+  denoiser?: "off" | "spatial" | "temporal" | "auto" | "oidn" | JointDenoiser;
+  /** Reconstruct the HDR frame before post processing. Explicit OIDN is offline only. */
+  upscaler?: Upscaler;
+  /** Render resolution relative to display when using a reconstruction method. */
+  renderScale?: number;
+  /** Optional internal pixel budget. Applies before the effect-specific ray grids. */
+  maxRenderPixels?: number;
+  /** Enable feedback from GPU timestamps. renderScale is the upper limit. */
+  targetFps?: number;
+  /** Milliseconds of targetFps' frame that the page's own passes need on the GPU, on top of the usual final composite.
+   * The view gets what is left. See reserveGpuTime. */
+  reservedGpuMs?: number;
+  /** The feedback goes down to a view of this many pixels. Default: half the width and height of the display. */
+  minRenderPixels?: number;
+  /** Cap for temporal accumulation, 2 to 32 frames. */
+  historyLength?: number;
+  /** Trace at full or half the primary view dimensions.
+   * Half resolution always uses the depth/normal-aware resolve. */
+  rayScale?: 1 | 0.5;
+  /** Overrides relative to the primary view. Shadows and AO share one visibility mask. */
+  shadowRayScale?: 1 | 0.5;
+  diffuseRayScale?: 1 | 0.5;
+  reflectionRayScale?: 1 | 0.5;
+  /** Re-trace missing half-resolution receivers using a GPU work list. */
+  coverageRepair?: boolean;
+  /** Diffuse samples per receiver. Defaults to zero in the low-level pass.
+   * Traced light replaces all of the receiver's indirect diffuse light,
+   * including the environment, ambient and hemisphere lights. */
+  diffuseSamples?: number;
+  /** Share the light of traced surfaces between rays and frames, on by default.
+   * Set false to compare pictures pixel by pixel, because the order in which
+   * rays reach the cache varies from run to run. */
+  radianceCache?: boolean;
+  /** Diffuse light comes from probes on the visible surfaces, on by default when
+   * `diffuseSamples` is at least one. Needs the radiance cache. Set false for
+   * rays of each receiver. `stats.screenProbesReason` tells why they are in use. */
+  screenProbes?: boolean;
+  /** Segment limit for diffuse paths. Defaults to one. Later segments
+   * can sample diffuse or GGX at a standard surface. */
+  diffuseBounces?: 1 | 2 | 3 | 4;
+  /** Reflection samples per receiver. Traced light replaces the
+   * environment in the specular lobe. */
+  reflectionSamples?: number;
+  /** Use per-pixel material inputs for reflection rays when available.
+   * Set false to use geometric normals and scalar roughness without the extra attachment. */
+  reflectionGuide?: boolean;
+  /** Sample standard normal and roughness maps at the display footprint during temporal upscaling. */
+  specularAA?: boolean;
+  /** Track reflection history separately in the temporal lighting filter. */
+  reflectionDenoising?: boolean;
+  /** First specular segment. Both reuse paths fall back to hardware. */
+  reflectionMode?: ReflectionMode;
+  /** Enable diagnostic GPU atomics. Call readReflectionCounters() explicitly. */
+  reflectionCounters?: boolean;
+  /** Segment limit for reflection rays. When both bounce limits exceed one,
+   * a reflected surface can sample indirect light within both budgets.
+   * Clear sheets and refraction crossings have independent limits. */
+  reflectionBounces?: 1 | 2 | 3 | 4;
+  /** Ordered transparent surfaces per path, 1 to 16. Defaults to four in a standalone pass. */
+  maxTransparentLayers?: number;
+  /** Refraction or internal reflection events per path, 1 to 16. */
+  maxTransmissionCrossings?: number;
+  /** Minimum surface offset in world units. Primary receivers also
+   * account for raster depth precision. Set to zero to disable both. */
+  normalBias?: number;
+  /** Directional light visibility range. Also sets the legacy bounce limit unless overridden. */
+  shadowDistance?: number;
+  /** Maximum length of one reflected or indirect ray. With no explicit
+   * distance, cover at least the finite far plane of the active camera. */
+  secondaryDistance?: number;
+}
+
+export type RasterReason =
+  | "disabled"
+  | "ray-query-unavailable"
+  | "native-library"
+  | "multiple-render-targets"
+  | "depth-mode"
+  | "override-material"
+  | "drawing-pipeline"
+  | "scissor"
+  | "render-hook"
+  | "target"
+  | "viewport"
+  | "camera"
+  | "no-geometry"
+  | "no-effects"
+  | "storage-limit"
+  | "shadow-layers"
+  | "pipeline-compiling"
+  | "pipeline-error";
+
+export interface HybridStats {
+  /** How the visibility compute pipelines for this draw were obtained. */
+  pipelineSource: PipelineSource | null;
+  materialBinning: boolean;
+  materialBinningReason: "inline" | "reflection-mode" | "counters" | "media" | "coverage-repair" | "thin-reflections" | "dispersion" | "limits" | "budget" | null;
+  materialBinTiles: number;
+  materialBinBytes: number;
+  active: boolean;
+  /** Why the whole view used the regular draw. Partial material or mesh
+   * coverage and reconstruction provider fallback have separate counters. */
+  rasterReason: RasterReason | null;
+  bounce: boolean;
+  /** Diffuse ray segment limit. Zero when no diffuse rays are scheduled. */
+  diffuseBounces: number;
+  /** Scene environment visibility is part of the diffuse path estimate. */
+  tracedSky: boolean;
+  raySampling: RaySampling | null;
+  /** Traced surfaces share their light through a world-space cache. */
+  radianceCache: boolean;
+  radianceCacheBytes: number;
+  radianceCacheReason: "temporal-required" | "storage-limit" | null;
+  /** Probes on the visible surfaces trace the diffuse light. */
+  screenProbes: boolean;
+  screenProbeBytes: number;
+  screenProbesReason: "joint-denoiser" | "radiance-cache" | "storage-limit" | null;
+  reflectionMode: ReflectionMode | null;
+  /** Per-pixel camera material inputs in the existing normal prepass. */
+  reflectionGuide: boolean;
+  /** Packed diffuse and directional specular albedo at the negotiated input size. */
+  materialGuideBytes: number;
+  materialGuideReason: "attachment-limit" | "no-material" | null;
+  specularAA: boolean;
+  /** GPU bytes for the two packed reflection histories at render resolution. */
+  reflectionDenoisingBytes: number;
+  reflectionGuideReason: "attachment-limit" | "texture-limit" | null;
+  /** A validated previous color view is available. Per-hit validation still applies. */
+  reflectionHistory: boolean;
+  /** Only populated for a requested color shortcut. The hardware path remains available. */
+  reflectionHistoryReason: "medium" | "previous-medium" | "history-reset" | "missing-color" | null;
+  /** Whether the options of these names are in use. Each needs more than its switch. */
+  interleavedAO: boolean;
+  interleavedGI: boolean;
+  cutoutPass: boolean;
+  lights: number;
+  instances: number;
+  skippedMeshes: number;
+  /** Meshes visible to the camera but temporarily withheld from secondary rays during background compilation. */
+  pendingMeshes: number;
+  /** Surface programs still compiling while a compatible visibility pipeline runs. */
+  pendingPrograms: number;
+  /** All BLAS commands this frame, including refits. */
+  blasBuilds: number;
+  /** Full builds, including new geometries and changes to topology. */
+  blasRebuilds: number;
+  /** In-place updates of existing hierarchies. */
+  blasRefits: number;
+  /** Subset of full builds scheduled after a large change of shape. */
+  blasQualityRebuilds: number;
+  /** Meshes sampled asynchronously for deformation this frame. */
+  blasSampled: number;
+  /** Live geometries with no BLAS command, when reported by the runtime. */
+  blasReused: number;
+  /** Stable TLAS slots sent to the native backend this frame, including removals. */
+  instanceUpdates: number;
+  /** Live instances carried forward without rebuilding their world transforms. */
+  reusedInstances: number;
+  /** Native G-buffer command bundles recorded this frame. */
+  prepassBundleBuilds: number;
+  /** Draws replayed from a previous frame's G-buffer bundles. */
+  prepassReusedDraws: number;
+  /** The view drew only triangles a camera ray had met. */
+  visibleTriangles: boolean;
+  /** Chunks standing in for static meshes in the ray scene. */
+  rayChunks: number;
+  tlasBuilt: boolean;
+  /** True for an in-place TLAS update, false for a full build or no work. */
+  tlasRefit: boolean;
+  triangles: number;
+  materialGroups: number;
+  maskedGroups: number;
+  decalGroups: number;
+  transparentGroups: number;
+  coloredShadows: boolean;
+  effectInstances: number;
+  /** Number of billboard batches, particles placed on GPU and host bytes for placement this frame. */
+  particleBatches: number;
+  computedParticles: number;
+  particleUploadBytes: number;
+  /** Bytes of packed position data prepared for CPU-readable nonstandard geometry. */
+  preparedVertexBytes: number;
+  /** Vertices actually computed this frame. Unchanged inputs reuse the buffer. */
+  deformedVertices: number;
+  deformationUploadBytes: number;
+  normalUploadBytes: number;
+  materialUploadBytes: number;
+  sampledTextures: number;
+  cubeTextures: number;
+  /** Direct 3D density or color fields, including GPU storage textures. */
+  volumeTextures: number;
+  packedTextures: number;
+  textureCopies: number;
+  skippedTextures: number;
+  fallbackMaterials: number;
+  partialMaterials: number;
+  /** Number of distinct active secondary TSL programs and the records using them. */
+  materialPrograms: number;
+  programmedMaterials: number;
+  /** Zero-vertex warmup submissions in the main color view this frame. */
+  prewarmedDraws: number;
+  /** Deformation stages prepared this frame and time spent building them. */
+  prewarmedStages: number;
+  materialWarmupMs: number;
+  /** Single scattering from bounded sources, up to the first visible surface. */
+  fogScattering: boolean;
+  /** The nearest opt-in alpha-blended surface has a separate glossy guide. */
+  thinReflections: boolean;
+  volumes: number;
+  skippedVolumes: number;
+  denoiser: Exclude<NonNullable<HybridOptions["denoiser"]>, "auto">;
+  upscaler: Exclude<Upscaler, "auto"> | JointDenoiser;
+  /** Provider version reported by the active SDK context. */
+  upscalerVersion: string | null;
+  reconstructionFallback: string | null;
+  outputWidth: number;
+  outputHeight: number;
+  /** Latest sampled GPU time for the primary view, excluding presentation. */
+  viewGpuMs: number | null;
+  dynamicResolution: boolean;
+  /** Reason requested GPU feedback is inactive for this view. */
+  dynamicResolutionFallback: "gpu-timestamps-unavailable" | null;
+  /** Adaptive sampling budget level at the lower resolution limit. */
+  rayBudgetLevel: number;
+  renderWidth: number;
+  renderHeight: number;
+  historyFrames: number;
+  /** Spatially bounded lighting changes in the latest reprojection. */
+  localLightRegions: number;
+  localMotionRegions: number;
+  /** GPU bytes reserved for sparse ray coverage. Zero when disabled or unavailable. */
+  coverageRepairBytes: number;
+  /** GPU storage for emissive geometry and reflection sampling feedback. */
+  reflectionEmitterBytes: number;
+  movingInstances: number;
+  motionUploadBytes: number;
+  /** Shared dispatch size, followed by the effective sampling extents. */
+  rayWidth: number;
+  rayHeight: number;
+  shadowRayWidth: number;
+  shadowRayHeight: number;
+  diffuseRayWidth: number;
+  diffuseRayHeight: number;
+  reflectionRayWidth: number;
+  reflectionRayHeight: number;
+}
+
+export function clamp(v: number, lo: number, hi: number) {
+  if (!Number.isFinite(v)) throw new RangeError("Hybrid rendering requires finite settings");
+  return Math.max(lo, Math.min(hi, v));
+}
+
+export const emptyStats = (): HybridStats => ({
+  pipelineSource: null,
+  materialBinning: false,
+  materialBinningReason: null,
+  materialBinTiles: 0,
+  materialBinBytes: 0,
+  active: false,
+  bounce: false,
+  diffuseBounces: 0,
+  tracedSky: false,
+  raySampling: null,
+  radianceCache: false,
+  radianceCacheBytes: 0,
+  radianceCacheReason: null,
+  screenProbes: false,
+  screenProbeBytes: 0,
+  screenProbesReason: null,
+  reflectionMode: null,
+  reflectionGuide: false,
+  materialGuideBytes: 0,
+  materialGuideReason: null,
+  specularAA: false,
+  reflectionDenoisingBytes: 0,
+  reflectionGuideReason: null,
+  reflectionHistory: false,
+  reflectionHistoryReason: null,
+  interleavedAO: false,
+  interleavedGI: false,
+  cutoutPass: false,
+  lights: 0,
+  instances: 0,
+  skippedMeshes: 0,
+  pendingMeshes: 0,
+  pendingPrograms: 0,
+  upscaler: "off",
+  rasterReason: null,
+  upscalerVersion: null,
+  reconstructionFallback: null,
+  outputWidth: 0,
+  outputHeight: 0,
+  viewGpuMs: null,
+  dynamicResolution: false,
+  dynamicResolutionFallback: null,
+  rayBudgetLevel: 0,
+  renderWidth: 0,
+  renderHeight: 0,
+  denoiser: "off",
+  historyFrames: 0,
+  localLightRegions: 0,
+  localMotionRegions: 0,
+  coverageRepairBytes: 0,
+  reflectionEmitterBytes: 0,
+  movingInstances: 0,
+  motionUploadBytes: 0,
+  materialUploadBytes: 0,
+  sampledTextures: 0,
+  cubeTextures: 0,
+  volumeTextures: 0,
+  packedTextures: 0,
+  textureCopies: 0,
+  skippedTextures: 0,
+  fallbackMaterials: 0,
+  partialMaterials: 0,
+  materialPrograms: 0,
+  programmedMaterials: 0,
+  prewarmedDraws: 0,
+  prewarmedStages: 0,
+  materialWarmupMs: 0,
+  fogScattering: false,
+  thinReflections: false,
+  volumes: 0,
+  skippedVolumes: 0,
+  blasBuilds: 0,
+  blasRebuilds: 0,
+  blasRefits: 0,
+  blasQualityRebuilds: 0,
+  blasSampled: 0,
+  blasReused: 0,
+  instanceUpdates: 0,
+  reusedInstances: 0,
+  prepassBundleBuilds: 0,
+  prepassReusedDraws: 0,
+  visibleTriangles: false,
+  rayChunks: 0,
+  tlasBuilt: false,
+  tlasRefit: false,
+  triangles: 0,
+  materialGroups: 0,
+  maskedGroups: 0,
+  decalGroups: 0,
+  transparentGroups: 0,
+  coloredShadows: false,
+  effectInstances: 0,
+  particleBatches: 0,
+  computedParticles: 0,
+  particleUploadBytes: 0,
+  preparedVertexBytes: 0,
+  deformedVertices: 0,
+  deformationUploadBytes: 0,
+  normalUploadBytes: 0,
+  rayWidth: 0,
+  rayHeight: 0,
+  shadowRayWidth: 0,
+  shadowRayHeight: 0,
+  diffuseRayWidth: 0,
+  diffuseRayHeight: 0,
+  reflectionRayWidth: 0,
+  reflectionRayHeight: 0,
+});
+
+export type { RayTracingQuality } from "./quality.ts";
+
+export interface RayTracingOptions extends HybridOptions {
+  /** Lighting and reconstruction defaults. Individual overrides take precedence. */
+  quality?: RayTracingQuality;
+  ambientOcclusion?: boolean;
+  reflections?: boolean;
+  globalIllumination?: boolean;
+}
+
+export function checkHybridOptions(options: RayTracingOptions) {
+  for (const key of hybridSettingKeys) {
+    const value = options[key];
+    if (value === undefined) continue;
+    const error = hybridSettingError(key, value);
+    if (error) throw new RangeError(error);
+  }
+  for (const name of ["materialWarmupMs", "materialBinBudgetMiB"] as const) {
+    const budget = options[name];
+    if (budget !== undefined && (!Number.isFinite(budget) || budget < 0))
+      throw new RangeError(name + " must be a finite nonnegative number");
+  }
+  if (options.minRenderPixels !== undefined && !(Number.isInteger(options.minRenderPixels) && options.minRenderPixels > 0))
+    throw new RangeError("minRenderPixels must be a positive integer");
+  if (options.reservedGpuMs !== undefined && !(options.reservedGpuMs >= 0 && options.reservedGpuMs < Infinity))
+    throw new RangeError("reservedGpuMs must be a finite nonnegative number");
+  if (options.distantRefits !== undefined && !(options.distantRefits >= 0))
+    throw new RangeError("distantRefits must be a nonnegative number");
+  for (const name of ["finiteLightSpecular", "reflectionGuide", "specularAA", "reflectionDenoising", "radianceCache", "screenProbes", "materialBinning", "retainedPrepass", "visibleTriangles", "rayChunks", "nearLights", "interleavedAO", "interleavedGI", "tintedShadows", "cutoutPass"] as const) {
+    if (options[name] !== undefined && typeof options[name] !== "boolean")
+      throw new TypeError(name + " must be a boolean");
+  }
+}
+
+export function occlusionSamples(options: HybridOptions) {
+  const traced = (options.diffuseSamples ?? 0) >= 1 && (options.reflectionSamples ?? 0) >= 1;
+  return options.aoSamples ?? (traced ? 0 : 8);
+}
+
+// All effects share a dispatch. An inactive signal inherits the finest active
+// grid so that overriding a disabled effect cannot increase the cost.
+export function planRayGrid(options: HybridOptions) {
+  const stride = (scale = options.rayScale) => scale === 0.5 ? 2 : 1;
+  const visible = options.shadows !== false || (occlusionSamples(options) >= 1 && (options.aoRadius ?? 1) > 0);
+  const shadow = visible ? stride(options.shadowRayScale) : undefined;
+  const diffuse = (options.diffuseSamples ?? 0) >= 1 ? stride(options.diffuseRayScale) : undefined;
+  const reflection = (options.reflectionSamples ?? 0) >= 1 ? stride(options.reflectionRayScale) : undefined;
+  const active = [shadow, diffuse, reflection];
+  const dispatch = active.includes(1) ? 1 : active.includes(2) ? 2 : stride();
+  return {
+    dispatch,
+    shadow: shadow ?? dispatch,
+    diffuse: diffuse ?? dispatch,
+    reflection: reflection ?? dispatch,
+    hasHalf: dispatch === 2 || active.includes(2),
+    mixed: dispatch === 1 && active.includes(2),
+  } as const;
+}
+
+export type RayGrid = ReturnType<typeof planRayGrid>;
+
+export function viewUpscaler(options: HybridOptions) {
+  return options.upscaler ?? (options.targetFps || options.maxRenderPixels ? "temporal" : "off");
+}
+
+// A joint provider can fall back per view. Keep the fallback resources
+// available even when the provider handles the current frame.
+function defaultSampling(options: HybridOptions): RaySampling {
+  return options.targetFps ? "adaptive" : "sobol";
+}
+
+export function planSampling(options: HybridOptions) {
+  const requested = options.raySampling ?? defaultSampling(options);
+  const reflections = (options.reflectionSamples ?? 0) >= 1;
+  const reuseMode = reflections && options.reflectionMode !== "hardware" ? options.reflectionMode : undefined;
+  const reuse = !!reuseMode;
+  const diffuse = (options.diffuseSamples ?? 0) >= 1;
+  const bounces = diffuse ? options.diffuseBounces ?? 1 : 0;
+  const denoiser = options.denoiser ?? (requested === "adaptive" ? "temporal" : "spatial");
+  const joint = denoiser === "dlss-rr" || denoiser === "metalfx-denoised";
+  const accumulate = denoiser === "temporal" || denoiser === "auto" || joint;
+  const upscale = viewUpscaler(options);
+  const grid = planRayGrid(options);
+  const adaptive = requested === "adaptive" && accumulate;
+  return {
+    grid,
+    filter: accumulate ? "temporal" : denoiser === "off" ? "off" : "spatial",
+    resolve: grid.hasHalf || denoiser !== "off",
+    reconstruct: reuse || upscale !== "off" || denoiser === "oidn" || joint,
+    motion: reuse || accumulate || upscale !== "off",
+    validateColor: reuse || adaptive,
+    bounces,
+    // Every frame needs the other three quarters from history.
+    interleavedAO: !!options.interleavedAO && accumulate && !joint,
+    interleavedGI: !!options.interleavedGI && !diffuse && !reflections && accumulate && !joint,
+    classifyReflections: adaptive && reflections,
+    // Velocity and previous HDR use two sampled slots together. Adaptive
+    // feedback needs just the velocity slot.
+    historyTextures: reuse ? 2 : Number(adaptive),
+    reuseMode,
+    accumulate,
+    requested,
+  } as const;
+}
+
+export function effectiveSampling(requested: RaySampling, lightingHistory: boolean): RaySampling {
+  return requested === "adaptive" && !lightingHistory ? "sobol" : requested;
+}
+
+/** Resolve the same controls for an installed renderer, a standalone pass
+ * or a bundled application. Explicit effect switches override sample counts. */
+export function rayTracingOptions(options: RayTracingOptions = {}): HybridOptions {
+  const { quality = "high", ambientOcclusion, reflections, globalIllumination, ...settings } = options;
+  checkHybridOptions(options);
+  const preset = qualityProfiles[quality];
+  const overrides = Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== undefined));
+  return {
+    shadows: true,
+    upscaler: "auto",
+    denoiser: "temporal",
+    raySampling: defaultSampling(options),
+    reflectionMode: "hardware",
+    ...preset,
+    ...overrides,
+    ...qualitySamples(preset, options),
+  };
+}

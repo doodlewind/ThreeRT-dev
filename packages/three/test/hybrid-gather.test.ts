@@ -1,19 +1,19 @@
-import { surfaceLayout } from "../src/hybrid-gbuffer.ts";
+import { surfaceLayout } from "../src/hybrid/view/gbuffer.ts";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import * as T from "three/webgpu";
 import { float, positionLocal, uniform } from "three/tsl";
 import { RayUpdates } from "../../../webgpu/js/ray-updates.ts";
-import { BounceMaterials } from "../src/hybrid-bounce.ts";
-import { DeformationPass } from "../src/hybrid-deform.ts";
-import { EmitterFeedback } from "../src/hybrid-emitter-feedback.ts";
-import { emitterCapacity, ReflectionEmitters } from "../src/hybrid-emitter-sampling.ts";
-import { RayEffects } from "../src/hybrid-effects.ts";
-import { SceneDraws } from "../src/hybrid-gather.ts";
-import { emptyStats } from "../src/hybrid-options.ts";
-import { ParticlePass } from "../src/hybrid-particles.ts";
-import { NormalMaterials } from "../src/hybrid-prepass.ts";
-import { MotionTable } from "../src/hybrid-motion.ts";
+import { BounceMaterials } from "../src/hybrid/tracing/bounce.ts";
+import { DeformationPass } from "../src/hybrid/scene/deform.ts";
+import { EmitterFeedback } from "../src/hybrid/lights/emitter-feedback.ts";
+import { emitterCapacity, ReflectionEmitters } from "../src/hybrid/lights/emitter-sampling.ts";
+import { RayEffects } from "../src/hybrid/scene/effects.ts";
+import { SceneDraws } from "../src/hybrid/gather.ts";
+import { emptyStats } from "../src/hybrid/settings/options.ts";
+import { ParticlePass } from "../src/hybrid/scene/particles.ts";
+import { NormalMaterials } from "../src/hybrid/raster/prepass.ts";
+import { MotionTable } from "../src/hybrid/view/motion.ts";
 import type { NativeWorld, RayScene } from "../src/three-compat.ts";
 import {
   DIRTY_COLOR,
@@ -29,8 +29,8 @@ import {
   SYNC_RESET_HISTORY,
   SYNC_WORLD_UNCHANGED,
   WORLD_SYNC_STRIDE,
-} from "../src/hybrid-instances.ts";
-import { ViewParams } from "../src/hybrid-view.ts";
+} from "../src/hybrid/scene/instances.ts";
+import { ViewParams } from "../src/hybrid/view/view.ts";
 
 // Exercise collection, slot allocation, material rows and motion history.
 // Only GPU buffers and the native build are stand-ins.

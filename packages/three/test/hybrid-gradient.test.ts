@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
-import { LightHistory,writeEnvironmentTint } from "../src/hybrid-light-history.ts";
-import { packedMapLayout } from "../src/hybrid-textures.ts";
-import { ViewParams } from "../src/hybrid-view.ts";
+import { LightHistory,writeEnvironmentTint } from "../src/hybrid/lights/light-history.ts";
+import { packedMapLayout } from "../src/hybrid/scene/textures.ts";
+import { ViewParams } from "../src/hybrid/view/view.ts";
 
 test("a directional HDR multiplier is world-space, finite and exclusive to traced sky",()=>{
   const scene=new T.Scene(), data=ViewParams.create();

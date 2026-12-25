@@ -4,8 +4,8 @@
 import * as T from "three/webgpu";
 import { positionLocal, uv, vec3 } from "three/tsl";
 import { createHybridPass } from "@threert/three/hybrid";
-import { hitRowsWGSL } from "../../packages/three/src/hybrid-hit-rows.ts";
-import { Shader, type Bindable } from "../../packages/three/src/hybrid-shader.ts";
+import { hitRowsWGSL } from "../../packages/three/src/hybrid/materials/hit-rows.ts";
+import { Shader, type Bindable } from "../../packages/three/src/hybrid/graph/shader.ts";
 
 type View = { device: GPUDevice; temporal: { guides: GPUTexture[]; parity: number } };
 declare const __threertGpuCanvas: HTMLCanvasElement;

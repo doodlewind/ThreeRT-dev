@@ -2,7 +2,7 @@
 // hosted catalog sidecars (android/catalog/games/*/threert.json), UI, and runtime.
 // Pure TypeScript with no Node fs imports so both build tools and JSC guests share it.
 import { validateInput, type TitleInput } from "./capabilities.ts";
-import { hybridSettingError } from "../../packages/three/src/hybrid-settings.ts";
+import { hybridSettingError } from "../../packages/three/src/hybrid/settings/settings.ts";
 import type { RendererPreference } from "../../runtime/js/core/capabilities.ts";
 import { rendererPreference } from "../../runtime/js/core/requirements.ts";
 import { validateHostFields, type HostFields } from "../../contracts/project.ts";

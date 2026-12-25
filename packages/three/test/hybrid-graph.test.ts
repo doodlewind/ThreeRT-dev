@@ -1,8 +1,8 @@
 /// <reference types="@webgpu/types" />
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Access, RenderGraph } from "../src/hybrid-graph.ts";
-import { Shader } from "../src/hybrid-shader.ts";
+import { Access, RenderGraph } from "../src/hybrid/graph/graph.ts";
+import { Shader } from "../src/hybrid/graph/shader.ts";
 
 Object.assign(globalThis, {
   GPUTextureUsage: { COPY_SRC: 1, COPY_DST: 2, TEXTURE_BINDING: 4, STORAGE_BINDING: 8, RENDER_ATTACHMENT: 16 },

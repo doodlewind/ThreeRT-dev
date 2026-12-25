@@ -1,0 +1,196 @@
+import * as THREE from "three/webgpu";
+import { instanceMorphIssue } from "./instance-vertices.ts";
+import { customBlendCode } from "./blend.ts";
+import { effectSettings } from "./effects.ts";
+import type { Decal } from "./decals.ts";
+
+// Match WebGPURenderer draw calls. A scalar material ignores geometry.groups.
+// Every group in an array has its own primitive 0, including non-indexed draws.
+export type DrawSection = { material: THREE.Material; group: number; start: number; count: number; decal?: Decal; layer?: BlendLayer; discards?: boolean };
+export type Surface = THREE.MeshPhysicalNodeMaterial;
+
+export function drawSections(mesh: THREE.Mesh, visit: (material: THREE.Material, group: number,
+    start: number, count: number) => void) {
+  const { geometry: g, material: materials } = mesh;
+  const total = g.index?.count ?? g.getAttribute("position")?.count ?? 0;
+  const start = Math.max(0, g.drawRange.start);
+  const end = Math.min(total, g.drawRange.start + g.drawRange.count);
+  if (!Array.isArray(materials)) {
+    if (materials?.visible && end >= start + 3) visit(materials, -1, start, Math.floor((end - start) / 3) * 3);
+    return;
+  }
+  for (let i = 0; i < g.groups.length; i++) {
+    const group = g.groups[i];
+    const mat = materials[group.materialIndex!];
+    if (!mat?.visible) continue;
+    const first = Math.max(start, group.start);
+    const count = Math.min(end, group.start + group.count) - first;
+    if (count >= 3) visit(mat, i, first, Math.floor(count / 3) * 3);
+  }
+}
+
+function separatePositions(m: THREE.Material) {
+  const s = m as Surface;
+  return !!(s.positionNode || s.displacementMap || s.castShadowPositionNode);
+}
+
+// Ordinary groups share one BLAS. Different displacement graphs may move
+// a shared vertex to different places. Partition those draws by material,
+// retaining the original Mesh for skinning, callbacks and motion identity.
+export type PositionGroup = { owner: {id:number}; draws: DrawSection[] };
+export class PositionGroups {
+  private keys = new WeakMap<THREE.Mesh,WeakMap<THREE.Material,{id:number}>>();
+  // RayUpdates only uses the number as a JS Map key. Reserve negative
+  // ranges for groups, disjoint from the ordinary Object3D.id ranges.
+  private next = -1;
+
+  split(mesh: THREE.Mesh) {
+    if (!Array.isArray(mesh.material) || mesh.geometry.groups.length < 2 ||
+        !mesh.material.some(m=>m?.visible && separatePositions(m))) return;
+    const groups = new Map<THREE.Material | undefined,PositionGroup>();
+    drawSections(mesh,(material,group,start,count)=>{
+      const separate = separatePositions(material) ? material : undefined;
+      let batch = groups.get(separate);
+      if (!batch) {
+        const owner = separate ? this.key(mesh,material) : mesh;
+        groups.set(separate,batch={owner,draws:[]});
+      }
+      batch.draws.push({material,group,start,count});
+    });
+    if (groups.size>1) return groups;
+  }
+
+  private key(mesh:THREE.Mesh, material:THREE.Material) {
+    let entries = this.keys.get(mesh);
+    if (!entries) this.keys.set(mesh,entries=new WeakMap());
+    let key = entries.get(material);
+    if (!key) entries.set(material,key={id:this.next--});
+    return key;
+  }
+}
+
+const indexBounds = new WeakMap<THREE.BufferAttribute, { version: number; max: number }>();
+
+export function geometryIssue(mesh: THREE.Mesh) {
+  const g = mesh.geometry, p = g.getAttribute("position"), index = g.index;
+  if (g.indirect) return "indirect-draw";
+  if ((mesh as THREE.BatchedMesh).isBatchedMesh) return "batched-mesh";
+  if (mesh instanceof THREE.InstancedMesh && instanceMorphIssue(mesh)) return "instanced-morph";
+  if (mesh instanceof THREE.SkinnedMesh && (!mesh.skeleton || !g.hasAttribute("skinIndex") ||
+      !g.hasAttribute("skinWeight"))) return "skin-attributes";
+  if (!(p instanceof THREE.BufferAttribute || p instanceof THREE.InterleavedBufferAttribute) || p.itemSize !== 3 ||
+      p instanceof THREE.StorageBufferAttribute || p instanceof THREE.InstancedBufferAttribute ||
+      p.count < 3 || !Number.isInteger(p.count)) return "position-attribute";
+  if (!index) return;
+  if (index.itemSize !== 1 || index instanceof THREE.StorageBufferAttribute ||
+      !(index.array instanceof Uint16Array || index.array instanceof Uint32Array)) return "index-format";
+  // Reject corrupt BLAS inputs before uploading. One scan per static upload.
+  let bounds = indexBounds.get(index);
+  if (!bounds || bounds.version !== index.version || index.usage === THREE.DynamicDrawUsage) {
+    let max = 0;
+    for (let i = 0; i < index.count; i++) max = Math.max(max, index.array[i]);
+    bounds = { version: index.version, max };
+    indexBounds.set(index, bounds);
+  }
+  if (bounds.max >= p.count) return "index-out-of-bounds";
+}
+
+export type BlendLayer = "normal" | "node" | "additive" | "multiply" | "subtract" | "custom";
+
+// Keep camera-space overlays and special blend equations on the raster path.
+// Standard meshes have a world-space surface. Emissive effects opt in.
+export function cutout(material: THREE.Material) {
+  const m = material as Surface;
+  return m.alphaTest > 0 || !!m.alphaTestNode || !!m.maskNode || m.alphaHash || !!m.wireframe ||
+    (m.alphaToCoverage && !m.transparent);
+}
+
+// Shadow-only masks also require non-opaque BLAS candidates. They must
+// never turn an opaque camera draw into an alpha-tested draw.
+export function rayCutout(material: THREE.Material) {
+  const m = material as Surface;
+  return cutout(material) || !!(m.maskShadowNode || m.castShadowNode);
+}
+
+export function nodeCoverage(m: Surface) {
+  return !!(m.maskNode || m.alphaTestNode || ((m.alphaTest > 0 || m.alphaHash || m.alphaToCoverage || m.transparent || m.blending === THREE.CustomBlending) && (m.opacityNode || m.colorNode || m.fragmentNode || m.outputNode)));
+}
+
+export function transmits(material: THREE.Material) {
+  const m = material as Surface;
+  return m.transmission > 0 || !!m.transmissionNode;
+}
+
+export function blendLayer(object: THREE.Object3D, material: THREE.Material, proxy = false, world = false): BlendLayer | undefined {
+  const m = material as Surface;
+  if ((!m.transparent && !proxy && m.blending !== THREE.CustomBlending) || !m.depthTest || !m.colorWrite || m.stencilWrite || m.polygonOffset ||
+      transmits(m) || (m.premultipliedAlpha && m.outputNode)) return;
+  // Line2 implements coverage and the optional opaque background read
+  // inside its shader. Secondary segments use analytic coverage.
+  if (proxy && material instanceof THREE.Line2NodeMaterial && material.blending === THREE.NoBlending) return "node";
+  // A ray has a single coverage sample. Keep the sprite's opacity and
+  // alpha test at that sample. MSAA smoothing belongs to the camera pass.
+  if (m.alphaToCoverage && !proxy && !(object instanceof THREE.Mesh)) return;
+  // Three premultiplies the output itself, then switches the source
+  // factor to One. Here the hit still contains straight radiance.
+  const normal = m.opacityNode || m.colorNode || m.fragmentNode || m.outputNode ? "node" : "normal";
+  if (m.blending === THREE.NormalBlending) return normal;
+  if (!proxy && !effectSettings(object,m,world)) return;
+  if (m.blending === THREE.AdditiveBlending) return "additive";
+  if (m.premultipliedAlpha && m.blending === THREE.MultiplyBlending) return "multiply";
+  if (m.premultipliedAlpha && m.blending === THREE.SubtractiveBlending) return "subtract";
+  if (m.blending === THREE.CustomBlending && m.blendEquation === THREE.AddEquation &&
+      m.blendSrc === (m.premultipliedAlpha ? THREE.OneFactor : THREE.SrcAlphaFactor)) {
+    if (m.blendDst === THREE.OneFactor) return "additive";
+    if (m.blendDst === THREE.OneMinusSrcAlphaFactor) return normal;
+  }
+  if (customBlendCode(m) !== undefined) return "custom";
+}
+
+export function materialIssue(material: THREE.Material, bounce: boolean, decal?: Decal, preparedPosition = false,
+    layer?: BlendLayer, billboard = false) {
+  const m = material as Surface;
+  if (m.positionNode && !preparedPosition) return "positionNode";
+  if (m.vertexNode && !billboard) return "vertexNode";
+  if (m.geometryNode) return "geometryNode";
+  if (m.depthNode) return "depthNode";
+  if (m.displacementMap && !preparedPosition) return "displacementMap";
+  if (!bounce && transmits(m)) return "transmission";
+  if (decal && !bounce) return "decal-visibility";
+  if (decal && (transmits(m) || m.blending !== THREE.NormalBlending)) return "decal-blending";
+  const transparentGlass = transmits(m) && m.transparent && m.depthTest && m.colorWrite &&
+    !m.premultipliedAlpha && !m.stencilWrite && m.blending === THREE.NormalBlending;
+  if (m.blending === THREE.CustomBlending && !layer && !decal) return "custom-blend";
+  if (m.transparent && !decal && !layer && !transparentGlass) return "transparent";
+  if (!m.depthWrite && !decal && !layer && !transparentGlass) return "depthWrite";
+  if (cutout(m)) {
+    if (m.fragmentNode) return "custom-alpha";
+  }
+}
+
+export function needsSections(g: THREE.BufferGeometry, start: number, count: number, material: THREE.Material) {
+  return start !== 0 || count !== (g.index?.count ?? g.getAttribute("position").count) || rayCutout(material);
+}
+
+// The lower bits of the TLAS mask are common to the whole object. Glass in a
+// mixed BLAS is a candidate so that shadow/AO rays can pass through that group.
+export function sectionPacket(g: THREE.BufferGeometry, parts: DrawSection[], mixedGlass: boolean, previous?: Uint32Array) {
+  if (parts.length === 1 && !parts[0].layer && !parts[0].discards && !needsSections(g, parts[0].start, parts[0].count, parts[0].material)) return;
+  // Published packets are immutable. Their identity can safely participate in
+  // a retained slot's dependencies, even across an abandoned gather.
+  const size = parts.length * 3;
+  let packet = previous?.length === size ? previous : new Uint32Array(size);
+  const mixed = parts.some(part => !part.decal);
+  for (let i = 0; i < parts.length; i++) {
+    const { material, start, count, decal, layer } = parts[i];
+    const flags = Number(!!layer || parts[i].discards || (decal && mixed) || rayCutout(material) || (mixedGlass && transmits(material)));
+    if (packet === previous) {
+      if (packet[i*3] === start && packet[i*3+1] === count && packet[i*3+2] === flags) continue;
+      packet = previous.slice();
+    }
+    packet[i*3] = start;
+    packet[i*3+1] = count;
+    packet[i*3+2] = flags;
+  }
+  return packet;
+}

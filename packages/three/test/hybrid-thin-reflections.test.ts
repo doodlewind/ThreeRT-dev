@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { planRayGrid } from "../src/hybrid-options.ts";
+import { planRayGrid } from "../src/hybrid/settings/options.ts";
 import * as T from "three/webgpu";
-import { NormalMaterials } from "../src/hybrid-prepass.ts";
+import { NormalMaterials } from "../src/hybrid/raster/prepass.ts";
 import { shadersOf } from "./view-program.ts";
 
 test("the rays of the receivers trace panes too and share one material program with them",()=>{

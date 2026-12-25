@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { planRayGrid } from "../src/hybrid-options.ts";
+import { planRayGrid } from "../src/hybrid/settings/options.ts";
 import * as THREE from "three/webgpu";
-import { VisibilityPipelines, type Entry } from "../src/hybrid-pipelines.ts";
-import type { EffectShader } from "../src/hybrid-view-shaders.ts";
-import { HitTextures } from "../src/hybrid-surface.ts";
-import { BounceMaterials } from "../src/hybrid-bounce.ts";
-import { ViewParams } from "../src/hybrid-view.ts";
+import { VisibilityPipelines } from "../src/hybrid/pipelines.ts";
+import type { Entry } from "../src/hybrid/view/program.ts";
+import type { EffectShader } from "../src/hybrid/view-shaders.ts";
+import { HitTextures } from "../src/hybrid/scene/surface.ts";
+import { BounceMaterials } from "../src/hybrid/tracing/bounce.ts";
+import { ViewParams } from "../src/hybrid/view/view.ts";
 import { shadersOf } from "./view-program.ts";
 
 Object.assign(globalThis, { GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 } });

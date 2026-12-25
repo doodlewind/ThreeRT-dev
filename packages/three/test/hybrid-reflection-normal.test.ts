@@ -1,9 +1,9 @@
-import { surfaceLayout } from "../src/hybrid-gbuffer.ts";
+import { surfaceLayout } from "../src/hybrid/view/gbuffer.ts";
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import * as T from "three/webgpu";
 import { positionWorld, vec3 } from "three/tsl";
-import { NormalMaterials } from "../src/hybrid-prepass.ts";
+import { NormalMaterials } from "../src/hybrid/raster/prepass.ts";
 
 
 test("the reflection attachment coexists with vertex motion, shadow origins and moving roughness", () => {

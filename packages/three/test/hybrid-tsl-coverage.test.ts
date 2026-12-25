@@ -14,10 +14,10 @@ import {
   viewportTexture,
   wgslFn,
 } from "three/tsl";
-import { BounceMaterials, missingCoverage } from "../src/hybrid-bounce.ts";
-import { HybridInspector } from "../src/hybrid-diagnostics.ts";
+import { BounceMaterials, missingCoverage } from "../src/hybrid/tracing/bounce.ts";
+import { HybridInspector } from "../src/hybrid/materials/diagnostics.ts";
 import { compileNodeMaterial } from "../src/tsl.ts";
-import { ViewParams } from "../src/hybrid-view.ts";
+import { ViewParams } from "../src/hybrid/view/view.ts";
 
 function materials(visibilityOnly = false) {
   const hits = new BounceMaterials(

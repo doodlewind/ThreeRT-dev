@@ -6,8 +6,8 @@ import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { rayTracingOptions, type RayTracingOptions } from "../packages/three/src/hybrid-options.ts";
-import type { HybridSetting } from "../packages/three/src/hybrid-settings.ts";
+import { rayTracingOptions, type RayTracingOptions } from "../packages/three/src/hybrid/settings/options.ts";
+import type { HybridSetting } from "../packages/three/src/hybrid/settings/settings.ts";
 import type { RendererPreference } from "../runtime/js/core/capabilities.ts";
 import { checkScriptOutput, entryRoot, isPage, viteProject, withViteEntry, type EntryBundler, type ViteEntry } from "./hybrid-vite.ts";
 import { rendererEntry } from "./renderer-entry.ts";

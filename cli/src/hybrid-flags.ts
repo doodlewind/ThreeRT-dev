@@ -1,4 +1,4 @@
-import type { HybridSetting } from "../../packages/three/src/hybrid-settings.ts";
+import type { HybridSetting } from "../../packages/three/src/hybrid/settings/settings.ts";
 
 // Keep the public CLI spelling and the build tool's field mapping together.
 export const hybridValueFlags = {

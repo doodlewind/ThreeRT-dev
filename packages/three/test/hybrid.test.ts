@@ -2,14 +2,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as THREE from "three/webgpu";
 import { createHybridPass, enableHybridRayTracing, rayTracingOptions, renderRasterView } from "@threert/three/hybrid";
-import { RayGeometry } from "../src/hybrid-geometry.ts";
-import { CHANGED, InstanceTracker } from "../src/hybrid-instances.ts";
-import { HitNormals } from "../src/hybrid-normals.ts";
-import { reflectionWGSL } from "../src/hybrid-reflections.ts";
-import { historyAttachment } from "../src/hybrid-reconstruction.ts";
-import { rayBudget, samplingWGSL, tally } from "../src/hybrid-sampling.ts";
-import { MotionTable } from "../src/hybrid-motion.ts";
-import { HitCorners, Rows } from "../src/hybrid-surface.ts";
+import { RayGeometry } from "../src/hybrid/scene/geometry.ts";
+import { CHANGED, InstanceTracker } from "../src/hybrid/scene/instances.ts";
+import { HitNormals } from "../src/hybrid/scene/normals.ts";
+import { reflectionWGSL } from "../src/hybrid/tracing/reflections.ts";
+import { historyAttachment } from "../src/hybrid/upscaling/reconstruction.ts";
+import { rayBudget, samplingWGSL, tally } from "../src/hybrid/view/sampling.ts";
+import { MotionTable } from "../src/hybrid/view/motion.ts";
+import { HitCorners } from "../src/hybrid/scene/surface.ts";
+import { Rows } from "../src/hybrid/graph/rows.ts";
 
 test("HDR history takes only the resolved linear beauty, regardless of depth or attachment order", () => {
   const target = new THREE.RenderTarget(16, 12, { type: THREE.HalfFloatType, count: 2, samples: 4,

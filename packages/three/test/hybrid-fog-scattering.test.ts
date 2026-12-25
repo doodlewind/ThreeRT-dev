@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as T from "three/webgpu";
-import { HitMedia } from "../src/hybrid-media.ts";
-import { ViewParams } from "../src/hybrid-view.ts";
+import { HitMedia } from "../src/hybrid/materials/media.ts";
+import { ViewParams } from "../src/hybrid/view/view.ts";
 import { shadersOf } from "./view-program.ts";
 
 test("optional fog scattering only applies to exponential fog, within its range", () => {

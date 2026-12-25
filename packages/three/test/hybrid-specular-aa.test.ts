@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
 import { texture, vec3 } from "three/tsl";
-import { SpecularAA, specularMap } from "../src/hybrid-specular-aa.ts";
-import { checkHybridOptions } from "../src/hybrid-options.ts";
-import { createReceiver } from "../src/hybrid-receiver.ts";
+import { SpecularAA, specularMap } from "../src/hybrid/raster/specular-aa.ts";
+import { checkHybridOptions } from "../src/hybrid/settings/options.ts";
+import { createReceiver } from "../src/hybrid/view/receiver.ts";
 
 test("specular sampling follows the actual grid, including independent axes", () => {
   assert.throws(() => checkHybridOptions({ specularAA: 1 as unknown as boolean }), /specularAA/);

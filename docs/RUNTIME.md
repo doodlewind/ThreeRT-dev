@@ -2478,7 +2478,7 @@ source under ThreeRT for Android 0.4.0, which sets `THREERT_PIPELINE_CACHE` and 
 ## Android (Adreno): a traced three.js page at a steady 30 fps
 
 A `"hybrid"` project on a handheld is a three.js page whose shadows, occlusion and one bounce of light are traced
-(`packages/three/src/hybrid*.ts`; the options that make it fast are in [webgpu/HYBRID.md](../webgpu/HYBRID.md),
+(`packages/three/src/hybrid`; the options that make it fast are in [webgpu/HYBRID.md](../webgpu/HYBRID.md),
 "Large scenes on mobile GPUs"). This is what the client around it has to do on an Adreno 740 (AYN Thor, Android 13,
 driver 0676.53), found with EdinburghRT (5.1 million triangles) and an action game with 44 effects. All of it is
 native code under `android/native/src` or Java beside `RuntimeSurface`.

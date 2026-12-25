@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as d from "typegpu/data";
-import { array, f32, mat3x3f, mat4x4f, struct, Struct, u32, vec2f, vec2u, vec3f, vec4f, vec4u, type Type } from "../src/hybrid-struct.ts";
-import * as view from "../src/hybrid-view.ts";
+import { array, f32, mat3x3f, mat4x4f, struct, Struct, u32, vec2f, vec2u, vec3f, vec4f, vec4u, type Type } from "../src/hybrid/graph/struct.ts";
+import * as view from "../src/hybrid/view/view.ts";
 
 // Another implementation of the layout rules, made from the same fields.
 function twin(type: Type): d.AnyWgslData {

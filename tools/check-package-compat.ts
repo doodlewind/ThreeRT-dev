@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { Script, createContext } from "node:vm";
 import { packageHybrid, type PackageLighting } from "../android/catalog/hybrid-package.ts";
-import { qualityNames } from "../packages/three/src/hybrid-quality.ts";
+import { qualityNames } from "../packages/three/src/hybrid/settings/quality.ts";
 
 export function checkPackageCompatibility(source: string, file: string, released = false) {
   const script = new Script(source, { filename: "three-hybrid.js" });

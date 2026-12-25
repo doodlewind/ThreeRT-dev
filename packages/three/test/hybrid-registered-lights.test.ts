@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
 import { SunLight } from "three/addons/lights/SunLight.js";
-import { isDirectLight, LightWriter, MaterialLights, ShadowLayers } from "../src/hybrid-lights.ts";
+import { isDirectLight, LightWriter, MaterialLights, ShadowLayers } from "../src/hybrid/lights/lights.ts";
 import { lights, positionWorld, texture, uniform, vec3 } from "three/tsl";
-import { LightingSelection, RegisteredLights } from "../src/hybrid-node-lights.ts";
-import { mutePrepassCallbacks } from "../src/hybrid-prepass.ts";
+import { LightingSelection, RegisteredLights } from "../src/hybrid/materials/node-lights.ts";
+import { mutePrepassCallbacks } from "../src/hybrid/raster/prepass.ts";
 import { compileNodeMaterial } from "../src/tsl.ts";
-import { Light, ViewParams } from "../src/hybrid-view.ts";
+import { Light, ViewParams } from "../src/hybrid/view/view.ts";
 
 const frame = {
   object: null,

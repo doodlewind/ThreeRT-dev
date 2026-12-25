@@ -1,7 +1,7 @@
 // The renderer, authoring tools and installed players can all be different ages.
 // This is the format-1 package boundary. See docs/HYBRID-PACKAGES.md.
-import { qualityProfiles, qualitySamples, type RayTracingQuality } from "../../packages/three/src/hybrid-quality.ts";
-import { type hybridChoices, hybridSettingError, type HybridSetting } from "../../packages/three/src/hybrid-settings.ts";
+import { qualityProfiles, qualitySamples, type RayTracingQuality } from "../../packages/three/src/hybrid/settings/quality.ts";
+import { type hybridChoices, hybridSettingError, type HybridSetting } from "../../packages/three/src/hybrid/settings/settings.ts";
 
 type Values = Record<string, string | number | boolean>;
 

@@ -1,0 +1,342 @@
+// What the camera pass takes from the rays. Three draws the picture with its own materials, and this context of node
+// overrides gives them the traced shadows, occlusion and indirect light in place of what Three would have computed.
+import * as THREE from "three/webgpu";
+import { context, Fn, float, int, ivec2, mix, normalWorld, normalWorldGeometry, output, reflectVector, screenCoordinate, textureLoad, uniform, vec3, vec4 } from "three/tsl";
+import type { FogLight } from "../lighting/fog-light.ts";
+import type { RayGrid } from "../settings/options.ts";
+import { directLights } from "../lights/highlights.ts";
+import type { LightLoops } from "../lights/light-loop.ts";
+import type { DirectLight, LightWriter } from "../lights/lights.ts";
+import type { HitMedia } from "../materials/media.ts";
+import type { MeshletVelocity } from "./meshlet.ts";
+import { KeepLookup } from "./overrides.ts";
+import type { PaneReflections } from "./panes.ts";
+import { mapRadiance, ownsEnvironment, replaceRadiance, untracedEnvironment } from "../view/receiver.ts";
+import type { Surface } from "../scene/sections.ts";
+import type { ShadowColor } from "../lighting/shadow-color.ts";
+import type { SkyTint } from "./sky-tint.ts";
+import type { SpecularAA } from "./specular-aa.ts";
+import { leanVaryings } from "./varyings.ts";
+import type { VisibilityVariant } from "../view/program.ts";
+import { flow, mapSkips, skippableMap, type Builder, type Context, type SkipsMap } from "../../three-compat.ts";
+
+export function acceptsLighting(material: THREE.Material) {
+  return (
+    !material.transparent &&
+    !(material as THREE.MeshBasicMaterial).isMeshBasicMaterial &&
+    !(material as THREE.MeshBasicNodeMaterial).isMeshBasicNodeMaterial
+  );
+}
+
+/** Whether a draw needs shadow maps beside the traced shadows. */
+export function separateShadows(object: THREE.Object3D, material: THREE.Material, receives: boolean) {
+  return object.receiveShadow && (!receives || !acceptsLighting(material) || !!(material as Surface).lightsNode);
+}
+
+// Three resolves shadow overrides while building shaders. Cached draws skip it.
+// Remember reads for the whole lifetime of the cached shaders, including
+// frames when the affected mesh is hidden. Invalidate on either transition.
+class ShadowContext {
+  readonly node: Context;
+  private enabled = false;
+  private used = false;
+
+  constructor(make: (rasterShadows: () => boolean) => Context) {
+    this.node = make(() => {
+      this.used = true;
+      return this.enabled;
+    });
+  }
+
+  update(enabled: boolean) {
+    if (this.enabled === enabled) return;
+    this.enabled = enabled;
+    if (this.used) {
+      this.node.needsUpdate = true;
+      this.used = false;
+    }
+  }
+}
+
+// Selection can change with the camera even when the receiver is static.
+// r188 refreshes only shared uniforms on otherwise unchanged draws.
+const shadowSlot = () => uniform(-1, "int").setGroup(THREE.TSL.renderGroup);
+
+type Overrides = Map<THREE.Node, (b: Builder) => THREE.Node>;
+
+/** What a renderer has been set up with. */
+export interface CameraLightingSetup {
+  /** Shadows and occlusion, then the diffuse and the specular light. */
+  outputs: readonly THREE.Texture[];
+  shadowColor: ShadowColor;
+  fog: FogLight;
+  panes: PaneReflections;
+  skyTint: SkyTint;
+  media: HitMedia;
+  writer: LightWriter;
+  loops?: LightLoops;
+  grid: RayGrid;
+  shadows: boolean;
+  occlusion: boolean;
+  diffuse: boolean;
+  specular: boolean;
+  /** Varyings that visible triangles do without. */
+  lean: boolean;
+  diffuseVisibility: THREE.Node<"float">;
+  specularVisibility: THREE.Node<"float">;
+  /** Whether the rays have light for a draw. */
+  receives(object: THREE.Object3D, material: THREE.Material): boolean;
+  batch(object: THREE.Object3D): ReturnType<Parameters<MeshletVelocity["install"]>[1]>;
+}
+
+/** What a frame brings with it. */
+export interface CameraLightingFrame {
+  /** The application's own context. */
+  original: Context;
+  /** The lights with a traced shadow, and all that can get one. */
+  lights: readonly DirectLight[];
+  candidates: readonly DirectLight[];
+  variant: VisibilityVariant;
+  /** Rays that miss see the environment. */
+  environment: boolean;
+  /** One draw can hold surfaces with and without light from the rays. */
+  mixed: boolean;
+  meshlets: boolean;
+  directSpecular: boolean;
+  specularAA?: SpecularAA;
+  velocity?: MeshletVelocity;
+}
+
+/** Raster shadow maps and application overrides bind each lamp in the graph.
+ * Otherwise a uniform selects its layer, and lamps can trade places freely. */
+export function routesShadows(original: Context) {
+  return !flow(original).overrideNodes;
+}
+
+export class CameraLighting {
+  private readonly setup: CameraLightingSetup;
+  private contexts?: { traced: ShadowContext; raster: ShadowContext };
+  private slots?: ReturnType<typeof shadowSlot>[];
+  private previous?: Context;
+  private key = "";
+  private lights: readonly DirectLight[] = [];
+  private mixed = false;
+  /** While the camera pass draws. */
+  drawing = false;
+
+  constructor(setup: CameraLightingSetup) {
+    this.setup = setup;
+  }
+
+  // A light with a layer needs no shadow map for the surfaces that read the layer.
+  private readonly skipsMap: SkipsMap = (light, { object, material }) =>
+    this.drawing && !this.mixed && this.lights.includes(light as DirectLight) && !!object && !!material &&
+    acceptsLighting(material) && this.setup.receives(object, material);
+
+  /** For surfaces that need the shadow maps. */
+  get raster() {
+    return this.contexts!.raster.node;
+  }
+
+  /** The context for the frame. `rasterShadows` tells whether the application has shadow maps. */
+  update(frame: CameraLightingFrame, rasterShadows: boolean) {
+    const { original, variant, candidates } = frame;
+    this.lights = frame.lights;
+    this.mixed = frame.mixed;
+    // Moving a car or switching on a lamp can change the set every frame.
+    // Route visibility by uniform: a light without a layer has its shadow
+    // map, or its base colour if the application uses none.
+    const routed = candidates.length > 0 && frame.lights.length > 0 && routesShadows(original);
+    const lights = routed ? candidates : frame.lights;
+    const poses = frame.velocity?.finish();
+    const key = [
+      original.version, frame.environment, this.setup.media.cameraCount, variant.scattering, variant.thinReflections, variant.colored,
+      variant.interleavedGI, routed, poses?.id, frame.meshlets, frame.mixed, !!frame.specularAA, frame.directSpecular, ...lights.map(light => light.id),
+    ].join();
+    if (!this.contexts || original !== this.previous || this.key !== key) {
+      this.build(frame, this.setup.shadows ? lights.slice() : [], routed, !!poses);
+      this.key = key;
+      this.previous = original;
+    }
+    this.slots?.forEach((slot, i) => { slot.value = frame.lights.indexOf(candidates[i]); });
+    this.contexts!.traced.update(rasterShadows);
+    this.contexts!.raster.update(rasterShadows);
+    return this.contexts!.traced.node;
+  }
+
+  // Context sources in r188 supply incident light and its coverage.
+  // Retain the material BRDF and any application-provided lighting.
+  private build(frame: CameraLightingFrame, lights: readonly DirectLight[], routed: boolean, moves: boolean) {
+    const { setup } = this, { variant, specularAA: aa } = frame, sparse = variant.interleavedGI;
+    const hooks = flow(frame.original);
+    const receiver = frame.mixed ? uniform(0).onObjectUpdate(({ object, material }) =>
+      setup.receives(object!, material!) ? 1 : 0).greaterThan(0) : null;
+    const accepts = (b: Builder) => acceptsLighting(b.material) && (!!receiver || setup.receives(b.object, b.material));
+    const [mask, diffuse, specular] = setup.outputs.map(t => textureLoad(t, ivec2(screenCoordinate)));
+    const surface = { receiver, accepts, mask };
+
+    this.slots = routed ? lights.map(shadowSlot) : undefined;
+    const shadows = this.shadowOverrides(frame, lights, surface);
+    const indirect = indirectLight(hooks, surface, frame.environment);
+    const { diffuseVisibility, specularVisibility } = setup;
+    const make = (rasterShadows: () => boolean) => {
+      const overrides = shadows.create(hooks.overrideNodes as Overrides | undefined, rasterShadows);
+      if (moves) frame.velocity!.install(overrides, object => setup.batch(object));
+      return context({
+        ...hooks,
+        ...((shadows.used || moves) && { overrideNodes: overrides }),
+        ...(aa && { getTextureGradient: aa.getTextureGradient }),
+        ...(setup.occlusion && !sparse && { ao: indirect.occlusion }),
+        ...(setup.diffuse && !sparse && { indirectDiffuse: indirect.diffuse(diffuse.rgb.mul(diffuseVisibility)) }),
+        ...(sparse && {
+          indirectDiffuse: indirect.diffuse(diffuse.rgb.mul(diffuseVisibility, relief)),
+          indirectSpecular: indirect.openGloss(diffuse.rgb, setup.skyTint),
+        }),
+        ...(setup.specular && { indirectSpecular: indirect.specular(specular.rgb.mul(specularVisibility)) }),
+        getOutput: this.composition(frame, hooks.getOutput, merged =>
+          shadows.used && merged !== overrides ? shadows.create(merged as Overrides, rasterShadows) : undefined),
+      });
+    };
+    this.contexts = { traced: new ShadowContext(make), raster: new ShadowContext(make) };
+  }
+
+  /** Puts the traced shadows in place of Three's, and finds its lights a loop or a highlight of their own size. */
+  private shadowOverrides(frame: CameraLightingFrame, lights: readonly DirectLight[], { accepts, receiver, mask }: Receivers) {
+    const { shadowColor, writer, loops } = this.setup, { slots, skipsMap } = this;
+    const { variant: { colored }, specularAA: aa, directSpecular } = frame;
+    const received = (b: Builder, factor: THREE.Node<"vec3">) => {
+      const m = b.material as THREE.Material & { receivedShadowNode?: (v: THREE.Node<"vec3">) => THREE.Node<"vec3"> };
+      return typeof m.receivedShadowNode === "function" ? vec3(m.receivedShadowNode(factor)) : factor;
+    };
+    const direct = { radius: writer.finiteLightSpecular ? writer.defaultRadius : undefined, visible: directSpecular, filter: aa };
+    const highlights = !!aa || !directSpecular || !!loops || direct.radius !== undefined;
+    const loop = loops && {
+      of: (list: THREE.LightsNode) => loops.of(list),
+      shadow: (b: Builder, slot: THREE.Node<"int">) => {
+        if (!lights.length || !accepts(b)) return vec3(1);
+        const energy = slot.lessThan(int(0)).select(vec3(1), received(b, shadowColor.ofSlot(slot, mask, colored)));
+        return receiver ? receiver.select(energy, vec3(1)) : energy;
+      },
+      solid: (b: Builder) => !receiver && accepts(b),
+    };
+    const lean = this.setup.lean ? leanVaryings : undefined;
+
+    // Shadow nodes are allocated lazily by Three. Resolve at build
+    // time without mutating lights shared with other cameras.
+    const create = (entries: Overrides | undefined, rasterShadows: () => boolean): Overrides => new class extends Map<THREE.Node, (b: Builder) => THREE.Node> {
+      override get(node: THREE.Node) {
+        const known = super.get(node);
+        if (known !== undefined) return known;
+        const resolve = lean?.get(node) ?? this.light(node) ?? this.shadow(node);
+        if (resolve) this.set(node, resolve);
+        return resolve;
+      }
+
+      private light(node: THREE.Node) {
+        if (!highlights || !(node instanceof THREE.LightsNode)) return;
+        // Comparing a shadow map needs uniform control flow.
+        return (b: Builder): THREE.Node => new KeepLookup(
+          directLights(b, node, { ...direct, loop: loop && !rasterShadows() ? loop : undefined }),
+          entries => create(entries as Overrides, rasterShadows));
+      }
+
+      private shadow(node: THREE.Node) {
+        const shadow = node as THREE.Node & { isShadowNode?: boolean; light: DirectLight };
+        if (!shadow.isShadowNode) return;
+        const i = lights.indexOf(shadow.light);
+        return (b: Builder) => {
+          // Asking makes the material depend on the application's switch.
+          const fallback = () => rasterShadows() ? node as THREE.Node<"vec3"> : vec3(1);
+          if (i < 0 || !accepts(b)) return fallback();
+          const slot = slots?.[i];
+          let energy = received(b, slot ? shadowColor.ofSlot(slot, mask, colored) : shadowColor.ofLight(i, mask, colored));
+          if (!slot && !receiver) return energy;
+          const map = fallback();
+          if (slot) {
+            if (map === node) {
+              mapSkips.add(skipsMap);
+              skippableMap(node);
+            }
+            energy = slot.lessThan(int(0)).select(map, energy);
+          }
+          return receiver ? receiver.select(energy, map) : energy;
+        };
+      }
+    }(entries);
+    return { create, used: lights.length > 0 || highlights || !!lean };
+  }
+
+  /** The last step of a material: what lies between the surface and the camera. */
+  private composition({ variant }: CameraLightingFrame, own: ((input: THREE.Node<"vec4">, builder: Builder) => THREE.Node<"vec4">) | undefined,
+    relookup: (merged: unknown) => Overrides | undefined) {
+    const { media, grid, fog, panes, specularVisibility } = this.setup;
+    return (input: THREE.Node<"vec4">, builder: Builder) => {
+      // A nested material context copies the map and loses lazy lookup.
+      const merged = builder.context.overrideNodes;
+      const lookup = merged && relookup(merged);
+      if (lookup) builder.context.overrideNodes = lookup;
+      const material = builder.material as THREE.MeshStandardMaterial & THREE.MeshStandardNodeMaterial;
+      const { object, camera } = builder, ortho = camera instanceof THREE.OrthographicCamera;
+      const pane = variant.thinReflections && panes.accepts(object, material);
+      let color = pane ? panes.composite(input, material, grid.reflection === 2, ortho, specularVisibility) : input;
+      color = media.camera(color, object, material, camera);
+      if (variant.scattering && object instanceof THREE.Mesh && !object.userData.threeRTComposite)
+        color = fog.composite(color, material, grid.shadow === 2, ortho);
+      const result = own ? own(color, builder) : color;
+      // Three resolves the shared output variable *before* getOutput.
+      // With a custom outputNode, Three itself performs this write.
+      if (builder.renderer.getMRT() && !material.outputNode && result !== input) output.assign(result);
+      return result;
+    };
+  }
+
+  dispose() {
+    mapSkips.delete(this.skipsMap);
+    this.contexts = this.slots = this.previous = undefined;
+    this.lights = [];
+  }
+}
+
+interface Receivers {
+  /** Per draw, where one shader serves surfaces with and without light from the rays. */
+  receiver: THREE.Node<"bool"> | null;
+  accepts(b: Builder): boolean;
+  /** The visibility of the first lights, and the share of the sky that is open. */
+  mask: THREE.Node<"vec4">;
+}
+
+// The rays know the geometric normal. Outdoors the light comes from above: let a normal map lean into it.
+const relief = normalWorld.y.sub(normalWorldGeometry.y).mul(0.6).add(1).clamp(0.4, 1.6);
+
+/** Light from the rays for each lobe. Rays include all of its indirect light, so each has one source.
+ * Three keeps any receiver with an environment they can't see. */
+function indirectLight(hooks: ReturnType<typeof flow>, { receiver, accepts, mask }: Receivers, environment: boolean) {
+  const traced = (b: Builder) => accepts(b) && !ownsEnvironment(b.material, untracedEnvironment(b.scene, environment));
+  const source = <N extends "float" | "vec4">(node: (b: Builder) => THREE.Node<N>) => Fn(b => node(b as unknown as Builder))() as unknown as THREE.Node<N>;
+  const ao = hooks.ao ?? float(1);
+  return {
+    occlusion: source<"float">(b => accepts(b) ? ao.mul(receiver ? receiver.select(mask.a, float(1)) : mask.a) : ao),
+    diffuse: (rays: THREE.Node<"vec3">) => source<"vec4">(b => {
+      const base = hooks.indirectDiffuse ?? vec4(0);
+      if (!traced(b)) return base;
+      const value = vec4(base.rgb.add(rays), 1);
+      return receiver ? receiver.select(value, base) : value;
+    }),
+    specular: (rays: THREE.Node<"vec3">) => source<"vec4">(b => {
+      if (traced(b)) replaceRadiance(b as unknown as THREE.NodeBuilder, rays, receiver?.select(float(1), float(0)));
+      return hooks.indirectSpecular ?? vec4(0);
+    }),
+    // A gloss keeps the environment map where the interleaved rays saw the sky, in the sky's colour, and has the
+    // light of the surroundings in place of the rest.
+    openGloss: (surroundings: THREE.Node<"vec3">, sky: SkyTint) => source<"vec4">(b => {
+      if (environment && traced(b)) {
+        const tint = sky.at(reflectVector), around = surroundings.div(Math.PI);
+        mapRadiance(b as unknown as THREE.NodeBuilder, incoming => {
+          const lit = mix(around, incoming.mul(tint), mask.a);
+          return receiver ? receiver.select(lit, incoming) : lit;
+        });
+      }
+      return hooks.indirectSpecular ?? vec4(0);
+    }),
+  };
+}

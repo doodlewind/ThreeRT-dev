@@ -2,12 +2,18 @@
 // r187 integration points absent from the public types. Keep feature tests
 // here so a changed Three implementation can decline an optional operation.
 import * as T from "three/webgpu";
-import type { ReconstructionAPI } from "./hybrid-reconstruction.ts";
+import type { JointDenoiser, Upscaler } from "./hybrid/settings/options.ts";
 
 // A shader builder can throw a full source dump or a non-Error value.
 export function failureDetail(cause: unknown, limit = 240) {
   const detail = cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "unexpected error";
   return detail.replace(/\s+/g, " ").slice(0, limit);
+}
+
+// Keep one bounded, single-line cause in reports even if a third-party
+// shader builder throws the full source text or a non-Error value.
+export function failureMessage(stage: string, cause: unknown): string {
+  return stage + ": " + failureDetail(cause);
 }
 
 export type Analytic = T.AnalyticLightNode<T.Light>;
@@ -86,6 +92,29 @@ export interface NativeWorld {
     count: number,
     outWords: Uint32Array
   ): number;
+}
+
+// Device time is the sum of actual queue batches. A pair of JS submits
+// cannot distinguish GPU work from the time the CPU spends recording it.
+export interface ViewTiming {
+  /** A nested sample returns null. False means timing is unavailable. */
+  begin(): boolean | null;
+  end(): void;
+  /** null while pending, zero for an incomplete sample, negative on failure. */
+  readMs(): number | null;
+}
+
+/** What the host made of a request to reconstruct a view. */
+export type ReconstructionStatus = { method: Exclude<Upscaler, "auto" | "off"> | JointDenoiser; version?: string | null; reason: string | null; input: [number, number] };
+
+export interface ReconstructionAPI {
+  readonly hasOidn: boolean;
+  readonly viewTiming?: ViewTiming;
+  prepareReconstruction(mode: string, iw: number, ih: number, w: number, h: number): ReconstructionStatus;
+  reconstruct(color: GPUTexture, output: GPUTexture, depth: GPUTexture, normals: GPUTexture,
+    velocity: GPUTexture | undefined, movement: GPUBuffer | undefined, specular: GPUTexture | undefined,
+    camera: Float32Array, reflectionSurface?: GPUTexture, materialAlbedo?: GPUTexture): ReconstructionStatus;
+  denoiseHdr(color: GPUTexture, exposure: number): boolean;
 }
 
 export interface RayScene extends ReconstructionAPI {

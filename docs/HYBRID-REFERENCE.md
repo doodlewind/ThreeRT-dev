@@ -1,7 +1,7 @@
 # Hybrid rendering: status and reason values
 
 What `renderer.getHybridStats()`, `pass.stats` and the compatibility report say. How to use the pass is in
-[webgpu/HYBRID.md](../webgpu/HYBRID.md). Types: [hybrid-options.ts](../packages/three/src/hybrid-options.ts).
+[webgpu/HYBRID.md](../webgpu/HYBRID.md). Types: [hybrid/settings/options.ts](../packages/three/src/hybrid/settings/options.ts).
 
 ## `rasterReason`: the whole view was drawn without ray tracing
 

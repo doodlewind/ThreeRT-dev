@@ -8,11 +8,11 @@ import { attribute, billboarding, float, instanceIndex, instancedArray, instance
 import { softParticles } from "three/addons/tsl/utils/SoftParticles.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { Line2 } from "three/addons/lines/webgpu/Line2.js";
-import { ParticlePass, compileParticles, particleDraw } from "../src/hybrid-particles.ts";
-import { compileVolume, volumeShape } from "../src/hybrid-volumes.ts";
-import { effectSettings } from "../src/hybrid-effects.ts";
-import { blendLayer, materialIssue } from "../src/hybrid-sections.ts";
-import { HitNormals } from "../src/hybrid-normals.ts";
+import { ParticlePass, compileParticles, particleDraw } from "../src/hybrid/scene/particles.ts";
+import { compileVolume, volumeShape } from "../src/hybrid/materials/volumes.ts";
+import { effectSettings } from "../src/hybrid/scene/effects.ts";
+import { blendLayer, materialIssue } from "../src/hybrid/scene/sections.ts";
+import { HitNormals } from "../src/hybrid/scene/normals.ts";
 
 function preview() {
   const p=new ParticlePass();

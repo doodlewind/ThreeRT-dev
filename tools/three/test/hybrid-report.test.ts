@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { CoverageTimeline } from "../../../webgpu/entry/timeline.ts";
 import { buildReport, reportHTML } from "../../hybrid-report.ts";
-import type { HybridReport } from "../../../packages/three/src/hybrid-diagnostics.ts";
+import type { HybridReport } from "../../../packages/three/src/hybrid/materials/diagnostics.ts";
 
 test("multiple views, transient problems, changing groups and late fallback survive analysis", () => {
   const timeline = new CoverageTimeline();

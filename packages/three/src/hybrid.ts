@@ -3,14 +3,14 @@
 // This pass supplies visibility to its lighting context from a GPU ray query.
 import * as THREE from "three/webgpu";
 import { nativeBackend, type Draw } from "./three-compat.ts";
-import { HybridViews, hasBeautyOutput, isRayTracingView } from "./hybrid-views.ts";
-import { meshletPipeline } from "./hybrid-meshlet.ts";
-import { MaterialWarmup } from "./hybrid-warmup.ts";
-import { retainShadowSources } from "./hybrid-source.ts";
-import type { ReflectionDebugView, ReflectionDebugImage } from "./hybrid-reflection-debug.ts";
-import { HybridInspector } from "./hybrid-diagnostics.ts";
-import type { ReflectionCounters, SamplingCounters } from "./hybrid-counters.ts";
-import { VisibilityPass } from "./hybrid-pass.ts";
+import { HybridViews, hasBeautyOutput, isRayTracingView } from "./hybrid/views.ts";
+import { meshletPipeline } from "./hybrid/raster/meshlet.ts";
+import { MaterialWarmup } from "./hybrid/warmup.ts";
+import { retainShadowSources } from "./hybrid/view/source.ts";
+import type { ReflectionDebugView, ReflectionDebugImage } from "./hybrid/lighting/reflection-debug.ts";
+import { HybridInspector } from "./hybrid/materials/diagnostics.ts";
+import type { ReflectionCounters, SamplingCounters } from "./hybrid/view/counters.ts";
+import { VisibilityPass } from "./hybrid/pass.ts";
 import {
   rayTracingOptions,
   checkHybridOptions,
@@ -19,38 +19,38 @@ import {
   type HybridOptions,
   type HybridStats,
   type RayTracingOptions,
-} from "./hybrid-options.ts";
+} from "./hybrid/settings/options.ts";
 
-export { HybridViews, isRayTracingView } from "./hybrid-views.ts";
-export { renderScales } from "./hybrid-quality.ts";
-export { createExposureMeter, type ExposureOptions, type LocalExposureOptions } from "./hybrid-exposure.ts";
-export { createMotionResolve, type ResolveOptions, type MotionResolve } from "./hybrid-resolve.ts";
-export type { HybridEffect } from "./hybrid-effects.ts";
-export type { HybridVolume } from "./hybrid-media.ts";
-export { MaterialWarmup } from "./hybrid-warmup.ts";
-export type { HybridDecal } from "./hybrid-decals.ts";
-export type { HitModel } from "./hybrid-models.ts";
+export { HybridViews, isRayTracingView } from "./hybrid/views.ts";
+export { renderScales } from "./hybrid/settings/quality.ts";
+export { createExposureMeter, type ExposureOptions, type LocalExposureOptions } from "./hybrid/exposure.ts";
+export { createMotionResolve, type ResolveOptions, type MotionResolve } from "./hybrid/upscaling/resolve.ts";
+export type { HybridEffect } from "./hybrid/scene/effects.ts";
+export type { HybridVolume } from "./hybrid/materials/media.ts";
+export { MaterialWarmup } from "./hybrid/warmup.ts";
+export type { HybridDecal } from "./hybrid/scene/decals.ts";
+export type { HitModel } from "./hybrid/materials/models.ts";
 export {
   coverageColors,
   type Coverage,
   type HybridReport,
   type HybridDraw,
   type HybridIssue,
-} from "./hybrid-diagnostics.ts";
-export { retainShadowSources } from "./hybrid-source.ts";
-export { reflectionDebugViews, type ReflectionDebugView, type ReflectionDebugImage } from "./hybrid-reflection-debug.ts";
-export type { ReflectionInput } from "./hybrid-receiver.ts";
-export type { ReflectionMode } from "./hybrid-reflections.ts";
-export type { ReflectionCounters, SamplingCounters } from "./hybrid-counters.ts";
-export type { RaySampling } from "./hybrid-sampling.ts";
+} from "./hybrid/materials/diagnostics.ts";
+export { retainShadowSources } from "./hybrid/view/source.ts";
+export { reflectionDebugViews, type ReflectionDebugView, type ReflectionDebugImage } from "./hybrid/lighting/reflection-debug.ts";
+export type { ReflectionInput } from "./hybrid/view/receiver.ts";
+export type { ReflectionCounters, SamplingCounters } from "./hybrid/view/counters.ts";
 export {
   rayTracingOptions,
   type RayTracingQuality,
   type HybridOptions,
   type HybridStats,
   type RasterReason,
+  type RaySampling,
   type RayTracingOptions,
-} from "./hybrid-options.ts";
+  type ReflectionMode,
+} from "./hybrid/settings/options.ts";
 
 type CompileArgs = Parameters<THREE.WebGPURenderer["compileAsync"]>;
 // Keep the two required parameters visible to libraries that inspect renderer.compile.length.

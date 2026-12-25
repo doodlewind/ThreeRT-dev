@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
-import { ShadowSet } from "../src/hybrid-shadow-set.ts";
-import type { DirectLight } from "../src/hybrid-lights.ts";
+import { ShadowSet } from "../src/hybrid/lights/shadow-set.ts";
+import type { DirectLight } from "../src/hybrid/lights/lights.ts";
 
 function lamp(x: number, y: number, z: number, intensity = 30, reach = 4) {
   const light = new T.PointLight(0xffffff, intensity, reach);

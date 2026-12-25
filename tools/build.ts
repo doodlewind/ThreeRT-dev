@@ -13,7 +13,7 @@ import { build } from "esbuild";
 import { bundleHybridEntry, reconstructionHint, type HybridBuildDefaults } from "./hybrid-entry.ts";
 import type { EntryBundler } from "./hybrid-vite.ts";
 import { windowsJsc } from "./windows-jsc.ts";
-import { hybridChoices, hybridSettingError } from "../packages/three/src/hybrid-settings.ts";
+import { hybridChoices, hybridSettingError } from "../packages/three/src/hybrid/settings/settings.ts";
 import { hybridValueFlags } from "../cli/src/hybrid-flags.ts";
 import { loadManifest, stagedApp, type AppManifest } from "../cli/src/manifest.ts";
 import { rendererRequirements } from "../android/catalog/manifest.ts";

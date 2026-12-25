@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as THREE from "three/webgpu";
-import { AttachmentResolve, canResolveAttachments } from "../src/hybrid-attachments.ts";
-import { emptyStats, planSampling, rayTracingOptions, viewUpscaler } from "../src/hybrid-options.ts";
-import { Reconstruction, type ReconstructionAPI } from "../src/hybrid-reconstruction.ts";
-import { normalTarget, surfaceLayout } from "../src/hybrid-gbuffer.ts";
-import { TemporalFilter } from "../src/hybrid-temporal.ts";
-import type { RenderGraph } from "../src/hybrid-graph.ts";
-import { ViewBudget, ViewTimer, primarySize } from "../src/hybrid-resolution.ts";
-import { ViewParams } from "../src/hybrid-view.ts";
+import { AttachmentResolve, canResolveAttachments } from "../src/hybrid/upscaling/attachments.ts";
+import { emptyStats, planSampling, rayTracingOptions, viewUpscaler } from "../src/hybrid/settings/options.ts";
+import { Reconstruction } from "../src/hybrid/upscaling/reconstruction.ts";
+import type { ReconstructionAPI } from "../src/three-compat.ts";
+import { normalTarget, surfaceLayout } from "../src/hybrid/view/gbuffer.ts";
+import { TemporalFilter } from "../src/hybrid/lighting/temporal.ts";
+import type { RenderGraph } from "../src/hybrid/graph/graph.ts";
+import { ViewBudget, ViewTimer, primarySize } from "../src/hybrid/upscaling/resolution.ts";
+import { ViewParams } from "../src/hybrid/view/view.ts";
 
 test("screen percentage rounds odd dimensions up and observes an absolute pixel ceiling", () => {
   assert.deepEqual(primarySize(641,401,0.5), [321,201]);

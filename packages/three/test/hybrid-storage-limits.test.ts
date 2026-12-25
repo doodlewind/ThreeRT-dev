@@ -4,8 +4,8 @@ import test, { type TestContext } from "node:test";
 import * as T from "three/webgpu";
 import { attribute, context, instanceIndex, lights, positionLocal, storage, texture, uv, vec3 } from "three/tsl";
 import { createHybridPass, type HybridOptions } from "../src/hybrid.ts";
-import { Shader } from "../src/hybrid-shader.ts";
-import { worldBytes } from "../src/hybrid-world-probes.ts";
+import { Shader } from "../src/hybrid/graph/shader.ts";
+import { worldBytes } from "../src/hybrid/lighting/world-probes.ts";
 import { shadersOf } from "./view-program.ts";
 
 // Exercise the real preview and draw gathers, stopping at the first

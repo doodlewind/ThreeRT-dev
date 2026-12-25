@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { planRayGrid, planSampling, rayTracingOptions } from "../src/hybrid-options.ts";
+import { planRayGrid, planSampling, rayTracingOptions } from "../src/hybrid/settings/options.ts";
 import { shadersOf } from "./view-program.ts";
 
 test("per-effect grids inherit the profile and reject unsupported scales", () => {

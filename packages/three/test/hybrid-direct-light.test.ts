@@ -19,11 +19,11 @@ import {
   vec3,
 } from "three/tsl";
 import { compileNodeMaterial } from "../src/tsl.ts";
-import { BounceMaterials } from "../src/hybrid-bounce.ts";
-import { HybridInspector } from "../src/hybrid-diagnostics.ts";
-import { hitModel } from "../src/hybrid-models.ts";
-import { SurfacePrograms } from "../src/hybrid-programs.ts";
-import { ViewParams } from "../src/hybrid-view.ts";
+import { BounceMaterials } from "../src/hybrid/tracing/bounce.ts";
+import { HybridInspector } from "../src/hybrid/materials/diagnostics.ts";
+import { hitModel } from "../src/hybrid/materials/models.ts";
+import { SurfacePrograms } from "../src/hybrid/materials/programs.ts";
+import { ViewParams } from "../src/hybrid/view/view.ts";
 
 type LightData = Parameters<T.LightingModel["direct"]>[0];
 const frame = { camera: new T.PerspectiveCamera(), scene: null, renderer: null, material: null, object: null, time: 0 };

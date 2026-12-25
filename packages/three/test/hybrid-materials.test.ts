@@ -4,11 +4,11 @@ import * as T from "three/webgpu";
 import { cubeTexture, float, instanceIndex, positionGeometry, screenUV, texture, vec3 } from "three/tsl";
 import { createHybridPass, coverageColors } from "@threert/three/hybrid";
 import { compileNodeMaterial } from "../src/tsl.ts";
-import { RayGeometry } from "../src/hybrid-geometry.ts";
-import { drawSections, geometryIssue, materialIssue, sectionPacket, type DrawSection } from "../src/hybrid-sections.ts";
-import { decalSettings } from "../src/hybrid-decals.ts";
-import { HybridInspector } from "../src/hybrid-diagnostics.ts";
-import { MotionTable } from "../src/hybrid-motion.ts";
+import { RayGeometry } from "../src/hybrid/scene/geometry.ts";
+import { drawSections, geometryIssue, materialIssue, sectionPacket, type DrawSection } from "../src/hybrid/scene/sections.ts";
+import { decalSettings } from "../src/hybrid/scene/decals.ts";
+import { HybridInspector } from "../src/hybrid/materials/diagnostics.ts";
+import { MotionTable } from "../src/hybrid/view/motion.ts";
 
 function sections(o: T.Mesh) {
   const out: DrawSection[] = [];
