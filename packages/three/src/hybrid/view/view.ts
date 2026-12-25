@@ -4,10 +4,12 @@ import { depthTransform } from "./depth.ts";
 import { clamp, occlusionSamples, type HybridOptions } from "../settings/options.ts";
 import { array, f32, mat3x3f, mat4x4f, struct, u32, vec2f, vec3f, vec4f, vec4u, type View } from "../graph/struct.ts";
 import { Light } from "./light.ts";
+import { maskLayers } from "./shadow-channels.ts";
 
 export const regionCapacity = 16;
 export const volumeCapacity = 8;
 export const shadowLightCapacity = 11;
+export const shadowMaskLayers = maskLayers(shadowLightCapacity);
 export const emitterCapacity = 16;
 
 export const LocalMedium = struct("LocalMedium", {
@@ -42,8 +44,8 @@ export const ViewParams = struct("ViewParams", {
   /** How far the adaptive sampling saves rays. */
   rayBudgetLevel: u32,
   skyMoves: u32,
-  /** The most that the history may count, of the shadow of each light and of the occlusion. */
-  shadowHistory: vec4f,
+  /** The most that the history may count, for every channel of the shadow mask. */
+  shadowHistory: array(vec4f, shadowMaskLayers),
   /** How many frames of each light can add up by now. Zero without any, and above the limit it bounds nothing. */
   diffuseAge: f32,
   reflectionAge: f32,

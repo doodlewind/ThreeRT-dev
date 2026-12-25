@@ -1,5 +1,5 @@
-// Only three lamps have temporally filtered visibility. Lamps that are off
-// must not use up those channels, whatever their place in the scene.
+// The shadow of every lamp has a history, so it is as calm behind eight others
+// as it is in the first layer of the mask.
 import * as T from "three/webgpu";
 import { vec3 } from "three/tsl";
 import { createHybridPass } from "@threert/three/hybrid";
@@ -39,10 +39,10 @@ async function main() {
     const lit = [0.4, 2.5, 4.6].map(angle => lamp(30, angle));
     return { scene, off, lit };
   };
-  for (const dark of [0, 8]) {
+  for (const [name, dark, shadowSamples] of [["0", 0, 1], ["8", 8, 1], ["reference", 0, 64]] as const) {
     const { scene, off, lit } = build(dark);
     const pass = createHybridPass(renderer, {
-      shadows: true, maxShadowLights: 3 + dark, shadowSamples: 1, aoSamples: 0,
+      shadows: true, maxShadowLights: 3 + dark, shadowSamples, aoSamples: 0,
       diffuseSamples: 0, reflectionSamples: 0, rayScale: 1, denoiser: "temporal", raySampling: "sobol",
     });
     const draw = async (count: number) => {
@@ -53,7 +53,7 @@ async function main() {
       }
     };
     await draw(16);
-    __native.sys.shot(__THREERT_SHOT_DIR__ + "/shadow-channels-" + dark + ".png");
+    __native.sys.shot(__THREERT_SHOT_DIR__ + "/shadow-channels-" + name + ".png");
     if (dark) {
       // Another lamp takes over a channel through a uniform. The receiver
       // must keep its material.

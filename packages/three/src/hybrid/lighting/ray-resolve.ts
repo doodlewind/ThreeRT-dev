@@ -6,17 +6,21 @@ import { probeLookupWGSL } from "./probes.ts";
 import { limitRadianceWGSL } from "./receiver-rays.ts";
 import { lightRangeWGSL } from "./reflection-filter.ts";
 import { shadowRegionWGSL } from "./shadows.ts";
+import { maskChannelWGSL } from "../view/shadow-channels.ts";
 import type { ViewProgram } from "../view/program.ts";
-import { shadowLightCapacity } from "../view/view.ts";
+import { shadowLightCapacity, shadowMaskLayers } from "../view/view.ts";
 
 /** Expands the rays of a grid to the pixels, along the surfaces they were traced on. */
 export function resolveWGSL(view: ViewProgram) {
   const { grid, colored, extraShadows, filterIrradiance, guide, probes, interleavedAO, interleavedGI, filterFull } = view;
   const { reflectionDenoising: filterReflections, coverageRepair: recovery } = view, bounce = !!view.paths;
-  // With many lamps most receivers only need a few layers. Iterate set
-  // bits in increasing order on every tap, including the half-rate repair.
-  const eachLayer = extraShadows
-    ? `for (var slots = live; slots != 0u; slots &= slots - 1u) {
+  // With many lamps most receivers only need a few layers. Leave out the
+  // others on every tap, including the half-rate repair.
+  const layers = extraShadows ? shadowMaskLayers : 1;
+  const eachLayer = (text: (i: number) => string) => Array.from({ length: layers }, (_, i) =>
+    i ? `if ((live & ${1 << i}u) != 0u) { ${text(i)} }` : text(i)).join("\n      ");
+  const eachTint = extraShadows
+    ? `for (var slots = lamps; slots != 0u; slots &= slots - 1u) {
         let j = firstTrailingBit(slots);`
     : "for (var j = 0u; j < params.lightCount; j++) {";
 
@@ -53,8 +57,8 @@ export function resolveWGSL(view: ViewProgram) {
       let area = exp2(-0.25 * r2 - 4.0 * plane * plane);
       let w = area * pow(similarity, 32.0);
       total${step} += w;
-      ${mask ? `sum += textureLoad(raw, cell, 0) * w;
-      ${colored ? `${eachLayer}
+      ${mask ? `${eachLayer(i => `sums[${i}] += textureLoad(raw, cell, ${i}, 0) * w;`)}
+      ${colored ? `${eachTint}
         colors[j] += textureLoad(chromaIn,cell,j,0)*w;
       }` : ""}
       ` : ""}${gi || spec ? `let indirectLight = textureLoad(diffuseIn, cell, 0);
@@ -82,15 +86,15 @@ ${filterReflections ? "      specular += vec4f(compressLight(sample.rgb,compress
   };
   return /* wgsl */ `
 ${pixelsWGSL(view)}
-@group(0) var raw: texture_2d<f32>;
-@group(0) var visibility: texture_storage_2d<rgba8unorm, write>;
+@group(0) var raw: texture_2d_array<f32>;
+@group(0) var visibility: texture_storage_2d_array<rgba8unorm, write>;
 ${colored ? `@group(0) var chromaIn: texture_2d_array<f32>;
 @group(0) var chroma: texture_storage_2d_array<rgba8unorm,write>;` : ""}
 ${bounce || interleavedGI ? `@group(0) var diffuseIn: texture_2d<f32>;
 @group(0) var diffuseOut: texture_storage_2d<rgba16float, write>;` : ""}
 ${bounce ? `@group(0) var specularIn: texture_2d<f32>;
 @group(0) var specularOut: texture_storage_2d<rgba16float, write>;` : ""}
-${extraShadows ? shadowRegionWGSL : ""}
+${extraShadows ? shadowRegionWGSL + maskChannelWGSL : ""}
 ${recovery ? coverageWGSL : ""}
 ${probes ? probeLookupWGSL : ""}
 ${filterIrradiance ? limitRadianceWGSL : ""}
@@ -106,7 +110,7 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
   let p = vec2i(id.xy);
   let z = textureLoad(depth, p, 0);
   if (z >= 1.0 || receiver(p).w < 0.0) {
-    textureStore(visibility, p, vec4f(1.0));
+    for (var i = 0u; i < textureNumLayers(visibility); i++) { textureStore(visibility, p, i, vec4f(1.0)); }
     ${colored ? "for (var i = 0u; i < params.lightCount; i++) { textureStore(chroma,p,i,vec4f(1)); }" : ""}
     ${bounce ? `
     textureStore(diffuseOut, p, vec4f(0));
@@ -116,7 +120,7 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
   let surface = unproject(p, size, z);
   let n = normalize(receiver(p).xyz);
   let slope = f32(size.y) / max(0.001, surface.w);
-  var sum = vec4f(0);
+  var sums: array<vec4f,${layers}>;
   ${grid.shadow === 2 ? `// A narrow bevel can miss the ray grid and reject every normal.
   // Look for the nearest surface in the same 5×5 footprint. The
   // inverse projection maps two ray cells (four pixels) to a world
@@ -125,14 +129,18 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
   var nearest = vec2i(-1);
   var nearest2 = dot(reach,reach);` : ""}
   ${colored ? `var colors: array<vec4f,${extraShadows ? shadowLightCapacity : 3}>;` : ""}
-  ${extraShadows ? `// Avoid 25 texture reads per distant or inactive light.
-  var live = 0u;
+  ${extraShadows ? `// Avoid 25 texture reads per layer of distant or inactive lights.
+  var live = 1u;
+  var lamps = 0u;
   let everywhere = receiverUse(p) == ${lightUse.raw}u;
   for (var j = 0u; j < params.lightCount; j++) {
     let lamp = params.lights[j];
     let toLight = towardsLight(lamp, surface.xyz);
     let dist = max(length(toLight),1e-5);
-    if (everywhere || shadowRegion(lamp, j, dist, toLight / dist)) { live |= 1u << j; }
+    if (everywhere || shadowRegion(lamp, j, dist, toLight / dist)) {
+      live |= 1u << (maskChannel(j) >> 2u);
+      lamps |= 1u << j;
+    }
   }` : ""}
   ${bounce ? `
   var diffuse = vec4f(0);${filterIrradiance ? `
@@ -157,18 +165,21 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
   // lobes alone, including their original normalization.
   let fill = total2 <= 1e-4 && nearest.x >= 0;
   if (fill) {
-    sum = vec4f(textureLoad(raw,nearest,0).rgb,1.0);${colored ? `
-    ${eachLayer}
+    ${eachLayer(i => i ? `sums[${i}] = textureLoad(raw,nearest,${i},0);` : "sums[0] = vec4f(textureLoad(raw,nearest,0,0).rgb,1.0);")}${colored ? `
+    ${eachTint}
       colors[j] = textureLoad(chromaIn,nearest,j,0);
     }` : ""}
   }
   let maskWeight = select(total2,1.0,fill);` : "let maskWeight = total1;"}
   ${colored ? `for (var j = 0u; j < params.lightCount; j++) {
-    textureStore(chroma,p,j,select(vec4f(1),colors[j]/max(maskWeight,1e-6),maskWeight>1e-4${extraShadows ? " && (live & (1u << j)) != 0u" : ""}));
+    textureStore(chroma,p,j,select(vec4f(1),colors[j]/max(maskWeight,1e-6),maskWeight>1e-4${extraShadows ? " && (lamps & (1u << j)) != 0u" : ""}));
   }` : ""}
-  ${interleavedAO ? `var masks = select(vec4f(1), sum / max(maskWeight, 1e-6), maskWeight > 1e-4);
-  ${occlusionTaps(interleavedGI)}
-  textureStore(visibility, p, masks);` : "textureStore(visibility, p, select(vec4f(1), sum / max(maskWeight, 1e-6), maskWeight > 1e-4));"}
+  var masks = select(vec4f(1), sums[0] / max(maskWeight, 1e-6), maskWeight > 1e-4);
+  ${interleavedAO ? occlusionTaps(interleavedGI) : ""}
+  textureStore(visibility, p, 0u, masks);
+  ${extraShadows ? `for (var i = 1u; i < min(${layers}u, textureNumLayers(visibility)); i++) {
+    textureStore(visibility, p, i, select(vec4f(1), sums[i] / max(maskWeight, 1e-6), maskWeight > 1e-4 && (live & (1u << i)) != 0u));
+  }` : ""}
   ${bounce ? `
   // Carry the receiver's own roughness to the temporal filter. Resolved
   // diffuse alpha is free until adaptive history writes its residuals.
@@ -186,12 +197,10 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
   textureStore(diffuseOut, p, vec4f(select(vec3f(-1), irradiance, any(around.weights > vec4f(0))), rough));` : `textureStore(diffuseOut, p, vec4f(incident / max(${filterIrradiance ? "diffuse.w" : "total" + grid.diffuse}, 1e-6), rough));`}
   // Misses still contribute to radiance normalization, never to hit depth.
   let reflected = specular / max(vec4f(vec3f(specWeight),hitWeight),vec4f(1e-5));${probes ? `
-  let share = probeShare(rough);
+  let share = glossHere(rough, specWeight > 0.0);
   if (share > 0.0) {
     let rays = ${filterReflections ? "expandLight(reflected.rgb,compression)" : "reflected.rgb"};
-    let light = mix(rays, probeGloss(p, around, at, centerLobe, irradiance), select(share, 1.0, specWeight <= 0.0));
-    // A negative distance marks light from the probes alone.
-    textureStore(specularOut, p, vec4f(light, select(reflected.w, -1.0, share >= 1.0)));
+    textureStore(specularOut, p, vec4f(mix(rays, probeGloss(p, around, at, centerLobe, irradiance), share), reflected.w));
     return;
   }` : ""}
   textureStore(specularOut, p, ${filterReflections ? "vec4f(expandLight(reflected.rgb,compression),reflected.w)" : "reflected"});` : ""}

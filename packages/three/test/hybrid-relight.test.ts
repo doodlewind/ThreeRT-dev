@@ -133,6 +133,25 @@ test("shadow routing only rejects replaced channels, lighting cuts keep geometri
   assert.deepEqual(frame(sun,other,bulb), [1,0,0,0,0]);
 });
 
+test("the shadow of every light has a history of its own", () => {
+  const filter = new TemporalFilter({} as GPUDevice, 3);
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera();
+  const lamps = [1,2,3,4,5,6].map(() => new T.PointLight()), other = new T.PointLight();
+  const p = ViewParams.create(), writer = filter.lighting.writer = new LightWriter();
+  const frame = (lights: T.PointLight[], layers = 2) => {
+    for (const [i, light] of lights.entries()) writer.write(light, p.lights[i]);
+    filter.prepare(p, scene, camera, null, lights, [...lamps, other], false, undefined, directPlan, { occlusion: "rays" }, layers);
+    return [...p.shadowHistory.subarray(0, 8)];
+  };
+  assert.deepEqual(frame(lamps), [0,0,0,0, 0,0,0,0]);
+  // The fourth channel is the occlusion. The fourth light is in the next layer.
+  assert.deepEqual(frame(lamps), [1,1,1,1, 1,1,1,0]);
+  assert.deepEqual(frame(lamps.with(4, other)), [1,1,1,1, 1,0,1,0]);
+  assert.deepEqual(frame(lamps.with(4, other)), [1,1,1,1, 1,0.5,1,0]);
+  // More layers are a new mask, which has nothing of the last frame.
+  assert.deepEqual(frame(lamps.with(4, other), 3), [0,0,0,0, 0,0,0,0]);
+});
+
 test("a signal that is made in another way starts over alone", () => {
   const filter = new TemporalFilter({} as GPUDevice, 3);
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(), sun = new T.DirectionalLight();

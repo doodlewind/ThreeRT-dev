@@ -50,36 +50,26 @@ test("disjoint cones, parent transforms, held slots, previews and reordering", (
   assert.deepEqual(stable.map(l=>l.id),[back,a,b].map(l=>l.id));
 });
 
-test("temporal channels go to the strongest lamps, and a lamp keeps its channel", () => {
+test("a lamp keeps its place while others come and go", () => {
   const camera = view();
-  const night = new T.DirectionalLight(0xffffff, 0);
-  const off = lamp(0,0,-2,0), dim = lamp(0,0,-3,1);
-  const a = lamp(-1,0,-3,20), b = lamp(1,0,-3,20), c = lamp(0,1,-3,20);
-  const all = [night,off,dim,a,b,c];
+  const lamps = [1,2,3,4,5].map(x => lamp(x * 0.1,0,-3,20));
+  const [a,b,c,d,e] = lamps;
   const set = new ShadowSet();
-  const pick = (ranked = true, preview = false, from = all, budget = 11) => {
-    const lights: DirectLight[] = from.slice();
-    set.select(lights,camera,budget,preview,ranked);
+  const pick = (from: DirectLight[], free = true, preview = false, budget = 11) => {
+    const lights = from.slice();
+    set.select(lights,camera,budget,preview,free);
     assert.equal(new Set(lights).size, Math.min(from.length,budget));
     return lights.map(light => light.id);
   };
   const ids = (...lights: DirectLight[]) => lights.map(light => light.id);
-  // The sun is down and the first bulb is off. Neither may hold a channel,
-  // and the result does not depend on the traversal order.
-  assert.deepEqual(pick(), ids(a,b,c,night,off,dim));
-  assert.deepEqual(pick(true,false,all.slice().reverse()), ids(a,b,c,night,off,dim));
-  // A slightly stronger challenger does not take over.
-  dim.intensity = 26;
-  assert.deepEqual(pick(), ids(a,b,c,night,off,dim));
-  // A clearly stronger one takes only the weakest lamp's channel.
-  b.intensity = 10;
-  assert.deepEqual(pick(true,true).slice(0,3), ids(a,dim,c));
-  assert.deepEqual(pick(), ids(a,dim,c,night,off,b));
-  // An unlit holder yields at once, even to a weak lamp.
-  a.intensity = 0;
-  assert.deepEqual(pick().slice(0,3), ids(b,dim,c));
-  // The channels also follow importance when the scene exceeds the budget.
-  assert.deepEqual(pick(true,false,all,4).slice(0,3), ids(b,dim,c));
+  assert.deepEqual(pick([d,b,a,c]), ids(a,b,c,d));
+  // The last one moves into the gap, and the rest stay.
+  assert.deepEqual(pick([a,c,d]), ids(a,d,c));
+  assert.deepEqual(pick([e,d,c,b,a], true, true), ids(a,d,c,b,e));
+  assert.deepEqual(pick([a,b,c,d,e]), ids(a,d,c,b,e));
+  // So it is when the scene exceeds the budget.
+  a.intensity = 0.1;
+  assert.deepEqual(pick(lamps, true, false, 4), ids(e,d,c,b));
   // Without a uniform route a new order would rebuild every lit material.
-  assert.deepEqual(pick(false), ids(night,off,dim,a,b,c));
+  assert.deepEqual(pick(lamps, false), ids(a,b,c,d,e));
 });

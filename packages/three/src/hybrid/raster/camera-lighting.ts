@@ -13,7 +13,7 @@ import { KeepLookup } from "./overrides.ts";
 import type { PaneReflections } from "./panes.ts";
 import { mapRadiance, ownsEnvironment, replaceRadiance, untracedEnvironment } from "../view/receiver.ts";
 import type { Surface } from "../scene/sections.ts";
-import type { ShadowColor } from "../lighting/shadow-color.ts";
+import type { ShadowMask } from "../lighting/shadow-mask.ts";
 import type { SkyTint } from "./sky-tint.ts";
 import type { SpecularAA } from "./specular-aa.ts";
 import { leanVaryings } from "./varyings.ts";
@@ -66,9 +66,10 @@ type Overrides = Map<THREE.Node, (b: Builder) => THREE.Node>;
 
 /** What a renderer has been set up with. */
 export interface CameraLightingSetup {
-  /** Shadows and occlusion, then the diffuse and the specular light. */
+  /** The shadows and the occlusion. */
+  mask: ShadowMask;
+  /** The diffuse and the specular light. */
   outputs: readonly THREE.Texture[];
-  shadowColor: ShadowColor;
   fog: FogLight;
   panes: PaneReflections;
   skyTint: SkyTint;
@@ -150,7 +151,7 @@ export class CameraLighting {
     const lights = routed ? candidates : frame.lights;
     const poses = frame.velocity?.finish();
     const key = [
-      original.version, frame.environment, this.setup.media.cameraCount, variant.scattering, variant.thinReflections, variant.colored,
+      original.version, frame.environment, this.setup.media.cameraCount, variant.scattering, variant.thinReflections, variant.colored, variant.extraShadows,
       variant.interleavedGI, routed, poses?.id, frame.meshlets, frame.mixed, !!frame.specularAA, frame.directSpecular, ...lights.map(light => light.id),
     ].join();
     if (!this.contexts || original !== this.previous || this.key !== key) {
@@ -172,8 +173,8 @@ export class CameraLighting {
     const receiver = frame.mixed ? uniform(0).onObjectUpdate(({ object, material }) =>
       setup.receives(object!, material!) ? 1 : 0).greaterThan(0) : null;
     const accepts = (b: Builder) => acceptsLighting(b.material) && (!!receiver || setup.receives(b.object, b.material));
-    const [mask, diffuse, specular] = setup.outputs.map(t => textureLoad(t, ivec2(screenCoordinate)));
-    const surface = { receiver, accepts, mask };
+    const [diffuse, specular] = setup.outputs.map(t => textureLoad(t, ivec2(screenCoordinate)));
+    const surface = { receiver, accepts, mask: setup.mask.first };
 
     this.slots = routed ? lights.map(shadowSlot) : undefined;
     const shadows = this.shadowOverrides(frame, lights, surface);
@@ -201,9 +202,9 @@ export class CameraLighting {
   }
 
   /** Puts the traced shadows in place of Three's, and finds its lights a loop or a highlight of their own size. */
-  private shadowOverrides(frame: CameraLightingFrame, lights: readonly DirectLight[], { accepts, receiver, mask }: Receivers) {
-    const { shadowColor, writer, loops } = this.setup, { slots, skipsMap } = this;
-    const { variant: { colored }, specularAA: aa, directSpecular } = frame;
+  private shadowOverrides(frame: CameraLightingFrame, lights: readonly DirectLight[], { accepts, receiver }: Receivers) {
+    const { mask, writer, loops } = this.setup, { slots, skipsMap } = this;
+    const { variant, specularAA: aa, directSpecular } = frame;
     const received = (b: Builder, factor: THREE.Node<"vec3">) => {
       const m = b.material as THREE.Material & { receivedShadowNode?: (v: THREE.Node<"vec3">) => THREE.Node<"vec3"> };
       return typeof m.receivedShadowNode === "function" ? vec3(m.receivedShadowNode(factor)) : factor;
@@ -214,7 +215,7 @@ export class CameraLighting {
       of: (list: THREE.LightsNode) => loops.of(list),
       shadow: (b: Builder, slot: THREE.Node<"int">) => {
         if (!lights.length || !accepts(b)) return vec3(1);
-        const energy = slot.lessThan(int(0)).select(vec3(1), received(b, shadowColor.ofSlot(slot, mask, colored)));
+        const energy = slot.lessThan(int(0)).select(vec3(1), received(b, mask.ofSlot(slot, variant)));
         return receiver ? receiver.select(energy, vec3(1)) : energy;
       },
       solid: (b: Builder) => !receiver && accepts(b),
@@ -249,7 +250,7 @@ export class CameraLighting {
           const fallback = () => rasterShadows() ? node as THREE.Node<"vec3"> : vec3(1);
           if (i < 0 || !accepts(b)) return fallback();
           const slot = slots?.[i];
-          let energy = received(b, slot ? shadowColor.ofSlot(slot, mask, colored) : shadowColor.ofLight(i, mask, colored));
+          let energy = received(b, slot ? mask.ofSlot(slot, variant) : mask.ofLight(i, variant));
           if (!slot && !receiver) return energy;
           const map = fallback();
           if (slot) {

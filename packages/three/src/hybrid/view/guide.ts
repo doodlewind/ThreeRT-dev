@@ -9,6 +9,12 @@ fn decodeOct(xy: vec2f) -> vec3f {
 }
 `;
 
+/** What a pixel showed: its depth, its normal, the object with the age of its light above, and the age of the surface
+ * with the lobe of its reflections above. */
+export const shownWGSL = /* wgsl */ `
+fn shownId(guide: vec4u) -> u32 { return guide.z & 0xffffffu; }
+`;
+
 export const reflectionGuide = /* wgsl */ `
 @group(0) var reflectionSurface: texture_2d<f32>;
 

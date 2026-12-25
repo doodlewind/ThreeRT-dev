@@ -339,6 +339,14 @@ if (!log.includes("hardware ray queries: true")) {
     }
     assert.ok(peak <= 2 && total/x.data.length < mean,a+" vs "+b+" peak "+peak+" sum "+total);
   }
+  /** The noise of a capture: its root mean square difference from a clean one. */
+  function noise(a: string, clean: string) {
+    const x = PNG.sync.read(readFileSync(file(a))), y = PNG.sync.read(readFileSync(file(clean)));
+    assert.deepEqual([x.width, x.height], [y.width, y.height]);
+    let sum = 0;
+    for (let i = 0; i < x.data.length; i++) if (i % 4 < 3) sum += (x.data[i] - y.data[i]) ** 2;
+    return Math.sqrt(sum / (0.75 * x.data.length));
+  }
   // Compare noisy captures by the mean of 40 pixel blocks in each half.
   function halves(a: string, b: string, left: boolean, right: boolean) {
     const x = PNG.sync.read(readFileSync(file(a))), y = PNG.sync.read(readFileSync(file(b)));
@@ -625,7 +633,9 @@ if (!log.includes("hardware ray queries: true")) {
   await runFixture("near-lights", /near lights checks passed/);
   await runFixture("furnace", /furnace checks passed/);
   await runFixture("shadow-channels", /shadow channel checks passed/);
-  equivalent("shadow-channels-0", "shadow-channels-8");
+  // Without a history the noise is twice as large. Every lamp has a pattern of its own, so the pictures are not the same.
+  const [near, far] = [0, 8].map(dark => noise("shadow-channels-" + dark, "shadow-channels-reference"));
+  assert.ok(near < 0.75 && far < 1.25 * near, "noise of the first lamps " + near + ", behind eight others " + far);
   await runFixture("shadow-slots", /shadow slot checks passed/);
   compare("slots-motion-2", "slots-motion-3");
   equivalent("slots-motion-3", "slots-motion-5");

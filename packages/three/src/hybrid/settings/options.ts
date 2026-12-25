@@ -59,9 +59,9 @@ export interface HybridOptions {
    * times as far every fourth. The camera still draws its current pose; the shadows it casts are up to three frames
    * late. Saves GPU time with a crowd of skinned meshes. Default: always refit. */
   distantRefits?: number;
-  /** Primary shadow budget from 1 to 11, prioritized by view and influence. The default
-   * three use the temporal visibility mask. Extra lights use spatially
-   * filtered RGB layers, allocated only when those lights are present. */
+  /** Primary shadow budget from 1 to 11, prioritized by view and influence. Every light has a history of
+   * its own. The default is three, which fit into one layer of the mask. A larger budget takes a layer for every four
+   * more, allocated once a view has a fourth light. */
   maxShadowLights?: number;
   /** The size of every light that does not say its own: the radius in the world, and for distant lights the tangent of half
    * the angle. Without it a lamp has a radius of 0.025 and the sun is 0.5357 degrees wide. A light says its size with

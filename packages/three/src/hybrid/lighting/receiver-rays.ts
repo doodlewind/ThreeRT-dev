@@ -219,14 +219,15 @@ fn ${queues ? "traceHits" : "indirectLight"}(@builtin(global_invocation_id) ${qu
     // Store resolved irradiance and roughness rather than raw tap support.
     let value = ${view.filterIrradiance ? "limitRadiance(radiance[0].rgb,6.0*PI)" : "radiance[0].rgb"};
     let lobe = lobeAt(pixel,material);
+    ${probes ? "let traced = radiance[0].w > 0.0;" : ""}
     radiance[0] = vec4f(value,lobe.w);
     ${probes ? `let at = probeOnPixel(pixel, size);
     if (at.depth > 0.0) {
       let around = probesAround(pixel, at, size);
       let irradiance = probeIrradiance(around, at.normal);
       radiance[0] = vec4f(select(vec3f(-1), irradiance, any(around.weights > vec4f(0))), lobe.w);
-      let share = probeShare(lobe.w);
-      if (share > 0.0) { radiance[1] = vec4f(mix(radiance[1].rgb, probeGloss(pixel, around, at, lobe, irradiance), share), select(radiance[1].w, -1.0, share >= 1.0)); }
+      let share = glossHere(lobe.w, traced);
+      if (share > 0.0) { radiance[1] = vec4f(mix(radiance[1].rgb, probeGloss(pixel, around, at, lobe, irradiance), share), radiance[1].w); }
     }` : ""}
   }` : ""}
   // The unfiltered diffuse alpha also carries the reflection sample weight.

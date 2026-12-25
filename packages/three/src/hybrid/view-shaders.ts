@@ -1,6 +1,6 @@
 import { interleavedHistoryWGSL, occlusionWGSL, sparseOcclusionWGSL } from "./lighting/occlusion.ts";
 import type { planSampling } from "./settings/options.ts";
-import { probeEntries, probeHistoryWGSL, probeRaysWGSL } from "./lighting/probes.ts";
+import { glossHistoryWGSL, probeEntries, probeHistoryWGSL, probeRaysWGSL } from "./lighting/probes.ts";
 import { cellRaysWGSL, radianceEntries } from "./lighting/radiance.ts";
 import { resolveWGSL } from "./lighting/ray-resolve.ts";
 import { diffuseHistoryWGSL, receiverRaysWGSL } from "./lighting/receiver-rays.ts";
@@ -33,7 +33,8 @@ export function viewShaders(view: ViewProgram, plan: Pick<ReturnType<typeof plan
     const diffuse = view.interleavedGI ? interleavedHistoryWGSL : view.probes ? probeHistoryWGSL : diffuseHistoryWGSL;
     if (view.interleavedGI || view.paths) add("diffuse history", diffuse(view), "accumulateDiffuse");
     if (view.paths) add("reflection history", reflectionFilterWGSL(view), "accumulateReflections",
-      ...(view.reflectionDenoising ? ["filterReflections"] as const : []));
+      ...(view.reflectionDenoising ? ["filterReflections"] as const : view.probes ? ["mixReflections"] as const : []));
+    if (view.probes) add("gloss history", glossHistoryWGSL(view), "accumulateGloss");
   }
   if (view.thinReflections && plan.resolve) add("pane filter", thinFilterWGSL(view), "thinHorizontal", "thinVertical");
   if (view.radianceCache) add("radiance cache", cellRaysWGSL(view), ...radianceEntries);

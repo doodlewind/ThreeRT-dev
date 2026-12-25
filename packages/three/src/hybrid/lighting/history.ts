@@ -11,6 +11,48 @@ fn historyPixel(p: vec2i, size: vec2u, motion: vec2f) -> vec2i {
 }
 `;
 
+// A shadow and a sharp reflection belong to the very surface that a frame samples. The light that arrives from all around
+// belongs to the whole pixel, whatever part of it the jitter shows, or a detailed wall loses its history all the time. So
+// it adds up on the pixels themselves: what stands still has it at its own pixel, and what moves has it between four.
+export const lightPlaces = /* wgsl */ `
+struct Past { base: vec2i, weights: vec4f }
+fn pastPixels(p: vec2i, motion: vec2f) -> Past {
+  let t = fract(motion);
+  return Past(p + vec2i(floor(motion)), vec4f((1.0-t.x)*(1.0-t.y), t.x*(1.0-t.y), (1.0-t.x)*t.y, t.x*t.y));
+}
+fn pastPixel(past: Past, i: u32) -> vec2i { return past.base + vec2i(i32(i & 1u),i32(i >> 1u)); }
+`;
+
+/** For the passes after the reprojection, which has left in `lightPast` which of the four pixels count, and for how many
+ * frames the light has added up. */
+export const lightPastWGSL = /* wgsl */ `
+${lightPlaces}
+@group(0) var lightPast: texture_2d<u32>;
+fn lightAge(p: vec2i) -> f32 { return f32(textureLoad(lightPast,p,0).x >> 4u); }
+fn pastOf(p: vec2i, motion: vec2f) -> Past {
+  var past = pastPixels(p,motion);
+  past.weights *= vec4f((vec4u(textureLoad(lightPast,p,0).x) >> vec4u(0u,1u,2u,3u)) & vec4u(1u));
+  past.weights /= max(dot(past.weights,vec4f(1)),1e-6);
+  return past;
+}
+// The one that counts for the most, for what has no mean.
+fn mainPixel(p: vec2i, past: Past) -> vec2i {
+  var q = p;
+  var most = 0.0;
+  for (var i = 0u; i < 4u; i++) {
+    if (past.weights[i] > most) { most = past.weights[i]; q = pastPixel(past,i); }
+  }
+  return q;
+}
+fn pastLight(image: texture_2d<f32>, past: Past) -> vec4f {
+  var light = vec4f(0);
+  for (var i = 0u; i < 4u; i++) {
+    if (past.weights[i] > 0.0) { light += textureLoad(image,pastPixel(past,i),0)*past.weights[i]; }
+  }
+  return light;
+}
+`;
+
 /** Where a point was before its vertices moved, for the rows of the motion table. */
 export const previousPoseWGSL = (deformed: boolean) => /* wgsl */ `
 ${deformed ? "@group(0) var vertexDelta: texture_2d<f32>;" : ""}
@@ -27,7 +69,7 @@ export const classifyHistory = (bounce: boolean) => /* wgsl */ `
 fn budgetFlags(q: vec2i, speed: f32, info: vec4f, facing: f32, response: f32, measured: bool) -> u32 {
   // The mask includes light intensity / AO strength. Recover occlusion
   // before testing the two flat ends of each visibility distribution.
-  let mask = textureLoad(previousMask,q,0);
+  let mask = textureLoad(previousMask,q,0,0);
   var flags = 0u;
   for (var i = 0u; i < min(3u, params.lightCount); i++) {
     let occlusion = (1.0 - mask[i]) / max(params.lights[i].shadow, 1e-4);
@@ -77,11 +119,11 @@ fn budgetFlags(q: vec2i, speed: f32, info: vec4f, facing: f32, response: f32, me
   // A different lamp must receive its first full budget even in a
   // stationary region. The old channel describes a different shadow.
   for (var i = 0u; i < min(3u, params.lightCount); i++) {
-    if (params.shadowHistory[i] == 0.0) { flags |= 1u << i; }
+    if (params.shadowHistory[0][i] == 0.0) { flags |= 1u << i; }
   }
   // So must any other signal that starts over. The errors of the reflections
   // are in the history of the diffuse light.
-  if (params.shadowHistory.w == 0.0) { flags |= FULL_AO; }
+  if (params.shadowHistory[0].w == 0.0) { flags |= FULL_AO; }
   ${bounce ? `if (params.diffuseAge < 2.0) { flags |= FULL_DIFFUSE | SECOND_DIFFUSE; }
   if (min(params.diffuseAge,params.reflectionAge) < 2.0) { flags |= FULL_REFLECTION | SECOND_REFLECTION; }` : ""}
   return flags;
@@ -139,7 +181,7 @@ fn materialSupport(q: vec2i, size: vec2u, prev: vec4u, tag: u32) -> f32 {
     let p = q + offsets[i];
     if (any(p < vec2i(0)) || any(p >= vec2i(size))) { continue; }
     let other = textureLoad(oldGuide,p,0);
-    if (other.z != prev.z || !sameReflection(other.w,prev.w) ||
+    if (shownId(other) != shownId(prev) || !sameReflection(other.w,prev.w) ||
         !onHistoryPlane(plane,offsets[i],prev.x,other.x)) { continue; }
     variance += lobeDelta2(n,width,other.w);
     samples += 1.0;
@@ -214,7 +256,7 @@ fn mirrorHistory(p: vec2i, q: vec2i, size: vec2u, weight: f32, motion: vec2f) ->
   if (any(candidate < vec2i(0)) || any(candidate >= vec2i(size))) { return fallback; }
   let guide = textureLoad(oldGuide,candidate,0);
   ${guide ? "if (!sameReflection(tag,guide.w)) { return fallback; }" : ""}
-  if (guide.z != u32(row.info.x) || dot(decodeOct(attr.xy),decodeOct(unpack2x16snorm(guide.y))) < 0.96) { return fallback; }
+  if (shownId(guide) != u32(row.info.x) || dot(decodeOct(attr.xy),decodeOct(unpack2x16snorm(guide.y))) < 0.96) { return fallback; }
   let uv = (vec2f(candidate)+0.5) / vec2f(size);
   let old = worldFromDepth(params.previousWorldFromClip,uv,bitcast<f32>(guide.x));
   if (abs(dot(old.xyz/old.w-prev,decodeOct(attr.xy))) > max(0.0005, pixel * 2.0)) { return fallback; }
@@ -272,7 +314,7 @@ fn previousReflection(coord: vec2f, q: vec2i, centre: vec4f) -> vec4f {
     let sample = textureLoad(previousSpecular,k,0);
     let guide = textureLoad(oldGuide,k,0);
     ${guide ? "if (!sameReflection(guide.w,origin.w)) { continue; }" : ""}
-    if (guide.z!=origin.z || !onHistoryPlane(plane,k-q,origin.x,guide.x) ||
+    if (shownId(guide) != shownId(origin) || !onHistoryPlane(plane,k-q,origin.x,guide.x) ||
         dot(normal,decodeOct(unpack2x16snorm(guide.y)))<0.96 ||
         abs(sample.a-centre.a)>0.2*centre.a) { continue; }
     sum += sample*w.x*w.y;

@@ -45,7 +45,7 @@ import {
   InstanceTracker,
   WORLD_SYNC_STRIDE,
 } from "./scene/instances.ts";
-import { ShadowSet, temporalShadows } from "./lights/shadow-set.ts";
+import { ShadowSet } from "./lights/shadow-set.ts";
 import { castsShadow, isDirectLight, isDistant, knownReach, sunOf, type DirectLight as Light } from "./lights/lights.ts";
 import { reflectionInput, supportsAlbedo, untracedEnvironment } from "./view/receiver.ts";
 import { type BounceMaterials, missingCoverage } from "./tracing/bounce.ts";
@@ -395,16 +395,17 @@ export class SceneDraws {
     });
 
     const { shadows, maxShadowLights } = this.input;
-    const ranked = shadows && routed && lights.length > temporalShadows;
+    // Lamps can trade places where a uniform selects them. With few lights each has a place of its own in the material.
+    const free = shadows && routed && lights.length > 3;
     if (!preview) {
       const pool = this.shadowCandidates;
       pool.length = 0;
-      if (shadows && (ranked || lights.length > maxShadowLights)) {
+      if (shadows && (free || lights.length > maxShadowLights)) {
         for (const light of lights) pool.push(light);
         pool.sort((a, b) => a.id - b.id);
       }
     }
-    this.selection.select(lights, camera, maxShadowLights, !!preview, ranked);
+    this.selection.select(lights, camera, maxShadowLights, !!preview, free);
     for (const [i,light] of lights.entries()) {
       if (!knownReach(light)) params.unknownReach |= 1 << i;
       // Defer registration until the selected set is stable. Geometry masks

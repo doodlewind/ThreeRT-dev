@@ -1,6 +1,6 @@
 /// <reference types="@webgpu/types" />
 import type { Handle, RenderGraph, Resources } from "../graph/graph.ts";
-import { historyCoordinates } from "./history.ts";
+import { historyCoordinates, lightPastWGSL } from "./history.ts";
 import { pixelsWGSL } from "../view/pixels.ts";
 import type { Kernel } from "../graph/shader.ts";
 import type { ViewProgram, Entry } from "../view/program.ts";
@@ -9,8 +9,10 @@ import type { ViewProgram, Entry } from "../view/program.ts";
 // that finds this surface runs once for all of them (lighting/temporal.ts). Then each signal takes a pass of its own with
 // a history of its own, and brings the blend that suits it. One that is made in a new way starts over alone.
 
-/** What a signal has around a pixel, now and in the last frame, and how far the last value may be from it. */
-export const neighbourhoodWGSL = /* wgsl */ `
+/** What a signal has around a pixel, now and in the last frame, and how far the last value may be from it. A `layered`
+ * signal is an array of textures, and takes the one that the variable `layer` says. */
+export const neighbourhoodWGSL = (layered = false) => /* wgsl */ `
+${layered ? "var<private> layer: u32;" : ""}
 struct Neighbourhood {
   now: array<vec4f,4>,
   change: array<vec4f,4>,
@@ -19,7 +21,7 @@ struct Neighbourhood {
 }
 const CROSS = array<vec2i,4>(vec2i(0,1),vec2i(0,-1),vec2i(1,0),vec2i(-1,0));
 
-fn neighbourhood(image: texture_2d<f32>, previous: texture_2d<f32>, p: vec2i, q: vec2i, value: vec4f,
+fn neighbourhood(image: ${layered ? "texture_2d_array<f32>, previous: texture_2d_array<f32>" : "texture_2d<f32>, previous: texture_2d<f32>"}, p: vec2i, q: vec2i, value: vec4f,
     jump: i32, dark: f32, changes: bool) -> Neighbourhood {
   var near: Neighbourhood;
   near.lo = value;
@@ -27,9 +29,9 @@ fn neighbourhood(image: texture_2d<f32>, previous: texture_2d<f32>, p: vec2i, q:
   let limit = vec2i(textureDimensions(image)) - 1;
   for (var i = 0; i < 4; i++) {
     let d = CROSS[i]*jump;
-    let c = textureLoad(image,clamp(p+d,vec2i(0),limit),0);
+    let c = textureLoad(image,clamp(p+d,vec2i(0),limit)${layered ? ",layer" : ""},0);
     near.now[i] = c;
-    if (changes) { near.change[i] = c-textureLoad(previous,clamp(q+d,vec2i(0),limit),0); }
+    if (changes) { near.change[i] = c-textureLoad(previous,clamp(q+d,vec2i(0),limit)${layered ? ",layer" : ""},0); }
     near.lo = min(near.lo,c);
     near.hi = max(near.hi,c);
   }
@@ -38,7 +40,7 @@ fn neighbourhood(image: texture_2d<f32>, previous: texture_2d<f32>, p: vec2i, q:
   if (jump > 1 && all(max(abs(near.lo.rgb),abs(near.hi.rgb)) <= vec3f(dark))) {
     for (var i = 0; i < 4; i++) {
       let d = array<vec2i,4>(vec2i(1,1),vec2i(1,-1),vec2i(-1,1),vec2i(-1,-1))[i];
-      let c = textureLoad(image,clamp(p+d*(2*jump),vec2i(0),limit),0);
+      let c = textureLoad(image,clamp(p+d*(2*jump),vec2i(0),limit)${layered ? ",layer" : ""},0);
       near.lo = min(near.lo,c);
       near.hi = max(near.hi,c);
     }
@@ -97,25 +99,30 @@ fn nextError(before: u32, now: vec3f, last: vec3f, age: f32, least: f32) -> u32 
 export interface Signal {
   entry: Entry;
   format: GPUTextureFormat;
-  /** Defines `fn blend(p: vec2i, q: vec2i, size: vec2u, motion: vec4f) -> vec4f`: the new value at the pixel `p`. The
-   * surface was at `q` in the last frame, and `motion` holds its way and, in `z`, its age. The shader reads
-   * `signalIn`, and `signalBefore` at `q`. */
+  /** Defines `fn blend(p: vec2i, q: vec2i, size: vec2u, motion: vec4f, last: vec4f) -> vec4f`: the new value at the pixel
+   * `p`. The surface was at `q` in the last frame and had the value `last`. `motion` holds its way and, in `z`, its age.
+   * The shader reads `signalIn`, and `signalBefore` around `q`. */
   blend: string;
   /** WGSL for the most frames that can have added up. */
   age?: string;
+  /** The signal is light from all around, which belongs to a whole pixel. */
+  light?: boolean;
+  /** The signal has several layers, which are blended one by one. The shader reads the one of the variable `layer`. */
+  layered?: boolean;
   /** Alpha keeps the errors of this signal and of the reflections, where the sampling adapts to them. */
   errors?: boolean;
 }
 
 /** The pass that blends a signal with its history. */
-export function historyWGSL(view: ViewProgram, { entry, format, blend, age, errors }: Signal) {
+export function historyWGSL(view: ViewProgram, { entry, format, blend, age, light, layered, errors }: Signal) {
+  const image = layered ? "texture_2d_array<f32>" : "texture_2d<f32>";
   return /* wgsl */ `
 ${pixelsWGSL(view)}
-${historyCoordinates}
-${neighbourhoodWGSL}
-@group(0) var signalIn: texture_2d<f32>;
-@group(0) var signalBefore: texture_2d<f32>;
-@group(0) var signalOut: texture_storage_2d<${format}, write>;
+${light ? lightPastWGSL : historyCoordinates}
+${neighbourhoodWGSL(layered)}
+@group(0) var signalIn: ${image};
+@group(0) var signalBefore: ${image};
+@group(0) var signalOut: texture_storage_2d${layered ? "_array" : ""}<${format}, write>;
 ${errors ? `@group(0) var reflectionError: texture_2d<u32>;
 ${errorWGSL}` : ""}
 ${blend}
@@ -124,27 +131,33 @@ fn ${entry}(@builtin(global_invocation_id) id: vec3u) {
   let size = textureDimensions(velocity);
   if (any(id.xy >= size)) { return; }
   let p = vec2i(id.xy);
-  ${age ? `var motion = textureLoad(velocity,p,0);
-  motion.z = min(motion.z,${age});` : "let motion = textureLoad(velocity,p,0);"}
-  let q = historyPixel(p,size,motion.xy);
-  ${errors ? `let value = blend(p,q,size,motion);
-  let last = textureLoad(signalBefore,q,0);
-  let error = nextError(u32(last.w) & 31u,textureLoad(signalIn,p,0).rgb,last.rgb,motion.z,0.0);
+  var motion = textureLoad(velocity,p,0);
+  ${light ? `motion.z = lightAge(p);
+  let past = pastOf(p,motion.xy);
+  let q = mainPixel(p,past);
+  let last = pastLight(signalBefore,past);` : `let q = historyPixel(p,size,motion.xy);
+  ${layered ? "" : "let last = textureLoad(signalBefore,q,0);"}`}
+  ${age ? `motion.z = min(motion.z,${age});` : ""}
+  ${errors ? `let value = blend(p,q,size,motion,last);
+  let error = nextError(u32(textureLoad(signalBefore,q,0).w) & 31u,textureLoad(signalIn,p,0).rgb,last.rgb,motion.z,0.0);
   textureStore(signalOut,p,vec4f(value.rgb,f32(error | (textureLoad(reflectionError,p,0).x << 5u))));` :
-  "textureStore(signalOut,p,blend(p,q,size,motion));"}
+  layered ? `for (layer = 0u; layer < textureNumLayers(signalOut); layer++) {
+    textureStore(signalOut,p,layer,blend(p,q,size,motion,textureLoad(signalBefore,q,layer,0)));
+  }` : "textureStore(signalOut,p,blend(p,q,size,motion,last));"}
 }
 `;
 }
 
-/** Four values that have nothing to do with each other, such as the shadows of three lights and the occlusion. One that
- * changes leaves the history of the others alone. `kept` is WGSL for how much of the history each channel may have, and
- * `slack` for what the noise of a frame adds to its range. */
+/** For layers of four values that have nothing to do with each other, such as the shadows of lights and the occlusion. One
+ * that changes leaves the history of the others alone. `kept` is WGSL for how much of the history each channel may have,
+ * and `slack` for what the noise of a frame adds to its range. */
 export const separateBlendWGSL = (spacing: 1 | 2, kept = "vec4f(1)", slack = "vec4f(0)") => /* wgsl */ `
-fn blend(p: vec2i, q: vec2i, size: vec2u, motion: vec4f) -> vec4f {
-  let value = textureLoad(signalIn,p,0);
+fn blend(p: vec2i, q: vec2i, size: vec2u, motion: vec4f, last: vec4f) -> vec4f {
+  let value = textureLoad(signalIn,p,layer,0);
   let weight = historyWeight(motion.z,0.94);
   if (weight <= 0.0) { return value; }
-  let last = textureLoad(signalBefore,q,0);
+  // Most lights reach a small part of the picture. Outside there is nothing to blend.
+  if (all(value == vec4f(1)) && all(last == vec4f(1))) { return value; }
   let difference = value.rgb-last.rgb;
   let reactive = lightMoves() && (dot(difference,difference) > 1e-5 || value.a != last.a);
   let near = neighbourhood(signalIn,signalBefore,p,q,value,1,0.025,reactive);
@@ -196,12 +209,11 @@ fn footprint(p: vec2i, size: vec2u, value: vec3f, near: Neighbourhood, jump: i32
   }
   return irradiance/support;
 }` : ""}
-fn blend(p: vec2i, q: vec2i, size: vec2u, motion: vec4f) -> vec4f {
+fn blend(p: vec2i, q: vec2i, size: vec2u, motion: vec4f, last: vec4f) -> vec4f {
   const dark = 0.015;
   let value = textureLoad(signalIn,p,0);
   let weight = historyWeight(motion.z,0.94);
   ${footprint ? "" : "if (weight <= 0.0) { return value; }"}
-  let last = textureLoad(signalBefore,q,0);
   let difference = value.rgb-last.rgb;
   let contrast = dot(difference,difference);
   let reactive = lightMoves() && contrast > 1e-5;
@@ -259,16 +271,16 @@ export class SignalHistory {
 
   /** The last value, as large as the `output` that shows the signal. */
   last(graph: RenderGraph, output: Handle<GPUTexture>) {
-    const { width, height, format } = output.resource!;
+    const { width, height, layers, format } = output.shape;
     this.texture ??= this.device.createTexture({
-      size: [width, height], format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+      size: [width, height, layers], format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
     });
     return graph.import("last " + this.name, this.texture);
   }
 
   /** Blends the `input` of this frame with the history into `output`, and keeps the result. */
   accumulate(graph: RenderGraph, kernel: Kernel, resources: Resources, input: Handle<GPUTexture>, output: Handle<GPUTexture>) {
-    const { width, height } = output.resource!, before = this.last(graph, output);
+    const { width, height } = output.shape, before = this.last(graph, output);
     graph.addDispatch(kernel, { ...resources, signalIn: input, signalBefore: before, signalOut: output },
       Math.ceil(width / 8), Math.ceil(height / 8));
     graph.addTextureCopy(output, before);

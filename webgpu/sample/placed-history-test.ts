@@ -44,7 +44,7 @@ async function readTiles({ device, temporal }: View) {
     fn main(@builtin(global_invocation_id) p:vec3u) {
       let tile=vec2u(p.x%64u,p.x/64u);
       let xy=(2u*tile+vec2u(1))*textureDimensions(guide)/vec2u(128,80);
-      result[p.x]=textureLoad(guide,xy,0).zw;
+      result[p.x]=textureLoad(guide,xy,0).zw & vec2u(0xffffffu,0xffffffffu);
     }
   `;
   return readWords(device, code, { guide }, 64 * 40 * 8, 40);

@@ -7,11 +7,13 @@ import { historyWGSL, separateBlendWGSL } from "./history-filter.ts";
 import { pixelsWGSL } from "../view/pixels.ts";
 import { lightUse } from "../view/receiver.ts";
 import { tally, tallyReceiver } from "../view/sampling.ts";
+import { maskChannelWGSL } from "../view/shadow-channels.ts";
+import { shadowMaskLayers } from "../view/view.ts";
 import type { ViewProgram } from "../view/program.ts";
 
 // The shadows of the traced lights. This is a visibility, not a second lighting model: Three.js still evaluates the
-// material. RGB holds one factor for each of the first three lights, and alpha the occlusion of the indirect light, so
-// that the resolve and the history filter all four at once.
+// material. Every light has a channel of the mask, and so has the occlusion of the indirect light, so that the resolve and
+// the history filter four of them at once.
 
 /** Whether a light can reach a point, with a guard band around the boundaries of its range and cone. */
 export const shadowRegionWGSL = /* wgsl */ `
@@ -65,7 +67,9 @@ ${cutouts === "test" || coverageRepair ? coverageWGSL : ""}
 ${rayOriginWGSL(origins)}
 ${shadowRegionWGSL}
 ${scattering ? scatterWGSL : ""}
-@group(0) var visibility: texture_storage_2d<rgba8unorm, write>;
+@group(0) var visibility: texture_storage_2d_array<rgba8unorm, write>;
+const LAYERS = ${extraShadows ? shadowMaskLayers : 1}u;
+${maskChannelWGSL}
 ${colored ? "@group(0) var chroma: texture_storage_2d_array<rgba8unorm,write>;" : ""}
 ${occlusion ? "@group(0) var occlusionIn: texture_2d<f32>;" : ""}
 
@@ -111,7 +115,8 @@ fn ${cutouts === "test" ? "testCutouts" : "traceShadows"}(@builtin(global_invoca
   let z = textureLoad(depth, pixel, 0);
   let material = receiver(pixel);
   let receives = z < 1.0 && material.w >= 0.0;
-  var result = vec4f(1.0);
+  var result: array<f32, 4u * LAYERS>;
+  for (var i = 0u; i < 4u * LAYERS; i++) { result[i] = 1.0; }
   if (receives) {
     let world = unproject(pixel, size, z);
     let pos = world.xyz;
@@ -131,25 +136,28 @@ fn ${cutouts === "test" ? "testCutouts" : "traceShadows"}(@builtin(global_invoca
         ${adaptive && extraShadows ? "select(flags, 0xffffffffu, i >= 3u)" : "flags"}, i);
       let rgb = mix(vec3f(1), lit, lamp.shadow);
       let energy = max(max(rgb.r,rgb.g),rgb.b);
-      ${extraShadows ? "if (i < 3u) { result[i] = energy; }" : "result[i] = energy;"}
+      result[maskChannel(i)] = energy;
       ${colored ? "textureStore(chroma, id.xy, i, vec4f(rgb,energy));" : ""}
     }
-    ${occlusion ? "result.a = textureLoad(occlusionIn, id.xy, 0).r;" : ""}
+    ${occlusion ? "result[3] = textureLoad(occlusionIn, id.xy, 0).r;" : ""}
   }
   ${colored ? `if (!receives) {
     for (var i = 0u; i < params.lightCount; i++) { textureStore(chroma,id.xy,i,vec4f(1)); }
   }` : ""}
   ${scattering ? `${coverageRepair ? "if (!repair) { " : ""}textureStore(scattered,pixel / shadowStride,cameraScattering(pixel,size,z));${coverageRepair ? " }" : ""}` : ""}
-  textureStore(visibility, id.xy, result);
+  for (var i = 0u; i < min(LAYERS, textureNumLayers(visibility)); i++) {
+    textureStore(visibility, id.xy, i, vec4f(result[4u * i], result[4u * i + 1u], result[4u * i + 2u], result[4u * i + 3u]));
+  }
   ${cutouts === "find" ? requestCutoutsWGSL : ""}
 }
 `;
 }
 
-/** The history of the shadows and of the occlusion with them. A channel that has gone to another lamp starts anew. */
+/** The history of all shadows and of the occlusion with them. A channel that has gone to another lamp starts anew. */
 export const shadowHistoryWGSL = (view: ViewProgram) => historyWGSL(view, {
   entry: "accumulateShadows",
   format: "rgba8unorm",
+  layered: true,
   // A frame has occlusion samples in a quarter of the cells. Their spread is noise, not the bounds of the signal.
-  blend: separateBlendWGSL(view.grid.shadow, "params.shadowHistory", view.interleavedAO ? "vec4f(0,0,0,0.35)" : undefined),
+  blend: separateBlendWGSL(view.grid.shadow, "params.shadowHistory[layer]", view.interleavedAO ? "select(vec4f(0),vec4f(0,0,0,0.35),layer == 0u)" : undefined),
 });

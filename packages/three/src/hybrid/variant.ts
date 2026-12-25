@@ -40,7 +40,7 @@ export function visibilityVariant(setup: VariantSetup, view: VariantView): Visib
   const { limits, plan } = setup, { hits, history, lights } = view;
   const indirect = !!hits.paths;
   const { materialBinning, sharesRadiance: radianceCache, usesProbes: probes, tintedShadows: tinted } = hits;
-  const extraShadows = lights > 3, colored = extraShadows || (tinted && lights > 0);
+  const extraShadows = lights > 3, colored = tinted && lights > 0;
   const buffers = view.buffers + Number(radianceCache) + probeBuffers * Number(probes);
   const coverageRepair = setup.coverageRepair && indirect && buffers < limits.maxStorageBuffersPerShaderStage;
   // The interleaved rays are worth a dispatch where only the shadows are traced besides.

@@ -138,7 +138,7 @@ fn screenLight(point: vec3f, dir: vec3f) -> vec4f {
   let v = textureLoad(velocity,p,0);
   if (info.y < 0.0 || info.z < 0.0 || info.w > 0.45 || v.z < 2.0) { return vec4f(0); }
   let size = textureDimensions(depth);
-  let q = p + vec2i(floor(v.xy + params.jitter - params.previousJitter + 0.5));
+  let q = p + vec2i(floor(v.xy + 0.5));
   if (!interior(q, size)) { return vec4f(0); }
   // Hand over to the cells at random towards the edge, or it shows as a line.
   let place = max(abs(vec2f(p) / vec2f(size) - 0.5), abs(vec2f(q) / vec2f(size) - 0.5));

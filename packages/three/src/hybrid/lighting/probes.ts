@@ -3,6 +3,7 @@ import { raysWGSL, shadowQuery } from "../materials/alpha.ts";
 import { counterWGSL } from "../view/counters.ts";
 import type { RenderGraph, Resources } from "../graph/graph.ts";
 import type { HybridStats } from "../settings/options.ts";
+import { lightPastWGSL } from "./history.ts";
 import { historyWGSL } from "./history-filter.ts";
 import { pixelsWGSL } from "../view/pixels.ts";
 import { radianceWGSL } from "./radiance.ts";
@@ -99,6 +100,11 @@ export class ScreenProbes {
     this.world.dispose();
   }
 }
+
+export const probeShareWGSL = /* wgsl */ `
+// A rough reflection has the light of the probes. Rays take over from here to a smoother surface.
+fn probeShare(rough: f32) -> f32 { return 1.0 - saturate((0.4 - rough) * 10.0); }
+`;
 
 /** The light of the probes at a pixel, for whoever takes it. */
 export const probeLookupWGSL = /* wgsl */ `
@@ -291,8 +297,14 @@ fn probeLight(probes: ProbeSet, d: vec3f) -> vec3f {
   }
   return light;
 }
-// A rough reflection has the light of the probes. Rays take over from here to a smoother surface.
-fn probeShare(rough: f32) -> f32 { return 1.0 - saturate((0.4 - rough) * 10.0); }
+${probeShareWGSL}
+// How much of the gloss belongs into the traced reflection. With a history the two add up apart from each other and
+// meet in the picture, so there the probes only stand in for rays that a pixel has none of.
+fn glossHere(rough: f32, traced: bool) -> f32 {
+  let share = probeShare(rough);
+  if (params.accumulates != 0u) { return select(1.0, 0.0, traced || share >= 1.0); }
+  return select(1.0, share, traced);
+}
 fn probeGloss(p: vec2i, probes: ProbeSet, at: Probe, lobe: vec4f, irradiance: vec3f) -> vec3f {
   let even = saturate((lobe.w - 0.7) * 10.0);
   if (even >= 1.0) { return irradiance / PI; }
@@ -412,7 +424,7 @@ fn surveyProbes(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_i
       let gap = dot(probe.position - at.position, at.normal) / probe.depth;
       if (center || exp2(PROBE_DEPTH_WEIGHT * gap * gap) > 0.01) {
         surveyed[lane] = probeLobe(at.normal);
-        surveyedPixels[lane] = vec2u(1u, select(0u, 1u, textureLoad(velocity, p, 0).z - 1.0 < 4.0));
+        surveyedPixels[lane] = vec2u(1u, select(0u, 1u, lightAge(p) - 1.0 < 4.0));
       }
     }
   }
@@ -620,6 +632,7 @@ fn traceProbes(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_in
 export const probeRaysWGSL = (view: ViewProgram) => /* wgsl */ `
 ${raysWGSL(view.paths!("probes"), shadowQuery(!!view.coverage, view.tinted))}
 ${pixelsWGSL(view)}
+${lightPastWGSL}
 ${view.counters ? counterWGSL : ""}
 ${radianceWGSL(view)}
 ${probeLookupWGSL}
@@ -630,9 +643,9 @@ ${traceWGSL}
 `;
 
 /** How much this frame counts in the light of the probes. */
-export const probeShareWGSL = /* wgsl */ `
+const probeBlendWGSL = /* wgsl */ `
 // Light from the probes is a plain average of ten frames. Without any, the history counts for more.
-fn probeShare(light: vec4f, age: f32) -> f32 {
+fn probeBlend(light: vec4f, age: f32) -> f32 {
   let frames = select(0.0, min(max(age,1.0)-1.0,10.0), params.accumulates != 0u);
   return 1.0/(1.0+frames*select(1.0,4.0,light.r < 0.0));
 }
@@ -641,14 +654,36 @@ fn probeShare(light: vec4f, age: f32) -> f32 {
 /** The history of the diffuse light from the probes. */
 export const probeHistoryWGSL = (view: ViewProgram) => historyWGSL(view, {
   entry: "accumulateDiffuse",
+  light: true,
   age: "params.diffuseAge",
   format: "rgba16float",
   blend: /* wgsl */ `
-${probeShareWGSL}
-fn blend(p: vec2i, q: vec2i, size: vec2u, motion: vec4f) -> vec4f {
+${probeBlendWGSL}
+fn blend(p: vec2i, q: vec2i, size: vec2u, motion: vec4f, last: vec4f) -> vec4f {
   let light = textureLoad(signalIn,p,0);
-  return vec4f(mix(textureLoad(signalBefore,q,0).rgb,max(light.rgb,vec3f(0)),probeShare(light,motion.z)),light.a);
+  return vec4f(mix(last.rgb,max(light.rgb,vec3f(0)),probeBlend(light,motion.z)),light.a);
 }
 `,
   errors: view.sampling === "adaptive",
+});
+
+/** The history of what the probes give to the reflections. Every pixel has one, as its roughness can change with the
+ * jitter. The new diffuse light comes in with the roughness in alpha. */
+export const glossHistoryWGSL = (view: ViewProgram) => historyWGSL(view, {
+  entry: "accumulateGloss",
+  light: true,
+  age: "params.diffuseAge",
+  format: "rgba16float",
+  blend: /* wgsl */ `
+${probeLookupWGSL}
+${probeBlendWGSL}
+fn blend(p: vec2i, q: vec2i, size: vec2u, motion: vec4f, last: vec4f) -> vec4f {
+  let light = textureLoad(signalIn,p,0);
+  let at = probeOnPixel(p,size);
+  if (at.depth <= 0.0) { return vec4f(0); }
+  var gloss = vec3f(0);
+  if (light.r >= 0.0) { gloss = probeGloss(p,probesAround(p,at,size),at,lobeAt(p,receiver(p)),light.rgb); }
+  return vec4f(mix(last.rgb,gloss,probeBlend(light,motion.z)),0.0);
+}
+`,
 });

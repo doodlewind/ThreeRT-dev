@@ -1,6 +1,6 @@
 /// <reference types="@webgpu/types" />
 import type { Handle, RenderGraph, Resources } from "../graph/graph.ts";
-import { historyCoordinates, mirrorHistoryWGSL, previousPoseWGSL } from "./history.ts";
+import { historyCoordinates, lightPastWGSL, mirrorHistoryWGSL, previousPoseWGSL } from "./history.ts";
 import { errorWGSL, neighbourhoodWGSL, SignalHistory } from "./history-filter.ts";
 import { pixelsWGSL } from "../view/pixels.ts";
 import { probeShareWGSL } from "./probes.ts";
@@ -252,7 +252,9 @@ fn updateReflection(p: vec2i, h: ReflectionHistory, age: f32, acceptance: f32, r
 // Filter only the displayed estimate. The input is the temporal result
 // copied into history before this dispatch, so the footprint cannot grow
 // through feedback. The guide and moments now refer to the current frame.
-export const reflectionSpatial = (guide: boolean, probes = false) => /* wgsl */ `
+export const reflectionSpatial = (guide: boolean, probes = false) => {
+  const shown = (value: string) => probes ? `withGloss(p,${value},rough)` : value;
+  return /* wgsl */ `
 // Limit the log-luminance excursion of a noisy display estimate. Scale
 // all signed channels together, and never turn a miss into a reflection.
 fn stabilizeReflection(value: vec3f, state: ReflectionMoments, strength: f32,
@@ -288,7 +290,7 @@ fn filterReflections(@builtin(global_invocation_id) gid: vec3u) {
   let unsure = max(cold,noise);
   let compression = params.exposure*mix(0.1,10.0,cold);
   if (${probes ? "rough >= 0.4 || " : ""}strength < 0.02 || state.age == 0.0 || (center.w <= 0.0 && rough < 0.2)) {
-    textureStore(specularOut,p,center);
+    textureStore(specularOut,p,${shown("center")});
     return;
   }
 
@@ -315,7 +317,7 @@ fn filterReflections(@builtin(global_invocation_id) gid: vec3u) {
     let q = p+vec2i(round(reach*sqrt((f32(i)+0.5)/f32(taps))*vec2f(cos(angle),sin(angle))));
     if (any(q < vec2i(0)) || any(q >= vec2i(size))) { continue; }
     let other = textureLoad(oldGuide,q,0);
-    if (surface.z != other.z${guide ? " || !sameReflection(surface.w,other.w)" : ""}) { continue; }
+    if (shownId(surface) != shownId(other)${guide ? " || !sameReflection(surface.w,other.w)" : ""}) { continue; }
     let n = decodeOct(unpack2x16snorm(other.y));
     let delta = unproject(q,size,bitcast<f32>(other.x)).xyz-pos.xyz;
     if (dot(n,face) < bend || max(abs(dot(n,delta)),abs(dot(face,delta))) > tolerance) { continue; }
@@ -356,9 +358,10 @@ fn filterReflections(@builtin(global_invocation_id) gid: vec3u) {
     value *= exp2(-excursion*strength);
     value = stabilizeReflection(value,state,broad*noise,neighborhood,changes);
   }
-  textureStore(specularOut,p,vec4f(value,center.w));
+  textureStore(specularOut,p,${shown("vec4f(value,center.w)")});
 }
 `;
+};
 
 /** The passes that blend the reflections with their history and, with moments, filter what the picture shows of it. */
 export function reflectionFilterWGSL(view: ViewProgram) {
@@ -368,7 +371,7 @@ export function reflectionFilterWGSL(view: ViewProgram) {
 ${pixelsWGSL(view)}
 ${historyCoordinates}
 ${previousPoseWGSL(deformed)}
-${neighbourhoodWGSL}
+${neighbourhoodWGSL()}
 @group(0) var oldGuide: texture_2d<u32>;
 // The light of this frame. The diffuse one has the roughness in alpha, and the specular one the distance of the hit.
 @group(0) var diffuseIn: texture_2d<f32>;
@@ -377,7 +380,12 @@ ${neighbourhoodWGSL}
 @group(0) var specularOut: texture_storage_2d<rgba16float, write>;
 ${mirrorHistoryWGSL(guide, denoised)}
 ${denoised ? reflectionTemporal : ""}
-${probes ? probeShareWGSL : ""}
+${probes ? `${probeShareWGSL}
+@group(0) var glossIn: texture_2d<f32>;
+// The light of the probes has a history of its own, and joins the rays only in the picture.
+fn withGloss(p: vec2i, rays: vec4f, rough: f32) -> vec4f {
+  return vec4f(mix(rays.rgb,textureLoad(glossIn,p,0).rgb,probeShare(rough)),rays.w);
+}` : ""}
 ${adaptive ? /* wgsl */ `@group(0) var previousDiffuse: texture_2d<f32>;
 @group(0) var reflectionErrorOut: texture_storage_2d<r32uint, write>;
 ${errorWGSL}` : ""}
@@ -458,13 +466,7 @@ fn accumulateReflections(@builtin(global_invocation_id) id: vec3u) {
   var last = textureLoad(previousSpecular,source,0);
   if (sharp > 0.0 && mirror.z > 0.0) { last = previousReflection(mirror.xy,source,last); }
   let kept = mirror.z;`}
-  ${probes ? "var" : "let"} light = blendReflection(p,source,last,kept,broad,sharp);
-  ${probes ? `if (rough >= 0.4) {
-    // The probes light a lobe this broad. A surface that was smooth has a history of rays, and shows a sharp image.
-    let before = textureLoad(previousSpecular,q,0);
-    let part = probeShare(textureLoad(diffuseIn,p,0),age);
-    light = vec4f(mix(before.rgb,value.rgb,select(1.0,part,before.w < 0.0)),light.w);
-  }` : ""}
+  let light = blendReflection(p,source,last,kept,broad,sharp);
   ${denoised ? "let moments = updateReflection(p,history,age,light.w,rough);" : ""}
   ${adaptive ? `// Newly disoccluded or unstable highlights should not have to wait for the average of the errors to catch up.
   let before = u32(textureLoad(previousDiffuse,q,0).a) >> 5u;
@@ -473,7 +475,12 @@ fn accumulateReflections(@builtin(global_invocation_id) id: vec3u) {
   // Reprojection needs the current hit distance, never a trail of old depths.
   textureStore(specularOut,p,vec4f(light.rgb,value.w));
 }
-${denoised ? reflectionSpatial(guide, probes) : ""}
+${denoised ? reflectionSpatial(guide, probes) : probes ? `@compute @workgroup_size(8,8)
+fn mixReflections(@builtin(global_invocation_id) id: vec3u) {
+  if (any(id.xy >= textureDimensions(previousSpecular))) { return; }
+  let p = vec2i(id.xy);
+  textureStore(specularOut,p,withGloss(p,textureLoad(previousSpecular,p,0),textureLoad(diffuseIn,p,0).a));
+}` : ""}
 `;
 }
 
@@ -489,7 +496,7 @@ export class ReflectionHistory extends SignalHistory {
   get bytes() { return this.moments.reduce((sum, { width, height }) => sum + width * height * 4, 0); }
 
   /** Blends the reflections of this frame in `specularIn` with the history into `output`. */
-  record(graph: RenderGraph, { accumulateReflections, filterReflections }: Batch, resources: Resources,
+  record(graph: RenderGraph, { accumulateReflections, filterReflections, mixReflections }: Batch, resources: Resources,
     surfaces: Handle<GPUTexture>, output: Handle<GPUTexture>) {
     const { width, height } = output.resource!, x = Math.ceil(width / 8), y = Math.ceil(height / 8);
     const previousSpecular = this.last(graph, output), table: Resources = { ...resources, previousSpecular, specularOut: output };
@@ -504,6 +511,7 @@ export class ReflectionHistory extends SignalHistory {
     graph.addDispatch(accumulateReflections!, table, x, y);
     graph.addTextureCopy(output, previousSpecular);
     if (filterReflections) graph.addDispatch(filterReflections, { ...table, oldGuide: surfaces, oldMoments: table.newMoments }, x, y);
+    if (mixReflections) graph.addDispatch(mixReflections, table, x, y);
   }
 
   /** Goes on from moments that were resampled to a new size. */

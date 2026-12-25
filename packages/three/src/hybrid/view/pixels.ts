@@ -1,5 +1,5 @@
 import { depthWGSL } from "./depth.ts";
-import { decodeNormal, reflectionGuide } from "./guide.ts";
+import { decodeNormal, reflectionGuide, shownWGSL } from "./guide.ts";
 import { lightWGSL } from "./light.ts";
 import { decodeMotion } from "./motion.ts";
 import { unpackReceiver } from "./receiver.ts";
@@ -37,7 +37,7 @@ fn halves(v: vec2u) -> vec4f { return vec4f(unpack2x16float(v.x), unpack2x16floa
 fn pack(v: vec4f) -> vec2u { return vec2u(pack2x16float(v.xy), pack2x16float(v.zw)); }
 
 ${decodeNormal}
-${motion ? "@group(0) var velocity: texture_2d<f32>;\n" + decodeMotion : rawReceiver}
+${shownWGSL}${motion ? "@group(0) var velocity: texture_2d<f32>;\n" + decodeMotion : rawReceiver}
 ${guide ? reflectionGuide : ""}
 // The lobe of the reflections at a pixel, of its own material where the picture has it.
 fn lobeAt(p: vec2i, geometry: vec4f) -> vec4f { return ${guide ? "reflectionLobe(p, geometry)" : "geometry"}; }

@@ -296,12 +296,13 @@ export const occlusionTaps = (light: boolean) => /* wgsl */ `{
 /** The history of the light that the interleaved rays bring. */
 export const interleavedHistoryWGSL = (view: ViewProgram) => historyWGSL(view, {
   entry: "accumulateDiffuse",
+  light: true,
   age: "params.diffuseAge",
   format: "rgba16float",
   // Nine rays say little about the range of the light: ask the wide estimate too, and leave the history room, more upwards.
   blend: /* wgsl */ `
 @group(0) var wideIn: texture_2d<f32>;
-fn blend(p: vec2i, q: vec2i, size: vec2u, motion: vec4f) -> vec4f {
+fn blend(p: vec2i, q: vec2i, size: vec2u, motion: vec4f, last: vec4f) -> vec4f {
   let now = textureLoad(signalIn, p, 0).rgb;
   let around = PI * textureLoad(wideIn, p / 4, 0).rgb;
   var lo = min(now, around);
@@ -312,7 +313,7 @@ fn blend(p: vec2i, q: vec2i, size: vec2u, motion: vec4f) -> vec4f {
     lo = min(lo, c);
     hi = max(hi, c);
   }
-  let old = clamp(textureLoad(signalBefore, q, 0).rgb, 0.5 * lo, 2.0 * hi + 0.01);
+  let old = clamp(last.rgb, 0.5 * lo, 2.0 * hi + 0.01);
   // Longer than a shadow's history: sixteen frames are only one visit to every pixel of a block.
   return vec4f(mix(now, old, historyWeight(motion.z, 0.97)), 1);
 }

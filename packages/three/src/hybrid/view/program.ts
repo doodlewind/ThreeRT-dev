@@ -26,10 +26,11 @@ export interface VisibilityVariant {
   thinReflections: boolean;
   /** Fog lit by the shadow lights. */
   scattering: boolean;
-  /** Shadows have layers for their color and for the lights after the third. */
+  /** Shadows have a layer with the color for each light. */
   colored: boolean;
   /** Transparent surfaces tint the shadow rays. */
   tinted: boolean;
+  /** The shadow mask has more layers than the one of the first three lights. */
   extraShadows: boolean;
   /** Shadow rays start from a surface of their own. */
   origins: boolean;
@@ -77,6 +78,8 @@ export const passLabels = {
   accumulateDiffuse: "diffuse history",
   accumulateReflections: "reflection history",
   filterReflections: "reflection denoise",
+  accumulateGloss: "gloss history",
+  mixReflections: "reflection mix",
   traceHits: "trace hits",
   hitOffsets: "hit offsets",
   groupHits: "group hits",

@@ -10,8 +10,8 @@ function kernel(formats: GPUTextureFormat[]) {
   let shader = shaders.get(key);
   if (!shader) shaders.set(key, shader = new Shader("Resize lighting history", `
 ${formats.map((format, i) => `
-@group(0) var src${i}: texture_2d<${i ? "f32" : "u32"}>;
-@group(0) var dst${i}: texture_storage_2d<${format},write>;`).join("")}
+@group(0) var src${i}: texture_2d_array<${format.endsWith("uint") ? "u32" : "f32"}>;
+@group(0) var dst${i}: texture_storage_2d_array<${format},write>;`).join("")}
 
 @compute @workgroup_size(8,8)
 fn transfer(@builtin(global_invocation_id) gid: vec3u) {
@@ -19,7 +19,7 @@ fn transfer(@builtin(global_invocation_id) gid: vec3u) {
   let size = textureDimensions(dst0);
   if (any(p >= size)) { return; }
   let q = ((2u*p + 1u) * textureDimensions(src0)) / (2u*size);
-  ${formats.map((_, i) => `textureStore(dst${i},p,textureLoad(src${i},q,0));`).join("\n  ")}
+  ${formats.map((_, i) => `for (var layer = 0u; layer < textureNumLayers(dst${i}); layer++) { textureStore(dst${i},p,layer,textureLoad(src${i},q,layer,0)); }`).join("\n  ")}
 }`));
   return shader.kernel("transfer");
 }
@@ -27,7 +27,7 @@ fn transfer(@builtin(global_invocation_id) gid: vec3u) {
 export function resizeHistory(device: GPUDevice, source: GPUTexture[], width: number, height: number) {
   const pass = kernel(source.map(t => t.format));
   const textures = source.map(t => device.createTexture({
-    size: [width, height], format: t.format, usage: t.usage | GPUTextureUsage.STORAGE_BINDING,
+    size: [width, height, t.depthOrArrayLayers], format: t.format, usage: t.usage | GPUTextureUsage.STORAGE_BINDING,
   }));
   const encoder = device.createCommandEncoder();
   const compute = encoder.beginComputePass();

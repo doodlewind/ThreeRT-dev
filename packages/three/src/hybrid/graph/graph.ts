@@ -26,6 +26,11 @@ export class Handle<R extends Resource = Resource> {
   readonly imported: boolean;
   /** For a texture of the graph, only while its passes run. */
   resource?: R;
+  /** The size and format of a texture, known before its passes run. */
+  get shape(): Required<Omit<TextureDescriptor, "name">> {
+    const texture = this.resource as GPUTexture | undefined, { width, height, format } = texture ?? this.descriptor!;
+    return { width, height, format, layers: texture?.depthOrArrayLayers ?? this.descriptor?.layers ?? 1 };
+  }
   /** @internal */ readonly recording: number;
   /** @internal */ readonly descriptor?: TextureDescriptor;
   /** @internal Each write makes a version. This many there are. */
@@ -200,7 +205,8 @@ export class RenderGraph {
   addTextureCopy(from: Handle<GPUTexture>, to: Handle<GPUTexture>) {
     this.addUnsafePass(`Copy ${from.name}`)
       .useTexture(from, Access.read, GPUTextureUsage.COPY_SRC).useTexture(to, Access.writeAll, GPUTextureUsage.COPY_DST)
-      .setRenderFunc(({ encoder }) => encoder.copyTextureToTexture({ texture: from.resource! }, { texture: to.resource! }, [to.resource!.width, to.resource!.height]));
+      .setRenderFunc(({ encoder }) => encoder.copyTextureToTexture({ texture: from.resource! }, { texture: to.resource! },
+        [to.resource!.width, to.resource!.height, to.resource!.depthOrArrayLayers]));
   }
 
   addBufferCopy(from: Handle<GPUBuffer>, offset: number, to: Handle<GPUBuffer>, size: number) {

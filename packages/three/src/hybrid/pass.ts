@@ -19,8 +19,9 @@ import { CameraLighting, routesShadows, separateShadows } from "./raster/camera-
 import { FogLight } from "./lighting/fog-light.ts";
 import { InterleavedRays } from "./lighting/interleaved.ts";
 import { PaneReflections } from "./raster/panes.ts";
-import { ShadowColor } from "./lighting/shadow-color.ts";
+import { ShadowMask } from "./lighting/shadow-mask.ts";
 import { ViewRecording } from "./view/recording.ts";
+import { maskLayers } from "./view/shadow-channels.ts";
 import { reportBuilds, reportMaterials, reportSizes } from "./report.ts";
 import { SpecularAA } from "./raster/specular-aa.ts";
 import { VisibilityPipelines } from "./pipelines.ts";
@@ -80,7 +81,8 @@ export class VisibilityPass {
   private readonly deformations: DeformationPass;
   private readonly effects = new RayEffects();
   private readonly particles: ParticlePass;
-  private readonly outputs = [new THREE.StorageTexture()];
+  /** The diffuse and the specular light. */
+  private readonly outputs: THREE.StorageTexture[] = [];
   private readonly params = ViewParams.create();
   private readonly secondaryDistance?: number;
   readonly reflections?: ReflectionPass;
@@ -125,7 +127,8 @@ export class VisibilityPass {
   private readonly interleaved: InterleavedRays;
   private readonly panes = new PaneReflections((object, material) => this.draws.thinReceiver(object, material));
   private readonly fog = new FogLight();
-  private readonly shadowColor = new ShadowColor();
+  private readonly mask = new ShadowMask();
+  private readonly maxShadowLights: number;
   private readonly skyTint = new SkyTint();
   private readonly loops?: LightLoops;
   private readonly lighting: CameraLighting;
@@ -161,7 +164,7 @@ export class VisibilityPass {
     rays.profileHybrid?.(this);
     this.backend = backend;
     this.shadows = options.shadows ?? true;
-    const maxShadowLights = options.maxShadowLights ?? 3;
+    const maxShadowLights = this.maxShadowLights = options.maxShadowLights ?? 3;
     if (!Number.isInteger(maxShadowLights) || maxShadowLights < 1 || maxShadowLights > shadowLightCapacity)
       throw new RangeError("maxShadowLights must be an integer from 1 to 11");
     const plan = planSampling(options);
@@ -206,7 +209,6 @@ export class VisibilityPass {
       if (options.materialBinning !== false)
         this.queue = new HitQueue(device, this.diffuseRays + params.reflectionRays, options.materialBinBudgetMiB);
       this.outputs.push(new THREE.StorageTexture(), new THREE.StorageTexture());
-      this.outputs[1].type = this.outputs[2].type = THREE.HalfFloatType;
     }
     this.hits =
       this.bounce ?? new BounceMaterials(renderer, device, t => backend.get(t).texture, "hardware", false, true);
@@ -214,9 +216,11 @@ export class VisibilityPass {
     if (this.interleaved.sky) {
       this.hits.sky = true;
       this.outputs.push(new THREE.StorageTexture());
-      this.outputs[1].type = THREE.HalfFloatType;
     }
-    for (const texture of this.outputs) texture.generateMipmaps = false;
+    for (const texture of this.outputs) {
+      texture.type = THREE.HalfFloatType;
+      texture.generateMipmaps = false;
+    }
     const writer = this.hits.lightWriter;
     writer.finiteLightSpecular = options.finiteLightSpecular === true;
     if (options.lightRadius !== undefined) writer.lampRadius = writer.sunRadius = clamp(options.lightRadius, 0, 1000);
@@ -274,7 +278,7 @@ export class VisibilityPass {
     });
     this.lighting = new CameraLighting({
       outputs: this.outputs,
-      shadowColor: this.shadowColor,
+      mask: this.mask,
       fog: this.fog,
       panes: this.panes,
       skyTint: this.skyTint,
@@ -501,7 +505,7 @@ export class VisibilityPass {
       if (stats.reflectionGuideReason) stats.reflectionGuide = false;
     }
     const guide = stats.reflectionGuide;
-    const extra = Number(stats.lights > 3 || (view.hits.tintedShadows && stats.lights > 0));
+    const extra = Number(view.hits.tintedShadows && stats.lights > 0);
     // Only request both sampled bindings together. A device at its limit
     // keeps ordinary raster reflections without losing any scene maps.
     stats.thinReflections &&= this.traceGloss && !this.reflections && !plan.joint &&
@@ -756,11 +760,13 @@ export class VisibilityPass {
     let sources: readonly Light[] = shadowCandidates.length ? shadowCandidates : lights;
     // Their interleaved light is that of the sun, with or without a shadow.
     if (variant.interleavedGI && sun && !sources.includes(sun)) sources = [...sources, sun];
+    // With more than three lights, make room for as many as there can be, so that this happens once.
+    this.mask.setSize(this.size.x, this.size.y, maskLayers(lights.length > 3 ? this.maxShadowLights : lights.length));
     stats.historyFrames = this.temporal?.prepare(
-      params, scene, camera, renderer.getRenderTarget(),
-      lights.length > 3 ? lights.slice(0, 3) : lights,
+      params, scene, camera, renderer.getRenderTarget(), lights,
       this.bounce ? hits.sceneLights : sources,
-      hits.emissions?.finish() ?? false, this.surfaceContext.standard ? this.sky : undefined, plan, signalSources(variant, !!hits.paths)
+      hits.emissions?.finish() ?? false, this.surfaceContext.standard ? this.sky : undefined, plan, signalSources(variant, !!hits.paths),
+      this.mask.layers
     ) ?? 0;
     stats.localMotionRegions = this.temporal?.movingRegions ?? 0;
     stats.localLightRegions = params.regionCount - stats.localMotionRegions;
@@ -821,8 +827,9 @@ export class VisibilityPass {
     const resolve = plan.joint && !this.samplingPlan.grid.hasHalf ? undefined : batch.resolve;
 
     const surfaces = this.surfaceInputs(view);
-    const outputs = this.outputs.filter((_, i) => i !== 1 || !this.interleaved.sky || variant.interleavedGI)
-      .map((texture, i) => view.import(["visibility", "diffuse light", "specular light"][i], texture));
+    const outputs = [view.import("visibility", this.mask.texture), ...this.outputs
+      .filter((_, i) => i || !this.interleaved.sky || variant.interleavedGI)
+      .map((texture, i) => view.import(["diffuse light", "specular light"][i], texture))];
     this.outputTextures.length = 0;
     this.outputTextures.push(...outputs.map(output => output.resource!));
     const motion = temporal?.reproject(graph, batch.reproject!, surfaces, outputs);
@@ -832,9 +839,9 @@ export class VisibilityPass {
     // The rays write their own grid. The resolve expands it, and the history adds the last frames.
     const targets = motion && temporal!.keepsLight(plan) ? temporal!.targets(graph, outputs, !!batch.filterReflections) : outputs;
     const traced = targets.map((target, i) => resolve ? graph.createTexture({
-      name: "traced " + outputs[i].name, width: rayWidth, height: rayHeight, format: i ? "rgba16float" : "rgba8unorm",
+      name: "traced " + outputs[i].name, width: rayWidth, height: rayHeight, layers: target.shape.layers, format: i ? "rgba16float" : "rgba8unorm",
     }) : target);
-    const color = variant.colored ? this.shadowColor.record(view, !!resolve) : undefined;
+    const color = variant.colored ? this.mask.recordTints(view, !!resolve) : undefined;
     const expansion: Resources = { visibility: targets[0], diffuseOut: targets[1], specularOut: targets[2], ...color?.expansion };
     // Only one of these two runs, for receivers without a sample of their own or with a cut-out before the light.
     const repair = variant.coverageRepair ? this.repair : undefined, cutouts = batch.testCutouts && this.cutouts;
@@ -844,7 +851,8 @@ export class VisibilityPass {
     const cache = batch.resolveRadiance && this.radiance!.begin(graph, scene);
     const probes = batch.traceProbes && this.probes!.tables(graph, width, height);
     const rays: Resources = {
-      ...surfaces, ...this.hits.inputs(), scene: this.rays as unknown as GPUBindingResource, velocity: motion?.velocity,
+      ...surfaces, ...this.hits.inputs(), scene: this.rays as unknown as GPUBindingResource,
+      velocity: motion?.velocity, lightPast: motion?.lightPast,
       previousDiffuse: motion && temporal!.previousDiffuse(graph, motion),
       sources: feedback?.record(graph, stats.historyFrames <= 1),
       shadowDelta: gbuffer.shadowDelta && view.attachment("shadow origins", gbuffer.shadowDelta),
@@ -876,7 +884,7 @@ export class VisibilityPass {
     repair?.trace(graph, receivers!, { ...rays, ...expansion, ...occlusion("repaired occlusion", width, height) },
       batch.traceOcclusion, batch.traceShadows, batch.indirectLight);
     if (targets !== outputs)
-      temporal!.accumulate(graph, batch, { ...surfaces, wideIn: expansion.wideIn }, motion!, targets, outputs);
+      temporal!.accumulate(graph, batch, { ...surfaces, wideIn: expansion.wideIn, ...probes }, motion!, targets, outputs);
     stats.reflectionDenoisingBytes = temporal?.reflectionBytes ?? 0;
     stats.coverageRepairBytes = repair?.bytes ?? 0;
     stats.radianceCacheBytes = this.radiance?.bytes ?? 0;
@@ -1176,7 +1184,7 @@ export class VisibilityPass {
     this.outputTextures.length = 0;
     this.fog.dispose();
     this.panes.dispose();
-    this.shadowColor.dispose();
+    this.mask.dispose();
     this.interleaved.dispose();
     this.deformations.dispose();
     this.effects.dispose();
