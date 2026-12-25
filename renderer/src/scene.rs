@@ -615,8 +615,8 @@ pub struct GpuLight {
     pub pos: [f32; 4],   // xyz (rect: centre), w = type (0 directional, 1 point, 2 spot, 3 rect)
     pub dir: [f32; 4],   // emission direction, w = cos(half angle) directional / radius point & spot / half height rect
     pub color: [f32; 4], // directional: lux rgb; point/spot: candela rgb; rect: luminance (nits) rgb; w = range
-    pub ext: [f32; 4],   // spot: cos outer, 1/(cos inner - cos outer); rect: width axis x half width; w = cast shadow
-    pub x: [f32; 4],     // volumetric scattering scale, specular scale, rect: cos(barn door angle), -
+    pub ext: [f32; 4],   // spot: cos outer, 1/(cos inner - cos outer); point/spot: z = 1 falls off as in three.js; rect: width axis x half width; w = cast shadow
+    pub x: [f32; 4],     // volumetric scattering scale, specular scale, rect: cos(barn door angle) / point, spot: three.js's decay, -
 }
 
 pub struct Texture {
@@ -1569,10 +1569,11 @@ pub fn gpu_light_shown(l: &Light, m: Mat4, power: f32, shown: bool) -> Option<Gp
 /// `penumbra` (0..1) is the share of the angle over which the light fades: three.js's `SpotLight.penumbra` ("Percent
 /// of the spotlight cone that is attenuated due to penumbra"), whose inner cone is `angle` x (1 - `penumbra`) (three.js
 /// WebGLLights: `penumbraCos`), glTF's `innerConeAngle`.
-pub fn spot_cone(angle: f32, penumbra: f32) -> (f32, f32) {
+/// A three.js light (`three`) has no such least width: without a penumbra its edge is hard.
+pub fn spot_cone(angle: f32, penumbra: f32, three: bool) -> (f32, f32) {
     let angle = angle.clamp(0.0, std::f32::consts::PI);
     let (cos_outer, cos_inner) = (angle.cos(), (angle * (1.0 - penumbra.clamp(0.0, 1.0))).cos());
-    (cos_outer, 1.0 / (cos_inner - cos_outer).max(1e-3))
+    (cos_outer, 1.0 / (cos_inner - cos_outer).max(if three { 1e-5 } else { 1e-3 }))
 }
 
 pub fn gpu_light(l: &Light, m: Mat4, power: f32) -> Option<GpuLight> {
@@ -1592,25 +1593,25 @@ pub fn gpu_light(l: &Light, m: Mat4, power: f32) -> Option<GpuLight> {
                 x: [*volumetric_scattering, *specular_scale, 0.0, 0.0],
             }
         }
-        Light::Point { color, intensity, radius, range, cast_shadow, volumetric_scattering, specular_scale } => {
+        Light::Point { color, intensity, radius, range, decay, cast_shadow, volumetric_scattering, specular_scale } => {
             let intensity = intensity * power;
             GpuLight {
                 pos: [pos.x, pos.y, pos.z, 1.0],
                 dir: [dir.x, dir.y, dir.z, *radius],
                 color: [color[0] * intensity, color[1] * intensity, color[2] * intensity, *range],
-                ext: [0.0, 0.0, 0.0, *cast_shadow as u32 as f32],
-                x: [*volumetric_scattering, *specular_scale, 0.0, 0.0],
+                ext: [0.0, 0.0, decay.is_some() as u32 as f32, *cast_shadow as u32 as f32],
+                x: [*volumetric_scattering, *specular_scale, decay.unwrap_or(2.0), 0.0],
             }
         }
-        Light::Spot { color, intensity, radius, range, angle, penumbra, cast_shadow, volumetric_scattering, specular_scale } => {
+        Light::Spot { color, intensity, radius, range, decay, angle, penumbra, cast_shadow, volumetric_scattering, specular_scale } => {
             let intensity = intensity * power;
-            let (cos_outer, inv_width) = spot_cone(*angle, *penumbra);
+            let (cos_outer, inv_width) = spot_cone(*angle, *penumbra, decay.is_some());
             GpuLight {
                 pos: [pos.x, pos.y, pos.z, 2.0],
                 dir: [dir.x, dir.y, dir.z, *radius],
                 color: [color[0] * intensity, color[1] * intensity, color[2] * intensity, *range],
-                ext: [cos_outer, inv_width, 0.0, *cast_shadow as u32 as f32],
-                x: [*volumetric_scattering, *specular_scale, 0.0, 0.0],
+                ext: [cos_outer, inv_width, decay.is_some() as u32 as f32, *cast_shadow as u32 as f32],
+                x: [*volumetric_scattering, *specular_scale, decay.unwrap_or(2.0), 0.0],
             }
         }
         Light::Rect { visible: true, .. } => return None,
@@ -2923,11 +2924,13 @@ pub fn tri_attr(n: [Vec3; 3], uv: [Vec2; 3], tangent: Option<CornerTangents>, ma
 mod spot_cone_tests {
     use super::*;
 
-    /// The kernel's falloff (pathtrace.wgsl `local_light`) at an angle from the spot's axis.
+    /// Where the kernel (bsdf_lighting.wgsl `local_light`) sees an angle from the spot's axis: 0 on the cone, 1 on the inner one.
+    fn place(angle: f32, penumbra: f32, at: f32, three: bool) -> f32 {
+        let (cos_outer, inv_width) = spot_cone(angle, penumbra, three);
+        ((at.cos() - cos_outer) * inv_width).clamp(0.0, 1.0)
+    }
     fn falloff(angle: f32, penumbra: f32, at: f32) -> f32 {
-        let (cos_outer, inv_width) = spot_cone(angle, penumbra);
-        let t = ((at.cos() - cos_outer) * inv_width).clamp(0.0, 1.0);
-        t * t
+        place(angle, penumbra, at, false).powi(2)
     }
 
     /// Nothing outside the cone, everything inside the inner cone (angle x (1 - penumbra)), and between them glTF
@@ -2948,8 +2951,26 @@ mod spot_cone_tests {
         assert_eq!(falloff(0.35, 0.0, 0.34), 1.0);
         assert_eq!(falloff(0.35, 0.0, 0.3501), 0.0);
         // The kernel reads the pair from the light's `ext.xy`.
-        let l = gpu_light(&Light::Spot { color: [1.0; 3], intensity: 1.0, radius: 0.0, range: 0.0, angle, penumbra, cast_shadow: true, volumetric_scattering: 1.0, specular_scale: 1.0 }, Mat4::IDENTITY, 1.0).unwrap();
-        assert_eq!((l.ext[0], l.ext[1]), spot_cone(angle, penumbra));
+        let l = gpu_light(&spot(None, angle, penumbra), Mat4::IDENTITY, 1.0).unwrap();
+        assert_eq!((l.ext[0], l.ext[1], l.ext[2]), (spot_cone(angle, penumbra, false).0, spot_cone(angle, penumbra, false).1, 0.0));
+    }
+
+    fn spot(decay: Option<f32>, angle: f32, penumbra: f32) -> Light {
+        Light::Spot { color: [1.0; 3], intensity: 1.0, radius: 0.0, range: 0.0, decay, angle, penumbra, cast_shadow: true, volumetric_scattering: 1.0, specular_scale: 1.0 }
+    }
+
+    /// A light with three.js's `decay` is marked for the kernel, a decay of zero too, and has a hard edge without a penumbra.
+    #[test]
+    fn a_three_js_light_says_so() {
+        let l = gpu_light(&spot(Some(0.0), 0.5, 0.0), Mat4::IDENTITY, 1.0).unwrap();
+        assert_eq!((l.ext[2], l.x[2]), (1.0, 0.0));
+        assert_eq!(place(0.5, 0.0, 0.4999, true), 1.0);
+        assert!(place(0.5, 0.0, 0.4999, false) < 0.1);
+        let point: Light = serde_json::from_str(r#"{"type":"point","color":[1,1,1],"castShadow":false,"intensity":1,"radius":0,"range":0,"decay":1.5}"#).unwrap();
+        let l = gpu_light(&point, Mat4::IDENTITY, 1.0).unwrap();
+        assert_eq!((l.ext[2], l.x[2]), (1.0, 1.5));
+        let plain: Light = serde_json::from_str(r#"{"type":"point","color":[1,1,1],"castShadow":false,"intensity":1,"radius":0,"range":0}"#).unwrap();
+        assert_eq!(gpu_light(&plain, Mat4::IDENTITY, 1.0).unwrap().ext[2], 0.0);
     }
 }
 

@@ -187,7 +187,7 @@ the tone mapping is of the whole picture, so with one other than none (or linear
   - `MeshBasicMaterial`, `MeshLambertMaterial`, `MeshPhongMaterial`, `MeshToonMaterial` gracefully mapped to physical equivalents.
   - `THREE.Texture` (`TextureLoader`, `ImageBitmapLoader`, embedded glTF blobs), `THREE.CanvasTexture` (zero-copy `threert-canvas2d` upload and live in-place GPU `StreamTexture` updates on `needsUpdate = true`), and `THREE.DataTexture` (`UnsignedByteType`, `FloatType` RGBA32F/RGB32F, `HalfFloatType` RGBA16F/RGB16F).
 - **Lights, environments & fog**:
-  - `DirectionalLight` (with `target`), `PointLight`, `SpotLight` (with `target`, `angle`, `penumbra`), `RectAreaLight`, `AmbientLight`, `HemisphereLight`.
+  - `DirectionalLight` (with `target`), `PointLight`, `SpotLight` (with `target`, `angle`, `penumbra`), `RectAreaLight`, `AmbientLight`, `HemisphereLight`. Point and spot lights fall off as in Three.js (`decay`, `distance`, `penumbra`). Shadows need a size: `light.userData.radius` in world units (0.025 without one), for a `DirectionalLight` `light.userData.angularDiameter` in degrees (0.5357, the sun).
   - Equirectangular HDRI environments (`HDRLoader`, `EXRLoader`, `PMREMGenerator.fromEquirectangular`, `PMREMGenerator.fromScene(new RoomEnvironment())`), `scene.background`, `scene.backgroundIntensity`, `scene.environmentIntensity`, `scene.environmentRotation`.
   - `THREE.Fog` and `THREE.FogExp2`.
 - **Cameras**: `THREE.PerspectiveCamera` (`fov`, `aspect`, `near`, `far`, physical vertical aperture).

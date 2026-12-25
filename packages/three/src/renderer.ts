@@ -16,6 +16,7 @@ import {
   deformationSignature,
   extractMeshGeometry,
 } from "./geometry.ts";
+import { lampRadius, lightRange, ownDiameter, ownRadius, sunDiameter } from "./light-size.ts";
 import { LINES, THIN_LINES, fatLineSegments, fatLineStyle, fatLineTubes, fatLineVersion, isFatLine, isThinLine, lineShape, thinLineSegments, thinLineStyle, tubeScale, type BuiltinMaterialShader, type LineStyle } from "./lines.ts";
 import { POINTS, POINT_COLORS, pointsDrawn } from "./points.ts";
 import { SpriteBatches } from "./sprites.ts";
@@ -1805,23 +1806,22 @@ export class PathTracedRenderer {
     };
 
     if ((l as THREE.DirectionalLight).isDirectionalLight) {
-      const angularDiameter = typeof ud.angularDiameter === "number" ? ud.angularDiameter : 0.5357;
-      return { ...common, type: "directional", intensity: l.intensity, angularDiameter };
+      return { ...common, type: "directional", intensity: l.intensity, angularDiameter: ownDiameter(l) ?? sunDiameter };
     }
     if ((l as THREE.PointLight).isPointLight) {
       const pl = l as THREE.PointLight;
-      const radius = typeof ud.radius === "number" ? ud.radius : 0.02;
-      return { ...common, type: "point", intensity: pl.intensity, radius, range: pl.distance || 0 };
+      const radius = ownRadius(l) ?? lampRadius;
+      return { ...common, type: "point", intensity: pl.intensity, radius, range: lightRange(pl), decay: pl.decay };
     }
     if ((l as THREE.SpotLight).isSpotLight) {
       const sl = l as THREE.SpotLight;
-      const radius = typeof ud.radius === "number" ? ud.radius : 0.02;
       return {
         ...common,
         type: "spot",
         intensity: sl.intensity,
-        radius,
-        range: sl.distance || 0,
+        radius: ownRadius(l) ?? lampRadius,
+        range: lightRange(sl),
+        decay: sl.decay,
         angle: sl.angle,
         penumbra: sl.penumbra,
       };

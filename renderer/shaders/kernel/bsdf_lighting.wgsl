@@ -556,7 +556,10 @@ fn local_light(li: Light, x: vec3<f32>, u: vec2<f32>) -> LS {
     let dl = li.pos.xyz - x;
     let d2 = max(dot(dl, dl), 1e-8);
     let l = dl * inverseSqrt(d2);
+    // A three.js light: `distance ^ decay`, no nearer than its least of 0.01 (`getDistanceAttenuation`).
+    let three = li.ext.z > 0.5;
     var atten = 1.0 / d2;
+    if (three) { atten = 1.0 / max(pow(d2, 0.5 * li.x.z), 0.01); }
     let range = li.color.w;
     if (range > 0.0) {
         let q = d2 / (range * range);
@@ -568,9 +571,10 @@ fn local_light(li: Light, x: vec3<f32>, u: vec2<f32>) -> LS {
         // between them linear in the cosine of the angle from the axis (ext.y = 1 / the two cosines' difference),
         // squared: the angular attenuation of glTF 2.0 KHR_lights_punctual (its reference code, which is `getAngleAtt`
         // of Lagarde & de Rousiers, "Moving Frostbite to Physically Based Rendering", SIGGRAPH 2014 course notes,
-        // Listing 4). The inner cone from `penumbra`: scene.rs `spot_cone`.
+        // Listing 4). The inner cone from `penumbra`: scene.rs `spot_cone`. A three.js light: its smoothstep
+        // (`getSpotAttenuation`).
         let cone = clamp((dot(-l, li.dir.xyz) - li.ext.x) * li.ext.y, 0.0, 1.0);
-        atten *= cone * cone;
+        atten *= cone * cone * select(1.0, 3.0 - 2.0 * cone, three);
     }
     let ls = lp - x;
     let dist = max(length(ls), 1e-6);

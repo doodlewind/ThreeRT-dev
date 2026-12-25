@@ -62,8 +62,9 @@ export interface HybridOptions {
    * three use the temporal visibility mask. Extra lights use spatially
    * filtered RGB layers, allocated only when those lights are present. */
   maxShadowLights?: number;
-  /** Default disk size. Local lights can override the world-space radius with userData.radius.
-   * Distant lights use the tangent of the angular radius unless userData.angularDiameter gives the full angle in degrees. */
+  /** The size of every light that does not say its own: the radius in the world, and for distant lights the tangent of half
+   * the angle. Without it a lamp has a radius of 0.025 and the sun is 0.5357 degrees wide. A light says its size with
+   * userData.radius, or with userData.angularDiameter in degrees. */
   lightRadius?: number;
   /** Integrate local source size into isotropic base and clearcoat highlights. */
   finiteLightSpecular?: boolean;

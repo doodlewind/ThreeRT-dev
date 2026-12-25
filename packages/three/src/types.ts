@@ -68,10 +68,16 @@ export interface LightCommonDesc {
   specularScale?: number;
 }
 
+/** With a `decay` the light falls off as in Three.js, over the distance and at the edge of its cone. Without one it follows
+ * the inverse square, and glTF's cone. */
+interface ThreeFalloff {
+  decay?: number;
+}
+
 export type LightDesc =
   | (LightCommonDesc & { type: "directional"; intensity: number; angularDiameter: number })
-  | (LightCommonDesc & { type: "point"; intensity: number; radius: number; range: number })
-  | (LightCommonDesc & { type: "spot"; intensity: number; radius: number; range: number; angle: number; penumbra: number })
+  | (LightCommonDesc & { type: "point"; intensity: number; radius: number; range: number } & ThreeFalloff)
+  | (LightCommonDesc & { type: "spot"; intensity: number; radius: number; range: number; angle: number; penumbra: number } & ThreeFalloff)
   | (LightCommonDesc & {
       type: "rect";
       intensity: number;

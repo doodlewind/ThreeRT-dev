@@ -208,7 +208,7 @@ export class CameraLighting {
       const m = b.material as THREE.Material & { receivedShadowNode?: (v: THREE.Node<"vec3">) => THREE.Node<"vec3"> };
       return typeof m.receivedShadowNode === "function" ? vec3(m.receivedShadowNode(factor)) : factor;
     };
-    const direct = { radius: writer.finiteLightSpecular ? writer.defaultRadius : undefined, visible: directSpecular, filter: aa };
+    const direct = { radius: writer.finiteLightSpecular ? writer.lampRadius : undefined, visible: directSpecular, filter: aa };
     const highlights = !!aa || !directSpecular || !!loops || direct.radius !== undefined;
     const loop = loops && {
       of: (list: THREE.LightsNode) => loops.of(list),

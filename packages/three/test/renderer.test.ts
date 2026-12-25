@@ -241,6 +241,28 @@ test("incremental THREE.Scene sync sends zero updates on stationary second frame
   assert.equal(renderer.lastSyncStats.removed, 1);
 });
 
+test("a lamp keeps the falloff of three.js, and a light without a size gets that of a bulb or the sun", () => {
+  const engine = new RecordingPathEngine();
+  const renderer = new PathTracedRenderer({ engine });
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, 1, 0.1, 50);
+  const point = new THREE.PointLight(0xffffff, 3, Infinity, 1), spot = new THREE.SpotLight(0xffffff, 5, 8, 0.4, 0.25, 0);
+  const sun = new THREE.DirectionalLight();
+  scene.add(point, spot, sun);
+  renderer.render(scene, camera);
+  const sent = () => Object.fromEntries([...engine.lights.values()].map(l => [l.type, l as unknown as Record<string, unknown>]));
+  const { point: a, spot: b, directional: c } = sent();
+  assert.deepEqual([a!.decay, a!.range, a!.radius], [1, 0, 0.025]);
+  assert.deepEqual([b!.decay, b!.range, b!.radius, b!.angle, b!.penumbra], [0, 8, 0.025, 0.4, 0.25]);
+  assert.equal(c!.angularDiameter, 0.5357);
+  point.decay = 2;
+  point.userData.radius = 0;
+  spot.userData.radius = -1;
+  sun.userData.angularDiameter = 4;
+  renderer.render(scene, camera);
+  const next = sent();
+  assert.deepEqual([next.point!.decay, next.point!.radius, next.spot!.radius, next.directional!.angularDiameter], [2, 0, 0.025, 4]);
+});
+
 test("sheared hierarchy dispatches explicit 4x4 engine.matrix without decomposition error", () => {
   const engine = new RecordingPathEngine();
   const renderer = new PathTracedRenderer({ engine });

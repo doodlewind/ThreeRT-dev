@@ -217,9 +217,10 @@ export class VisibilityPass {
       this.outputs[1].type = THREE.HalfFloatType;
     }
     for (const texture of this.outputs) texture.generateMipmaps = false;
-    this.hits.lightWriter.finiteLightSpecular = options.finiteLightSpecular === true;
-    if (options.lightRadius !== undefined) this.hits.lightWriter.defaultRadius = clamp(options.lightRadius, 0, 1000);
-    if (this.temporal) this.temporal.lighting.writer = this.hits.lightWriter;
+    const writer = this.hits.lightWriter;
+    writer.finiteLightSpecular = options.finiteLightSpecular === true;
+    if (options.lightRadius !== undefined) writer.lampRadius = writer.sunRadius = clamp(options.lightRadius, 0, 1000);
+    if (this.temporal) this.temporal.lighting.writer = writer;
     const limit = options.secondaryDistance ?? options.shadowDistance;
     if (limit !== undefined) this.secondaryDistance = clamp(limit, 0.001, 1e8);
     // With lighting history, both full and half grids resolve the

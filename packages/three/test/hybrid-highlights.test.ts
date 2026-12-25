@@ -62,7 +62,7 @@ test("explicit radius agrees with shadow sampling while the implicit shadow defa
   for (const value of [undefined, NaN, -1, Infinity, "1"]) {
     light.userData.radius = value;
     assert.equal(sourceRadius(light, 0), 0);
-    assert.equal(radius(), Math.fround(writer.defaultRadius));
+    assert.equal(radius(), Math.fround(writer.lampRadius));
   }
 });
 
@@ -163,7 +163,7 @@ test("the loop holds the lights that reach the view, with the slot of a traced s
   assert.deepEqual(round(rows[0]!), [1, 2, -7, 5]);
   assert.deepEqual(round(rows[1]!), [2, 2, 2, 1.5]);
   assert.deepEqual(round(rows[2]!), [0, 0, 0, -2]);
-  assert.deepEqual(round(rows[3]!), [-1, 1, 0.06, 0]);
+  assert.deepEqual(round(rows[3]!), [-1, 1, 0.025, 0]);
   assert.deepEqual(round(rows[4]!), [0, 0, 30, 0]);
   assert.deepEqual(round(rows[5]!), [0, 1, 0, 2]);
   assert.equal(rows[7]!.y, -1);

@@ -40,6 +40,6 @@ The kernel's surface model (`renderer/shaders/pathtrace.wgsl`, "BSDF") is the me
 | diffuse under the specular | Lambert × `1 −` the specular's directional albedo toward the view | Kulla & Conty 2017, "Microfacet Dielectrics – Diffuse Term" (theirs uses both directions) |
 | clearcoat | a second GGX lobe, `f0` 0.04, over the base, which gets `1 −` the coat's directional albedo (same table) | glTF `KHR_materials_clearcoat`; Burley 2012, § 5.4 |
 | glass | a rough dielectric interface with the exact Fresnel reflectance, its own energy table | Walter et al. 2007; Turquin 2019, § 3.2 |
-| spot cone | linear in the cosine between the inner and the outer cone, squared; the inner cone is `angle × (1 − penumbra)` | glTF 2.0 `KHR_lights_punctual` (reference attenuation; Lagarde & de Rousiers 2014, Listing 4); `penumbra` as three.js's `SpotLight` |
+| spot cone | linear in the cosine between the inner and the outer cone, squared; a light of a three.js scene has three.js's `smoothstep` instead, and its `decay` over the distance; the inner cone is `angle × (1 − penumbra)` | glTF 2.0 `KHR_lights_punctual` (reference attenuation; Lagarde & de Rousiers 2014, Listing 4); `penumbra` as three.js's `SpotLight`; three.js `LightUtils`, `SpotLightNode` |
 
 The live renderer's reflection resolve (`live.wgsl`) weights neighbours' rays with the same `d_ggx` and visibility.

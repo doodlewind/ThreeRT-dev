@@ -34,6 +34,8 @@
 //  10. The picture's look: three.js's by default (no tone mapping, in which `toneMappingExposure` does not count, no
 //      bloom, no vignette), and a tone mapping and its exposure set while running, each against what three.js's
 //      own shader functions give for the same colours; a material's `toneMapped: false`.
+//  11. Lamps: the light of point and spot lights over the distance (`decay`, `distance`) and over the cone
+//      (`penumbra`), against three.js's formulas.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -209,7 +211,7 @@ const sStats = inspectPng(sampleShot, 960, 540);
   }
 }
 console.log(
-  `[check:path] 1/10 studio showcase OK: ${sampleShot} (960x540, lum=[${sStats.minLum},${sStats.maxLum}], mean=${sStats.meanLum.toFixed(1)})`
+  `[check:path] 1/11 studio showcase OK: ${sampleShot} (960x540, lum=[${sStats.minLum},${sStats.maxLum}], mean=${sStats.meanLum.toFixed(1)})`
 );
 
 // A script that throws as it is set up: the host says what was thrown and exits 1. (It ended on a fault: its page was
@@ -354,7 +356,7 @@ if (changedPixels < 250) {
   );
 }
 console.log(
-  `[check:path] 2/10 SkinnedMesh + SkyAtmosphere + WGSL material fn + pick() OK: ${changedPixels} deformed character pixels between t=0.0s and t=0.35s`
+  `[check:path] 2/11 SkinnedMesh + SkyAtmosphere + WGSL material fn + pick() OK: ${changedPixels} deformed character pixels between t=0.0s and t=0.35s`
 );
 
 // 3. Official THREE.HDRLoader + equirectangular .hdr environment IBL
@@ -419,7 +421,7 @@ main().catch((err) => { console.error(err); throw err; });
 runShot(bin, rt, hdrJs, hdrShot, ["--size", "640x360@1", "--spp", "4", "--frames", "8"], outDir);
 const hStats = inspectPng(hdrShot, 640, 360);
 console.log(
-  `[check:path] 3/10 THREE.HDRLoader (.hdr RGBE) environment IBL OK: ${hdrShot} (640x360, lum=[${hStats.minLum},${hStats.maxLum}], mean=${hStats.meanLum.toFixed(1)})`
+  `[check:path] 3/11 THREE.HDRLoader (.hdr RGBE) environment IBL OK: ${hdrShot} (640x360, lum=[${hStats.minLum},${hStats.maxLum}], mean=${hStats.meanLum.toFixed(1)})`
 );
 
 // 4. three.js node materials (TSL) compiled into material functions
@@ -700,7 +702,7 @@ for (const [column, label] of ["sRGB base", "linear base", "sRGB emission", "lin
   if (rgb.some((value, i) => Math.abs(value - warm[i]!) > 4)) throw new Error(`${tslShot}: ${label} expected ${warm}, got ${rgb}`);
 }
 tslShot = join(outDir, "tsl.png");
-console.log(`[check:path] 4/10 node materials (TSL) as material functions OK: ${tslShot} (constant, wgslFn, texture rows, live uniform, dropped slot, the direction of v, shown colours, the object's own space, positionNode, rayTraced; and in tsl-inputs.png the copy's index, per-instance attributes, vertex colours)`);
+console.log(`[check:path] 4/11 node materials (TSL) as material functions OK: ${tslShot} (constant, wgslFn, texture rows, live uniform, dropped slot, the direction of v, shown colours, the object's own space, positionNode, rayTraced; and in tsl-inputs.png the copy's index, per-instance attributes, vertex colours)`);
 
 // Camera rays through red meshes in front of an unlit blue wall. A blended
 // hit can occur at most once per path. Sample enough paths for a colour check.
@@ -868,7 +870,7 @@ expectDark("a size on screen, past its size", at(3, 2, 0.42));
 // (0.3 x 0.1 under a parent of twice the size: 0.6 wide, 0.2 tall; the parent's turn is not the sprite's.)
 expectColour("a sprite under a parent twice the size, its side (red)", at(4, 2, 0.2), [0]);
 expectDark("a sprite under a parent twice the size, above it", at(4, 2, 0, 0.27));
-console.log(`[check:path] 5/10 THREE.Sprite as particle systems OK: ${tslShot} (a surface and a blended one, size, anchor, turn, coming, going, moving, hiding and turning while running, a map's directions, a size on screen, a parent's scale)`);
+console.log(`[check:path] 5/11 THREE.Sprite as particle systems OK: ${tslShot} (a surface and a blended one, size, anchor, turn, coming, going, moving, hiding and turning while running, a map's directions, a size on screen, a parent's scale)`);
 
 
 // 6. Sprite node materials: the quads placed by the material's nodes, compiled into a particle function. The same
@@ -1021,7 +1023,7 @@ expectDark("a quad cut out by its opacityNode, the half cut", at(2, 3, 0.17));
 expectColour("an attribute changed while running (blue -> green)", at(3, 3), [1]);
 expectColour("a count changed while running, the first quad (white)", at(4, 3, 0, -0.2), [0, 1, 2]);
 expectColour("a count changed while running, the second quad (white)", at(4, 3, 0, 0.2), [0, 1, 2]);
-console.log(`[check:path] 6/10 sprite node materials as particle functions OK: ${tslShot} (attributes and the index of each instance, scale and turn, userData of each object, a parent, a mesh's and an instanced mesh's quads, an instanced geometry, a size on screen, range(), blended and cut out, a uniform, userData, an attribute and a count changed while running)`);
+console.log(`[check:path] 6/11 sprite node materials as particle functions OK: ${tslShot} (attributes and the index of each instance, scale and turn, userData of each object, a parent, a mesh's and an instanced mesh's quads, an instanced geometry, a size on screen, range(), blended and cut out, a uniform, userData, an attribute and a count changed while running)`);
 
 
 // 7. Points: a `THREE.Points` drawn as a quad each point of three.js's size (a `PointsMaterial`, and a points node
@@ -1169,7 +1171,7 @@ expectColour("a size of each vertex, the small one (yellow)", at(3, 3), [0, 1]);
 expectDark("a size of each vertex, the small one, past its size", at(3, 3, 0.17));
 expectColour("a vertex lifted by a positionNode's uniform changed while running, where it is (red: the object's origin)", at(4, 3), [0]);
 expectDark("a vertex lifted while running, where it was", at(4, 3, 0, -0.41));
-console.log(`[check:path] 7/10 points OK: ${tslShot} (a THREE.Points' vertex colours, attenuated and pixel sizes, a picture's directions, a point moved, the drawRange and a size changed while running; a points node material on a sprite and a mesh; nodes on a THREE.Points: a colour, vertexColors, a size of each vertex, a positionNode)`);
+console.log(`[check:path] 7/11 points OK: ${tslShot} (a THREE.Points' vertex colours, attenuated and pixel sizes, a picture's directions, a point moved, the drawRange and a size changed while running; a points node material on a sprite and a mesh; nodes on a THREE.Points: a colour, vertexColors, a size of each vertex, a positionNode)`);
 
 // 8. Fat lines: `LineSegments2` and `Line2` with a `LineMaterial` and a `Line2NodeMaterial`. The same grid, nothing
 // lights the scene. (At 640 x 360 and 30 degrees a pixel is 0.00893 of the panels' units where they are: a width of
@@ -1357,7 +1359,7 @@ tslPng = PNG.sync.read(readFileSync(tslShot));
     dark(`a segment that goes away, its ${end} end: past 24 pixels`, at(4, 3, dx, 0.14));
   }
 }
-console.log(`[check:path] 8/10 lines OK: ${tslShot} (widths in pixels and of the world, round ends and joints, dashes, each end's colour by both materials, a segment that goes away and one through the near plane, and an end, the drawn count, a width and the dashes changed while running)`);
+console.log(`[check:path] 8/11 lines OK: ${tslShot} (widths in pixels and of the world, round ends and joints, dashes, each end's colour by both materials, a segment that goes away and one through the near plane, and an end, the drawn count, a width and the dashes changed while running)`);
 
 // 9. Thin lines: `THREE.Line`, `LineSegments` and `LineLoop`, one pixel of the picture wide. The same grid, nothing
 // lights the scene; the renderer's pixel ratio is 2, so the picture is 1280 x 720 and a line half a logical pixel.
@@ -1509,7 +1511,7 @@ if (tslPng.width !== 1280 || tslPng.height !== 720) throw new Error(`${tslShot}:
   lit("a GridHelper, its middle line (red)", at(4, 1, 0.15, 0), [0]);
   lit("a GridHelper, a line of its border (green)", at(4, 1, 0.15, 0.3), [1]);
   dark("a GridHelper, between its lines", at(4, 1, 0.15, 0.15));
-  console.log(`[check:path] 9/10 thin lines OK: ${tslShot} (a Line, a LineSegments, a LineLoop, an index, dashes, the geometry's colours, a GridHelper, a drawRange and a vertex changed while running; one pixel of the picture wide at a pixel ratio of 2 whatever the material's linewidth, measured ${widths.map((w) => w.toFixed(2)).join(", ")})`);
+  console.log(`[check:path] 9/11 thin lines OK: ${tslShot} (a Line, a LineSegments, a LineLoop, an index, dashes, the geometry's colours, a GridHelper, a drawRange and a vertex changed while running; one pixel of the picture wide at a pixel ratio of 2 whatever the material's linewidth, measured ${widths.map((w) => w.toFixed(2)).join(", ")})`);
 }
 
 // 10. The picture's look. Eight unlit panels of the colours renderer/src/post.rs's unit test has (so what three.js's
@@ -1597,5 +1599,63 @@ renderer.setAnimationLoop(() => {
     }
     read.push(shot);
   }
-  console.log(`[check:path] 10/10 the picture's look OK: ${read.join(", ")} (as the renderer is made: no tone mapping, an exposure that does not count, no vignette, no bloom; a linear tone mapping and AgX with an exposure of 2 set while running: eight colours each as three.js's own functions give them, within one 8-bit step; a material that is not tone mapped keeps its colour under the exposure)`);
+  console.log(`[check:path] 10/11 the picture's look OK: ${read.join(", ")} (as the renderer is made: no tone mapping, an exposure that does not count, no vignette, no bloom; a linear tone mapping and AgX with an exposure of 2 set while running: eight colours each as three.js's own functions give them, within one 8-bit step; a material that is not tone mapped keeps its colour under the exposure)`);
+}
+
+// 11. Lamps. A wall without a specular and three lamps two units before it, a channel each: what each gives at a place
+// follows from three.js's formulas (getDistanceAttenuation, SpotLightNode.getSpotAttenuation). Spot lights, a wide, a
+// full and no penumbra, then point lights, of which one has a range; decays of 2, 1 and 0. Nothing else lights the wall.
+{
+  type Lamp = { decay: number; distance: number; penumbra: number };
+  const ANGLE = 0.5, AWAY = 2, PEAK = 0.8;
+  const shots: [name: string, lamps: Lamp[]][] = [
+    ["SpotLight", [{ decay: 2, distance: 0, penumbra: 0.6 }, { decay: 1, distance: 0, penumbra: 1 }, { decay: 0, distance: 0, penumbra: 0 }]],
+    ["PointLight", [{ decay: 2, distance: 0, penumbra: 0 }, { decay: 1, distance: 3, penumbra: 0 }, { decay: 0, distance: 0, penumbra: 0 }]],
+  ];
+  const attenuation = (d: number, { decay, distance }: Lamp) => (distance > 0 ? Math.max(0, 1 - (d / distance) ** 4) ** 2 : 1) / Math.max(d ** decay, 0.01);
+  const intensity = (lamp: Lamp) => (PEAK * Math.PI) / attenuation(AWAY, lamp);
+  const encoded = (v: number) => 255 * (v < 0.0031308 ? v * 12.92 : 1.055 * Math.min(v, 1) ** (1 / 2.4) - 0.055);
+  const halfH = 6 * Math.tan((15 * Math.PI) / 180);
+  const read: string[] = [];
+  for (const [type, lamps] of shots) {
+    const js = join(outDir, `verify-${type}.js`), shot = join(outDir, `${type}.png`);
+    await bundleScript(`
+import * as THREE from "three";
+import { PathTracedRenderer } from "@threert/three/path";
+
+const renderer = new PathTracedRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x000000);
+const camera = new THREE.PerspectiveCamera(30, window.innerWidth / window.innerHeight, 0.1, 100);
+camera.position.set(0, 0, 6);
+camera.lookAt(0, 0, 0);
+scene.add(new THREE.Mesh(new THREE.PlaneGeometry(8, 8), new THREE.MeshPhysicalMaterial({ roughness: 1, specularIntensity: 0 })));
+${JSON.stringify(lamps.map((lamp) => ({ ...lamp, intensity: intensity(lamp) })))}.forEach((lamp, k) => {
+  const light = new THREE.${type}(new THREE.Color().setRGB(+(k === 0), +(k === 1), +(k === 2)));
+  light.position.set(0, 0, ${AWAY});
+  light.userData.radius = 0;
+  Object.assign(light, lamp);
+  if (light.isSpotLight) light.angle = ${ANGLE};
+  scene.add(light);
+});
+renderer.setAnimationLoop(() => renderer.render(scene, camera));
+`, js);
+    runShot(bin, rt, js, shot, ["--size", "640x360@1", "--reference-spp", "16"], outDir);
+    const png = PNG.sync.read(readFileSync(shot));
+    // From the middle of the wall to past the cone, which ends 1.09 from it.
+    for (const x of [0, 0.25, 0.5, 0.7, 0.85, 1, 1.05, 1.2, 1.8]) {
+      const px = Math.round((x / (halfH * (640 / 360)) * 0.5 + 0.5) * 640);
+      const r = (((px + 0.5) / 640 - 0.5) * 2 * halfH * 640) / 360, d = Math.hypot(r, AWAY), cos = AWAY / d;
+      lamps.forEach((lamp, k) => {
+        const [outer, inner] = [Math.cos(ANGLE), Math.cos(ANGLE * (1 - lamp.penumbra))];
+        const t = inner > outer ? Math.min(1, Math.max(0, (cos - outer) / (inner - outer))) : +(cos >= outer);
+        const cone = type === "SpotLight" ? t * t * (3 - 2 * t) : 1;
+        const want = encoded((intensity(lamp) / Math.PI) * attenuation(d, lamp) * cos * cone), got = png.data[(180 * png.width + px) * 4 + k]!;
+        if (Math.abs(got - want) > 2) throw new Error(`${shot}: ${type} ${JSON.stringify(lamp)}, ${r.toFixed(2)} from the middle: expected ${want.toFixed(1)} as three.js lights it, got ${got}`);
+      });
+    }
+    read.push(shot);
+  }
+  console.log(`[check:path] 11/11 lamps OK: ${read.join(", ")} (spot and point lights with decays of 2, 1 and 0, three penumbras and a range, each as three.js's formulas give them, within two 8-bit steps)`);
 }

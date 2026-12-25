@@ -34,8 +34,13 @@ function view(tracedSky = false) {
 }
 
 test("individual light sizes use path units and restore the pass default", () => {
-  const writer = new LightWriter();
-  writer.defaultRadius = 0.13;
+  const writer = new LightWriter(), plain = Light.create();
+  // Without a size of their own: a bulb of 2.5 cm, and the sun as wide as it is in the sky.
+  writer.write(new T.PointLight(), plain);
+  assert.equal(plain.radius, Math.fround(0.025));
+  writer.write(new T.DirectionalLight(), plain);
+  assert.ok(Math.abs(plain.radius - Math.tan(T.MathUtils.degToRad(0.5357 / 2))) < 1e-9);
+  writer.lampRadius = writer.sunRadius = 0.13;
   const row = Light.create();
   const disk = (light: DirectLight) => { writer.write(light, row); return row.radius; };
   const sun = new T.DirectionalLight();
@@ -271,7 +276,7 @@ test("a faint sun can hand over to a rising moon without a cut", () => {
 
 test("lamps outside the shadow slots follow parent transforms, targets and source sizes", () => {
   const { frame, writer } = view();
-  writer.defaultRadius = 0.8;
+  writer.lampRadius = writer.sunRadius = 0.8;
   const group = new T.Group();
   const bulb = new T.PointLight(0xffb16d, 30);
   const spot = new T.SpotLight(0xffffff, 100);

@@ -35,10 +35,11 @@ pub struct ShaderRef {
 pub enum Light {
     #[serde(rename_all = "camelCase")]
     Directional { color: Vec3, cast_shadow: bool, intensity: f32, angular_diameter: f32, #[serde(default = "one")] volumetric_scattering: f32, #[serde(default = "one")] specular_scale: f32 },
+    /// With `decay` a point or spot light falls off as in three.js (`GpuLight::ext`), otherwise by the inverse square.
     #[serde(rename_all = "camelCase")]
-    Point { color: Vec3, cast_shadow: bool, intensity: f32, radius: f32, range: f32, #[serde(default = "one")] volumetric_scattering: f32, #[serde(default = "one")] specular_scale: f32 },
+    Point { color: Vec3, cast_shadow: bool, intensity: f32, radius: f32, range: f32, #[serde(default)] decay: Option<f32>, #[serde(default = "one")] volumetric_scattering: f32, #[serde(default = "one")] specular_scale: f32 },
     #[serde(rename_all = "camelCase")]
-    Spot { color: Vec3, cast_shadow: bool, intensity: f32, radius: f32, range: f32, angle: f32, penumbra: f32, #[serde(default = "one")] volumetric_scattering: f32, #[serde(default = "one")] specular_scale: f32 },
+    Spot { color: Vec3, cast_shadow: bool, intensity: f32, radius: f32, range: f32, #[serde(default)] decay: Option<f32>, angle: f32, penumbra: f32, #[serde(default = "one")] volumetric_scattering: f32, #[serde(default = "one")] specular_scale: f32 },
     /// Luminance (nits), one-sided Lambertian rectangle; analytic (lighting only) unless `card` rendering is wanted.
     #[serde(rename_all = "camelCase")]
     Rect {

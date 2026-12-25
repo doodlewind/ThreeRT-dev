@@ -1,5 +1,6 @@
 import * as T from "three/webgpu";
 import type { SunLight } from "three/addons/lights/SunLight.js";
+import { lampRadius, lightRange, ownDiameter, ownRadius, sunDiameter } from "../../light-size.ts";
 import { Light, lightKind } from "../view/light.ts";
 import type { SkyLight } from "./light-table.ts";
 
@@ -78,9 +79,14 @@ export function sunOf(a: DirectLight | undefined, b: DirectLight) {
   return power > luminance(a) ? b : a;
 }
 
+/** The radius of a disk one unit away that is seen under a full angle in degrees. */
+const slope = (degrees: number) => Math.tan(degrees * Math.PI / 360);
+
 // Every light is written here, whatever table it goes to.
 export class LightWriter {
-  defaultRadius = 0.06;
+  /** Of the lights that do not say their size, as `sourceRadius` gives it. */
+  lampRadius = lampRadius;
+  sunRadius = slope(sunDiameter);
   finiteLightSpecular = false;
   private readonly position = new T.Vector3();
   private readonly target = new T.Vector3();
@@ -120,8 +126,7 @@ export class LightWriter {
     data.range = data.decay = data.outerCone = data.innerCone = 0;
     data.direction.fill(0);
     if (!distant) {
-      // An endless range is the same as none.
-      data.range = light.distance > 0 && light.distance < Infinity ? light.distance : 0;
+      data.range = lightRange(light);
       data.decay = light.decay;
       data.outerCone = -1;
       if (light instanceof T.SpotLight) {
@@ -130,17 +135,12 @@ export class LightWriter {
         pos.sub(light.target.getWorldPosition(this.target)).normalize().toArray(data.direction);
       }
     }
-    data.radius = sourceRadius(light, this.defaultRadius);
+    data.radius = sourceRadius(light, distant ? this.sunRadius : this.lampRadius);
   }
 }
 
+/** The radius in the world, and for a distant light that of its disk one unit away. */
 export function sourceRadius(light: DirectLight, fallback: number) {
-  const distant = isDistant(light);
-  // Use the path renderer's light metadata. Directional sampling offsets
-  // a disk one unit away, so turn the full angle in degrees into a slope.
-  const size: unknown = distant ? light.userData?.angularDiameter : light.userData?.radius;
-  if (typeof size !== "number" || !Number.isFinite(size) || size < 0 || (distant && size >= 180)) {
-    return fallback;
-  }
-  return Math.min(1000, distant ? Math.tan(size * Math.PI / 360) : size);
+  const distant = isDistant(light), size = distant ? ownDiameter(light) : ownRadius(light);
+  return size === undefined ? fallback : Math.min(1000, distant ? slope(size) : size);
 }
