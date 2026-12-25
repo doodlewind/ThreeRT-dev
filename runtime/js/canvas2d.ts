@@ -383,7 +383,8 @@ function sourceOf(image: any, what: string): Source | null {
   }
   if ("_imageId" in image) {
     if (image._imageId) return { id: image._imageId, width: image.naturalWidth, height: image.naturalHeight };
-    if (image.complete && image.src) throw domError("The HTMLImageElement provided is in the 'broken' state.", "InvalidStateError");
+    // (With an empty address an image is not broken, it has nothing to show.)
+    if (image.complete && (image.getAttribute ? image.getAttribute("src") : image.src)) throw domError("The HTMLImageElement provided is in the 'broken' state.", "InvalidStateError");
     return null;
   }
   if (image instanceof ImageData) {
@@ -945,21 +946,20 @@ export function installCanvas2D() {
 
   const loads = new WeakMap<object, object>();
   const images = typeof FinalizationRegistry === "function" ? new FinalizationRegistry<number>((id) => { try { c2d.release(id); } catch { /* */ } }) : null;
-  surfaces.loadImage = (img: ImageHost, src: string) => {
+  surfaces.loadImage = (img: ImageHost, src: string | null, old: number) => {
+    if (old) { images?.unregister(img); c2d.release(old); }
+    if (src === null) { loads.delete(img); return; }
     const token = {};
     loads.set(img, token);
     const done = (id: number, w: number, h: number) => {
       if (loads.get(img) !== token) { if (id) c2d.release(id); return; }
       loads.delete(img);
       if (!id) { img._failed(); return; }
-      const old = img._imageId;
-      if (old) images?.unregister(img);
       images?.register(img, id, img);
       img._loaded(id, w, h);
-      if (old && old !== id) c2d.release(old);
     };
     const fail = () => done(0, 0, 0);
-    const url = String(src ?? "").trim();
+    const url = src.trim();
     if (!url) { Promise.resolve().then(fail); return; }
     if (/^data:/i.test(url)) { c2d.decodeDataURL(url, done); return; }
     let abs: string;

@@ -5,6 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {buildSync} from 'esbuild';
 import {DOMParser} from 'linkedom';
 import {OverlayChanges,allowedAttribute} from '../../runtime/dom/changes.ts';
+import {installControls} from '../../runtime/dom/controls.ts';
 
 function fixture() {
   const doc=new DOMParser().parseFromString('<html><head><style></style></head><body><div id="timer">0</div><div id="bar"></div><div id="menu"><a href="/home">home</a></div></body></html>','text/html') as unknown as Document;
@@ -110,8 +111,10 @@ test('a HUD style remains live after the first mutation and through removal and 
   doc.body.style.width='50%';
   assert.equal(batch.take(),null);
 });
-test('form patches accept only numeric ranges and exactly one selected direct option',async()=>{
-  const {doc,batch}=fixture();
+test('form patches carry what a control has now, and exactly one selected direct option',async()=>{
+  const {doc}=fixture();
+  const controls=installControls(doc,{get:(name:string)=>(doc.defaultView as any)[name]} as any,(el,what)=>batch.control(el,what),()=>{});
+  const batch=new OverlayChanges(doc,doc.defaultView!.MutationObserver,false,controls.state);
   doc.body.innerHTML='<input type="range" value="1"><select><option selected>1</option><option>2</option></select>';
   const slider=doc.querySelector('input')!,select=doc.querySelector('select')!;
   await Promise.resolve();
@@ -120,7 +123,8 @@ test('form patches accept only numeric ranges and exactly one selected direct op
   select.options[0].removeAttribute('selected');
   select.options[1].setAttribute('selected','');
   await Promise.resolve();
-  assert.deepEqual(batch.take(),[{id:1,range:'3.5'},{id:2,choice:1}]);
+  assert.deepEqual(batch.take(),[{id:1,value:'4',turn:2},{id:2,choice:1}]);
+  assert.equal(slider.getAttribute('value'),'1');
   select.options[0].setAttribute('selected','');
   await Promise.resolve();
   assert.equal(batch.take(),null);
@@ -132,15 +136,15 @@ test('form patches accept only numeric ranges and exactly one selected direct op
   assert.equal(batch.take(),null);
   batch.snapshot(()=>{});
   slider.value='NaN';
+  assert.deepEqual(batch.take(),[{id:1,value:'50',turn:3}]);
+  // What a control starts with is an attribute like any other.
+  slider.setAttribute('value','7');
   await Promise.resolve();
-  assert.equal(batch.take(),null);
-  slider.setAttribute('type','file');
-  await Promise.resolve();
+  assert.deepEqual(batch.take(),[{id:1,attrs:{value:'7'}}]);
+  assert.equal(slider.value,'50');
+  // A view that is new to the control is given what it has.
   batch.snapshot(()=>{});
-  slider.value='42';
-  await Promise.resolve();
-  assert.equal(batch.take(),null);
-  assert.equal(allowedAttribute('value'),false);
+  assert.deepEqual(batch.choices,[{id:1,value:'50',turn:3,start:true}]);
   assert.equal(allowedAttribute('selected'),false);
 });
 test('structure and unsafe attributes require a sanitized snapshot',async()=>{
@@ -209,7 +213,7 @@ test('a recreated HUD receives styles again, preserves badges through patches an
     const doc=new DOMParser().parseFromString('<html><head></head><body></body></html>','text/html');
     const w=doc.defaultView;
     const overlay:any={document:doc,Node:w.Node,Element:w.Element,HTMLInputElement:w.HTMLInputElement,
-      HTMLElement:w.HTMLElement,HTMLSelectElement:w.HTMLSelectElement,requestAnimationFrame:()=>{},addEventListener:()=>{}};
+      HTMLElement:w.HTMLElement,HTMLSelectElement:w.HTMLSelectElement,HTMLTextAreaElement:w.HTMLTextAreaElement,requestAnimationFrame:()=>{},addEventListener:()=>{}};
     runInNewContext(hud,overlay);
     return overlay;
   }
@@ -265,7 +269,8 @@ test('a recreated HUD receives styles again, preserves badges through patches an
   dom.flush(performance.now()+400);
   fresh.applyHUD(messages.shift());
   const range=fresh.document.querySelector('input'),choice=fresh.document.querySelector('select');
-  fresh.document.activeElement=range;
+  // A slider stays where it is dragged to.
+  range.matches=(selector:string)=>selector===':active';
   Object.defineProperty(range,'value',{value:'held',writable:true});
   dom.doc.querySelector('input').value='5';
   dom.doc.querySelector('select').value='b';
@@ -276,7 +281,7 @@ test('a recreated HUD receives styles again, preserves badges through patches an
   assert.equal(range.value,'held');
   assert.equal(choice.selectedIndex,1);
   assert.equal(choice.options[1].hasAttribute('selected'),true);
-  fresh.document.activeElement=null;
+  range.matches=()=>false;
   dom.doc.querySelector('input').value='7';
   await Promise.resolve();
   dom.flush(performance.now()+800);
@@ -411,8 +416,8 @@ test('a sheet that did not change keeps its place and its node in the view, so a
   const hud=buildSync({entryPoints:[fileURLToPath(new URL('../runtime/hud.ts',import.meta.url))],
     platform:'browser',format:'iife',bundle:true,write:false}).outputFiles[0].text;
   const document=new DOMParser().parseFromString('<html><head></head><body></body></html>','text/html');
-  const {Node,Element,HTMLElement,HTMLInputElement,HTMLSelectElement}=document.defaultView as any;
-  const view:any={document,Node,Element,HTMLElement,HTMLInputElement,HTMLSelectElement,requestAnimationFrame:()=>{},addEventListener:()=>{}};
+  const {Node,Element,HTMLElement,HTMLInputElement,HTMLSelectElement,HTMLTextAreaElement}=document.defaultView as any;
+  const view:any={document,Node,Element,HTMLElement,HTMLInputElement,HTMLSelectElement,HTMLTextAreaElement,requestAnimationFrame:()=>{},addEventListener:()=>{}};
   runInNewContext(hud,view);
   const link=(n:string)=>`<link rel="stylesheet" href="${n}.css">`;
   const show=(...head:string[])=>{

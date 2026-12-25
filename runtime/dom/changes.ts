@@ -1,10 +1,15 @@
+import type {State} from './controls.ts';
 // The bridge sends a complete inert snapshot when the DOM shape changes.
 // Scores, meters, timers and runs can update in place. No HTML, arbitrary
 // attribute names, selectors or URL-bearing attributes in a patch.
 // Only text and a class on existing inert inline children can change.
 type Inline = Array<string | [tag:string, cls:string|null, text:string]>;
 const inlineTag = /^(span|b|strong|i|em|small|sub|sup|code|mark|s|u)$/;
-export type Patch={id:number,text?:string,inline?:Inline,range?:string,choice?:number,attrs?:Record<string,string|null>};
+// What a control has now goes beside its attributes, which only say what it starts with. `start` is for a control
+// that is new to the view: one that is there already has it, or something a person has entered since.
+// `turn` comes back with what a person enters (controls.ts).
+export type Patch={id:number,text?:string,inline?:Inline,choice?:number,attrs?:Record<string,string|null>,
+  value?:string,checked?:boolean,turn?:number,start?:true,selection?:[number,number,'forward'|'backward'|'none']};
 export const patchKey='data-trt-u';
 // The elements that have a style sheet.
 export const SHEETS='style,link[rel~="stylesheet" i]';
@@ -13,9 +18,7 @@ export const SHEETS='style,link[rel~="stylesheet" i]';
 export const rootSelector=(name:string)=>/^(?:lang|dir|id|hidden|role|aria-[a-z0-9_-]+|data-(?!trt-)[a-z0-9_.-]+)$/.test(name);
 export const rootAttributes=(el:Element):Record<string,string> =>
   Object.fromEntries(Array.from(el.attributes).filter(a=>rootSelector(a.name)).map(a=>[a.name,a.value]));
-export const allowedAttribute=(name:string)=>/^(style|class|hidden|disabled|aria-hidden|aria-pressed|transform|opacity|stroke-dashoffset|d|fill|stroke)$/.test(name);
-export const rangeValue=(s:unknown):s is string=>typeof s==='string'&&s.length<=40&&
-  /^-?(?:\d+|\d*\.\d+)(?:[eE][+-]?\d+)?$/.test(s)&&Number.isFinite(Number(s));
+export const allowedAttribute=(name:string)=>/^(style|class|hidden|disabled|inert|value|max|aria-hidden|aria-pressed|transform|opacity|stroke-dashoffset|d|fill|stroke)$/.test(name);
 
 function singleChoice(select:Element){
   if(select.localName!=='select'||select.hasAttribute('multiple'))return -1;
@@ -74,6 +77,7 @@ export class OverlayChanges {
   private styles=new Map<Element,{attr:Attr,value:string}>();
   private full=true;
   private body:Element;
+  private entered:(el:Element)=>State|undefined;
   private observer:MutationObserver;
   private root:Element;
   // Shadow DOM is not a child subtree of the host. Keep the same private
@@ -91,7 +95,9 @@ export class OverlayChanges {
     }
   }
   generation=1;
-  constructor(doc:Document, Observer:typeof MutationObserver, eventTargets=false){
+  constructor(doc:Document, Observer:typeof MutationObserver, eventTargets=false,
+    entered:(el:Element)=>State|undefined=()=>undefined){
+    this.entered=entered;
     if(eventTargets)this.nodes=new Map();
     this.body=doc.body;
     this.root=doc.documentElement;
@@ -120,7 +126,13 @@ export class OverlayChanges {
   invalidate(){this.full=true;this.generation++;}
   // Live selection can change without a mutation of the default attribute.
   choices:Patch[]=[];
-  selection(el:HTMLSelectElement){this.note(el,'choice');}
+  selection(el:HTMLSelectElement){this.generation++;this.note(el,'choice');}
+  control(el:Element,what:'control'|'selection'){this.generation++;this.note(el,what);}
+  private selected=(el:any):Patch['selection']=>[el.selectionStart,el.selectionEnd,el.selectionDirection];
+  private entry(el:any):Partial<Patch>{
+    const turn=this.entered(el)?.turn;
+    return {...(/^(?:checkbox|radio)$/.test(el.type)?{checked:el.checked}:{value:el.value}),...(turn?{turn}:{})};
+  }
   private note(element:Element|undefined,field:string){
     const parent=element&&this.inlineOwners.get(element);
     if(parent){
@@ -170,11 +182,6 @@ export class OverlayChanges {
       if(change.type==='attributes'){
         const name=change.attributeName??'';
         const el=change.target as Element;
-        // The timeline and single-choice menus are live form controls.
-        // Use typed values, never admit arbitrary form attributes in attrs.
-        if(name==='value'&&el.localName==='input'&&el.getAttribute('type')==='range'){
-          this.note(el,'range');continue;
-        }
         if(name==='selected'&&el.localName==='option'&&el.parentElement?.localName==='select'){
           this.note(el.parentElement,'choice');continue;
         }
@@ -209,7 +216,7 @@ export class OverlayChanges {
       this.choices=[];
       let index=0;
       for(const el of elements){
-        if(/^(?:script|style|meta|link|iframe|object|embed|template|audio|video|foreignobject|textarea|option)$/i.test(el.localName))continue;
+        if(/^(?:script|style|meta|link|iframe|object|embed|template|audio|video|foreignobject|option)$/i.test(el.localName))continue;
         const n=this.nodes?(previousIds.get(el)??++this.nextId):++index;
         this.ids.set(el,n);
         this.nodes?.set(n,el);
@@ -219,6 +226,11 @@ export class OverlayChanges {
           const choice=(el as HTMLSelectElement).selectedIndex;
           if(Number.isInteger(choice))this.choices.push({id:n,choice});
         }
+        const entered=el.localName==='input'||el.localName==='textarea'?this.entered(el):undefined,put=this.changes.get(el);
+        if(entered&&(entered.value!==undefined||entered.checked!==undefined||entered.turn))
+          this.choices.push({id:n,...this.entry(el),...(put?.has('control')?{}:{start:true as const})});
+        if(entered?.selection&&(el as HTMLInputElement).selectionStart!==null)
+          this.choices.push({id:n,selection:this.selected(el),...(put?.has('control')||put?.has('selection')?{}:{start:true as const})});
         if(el.getAttribute(patchKey)!==String(n))el.setAttribute(patchKey,String(n));
         this.trackStyle(el);
         const runs=inlineText(el);
@@ -242,10 +254,9 @@ export class OverlayChanges {
       if(!last){last=new Map();this.previous.set(el,last);}
       const patch:Patch={id};
       for(const field of fields){
-        if(field==='range'){
-          const value=el.getAttribute('value');
-          if(el.localName!=='input'||el.getAttribute('type')!=='range'||!rangeValue(value))return null;
-          patch.range=value;continue;
+        if(field==='control'){Object.assign(patch,this.entry(el));continue;}
+        if(field==='selection'){
+          patch.selection=this.selected(el);continue;
         }
         if(field==='choice'){
           const index=singleChoice(el);
@@ -275,8 +286,7 @@ export class OverlayChanges {
         else patch.text=value??'';
         last.set(field,value);
       }
-      if(patch.text!==undefined||patch.inline||patch.attrs||patch.range!==undefined||patch.choice!==undefined)
-        patches.push(patch);
+      if(Object.keys(patch).length>1)patches.push(patch);
     }
     this.changes.clear();
     this.addedSinceFlush=new WeakSet();

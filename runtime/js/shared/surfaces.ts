@@ -18,10 +18,10 @@ export interface CanvasHost {
 /** What an img element exposes to the image loader. */
 export interface ImageHost {
   /** image id in the native image registry (0 = none) */
-  _imageId: number;
-  naturalWidth: number;
-  naturalHeight: number;
-  complete: boolean;
+  readonly _imageId: number;
+  readonly naturalWidth: number;
+  readonly naturalHeight: number;
+  readonly complete: boolean;
   /** called by the loader when the image is ready / failed */
   _loaded(id: number, width: number, height: number): void;
   _failed(): void;
@@ -59,8 +59,8 @@ export const surfaces = {
   ) => boolean),
   /** Synchronous export for any supported context or a blank canvas. */
   toDataURL: null as null | ((canvas: CanvasHost, type?: string, quality?: number) => string),
-  /** start loading `src` into an image element */
-  loadImage: null as null | ((img: ImageHost, src: string) => void),
+  /** start loading `src` into an image element in place of its image `old` (0 = none); with `null` it has none from now on */
+  loadImage: null as null | ((img: ImageHost, src: string | null, old: number) => void),
   /** `document.fonts` */
   fonts: null as null | PageFonts,
 };

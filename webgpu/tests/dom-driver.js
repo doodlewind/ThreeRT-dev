@@ -13,6 +13,8 @@
       return;
     }
     if (output?.textContent !== "ready" || document.querySelector("img")?.naturalWidth !== 24) return;
+    const field = document.querySelector("input[type=text]");
+    if (field.maxLength !== 20 || field.inputMode !== "search" || document.querySelector("input[type=range]").value !== "40") return;
     const canvas = document.querySelector("canvas");
     const button = document.querySelector("button");
     const swatch = document.querySelector("#swatch");

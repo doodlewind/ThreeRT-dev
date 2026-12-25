@@ -1,0 +1,25 @@
+// The desktop's page model as one realm, the way a game has it.
+import { join } from "node:path";
+import { runInNewContext } from "node:vm";
+import { buildSync } from "esbuild";
+
+const root = join(import.meta.dirname, "../../../..");
+const bundle = (entry: string) => buildSync({
+  entryPoints: [join(root, entry)], bundle: true, format: "iife", globalName: "api", platform: "browser", write: false, target: "es2022", minify: true,
+}).outputFiles[0].text;
+let scripts: string[] | undefined;
+
+export function page(html = "<!doctype html><html><head></head><body></body></html>") {
+  scripts ??= ["webgpu/js/index.ts", "webgpu/entry/platform.ts"].map(bundle);
+  const sys: any = { now: () => 0, log() {}, wakeAt() {}, requestFrame() {}, readAsset() {}, html, files: {} };
+  const gpu = { windowInfo: () => [1280, 720], windowCanvas: () => 1, canvasResize() {}, canvasCreate: () => 2, };
+  const g: any = { __boot: { url: "http://localhost/", width: 1280, height: 720, dpr: 1 }, __native: { sys, gpu, c2d: {} } };
+  for (const script of scripts) runInNewContext(script, g);
+  let time = 0;
+  return {
+    g, sys, doc: g.document,
+    run: (script: string) => runInNewContext(script, g),
+    /** What the view is sent. (Changes are gathered in a microtask.) */
+    sent: async () => { await Promise.resolve(); return sys.hudFlush(time += 100, false); },
+  };
+}

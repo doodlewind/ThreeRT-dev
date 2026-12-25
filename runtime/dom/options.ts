@@ -92,6 +92,12 @@ export function installOptions(doc:Document, target:any, changed:(el:HTMLSelectE
     const value=String(v);
     choose(this,options(this).findIndex(o=>o.value===value));
   });
+  property(select,'length',function(){return options(this).length;});
+  property(select,'selectedOptions',function(){return options(this).filter(o=>o.selected);});
+  Object.defineProperty(select,'add',{configurable:true,enumerable:true,writable:true,value(this:HTMLSelectElement,option:HTMLElement,before:HTMLElement|number|null=null){
+    const at=typeof before==='number'?options(this)[before]??null:before;
+    (at?.parentNode??this).insertBefore(option,at);
+  }});
   function Option(label:unknown='',value?:unknown,byDefault=false,active=false){
     if(!new.target)throw new TypeError('Option requires new');
     const option=doc.createElement('option');
@@ -104,4 +110,13 @@ export function installOptions(doc:Document, target:any, changed:(el:HTMLSelectE
   }
   Option.prototype=proto;
   target.Option=Option;
+  // Back to what the page has selected.
+  return (s:HTMLSelectElement)=>{
+    for(const o of options(s)){
+      selected.delete(o);
+      dirty.delete(o);
+      cleared.delete(o);
+    }
+    if(s.isConnected)changed(s);
+  };
 }

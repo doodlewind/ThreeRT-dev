@@ -138,3 +138,21 @@ Burgess-Dawson; Stephen Hill's fit of the Academy's reference rendering; Troy So
 have it, with Benjamin Wrensch's polynomial; the Khronos PBR Neutral tone mapper; ITU-R BT.2407.
 
     The MIT License. Copyright (c) 2010-2026 three.js authors. https://github.com/mrdoob/three.js
+
+## Elements of a page (`runtime/dom/standard.ts`, `tools/three/test/browser/reflection/`)
+
+### The HTML, SVG and WAI-ARIA standards, as W3C publishes them for programs
+
+`tools/dom-standard.ts` reads the class of each element and the properties that stand for an attribute from the packages
+`@webref/idl` and `@webref/elements` and writes them into `runtime/dom/standard.ts`. The packages are not shipped.
+
+    The MIT License. Copyright (c) 2020 World Wide Web Consortium. https://github.com/w3c/webref
+    The HTML standard: Copyright (c) WHATWG (Apple, Google, Mozilla, Microsoft). BSD 3-Clause where it is part of source
+    code (the text is that of `tools/three/test/browser/reflection/LICENSE.md`). https://github.com/whatwg/html
+
+### web-platform-tests
+
+The files in `tools/three/test/browser/reflection/` are its tests of reflection (`html/dom/`). They run in the test suite
+and are in no build. Their licence, BSD 3-Clause, is beside them.
+
+    Copyright (c) web-platform-tests contributors. https://github.com/web-platform-tests/wpt

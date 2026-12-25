@@ -28,6 +28,9 @@ const range = document.querySelector<HTMLInputElement>("input[type=range]")!;
 const check = document.querySelector<HTMLInputElement>("input[type=checkbox]")!;
 const input = document.querySelector<HTMLInputElement>("input[type=text]")!;
 const choice = document.querySelector("select")!;
+// What is put in by property has to stand in the view before the driver goes on.
+Object.assign(input, { maxLength: 20, inputMode: "search" });
+range.value = "40";
 const events: string[] = [];
 let ready = false;
 document.addEventListener("DOMContentLoaded", () => { ready = true; });

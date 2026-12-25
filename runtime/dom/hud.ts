@@ -1,6 +1,6 @@
 // A transparent CSS view with no game script or Java interface. Only styles,
 // text, inert presentation elements and input geometry cross this boundary.
-import {SHEETS,rootSelector,allowedAttribute,patchKey,rangeValue,type Patch} from './changes.ts';
+import {SHEETS,rootSelector,allowedAttribute,patchKey,type Patch} from './changes.ts';
 interface HUD {pointer?:'coarse'|'fine';shadows?:Array<[number,string]>;bodyAttrs?:Record<string,string>;htmlAttrs?:Record<string,string>;patches?:Patch[];images?:Array<[number,string]>;head?:string;body?:string;cls?:string;style?:string;htmlClass?:string;htmlStyle?:string;focus?:number;}
 // Only the handheld uses a fixed stage. Desktop CSS coordinates follow
 // the window, including changes to the monitor backing scale.
@@ -39,7 +39,9 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
       if(!child){parent.appendChild(fresh);continue;}
       const old=child;
       child=old.nextSibling;
-      if(old.nodeName!==fresh.nodeName){parent.replaceChild(fresh,old);continue;}
+      // (Another control does not take over what was entered in this one.)
+      if(old.nodeName!==fresh.nodeName||/^(?:INPUT|TEXTAREA)$/.test(old.nodeName)&&
+        (old as Element).getAttribute('data-trt-id')!==(fresh as Element).getAttribute('data-trt-id')){parent.replaceChild(fresh,old);continue;}
       if(old.nodeType===Node.TEXT_NODE){
         if(old.nodeValue!==fresh.nodeValue) old.nodeValue=fresh.nodeValue;
       }else if(old instanceof Element&&fresh instanceof Element){
@@ -51,16 +53,9 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
         for(const a of Array.from(fresh.attributes))if(old.getAttribute(a.name)!==a.value)old.setAttribute(a.name,a.value);
         // Read form defaults before sync moves the fresh children.
         const choice=fresh instanceof HTMLSelectElement&&!fresh.hasAttribute('data-trt-unselected')?fresh.selectedIndex:-1;
-        const text=!stage&&fresh instanceof HTMLTextAreaElement?fresh.value:undefined;
         sync(old,fresh);
-        if(old instanceof HTMLInputElement&&fresh instanceof HTMLInputElement){
-          if(old.type==='radio'||old.type==='checkbox')old.checked=fresh.checked;
-          else if(old.type!=='file'&&old!==document.activeElement&&old.value!==fresh.value)old.value=fresh.value;
-        }
         if(old instanceof HTMLSelectElement&&fresh instanceof HTMLSelectElement&&old!==document.activeElement)
           old.selectedIndex=choice;
-        if(text!==undefined&&old instanceof HTMLTextAreaElement&&old!==document.activeElement&&old.value!==text)
-          old.value=text;
       }
     }
     while(child){const next=child.nextSibling;parent.removeChild(child);child=next;}
@@ -212,7 +207,10 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
       reflow=false;
     });
   }
+  // How often a script had put something into a control when a person did.
+  const turns=new WeakMap<Element,number>();
   (globalThis as any).applyHUD=(msg:HUD)=>{
+    const known=msg.body===undefined?undefined:new Set(all('input,textarea'));
     if(msg.body!==undefined){
       const newStyles=msg.head!==undefined&&head!==msg.head;
       if(newStyles&&msg.head!==undefined){
@@ -263,11 +261,12 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
         el.textContent=patch.text;
         if(!stage||el.hasAttribute('data-trt-range'))needMeasure=true;
       }
-      // Keep the same focus policy as a full sync. Never replace the slider,
-      // send synthetic form events or move focus while it is being dragged.
-      if(rangeValue(patch.range)&&el instanceof HTMLInputElement&&el.type==='range'){
-        if(el.getAttribute('value')!==patch.range)el.setAttribute('value',patch.range);
-        if(el!==document.activeElement&&el.value!==patch.range)el.value=patch.range;
+      if((el instanceof HTMLInputElement||el instanceof HTMLTextAreaElement)&&!(patch.start&&known?.has(el))){
+        if(patch.turn)turns.set(el,patch.turn);
+        if(patch.checked!==undefined)(el as HTMLInputElement).checked=patch.checked;
+        // A slider stays where it is dragged to.
+        if(patch.value!==undefined&&el.value!==patch.value&&!(el.type==='range'&&el.matches(':active')))el.value=patch.value;
+        if(patch.selection)el.setSelectionRange(...patch.selection);
       }
       const index=patch.choice;
       if(index!==undefined&&Number.isInteger(index)&&el instanceof HTMLSelectElement&&!el.multiple&&
@@ -351,6 +350,19 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
   if(!stage){
     addEventListener('scroll',()=>measure(),true);
   }
+  const selected=(el:any)=>el.selectionStart==null?undefined:[el.selectionStart,el.selectionEnd,el.selectionDirection];
+  // A box is on before the listeners of its click run.
+  document.addEventListener('click',e=>{
+    const el=e.composedPath?.()[0]??e.target;
+    if(el instanceof HTMLInputElement&&/^(?:checkbox|radio)$/.test(el.type))
+      send({type:'form',event:'click',target:Number(el.getAttribute('data-trt-id')??0),turn:turns.get(el),checked:el.checked});
+  },true);
+  document.addEventListener('selectionchange',()=>{
+    let el:any=document.activeElement;
+    while(el?.shadowRoot?.activeElement)el=el.shadowRoot.activeElement;
+    const selection=el&&/^(?:INPUT|TEXTAREA)$/.test(el.nodeName)?selected(el):undefined;
+    if(selection)send({type:'form',event:'select',target:Number(el.getAttribute('data-trt-id')??0),turn:turns.get(el),selection});
+  });
   for(const event of ['input','change']){
     document.addEventListener(event,e=>{
       const el=(e.composedPath?.()[0]??e.target) as HTMLInputElement;
@@ -358,9 +370,9 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
       const edit=!stage&&e instanceof InputEvent?{
         data:e.data?.slice(0,16384)??null,inputType:e.inputType,isComposing:e.isComposing,
       }:undefined;
-      send({type:'form',event,target:Number(el.getAttribute('data-trt-id')??0),edit,
+      send({type:'form',event,target:Number(el.getAttribute('data-trt-id')??0),turn:turns.get(el),edit,
         selectedIndex:el instanceof HTMLSelectElement?el.selectedIndex:undefined,
-        value:el.value.slice(0,16384),checked:/^(checkbox|radio)$/.test(el.type)?el.checked:undefined});
+        value:el.value.slice(0,16384),selection:selected(el),checked:/^(checkbox|radio)$/.test(el.type)?el.checked:undefined});
     },true);
   }
 }

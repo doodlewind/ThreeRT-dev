@@ -46,8 +46,10 @@ class RuntimeImage extends events.EventTarget implements ImageHost {
   get src() { return this.source; }
   set src(value: string) {
     this.source = String(value);
+    const old = this._imageId;
+    this._imageId = this.naturalWidth = this.naturalHeight = 0;
     this.complete = false;
-    surfaces.loadImage!(this, this.source);
+    surfaces.loadImage!(this, this.source, old);
   }
   _loaded(id: number, width: number, height: number) {
     this._imageId = id;
