@@ -11,8 +11,9 @@ import { nativeBackend } from "../../three-compat.ts";
 
 /** Pixels along the side of a square. */
 const TILE = 16;
-/** A bit for each light. */
-export const TILE_LIGHTS = 32;
+/** A bit for each light, and so many words of them side by side for every square. */
+const BITS = 32;
+export const TILE_LIGHTS = 8 * BITS;
 
 const View = struct("View", {
   /** The projection's scale and shift. */
@@ -25,6 +26,7 @@ const View = struct("View", {
   size: vec2u,
   /** Without a perspective every light stays in every square. */
   everywhere: u32,
+  words: u32,
   /** The position in view space and the range. Last, only those in use are sent. */
   lights: array(vec4f, TILE_LIGHTS),
 });
@@ -40,8 +42,11 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   if (any(first >= view.size)) { return; }
   let end = min(first + ${TILE}u, view.size);
   if (view.everywhere != 0u) {
-    let all = select(0xffffffffu, (1u << (view.lightCount & 31u)) - 1u, view.lightCount < ${TILE_LIGHTS}u);
-    textureStore(lists, id.xy, vec4u(all, all, 0u, 0u));
+    for (var word = 0u; word < view.words; word++) {
+      let count = max(view.lightCount, word * ${BITS}u) - word * ${BITS}u;
+      let all = select(0xffffffffu, (1u << (count & 31u)) - 1u, count < ${BITS}u);
+      textureStore(lists, vec2u(id.x * view.words + word, id.y), vec4u(all, all, 0u, 0u));
+    }
     return;
   }
   var low = 1.0;
@@ -61,17 +66,19 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let b = vec2f(end) / vec2f(view.size) * 2.0 - 1.0;
   // The slopes of the square's edges. Rows count downwards.
   let s = (vec4f(a.x, -b.y, b.x, -a.y) + view.shift.xyxy) / view.lens.xyxy;
-  var solid = 0u;
-  var open = 0u;
-  for (var i = 0u; i < view.lightCount; i++) {
-    let light = view.lights[i];
-    let p = vec3f(light.xy, -light.z);
-    let bit = 1u << i;
-    if (light.w <= 0.0) { solid |= bit; open |= bit; continue; }
-    if (high > 0.0 && reaches(p, light.w, s, near, far)) { solid |= bit; }
-    if (reaches(p, light.w, s, view.near, behind)) { open |= bit; }
+  for (var word = 0u; word < view.words; word++) {
+    var solid = 0u;
+    var open = 0u;
+    for (var i = word * ${BITS}u; i < min(view.lightCount, (word + 1u) * ${BITS}u); i++) {
+      let light = view.lights[i];
+      let p = vec3f(light.xy, -light.z);
+      let bit = 1u << (i & 31u);
+      if (light.w <= 0.0) { solid |= bit; open |= bit; continue; }
+      if (high > 0.0 && reaches(p, light.w, s, near, far)) { solid |= bit; }
+      if (reaches(p, light.w, s, view.near, behind)) { open |= bit; }
+    }
+    textureStore(lists, vec2u(id.x * view.words + word, id.y), vec4u(solid, open, 0u, 0u));
   }
-  textureStore(lists, id.xy, vec4u(solid, open, 0u, 0u));
 }
 // A sphere and the box around the square's part of space.
 fn reaches(p: vec3f, range: f32, s: vec4f, near: f32, far: f32) -> bool {
@@ -89,17 +96,21 @@ export class LightTiles {
   private columns = 0;
   private lines = 0;
   private uniform?: GPUBuffer;
+  /** Of 32 lights each. */
+  readonly words: number;
 
-  constructor() {
+  constructor(lights: number) {
+    this.words = Math.max(1, Math.ceil(lights / BITS));
     this.lists.format = T.RGIntegerFormat;
     this.lists.type = T.UnsignedIntType;
     this.lists.generateMipmaps = false;
     this.lists.magFilter = this.lists.minFilter = T.NearestFilter;
   }
 
-  /** The lights at a pixel, as bits. */
-  at(solid: boolean) {
-    const lists = textureLoad(this.lists, ivec2(screenCoordinate).div(TILE)) as unknown as T.Node<"uvec4">;
+  /** The lights at a pixel, as bits: those from 32 * `word` on. */
+  at(solid: boolean, word: T.Node<"int"> | number = 0) {
+    const square = ivec2(screenCoordinate).div(TILE);
+    const lists = textureLoad(this.lists, this.words > 1 ? ivec2(square.x.mul(this.words).add(word), square.y) : square) as unknown as T.Node<"uvec4">;
     return solid ? lists.x : lists.y;
   }
 
@@ -110,7 +121,7 @@ export class LightTiles {
     if (this.columns < columns || this.lines < lines) {
       this.columns = Math.max(this.columns, columns);
       this.lines = Math.max(this.lines, lines);
-      lists.setSize(this.columns, this.lines, 1);
+      lists.setSize(this.columns * this.words, this.lines, 1);
     }
     view.lens.set([p[0], p[5]]);
     view.shift.set([p[8], p[9]]);
@@ -118,6 +129,7 @@ export class LightTiles {
     view.depthOffset = p[14];
     view.near = (camera as T.PerspectiveCamera).near;
     view.lightCount = count;
+    view.words = this.words;
     view.size.set([width, height]);
     view.everywhere = Number(!(camera as T.PerspectiveCamera).isPerspectiveCamera);
     for (let i = 0; i < count; i++) rows[i * stride].toArray(view.lights, 4 * i);
