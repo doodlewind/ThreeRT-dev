@@ -7,9 +7,10 @@ import { lightPastWGSL } from "./history.ts";
 import { historyWGSL } from "./history-filter.ts";
 import { pixelsWGSL } from "../view/pixels.ts";
 import { radianceWGSL } from "./radiance.ts";
+import { directionsWGSL } from "./directions.ts";
 import type { Kernel } from "../graph/shader.ts";
 import type { ViewProgram } from "../view/program.ts";
-import { WorldProbes, worldBytes, worldLevels, worldSteps, worldTraceWGSL, worldWGSL } from "./world-probes.ts";
+import { surfaceWorld, worldBytes, worldEntries, WorldProbes, worldTraceWGSL, worldWGSL, type WorldEntry } from "./world-probes.ts";
 
 // Diffuse light from probes on the visible surfaces. A probe stands on one
 // pixel of every 16×16 and sends 64 rays over the sphere, more of them where
@@ -26,11 +27,11 @@ const extraSamples = 8;
 // their rays, which end where the light of the world probes takes over.
 const steps = [
   ["placeProbes", "tiles"], ["markProbes", "samples"], ["spawnProbes", "samples"], ["settleProbes", 1],
-  ["surveyProbes", "probes"], ...worldSteps, ["traceProbes", "probes"],
+  ["surveyProbes", "probes"], ["traceProbes", "probes"],
   ["filterProbes0", "probes"], ["filterProbes1", "probes"], ["filterProbes2", "probes"], ["sumProbes", "probes"],
 ] as const;
-export type ProbeEntry = typeof steps[number][0];
-export const probeEntries: ProbeEntry[] = steps.map(step => step[0]);
+export type ProbeEntry = typeof steps[number][0] | WorldEntry<"World">;
+export const probeEntries = [...steps.map(step => step[0]), ...worldEntries(surfaceWorld)] as ProbeEntry[];
 const headBytes = 48;
 const slotBytes = 2 * 32 + 7 * 16 + 4 * texels * 8 + 4 * (2 + extraSamples + 9 + 1);
 // A pixel lies between the probes of four tiles, so there are two each way at least.
@@ -46,7 +47,7 @@ export class ScreenProbes {
 
   constructor(device: GPUDevice) {
     this.device = device;
-    this.world = new WorldProbes(device);
+    this.world = new WorldProbes(device, surfaceWorld);
   }
 
   blocker(buffers: number, limits: GPUSupportedLimits, width: number, height: number): HybridStats["screenProbesReason"] {
@@ -70,18 +71,15 @@ export class ScreenProbes {
 
   record(graph: RenderGraph, scene: object, kernels: Partial<Record<ProbeEntry, Kernel>>, resources: Resources & ReturnType<ScreenProbes["tables"]>,
     width: number, height: number) {
-    const tiles = tilesOf(width, height), { probeTable, worldTable } = resources;
-    const count = graph.import("probe count", this.indirect!), rays = this.world.rays(graph);
+    const tiles = tilesOf(width, height), { probeTable } = resources;
+    const count = graph.import("probe count", this.indirect!);
     graph.addClear(probeTable, 0, 16);
-    this.world.begin(graph, worldTable, scene);
     for (const [name, size] of steps) {
       const kernel = kernels[name]!;
       // Indirect arguments must not alias a writable storage binding.
       if (name === "surveyProbes") graph.addBufferCopy(probeTable, 0, count, 12);
-      if (name === "traceWorld") graph.addBufferCopy(worldTable, 0, rays, 32);
+      if (name === "traceProbes") this.world.record(graph, scene, kernels, resources, visit => graph.addDispatchIndirect(visit, resources, count));
       if (size === "probes") graph.addDispatchIndirect(kernel, resources, count);
-      else if (size === "rays") graph.addDispatchIndirect(kernel, resources, rays);
-      else if (size === "texels") graph.addDispatchIndirect(kernel, resources, rays, 16);
       else graph.addDispatch(kernel, resources, size === "tiles" ? Math.ceil(tiles / 64) : size === "samples" ? Math.ceil(tiles * extraSamples / 64) : size);
     }
   }
@@ -108,6 +106,7 @@ fn probeShare(rough: f32) -> f32 { return 1.0 - saturate((0.4 - rough) * 10.0); 
 
 /** The light of the probes at a pixel, for whoever takes it. */
 export const probeLookupWGSL = /* wgsl */ `
+${directionsWGSL()}
 struct Probe {
   // A negative depth means that nothing here takes light.
   position: vec3f, depth: f32,
@@ -151,39 +150,7 @@ fn probeSequence(i: u32, count: u32, seed: vec2u) -> vec2f {
   return vec2f(fract(f32(i) / f32(count) + f32(seed.x) / 65536.0), f32((reverseBits(i) >> 16u) ^ seed.y) / 65536.0);
 }
 fn probeJitter(frame: u32) -> vec2u { return vec2u(probeSequence(frame % 8u, 8u, vec2u(0)) * ${spacing}.0); }
-fn probeLuminance(v: vec3f) -> f32 { return dot(v, vec3f(0.2126, 0.7152, 0.0722)); }
 
-// Equal areas of the unit square are equal solid angles.
-fn probeDirection(uv: vec2f) -> vec3f {
-  let e = 2.0 * uv - 1.0;
-  let d = 1.0 - (abs(e.x) + abs(e.y));
-  let r = 1.0 - abs(d);
-  let phi = select((PI / 4.0) * ((abs(e.y) - abs(e.x)) / max(r, 1e-20) + 1.0), 0.0, r == 0.0);
-  let f = r * sqrt(max(0.0, 2.0 - r * r));
-  return vec3f(f * sign(e.x) * abs(cos(phi)), f * sign(e.y) * abs(sin(phi)), sign(d) * (1.0 - r * r));
-}
-fn probeCoordinate(d: vec3f) -> vec2f {
-  let r = sqrt(max(0.0, 1.0 - abs(d.z)));
-  let phi = select(atan2(abs(d.y), abs(d.x)), 0.0, all(d.xy == vec2f(0))) * (2.0 / PI);
-  let y = phi * r;
-  let x = r - y;
-  let p = select(vec2f(x, y), vec2f(1.0 - y, 1.0 - x), d.z < 0.0);
-  return p * select(vec2f(1), vec2f(-1), d.xy < vec2f(0)) * 0.5 + 0.5;
-}
-// The texel beyond an edge of the square is one on the same edge.
-fn probeWrap(at: vec2i, size: i32) -> u32 {
-  var p = at;
-  if (p.x < 0) { p = vec2i(-1 - p.x, size - 1 - p.y); }
-  if (p.x >= size) { p = vec2i(2 * size - 1 - p.x, size - 1 - p.y); }
-  if (p.y < 0) { p = vec2i(size - 1 - p.x, -1 - p.y); }
-  if (p.y >= size) { p = vec2i(size - 1 - p.x, 2 * size - 1 - p.y); }
-  return u32(p.y * size + p.x);
-}
-
-fn probeBasis(d: vec3f) -> array<f32, 9> {
-  return array<f32, 9>(0.282095, 0.488603 * d.y, 0.488603 * d.z, 0.488603 * d.x, 1.092548 * d.x * d.y,
-    1.092548 * d.y * d.z, 0.315392 * (3.0 * d.z * d.z - 1.0), 1.092548 * d.x * d.z, 0.546274 * (d.x * d.x - d.y * d.y));
-}
 // The cosine lobe around a normal.
 fn probeLobe(n: vec3f) -> array<f32, 9> {
   var b = probeBasis(n);
@@ -440,6 +407,18 @@ fn surveyProbes(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_i
   else { probeTable.slots[group.x].fresh = select(0u, 1u, f32(pixels.y) >= 0.4 * f32(pixels.x)); }
 }
 
+// Each asks for the world probes around it.
+@compute @workgroup_size(8)
+fn markWorld(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
+  let probe = probeTable.slots[group.x].probes[probeNow()];
+  if (probe.depth > 0.0) { worldMark(probe.position, lane); }
+}
+@compute @workgroup_size(8)
+fn spreadWorld(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
+  let probe = probeTable.slots[group.x].probes[probeNow()];
+  if (probe.depth > 0.0) { worldSpread(probe.position, lane, probeTable.slots[group.x].lobe); }
+}
+
 // A direction of every probe averages with the same one of the four probes
 // beside it, where that light comes from nearly the same place.
 fn probeNeighbours(index: u32, texel: u32, own: vec4f, pass_: u32) -> vec3f {
@@ -543,7 +522,7 @@ fn probeBefore(probe: Probe, texel: u32) -> f32 {
   if (sum.w < 4.0) {
     // The world probes fill in what no probe of that frame knows.
     let level = worldLevel(probe.position);
-    if (level >= ${worldLevels}u) { return 1.0; }
+    if (level >= ${surfaceWorld.levels}u) { return 1.0; }
     let inside = progressivePoint(0u, 1u, vec2u(probePixel(probe) / ${spacing}u), 41u);
     let d = probeDirection((vec2f(vec2u(texel % ${resolution}u, texel / ${resolution}u)) + inside) / ${resolution}.0);
     light += worldLight(probe.position, d, level).rgb * (1.0 - sum.w / 4.0);
@@ -598,7 +577,7 @@ fn traceProbes(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_in
     beginPath(pixel / u32(stride), lane, false, 1.0, true);
     pathStart = probe.position;
     pathLevel = worldLevel(probe.position);
-    pathReach = select(0.0, worldReach(pathLevel), pathLevel < ${worldLevels}u);
+    pathReach = select(0.0, worldReach(pathLevel), pathLevel < ${surfaceWorld.levels}u);
     let hit = incoming(probe.position + probe.normal * receiverBias(world, probe.normal, size), d, 1u, false);
     let far = select(hit.w, select(pathBeyond, PROBE_FAR, pathBeyond <= 0.0), hit.w <= 0.0);
     var light = select(vec3f(0), hit.rgb, all(hit.rgb >= vec3f(0))) * select(0.25, 1.0, whole);
@@ -636,8 +615,8 @@ ${lightPastWGSL}
 ${view.counters ? counterWGSL : ""}
 ${radianceWGSL(view)}
 ${probeLookupWGSL}
-${worldWGSL}
-${worldTraceWGSL}
+${worldWGSL(surfaceWorld)}
+${worldTraceWGSL(surfaceWorld)}
 ${passesWGSL}
 ${traceWGSL}
 `;

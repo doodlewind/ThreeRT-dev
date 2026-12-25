@@ -4,7 +4,7 @@ import { viewShaders } from "../src/hybrid/view-shaders.ts";
 
 const shadows: ViewProgram = {
   sampling: "sobol", radianceCache: false, probes: false, filterIrradiance: false, reflectionDenoising: false, emitterFeedback: false,
-  coverageRepair: false, filterFull: true, materialBinning: false, guide: false, thinReflections: false, scattering: false,
+  coverageRepair: false, filterFull: true, materialBinning: false, guide: false, thinReflections: false, lightVolume: false, scattering: false,
   colored: false, tinted: false, extraShadows: false, origins: false, deformed: false, occlusion: false, interleavedAO: false,
   interleavedGI: false, cutoutPass: false, library: "", radianceLibrary: "", grid: planRayGrid({}), bounces: 1, motion: false, coverage: "",
 };

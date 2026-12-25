@@ -127,6 +127,25 @@ function fixture() {
   return { scene, camera, frame, draws, params, hits, submitted, retained, ranges, motion, buffers, rays, input, updates, direct };
 }
 
+test("the light volume runs while the camera sees something that takes its light", () => {
+  const { scene, camera, frame, draws } = fixture();
+  const smoke = new T.Mesh(new T.PlaneGeometry(), new T.MeshStandardMaterial({ transparent: true, opacity: 0.3 }));
+  scene.add(new T.Mesh(new T.PlaneGeometry(), new T.MeshStandardMaterial()));
+  camera.updateMatrixWorld();
+  assert.equal(frame().lightVolume, false, "solid");
+  scene.add(smoke);
+  for (const [z, seen] of [[-5, true], [5, false]] as const) {
+    smoke.position.z = z;
+    scene.updateMatrixWorld(true);
+    assert.equal(frame().lightVolume, seen, "at " + z);
+  }
+  smoke.frustumCulled = false;
+  assert.equal(frame().lightVolume, true);
+  smoke.material.opacity = 0;
+  assert.equal(frame().lightVolume, false, "clear");
+  draws.dispose();
+});
+
 test("the parameters of a view have the sun with or without a shadow, and lose it with the light", () => {
   const { scene, frame, draws, params } = fixture();
   const lamp = new T.PointLight(0xffffff, 50), sun = new T.DirectionalLight(0xffffff, 2);

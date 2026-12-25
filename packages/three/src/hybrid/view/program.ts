@@ -24,6 +24,8 @@ export interface VisibilityVariant {
   /** Reflections follow the normal map and the roughness of each pixel. */
   guide: boolean;
   thinReflections: boolean;
+  /** See-through surfaces take their indirect light from cells in the air. */
+  lightVolume: boolean;
   /** Fog lit by the shadow lights. */
   scattering: boolean;
   /** Shadows have a layer with the color for each light. */
@@ -109,6 +111,19 @@ export const passLabels = {
   filterProbes1: "probe filter 2",
   filterProbes2: "probe filter 3",
   sumProbes: "probe irradiance",
+  measureCells: "cell depth",
+  markAir: "air probe places",
+  keepAir: "kept air probes",
+  seatAir: "new air probes",
+  rankAir: "air probe budget",
+  pickAir: "air probe turns",
+  traceAir: "air probe rays",
+  filterAir: "air probe filter",
+  lightCells: "cell rays",
+  blurCellsX: "cell filter 1",
+  blurCellsY: "cell filter 2",
+  blurCellsZ: "cell filter 3",
+  gatherCells: "cell light",
   occlude: "ambient occlusion",
   widenRows: "light rows",
   widenColumns: "light columns",

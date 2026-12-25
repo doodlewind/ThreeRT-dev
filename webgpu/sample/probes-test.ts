@@ -189,7 +189,8 @@ async function main() {
 
   // A thin wall keeps the next room dark.
   const rooms = new T.Scene();
-  const white = new T.MeshStandardMaterial({ color: 0xffffff, roughness: 1, side: T.DoubleSide });
+  // Walls that take nothing away would add up the least leak for ever.
+  const white = new T.MeshStandardMaterial({ color: new T.Color(0.8, 0.8, 0.8), roughness: 1, side: T.DoubleSide });
   const block = (w: number, h: number, d: number, x: number, y: number, z: number) => {
     const mesh = new T.Mesh(new T.BoxGeometry(w, h, d), white);
     mesh.position.set(x, y, z);
@@ -222,7 +223,7 @@ async function main() {
     dark += mean(await read(all)) / 4;
   }
   console.log("probes rooms", bright.toFixed(4), dark.toFixed(6), (100 * dark / bright).toFixed(2) + "%");
-  check(bright > 0.1 && dark < 0.03 * bright, "light passed through a wall");
+  check(bright > 0.1 && dark < 0.015 * bright, "light passed through a wall");
   leak.pass.dispose();
 
   // Nor does the sky enter a closed room, however its walls lie to the grids.
@@ -252,6 +253,30 @@ async function main() {
     sealed.pass.dispose();
   }
 
+  // Old distant light also goes after a camera cut, which starts the random sequence over. The view is wide enough to
+  // want more probes than there are turns for.
+  const wide = new T.Scene(), glow = new T.MeshStandardMaterial({ color: 0, emissive: 0xffffff, side: T.BackSide });
+  const plain = new T.Mesh(new T.PlaneGeometry(160, 160), new T.MeshStandardMaterial({ color: 0xc0c0c0, roughness: 1 }));
+  plain.rotation.x = -Math.PI / 2;
+  wide.add(plain, new T.Mesh(new T.BoxGeometry(170, 170, 170), glow));
+  const turning = new T.PerspectiveCamera(60, 1.6, 0.1, 400), below: Box = [0, 0.6, 1, 1];
+  turning.position.y = 6;
+  turning.rotation.order = "YXZ";
+  turning.rotation.x = -0.45;
+  target.setSize(480, 300);
+  const cut = setup(wide, { shadows: false, rayScale: 0.5 });
+  await cut.draw(turning, 200);
+  const steady = mean(await read(below));
+  for (const yaw of [1.6, 0]) {
+    turning.rotation.y = yaw;
+    await cut.draw(turning);
+  }
+  glow.emissiveIntensity = 0;
+  await cut.draw(turning, 200);
+  const rest = mean(await read(below));
+  console.log("probes after a cut", rest.toFixed(4), "/", steady.toFixed(4));
+  check(steady > 0.4 && rest < 0.1 * steady, "old light stays after a camera cut");
+  cut.pass.dispose();
   console.log("probes checks passed");
   __native.sys.exit(0);
 }

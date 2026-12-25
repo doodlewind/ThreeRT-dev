@@ -1,5 +1,6 @@
 import { interleavedHistoryWGSL, occlusionWGSL, sparseOcclusionWGSL } from "./lighting/occlusion.ts";
 import type { planSampling } from "./settings/options.ts";
+import { airCellEntries, airCellsWGSL, airRayEntries, airRaysWGSL } from "./lighting/light-volume.ts";
 import { glossHistoryWGSL, probeEntries, probeHistoryWGSL, probeRaysWGSL } from "./lighting/probes.ts";
 import { cellRaysWGSL, radianceEntries } from "./lighting/radiance.ts";
 import { resolveWGSL } from "./lighting/ray-resolve.ts";
@@ -40,6 +41,10 @@ export function viewShaders(view: ViewProgram, plan: Pick<ReturnType<typeof plan
   if (view.thinReflections) add("pane filter", thinFilterWGSL(view), "thinHorizontal", "thinVertical");
   if (view.radianceCache) add("radiance cache", cellRaysWGSL(view), ...radianceEntries);
   if (view.probes) add("probes", probeRaysWGSL(view), ...probeEntries);
+  if (view.lightVolume) {
+    add("light volume", airCellsWGSL(view), ...airCellEntries);
+    add("light volume rays", airRaysWGSL(view), ...airRayEntries);
+  }
   // Queue the most expensive one last.
   if (view.paths) add("receiver rays", receiverRaysWGSL(view), ...(view.materialBinning ? hitEntries : []), "indirectLight");
   return shaders;

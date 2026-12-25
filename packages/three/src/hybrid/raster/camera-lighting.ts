@@ -3,6 +3,7 @@
 import * as THREE from "three/webgpu";
 import { context, Fn, float, int, ivec2, mix, normalWorld, normalWorldGeometry, output, screenCoordinate, textureLoad, uniform, vec3, vec4 } from "three/tsl";
 import type { FogLight } from "../lighting/fog-light.ts";
+import type { LightVolume } from "../lighting/light-volume.ts";
 import type { RayGrid } from "../settings/options.ts";
 import { directLights } from "../lights/highlights.ts";
 import type { LightLoops } from "../lights/light-loop.ts";
@@ -11,7 +12,7 @@ import type { HitMedia } from "../materials/media.ts";
 import type { MeshletVelocity } from "./meshlet.ts";
 import { KeepLookup } from "./overrides.ts";
 import type { PaneReflections } from "./panes.ts";
-import { mapRadiance, ownsEnvironment, reflectivePane, replaceRadiance, untracedEnvironment } from "../view/receiver.ts";
+import { mapRadiance, ownsEnvironment, reflectivePane, replaceRadiance, takesAirLight, untracedEnvironment } from "../view/receiver.ts";
 import type { Surface } from "../scene/sections.ts";
 import type { ShadowMask } from "../lighting/shadow-mask.ts";
 import type { SkyTint } from "./sky-tint.ts";
@@ -73,6 +74,7 @@ export interface CameraLightingSetup {
   outputs: readonly THREE.Texture[];
   fog: FogLight;
   panes: PaneReflections;
+  air?: LightVolume;
   skyTint: SkyTint;
   media: HitMedia;
   writer: LightWriter;
@@ -105,6 +107,8 @@ export interface CameraLightingFrame {
   environment: boolean;
   /** Glass can get its reflection from the rays, whether or not there is any now. */
   glass: boolean;
+  /** The same for the light in the air. */
+  air: boolean;
   /** One draw can hold surfaces with and without light from the rays. */
   mixed: boolean;
   meshlets: boolean;
@@ -156,7 +160,7 @@ export class CameraLighting {
     const lights = routed ? candidates : frame.lights;
     const poses = frame.velocity?.finish();
     const key = [
-      original.version, frame.environment, this.setup.media.cameraCount, variant.scattering, frame.glass, variant.colored, variant.extraShadows,
+      original.version, frame.environment, this.setup.media.cameraCount, variant.scattering, frame.glass, frame.air, variant.colored, variant.extraShadows,
       variant.interleavedGI, routed, poses?.id, frame.meshlets, frame.mixed, !!frame.specularAA, frame.directSpecular, ...lights.map(light => light.id),
     ].join();
     if (!this.contexts || original !== this.previous || this.key !== key) {
@@ -210,7 +214,7 @@ export class CameraLighting {
   /** Puts the traced shadows in place of Three's, finds its lights a loop or a highlight of their own size, and gives
    * a pane its reflections. */
   private shadowOverrides(frame: CameraLightingFrame, lights: readonly DirectLight[], { accepts, traced, receiver }: Receivers) {
-    const { mask, writer, loops, panes, grid, skyTint, specularVisibility } = this.setup, { slots, skipsMap } = this;
+    const { mask, writer, loops, panes, air, grid, skyTint, diffuseVisibility, specularVisibility } = this.setup, { slots, skipsMap } = this;
     const { variant, specularAA: aa, directSpecular } = frame, sparse = variant.interleavedGI;
     const received = (b: Builder, factor: THREE.Node<"vec3">) => {
       const m = b.material as THREE.Material & { receivedShadowNode?: (v: THREE.Node<"vec3">) => THREE.Node<"vec3"> };
@@ -218,7 +222,7 @@ export class CameraLighting {
     };
     const direct = { radius: writer.finiteLightSpecular ? writer.lampRadius : undefined, visible: directSpecular, filter: aa };
     // The light list of a material is where its lighting can change as a whole.
-    const lists = !!aa || !directSpecular || !!loops || direct.radius !== undefined || frame.glass || sparse;
+    const lists = !!aa || !directSpecular || !!loops || direct.radius !== undefined || frame.glass || frame.air || sparse;
     const loop = loops && {
       of: (list: THREE.LightsNode) => loops.of(list),
       shadow: (b: Builder, slot: THREE.Node<"int">) => {
@@ -245,10 +249,13 @@ export class CameraLighting {
         if (!lists || !(node instanceof THREE.LightsNode)) return;
         return (b: Builder): THREE.Node => {
           // All of it looks for one, because a change of its roughness makes no new shader.
-          const pane = frame.glass && reflectivePane(b.material, untracedEnvironment(b.scene, frame.environment));
+          const untraced = untracedEnvironment(b.scene, frame.environment);
+          const pane = frame.glass && reflectivePane(b.material, untraced), airy = frame.air && takesAirLight(b.material, untraced);
           if (pane) panes.light(b, grid.reflection === 2, specularVisibility);
+          // The last one comes first, so that a ray counts for more.
+          if (airy) air!.light(b, diffuseVisibility, specularVisibility);
           // Where Three's environment map still gives the gloss, it shows the sky the rays see.
-          if (frame.environment && (pane || (sparse && traced(b)))) skyTint.apply(b, pane ? null : receiver);
+          if (frame.environment && (pane || airy || (sparse && traced(b)))) skyTint.apply(b, pane || airy ? null : receiver);
           // Comparing a shadow map needs uniform control flow.
           const list = directLights(b, node, { ...direct, loop: loop && !rasterShadows() ? loop : undefined });
           // The new list is final. Looked up in its turn, it would change the same material once more.

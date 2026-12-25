@@ -17,6 +17,7 @@ import { LightLoops } from "./lights/light-loop.ts";
 import { SkyTint } from "./raster/sky-tint.ts";
 import { CameraLighting, routesShadows, separateShadows } from "./raster/camera-lighting.ts";
 import { FogLight } from "./lighting/fog-light.ts";
+import { LightVolume } from "./lighting/light-volume.ts";
 import { InterleavedRays } from "./lighting/interleaved.ts";
 import { PaneReflections } from "./raster/panes.ts";
 import { ShadowMask } from "./lighting/shadow-mask.ts";
@@ -92,6 +93,10 @@ export class VisibilityPass {
   private readonly samplingPlan: ReturnType<typeof planSampling>;
   private readonly radiance?: RadianceCache;
   private readonly probes?: ScreenProbes;
+  private readonly air?: LightVolume;
+  /** Something in the picture takes its light, or did before. */
+  private seesAir = false;
+  private airUsed = false;
   private diffuseRays = 0;
   private readonly size = new THREE.Vector2();
   private readonly viewport = new THREE.Vector4();
@@ -208,6 +213,7 @@ export class VisibilityPass {
       );
       this.diffuseRays = Math.floor(clamp(options.diffuseSamples ?? 0, 0, 64));
       if (options.screenProbes !== false && this.diffuseRays) this.probes = new ScreenProbes(device);
+      if (options.lightVolume !== false && this.diffuseRays) this.air = new LightVolume(device, 32 * this.samplingPlan.grid.diffuse);
       if (this.temporal) this.bounce.emissions = new EmissionHistory();
       if (options.radianceCache !== false) this.radiance = new RadianceCache(device);
       if (options.materialBinning !== false)
@@ -285,6 +291,7 @@ export class VisibilityPass {
       mask: this.mask,
       fog: this.fog,
       panes: this.panes,
+      air: this.air,
       skyTint: this.skyTint,
       media: this.hits.media,
       writer: lightWriter,
@@ -356,6 +363,7 @@ export class VisibilityPass {
       lights: stats.lights,
       guide: stats.reflectionGuide,
       thinReflections: stats.thinReflections,
+      lightVolume: stats.lightVolume,
       origins: surface.origins,
       deformed: surface.vertexMotion,
     });
@@ -524,6 +532,13 @@ export class VisibilityPass {
     stats.thinReflections &&= this.tracesGlass(plan) &&
       this.device.limits.maxStorageTexturesPerShaderStage >= 4 + extra + Number(view.hits.media.scattering) &&
       view.hits.textures.reserveGuides(Number(origins) + Number(guide) + this.samplingPlan.historyTextures);
+    // Its programs stay, so that glass can come and go without compiling again.
+    stats.lightVolume &&= !!this.air;
+    if (!preview) {
+      this.seesAir = stats.lightVolume;
+      this.airUsed ||= this.seesAir;
+    }
+    stats.lightVolume ||= this.airUsed;
     if (!preview) {
       // Adding a display-only guide, a motion attachment or meshlet IDs
       // leaves the visibility and lighting of existing receivers unchanged.
@@ -757,6 +772,7 @@ export class VisibilityPass {
   private writeParams(scene: THREE.Scene, camera: THREE.Camera, stats: HybridStats, plan: FramePlan, batch: Batch) {
     const { params, lights, renderer, hits } = this;
     writeCamera(params, camera);
+    params.clock = this.draws.frame;
     params.lightCount = stats.lights;
     // Keep the shadow budget independent from a large world-space camera.
     const far = (camera as THREE.PerspectiveCamera).far;
@@ -892,6 +908,8 @@ export class VisibilityPass {
       if (batch.indirectLight) view.dispatch(batch.indirectLight, rays, rayWidth, rayHeight);
     }
     if (probes) this.probes!.record(graph, scene, batch, { ...rays, ...probes }, width, height);
+    if (variant.lightVolume && this.seesAir) this.air!.record(view, rays);
+    else this.air?.rest();
     if (cache) this.radiance!.resolve(graph, cache, batch, rays);
     this.panes.filter(view, rays);
     if (resolve) view.dispatch(resolve, { raw: traced[0], diffuseIn: traced[1], specularIn: traced[2], ...rays, ...expansion }, width, height);
@@ -904,6 +922,7 @@ export class VisibilityPass {
     stats.coverageRepairBytes = repair?.bytes ?? 0;
     stats.radianceCacheBytes = this.radiance?.bytes ?? 0;
     stats.screenProbeBytes = this.probes?.bytes ?? 0;
+    stats.lightVolumeBytes = this.air?.bytes ?? 0;
   }
 
   private context(original: Context, rasterShadows: boolean, glass: boolean) {
@@ -914,6 +933,7 @@ export class VisibilityPass {
       variant: this.current!.variant,
       environment: this.params.environment !== 0,
       glass,
+      air: !!this.air,
       mixed: this.guides.mixed,
       meshlets: !!this.projected,
       directSpecular: this.directSpecular,
@@ -1132,6 +1152,7 @@ export class VisibilityPass {
     this.reconstruction?.reset();
     this.radiance?.invalidate();
     this.probes?.invalidate();
+    this.air?.invalidate();
   }
 
   resetHistory() {
@@ -1190,6 +1211,7 @@ export class VisibilityPass {
     this.probe?.buffer.destroy();
     this.radiance?.dispose();
     this.probes?.dispose();
+    this.air?.dispose();
     this.queue?.dispose();
     this.repair?.dispose();
     this.cutouts?.dispose();

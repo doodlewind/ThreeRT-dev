@@ -30,8 +30,10 @@ export const ViewParams = struct("ViewParams", {
   jitter: vec2f,
   previousJitter: vec2f,
 
-  /** Turns the random samples. It stays at zero without a history to add them up. */
+  /** Turns the random samples. It stays at zero without a history to add them up, and a camera cut takes it back there. */
   frame: u32,
+  /** Counts the frames from one, for the age of what the world keeps. It never goes back. */
+  clock: u32,
   /** Which pixel of its cell a half-size pass takes. */
   phase: u32,
   /** In frames. Zero without any motion. */

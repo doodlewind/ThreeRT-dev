@@ -217,6 +217,13 @@ export function reflectivePane(material: T.Material, untracedEnvironment: boolea
     !ownsEnvironment(m, untracedEnvironment);
 }
 
+/** A see-through surface whose indirect light can come from the air around it. */
+export function takesAirLight(material: T.Material, untracedEnvironment: boolean) {
+  const m = material as Surface & T.MeshPhongMaterial & T.MeshLambertMaterial & T.MeshToonMaterial;
+  return (m.isMeshStandardMaterial || m.isMeshPhongMaterial || m.isMeshLambertMaterial || m.isMeshToonMaterial) &&
+    (m.transparent || m.transmission > 0 || !!m.transmissionNode) && !m.fragmentNode && !m.lightsNode && !ownsEnvironment(m, untracedEnvironment);
+}
+
 /** Whether it has sharp spots now, and whether only its pixels can tell where. */
 export function sharpPane(material: T.Material, object?: T.Object3D): "all" | "some" | undefined {
   const m = material as Surface;

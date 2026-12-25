@@ -31,6 +31,7 @@ export interface VariantView {
   lights: number;
   guide: boolean;
   thinReflections: boolean;
+  lightVolume: boolean;
   origins: boolean;
   deformed: boolean;
 }
@@ -62,6 +63,8 @@ export function visibilityVariant(setup: VariantSetup, view: VariantView): Visib
     materialBinning,
     guide: view.guide && indirect,
     thinReflections: view.thinReflections && indirect,
+    // It has no other storage buffer than the table of its probes.
+    lightVolume: view.lightVolume && indirect && view.buffers + Number(radianceCache) < limits.maxStorageBuffersPerShaderStage,
     scattering: setup.bounce && hits.media.scattering && limits.maxStorageTexturesPerShaderStage >= 4 + Number(colored),
     colored,
     tinted,
@@ -97,6 +100,7 @@ export function reportVariant(stats: HybridStats, variant: VisibilityVariant) {
   stats.materialBinning = variant.materialBinning;
   stats.fogScattering = variant.scattering;
   stats.coloredShadows = variant.tinted && stats.lights > 0;
+  stats.lightVolume = variant.lightVolume;
   stats.interleavedAO = variant.interleavedAO;
   stats.interleavedGI = variant.interleavedGI;
   stats.cutoutPass = variant.cutoutPass;

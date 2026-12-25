@@ -47,7 +47,7 @@ import {
 } from "./scene/instances.ts";
 import { ShadowSet } from "./lights/shadow-set.ts";
 import { castsShadow, isDirectLight, isDistant, knownReach, sunOf, type DirectLight as Light } from "./lights/lights.ts";
-import { reflectionInput, reflectivePane, sharpPane, supportsAlbedo, untracedEnvironment } from "./view/receiver.ts";
+import { reflectionInput, reflectivePane, sharpPane, takesAirLight, supportsAlbedo, untracedEnvironment } from "./view/receiver.ts";
 import type { Panes } from "./raster/panes.ts";
 import { type BounceMaterials, missingCoverage } from "./tracing/bounce.ts";
 
@@ -225,6 +225,8 @@ export class SceneDraws {
   readonly reflectionSurfaces = new Set<THREE.Material>();
   readonly albedoSurfaces = new Set<THREE.Material>();
   readonly panes: Panes = { draws: new Map(), mapped: new Set() };
+  private readonly frustum = new THREE.Frustum();
+  private readonly clip = new THREE.Matrix4();
   private readonly selection = new ShadowSet();
   // Preserve the candidate list only for oversubscribed views. The material
   // graph sees the candidates, while the ray passes keep the selected list.
@@ -346,6 +348,7 @@ export class SceneDraws {
         if ((this.input.shadows || this.input.bounce) && castsShadow(o)) lights.push(o);
         if (isDistant(o)) sun = sunOf(sun, o);
       }
+      if (!stats.lightVolume && this.input.bounce && o instanceof THREE.Mesh) stats.lightVolume = this.inAir(o, camera, view);
       if (o instanceof THREE.Mesh && o.material instanceof THREE.VolumeNodeMaterial) {
         const m = o.material;
         if (!m.visible) return;
@@ -721,6 +724,14 @@ export class SceneDraws {
     }
     this.visible.push(draw);
     return true;
+  }
+
+  /** Whether the camera sees something see-through here that takes light. */
+  private inAir(o: THREE.Mesh, camera: THREE.Camera, { untracedEnvironment }: View) {
+    const lit = (m: THREE.Material) => m.visible && m.opacity > 0 && takesAirLight(m, !!untracedEnvironment);
+    if (Array.isArray(o.material) ? !o.material.some(lit) : !lit(o.material)) return false;
+    return !o.frustumCulled || this.frustum.setFromProjectionMatrix(this.clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+      camera.coordinateSystem, camera.reversedDepth).intersectsObject(o);
   }
 
   private addPanes({ stats, preview, untracedEnvironment }: View, o: THREE.Mesh, parts: readonly Part[]) {

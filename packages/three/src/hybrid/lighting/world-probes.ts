@@ -1,71 +1,99 @@
 /// <reference types="@webgpu/types" />
-import type { Handle, RenderGraph } from "../graph/graph.ts";
+import type { Handle, RenderGraph, Resources } from "../graph/graph.ts";
+import type { Kernel } from "../graph/shader.ts";
 
-// Distant light from probes on a grid in the world. Four grids, each twice as
-// wide as the one inside it, surround the camera. Only the probes beside a
-// visible surface exist. A part of them sends rays every frame, and the rays
-// of the screen probes end where the light of the nearest eight takes over.
-export const worldLevels = 4;
-const levels = worldLevels;
-const grid = 48;
-const cells = grid ** 3 * levels;
-// In metres, half the width of the smallest grid.
-const extent = 25;
-const resolution = 32;
-const texels = resolution * resolution;
-const capacity = 1 << 14;
-const probesPerFrame = 150;
-const maxTraces = 2752;
+// Distant light from probes on grids in the world. Each grid is twice as wide
+// as the one inside it, and they surround the camera. Only the probes that
+// somebody asks for exist. A part of them sends rays every frame, and shorter
+// rays end where the light of the nearest eight takes over.
+export interface WorldPlan {
+  /** Ends the names of its passes. */
+  name: "World" | "Air";
+  levels: number;
+  /** Probes along each side of a grid. */
+  grid: number;
+  /** In metres, half the width of the smallest grid. */
+  extent: number;
+  /** Directions along each side of the square that holds them. */
+  resolution: number;
+  capacity: number;
+  probesPerFrame: number;
+  /** Probes in a frame at the most, when many are new. */
+  maxTraces: number;
+  /** The light of a probe is an average of this many turns. */
+  memory: number;
+  /** How far away the light is taken to be, in lengths of a short ray. */
+  sphere: number;
+  /** Whoever asks for a probe also tells which directions matter, and the others get fewer rays. */
+  guided: boolean;
+}
+
+/** For the probes on the visible surfaces. */
+export const surfaceWorld: WorldPlan = {
+  name: "World", levels: 4, grid: 48, extent: 25, resolution: 32, capacity: 1 << 14, probesPerFrame: 150, maxTraces: 2752, memory: 4,
+  sphere: 1.5, guided: true,
+};
+
 const idleFrames = 8;
-const memory = 4; // turns
 const nearby = 40; // full resolution within this many metres
 const buckets = 16;
-const headBytes = 64 + buckets * 4 + cells * 4;
-export const worldBytes = Math.ceil((headBytes + 16 + capacity * (32 + 4 + 40) + maxTraces * 17 * 4 + capacity * texels * 10) / 16) * 16;
+const passes = ["mark", "keep", "seat", "rank", "pick", "spread", "split", "trace", "filter"] as const;
+type Pass = typeof passes[number];
 
-export const worldSteps = [
-  ["markWorld", "probes"],
-  ["keepWorld", capacity / 64],
-  ["seatWorld", cells / 64],
-  ["rankWorld", 1],
-  ["pickWorld", capacity / 64],
-  ["spreadWorld", "probes"],
-  ["splitWorld", maxTraces / 64],
-  ["traceWorld", "rays"],
-  ["filterWorld", "texels"],
-] as const;
+function sizesOf({ levels, grid, resolution, capacity, maxTraces, guided }: WorldPlan) {
+  const cells = grid ** 3 * levels, texels = resolution * resolution, headBytes = 64 + buckets * 4 + cells * 4;
+  const bytes = headBytes + 16 + capacity * (32 + 4 + (guided ? 40 : 0)) + maxTraces * (guided ? 17 : 1) * 4 + capacity * texels * 10;
+  return { cells, texels, headBytes, bytes: Math.ceil(bytes / 16) * 16 };
+}
+export const worldBytes = sizesOf(surfaceWorld).bytes;
+
+export type WorldEntry<Name extends WorldPlan["name"] = WorldPlan["name"]> = `${Pass}${Name}`;
+export const worldEntries = <P extends WorldPlan>({ name, guided }: P) =>
+  passes.filter(pass => guided || (pass !== "spread" && pass !== "split")).map(pass => `${pass}${name}` as WorldEntry<P["name"]>);
 
 export class WorldProbes {
   private readonly device: GPUDevice;
+  private readonly plan: WorldPlan;
   private buffer?: GPUBuffer;
   private indirect?: GPUBuffer;
   // The scene whose light the probes hold.
   private world?: object;
 
-  constructor(device: GPUDevice) {
+  constructor(device: GPUDevice, plan: WorldPlan) {
     this.device = device;
+    this.plan = plan;
   }
 
   table(graph: RenderGraph) {
-    this.buffer ??= this.device.createBuffer({ label: "ThreeRT world probes", size: worldBytes,
+    this.buffer ??= this.device.createBuffer({ label: "ThreeRT world probes", size: sizesOf(this.plan).bytes,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
     return graph.import("world probes", this.buffer);
   }
 
-  begin(graph: RenderGraph, table: Handle<GPUBuffer>, scene: object) {
-    if (this.world === scene) graph.addClear(table, 0, headBytes);
-    else graph.addClear(table);
+  /** `visit` runs a pass for everyone who asks for probes. */
+  record(graph: RenderGraph, scene: object, kernels: Partial<Record<WorldEntry, Kernel>>, resources: Resources & { worldTable: Handle<GPUBuffer> },
+    visit: (kernel: Kernel) => void) {
+    const { plan } = this, { name, capacity, maxTraces, guided } = plan, { cells, headBytes } = sizesOf(plan), { worldTable } = resources;
+    this.indirect ??= this.device.createBuffer({ size: 32, usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST });
+    // The groups of rays where some directions matter more, and after it those of all directions.
+    const counts = graph.import("world probe rays", this.indirect);
+    if (this.world === scene) graph.addClear(worldTable, 0, headBytes);
+    else graph.addClear(worldTable);
     this.world = scene;
+    const groups = { keep: capacity / 64, seat: cells / 64, rank: 1, pick: capacity / 64, split: maxTraces / 64 };
+    for (const pass of passes) {
+      const kernel = kernels[`${pass}${name}`];
+      if (!kernel) continue;
+      // Indirect arguments must not alias a writable storage binding.
+      if (pass === "trace") graph.addBufferCopy(worldTable, 0, counts, 32);
+      if (pass === "mark" || pass === "spread") visit(kernel);
+      else if (pass === "trace" || pass === "filter") graph.addDispatchIndirect(kernel, resources, counts, pass === "trace" && guided ? 0 : 16);
+      else graph.addDispatch(kernel, resources, Math.ceil(groups[pass]));
+    }
   }
 
   invalidate() {
     this.world = undefined;
-  }
-
-  /** For the number of rays, and that of texels after it. */
-  rays(graph: RenderGraph) {
-    this.indirect ??= this.device.createBuffer({ size: 32, usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST });
-    return graph.import("world probe rays", this.indirect);
   }
 
   get bytes() {
@@ -78,7 +106,10 @@ export class WorldProbes {
   }
 }
 
-export const worldWGSL = /* wgsl */ `
+export function worldWGSL(plan: WorldPlan) {
+  const { name, levels, grid, extent, resolution, capacity, probesPerFrame, maxTraces, memory, sphere, guided } = plan;
+  const { cells, texels } = sizesOf(plan);
+  return /* wgsl */ `
 struct WorldProbe {
   // Counted in cells from the origin of the world, so it stays as the grid moves.
   place: vec3i, level: u32, // the level plus one, zero when nobody has it
@@ -95,10 +126,10 @@ struct WorldTable {
   taken: atomic<u32>, free: atomic<i32>, unused: vec2u,
   probes: array<WorldProbe, ${capacity}>,
   freed: array<u32, ${capacity}>,
-  lobes: array<array<atomic<i32>, 10>, ${capacity}>,
-  queue: array<u32, ${maxTraces}>,
-  tiles: array<u32, ${maxTraces * 16}>,
-  traced: array<array<u32, ${texels}>, ${capacity}>,
+${guided ? `  lobes: array<array<atomic<i32>, 10>, ${capacity}>,
+` : ""}  queue: array<u32, ${maxTraces}>,
+${guided ? `  tiles: array<u32, ${maxTraces * 16}>,
+` : ""}  traced: array<array<u32, ${texels}>, ${capacity}>,
   light: array<array<u32, ${texels}>, ${capacity}>,
   // Two hit distances each, with a sign on those that saw a front.
   hits: array<array<u32, ${texels / 2}>, ${capacity}>,
@@ -106,7 +137,7 @@ struct WorldTable {
 @group(0) var<storage, read_write> worldTable: WorldTable;
 const WORLD_FORCED = 0x80000000u;
 const WORLD_FIRST = 0x40000000u;
-const WORLD_BUDGET = ${probesPerFrame * 4}u;
+const WORLD_BUDGET = ${probesPerFrame * (guided ? 4 : 1)}u;
 const WORLD_LOBE = 42949.67;
 const WORLD_FAR = 65503.0;
 
@@ -140,7 +171,6 @@ fn worldProbeAt(place: vec3i, level: u32) -> i32 {
   return i32(atomicLoad(&worldTable.grid[slot])) - 2;
 }
 fn worldCorner(k: u32) -> vec3i { return vec3i(vec3u(k & 1u, (k >> 1u) & 1u, k >> 2u)); }
-fn worldFrame() -> u32 { return params.frame + 1u; }
 
 fn worldPack(v: vec3f) -> u32 {
   let c = clamp(v, vec3f(0), vec3f(65408.0));
@@ -168,27 +198,24 @@ fn worldTexel(d: vec3f) -> u32 {
   return at.y * ${resolution}u + at.x;
 }
 
-@compute @workgroup_size(8)
-fn markWorld(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
-  let probe = probeTable.slots[group.x].probes[probeNow()];
-  if (probe.depth <= 0.0) { return; }
-  let level = worldLevel(probe.position);
+// The probes around a point.
+fn worldMark(p: vec3f, corner: u32) {
+  let level = worldLevel(p);
   if (level >= ${levels}u) { return; }
-  let place = vec3i(floor(probe.position / worldCell(level))) + worldCorner(lane);
-  let slot = worldSlot(place, level);
+  let slot = worldSlot(vec3i(floor(p / worldCell(level))) + worldCorner(corner), level);
   if (slot < ${cells}u) { atomicStore(&worldTable.grid[slot], 1u); }
 }
 
-// A probe keeps its place while somebody wants it, and for a while after.
+// A probe keeps its place while somebody wants it, and for a while after. Then its light is too old, also for those
+// who come back later.
 @compute @workgroup_size(64)
-fn keepWorld(@builtin(global_invocation_id) id: vec3u) {
+fn keep${name}(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
   if (i >= atomicLoad(&worldTable.taken) || worldTable.probes[i].level == 0u) { return; }
   let slot = worldSlot(worldTable.probes[i].place, worldTable.probes[i].level - 1u);
   if (slot < ${cells}u) {
-    let wanted = atomicLoad(&worldTable.grid[slot]) == 1u;
-    if (wanted || worldFrame() - worldTable.probes[i].used < ${idleFrames}u) {
-      if (wanted) { worldTable.probes[i].used = worldFrame(); }
+    if (params.clock - worldTable.probes[i].used < ${idleFrames}u) {
+      if (atomicLoad(&worldTable.grid[slot]) == 1u) { worldTable.probes[i].used = params.clock; }
       atomicStore(&worldTable.grid[slot], i + 2u);
       return;
     }
@@ -199,7 +226,7 @@ fn keepWorld(@builtin(global_invocation_id) id: vec3u) {
 
 // Those without light come first, then those that waited longest for their size.
 @compute @workgroup_size(64)
-fn seatWorld(@builtin(global_invocation_id) id: vec3u) {
+fn seat${name}(@builtin(global_invocation_id) id: vec3u) {
   let slot = id.x;
   let owner = atomicLoad(&worldTable.grid[slot]);
   if (owner == 0u) { return; }
@@ -213,10 +240,10 @@ fn seatWorld(@builtin(global_invocation_id) id: vec3u) {
       atomicStore(&worldTable.grid[slot], 0u);
       return;
     }
-    worldTable.probes[i] = WorldProbe(place, level + 1u, worldFrame(), 0u, 0u, 0u);
+    worldTable.probes[i] = WorldProbe(place, level + 1u, params.clock, 0u, 0u, 0u);
     atomicStore(&worldTable.grid[slot], i + 2u);
   }
-  let cost = select(1u, 4u, distance(worldPosition(place, level), worldEye()) < ${nearby}.0);
+  let cost = ${guided ? `select(1u, 4u, distance(worldPosition(place, level), worldEye()) < ${nearby}.0)` : "1u"};
   var bucket = 0u;
   let traced = worldTable.probes[i].traced;
   if (traced == 0u) { atomicAdd(&worldTable.fresh, 1u); }
@@ -231,7 +258,7 @@ fn seatWorld(@builtin(global_invocation_id) id: vec3u) {
 }
 
 @compute @workgroup_size(1)
-fn rankWorld() {
+fn rank${name}() {
   atomicStore(&worldTable.free, max(atomicLoad(&worldTable.free), 0));
   atomicStore(&worldTable.taken, min(atomicLoad(&worldTable.taken), ${capacity}u));
   var sum = 0u;
@@ -253,7 +280,7 @@ fn rankWorld() {
 }
 
 @compute @workgroup_size(64)
-fn pickWorld(@builtin(global_invocation_id) id: vec3u) {
+fn pick${name}(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
   if (i >= atomicLoad(&worldTable.taken) || worldTable.probes[i].level == 0u) { return; }
   let bucket = worldTable.probes[i].bucket;
@@ -270,28 +297,23 @@ fn pickWorld(@builtin(global_invocation_id) id: vec3u) {
   let at = atomicAdd(&worldTable.chosen, 1u);
   if (at >= ${maxTraces}u) { return; }
   worldTable.queue[at] = i | flags;
-  worldTable.probes[i].traced = worldFrame();
+  worldTable.probes[i].traced = params.clock;
   atomicAdd(&worldTable.texels[0], ${texels / 64}u);
-  for (var k = 0u; k < 10u; k++) { atomicStore(&worldTable.lobes[i][k], 0); }
-}
+${guided ? "  for (var k = 0u; k < 10u; k++) { atomicStore(&worldTable.lobes[i][k], 0); }\n" : ""}}
 
-// The directions that matter to the screen probes around a probe.
-@compute @workgroup_size(8)
-fn spreadWorld(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
-  let probe = probeTable.slots[group.x].probes[probeNow()];
-  if (probe.depth <= 0.0) { return; }
-  let level = worldLevel(probe.position);
+${guided ? `// The directions that matter around a point.
+fn worldSpread(p: vec3f, corner: u32, lobe: array<f32, 9>) {
+  let level = worldLevel(p);
   if (level >= ${levels}u) { return; }
-  let place = vec3i(floor(probe.position / worldCell(level))) + worldCorner(lane);
-  let i = worldProbeAt(place, level);
+  let i = worldProbeAt(vec3i(floor(p / worldCell(level))) + worldCorner(corner), level);
   if (i < 0) { return; }
-  for (var k = 0u; k < 9u; k++) { atomicAdd(&worldTable.lobes[i][k], i32(probeTable.slots[group.x].lobe[k] * WORLD_LOBE)); }
+  for (var k = 0u; k < 9u; k++) { atomicAdd(&worldTable.lobes[i][k], i32(lobe[k] * WORLD_LOBE)); }
   atomicAdd(&worldTable.lobes[i][9], 1);
 }
 
 // Eight by eight rays each. A quarter of them is enough in directions that do not matter.
 @compute @workgroup_size(64)
-fn splitWorld(@builtin(global_invocation_id) id: vec3u) {
+fn split${name}(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= min(atomicLoad(&worldTable.chosen), ${maxTraces}u)) { return; }
   let i = worldTable.queue[id.x] & 0xffffu;
   let close = (worldTable.queue[id.x] & WORLD_FORCED) == 0u && worldTable.probes[i].cost > 1u;
@@ -310,10 +332,10 @@ fn splitWorld(@builtin(global_invocation_id) id: vec3u) {
     } else { worldTable.tiles[atomicAdd(&worldTable.rays[0], 1u)] = tile.x | (tile.y << 2u) | (id.x << 8u); }
   }
 }
-
+` : ""}
 // A probe averages with the six beside it where they see the same distant light.
 @compute @workgroup_size(64)
-fn filterWorld(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
+fn filter${name}(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
   let entry = worldTable.queue[group.x / ${texels / 64}u];
   let i = entry & 0xffffu;
   let texel = (group.x % ${texels / 64}u) * 64u + lane;
@@ -344,7 +366,7 @@ fn filterWorld(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_in
     sum += vec4f(worldUnpack(worldTable.traced[next][texel]), 1.0) * (1.0 - saturate(angle / 0.2));
   }
   let light = sum.rgb / sum.w;
-  worldTable.light[i][texel] = worldPack(mix(worldUnpack(worldTable.light[i][texel]), light, select(${1 / memory}, 1.0, (entry & WORLD_FIRST) != 0u)));
+  worldTable.light[i][texel] = worldPack(mix(worldUnpack(worldTable.light[i][texel]), light, select(${(1 / memory).toFixed(4)}, 1.0, (entry & WORLD_FIRST) != 0u)));
 }
 
 // Distant light towards a point, and how far away it is.
@@ -352,7 +374,7 @@ fn worldLight(p: vec3f, d: vec3f, level: u32) -> vec4f {
   let cell = worldCell(level);
   let first = vec3i(floor(p / cell));
   let t = p / cell - floor(p / cell);
-  let radius = 1.5 * worldStart(level);
+  let radius = ${sphere.toFixed(1)} * worldStart(level);
   var sum = vec4f(0);
   for (var k = 0u; k < 8u; k++) {
     let corner = worldCorner(k);
@@ -379,8 +401,10 @@ fn worldLight(p: vec3f, d: vec3f, level: u32) -> vec4f {
   return sum;
 }
 `;
+}
 
-export const worldTraceWGSL = /* wgsl */ `
+export function worldTraceWGSL({ name, resolution, guided }: WorldPlan) {
+  return /* wgsl */ `
 // What a short ray finds beyond its end.
 var<private> pathStart: vec3f;
 var<private> pathLevel: u32;
@@ -395,13 +419,16 @@ fn farLight(d: vec3f, list: u32, short: bool) -> vec3f {
 
 var<workgroup> worldFound: array<vec2u, 64>;
 @compute @workgroup_size(64)
-fn traceWorld(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
-  let tile = worldTable.tiles[group.x];
+fn trace${name}(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
+${guided ? `  let tile = worldTable.tiles[group.x];
   let i = worldTable.queue[tile >> 8u] & 0xffffu;
   let whole = (tile & 16u) != 0u;
-  let place = worldTable.probes[i].place;
+` : `  let tile = group.x % ${resolution * resolution / 64}u;
+  let i = worldTable.queue[group.x / ${resolution * resolution / 64}u] & 0xffffu;
+  let whole = true;
+`}  let place = worldTable.probes[i].place;
   let level = worldTable.probes[i].level - 1u;
-  let texel = vec2u(tile & 3u, (tile >> 2u) & 3u) * 8u + vec2u(lane & 7u, lane >> 3u);
+  let texel = ${guided ? "vec2u(tile & 3u, (tile >> 2u) & 3u)" : `vec2u(tile % ${resolution / 8}u, tile / ${resolution / 8}u)`} * 8u + vec2u(lane & 7u, lane >> 3u);
   // At half resolution a ray still aims at the centre of a full texel, so a later turn finds the same light.
   let uv = select((vec2f(texel) + 0.25) / ${resolution / 2}.0, (vec2f(texel) + 0.5) / ${resolution}.0, whole);
   beginPath(vec2u(i, texel.y * ${resolution}u + texel.x), 0u, false, 1.0, true);
@@ -425,3 +452,4 @@ fn traceWorld(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_ind
   }
 }
 `;
+}
