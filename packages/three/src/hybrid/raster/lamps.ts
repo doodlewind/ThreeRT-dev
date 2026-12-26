@@ -36,7 +36,7 @@ export class RasterLamps {
   /** Draws a scene with the lighting that suits its lamps, unless the page has chosen one itself. */
   draw<R>(scene: Object3D, draw: () => R): R {
     const { renderer } = this, own = renderer.lighting;
-    if (own.constructor !== Lighting || !this.crowded(scene, own)) return draw();
+    if (own?.constructor !== Lighting || !this.crowded(scene, own)) return draw();
     renderer.lighting = this.clusters ??= this.make();
     try { return draw(); }
     finally { renderer.lighting = own; }
