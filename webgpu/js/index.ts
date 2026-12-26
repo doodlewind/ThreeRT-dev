@@ -18,11 +18,10 @@ if (__native.sys.readAsset) Object.assign(__native.sys, { surfaces, defineHandle
 
 const rt = installThreeRTCapabilities();
 const native = (globalThis as { __native?: {
-  gpu?: { createRayScene?: unknown; rayLibrary?: string; memoryAvailable?(): number | null }; sys?: { mode?: string };
+  gpu?: { createRayScene?: unknown; rayLibrary?: string }; sys?: { mode?: string };
 } }).__native;
 const rays = supportsRayQueries(native?.gpu) && native?.sys?.mode !== "raster" && native?.sys?.mode !== "maps";
 if (native?.gpu) rt.setComputeCapabilities({ backend: "webgpu-compute", workers: 1 });
-if (native?.gpu?.memoryAvailable?.() != null) rt.addMemorySource({ features: ["available-gpu"], availableGpu: native.gpu.memoryAvailable });
 if (native?.gpu) rt.registerRenderer({
   descriptor: {
     id: "webgpu",

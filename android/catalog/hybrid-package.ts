@@ -25,7 +25,7 @@ const wire = {
   shadowSamples: 1, aoSamples: 1, diffuseSamples: 1, reflectionSamples: 1,
   diffuseBounces: 1, reflectionBounces: 1, maxShadowLights: 1, maxTransparentLayers: 1,
   maxTransmissionCrossings: 1,
-  targetFps: 2, maxRenderPixels: 2, shadowRayScale: 2, diffuseRayScale: 2, reflectionRayScale: 2,
+  targetFps: 2, maxRenderPixels: 2, nearLights: 2, shadowRayScale: 2, diffuseRayScale: 2, reflectionRayScale: 2,
 } as const satisfies Wire;
 
 function extension(key: string, value: unknown) {
