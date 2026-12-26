@@ -3,7 +3,6 @@ import { coverageWGSL } from "../tracing/coverage.ts";
 import { occlusionTaps, sparseTapsWGSL } from "./occlusion.ts";
 import { pixelsWGSL } from "../view/pixels.ts";
 import { probeLookupWGSL } from "./probes.ts";
-import { limitRadianceWGSL } from "./receiver-rays.ts";
 import { lightRangeWGSL } from "./reflection-filter.ts";
 import { shadowRegionWGSL } from "./shadows.ts";
 import { maskChannelWGSL } from "../view/shadow-channels.ts";
@@ -97,7 +96,6 @@ ${bounce ? `@group(0) var specularIn: texture_2d<f32>;
 ${extraShadows ? shadowRegionWGSL + maskChannelWGSL : ""}
 ${recovery ? coverageWGSL : ""}
 ${probes ? probeLookupWGSL : ""}
-${filterIrradiance ? limitRadianceWGSL : ""}
 ${filterReflections ? lightRangeWGSL : ""}
 ${interleavedAO ? sparseTapsWGSL(interleavedGI) : ""}
 // Cross-bilateral resolve. Test distance to the local tangent plane rather
@@ -188,8 +186,8 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
   // convert it to weighted irradiance. A broad return can retain
   // energy supported by other rays without changing its hue.
   let rest = max(diffuse.rgb-brightest.rgb,vec3f(0));
-  let ceiling = 6.0 * PI * brightest.w + max(rest.r,max(rest.g,rest.b));
-  let incident = rest + limitRadiance(brightest.rgb,max(ceiling,1e-6));` : "let incident = diffuse.rgb;"}
+  let ceiling = onScreen(6.0 * PI) * brightest.w + max(rest.r,max(rest.g,rest.b));
+  let incident = rest + limitLight(brightest.rgb,ceiling);` : "let incident = diffuse.rgb;"}
   ${probes ? `let at = Probe(surface.xyz, abs(surface.w), n, 0u);
   let around = probesAround(p, at, size);
   let irradiance = probeIrradiance(around, n);

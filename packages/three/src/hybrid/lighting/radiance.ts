@@ -137,7 +137,6 @@ struct RadianceTable {
 }
 @group(0) var<storage,read_write> radiance: RadianceTable;
 const NO_CELL = 0xffffffffu;
-const RADIANCE_CEILING = 64.0;
 // What rays leave at a cell: that the picture asks for it, that a mirror does,
 // that a cell the picture asks for does, and that it has a point.
 const WANTED = 0x100u;
@@ -416,7 +415,7 @@ fn wallBeside(slot: u32, side: u32) -> f32 {
 fn shadeCell(slot: u32, found: bool) {
   countUpdate();
   radiance.cells[slot].shaded &= 0xffff00ffu;
-  let light = vec4f(min(pathShaded.light, vec3f(RADIANCE_CEILING)), 1.0);
+  let light = vec4f(limitLight(pathShaded.light, onScreen(BRIGHTEST_RAY)), 1.0);
   radiance.cells[slot].direct = pack(select(vec4f(0), light, found));
   radiance.cells[slot].albedo = packShare(pathShaded.response);
 }
@@ -465,7 +464,7 @@ fn gatherLight(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_in
     if (!gathers) { shadeCell(slot, pathShaded.found && found.w < 2.0 * lift); }
     else if (ray < 4u) { wall = wallBeside(slot, ray); }
   }
-  gathered[lane] = vec4f(select(vec3f(0), min(light, vec3f(RADIANCE_CEILING)), all(light >= vec3f(0))), wall);
+  gathered[lane] = vec4f(select(vec3f(0), limitLight(light, onScreen(BRIGHTEST_RAY)), all(light >= vec3f(0))), wall);
   workgroupBarrier();
   if (!used || !gathers || ray != 0u) { return; }
   countUpdate();

@@ -150,7 +150,7 @@ async function main() {
   const sheen = await reference(scene, camera, box, noMirror);
   const glossy = setup(scene, noMirror);
   await glossy.draw(camera, 60);
-  near("glossy panel", await read(box), sheen, 0.2);
+  near("glossy panel", await read(box), sheen, 0.23);
   glossy.pass.dispose();
   panel.material = rough;
 

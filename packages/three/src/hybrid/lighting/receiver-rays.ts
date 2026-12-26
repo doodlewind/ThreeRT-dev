@@ -15,18 +15,6 @@ import type { ViewProgram } from "../view/program.ts";
 // The rays of the receivers on the screen, for their reflections and, without probes, for their diffuse light. The two
 // stay together because a rough surface uses every ray for both lobes, weighted by the density of all of them.
 
-/** Tames isolated, extremely bright samples of the indirect light. */
-export const limitRadianceWGSL = /* wgsl */ `
-// Soft shoulder on isolated, extremely bright indirect samples. Preserve
-// hue and leave ordinary HDR colours and sharp reflections alone.
-fn limitRadiance(value: vec3f, ceiling: f32) -> vec3f {
-  let peak = max(max(value.r, value.g), value.b);
-  let knee = ceiling * 0.5;
-  let e = max(peak-knee, 0.0);
-  return value * select(1.0, (knee + knee*e/(knee+e))/max(peak,1e-6), e > 0.0);
-}
-`;
-
 const sampleArguments = "position: vec3f, bias: f32, n: vec3f, mapped: vec3f, width: f32, metalness: f32, cell: vec2u, samples: u32, mirrors: u32, sharedWeight: bool";
 const continues = (view: ViewProgram) => view.radianceCache || view.bounces > 1;
 // Either traces a ray and queues its hit, or adds the light that it brought.
@@ -144,10 +132,10 @@ ${sampleDirections(view, false)}
       // A single ray cannot distinguish a rare outlier from a bright
       // diffuse return. With spatial support, keep the same emergency
       // ceiling as a smooth reflector and test the footprint at resolve.
-      diffuse += limitRadiance(hit.rgb, ${view.filterIrradiance ? "48.0" : "6.0"}) * diffuseShare;
+      diffuse += limitLight(hit.rgb, onScreen(${view.filterIrradiance ? "BRIGHTEST_RAY" : "6.0"})) * diffuseShare;
     }
     if (mirror || glossShare > 0.0) {
-      let light = limitRadiance(hit.rgb, mix(48.0, 5.0, smoothstep(0.0,0.34,rough)));
+      let light = limitLight(hit.rgb, onScreen(BRIGHTEST_RAY));
       ${view.materialBinning ? "" : `// Only the ordinary sequence trains the distribution. Undo MIS
       // here so that successfully guiding a light cannot erase its vote.
       if (mirror && primaryEmitter != 0u && !fromCone) {
@@ -214,7 +202,7 @@ fn ${queues ? "traceHits" : "indirectLight"}(@builtin(global_invocation_id) ${qu
   ${thin ? thinTrace(repairs) : ""}
   ${queues ? "" : `${repairs ? `if (repair) {
     // Store resolved irradiance and roughness rather than raw tap support.
-    let value = ${view.filterIrradiance ? "limitRadiance(radiance[0].rgb,6.0*PI)" : "radiance[0].rgb"};
+    let value = ${view.filterIrradiance ? "limitLight(radiance[0].rgb,onScreen(6.0*PI))" : "radiance[0].rgb"};
     let lobe = lobeAt(pixel,material);
     ${probes ? "let traced = radiance[0].w > 0.0;" : ""}
     radiance[0] = vec4f(value,lobe.w);
@@ -249,7 +237,6 @@ fn emitterPoint(cell: vec2u) -> vec2f {
 }
 ${emitterFeedbackWGSL(emitterFeedback)}
 ${emitterSampling}
-${limitRadianceWGSL}
 ${queued ? `${hitQueueWGSL(!!coverage, view.bounces, radianceCache)}
 fn traceDirections(${sampleArguments}) {
 ${sampleDirections(view, true)}
