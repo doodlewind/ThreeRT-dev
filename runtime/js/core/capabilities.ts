@@ -59,9 +59,10 @@ export type NetworkFeature = "fetch" | "websocket" | (string & {});
 /**
  * What `ThreeRT.memory` can say: `"footprint"` (how much memory the page's process takes), `"gpu"` (that number has in
  * it what the GPU holds for the page), `"available"` (how much more the page can take), `"available-gpu"` (how much more
- * the GPU can hold for it).
+ * the GPU can hold for it). In a browser there are `"budget"` and `"held"` instead
+ * (packages/three/src/start.ts): an estimate, and a count.
  */
-export type MemoryFeature = "footprint" | "gpu" | "available" | "available-gpu" | (string & {});
+export type MemoryFeature = "footprint" | "gpu" | "available" | "available-gpu" | "budget" | "held" | (string & {});
 
 export type ComputeBackendId =
   | "webgpu-compute"
@@ -199,7 +200,7 @@ export interface ThreeRTCapabilitiesSnapshot {
   readonly storage: readonly StorageFeature[];
   /** what a page can reach of the network; empty on a host that decides over each address itself */
   readonly network: readonly NetworkFeature[];
-  /** what `ThreeRT.memory` can say; empty on a host that does not count, and in a browser */
+  /** what `ThreeRT.memory` can say; empty on a host that does not count */
   readonly memory: readonly MemoryFeature[];
 }
 
@@ -220,6 +221,13 @@ export interface MemoryAPI {
    * tells. Where the GPU has no memory of its own, both numbers are of the same memory.
    */
   availableGpu(): number | null;
+  /**
+   * Bytes the page may plan with in all, scripts and GPU together. Only with `"budget"` in `ThreeRT.capabilities.memory`:
+   * in a browser, which tells none of the numbers above. It is an estimate.
+   */
+  budget?(): number;
+  /** Bytes the page's textures and buffers take, as they were made. Only with `"held"`, in a browser. */
+  held?(): number;
 }
 
 /** What a host can say of memory, and the calls that say it. */
