@@ -1,0 +1,41 @@
+// What the renderer gives every program. Rows named e_* are the renderer's,
+// p_* the app's; o[] holds the constants of one draw:
+//   o[0]           a part's centre and unit
+//   o[1] to o[3]   a node's matrix, by rows
+//   o[4] to o[7]   a node's values; a still part has o[4]
+//   o[8] to o[10]  a still part's local lights: place, one over the radius
+//   o[11] to o[13] and their colours, black for one that is missing
+//   o[14]          around.cg's
+uniform float4 o[16] : register(c240);
+
+#define O_CENTER o[0].xyz
+#define O_UNIT o[0].w
+
+#ifdef VERTEX
+uniform float4 e_view[4];
+uniform float4 e_eye;
+float4 project(float3 p) {
+  float4 q = float4(p, 1);
+  return float4(dot(q, e_view[0]), dot(q, e_view[1]), dot(q, e_view[2]), dot(q, e_view[3]));
+}
+// Positions of static parts: int16 around the part's centre.
+float3 part_position(float3 p) { return p * O_UNIT + O_CENTER; }
+float3 node_point(float3 p) {
+  float4 q = float4(p, 1);
+  return float3(dot(q, o[1]), dot(q, o[2]), dot(q, o[3]));
+}
+// Up to four bones a vertex. The pack numbers a bone by its first row.
+uniform float4 e_bones[180] : register(c60);
+float3 bone_point(float3 at, float4 weight, float4 bone) {
+  float4 p = float4(part_position(at), 1);
+  float3 a = float3(dot(p, e_bones[bone.x]), dot(p, e_bones[bone.x + 1]), dot(p, e_bones[bone.x + 2])) * weight.x;
+  a += float3(dot(p, e_bones[bone.y]), dot(p, e_bones[bone.y + 1]), dot(p, e_bones[bone.y + 2])) * weight.y;
+  a += float3(dot(p, e_bones[bone.z]), dot(p, e_bones[bone.z + 1]), dot(p, e_bones[bone.z + 2])) * weight.z;
+  return a + float3(dot(p, e_bones[bone.w]), dot(p, e_bones[bone.w + 1]), dot(p, e_bones[bone.w + 2])) * weight.w;
+}
+float3 bone_vector(float3 v, float4 weight, float4 bone) {
+  float3 a = float3(dot(v, e_bones[bone.x].xyz), dot(v, e_bones[bone.x + 1].xyz), dot(v, e_bones[bone.x + 2].xyz)) * weight.x;
+  return a + float3(dot(v, e_bones[bone.y].xyz), dot(v, e_bones[bone.y + 1].xyz), dot(v, e_bones[bone.y + 2].xyz)) * weight.y;
+}
+float3 node_vector(float3 v) { return float3(dot(v, o[1].xyz), dot(v, o[2].xyz), dot(v, o[3].xyz)); }
+#endif

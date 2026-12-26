@@ -156,3 +156,13 @@ The files in `tools/three/test/browser/reflection/` are its tests of reflection 
 and are in no build. Their licence, BSD 3-Clause, is beside them.
 
     Copyright (c) web-platform-tests contributors. https://github.com/web-platform-tests/wpt
+
+## The compiled apps of the PlayStation 3 (`console/ps3/aot/`)
+
+### tsn
+
+`tsn-0.5.2.patch` changes tsn's runtime for a console without an operating system and holds lines of it. The runtime is
+not in this repository. It is linked into the programs that `console/ps3/tools/native.py` builds, which have to ship
+its licences and its `THIRD_PARTY_NOTICES.md`.
+
+    MIT or Apache License 2.0. Copyright (c) 2026 The tsn Contributors. https://github.com/typenoon/tsn

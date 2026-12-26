@@ -1,0 +1,8 @@
+// What rays found (native/trace.h), under what the RSX draws into the same
+// picture after it.
+uniform sampler2D colors : TEXUNIT0;
+uniform sampler2D depths : TEXUNIT1;
+void main(float4 uv : TEXCOORD0, out half4 color : COLOR, out float depth : DEPTH) {
+  color = tex2D(colors, uv.xy);
+  depth = tex2D(depths, uv.xy).x;
+}

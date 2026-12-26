@@ -1,0 +1,8 @@
+// The bright part of the picture, a quarter as large.
+uniform sampler2D from : TEXUNIT0;
+uniform float4 e_lens;     // scene_view.lens
+half3 bright(half3 c) { return c * pow(saturate((max(c.r, max(c.g, c.b)) - e_lens.z) * e_lens.w), 2); }
+half4 main(float4 a : TEXCOORD1, float4 b : TEXCOORD2) : COLOR {
+  half3 sum = bright(tex2D(from, a.xy).rgb) + bright(tex2D(from, a.zw).rgb) + bright(tex2D(from, b.xy).rgb) + bright(tex2D(from, b.zw).rgb);
+  return half4(sum * 0.25h, 1);
+}
