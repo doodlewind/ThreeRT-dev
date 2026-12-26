@@ -60,6 +60,8 @@ export interface ViewProgram extends VisibilityVariant {
   bounces: number;
   /** The motion of every pixel is known. */
   motion: boolean;
+  /** Metres that traced geometry can enclose the drawn surface by. */
+  proxyTolerance?: number;
   /** The test of cut-outs and layers in the way of a ray, or nothing where all is solid. */
   coverage: string;
   /** The same test and the shading of what a ray hits, where there is indirect light. */

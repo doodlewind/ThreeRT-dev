@@ -1,5 +1,6 @@
 import * as THREE from "three/webgpu";
 import { Discard, Fn, context, frontFacing, mrt, negateOnBackSide, normalWorldGeometry, output, positionWorld, uniform, vec3, vec4 } from "three/tsl";
+import { cameFromInWorld } from "../../came-from.ts";
 import { cutout as hasCutout, type Surface } from "../scene/sections.ts";
 import { sourceGraph } from "../view/source.ts";
 import {
@@ -113,6 +114,7 @@ export class NormalMaterials {
   private view = 0;
   private origins = false;
   private scalar = false;
+  private moves = false;
   private attachments = false;
   private cachePerFrame = false;
 
@@ -128,6 +130,7 @@ export class NormalMaterials {
     this.view++;
     this.origins = layout.origins;
     this.scalar = layout.scalar;
+    this.moves = layout.vertexMotion;
     this.surfaces = layout.guide || this.pane ? sources?.reflectionSurfaces : undefined;
     this.albedos = layout.albedo ? sources?.albedoSurfaces : undefined;
     this.attachments = layout.names.length > 1;
@@ -144,7 +147,7 @@ export class NormalMaterials {
     object?: THREE.Object3D,
     pulled?: Pulled
   ) {
-    const delta = vertices?.delta;
+    const delta = vertices?.delta ?? (pulled && this.moves && (pulled.source ?? source).userData.threeRTMorph ? cameFromInWorld : undefined);
     const position = vertices?.position;
     const mat = source as THREE.MeshStandardMaterial;
     const flat = !!mat.flatShading || !geometry.hasAttribute("normal");
@@ -162,7 +165,7 @@ export class NormalMaterials {
     const base = mat.side + (flat ? 3 : 0) + (grouped ? 6 : 0) + (cutout ? 12 : 0) + (this.attachments ? 24 : 0);
     const flags = Number(surface) + 2 * Number(albedo) + (coat ? 4 : 0);
     const variant = grouped || cutout || origin || shaded || pulled ? base + 48 * (flags + 8 * (mat.id + 1)) : base;
-    const key = pulled ? variant + (this.scalar ? "r" : "s") + (id?.id ?? "") + ":" + (pulled.row?.id ?? "") :
+    const key = pulled ? variant + (this.scalar ? "r" : "s") + (delta ? "m" : "") + (id?.id ?? "") + ":" + (pulled.row?.id ?? "") :
       delta || position ? variant + ":" + (delta?.id ?? "") + ":" + (position?.id ?? "") : variant;
     const entry = this.entries.get(key) ??
       this.create(key, source, { flat, grouped, shaded, position, pulled, motion, output: cutout || this.attachments, own: variant !== base });

@@ -239,12 +239,7 @@ fn lightCells(@builtin(global_invocation_id) id: vec3u) {
     pathLevel = worldLevel(p);
     pathReach = select(0.0, worldReach(pathLevel), pathLevel < ${airWorld.levels}u);
     let hit = incoming(p, d, 1u, false);
-    light = vec4f(select(vec3f(0), hit.rgb, all(hit.rgb >= vec3f(0))), 1.0);
-    // The brightest light of one ray, as bright as twenty on the screen.
-    let gain = unpack2x16float(params.meteredExposure.x).x;
-    let ceiling = 20.0 / (params.exposure * select(1.0, gain, gain > 0.0));
-    let peak = max(light.r, max(light.g, light.b));
-    if (peak > ceiling) { light = vec4f(light.rgb * (ceiling / peak), 1.0); }
+    light = vec4f(limitLight(select(vec3f(0), hit.rgb, all(hit.rgb >= vec3f(0))), onScreen(20.0)), 1.0);
   }
   textureStore(cellRaysOut, id.xy, id.z, light);
 }

@@ -49,6 +49,67 @@ ThreeRT.host          // { id: "macos-widget", platform: "macos", form: "widget"
 ThreeRT.has("frame.demand")
 ```
 
+## A page that fits every device
+
+A page that takes much memory says in which versions it can run, and the runtime gives it the finest one that is safe:
+
+```js
+import { start } from "@threert/three/start";
+
+start({
+  id: "the-great-library",
+  levels: [                                    // from the finest to the smallest; `memory` is what it takes in all
+    { memory: 5.5 * 2 ** 30, spines: 1024, shadows: 4096 },
+    { memory: 2.6 * 2 ** 30, spines: 448, shadows: 4096 },
+    { memory: 1.0 * 2 ** 30, spines: 256, shadows: 2048 },
+  ],
+  features: ["texture-compression-bc"],        // of WebGPU, if it cannot do without
+  run: level => import("./main.js"),           // makes the scene as `level` says
+  instead: why => showPicture(),               // where not even the smallest runs
+});
+```
+
+A level is an object of the page's own; the runtime reads its `memory` alone. In ThreeRT the choice is a matter of
+asking: `ThreeRT.memory` says what is left on this computer.
+
+**A browser is a host as well** ([its contract](../hosts/browser/threert.host.json)), but it keeps its limits to itself. A
+page that takes too much is ended without a word. Safari on an iPhone then loads it again, and it ends again. So the
+runtime does three things there:
+
+| | |
+| --- | --- |
+| **It estimates.** | Phones and tablets: 1 GiB, or a quarter of the memory where the browser tells of less than 4 GB. Safari 27 on an iPhone 17 Pro Max ends a page at 2 GiB, scripts and GPU together. Computers: half of the memory the browser tells of, and 4 GiB where it tells nothing. `ThreeRT.memory.budget()` is the number. |
+| **It counts.** | Every texture and buffer, as the page makes them: `ThreeRT.memory.held()`. Before they are more than the budget, the page starts again one level lower. The same happens if the GPU is lost or has no memory left. |
+| **It learns.** | A page that the browser ended while someone looked at it starts one level lower the next time, for a day. Being closed, reloaded, open in a second tab, or put away in the background does not count. |
+
+So a wrong number costs one start, and never leads round in a circle. `instead` is called where WebGPU or a feature is
+missing, and where the smallest level is too much. Find a level's `memory` in the browser's task manager, with
+everything loaded: the tab and the GPU process together. The console says when textures and buffers alone are more.
+
+**How it is played** is settled in the same place. `input` has the form it has in `threert.json`
+([INPUT.md](../android/INPUT.md)): the ways the page can be played, and what each needs. The browser is asked what it
+delivers, the first way that fits is `ThreeRT.device.inputScheme`, and `instead` is called if none does.
+
+```js
+import { createWalkControls } from "@threert/three/controls";
+
+start({
+  // …
+  input: { keyboard: { needs: ["input.text", "input.pointer"] }, touch: { needs: ["input.touch"], controls: "page" } },
+});
+
+const controls = createWalkControls(renderer.domElement, { tap: (x, y) => pick(x, y) });
+const { move, rise, fast, look } = controls.read(seconds);   // once a frame
+```
+
+`createWalkControls` is for scenes to walk about in: W A S D and a drag of the mouse, a controller's sticks, or the left
+thumb on a stick and the right one on the picture. The page reads where to go and how far to turn, never what from. The
+stick is on the screen only where `inputScheme` is `touch`; `.threert-stick` in the page's CSS moves and colours it. A
+page needs no test for a phone, a system or a browser.
+
+What usually makes a page smaller: let go of an attribute's `array` once the GPU has it, free what was only for the
+start, and give things that are near more detail than the rest.
+
 ## Several projects in one repository
 
 A `threert.json` with `contents` instead of `entry` is a **collection**: an album of things, each in a folder with a

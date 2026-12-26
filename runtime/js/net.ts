@@ -920,14 +920,30 @@ async function packagedResponse(req: Request, url: URL): Promise<Response> {
   const local = sys.files?.[decodeURIComponent(url.pathname)];
   const blob = blobs.get(url.href);
   if (!blob && !local) return new Response(null, { status: 404 });
+  const answer = (bytes: Uint8Array, init: { status: number; statusText: string; headers: Record<string, string> }) => {
+    if (req.signal.aborted) throw req.signal.reason;
+    const result = new Response(req.method === "GET" ? bytes : null, init);
+    result._url = url.href;
+    result._type = "basic";
+    result.headers._guard = "immutable";
+    return result;
+  };
+  // A range of a packaged file is read off this thread, so that a page can stream from one of any size.
+  const range = !blob && sys.readAssetRange && req.method === "GET" ? /^bytes=(\d+)-(\d+)$/.exec(req.headers.get("range") ?? "") : null;
+  if (range && +range[2] >= +range[1]) {
+    const start = +range[1], ticket = sys.readAssetRange!(local![0], start, +range[2] - start + 1);
+    let part = sys.takeAssetRange!(ticket);
+    while (!part) {
+      await new Promise(done => setTimeout(done, 1));
+      part = sys.takeAssetRange!(ticket);
+    }
+    if (!part.byteLength) return new Response(null, { status: 416 });
+    return answer(part, { status: 206, statusText: "Partial Content", headers: {
+      "content-type": local![1], "content-length": String(part.byteLength), "content-range": `bytes ${start}-${start + part.byteLength - 1}/*`,
+    } });
+  }
   const bytes = blob ? await blob.bytes() : sys.readAsset!(local![0]);
-  if (req.signal.aborted) throw req.signal.reason;
-  const headers = { "content-type": blob?.type ?? local![1], "content-length": String(bytes.byteLength) };
-  const result = new Response(req.method === "GET" ? bytes : null, { status: 200, statusText: "OK", headers });
-  result._url = url.href;
-  result._type = "basic";
-  result.headers._guard = "immutable";
-  return result;
+  return answer(bytes, { status: 200, statusText: "OK", headers: { "content-type": blob?.type ?? local![1], "content-length": String(bytes.byteLength) } });
 }
 
 /** A packaged page's own files, for the usual FileLoader, ImageBitmapLoader and GLTFLoader paths without a server. */

@@ -4,7 +4,7 @@
 import { build, transform, type Loader } from "esbuild";
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync, constants, copyFileSync, linkSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { rayTracingOptions, type RayTracingOptions } from "../packages/three/src/hybrid/settings/options.ts";
 import type { HybridSetting } from "../packages/three/src/hybrid/settings/settings.ts";
@@ -75,6 +75,9 @@ function scriptRoot(entry: string, assets?: string, html?: string) {
   throw new Error("Entry, HTML and assets need a shared project directory");
 }
 
+/** Bytes from which an asset is linked into the output, not copied. */
+const LINKED = 32 << 20;
+
 function collectAssets(base: string, options: EntryOptions, vite?: ViteEntry) {
   const files: Record<string, [string,string]> = {};
   const out = options.out && join(options.out, "_assets");
@@ -91,6 +94,20 @@ function collectAssets(base: string, options: EntryOptions, vite?: ViteEntry) {
       if (f.isDirectory()) collect(file, roots);
       else if (f.isFile() && file !== vite?.entry) {
         if (!out) throw new Error("Bundled assets require an output directory");
+        const type = types[extname(file).slice(1).toLowerCase()] ?? "application/octet-stream";
+        const info = statSync(file);
+        if (info.size >= LINKED) {
+          // Packs that a page streams can be larger than memory. They are named by where and when they were written,
+          // and linked: a build neither reads nor copies them.
+          const id = createHash("sha256").update(`${realpathSync(file)}\n${info.size}\n${info.mtimeMs}`).digest("hex"), target = join(out, id);
+          if (!written.has(id)) {
+            if (!written.size) mkdirSync(out, { recursive: true });
+            if (!lstatSync(target, { throwIfNoEntry: false })) try { linkSync(file, target); } catch { copyFileSync(file, target, constants.COPYFILE_FICLONE); }
+            written.add(id);
+          }
+          for (const root of roots) files[localPath(root, file)] = [id, type];
+          continue;
+        }
         const bytes = readFileSync(file);
         const id = createHash("sha256").update(bytes).digest("hex");
         if (!written.has(id)) {
@@ -103,7 +120,6 @@ function collectAssets(base: string, options: EntryOptions, vite?: ViteEntry) {
           else if (!readFileSync(target).equals(bytes)) throw new Error("Damaged asset in output directory: " + target);
           written.add(id);
         }
-        const type = types[extname(file).slice(1).toLowerCase()] ?? "application/octet-stream";
         for (const root of roots) files[localPath(root, file)] = [id, type];
       }
     }
@@ -231,7 +247,9 @@ async function linkEntry(path: string, base: string, opts: EntryOptions, vite?: 
           if (!importer.startsWith(join(root, "webgpu/entry") + sep)) return { path: join(root, "webgpu/entry/hybrid.ts") };
         });
         build.onResolve({ filter: /^three(\/webgpu|\/tsl)?$/ }, ({ path, importer }) => {
-          if (path === "three/webgpu" && importer !== shim && !importer.startsWith(join(root, "packages/three/src"))) {
+          // The renderer builds on these itself (packages/three/src/hybrid/raster/lamps.ts). With the shim they would go round.
+          const under = /[\\/]Clustered(Lighting|LightsNode)\.js$/.test(importer);
+          if (path === "three/webgpu" && importer !== shim && !under && !importer.startsWith(join(root, "packages/three/src"))) {
             return { path: shim };
           }
           return { path: fileURLToPath(import.meta.resolve(path)) };

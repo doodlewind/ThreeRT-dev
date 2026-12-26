@@ -139,8 +139,9 @@ over the game ([android/README.md](../android/README.md)).
   game can show the right controls before the first button press. The pad also works in Touch mode.
   `pad.vibrationActuator` shakes a handheld that has a motor ([android/INPUT.md](../android/INPUT.md)).
 - **Touch (iPhone, iPad, Android).** Pointer events with `pointerType: "touch"` and one `pointerId` per finger, and
-  `matchMedia("(pointer: coarse)")` matches. The page draws its own touch controls, as EdinburghRT does (left thumb
-  walks, right thumb looks).
+  `matchMedia("(pointer: coarse)")` matches. The page draws its own touch controls: `createWalkControls`
+  of `@threert/three/controls` has them for walking about (left thumb walks, right thumb looks), together with keys, mouse
+  and controller.
 - **Ray tracing switch.** For `"hybrid"` projects the window has a ray tracing switch (⌘T on the Mac). It turns
   the ray-traced passes off and on; the game does not need to handle it. On iPhone it takes
   an iPhone 15 Pro or later (hardware ray queries); older iPhones draw raster. On Android it is **Settings ›

@@ -54,16 +54,24 @@ impl Index<'_> {
 /// Math.round: the nearest integer, halves towards +∞.
 #[inline]
 fn round(x: f64) -> f64 {
-    if !x.is_finite() {
+    // `floor` is a library call without SSE4.1, a cast is one instruction. There are nine of these for a triangle.
+    let r = if x.abs() < 4503599627370496. {
+        let t = x as i64 as f64;
+        if t > x { t - 1. } else { t }
+    } else if x.is_finite() {
+        x.floor()
+    } else {
         return x;
-    }
-    let r = x.floor();
+    };
     if x - r >= 0.5 { r + 1. } else { r }
 }
 
 /// ToInt32, as `|` and `<<` apply it.
 #[inline]
 fn int(x: f64) -> i32 {
+    if x.abs() < 2147483648. {
+        return x as i32;
+    }
     if !x.is_finite() {
         return 0;
     }
@@ -264,6 +272,22 @@ mod tests {
         assert_eq!(int(f64::NAN), 0);
         assert_eq!(int(4294967295.), -1);
         assert_eq!(int(255.) << 24, -16777216);
+        assert_eq!(int(2147483648.), i32::MIN);
+        assert_eq!(int(-2147483649.), i32::MAX);
+        assert_eq!(int(-1.9), -1);
+    }
+
+    #[test]
+    fn casts_agree_with_the_library() {
+        let slow = |x: f64| { let r = x.floor(); if x - r >= 0.5 { r + 1. } else { r } };
+        let mut x = 1e-9f64;
+        while x < 1e18 {
+            for v in [x, -x, x.floor(), -x.floor(), x.floor() + 0.5, 0.5 - x.floor()] {
+                assert_eq!(round(v), slow(v), "{v}");
+                assert_eq!(int(v), v.trunc().rem_euclid(4294967296.) as u64 as u32 as i32, "{v}");
+            }
+            x *= 1.0137;
+        }
     }
 
     #[test]

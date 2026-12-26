@@ -1,0 +1,11 @@
+{
+  "format": "threert-host/1",
+  "id": "browser",
+  "about": "A tab of a browser with WebGPU, for a page that begins with start() of @threert/three/start.",
+  "platform": "web",
+  "form": "window",
+  "display": { "logicalViewports": [[1280, 720]], "dynamicViewport": { "min": [320, 320], "max": [7680, 4320] } },
+  "renderers": ["webgpu"],
+  "capabilities": ["display.viewport.live", "ui.html", "memory.budget", "memory.held"],
+  "varies": ["input.pointer", "input.text", "input.touch", "input.buttons", "input.analog.left", "input.analog.right", "audio.output", "storage.persistent"]
+}

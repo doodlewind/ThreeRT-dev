@@ -33,11 +33,71 @@ const REFLECTION_MODES: [&str; 3] = ["hardware", "screen-first", "hit-reuse"];
 
 // Script-relative, content-addressed assets. JavaScript receives opaque
 // 64-hex-digit keys only. A URL never becomes an OS path.
-fn read_asset(directory: &std::path::Path, id: &str) -> Result<Vec<u8>, String> {
+fn asset_path(directory: &std::path::Path, id: &str) -> Result<std::path::PathBuf, String> {
     if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("invalid asset key".into());
     }
-    std::fs::read(directory.join(id)).map_err(|e| format!("read bundled asset: {e}"))
+    Ok(directory.join(id))
+}
+
+fn read_asset(directory: &std::path::Path, id: &str) -> Result<Vec<u8>, String> {
+    std::fs::read(asset_path(directory, id)?).map_err(|e| format!("read bundled asset: {e}"))
+}
+
+/// Parts of assets, read by threads of their own: a page can stream a file larger than its memory and never waits for the
+/// disk. The page asks with `readAssetRange` and collects with `takeAssetRange`, which has nothing to give until then.
+struct RangeReads {
+    queue: std::sync::mpsc::Sender<RangeRead>,
+    done: Arc<std::sync::Mutex<std::collections::HashMap<u64, Result<Vec<u8>, String>>>>,
+    next: Cell<u64>,
+}
+
+struct RangeRead {
+    ticket: u64,
+    id: String,
+    offset: u64,
+    bytes: usize,
+}
+
+impl RangeReads {
+    /// A drive answers several requests at once faster than one after the other.
+    const THREADS: usize = 4;
+
+    fn new(directory: std::path::PathBuf) -> Self {
+        let (queue, requests) = std::sync::mpsc::channel::<RangeRead>();
+        let requests = Arc::new(std::sync::Mutex::new(requests));
+        let done = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+        for _ in 0..Self::THREADS {
+            let (requests, done, directory) = (requests.clone(), done.clone(), directory.clone());
+            std::thread::spawn(move || {
+                let mut open = std::collections::HashMap::new();
+                loop {
+                    let Ok(r) = requests.lock().unwrap().recv() else { return };
+                    let result = read_range(&directory, &mut open, &r);
+                    done.lock().unwrap().insert(r.ticket, result);
+                }
+            });
+        }
+        Self { queue, done, next: Cell::new(1) }
+    }
+}
+
+fn read_range(
+    directory: &std::path::Path,
+    open: &mut std::collections::HashMap<String, std::fs::File>,
+    r: &RangeRead,
+) -> Result<Vec<u8>, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let error = |e: std::io::Error| format!("read bundled asset: {e}");
+    if !open.contains_key(&r.id) {
+        open.insert(r.id.clone(), std::fs::File::open(asset_path(directory, &r.id)?).map_err(error)?);
+    }
+    let file = open.get_mut(&r.id).unwrap();
+    let left = file.metadata().map_err(error)?.len().saturating_sub(r.offset);
+    let mut bytes = vec![0; (r.bytes as u64).min(left) as usize];
+    file.seek(SeekFrom::Start(r.offset)).map_err(error)?;
+    file.read_exact(&mut bytes).map_err(error)?;
+    Ok(bytes)
 }
 
 fn asset_dir(script: &str) -> std::path::PathBuf {
@@ -52,6 +112,36 @@ pub fn install_assets(c: Ctx, sys: Value, script: &str) {
         c.function(move |c, _, a| {
             let id = a.first().map(|v| v.to_string(c)).unwrap_or_default();
             let bytes = read_asset(&directory, &id)?;
+            Ok(c.typed_array(jsc::TypedArrayType::Uint8, bytes.len(), &bytes))
+        }),
+    );
+    let directory = asset_dir(script);
+    let reads: Rc<std::cell::OnceCell<RangeReads>> = Rc::default();
+    let collect = reads.clone();
+    sys.set(
+        c,
+        "readAssetRange",
+        c.function(move |c, _, a| {
+            let [id, offset, bytes] = a else { return Err("Expected an asset, an offset and a length".into()) };
+            let (id, offset, bytes) = (id.to_string(c), offset.to_num(c), bytes.to_num(c));
+            asset_path(&directory, &id)?;
+            // A page's array holds at most 4 GB.
+            if !(offset >= 0.0 && offset < 9e15 && bytes >= 0.0 && bytes <= u32::MAX as f64) {
+                return Err("invalid asset range".into());
+            }
+            let reads = reads.get_or_init(|| RangeReads::new(directory.clone()));
+            let ticket = reads.next.replace(reads.next.get() + 1);
+            reads.queue.send(RangeRead { ticket, id, offset: offset as u64, bytes: bytes as usize }).map_err(|e| e.to_string())?;
+            Ok(c.num(ticket as f64))
+        }),
+    );
+    sys.set(
+        c,
+        "takeAssetRange",
+        c.function(move |c, _, a| {
+            let ticket = a.first().map(|v| v.to_num(c)).unwrap_or_default() as u64;
+            let taken = collect.get().and_then(|reads| reads.done.lock().unwrap().remove(&ticket));
+            let Some(bytes) = taken.transpose()? else { return Ok(c.null()) };
             Ok(c.typed_array(jsc::TypedArrayType::Uint8, bytes.len(), &bytes))
         }),
     );

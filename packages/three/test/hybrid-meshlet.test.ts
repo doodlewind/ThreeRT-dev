@@ -6,6 +6,7 @@ import { MeshletDrawingPipeline } from "three/addons/pipelines/MeshletDrawingPip
 import { MeshletTables, MeshletVelocity, MeshletView, meshletPipeline } from "../src/hybrid/raster/meshlet.ts";
 import { displaySurface, normalTarget, surfaceLayout } from "../src/hybrid/view/gbuffer.ts";
 import { GuidePipeline, NormalMaterials } from "../src/hybrid/raster/prepass.ts";
+import { ANY_SURFACE, RAY_START, untracedSurface } from "../src/hybrid/scene/sections.ts";
 import { MotionTable } from "../src/hybrid/view/motion.ts";
 
 type Item = Parameters<T.StandardDrawingPipeline["pushRenderItem"]>;
@@ -290,6 +291,7 @@ test("application velocity shares previous poses across submissions and keeps ca
     batch.matrixWorld.makeTranslation(20,0,0);
     batch.setMatrixAt(0,matrix.makeTranslation(x,0,0));
     batch.setMatrixAt(1,matrix.makeTranslation(x+1,0,0));
+    batch.instanceMatrix.needsUpdate = true;
     poses.add(plane,1,row+2);
     poses.add(batch,2,row);
     assert.equal(poses.offset(batch),row);
@@ -302,6 +304,65 @@ test("application velocity shares previous poses across submissions and keeps ca
   assert.deepEqual(sample(other,4,5,0),[25,26,5]);
   assert.deepEqual(sample(eye,5,6,0),[25,26,5]);
   poses.dispose();
+});
+
+test("objects at rest keep their rows until something writes over them",()=>{
+  const poses = new MeshletVelocity(), eye = new T.PerspectiveCamera(), other = new T.PerspectiveCamera(), matrix = new T.Matrix4();
+  const make = (x: number) => { const m = new T.InstancedMesh(new T.BoxGeometry(),new T.MeshBasicMaterial(),2); m.setMatrixAt(0,matrix.makeTranslation(x,0,0)); m.setMatrixAt(1,matrix.makeTranslation(x+1,0,0)); return m; };
+  const a = make(1), b = make(5);
+  a.position.y = 1; a.updateMatrixWorld();
+  let reads = 0; const getMatrixAt = a.getMatrixAt; a.getMatrixAt = function (...args) { reads++; return getMatrixAt.apply(this,args); };
+  const draw = (camera: T.Camera, frame: number, ...list: T.InstancedMesh[]) => {
+    poses.begin(camera,frame); let row = 0; for (const m of list) { poses.add(m,2,row); row += 2; }
+    const data = poses.finish()!.array; return Array.from({length:row},(_,i)=>data[i*16+12]);
+  };
+  assert.deepEqual(draw(eye,1,a,b),[1,2,5,6]);
+  assert.deepEqual(draw(eye,2,a,b),[1,2,5,6]);
+  assert.deepEqual(draw(eye,3,a,b),[1,2,5,6]);
+  assert.equal(reads,2,"An object at rest is read once");
+  // Its rows go to another one and come back.
+  assert.deepEqual(draw(eye,4,b),[5,6]);
+  assert.deepEqual(draw(eye,5,a,b),[1,2,5,6]);
+  // Another camera's list has another order.
+  assert.deepEqual(draw(other,5,b,a),[5,6,1,2]);
+  assert.deepEqual(draw(eye,6,a,b),[1,2,5,6]);
+  // The first frame of a motion has where it was before, the frame after it has the new place, twice if it stops.
+  a.setMatrixAt(0,matrix.makeTranslation(9,0,0)); a.instanceMatrix.needsUpdate = true;
+  const table = poses.finish()!; table.clearUpdateRanges();
+  assert.deepEqual(draw(eye,7,a,b),[1,2,5,6]);
+  assert.deepEqual(draw(eye,8,a,b),[9,2,5,6]);
+  assert.deepEqual(table.updateRanges,[{start:12,count:1}],"Only what moved is uploaded");
+  a.setMatrixAt(0,matrix.makeTranslation(10,0,0)); a.instanceMatrix.needsUpdate = true;
+  assert.deepEqual(draw(eye,9,a,b),[9,2,5,6]);
+  a.position.x = 20; a.updateMatrixWorld();
+  assert.deepEqual(draw(eye,10,a,b),[10,2,5,6]);
+  assert.deepEqual(draw(eye,11,a,b),[30,22,5,6]);
+  // Three uploads dynamic buffers without being told.
+  a.instanceMatrix.setUsage(T.DynamicDrawUsage); a.setMatrixAt(1,matrix.makeTranslation(3,0,0));
+  assert.deepEqual(draw(eye,12,a,b),[30,22,5,6]);
+  assert.deepEqual(draw(eye,13,a,b),[30,23,5,6]);
+  poses.dispose();
+});
+
+test("a crowd in the world's own frame has the poses of one under a parent, while its size changes",()=>{
+  const eye = new T.PerspectiveCamera(), matrix = new T.Matrix4();
+  const run = (y: number) => {
+    const poses = new MeshletVelocity(), out: number[][] = [];
+    const crowd = new T.InstancedMesh(new T.BoxGeometry(),new T.MeshBasicMaterial(),4);
+    crowd.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    crowd.position.y = y; crowd.updateMatrixWorld();
+    for (const [frame,count] of [2,4,3,1,4].entries()) {
+      for (let i=0; i<count; i++) crowd.setMatrixAt(i,matrix.makeTranslation(10*frame+i,0,0));
+      poses.begin(eye,frame+1); poses.add(crowd,count,0);
+      const data = poses.finish()!.array;
+      out.push(Array.from({length:count},(_,i)=>data[16*i+12]));
+    }
+    poses.dispose();
+    return out;
+  };
+  // The place a frame ago; a newcomer has the present one.
+  assert.deepEqual(run(0),[[0,1],[0,1,12,13],[10,11,12],[20],[30,41,42,43]]);
+  assert.deepEqual(run(3),run(0));
 });
 
 test("new instances seed only missing history rows from their current transforms",()=>{
@@ -433,4 +494,15 @@ test("meshlet IDs require one scalar channel unless another draw needs a custom 
   assert.ok(extended.albedo && extended.scalar);
   assert.equal(surfaceLayout({scalar:true}),surfaceLayout(),"scalar IDs need the origin attachment");
   for (const target of [ordinary,ids,shared,reflections]) target.dispose();
+});
+
+test("a mesh in no ray scene says from where on its rays meet something", () => {
+  const mesh = new T.Mesh();
+  assert.equal(untracedSurface(mesh), ANY_SURFACE);
+  mesh.userData.threeRTRayStart = 0.45;
+  assert.equal(untracedSurface(mesh), ANY_SURFACE - 9);
+  mesh.userData.threeRTRayStart = 100;
+  assert.equal(untracedSurface(mesh), ANY_SURFACE - RAY_START.steps);
+  // As exact in the 32-bit float of a guide attachment as the number it stands beside.
+  assert.equal(Math.fround(untracedSurface(mesh)), untracedSurface(mesh));
 });

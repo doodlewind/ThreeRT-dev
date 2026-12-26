@@ -8,6 +8,7 @@ import { pixelsWGSL } from "../view/pixels.ts";
 import { lightUse } from "../view/receiver.ts";
 import { tally, tallyReceiver } from "../view/sampling.ts";
 import { maskChannelWGSL } from "../view/shadow-channels.ts";
+import { ANY_SURFACE, RAY_START } from "../scene/sections.ts";
 import { shadowMaskLayers } from "../view/view.ts";
 import type { ViewProgram } from "../view/program.ts";
 
@@ -29,25 +30,38 @@ fn shadowRegion(lamp: Light, lightIndex: u32, distance: f32, dir: vec3f) -> bool
 }
 `;
 
-/** Where the shadow and occlusion rays of a receiver start. */
-export const rayOriginWGSL = (moved: boolean) => moved ? /* wgsl */ `
+/** Rays of the receivers leave a coarse stand-in for the surface that is drawn: shadow and occlusion rays wherever it can be
+ * simplified, all others where hits are the coarser ones. */
+export const leavesProxy = ({ origins, proxyTolerance = 0 }: ViewProgram) => origins && proxyTolerance > 0;
+
+/** Where the shadow and occlusion rays of a receiver start. With a tolerance also how far they pass everything, in
+ * `rayStart`. */
+export const rayOriginWGSL = (moved: boolean, tolerance = 0) => moved ? /* wgsl */ `
 @group(0) var shadowDelta: texture_2d<f32>;
 fn rayOrigin(pixel: vec2i, size: vec2u, z: f32, pos: vec3f, normal: vec3f, bias: f32) -> vec3f {
   let origin = pos + normal * bias;
   let hidden = textureLoad(shadowDelta,pixel,0);
   if (hidden.w == 0.0 || all(hidden.xyz == vec3f(0))) { return origin; }
-  // Simplification may leave a raster triangle inside its full-detail
-  // BLAS. Cross only the same instance, within one pixel footprint.
+  // Simplification may leave a raster triangle inside its BLAS. Cross
+  // only the same instance (or, for a mesh that no ray meets, whatever
+  // stands for it), within one pixel footprint. An application that says
+  // how far its traced geometry can be off draws clusters that are
+  // themselves off by a pixel or two: both add up.
   let surface = u32(dot(abs(hidden.xyz),vec3f(1,2048,4194304)));
   let reversed = any(hidden.xyz < vec3f(0));
-  let span = length(unproject(pixel+vec2i(0,1), size, z).xyz-pos);
+  ${tolerance > 0 ? `if (surface >= ${ANY_SURFACE - RAY_START.steps}u && surface < ${ANY_SURFACE}u) {
+    rayStart = f32(${ANY_SURFACE}u - surface) * ${RAY_START.metres};
+    return origin;
+  }` : ""}
+  let span = ${tolerance > 0 ? `${tolerance.toFixed(6)} + 2.0 * ` : ""}length(unproject(pixel+vec2i(0,1), size, z).xyz-pos);
   if (span <= bias) { return origin; }
   var q: ray_query;
   // Include all three shadow camera masks (1,64,128) and AO (2).
   rayQueryInitialize(&q, scene, RayDesc(1u,195u,0.0,span,origin,normal));
   rayQueryProceed(&q);
   let hit = rayQueryGetCommittedIntersection(&q);
-  if (hit.kind == 0u || hit.front_face != reversed || hit.instance_custom_data + 1u != surface) { return origin; }
+  if (hit.kind == 0u || hit.front_face != reversed ||
+    (surface != ${ANY_SURFACE}u && hit.instance_custom_data + 1u != surface)) { return origin; }
   return origin + normal * (hit.t + bias);
 }
 ` : /* wgsl */ `
@@ -64,7 +78,7 @@ ${raysWGSL(coverage, cutouts === "find" ? findCutoutsWGSL : shadowQuery(!!covera
 ${pixelsWGSL(view)}
 ${counters ? counterWGSL : ""}
 ${cutouts === "test" || coverageRepair ? coverageWGSL : ""}
-${rayOriginWGSL(origins)}
+${rayOriginWGSL(origins, view.proxyTolerance)}
 ${shadowRegionWGSL}
 ${scattering ? scatterWGSL : ""}
 @group(0) var visibility: texture_storage_2d_array<rgba8unorm, write>;
@@ -102,7 +116,7 @@ fn shadow(pos: vec3f, front: vec3f, normal: vec3f, bias: f32, lightUse: u32, lam
       d = normalize(frame * vec3f(offset, lengthToLight));
     }
     let limit = select(params.shadowDistance, lampDistance(lengthToLight, radius, offset), lightKind(lamp) == LOCAL_LIGHT);
-    lit += lightVisibility(origin,d,limit,lightCasters(lamp));
+    lit += lightVisibility(${leavesProxy(view) ? "origin + d * rayStart,d,max(1e-4, limit - rayStart)" : "origin,d,limit"},lightCasters(lamp));
   }
   return lit / f32(count);
 }

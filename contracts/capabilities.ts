@@ -38,6 +38,8 @@ export const CAPABILITIES = {
   "memory.footprint.gpu": "that number has in it what the GPU holds for the page",
   "memory.available": "ThreeRT.memory.available() says how much more main memory the page can take before the system runs short",
   "memory.available.gpu": "ThreeRT.memory.availableGpu() says how much more the GPU can hold before it has to move something out",
+  "memory.budget": "ThreeRT.memory.budget() says how much memory the page may plan with in all, where the system tells no limit: an estimate",
+  "memory.held": "ThreeRT.memory.held() says how much the page's textures and buffers take, as the runtime counted them",
 
   // ---- A thing on the desktop (docs/WIDGETS.md, ThreeRT.widget)
   "widget.shape": "the page says where its thing is; the rest of its rectangle belongs to what lies behind",

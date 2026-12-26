@@ -11,8 +11,9 @@ import type { DirectLight, LightWriter } from "../lights/lights.ts";
 import type { HitMedia } from "../materials/media.ts";
 import type { MeshletVelocity } from "./meshlet.ts";
 import { KeepLookup } from "./overrides.ts";
+import { carriesMap, keepStrength, noteSky, ownStrength, sharesSky } from "./own-sky.ts";
 import type { PaneReflections } from "./panes.ts";
-import { mapRadiance, ownsEnvironment, reflectivePane, replaceRadiance, takesAirLight, untracedEnvironment } from "../view/receiver.ts";
+import { gatheredRadiance, mapRadiance, ownsEnvironment, reflectivePane, takesAirLight, tracedSky, type Sky } from "../view/receiver.ts";
 import type { Surface } from "../scene/sections.ts";
 import type { ShadowMask } from "../lighting/shadow-mask.ts";
 import type { SkyTint } from "./sky-tint.ts";
@@ -183,7 +184,7 @@ export class CameraLighting {
       setup.receives(object!, material!) ? 1 : 0).greaterThan(0) : null;
     const accepts = (b: Builder) => acceptsLighting(b.material) && (!!receiver || setup.receives(b.object, b.material));
     const [diffuse, specular] = setup.outputs.map(t => textureLoad(t, ivec2(screenCoordinate)));
-    const traced = (b: Builder) => accepts(b) && !ownsEnvironment(b.material, untracedEnvironment(b.scene, frame.environment));
+    const traced = (b: Builder) => accepts(b) && !ownsEnvironment(b.material, skyOf(b, frame.environment));
     const surface = { receiver, accepts, traced, mask: setup.mask.first };
 
     this.slots = routed ? lights.map(shadowSlot) : undefined;
@@ -222,7 +223,7 @@ export class CameraLighting {
     };
     const direct = { radius: writer.finiteLightSpecular ? writer.lampRadius : undefined, visible: directSpecular, filter: aa };
     // The light list of a material is where its lighting can change as a whole.
-    const lists = !!aa || !directSpecular || !!loops || direct.radius !== undefined || frame.glass || frame.air || sparse;
+    const lists = !!aa || !directSpecular || !!loops || direct.radius !== undefined || frame.glass || frame.air || frame.environment || sparse;
     const loop = loops && {
       of: (list: THREE.LightsNode) => loops.of(list),
       shadow: (b: Builder, slot: THREE.Node<"int">) => {
@@ -249,13 +250,17 @@ export class CameraLighting {
         if (!lists || !(node instanceof THREE.LightsNode)) return;
         return (b: Builder): THREE.Node => {
           // All of it looks for one, because a change of its roughness makes no new shader.
-          const untraced = untracedEnvironment(b.scene, frame.environment);
-          const pane = frame.glass && reflectivePane(b.material, untraced), airy = frame.air && takesAirLight(b.material, untraced);
-          if (pane) panes.light(b, grid.reflection === 2, specularVisibility);
-          // The last one comes first, so that a ray counts for more.
-          if (airy) air!.light(b, diffuseVisibility, specularVisibility);
+          const sky = skyOf(b, frame.environment), carries = frame.environment && carriesMap(b.material);
+          const pane = frame.glass && reflectivePane(b.material, sky), airy = frame.air && takesAirLight(b.material, sky);
+          if (pane || airy) keepStrength(b, () => {
+            if (pane) panes.light(b, grid.reflection === 2, specularVisibility);
+            // The last one comes first, so that a ray counts for more.
+            if (airy) air!.light(b, diffuseVisibility, specularVisibility);
+          });
           // Where Three's environment map still gives the gloss, it shows the sky the rays see.
-          if (frame.environment && (pane || airy || (sparse && traced(b)))) skyTint.apply(b, pane || airy ? null : receiver);
+          const solid = traced(b);
+          if (frame.environment && (pane || airy || (solid && (sparse || carries)))) skyTint.apply(b, given(b, pane || airy ? null : receiver));
+          if (carries && (pane || airy || solid)) noteSky(b);
           // Comparing a shadow map needs uniform control flow.
           const list = directLights(b, node, { ...direct, loop: loop && !rasterShadows() ? loop : undefined });
           // The new list is final. Looked up in its turn, it would change the same material once more.
@@ -331,6 +336,17 @@ interface Receivers {
 // The rays know the geometric normal. Outdoors the light comes from above: let a normal map lean into it.
 const relief = normalWorld.y.sub(normalWorldGeometry.y).mul(0.6).add(1).clamp(0.4, 1.6);
 
+/** The environment a shader can leave to the rays. Its own map can turn out to be the sky of the scene at each draw. */
+function skyOf({ scene, material }: Builder, traced: boolean): Sky {
+  return tracedSky(scene, traced) === "unseen" ? "unseen" : (traced && (material as Surface).envMap) || null;
+}
+
+/** Which draws have light from the rays. Null for all of them. */
+function given(b: Builder, receiver: Receivers["receiver"]) {
+  if (!carriesMap(b.material)) return receiver;
+  return receiver ? receiver.and(sharesSky) : sharesSky;
+}
+
 /** Light from the rays for each lobe. Rays include all of its indirect light, so each has one source.
  * Three keeps any receiver with an environment they can't see. */
 function indirectLight(hooks: ReturnType<typeof flow>, { receiver, accepts, traced, mask }: Receivers, environment: boolean) {
@@ -341,21 +357,27 @@ function indirectLight(hooks: ReturnType<typeof flow>, { receiver, accepts, trac
     diffuse: (rays: THREE.Node<"vec3">) => source<"vec4">(b => {
       const base = hooks.indirectDiffuse ?? vec4(0);
       if (!traced(b)) return base;
-      const value = vec4(base.rgb.add(rays), 1);
-      return receiver ? receiver.select(value, base) : value;
+      const value = vec4(base.rgb.add(ownStrength(b, rays, "diffuse")), 1), where = given(b, receiver);
+      return where ? where.select(value, base) : value;
     }),
     specular: (rays: THREE.Node<"vec3">) => source<"vec4">(b => {
-      if (traced(b)) replaceRadiance(b as unknown as THREE.NodeBuilder, rays, receiver?.select(float(1), float(0)));
+      if (traced(b)) {
+        const where = given(b, receiver);
+        gatheredRadiance(b as unknown as THREE.NodeBuilder).forEach((target, lobe) => {
+          const light = ownStrength(b, rays, lobe);
+          target.assign(where ? where.select(light, target) : light);
+        });
+      }
       return hooks.indirectSpecular ?? vec4(0);
     }),
     // A gloss keeps the environment map where the interleaved rays saw the sky, and has the light of the surroundings
     // in place of the rest.
     openGloss: (surroundings: THREE.Node<"vec3">) => source<"vec4">(b => {
       if (environment && traced(b)) {
-        const around = surroundings.div(Math.PI);
+        const around = surroundings.div(Math.PI), where = given(b, receiver);
         mapRadiance(b as unknown as THREE.NodeBuilder, incoming => {
           const lit = mix(around, incoming, mask.a);
-          return receiver ? receiver.select(lit, incoming) : lit;
+          return where ? where.select(lit, incoming) : lit;
         });
       }
       return hooks.indirectSpecular ?? vec4(0);

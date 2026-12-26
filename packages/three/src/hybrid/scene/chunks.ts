@@ -144,6 +144,8 @@ export class RayChunks {
   private eligible({ o, geometry, mask, solid, parts, deformed, sections, owner }: Traced) {
     if (!mask || !solid || deformed || sections || owner !== o || parts.length !== 1 || parts[0].vertex) return false;
     if ((o as THREE.InstancedMesh).isInstancedMesh || (o as THREE.SkinnedMesh).isSkinnedMesh || geometry !== o.geometry) return false;
+    // Its raster needs the instance a ray meets, to leave its own coarse cut.
+    if ((geometry as { isVirtualGeometry?: boolean }).isVirtualGeometry) return false;
     const p = geometry.getAttribute("position") as THREE.BufferAttribute, index = geometry.index;
     const { start, count: limit } = geometry.drawRange, count = index?.count ?? p.count;
     const det = o.matrixWorld.determinant();

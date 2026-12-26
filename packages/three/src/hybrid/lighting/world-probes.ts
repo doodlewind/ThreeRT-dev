@@ -165,10 +165,13 @@ fn worldSlot(place: vec3i, level: u32) -> u32 {
   let p = vec3u(at);
   return ((level * ${grid}u + p.z) * ${grid}u + p.y) * ${grid}u + p.x;
 }
+// Its index, or less than zero without one. A new probe that has to wait for its first turn still holds the light of
+// the place it was at before.
 fn worldProbeAt(place: vec3i, level: u32) -> i32 {
   let slot = worldSlot(place, level);
   if (slot >= ${cells}u) { return -1; }
-  return i32(atomicLoad(&worldTable.grid[slot])) - 2;
+  let i = i32(atomicLoad(&worldTable.grid[slot])) - 2;
+  return select(-1, i, i >= 0 && worldTable.probes[max(i, 0)].traced != 0u);
 }
 fn worldCorner(k: u32) -> vec3i { return vec3i(vec3u(k & 1u, (k >> 1u) & 1u, k >> 2u)); }
 

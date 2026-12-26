@@ -32,9 +32,24 @@ ${ViewParams.wgsl}${lightWGSL}@group(0) var<uniform> params: ViewParams;
 @group(0) var depth: texture_depth_2d;
 @group(0) var normals: texture_2d<f32>;
 ${library}
+// Metres that the first ray of a path passes before it meets anything, see threeRTRayStart.
+var<private> rayStart: f32;
 ${samplingWGSL(sampling)}
 fn halves(v: vec2u) -> vec4f { return vec4f(unpack2x16float(v.x), unpack2x16float(v.y)); }
 fn pack(v: vec4f) -> vec2u { return vec2u(pack2x16float(v.xy), pack2x16float(v.zw)); }
+
+// The light of a ray that finds a small lamp by chance is far above that of its neighbours, and shows as a spark. The
+// limits on it are multiples of white on the screen, so that they do not depend on the unit of the lamps.
+const BRIGHTEST_RAY = 40.0;
+// The gain is that of the last metered frame. Half floats hold up to 65504, also for a hemisphere of such light.
+fn onScreen(bright: f32) -> f32 {
+  let gain = unpack2x16float(params.meteredExposure.x).x;
+  return min(bright / (params.exposure * select(1.0, gain, gain > 0.0)), 65504.0 / PI);
+}
+fn limitLight(light: vec3f, ceiling: f32) -> vec3f {
+  let peak = max(light.r, max(light.g, light.b));
+  return light * select(1.0, ceiling / peak, peak > ceiling);
+}
 
 ${decodeNormal}
 ${shownWGSL}${motion ? "@group(0) var velocity: texture_2d<f32>;\n" + decodeMotion : rawReceiver}

@@ -26,6 +26,8 @@ export abstract class TriangleTable<T extends TriangleBlock> {
   buffer?: GPUBuffer;
   // GPU-updated ranges must be written again after a merged host edit.
   uploaded = false;
+  /** Bytes that the buffer has from the start. */
+  reserve = 0;
 
   get bytes() { return this.end * 16; }
 
@@ -84,7 +86,7 @@ export abstract class TriangleTable<T extends TriangleBlock> {
     // Bound slack to one third of the table. Don't let holes force a
     // larger buffer or a raster fallback when the active records fit.
     const capacity = this.buffer?.size ?? limit;
-    const compact = this.end > 1.5 * this.active || this.bytes > limit ||
+    const compact = (this.end > 1.5 * this.active && this.bytes > this.reserve) || this.bytes > limit ||
       (this.bytes > capacity && this.active * 16 <= capacity);
     if (!compact) return;
     this.end = 0;
@@ -108,7 +110,7 @@ export abstract class TriangleTable<T extends TriangleBlock> {
     if (!this.buffer || this.buffer.size < this.bytes) {
       // Leave room for new geometry without doubling a large city on
       // the first visibility change. The binding limit is still exact.
-      const target = Math.max(this.bytes * 1.125, this.data.byteLength * 1.5);
+      const target = Math.max(this.bytes * 1.125, this.data.byteLength * 1.5, this.reserve);
       const capacity = Math.min(Math.ceil(target / 4096) * 4096,
         device.limits.maxStorageBufferBindingSize);
       this.buffer?.destroy();
