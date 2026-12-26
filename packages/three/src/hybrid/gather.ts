@@ -1206,7 +1206,7 @@ export class SceneDraws {
       const instances = o instanceof THREE.InstancedMesh ? o : null;
       const tint = instances?.instanceColor;
       const count = placed?.count ?? (instances ? drawInstances(instances) : 1);
-      const rayIds = !shadowOnly && !placed && view.origins && view.projection?.canSimplify
+      const rayIds = !shadowOnly && !placed && view.origins && view.projection?.canSimplify && o.userData.threeRTTraced !== false
         ? view.projection.instances(o, count) : undefined;
       const array = Array.isArray(o.material);
       const first = parts[0];
@@ -1390,6 +1390,7 @@ export class SceneDraws {
         for (let i = 0; i < runs.length; i += 2) motion!.retainRange(history!, runs[i], runs[i + 1]);
         continue;
       }
+      if (batch && instances && history && !positions && !tracks && motion!.addCopies(instances, history, batch.slots, count, geometry)) continue;
       if (placed) {
         // The compute pass already applied the instance matrices. A shared
         // BLAS can use a single section for consecutive complete copies.

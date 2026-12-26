@@ -46,6 +46,7 @@ import { GuidePipeline, mutePrepassCallbacks, NormalMaterials, SurfaceContext } 
 import { steadyVelocity } from "./raster/steady.ts";
 import { RetainedPrepass, rigidReceiver } from "./raster/retained-prepass.ts";
 import { RayChunks } from "./scene/chunks.ts";
+import { DepthSeed } from "./raster/depth-seed.ts";
 import { VisibleTriangles } from "./raster/visible.ts";
 import { RadianceCache } from "./lighting/radiance.ts";
 import { probeBuffers, ScreenProbes } from "./lighting/probes.ts";
@@ -1106,6 +1107,19 @@ export class VisibilityPass {
     }
   };
 
+  private seed?: { depth: THREE.DepthTexture; draw: DepthSeed };
+  // Every pixel of the G-buffer has to be a sample of the target.
+  private depthSeed(scene: THREE.Scene, target: THREE.RenderTarget | null) {
+    const { renderer, gbuffer, size } = this, depth = gbuffer.depthTexture!;
+    if (scene.overrideMaterial || this.inspector?.visual || (target ? target.samples : renderer.samples) > 1 ||
+        (target && (!target.depthBuffer || target.width !== size.x || target.height !== size.y || target.scissorTest))) return;
+    if (this.seed?.depth !== depth) {
+      this.seed?.draw.dispose();
+      this.seed = { depth, draw: new DepthSeed(depth, renderer.reversedDepthBuffer) };
+    }
+    return this.seed.draw.mesh;
+  }
+
   private draw(scene: THREE.Scene, camera: THREE.Camera, stats: HybridStats, plan: FramePlan, reusePipeline: boolean, lit: Draw, color?: GPUTexture) {
     const { renderer } = this;
     const { contextNode: original, drawingPipeline } = renderer;
@@ -1140,8 +1154,10 @@ export class VisibilityPass {
       if (this.current!.variant.interleavedGI || glass) this.skyTint.update(this.params);
       renderer.contextNode = this.context(original, enabled, glass);
       const before = this.warmup?.prepared ?? 0;
-      if (this.projected) renderer.drawingPipeline = this.projected;
-      else renderer.setRenderObjectFunction(this.stage(scene, camera, stats, lit, true));
+      if (this.projected) {
+        renderer.drawingPipeline = this.projected;
+        this.projected.seed = this.depthSeed(scene, target);
+      } else renderer.setRenderObjectFunction(this.stage(scene, camera, stats, lit, true));
       this.lighting.drawing = true;
       if (stats.volumetricFog) scene.backgroundNode = this.fog!.plain(scene, renderer) ?? backgroundNode;
       renderer.render(scene, camera);
@@ -1247,6 +1263,7 @@ export class VisibilityPass {
     this.chunks?.dispose();
     this.rays.destroy();
     this.gbuffer.dispose();
+    this.seed?.draw.dispose();
     this.retainedPrepass?.clear();
     this.normals.dispose();
     for (const t of this.outputs) t.dispose();
