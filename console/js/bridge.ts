@@ -122,6 +122,18 @@ export interface ThreeNativeBridge {
   ): void;
   drawUnlit(geoId: number, primType: number, params: Float32Array, flags: number): void;
   endFrame(): void;
+  /** Gives the next draw an app's node material: the digest of its nodes, the
+   *  numbers they read, and pairs of a texture id and 1 for a normal map. */
+  setNodes?(digest: string, values: Float32Array, textures: Float32Array): void;
+  /** The graph behind a digest, for the build. */
+  defineNodes?(digest: string, graph: string): void;
+  /** The sun's shadow camera: view-projection by columns, then the size of a
+   *  texel in world units. Without arguments nothing casts. */
+  setShadow?(params?: Float32Array): void;
+  /** Makes a geometry follow bones: four indices and four weights per vertex. */
+  setSkin?(geoId: number, joints: Uint16Array, weights: Float32Array): void;
+  /** Moves it: bone matrices, then the bind matrix and its inverse. */
+  setBones?(geoId: number, bones: Float32Array, bind: Float32Array): void;
   getStats(): ConsoleNativeStats;
   spuMarchingCubes(
     geoId: number,

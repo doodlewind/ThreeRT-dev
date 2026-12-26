@@ -9,6 +9,16 @@ declare module "threert-vc4/tsl" {
     scale?: string;
     offset?: string;
   }
+  /** What an app's nodes compute, as plain data. */
+  export interface Own { results: Record<string, number[]>; position?: number[]; instanced: boolean }
+  export interface Binding {
+    readonly count: number;
+    readonly textures: { node: { value: import("three").Texture }; normal: boolean }[];
+    readonly updates: Set<import("three/webgpu").Node>;
+    values(into: Float32Array): void;
+  }
+  export function own(material: unknown, object: unknown, layout: Layout): { own: Own; binding: Binding };
+  export function digest(own: Own): string;
   export interface Layout { words: number; attributes: Record<string, Attribute> }
   export interface Nodes {
     name: string;
@@ -16,6 +26,8 @@ declare module "threert-vc4/tsl" {
     clip?: unknown;
     perspective?: boolean;
     color: unknown;
+    own?: Own;
+    output?: unknown;
     depth?: boolean;
     blend?: "alpha" | "add" | "premultiplied";
     shape?: "triangles" | "lines" | "points";

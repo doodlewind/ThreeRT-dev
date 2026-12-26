@@ -4,5 +4,5 @@
     "types": [],
     "paths": { "@pocketjs/framework/pak": ["./app/assets.ts"] }
   },
-  "include": ["./threert-vc4.d.ts", "./materials.ts", "./app/**/*.ts"]
+  "include": ["./threert-vc4.d.ts", "./materials.ts", "./layout.ts", "./node-materials.ts", "./app/**/*.ts"]
 }

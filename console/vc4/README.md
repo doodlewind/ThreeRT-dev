@@ -10,9 +10,27 @@ console/js/renderer.ts        walks the scene, as on every console
        └─ programs.qpu        console/vc4/materials.ts, compiled by threert-vc4 `compiler/`
 ```
 
-- **Build**: `bun console/vc4/tools/build.ts [app.ts]` writes `out/console-vc4/`. It bundles the script, runs it on the build machine for 8 frames of each scene with `vc4rt record`, cooks the textures those frames use, and compiles the programs they draw with. A program is named by what it does (`lit map mrao emap nmap emit sun`), so a scene only carries the ones it needs. `THREERT_VC4` is the checkout of `threert-vc4`; the default is beside this repository.
+- **Build**: `bun console/vc4/tools/build.ts [app.ts]` writes `out/console-vc4/`, or `out/console-vc4-<name>/` for another app than `app/main.ts`. It bundles the script, runs it on the build machine for 8 frames of each scene with `vc4rt record`, cooks the textures those frames use, and compiles the programs they draw with. A program is named by what it does (`lit map mrao emap nmap emit sun`), so a scene only carries the ones it needs. `THREERT_VC4` is the checkout of `threert-vc4`; the default is beside this repository.
 - **Run**: `FILES=1 sh tools/three.sh demo=1 still=12` in `threert-vc4` copies the build and saves a still from the device; `sh tools/play.sh three` leaves the showcase running.
+- **Look without the device**: `vc4rt three <dir> soft=1 still=8 simTime=2` runs the same lists and QPU programs in software and writes `out/three-0.ppm`.
 - **Controls**: a finger turns the view and two zoom. A tap on the right or left third shows the next or the last scene, one in the middle stops the rotation. A finger held still for 1.5 s ends the program.
+
+## An app's own node materials
+
+```ts
+import { NodeMaterials } from "console/vc4/node-materials.ts";
+renderer.nodeMaterials = new NodeMaterials((digest, graph) => globalThis.__v3d3d?.defineNodes?.(digest, graph));
+material.positionNode = positionLocal.add(normalLocal.mul(height));
+material.colorNode = triplanarTexture(texture(checks));
+```
+
+The device has no compiler. `NodeMaterials` lowers a material's nodes to a graph of scalar operations with the front end of threert-vc4's compiler, both in the build's run and on the device. **The digest of that graph names the program**: the build puts the graph into the lit, unlit or shadow program of each draw and compiles it; the device lowers the same nodes, finds the same digest and binds `time`, `uniform()`s, references and textures in the order the graph reads them. One material is lowered once per `version`. `app/nodes.ts` shows each of the features below.
+
+- **Inputs**: `positionNode`, `colorNode`, `opacityNode`, `alphaTest` and `alphaTestNode`, `maskNode`, `normalNode`, `roughnessNode`, `metalnessNode`, `aoNode`, `emissiveNode`, `fragmentNode`, `outputNode`. `output` is the light before the tone curve and fog.
+- **TSL**: `Fn`, `If`, `select`, `Loop` with constant bounds, `Break`, `Continue`, `Discard`, variables, varyings, `texture`, `normalMap`, `triplanarTexture`, `triNoise3D`, `matcapUV`, matrices times vectors, and the positions, normals and directions in local, world and view space. Instances are placed before `positionNode`, as in three, and `instanceIndex` works in both stages.
+- **Not translated**: `vertexNode`, derivatives, textures in the vertex stage, integer operations (`hash`, `mx_noise`), render targets and cube maps. Such a material is drawn without its nodes and a warning says which node is missing.
+
+Double-sided surfaces turn their normal on the reverse side. `wireframe` draws the triangles' edges. A `SkinnedMesh` is moved by its bones on four cores. The brightest `DirectionalLight` casts shadows when its `castShadow` is on: a map of 1024×1024 texels over the light's shadow camera, compared at four texels per pixel.
 
 ## Measured on the device
 
@@ -35,4 +53,4 @@ The last column is an average over 5 s and includes the time the scene takes to 
 - Fog follows three's `FogExp2` and is blended in the display's color space. The mirror floor shows the mirror image and no environment map.
 - The glow reads the finished picture and appears in the next frame. It takes its own light out of what it reads.
 - `MeshPhysicalMaterial`'s clearcoat is folded into roughness by `ConsoleRenderer`, as elsewhere in this tier.
-- Not there yet: shadow maps, skinning, flipped normals on the back of double-sided surfaces, wireframe, and an app's own `NodeMaterial`s. The compiler takes their TSL; the runtime has no way yet to bind their uniforms.
+- Not there yet: morph targets, shadows of point and spot lights, spot lights themselves, and more than one directional light.

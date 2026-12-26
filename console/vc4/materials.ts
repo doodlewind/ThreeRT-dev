@@ -1,27 +1,18 @@
 // The programs of the VideoCore IV backend, written in Three.js TSL. The runtime
 // asks for them by name: a kind and the features a draw uses, such as
 // "lit map nmap fog sun p1". `tools/build.ts` compiles the names a scene needs
-// to QPU code with threert-vc4's compiler.
+// to QPU code with threert-vc4's compiler. A name that ends in "node:<digest>"
+// has parts of an app's own node material in it.
 import * as THREE from "three/webgpu";
 import * as TSL from "three/tsl";
-import type { Layout, Nodes } from "threert-vc4/tsl";
+import type { Layout, Nodes, Own } from "threert-vc4/tsl";
+import { vertex } from "./layout.ts";
 
 // biome-ignore lint: TSL's own types reject swizzles of untyped attributes.
-const { attribute, uniform, texture, varying, vec2, vec3, vec4, float, mix, dot, cross, normalize, select, abs, max, screenUV, screenCoordinate, positionLocal, positionWorld, normalWorld, pointUV, exp2, fract } = TSL as any;
+const { attribute, uniform, texture, varying, vec2, vec3, vec4, float, mix, dot, cross, normalize, select, abs, max, screenUV, screenCoordinate, positionLocal, positionWorld, normalWorld, pointUV, exp2, fract, floor, property, faceDirection, Fn, Discard } = TSL as any;
 // biome-ignore lint: as above.
 type N = any;
 
-/** `Geometry::pack` in threert-vc4's src/three/scene.rs. */
-const vertex: Layout = {
-  words: 8,
-  attributes: {
-    position: { word: 0, format: "f32", size: 3 },
-    normal: { word: 3, format: "i16n", size: 3 },
-    uv: { word: 5, format: "i16", size: 2, scale: "uvScale", offset: "uvOffset" },
-    tangent: { word: 6, format: "u8n", size: 4 },
-    color: { word: 7, format: "u8n", size: 4 },
-  },
-};
 /** The triangle over a whole target. */
 const cover: Layout = { words: 5, attributes: { position: { word: 0, format: "f32", size: 3 }, uv: { word: 3, format: "f32", size: 2 } } };
 
@@ -71,24 +62,57 @@ const bent = (n: N): N => {
 /** A direction by the matrix of normals; `normalWorld` does the same. */
 const toWorld = (v: N): N => vec3(...[0, 1, 2].map((r) => dot(v, vec3(...[0, 1, 2].map((c) => number(`normal.${r}${c}`))))));
 
-function lit(has: Set<string>): N {
+/** What the app's nodes give for `name`, if they do. */
+type Mine = (name: string) => N | undefined;
+const mine = (own?: Own): Mine => (name) => {
+  const size = own?.results[name]?.length;
+  return size ? property(["float", "vec2", "vec3", "vec4"][size - 1], `node.${name}`) : undefined;
+};
+/** Colour and alpha before light: the app's node, or the map, times the tint. */
+function tinted(has: Set<string>, my: Mine, own?: Own): [N, N] {
   const uv = attribute("uv");
-  const texel = has.has("map") ? texture(map("map"), uv) : undefined;
+  const node = my("color"), texel = !node && has.has("map") ? texture(map("map"), uv) : undefined;
   let base: N = tint, alpha: N = tint.w;
   if (has.has("vcol")) { base = varying(attribute("color").mul(tint), "tint"); alpha = base.w; }
-  base = texel ? base.xyz.mul(texel.rgb) : base.xyz;
+  base = node ? base.xyz.mul(vec3(node)) : texel ? base.xyz.mul(texel.rgb) : base.xyz;
   if (texel && has.has("alpha")) alpha = alpha.mul(texel.a);
+  if (own?.results.color?.length === 4) alpha = alpha.mul(node.w);
+  if (my("opacity")) alpha = alpha.mul(my("opacity"));
+  return [base, alpha];
+}
+/** How much of the sun arrives: the mean of the four texels around the place,
+ *  each compared by itself. */
+function sunlit(): N {
+  const at = varying(vec3(...["shadowX", "shadowY", "shadowZ"].map((row) => dot(positionWorld.add(normalWorld.mul(number("shadowOffset"))), vector(row)).add(number(`${row}0`)))), "inLight");
+  const texel = number("shadowTexel"), half = texel.mul(0.5);
+  const w = fract(at.xy.mul(texel.reciprocal()).sub(0.5));
+  const read = (x: number, y: number): N => {
+    const t = texture(map("shadow", "linear"), at.xy.add(vec2(half.mul(x), half.mul(y))));
+    return t.x.add(t.y.mul(1 / 255)).sub(at.z).greaterThan(0).select(1, 0);
+  };
+  return mix(mix(read(-1, -1), read(1, -1), w.x), mix(read(-1, 1), read(1, 1), w.x), w.y);
+}
+/** The distance from the light as two bytes, for `sunlit`. */
+const shadow = (): N => {
+  const z = varying(dot(positionWorld, vector("shadowZ")).add(number("shadowZ0")), "depth").saturate().mul(255);
+  return vec4(floor(z).mul(1 / 255), fract(z), 0, 1);
+};
+
+function lit(has: Set<string>, own?: Own): N {
+  const uv = attribute("uv"), my = mine(own);
+  const [base, alpha] = tinted(has, my, own);
 
   const normal = varying(normalWorld, "normalWorld");
-  const n = normalize(has.has("nmap") ? bent(normal) : normal);
+  const side = (v: N): N => (has.has("both") ? v.mul(faceDirection) : v);
+  const n = my("normal") ?? side(normalize(has.has("nmap") ? bent(normal) : normal));
   const toEye = varying(camera.sub(positionWorld), "toEye");
   const v = normalize(toEye);
 
   // Occlusion, roughness and metalness, as glTF packs them.
   const surface = has.has("mrao") ? texture(map("surface", "linear"), uv) : undefined;
-  const roughness = surface ? surface.y.mul(number("roughness")).max(0.04) : number("roughness").max(0.04);
-  const metalness = surface ? surface.z.mul(number("metalness")) : number("metalness");
-  const open = surface ? surface.x : float(1);
+  const roughness = my("roughness")?.x.clamp(0.04, 1) ?? (surface ? surface.y.mul(number("roughness")).max(0.04) : number("roughness").max(0.04));
+  const metalness = my("metalness")?.x ?? (surface ? surface.z.mul(number("metalness")) : number("metalness"));
+  const open = my("ao")?.x ?? (surface ? surface.x : float(1));
 
   const facing = dot(n, v).max(0);
   const f1 = float(1).sub(facing), f2 = f1.mul(f1), edge = f2.mul(f2).mul(f1);
@@ -118,7 +142,7 @@ function lit(has: Set<string>): N {
     diffuse = diffuse.add(color);
     specular = specular.add(color.mul(lobe.mul(d.mul(d).reciprocal())));
   };
-  if (has.has("sun")) add(dot(r, sunDirection), sunColor.mul(dot(n, sunDirection).max(0)));
+  if (has.has("sun")) add(dot(r, sunDirection), sunColor.mul(has.has("shade") ? dot(n, sunDirection).max(0).mul(sunlit()) : dot(n, sunDirection).max(0)));
   const points = (has.has("p1") ? 1 : 0) + (has.has("p2") ? 2 : 0);
   for (let i = 0; i < points; i++) {
     const at = uniform(new THREE.Vector4()).setName(`point${i}`) as N;
@@ -127,22 +151,33 @@ function lit(has: Set<string>): N {
     add(dot(r, to).mul(near), vector(`pointColor${i}`).mul(dot(n, to).max(0).mul(near).mul(d2.mul(at.w).add(1).reciprocal())));
   }
   let light = surroundings.add(matte.mul(diffuse)).add(fresnel.mul(specular));
-  if (has.has("emit")) light = light.add(has.has("emap") ? texture(map("glowmap"), uv).rgb.mul(vector("emissive")) : vector("emissive"));
-  let color = display(light);
+  if (my("emissive")) light = light.add(vec3(my("emissive")));
+  else if (has.has("emit")) light = light.add(has.has("emap") ? texture(map("glowmap"), uv).rgb.mul(vector("emissive")) : vector("emissive"));
+  OUTPUT = vec4(light, alpha);
+  let color = display(vec3(my("output") ?? light));
   if (has.has("floor")) color = mix(color, texture(map("mirror", "linear"), screenUV).rgb, number("floorShare"));
   if (has.has("fog")) color = fogged(color);
-  return vec4(color, alpha);
+  return ended(vec4(color, own?.results.output?.length === 4 ? my("output").w : alpha), alpha, my);
+}
+/** What an `outputNode` finds in `output`: the light before the display's curve. */
+let OUTPUT: N;
+/** Leaves out the pixels an `alphaTest` rejects. */
+const ended = (color: N, alpha: N, my: Mine): N => {
+  const test = my("alphaTest");
+  return test ? Fn(() => { Discard(alpha.lessThanEqual(test.x)); return color; })() : color;
+};
+
+function unlit(has: Set<string>, own?: Own): N {
+  const my = mine(own), whole = my("fragment");
+  const [base, alpha] = whole ? [whole, own!.results.fragment!.length === 4 ? whole.w : float(1)] : tinted(has, my, own);
+  OUTPUT = vec4(vec3(base), alpha);
+  const color = root(vec3(my("output") ?? base).max(0));
+  return ended(vec4(has.has("fog") ? fogged(color) : color, own?.results.output?.length === 4 ? my("output").w : alpha), alpha, my);
 }
 
-function unlit(has: Set<string>): N {
-  let c: N = has.has("vcol") ? varying(attribute("color").mul(tint), "tint") : tint;
-  if (has.has("map")) { const t = texture(map("map"), attribute("uv")); c = vec4(c.xyz.mul(t.rgb), has.has("alpha") ? c.w.mul(t.a) : c.w); }
-  const color = root(c.xyz);
-  return vec4(has.has("fog") ? fogged(color) : color, c.w);
-}
-
-/** A round spark, brightest in its centre. */
-function points(has: Set<string>): N {
+/** A round spark, brightest in its centre; with nodes, a square they fill. */
+function points(has: Set<string>, own?: Own): N {
+  if (own) return unlit(has, own);
   const c: N = has.has("vcol") ? varying(attribute("color").mul(tint), "tint") : tint;
   const from = pointUV.sub(0.5);
   return vec4(root(c.xyz), c.w.mul(float(1).sub(dot(from, from).mul(4)).saturate()));
@@ -206,25 +241,30 @@ function blur(): N {
 const glow = (): N => vec4(texture(map("glow", "linear"), varying(place, "from")).rgb.mul(number("glowIntensity")), 1);
 
 const COVERS: Record<string, () => N> = { sky, extract, blur, glow };
-const KINDS: Record<string, (has: Set<string>) => N> = {
-  lit, unlit, points, lines: unlit, earth, atmo,
+const KINDS: Record<string, (has: Set<string>, own?: Own) => N> = {
+  lit, unlit, points, lines: unlit, earth, atmo, shadow,
   normal: (has) => vec4(normalize(has.has("nmap") ? bent(varying(normalWorld, "normalWorld")) : varying(normalWorld, "normalWorld")).mul(0.5).add(0.5), tint.w),
 };
 
 const clipW = dot(positionLocal, vec3(number("clip.30"), number("clip.31"), number("clip.32"))).add(number("clip.33"));
 
-/** The nodes of the program the runtime calls `name`. */
-export function nodes(name: string): Nodes {
+/** The digest of the node material in a program's name. */
+export const digestIn = (name: string): string | undefined => / node:(\w+)$/.exec(name)?.[1];
+/** The nodes of the program the runtime calls `name`; `own` has the results of
+ *  the app's nodes in it. */
+export function nodes(name: string, own?: Own): Nodes {
   const [kind, ...words] = name.split(" "), has = new Set(words);
   if (COVERS[kind!]) {
     return { name, layout: cover, clip: vec4(positionLocal.xy, 1, 1), color: COVERS[kind!]!(), depth: kind === "sky" ? undefined : false, blend: kind === "glow" ? "add" : undefined };
   }
   const make = KINDS[kind!];
   if (!make) throw new Error(`no program ${name}`);
+  OUTPUT = undefined;
+  const color = own?.results.fragment && kind !== "shadow" ? unlit(has, own) : make(has, own);
   return {
-    name, layout: vertex, perspective: true, color: make(has),
+    name, layout: vertex, perspective: kind !== "shadow", color, own, output: OUTPUT,
     blend: kind === "atmo" ? "add" : has.has("add") ? "add" : has.has("alpha") ? "alpha" : undefined,
-    shape: kind === "points" ? "points" : kind === "lines" ? "lines" : "triangles",
+    shape: kind === "points" ? "points" : kind === "lines" || has.has("wire") ? "lines" : "triangles",
     // A pixel wide at least, and wider the nearer it is.
     pointSize: kind === "points" ? number("pointPixels").add(number("pointReach").mul(clipW.reciprocal())).clamp(1.5, 40) : undefined,
   };

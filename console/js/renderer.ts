@@ -53,6 +53,10 @@ const FLAG_POINT_SPRITE = 1 << 10;
 const FLAG_EARTH        = 1 << 11;
 const FLAG_ATMO         = 1 << 12;
 const FLAG_LINE_LOOP    = 1 << 13;
+/* VideoCore IV reads these; the other backends leave them alone. */
+const FLAG_UNCULLED     = 1 << 14;
+const FLAG_CASTS        = 1 << 15;
+const FLAG_RECEIVES     = 1 << 16;
 
 const PRIM_TRIANGLES  = 0;
 const PRIM_POINTS     = 1;
@@ -80,6 +84,22 @@ interface RenderItem {
   transparent: boolean;
 }
 
+/** What an app's node material gives to one draw. */
+export interface ConsoleNodeBinding {
+  readonly digest: string;
+  readonly values: Float32Array;
+  readonly textures: readonly { readonly texture: THREE.Texture; readonly normal: boolean }[];
+  /** Whether the nodes give this result: `color`, `opacity`, `normal`... */
+  has(result: string): boolean;
+  /** The nodes move vertices. */
+  readonly moves: boolean;
+}
+/** Node materials, for a backend that has programs for them. */
+export interface ConsoleNodeMaterials {
+  begin(scene: THREE.Scene, camera: THREE.Camera): void;
+  bind(material: THREE.Material, object: THREE.Object3D): ConsoleNodeBinding | null;
+}
+
 export class ConsoleRenderer {
   public toneMappingExposure = 1.0;
   public autoClear = true;
@@ -87,6 +107,8 @@ export class ConsoleRenderer {
   public envMapIntensityScale = 1.0;
   public mirrorEnabled = true;
   public bloomEnabled = true;
+  /** Set by an app that uses `NodeMaterial`s of its own. */
+  public nodeMaterials: ConsoleNodeMaterials | null = null;
 
   public readonly info = {
     render: { calls: 0, triangles: 0, points: 0, lines: 0 },
@@ -105,6 +127,7 @@ export class ConsoleRenderer {
 
   /* Scratch buffers & Three.js math objects reused every frame (zero GC churn). */
   private readonly viewProj = new THREE.Matrix4();
+  private readonly shadowProj = new THREE.Matrix4();
   private readonly camPos = new THREE.Vector3();
   private readonly camRight = new THREE.Vector3();
   private readonly camUp = new THREE.Vector3();
@@ -116,9 +139,13 @@ export class ConsoleRenderer {
   private readonly lightBuf = new Float32Array(36);
   private readonly skyBuf = new Float32Array(15);
   private readonly meshBuf = new Float32Array(30);
-  private readonly instBuf = new Float32Array(14);
+  /** The material, then the mesh's own place, which only VideoCore IV reads. */
+  private readonly instBuf = new Float32Array(30);
   private readonly unlitBuf = new Float32Array(22);
   private readonly mirrorBuf = new Float32Array(28);
+  private readonly shadowBuf = new Float32Array(17);
+  private readonly bindBuf = new Float32Array(32);
+  private readonly nodeTexBuf = new Float32Array(16);
 
   private readonly opaqueList: RenderItem[] = [];
   private readonly transparentList: RenderItem[] = [];
@@ -371,6 +398,32 @@ export class ConsoleRenderer {
     }
   }
 
+  /** A skinned mesh has a geometry of its own, which its bones move. */
+  private ensureSkin(mesh: THREE.SkinnedMesh): number {
+    const native = this.native;
+    const { skinIndex, skinWeight, position } = mesh.geometry.attributes as Record<string, THREE.BufferAttribute | undefined>;
+    if (!native?.setSkin || !native.setBones || !skinIndex || !skinWeight || !position || !mesh.skeleton) return this.ensureGeometry(mesh.geometry);
+    let id = this.geoCache.get(mesh.uuid)?.id;
+    if (id === undefined) {
+      const interleaved = new Float32Array(position.count * 16);
+      this.packGeometry(mesh.geometry, interleaved);
+      const index = mesh.geometry.getIndex();
+      id = native.createGeometry(interleaved, position.count, index ? new Uint32Array(index.array) : null);
+      const joints = new Uint16Array(position.count * 4), weights = new Float32Array(position.count * 4);
+      for (let i = 0; i < position.count; i++) for (let k = 0; k < 4; k++) {
+        joints[i * 4 + k] = skinIndex.getComponent(i, k);
+        weights[i * 4 + k] = skinWeight.getComponent(i, k);
+      }
+      native.setSkin(id, joints, weights);
+      this.geoCache.set(mesh.uuid, { id, posVersion: 0, colVersion: 0, vertCount: position.count, scratch: null, external: true });
+    }
+    mesh.skeleton.update();
+    this.bindBuf.set(mesh.bindMatrix.elements, 0);
+    this.bindBuf.set(mesh.bindMatrixInverse.elements, 16);
+    if (mesh.skeleton.boneMatrices) native.setBones(id, mesh.skeleton.boneMatrices as Float32Array, this.bindBuf);
+    return id;
+  }
+
   private ensureGeometry(geometry: THREE.BufferGeometry): number {
     if (!this.native) return 0;
     const cached = this.geoCache.get(geometry.uuid);
@@ -458,6 +511,7 @@ export class ConsoleRenderer {
     object: THREE.Object3D,
     outColor: Float32Array,
     outOffset: number,
+    nodes: ConsoleNodeBinding | null = null,
   ): { texId: number; mrTexId: number; emTexId: number; nrmTexId: number; flags: number } {
     const m = material as THREE.MeshPhysicalMaterial &
       THREE.MeshPhongMaterial &
@@ -465,7 +519,9 @@ export class ConsoleRenderer {
       THREE.MeshNormalMaterial;
 
     let r = 1, g = 1, b = 1;
-    if (m.color) {
+    const whole = nodes?.has("fragment") ?? false;
+    const colored = whole || (nodes?.has("color") ?? false);
+    if (m.color && !colored) {
       r = m.color.r;
       g = m.color.g;
       b = m.color.b;
@@ -473,7 +529,7 @@ export class ConsoleRenderer {
     const opacity = typeof m.opacity === "number" ? m.opacity : 1.0;
 
     let er = 0, eg = 0, eb = 0;
-    if (m.emissive) {
+    if (m.emissive && !whole && !nodes?.has("emissive")) {
       const ei = typeof m.emissiveIntensity === "number" ? m.emissiveIntensity : 1.0;
       er = m.emissive.r * ei;
       eg = m.emissive.g * ei;
@@ -486,24 +542,27 @@ export class ConsoleRenderer {
     let unlit = false;
     let normalVis = false;
 
-    if ((material as THREE.MeshNormalMaterial).isMeshNormalMaterial) {
+    /* A node material is of the same kind under another name. */
+    const kind = material as unknown as Record<string, unknown>;
+    const is = (name: string): boolean => kind[`isMesh${name}Material`] === true || kind[`isMesh${name}NodeMaterial`] === true;
+    if (is("Normal")) {
       normalVis = true;
-    } else if ((material as THREE.MeshBasicMaterial).isMeshBasicMaterial) {
+    } else if (is("Basic") || whole) {
       unlit = true;
-    } else if ((material as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+    } else if (is("Standard")) {
       roughness = typeof m.roughness === "number" ? m.roughness : 0.5;
       metalness = typeof m.metalness === "number" ? m.metalness : 0.0;
       envInt = typeof m.envMapIntensity === "number" ? m.envMapIntensity : 1.0;
-      if ((material as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial && m.clearcoat) {
+      if (is("Physical") && m.clearcoat) {
         roughness = Math.max(0.06, roughness * (1.0 - m.clearcoat * 0.45));
         envInt *= 1.0 + m.clearcoat * 0.45;
       }
-    } else if ((material as THREE.MeshPhongMaterial).isMeshPhongMaterial) {
+    } else if (is("Phong")) {
       const shine = typeof m.shininess === "number" ? m.shininess : 30;
       roughness = Math.max(0.08, Math.min(0.92, Math.sqrt(2.0 / (shine + 2.0))));
       metalness = 0.15;
       envInt = 0.65;
-    } else if ((material as THREE.MeshLambertMaterial).isMeshLambertMaterial) {
+    } else if (is("Lambert")) {
       roughness = 0.92;
       metalness = 0.0;
       envInt = 0.15;
@@ -516,7 +575,7 @@ export class ConsoleRenderer {
     let emTexId = 0;
     let nrmTexId = 0;
     let repX = 1, repY = 1, offX = 0, offY = 0;
-    if (m.map) {
+    if (m.map && !colored) {
       texId = this.ensureTexture(m.map);
       repX = m.map.repeat.x;
       repY = m.map.repeat.y;
@@ -524,14 +583,14 @@ export class ConsoleRenderer {
       offY = m.map.offset.y;
     }
     const mrMap = m.metalnessMap || m.roughnessMap;
-    if (mrMap) mrTexId = this.ensureTexture(mrMap);
-    if (m.emissiveMap) emTexId = this.ensureTexture(m.emissiveMap);
-    if (m.normalMap) nrmTexId = this.ensureTexture(m.normalMap);
+    if (mrMap && !whole && !(nodes?.has("roughness") && nodes.has("metalness"))) mrTexId = this.ensureTexture(mrMap);
+    if (m.emissiveMap && !whole && !nodes?.has("emissive")) emTexId = this.ensureTexture(m.emissiveMap);
+    if (m.normalMap && !whole && !nodes?.has("normal")) nrmTexId = this.ensureTexture(m.normalMap);
 
     outColor[outOffset + 0] = r;
     outColor[outOffset + 1] = g;
     outColor[outOffset + 2] = b;
-    outColor[outOffset + 3] = opacity;
+    outColor[outOffset + 3] = whole || nodes?.has("opacity") ? 1 : opacity;
     outColor[outOffset + 4] = er;
     outColor[outOffset + 5] = eg;
     outColor[outOffset + 6] = eb;
@@ -554,6 +613,11 @@ export class ConsoleRenderer {
     if (object.userData?.rsxReflectable !== false) flags |= FLAG_REFLECTABLE;
     if (unlit) flags |= FLAG_UNLIT;
     if (normalVis) flags |= FLAG_NORMAL_VIS;
+    if (this.isHardwareVC4) {
+      if (nodes?.moves || !object.frustumCulled) flags |= FLAG_UNCULLED;
+      if (object.castShadow) flags |= FLAG_CASTS;
+      if (object.receiveShadow) flags |= FLAG_RECEIVES;
+    }
     if (object.userData?.rsxShader === "earth") flags |= FLAG_EARTH;
     else if (object.userData?.rsxShader === "atmo") flags |= FLAG_ATMO;
 
@@ -613,10 +677,13 @@ export class ConsoleRenderer {
     this.camBuf[30] = this.toneMappingExposure;
     native.setCamera(this.camBuf);
 
+    this.nodeMaterials?.begin(scene, camera);
+
     /* 3. Extract lights, meshes, instanced meshes, points & lines from scene graph. */
     let dirDirX = 0.55, dirDirY = 0.72, dirDirZ = 0.42;
     let dirColR = 0, dirColG = 0, dirColB = 0;
     let bestDirScore = -1;
+    let sun = null as THREE.DirectionalLight | null;
     let ptCount = 0;
     let hemiSkyR = 0.08, hemiSkyG = 0.10, hemiSkyB = 0.14;
     let hemiGndR = 0.04, hemiGndG = 0.04, hemiGndB = 0.06;
@@ -638,6 +705,7 @@ export class ConsoleRenderer {
         const score = dl.intensity * (dl.color.r + dl.color.g + dl.color.b);
         if (score > bestDirScore) {
           bestDirScore = score;
+          sun = dl;
           this.tmpVec.setFromMatrixPosition(dl.matrixWorld);
           if (dl.target) {
             dl.target.updateMatrixWorld(false);
@@ -738,6 +806,18 @@ export class ConsoleRenderer {
     this.lightBuf[34] = hemiGndG;
     this.lightBuf[35] = hemiGndB;
     native.setLights(this.lightBuf);
+    if (native.setShadow) {
+      if (sun?.castShadow) {
+        const { shadow } = sun, view = shadow.camera as THREE.OrthographicCamera;
+        shadow.updateMatrices(sun);
+        this.shadowProj.multiplyMatrices(view.projectionMatrix, view.matrixWorldInverse);
+        this.shadowBuf.set(this.shadowProj.elements, 0);
+        this.shadowBuf[16] = (view.right - view.left) / view.zoom;
+        native.setShadow(this.shadowBuf);
+      } else {
+        native.setShadow();
+      }
+    }
 
     /* 4. Atmospheric Sky Dome & Fog & Environment Map. */
     if (this.skyConfig && this.skyConfig.enabled) {
@@ -852,15 +932,17 @@ export class ConsoleRenderer {
   private submitMeshItem(item: RenderItem): void {
     const native = this.native!;
     const mesh = item.object as THREE.Mesh;
-    const geoId = this.ensureGeometry(mesh.geometry);
+    const geoId = (mesh as THREE.SkinnedMesh).isSkinnedMesh ? this.ensureSkin(mesh as THREE.SkinnedMesh) : this.ensureGeometry(mesh.geometry);
     if (geoId === 0) return;
+    const nodes = this.bindNodes(item.material, mesh);
 
     if ((mesh as THREE.InstancedMesh).isInstancedMesh) {
       const im = mesh as THREE.InstancedMesh;
       if (im.count <= 0) return;
-      const { texId, flags } = this.extractMaterialParams(item.material, im, this.instBuf, 0);
+      const { texId, flags } = this.extractMaterialParams(item.material, im, this.instBuf, 0, nodes);
       const mats = im.instanceMatrix.array as Float32Array;
       const cols = im.instanceColor ? (im.instanceColor.array as Float32Array) : null;
+      this.instBuf.set(im.matrixWorld.elements, 14);
       native.drawInstanced(geoId, texId, mats, cols, im.count, this.instBuf, flags);
       return;
     }
@@ -871,8 +953,22 @@ export class ConsoleRenderer {
       mesh,
       this.meshBuf,
       16,
+      nodes,
     );
     native.drawMesh(geoId, texId, this.meshBuf, flags, mrTexId, emTexId, nrmTexId);
+  }
+
+  /** Tells the backend what the item's node material reads, if it is one. */
+  private bindNodes(material: THREE.Material, object: THREE.Object3D): ConsoleNodeBinding | null {
+    const native = this.native!;
+    const nodes = native.setNodes ? (this.nodeMaterials?.bind(material, object) ?? null) : null;
+    if (!nodes) return null;
+    nodes.textures.forEach(({ texture, normal }, n) => {
+      this.nodeTexBuf[n * 2] = this.ensureTexture(texture);
+      this.nodeTexBuf[n * 2 + 1] = normal ? 1 : 0;
+    });
+    native.setNodes!(nodes.digest, nodes.values, this.nodeTexBuf.subarray(0, nodes.textures.length * 2));
+    return nodes;
   }
 
   private submitUnlitItem(item: RenderItem): void {
@@ -880,21 +976,23 @@ export class ConsoleRenderer {
     const obj = item.object as THREE.Points | THREE.Line;
     const geoId = this.ensureGeometry(obj.geometry);
     if (geoId === 0) return;
+    const nodes = this.bindNodes(item.material, obj);
 
     const mat = item.material as THREE.PointsMaterial & THREE.LineBasicMaterial;
     let r = 1, g = 1, b = 1;
-    if (mat.color) {
+    if (mat.color && !nodes?.has("color") && !nodes?.has("fragment")) {
       r = mat.color.r;
       g = mat.color.g;
       b = mat.color.b;
     }
-    const opacity = typeof mat.opacity === "number" ? mat.opacity : 1.0;
+    const opacity = typeof mat.opacity === "number" && !nodes?.has("opacity") ? mat.opacity : 1.0;
 
     let prim = PRIM_POINTS;
     let pointSize = 4.0;
     let attenScale = 0.0;
     let flags = FLAG_DEPTH_TEST | FLAG_DOUBLE_SIDED;
     if (mat.depthWrite) flags |= FLAG_DEPTH_WRITE;
+    if (nodes?.moves) flags |= FLAG_UNCULLED;
     if (mat.blending === THREE.AdditiveBlending) flags |= FLAG_ADDITIVE;
     else if (mat.transparent || opacity < 0.999) flags |= FLAG_TRANSPARENT;
 
