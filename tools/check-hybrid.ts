@@ -328,7 +328,7 @@ if (!log.includes("hardware ray queries: true")) {
     assert.match(log,pass);
     return log;
   }
-  function equivalent(a: string, b: string, mean = 0.01) {
+  function equivalent(a: string, b: string, mean = 0.01, limit = 2) {
     const x = PNG.sync.read(readFileSync(file(a))), y = PNG.sync.read(readFileSync(file(b)));
     assert.deepEqual([x.width,x.height],[y.width,y.height]);
     let peak = 0, total = 0;
@@ -337,7 +337,7 @@ if (!log.includes("hardware ray queries: true")) {
       peak = Math.max(peak,d);
       total += d;
     }
-    assert.ok(peak <= 2 && total/x.data.length < mean,a+" vs "+b+" peak "+peak+" sum "+total);
+    assert.ok(peak <= limit && total/x.data.length < mean,a+" vs "+b+" peak "+peak+" sum "+total);
   }
   /** The noise of a capture: its root mean square difference from a clean one. */
   function noise(a: string, clean: string) {
@@ -826,6 +826,8 @@ if (!log.includes("hardware ray queries: true")) {
     }
     const lit=pick("lit"), gain=pick("gain"), area=pick("area");
     const direct=pick("direct"), narrow=pick("narrow"), back=pick("back");
+    const [dim,soon,bright]=["dim","soon","bright"].map(name=>pick("private-"+name)(106)[0]) as [number,number,number];
+    assert.ok(bright-dim>40 && Math.abs(soon-bright)<8,"a changed light of one material in a reflection "+[dim,soon,bright]);
     for(const x of [106,320,534]) for(const y of [100,300]){
       const ref=direct(640-x,y);
       assert.ok(lit(x,y).every((v,k)=>Math.abs(v-ref[k])<9),"direct versus mirrored light at "+[x,y]);
@@ -873,7 +875,8 @@ if (!log.includes("hardware ray queries: true")) {
     assert.ok(red > 80 && red > 2 * mean("budget-22", 1));
     assert.ok(mean("budget-12") < 5 && mean("budget-21") < 5);
     assert.ok(mean("metal") > 2 * Math.max(mean("sheltered"), mean("dim")));
-    equivalent("reflected-metal", "reflected-restored");
+    // The rays reach the radiance cache in another order each time.
+    equivalent("reflected-metal", "reflected-restored", 0.001, 4);
     // In the reverse scene a white wall receives colour from the metal.
     assert.ok(mean("white-2") > mean("white-1") + 40);
     assert.ok(Math.abs(mean("white-probes") / mean("white-2") - 1) < 0.15);
@@ -1286,9 +1289,10 @@ if (!log.includes("hardware ray queries: true")) {
     const error=(a:PNG,b:PNG)=>reflectionError(a,b,false);
     const reference=image("reference");
     const cold=error(image("cold"),reference), edit=error(image("edit"),reference);
-    const stable=error(image("still"),image("steady"));
-    console.log("[hybrid] reflected animation",method,{cold,edit,stable});
-    assert.ok(cold>0 && edit<cold*1.5 && stable<cold*.3,"stale reflection or loss of temporal stability");
+    const stable=error(image("still"),image("steady")), late=error(image("late"),reference), stale=error(image("still"),reference);
+    console.log("[hybrid] reflected animation",method,{stale,cold,edit,late,stable});
+    // Beside an edge, some of the past fits the surroundings for a few frames.
+    assert.ok(cold>0 && edit<stale*.4 && late<cold*1.3 && stable<cold*.3,"stale reflection or loss of temporal stability");
   }
   await runFixture("reflection-history", /reflection history checks passed/);
   const linear = (v: number) => v <= 10 ? v / (255 * 12.92) : ((v / 255 + 0.055) / 1.055) ** 2.4;
@@ -1417,9 +1421,10 @@ if (!log.includes("hardware ray queries: true")) {
   const noisy = redError(coldGloss,referenceGloss), filtered = redError(warmGloss,referenceGloss);
   console.log("[hybrid] glossy temporal change",initial,settled,"reference error",noisy,filtered);
   const shared = glossy("shared-13");
-  console.log("[hybrid] shared history temporal change",redError(glossy("shared-12"),shared),
+  console.log("[hybrid] temporal change without the filter",redError(glossy("shared-12"),shared),
     "reference error",redError(shared,referenceGloss));
-  assert.ok(initial > 1 && settled < initial * 0.5, "rough reflection did not stabilize");
+  // Against the noise of a single frame. The change between the first two is no measure of it: a better start makes that smaller.
+  assert.ok(initial > 1 && settled < noisy * 0.4, "rough reflection did not stabilize");
   assert.ok(noisy > 1 && filtered < noisy * 0.75, "lost energy or detail in rough reflection");
   for (const name of ["glossy-dark","glossy-off"]) {
     assert.deepEqual(lit(name,2),[0,0],"residual light after source went dark");
@@ -1480,7 +1485,9 @@ if (!log.includes("hardware ray queries: true")) {
     for (const [i, path] of paths.entries()) {
       const data = PNG.sync.read(readFileSync(path)).data;
       if (readThrough) baseline.push(data);
-      else assert.ok(data.equals(baseline[i]), mode + " instance mismatch at frame " + i);
+      else if (mode === "tracked") assert.ok(data.equals(baseline[i]), mode + " instance mismatch at frame " + i);
+      // Every pipeline rounds the depth in its own way, and a history can carry that to the next level of a pixel.
+      else assert.ok(data.every((v, k) => Math.abs(v - baseline[i][k]) <= 1), mode + " instance mismatch at frame " + i);
     }
   }
   console.log("[hybrid] Recomputed, retained, meshlet and visibility buffer instance images match for", frames, "frames");

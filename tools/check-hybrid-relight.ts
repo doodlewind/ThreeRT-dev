@@ -79,7 +79,7 @@ async function capture(app:string,name:string,fixture:"room"|"glass"|"turn"|"fur
     const checkpoints=log.split("\n").filter(line=>line.includes("[log] room ")).map(line=>JSON.parse(line.slice(line.indexOf("{"))));
     assert.equal(checkpoints.length,36);
     assert.ok(checkpoints.every(row=>row.cacheBytes>0));
-    assert.ok(checkpoints[3].age>1 && checkpoints[3].regions===1,"A local switch discarded distant history");
+    assert.ok(checkpoints.slice(1).every(row=>row.age>1),"A lamp took the history of the view");
     assert.ok(checkpoints[7].moving>0,"The occluder did not move");
   }
   return Array.from({length:count},(_,i)=>PNG.sync.read(readFileSync(join(directory,String(i).padStart(2,"0")+".png"))));

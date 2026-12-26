@@ -73,12 +73,12 @@ export function variantKey(variant: VisibilityVariant) {
 }
 
 export function signalSources(variant: VisibilityVariant, indirect: boolean): SignalSources {
-  const { screenProbes, reflectionDenoising, occlusion, interleavedAO, interleavedGI } = variant, rays = screenProbes ? "probes" : "rays";
+  const { screenProbes, occlusion, interleavedAO, interleavedGI } = variant, rays = screenProbes ? "probes" : "rays";
   return {
     // With the light, these rays see how open the sky is, and not only what is near.
     occlusion: interleavedGI ? "sky" : interleavedAO ? "sparse rays" : occlusion ? "rays" : undefined,
     diffuse: interleavedGI ? "sparse rays" : indirect ? rays : undefined,
-    reflections: indirect ? rays + (reflectionDenoising ? ", filtered" : "") : undefined,
+    reflections: indirect ? rays : undefined,
   };
 }
 

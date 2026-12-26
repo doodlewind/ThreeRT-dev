@@ -2,7 +2,6 @@
 // orbit or a fade can keep converging.
 import * as T from "three/webgpu";
 import { writeGradient } from "./environment.ts";
-import type { LightRegions } from "./relight.ts";
 import { isDistant, LightWriter } from "./lights.ts";
 import { Light } from "../view/light.ts";
 import type { ViewParams } from "../view/view.ts";
@@ -66,91 +65,75 @@ export class EmissionHistory {
   }
 }
 
-// Follows the light of the whole scene. In the distance everything lives on that of the sun and of the sky, and it takes
-// many frames until that light has made its way there. So a jump of either is worth a new start.
+type Lamp = { light: Light; frame: number; moved: boolean };
+
+const same = (a: Float32Array, b: Float32Array) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+
+// Follows the light of the whole scene. A change of one light says nothing about what the others do, so it takes no
+// history from them. In the distance everything lives on the light of the sun and of the sky, and it takes many frames
+// until that has made its way there. So a jump of either is worth a new start.
 export class LightHistory {
   /** The sun or the sky is four times as bright as in the last frame, or a quarter. */
   jumped = false;
+  /** Any lamp or panel is not as it was in the last frame. */
+  changed = false;
   private sun = 0;
   private sky = 0;
-  private readonly values: number[] = [];
-  private cursor = 0;
-  private cut = false;
-  private readonly light = Light.create();
-  writer?: LightWriter;
+  private frame = 0;
+  private readonly lamps = new Map<number, Lamp>();
+  private readonly now = Light.create();
+  writer = new LightWriter();
 
-  private vector(x: number, y: number, z: number, floor: number, relative = 0) {
-    const v = this.values;
-    const i = this.cursor;
-    if (!this.cut && i + 2 < v.length) {
-      this.cut = changed(x,y,z, v[i],v[i+1],v[i+2], floor,relative);
+  /** Whether the last frame has the shadow of a lamp from elsewhere, or had it reach another part of the scene. */
+  moved(light: T.Light) {
+    return this.lamps.get(light.id)?.moved ?? false;
+  }
+
+  private follow(light: T.PointLight | T.SpotLight | T.RectAreaLight) {
+    const { now, lamps, frame } = this, lamp = lamps.get(light.id);
+    if (lamp?.frame === frame) return;
+    if (light instanceof T.RectAreaLight) this.writer.area(light, now);
+    else this.writer.write(light, now);
+    if (!lamp) {
+      lamps.set(light.id, { light: Light.copy(now), frame, moved: false });
+      this.changed = true;
+      return;
     }
-    v[i] = x;
-    v[i + 1] = y;
-    v[i + 2] = z;
-    this.cursor += 3;
+    const last = lamp.light;
+    lamp.frame = frame;
+    lamp.moved = !same(now.position, last.position) || !same(now.direction, last.direction) || now.radius !== last.radius ||
+      now.range !== last.range || now.outerCone !== last.outerCone;
+    if (!lamp.moved && same(now.color, last.color) && now.decay === last.decay && now.innerCone === last.innerCone &&
+      now.shadow === last.shadow) return;
+    this.changed = true;
+    Light.set(last, now);
   }
 
-  // Use the same world-space light representation for primary shadows and
-  // secondary rays. The latter also see lamps outside the shadow slots.
-  private lamp(light: T.PointLight | T.SpotLight, data: Light) {
-    // One that is out can go wherever it wants.
-    const { color, position, direction, radius } = data;
-    const dark = color[0]**2 + color[1]**2 + color[2]**2 < 0.05**2;
-    this.vector(position[0], position[1], position[2], dark ? Infinity : 4);
-    this.vector(radius, 0, 0, dark ? Infinity : 0.005, 0.45);
-    this.vector(data.shadow, light.decay, 0, dark ? Infinity : 0.35);
-    // Zero is unlimited. A change between a finite range and zero is
-    // significant even when the scene is authored in very small units.
-    this.vector(light.distance, 0, 0, dark ? Infinity : 0, 0.45);
-    if (light instanceof T.SpotLight) {
-      this.vector(direction[0], direction[1], direction[2], dark ? Infinity : 0.35);
-      this.vector(light.angle, light.angle * (1-light.penumbra), 0, dark ? Infinity : 0.005, 0.35);
-    }
-  }
-
-  private panel(light: T.RectAreaLight) {
-    const { light: data } = this, { color, position, direction } = data;
-    (this.writer ??= new LightWriter()).area(light, data);
-    const dark = Math.hypot(color[0], color[1], color[2]) < 0.05;
-    this.vector(position[0], position[1], position[2], dark ? Infinity : 4);
-    // Half of the width and of the height tell the size, the direction and the roll.
-    this.vector(data.range, data.decay, data.outerCone, dark ? Infinity : 0.005, 0.45);
-    this.vector(direction[0], direction[1], direction[2], dark ? Infinity : 0.005, 0.45);
-  }
-
-  /** Says whether a lamp without an end, or one of the panels, is so different that all light has to start over. */
-  update(params: ViewParams, scene: T.Scene, selected: readonly T.Light[], lights = selected, regions?: LightRegions) {
-    // Writing an appended light grows the array in place. Compare with
-    // its size before this frame so additions invalidate history too.
-    const before = this.values.length;
-    this.cursor = 0;
-    this.cut = false;
+  /** With the lights of the scene, and those that cast the shadows of the view. A material can have some of its own. */
+  update(params: ViewParams, scene: T.Scene, lights: readonly T.Light[], shadows: readonly T.Light[] = lights) {
+    this.frame++;
+    this.changed = false;
     // What a surface gets from the brightest sun, and from all of the sky. The sky has pi times its radiance to give.
     let sun = 0, sky = scene.environment ? Math.PI * scene.environmentIntensity * Math.max(...params.environmentTint) : 0;
-    // Keep the comparison layout in scene order. Camera-dependent shadow
-    // routing must not change where a source's pose is compared.
     for (const light of lights) {
-      if (regions?.handles(light)) continue;
+      if (light instanceof T.PointLight || light instanceof T.SpotLight || light instanceof T.RectAreaLight) {
+        this.follow(light);
+        continue;
+      }
       const { color: c, intensity: k } = light, peak = k * Math.max(c.r,c.g,c.b);
-      if (isDistant(light)) { sun = Math.max(sun,peak); continue; }
-      const lamp = light instanceof T.PointLight || light instanceof T.SpotLight, panel = light instanceof T.RectAreaLight;
-      if (!lamp && !panel) { sky += peak; continue; }
-      if (this.values[this.cursor] !== light.id) this.cut = true;
-      this.values[this.cursor++] = light.id;
-      this.vector(c.r*k, c.g*k, c.b*k, lamp ? 0.5 : 0.05, 0.45);
-      if (panel) { this.panel(light); continue; }
-      const slot = selected.indexOf(light);
-      if (slot < 0) (this.writer ??= new LightWriter()).write(light, this.light);
-      this.lamp(light, slot < 0 ? this.light : params.lights[slot]);
+      if (isDistant(light)) sun = Math.max(sun,peak);
+      else sky += peak;
     }
-    if (before !== this.cursor) this.cut = true;
-    this.values.length = this.cursor;
+    for (const light of shadows) if (light instanceof T.PointLight || light instanceof T.SpotLight) this.follow(light);
+    for (const [id, lamp] of this.lamps) {
+      if (lamp.frame === this.frame) continue;
+      this.lamps.delete(id);
+      this.changed = true;
+    }
     // The last step of a sunset is as large as any in proportion. Nobody can see it, but a new start brings noise.
     const dark = 0.01 / params.exposure, jump = (a: number, b: number) => Math.max(a,b) > 4 * Math.max(Math.min(a,b),dark);
     this.jumped = jump(sun,this.sun) || jump(sky,this.sky);
     this.sun = sun;
     this.sky = sky;
-    return this.cut;
   }
 }

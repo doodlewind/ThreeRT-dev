@@ -49,29 +49,20 @@ test("cells are cleared for a new scene and once after each reset", () => {
   assert.equal(clears, 3);
 });
 
-test("animated lighting rejects stale history while all four subpixels keep rotating", () => {
+test("a light that flickers keeps the history while all four subpixels keep rotating", () => {
   const filter = new TemporalFilter({} as GPUDevice, 12);
-  const scene = new T.Scene(),
-    camera = new T.PerspectiveCamera();
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera(), lamp = new T.PointLight();
   const params = ViewParams.create();
-  const prepare = (lights: T.Light[] = []) => filter.prepare(params, scene, camera, null, lights);
+  const prepare = () => filter.prepare(params, scene, camera, null, [lamp]);
   const phases = new Set<number>();
   for (let i = 0; i < 4; i++) {
-    filter.invalidateLighting();
-    assert.equal(prepare(), 1);
-    assert.equal(params.hasHistory, 0);
+    lamp.intensity = i % 2 ? 0 : 50;
+    assert.equal(prepare(), i + 1);
+    assert.equal(params.hasHistory, Number(i > 0));
     assert.equal(params.frame, i);
     phases.add(params.phase);
   }
   assert.equal(phases.size, 4);
-  assert.equal(prepare(), 2);
-  assert.equal(params.hasHistory, 1);
-  const lamp = new T.PointLight(0xffffff, 5);
-  assert.equal(prepare([lamp]), 1);
-  assert.equal(params.hasHistory, 0);
-  assert.equal(params.frame, 5);
-  assert.equal(prepare(), 1);
-  assert.equal(params.frame, 6);
   filter.reset();
   assert.equal(prepare(), 1);
   assert.equal(params.frame, 0);

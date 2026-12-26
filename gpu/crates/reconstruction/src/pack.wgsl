@@ -29,11 +29,9 @@ fn signals(q: vec2u) -> Signals {
   let c = clamp(textureLoad(hdr,q,0).rgb,vec3f(0),vec3f(65504));
   let z = textureLoad(depth,q,0);
   let reversed = select(0.0, saturate(0.01 * (z + params.depth.x) / params.depth.y), z < 1.0);
-  let v = textureLoad(velocity,q,0);
-  // Age one includes ordinary changes in subpixel coverage at static
-  // edges. Let the provider test visibility with depth and motion. Only
-  // the explicit zero from a local lighting cut overrides its history.
-  return Signals(vec4f(c,1), reversed, v.xy, select(0.0,1.0,v.z == 0.0));
+  // The subpixel coverage of static edges changes all the time. Let the
+  // provider test visibility with depth and motion, and mark nothing.
+  return Signals(vec4f(c,1), reversed, textureLoad(velocity,q,0).xy, 0.0);
 }
 
 @fragment fn upscale(@builtin(position) p: vec4f) -> Signals {

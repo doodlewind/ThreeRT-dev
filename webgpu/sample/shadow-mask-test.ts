@@ -49,8 +49,8 @@ async function main() {
       key.position.set(-0.45 + i * 0.043, 0.15, 6);
       pass.render(scene, camera);
       const s = pass.stats;
-      if (!s.active || s.lights !== 3 || s.skippedMeshes || (i > 5 && !s.localLightRegions)) {
-        throw Error("Expected a moving finite light " + JSON.stringify(s));
+      if (!s.active || s.lights !== 3 || s.skippedMeshes) {
+        throw Error("Expected three lights " + JSON.stringify(s));
       }
       if (i === 10 || i === 19) {
         __native.sys.shot(__THREERT_SHOT_DIR__ + "/mask-" + (full ? "full-" : "culled-") + i + ".png");

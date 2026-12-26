@@ -174,9 +174,6 @@ test("a budget step transfers valid history but cuts and output resizes restart 
   assert.deepEqual(frame(),[960,false,1]);
   for (let i=1;i<11;i++) assert.deepEqual(frame(),[960,false,0]);
   assert.deepEqual(frame(),[720,true,0]);
-  temporal.invalidateLighting();
-  assert.deepEqual(frame(),[720,false,0],"invalid radiance does not discard the display view");
-  assert.equal(stats.historyFrames,1);
   camera.position.x += 10;
   assert.deepEqual(frame(),[720,false,1],"a camera cut invalidates both histories");
   size.set(640,360);

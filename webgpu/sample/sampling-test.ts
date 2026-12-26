@@ -92,8 +92,7 @@ async function main() {
   fullGrid.pass.dispose();
   const split = setup({reflectionDenoising:false});
   const splitCold = await split.draw(true);
-  check(!split.pass.stats.reflectionDenoisingBytes && await split.pass.readReflectionDebug("motion") === null,
-    "disabled filter retained history");
+  check(split.pass.stats.reflectionDenoisingBytes === pass.stats.reflectionDenoisingBytes, "the filter changed the history");
   check(JSON.stringify(splitCold) === JSON.stringify(cold), "the filter changed the per-pixel sampling budgets");
   shot("split");
   split.pass.dispose();
@@ -108,12 +107,12 @@ async function main() {
     const image = await pass.readReflectionDebug(view);
     check(image && image.pixels.length === first.pixels.length && image.pixels.every((v,i) => i%4 !== 3 || v === 255),
       "invalid reflection diagnostic " + view);
-    if (view === "history-age" || view === "confidence") check(has(image.pixels,v => v > 128), "cold " + view);
+    if (view === "history-age") check(has(image.pixels,v => v > 128), "cold " + view);
     if (view === "hit-distance") check(has(image.pixels,v => v > 0), "missing reflection hits");
     if (view === "ray-budget") check(has(image.pixels,v => v === 64), "missing single-sample budget");
   }
   pass.resetHistory();
-  check(await pass.readReflectionDebug("confidence") === null, "stale confidence after reset");
+  check(await pass.readReflectionDebug("variance") === null, "stale history after reset");
   await draw(true);
   const reset = await pass.readReflectionDebug("history-age");
   check(reset && reset.pixels.every((v,i) => v === first.pixels[i]), "stale age after reset");
@@ -235,10 +234,11 @@ async function main() {
   pass.dispose();
   check(await pass.readSamplingCounters() === null,"stale after dispose");
 
-  // A finite light can invalidate lighting without invalidating geometry.
-  // Only the covered pixels need to return to the full budget.
-  const lamp = new THREE.PointLight(0xffffff, 8, 40);
+  // No signal starts over because a lamp gets brighter. When it moves, its
+  // own shadow does, with the full budget. The others keep their history.
+  const lamp = new THREE.PointLight(0xffffff, 8);
   lamp.position.set(0, 2, 0);
+  lamp.castShadow = true;
   scene.add(lamp);
   const local = setup();
   await local.draw(true);
@@ -246,19 +246,16 @@ async function main() {
   const settled = await local.draw();
   check(settled.cold < settled.receivers / 10 && !full(settled), "local light never settled");
   lamp.intensity *= 3;
-  const changed = await local.draw();
-  check(local.pass.stats.localLightRegions === 1 && local.pass.stats.historyFrames > 1,
-    "finite light edit should leave the view history intact");
-  check(changed.cold === changed.receivers && full(changed),
-    "rejected lighting still used a reduced budget " + JSON.stringify(changed));
-  lamp.distance = 4;
-  await local.draw();
-  for (let i = 0; i < 4; i++) await local.draw();
-  lamp.intensity /= 3;
-  const patchLight = await local.draw();
-  check(patchLight.cold > 0 && patchLight.cold < patchLight.receivers && !full(patchLight),
-    "local lighting change reset unrelated receivers");
-  check(patchLight.aoRays >= patchLight.cold * defaults.aoSamples!, "cold receivers lost AO samples");
+  const brighter = await local.draw();
+  lamp.position.x += 0.1;
+  const moved = await local.draw();
+  const budgets = JSON.stringify([settled, brighter, moved]);
+  check(local.pass.stats.historyFrames > 1 && brighter.cold < brighter.receivers / 10 && moved.cold < moved.receivers / 10,
+    "a lamp took the history of its surroundings " + budgets);
+  check(brighter.shadowRays < brighter.shadowLimit / 2 && brighter.aoRays < brighter.aoLimit, "brightness counted for a shadow " + budgets);
+  check(moved.shadowRays > moved.shadowLimit / 2 && moved.shadowRays < moved.shadowLimit && moved.aoRays < moved.aoLimit,
+    "only the shadow of the lamp that moved has a new budget " + budgets);
+  console.log("sampling lamp", budgets);
   // Panning across the same glossy receiver preserves motion history,
   // but its old reflection can no longer represent the entire ray cell.
   const originalX = camera.position.x;

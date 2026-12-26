@@ -57,7 +57,7 @@ await renderer.setAnimationLoop(()=>{
     if (!s?.active || !s.tracedSky || s.lights!==11 || s.diffuseBounces!==2 || s.reflectionMode!=="hardware")
       throw Error("Incomplete lighting "+JSON.stringify(s));
     if(phase===0 || phase===Math.floor(stride*0.38) || phase===stride-2){
-      console.log("room",step,phase,JSON.stringify({age:s.historyFrames,regions:s.localLightRegions,cacheBytes:s.radianceCacheBytes,moving:s.movingInstances,x:room.project().x}));
+      console.log("room",step,phase,JSON.stringify({age:s.historyFrames,cacheBytes:s.radianceCacheBytes,moving:s.movingInstances,x:room.project().x}));
       const id=(step<10?"0":"")+step;
       __native.sys.shot(options.directory+"/"+id+(phase===stride-2?"":phase===0?"-start":"-move")+".png");
     }

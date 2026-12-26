@@ -106,7 +106,7 @@ fn budgetFlags(q: vec2i, speed: f32, info: vec4f, facing: f32, response: f32, me
     if (second) { flags |= SECOND_REFLECTION; }
     if (risk > 0.34 || (moved && !broad)) { flags |= FULL_REFLECTION; }
   }` : ""}
-  // Never reduce freshly uncovered, relit or moving receivers. Reprojection
+  // Never reduce freshly uncovered or moving receivers. Reprojection
   // bypasses this classifier entirely for rejected history. Keep the full
   // glossy budget for unstable highlights and material changes.
   if (params.rayBudgetLevel >= 1u && measured && speed < 0.5) {
@@ -130,107 +130,21 @@ fn budgetFlags(q: vec2i, speed: f32, info: vec4f, facing: f32, response: f32, me
 }
 `;
 
-export const reflectionAngular = /* wgsl */ `
-// Differentiate the homogeneous world position along depth. The
-// direction is independent of the depth origin, including orthographic
-// views and projection matrices stored relative to the far plane.
-fn historyRay(m: mat4x4f, uv: vec2f) -> vec3f {
-  let h = m * vec4f(uv * vec2f(2,-2) + vec2f(-1,1), 0, 1);
-  return normalize(m[2].xyz*h.w - h.xyz*m[2].w);
-}
-
-// How well does the new lobe cover the previous mirror direction?
-// Evaluate the GGX slope density relative to its peak. Use the
-// unnormalized half vector to avoid a singularity at grazing angles.
-fn lobeOverlap(incoming: vec3f, reflected: vec3f, n: vec3f, rough: f32) -> f32 {
-  let h = reflected - incoming;
-  let nh = dot(n,h);
-  let a = rough*rough;
-  let projected = nh*nh*a*a;
-  let tangent = max(0.0,dot(h,h)-nh*nh);
-  let ratio = projected/max(1e-12,projected+tangent);
-  return ratio*ratio;
-}
-`;
-
-// Reprojection has already validated depth, surface identity and the coarse
-// lobe threshold. Compare small shading changes with the local material
-// variation before carrying a long reflection history into this pixel.
-const materialHistory = /* wgsl */ `
-fn lobeDelta2(n: vec3f, width: f32, tag: u32) -> vec2f {
-  let diff = n - decodeOct(unpack4x8snorm(tag >> 16u).xy);
-  let dw = width - f32((tag >> 8u) & 255u);
-  return vec2f(dot(diff,diff),dw*dw);
-}
-
-fn materialSupport(q: vec2i, size: vec2u, prev: vec4u, tag: u32) -> f32 {
-  if ((tag >> 8u) == (prev.w >> 8u)) { return 1.0; }
-  let width = f32((prev.w >> 8u) & 255u);
-  let n = decodeOct(unpack4x8snorm(prev.w >> 16u).xy);
-  let change = lobeDelta2(n,width,tag);
-  // Allow quantization noise and a wider cone for rough receivers.
-  let rough = (width-1.0)/253.0;
-  let floorN = max(0.03,0.25*rough*rough);
-  let floor2 = vec2f(floorN*floorN,9.0);
-  if (all(change <= floor2)) { return 1.0; }
-  let offsets = array<vec2i,4>(vec2i(-1,0),vec2i(1,0),vec2i(0,-1),vec2i(0,1));
-  let plane = historyPlane(q,size,prev.x,decodeOct(unpack2x16snorm(prev.y)));
-  var variance = vec2f(0);
-  var samples = 0.0;
-  for (var i = 0; i < 4; i++) {
-    let p = q + offsets[i];
-    if (any(p < vec2i(0)) || any(p >= vec2i(size))) { continue; }
-    let other = textureLoad(oldGuide,p,0);
-    if (shownId(other) != shownId(prev) || !sameReflection(other.w,prev.w) ||
-        !onHistoryPlane(plane,offsets[i],prev.x,other.x)) { continue; }
-    variance += lobeDelta2(n,width,other.w);
-    samples += 1.0;
-  }
-  let error = change / (floor2 + variance / max(samples,1.0));
-  return 1.0 - smoothstep(1.0,9.0,max(error.x,error.y));
-}
-`;
-
 /** Where the last frame showed what a pixel reflects now. */
-export const mirrorHistoryWGSL = (guide: boolean, independent: boolean) => /* wgsl */ `
-${reflectionFootprint(guide,independent)}
-${guide && independent ? reflectionAngular : ""}
+export const mirrorHistoryWGSL = (guide: boolean) => /* wgsl */ `
+${reflectionFootprint(guide)}
 // Approximate a local mirror only when the old receiver is still visible
 // on the same surface. Curvature shortens the virtual image distance.
 // Motion of the reflected object itself still needs neighbourhood clamping.
-// xy is the validated sample, z the motion limit and w material confidence.
-fn mirrorHistory(p: vec2i, q: vec2i, size: vec2u, weight: f32, motion: vec2f) -> vec4f {
-  let speed = length(motion);
-  var fallback = vec4f(vec2f(q), min(weight,mix(0.96,0.28,saturate(speed / 4.0))),1.0);
-  if (weight <= 0.0 || params.reflectionRays == 0u) { return fallback; }
+// xy is the place, and z is one if there is one apart from that of the surface.
+fn mirrorHistory(p: vec2i, q: vec2i, size: vec2u, rough: f32, dist: f32) -> vec3f {
+  // Beyond this width the direction of a lobe says less about its light than its surface does.
+  if (rough > 0.6 || !(dist > 0.0 && dist < 65504.0)) { return vec3f(0); }
   let attr = textureLoad(normals,p,0);
   let row = movementAt(attr);
   ${guide ? `let surface = textureLoad(reflectionSurface,p,0);
   let tag = reflectionTag(surface);
-  let oldReceiver = textureLoad(oldGuide,q,0);
-  if (!sameReflection(tag,oldReceiver.w)) { return vec4f(vec2f(q),0.0,0.0); }
-  ${independent ? "fallback.w = materialSupport(q,size,oldReceiver,tag);" : ""}
-  let lobe = resolvedLobe(surface,vec4f(decodeOct(attr.xy),row.info.y));${independent ? `
-  // A camera pan can move a valid receiver many pixels without
-  // changing the viewing direction at the surface. Only relax the
-  // speed limit after depth, material and normal validation.
-  if (lobe.w > 0.08 && surface.z > 0.0 && fallback.z < weight) {
-    let pixel = vec2f(p)+0.5;
-    let prior = pixel+motion+params.jitter-params.previousJitter;
-    let now = historyRay(params.worldFromClip,pixel/vec2f(size));
-    let before = historyRay(params.previousWorldFromClip,prior/vec2f(size));
-    let encoded = oldReceiver.w >> 16u;
-    let normal = select(decodeOct(unpack4x8snorm(encoded).xy),lobe.xyz,(tag >> 16u) == encoded);
-    let overlap = lobeOverlap(now,reflect(before,normal),lobe.xyz,lobe.w);
-    fallback.z = mix(fallback.z,weight,overlap*smoothstep(0.08,0.20,lobe.w));
-  }` : ""}` : ""}
-  let rough = ${guide ? "lobe.w" : "row.info.y"};
-  if (rough < 0.0 || rough > 0.20) { return fallback; }
-  let dist = textureLoad(specularIn,p,0).a;
-  // A clear miss on a mirror must not leave a former hit on screen. On a
-  // broad lobe individual misses are common even for a static reflector.
-  if (dist <= 0.0 && rough <= MIRROR_WIDTH) { return vec4f(vec2f(q),0.0,0.0); }
-  if (!(dist > 0.0 && dist < 65504.0)) { return fallback; }
+  let lobe = resolvedLobe(surface,vec4f(decodeOct(attr.xy),row.info.y));` : ""}
   let n = ${guide ? "lobe.xyz" : "decodeOct(attr.xy)"};
   let visible = unproject(p,size,textureLoad(depth,p,0));
   let dir = normalize(visible.xyz * params.perspective - params.eye);
@@ -239,7 +153,7 @@ fn mirrorHistory(p: vec2i, q: vec2i, size: vec2u, weight: f32, motion: vec2f) ->
   let pixel = 2.0 * abs(visible.w) * length(params.worldFromClip[0].xyz) / f32(size.x);
   let right = textureLoad(normals,min(p+vec2i(1,0),vec2i(size)-1),0);
   let down = textureLoad(normals,min(p+vec2i(0,1),vec2i(size)-1),0);
-  if (rowId(right) != rowId(attr) || rowId(down) != rowId(attr)) { return fallback; }
+  if (rowId(right) != rowId(attr) || rowId(down) != rowId(attr)) { return vec3f(0); }
   ${guide ? `let nr = reflectionLobe(min(p+vec2i(1,0),vec2i(size)-1),vec4f(decodeOct(right.xy),0)).xyz;
   let nd = reflectionLobe(min(p+vec2i(0,1),vec2i(size)-1),vec4f(decodeOct(down.xy),0)).xyz;` :
   `let nr = decodeOct(right.xy);
@@ -248,28 +162,25 @@ fn mirrorHistory(p: vec2i, q: vec2i, size: vec2u, weight: f32, motion: vec2f) ->
   let virtualDist = virtual_distance(dist,curvature,dot(n,-dir));
   let image = virtual_image(visible.xyz,dir,virtualDist,n,prev-visible.xyz);
   let clip = params.previousClipFromWorld * vec4f(image,1.0);
-  if (clip.w <= 0.0) { return fallback; }
+  if (clip.w <= 0.0) { return vec3f(0); }
   let coord = (clip.xy / clip.w * vec2f(0.5,-0.5) + 0.5) * vec2f(size);
   let parallax = length(coord - (vec2f(q)+0.5));
-  if (parallax < 0.05) { return fallback; }
+  if (parallax < 0.05) { return vec3f(0); }
   let candidate = vec2i(floor(coord));
-  if (any(candidate < vec2i(0)) || any(candidate >= vec2i(size))) { return fallback; }
+  if (any(candidate < vec2i(0)) || any(candidate >= vec2i(size))) { return vec3f(0); }
   let guide = textureLoad(oldGuide,candidate,0);
-  ${guide ? "if (!sameReflection(tag,guide.w)) { return fallback; }" : ""}
-  if (shownId(guide) != u32(row.info.x) || dot(decodeOct(attr.xy),decodeOct(unpack2x16snorm(guide.y))) < 0.96) { return fallback; }
+  ${guide ? "if (!sameReflection(tag,guide.w)) { return vec3f(0); }" : ""}
+  if (shownId(guide) != u32(row.info.x) || dot(decodeOct(attr.xy),decodeOct(unpack2x16snorm(guide.y))) < 0.96) { return vec3f(0); }
   let uv = (vec2f(candidate)+0.5) / vec2f(size);
   let old = worldFromDepth(params.previousWorldFromClip,uv,bitcast<f32>(guide.x));
-  if (abs(dot(old.xyz/old.w-prev,decodeOct(attr.xy))) > max(0.0005, pixel * 2.0)) { return fallback; }
+  if (abs(dot(old.xyz/old.w-prev,decodeOct(attr.xy))) > max(0.0005, pixel * 2.0)) { return vec3f(0); }
   let prevDist = textureLoad(previousSpecular,candidate,0).a;
-  if (abs(prevDist-dist) > max(0.2*dist,pixel*4.0)) { return fallback; }
-  // The mirror itself can move several pixels while the reflected object
-  // hardly moves. Limit history using motion of the validated virtual image.
-  let shift = length(coord - (vec2f(p)+0.5));
-  return vec4f(coord-0.5, min(weight,mix(0.96,0.28,saturate(shift/6.0))),fallback.w);
+  if (abs(prevDist-dist) > max(0.2*dist,pixel*4.0)) { return vec3f(0); }
+  return vec3f(coord-0.5,1.0);
 }
 `;
 
-export const reflectionFootprint = (guide:boolean, independent:boolean) => /* wgsl */ `
+export const reflectionFootprint = (guide: boolean) => /* wgsl */ `
 // A single mesh can have parallel faces at different depths. Transform
 // the old receiver plane once so each tap only needs a dot product with
 // its pixel and device-depth offsets. Coplanar slopes cancel exactly.
@@ -288,8 +199,6 @@ fn onHistoryPlane(plane: vec4f, offset: vec2i, centre: u32, tap: u32) -> bool {
   let delta = vec3f(vec2f(offset),bitcast<f32>(tap)-bitcast<f32>(centre));
   return abs(dot(plane.xyz,delta)) <= plane.w;
 }
-
-${guide && independent ? materialHistory : ""}
 
 // Repeatedly rounding subpixel image motion biases a pan in one direction.
 // Renormalize around the validated texel. A neighbouring receiver or a
