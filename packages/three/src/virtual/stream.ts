@@ -1,9 +1,10 @@
 // Keeps on the GPU what the camera can resolve. Every mesh is resident up to one of the steps of its file, the first
 // always is while the mesh is known. The store finds the step each mesh needs so that no error it draws exceeds a
 // pixel, now and where the camera will be shortly, reads the files in the order of how much a mesh is off, and gives up
-// detail that has gone out of reach only when memory is needed.
+// detail that has gone out of reach only when memory is needed. A step is read and uploaded once: the vertices that are
+// there stay where they are, the triangles are moved by the GPU, and to give up detail is to forget the end of a mesh.
 import * as THREE from "three/webgpu";
-import { CHUNK_FLOATS, CLUSTER_TRIANGLES, createPacked, readStep, writeCluster, VERTEX_BYTES, type MeshData, type MeshRecord, type Packed, type PackIndex } from "./format.ts";
+import { CHUNK_FLOATS, CLUSTER_TRIANGLES, createPacked, readStep, ROOT, writeCluster, VERTEX_BYTES, type MeshData, type MeshRecord, type Packed, type PackIndex } from "./format.ts";
 import { VirtualGeometry, type Resident } from "./geometry.ts";
 import { BUCKETS, bucketOf, sizeOf } from "./buckets.ts";
 import { VirtualGeometryPipeline, type VirtualPipelineOptions } from "./pipeline.ts";
@@ -48,6 +49,7 @@ type State = {
   distance: number;
   /** World size of one unit of the mesh, the largest of its placements. */
   scale: number;
+  errorScale: number;
   /** 0 in the picture, 1 well beside it. */
   beside: number;
   wanted: number;
@@ -56,7 +58,16 @@ type State = {
   checked: number;
   waiting?: (() => void)[];
 };
-type Job = { state: State; steps: number; bytes?: Uint8Array; packed?: Packed; step: number; at: number; /** Vertices on the GPU. */ sent: number; vertices: Range[]; clusterBase: number; size: number; over?: boolean; phase: "unpack" | "write"; order?: Uint32Array; bands?: Resident["lodOffsetValues"] };
+/** Brings a mesh from `from` steps to `steps`. */
+type Job = {
+  state: State; from: number; steps: number; bytes?: Uint8Array; packed?: Packed; step: number; phase: "unpack" | "write"; size: number; over?: boolean;
+  /** What it adds, and how much of that is on the GPU. */
+  vertices: Range[]; sent: number; clusters: number; at: number;
+  /** Where the clusters of the whole mesh will be, the new ones first. `inPlace`: right before those that are there. */
+  clusterBase: number; inPlace: boolean;
+};
+/** What a mesh was drawn as until now, and what of its memory is free once no frame draws it. */
+type Retired = { resident: Resident; vertices: readonly Range[]; clusterBase: number; clusters: number };
 
 export type VirtualStats = {
   meshes: number; resident: number; triangles: number; clusters: number;
@@ -74,7 +85,9 @@ export type VirtualStats = {
 
 const inverse = new THREE.Matrix4(), point = new THREE.Vector3();
 const eyes = [new THREE.Vector3(), new THREE.Vector3()], local = [new THREE.Vector3(), new THREE.Vector3()];
-const PER_CLUSTER = CLUSTER_TRIANGLES * 12;
+const PER_CLUSTER = CLUSTER_TRIANGLES * 12, SPAN = 512;
+/** What `writeBuffer` copies from. */
+const corners = new Uint32Array(SPAN * CLUSTER_TRIANGLES * 3);
 
 export class VirtualStore {
   readonly pool: VirtualPool;
@@ -88,7 +101,7 @@ export class VirtualStore {
   uploadMiB: number;
   private readonly states = new Map<VirtualGeometry, State>();
   private readonly jobs: Job[] = [];
-  private readonly retired: Resident[] = [];
+  private readonly retired: Retired[] = [];
   /** Bytes that are on their way, or here and not yet on the GPU. */
   private flying = 0;
   /** By how much memory is short, and what of it the picture and the things beside it bear. */
@@ -119,10 +132,11 @@ export class VirtualStore {
     this.uploadMiB = uploadMiB;
   }
 
-  /** A mesh of a pack. `proxy` is what rays meet and what is drawn nowhere: a cut of the same mesh. */
-  geometry(record: MeshRecord, read: ReadRange, proxy: MeshData & { color?: Float32Array }) {
+  /** A mesh of a pack. `proxy` is what rays meet and what is drawn nowhere: a cut of the same mesh. `errorScale`: what
+   *  its errors count for. In a crown of leaves nobody sees that each is a few pixels off: with 0.4 there are far fewer. */
+  geometry(record: MeshRecord, read: ReadRange, proxy: MeshData & { color?: Float32Array }, { errorScale = 1 }: { errorScale?: number } = {}) {
     const g = new VirtualGeometry(record, proxy);
-    this.states.set(g, { geometry: g, read, meshes: new Set(), distance: Infinity, scale: 1, beside: 0, wanted: 1, loading: 0, failures: 0, checked: -1 });
+    this.states.set(g, { geometry: g, read, meshes: new Set(), distance: Infinity, scale: 1, errorScale, beside: 0, wanted: 1, loading: 0, failures: 0, checked: -1 });
     return g;
   }
 
@@ -142,7 +156,8 @@ export class VirtualStore {
 
   /** Frees a mesh's memory for good. */
   forget(g: VirtualGeometry) {
-    if (g.resident) this.retired.push(g.resident);
+    const r = g.resident;
+    if (r) this.retired.push({ resident: r, vertices: r.vertices, clusterBase: r.clusterBase, clusters: r.chunkCount });
     g.resident = undefined;
     this.states.delete(g);
     g.dispose();
@@ -198,7 +213,7 @@ export class VirtualStore {
   }
 
   /** Pixels that an error of a mesh covers; beside the picture they count for less. */
-  private seen(s: State, error: number, pixels: number) { return s.distance === Infinity ? 0 : error * s.scale * pixels / (Math.max(s.distance, 0.05) * (1 + s.beside * (this.aside - 1))); }
+  private seen(s: State, error: number, pixels: number) { return s.distance === Infinity ? 0 : error * s.errorScale * s.scale * pixels / (Math.max(s.distance, 0.05) * (1 + s.beside * (this.aside - 1))); }
   /** By what factor a distance counts for more at a place, for those who give `nearest`: 1 in the picture. */
   away(center: THREE.Vector3, radius: number) { return 1 + this.view.beside(center, radius) * (this.aside - 1); }
 
@@ -309,34 +324,38 @@ export class VirtualStore {
       if (this.flying >= this.inFlight) break;
       // Not all at once where the mesh is far off its target: a part of it is on screen much sooner.
       const have = s.geometry.resident?.steps ?? 0, steps = Math.min(s.wanted, have ? have + 2 : 1), last = s.geometry.record.steps[steps - 1];
-      if (this.room(last.vertices, last.clusters)) this.fetch(s, steps, last.offset + last.bytes);
-      else { clusters += last.clusters; vertices += last.vertices; }
+      if (!this.fetch(s, have, steps)) { clusters += last.clusters; vertices += last.vertices - (have ? s.geometry.record.steps[have - 1].vertices : 0); }
     }
-    if (clusters) this.relieve(pixels, vertices, clusters);
+    if (clusters) this.relieve(vertices, clusters);
     this.stats.loading = this.jobs.length;
   }
 
   /** How much the picture lacks without a mesh, or with it as it is: first what there is nothing of, from near to far. */
   private lack(s: State, pixels: number) { const r = s.geometry.resident; return r ? Math.min(1e6, this.seen(s, r.error, pixels)) : 1e6 + 1e6 / (1 + s.distance); }
 
-  private fetch(s: State, steps: number, bytes: number) {
-    const last = s.geometry.record.steps[steps - 1];
-    const { vertices, clusters } = this.pool, great = last.clusters > clusters.size / 1024;
-    const job: Job = { state: s, steps, step: 0, at: 0, sent: 0, vertices: vertices.gather(last.vertices)!, clusterBase: great ? clusters.takeLast(last.clusters) : clusters.take(last.clusters), size: bytes, phase: "unpack" };
+  /** Asks for the steps after the first `from`. False if there is no room for them. */
+  private fetch(s: State, from: number, steps: number): boolean {
+    const { record, resident } = s.geometry, last = record.steps[steps - 1], had = from ? record.steps[from - 1] : undefined, { vertices, clusters } = this.pool;
+    const more = last.vertices - (had?.vertices ?? 0), add = last.clusters - (had?.clusters ?? 0), great = last.clusters > clusters.size / 1024;
+    if (vertices.free < more) return false;
+    const inPlace = !!resident && clusters.takeBefore(resident.clusterBase, add), clusterBase = inPlace ? resident!.clusterBase - add : great ? clusters.takeLast(last.clusters) : clusters.take(last.clusters);
+    if (clusterBase < 0) return false;
+    const offset = record.steps[from].offset, bytes = last.offset + last.bytes - offset;
+    const job: Job = { state: s, from, steps, step: from, at: 0, sent: 0, vertices: vertices.gather(more)!, clusters: add, clusterBase, inPlace, size: bytes, phase: "unpack" };
     s.loading = steps;
     this.flying += bytes;
     this.jobs.push(job);
     const fail = () => { if (job.over) return; this.cancel(job); s.failures++; };
     try {
-      const got = s.read(s.geometry.record.offset, bytes);
+      const got = s.read(record.offset + offset, bytes);
       if (got instanceof Uint8Array) { job.bytes = got; this.stats.readMiB += bytes / 2 ** 20; }
       else got.then(b => { job.bytes = b; this.stats.readMiB += bytes / 2 ** 20; }, fail);
     } catch { fail(); }
+    return true;
   }
   private cancel(job: Job) {
-    const last = job.state.geometry.record.steps[job.steps - 1];
     for (const r of job.vertices) this.pool.vertices.give(r.at, r.count);
-    this.pool.clusters.give(job.clusterBase, last.clusters);
+    this.pool.clusters.give(job.clusterBase, job.inPlace ? job.clusters : job.state.geometry.record.steps[job.steps - 1].clusters);
     this.end(job);
   }
   private end(job: Job) {
@@ -346,54 +365,68 @@ export class VirtualStore {
     job.state.loading = 0;
   }
 
-  private room(vertices: number, clusters: number) { return this.pool.vertices.free >= vertices && this.pool.clusters.longest >= clusters; }
-
   /** Drops the detail that is furthest beyond what its mesh needs, until there will be room for so many vertices and clusters. */
-  private relieve(pixels: number, vertices: number, clusters: number) {
+  private relieve(vertices: number, clusters: number) {
     const spare: { s: State; waste: number }[] = [];
     for (const s of this.states.values()) {
       const r = s.geometry.resident;
       if (!r || s.loading || r.steps <= s.wanted) continue;
       const { steps } = s.geometry.record;
-      spare.push({ s, waste: (steps[r.steps - 1].clusters - steps[s.wanted - 1].clusters) / (1 + this.seen(s, r.error, pixels) * 100) });
+      spare.push({ s, waste: (steps[r.steps - 1].clusters - steps[s.wanted - 1].clusters) / (1 + this.seen(s, r.error, this.pixels) * 100) });
     }
     spare.sort((a, b) => b.waste - a.waste);
+    // What stays of a mesh goes to the tables of the pipeline once more.
+    let bytes = this.uploadMiB * 2 ** 20;
     for (const { s } of spare) {
-      if ((vertices <= 0 && clusters <= 0) || this.flying >= this.inFlight) return;
+      if ((vertices <= 0 && clusters <= 0) || bytes <= 0) return;
       const { steps } = s.geometry.record, last = steps[s.wanted - 1], now = steps[s.geometry.resident!.steps - 1];
-      if (!this.room(last.vertices, last.clusters)) continue;
-      this.fetch(s, s.wanted, last.offset + last.bytes);
+      this.shorten(s, s.wanted);
       vertices -= now.vertices - last.vertices;
       clusters -= now.clusters - last.clusters;
+      bytes -= last.clusters * CHUNK_FLOATS * 4;
     }
+  }
+
+  /** Leaves the first `steps` steps of a mesh. The clusters lie in the pool with those of the last step first. */
+  private shorten(s: State, steps: number) {
+    const g = s.geometry, r = g.resident!, last = g.record.steps[steps - 1], gone = r.chunkCount - last.clusters, kept: Range[] = [], free: Range[] = [];
+    let left = last.vertices;
+    for (const { at, count } of r.vertices) {
+      const n = Math.min(left, count);
+      if (n) kept.push({ at, count: n });
+      if (n < count) free.push({ at: at + n, count: count - n });
+      left -= n;
+    }
+    g.resident = this.resident(s, steps, kept, r.clusterBase + gone, r.chunkArray.slice(gone * CHUNK_FLOATS), r.errors.slice(gone));
+    this.retired.push({ resident: r, vertices: free, clusterBase: r.clusterBase, clusters: gone });
   }
 
   // Unpacking is spread over frames by the milliseconds it takes. A mesh changes hands between two frames as a whole.
   private install(start: number) {
     let bytes = this.uploadMiB * 2 ** 20;
     const left = () => bytes > 0 && performance.now() - start < this.budgetMs;
-    // What gives up detail makes the room that others wait for.
-    const here = this.jobs.filter(j => j.bytes).map(job => ({ job, gain: job.steps < (job.state.geometry.resident?.steps ?? 0) ? 1e9 : this.lack(job.state, this.pixels) }));
+    const here = this.jobs.filter(j => j.bytes).map(job => ({ job, gain: this.lack(job.state, this.pixels) }));
     here.sort((a, b) => b.gain - a.gain);
     for (const { job } of here) {
-      const { record } = job.state.geometry;
+      const { record, resident } = job.state.geometry, there = job.from ? record.steps[job.from - 1].vertices : 0;
       if (!left()) return;
-      const p = job.packed ??= createPacked(record, job.steps, job.bytes!);
+      const p = job.packed ??= createPacked(record, job.steps, job.bytes!, job.from);
       while (job.phase === "unpack") {
         if (!left()) return;
         readStep(record, job.step, p);
-        if (++job.step === job.steps) { job.phase = "write"; job.step = 0; }
+        if (++job.step === job.steps) { job.phase = "write"; job.step = job.from; }
       }
-      const span = 512, slice = 2 ** 15;
+      const slice = 2 ** 15;
       let first = 0;
       for (const r of job.vertices) {
         while (job.sent < first + r.count) {
           if (!left()) return;
           // The vertices of a step are in the file as they are on the GPU.
-          while (record.steps[job.step].vertices <= job.sent) job.step++;
+          const v = there + job.sent;
+          while (record.steps[job.step].vertices <= v) job.step++;
           const s = record.steps[job.step], from = job.step ? record.steps[job.step - 1].vertices : 0;
-          const n = Math.min(slice, first + r.count - job.sent, s.vertices - job.sent);
-          this.pool.writeVertices(r.at + job.sent - first, p.bytes, s.offset + (job.sent - from) * VERTEX_BYTES, n * VERTEX_BYTES);
+          const n = Math.min(slice, first + r.count - job.sent, s.vertices - v);
+          this.pool.writeVertices(r.at + job.sent - first, p.bytes, s.offset - p.base + (v - from) * VERTEX_BYTES, n * VERTEX_BYTES);
           job.sent += n;
           bytes -= n * VERTEX_BYTES;
         }
@@ -401,16 +434,11 @@ export class VirtualStore {
       }
       while (job.at < p.clusters) {
         if (!left()) return;
-        if (!job.order) {
-          const order = bands(p, record.steps[job.steps - 1].error);
-          job.order = order.order;
-          job.bands = order.bands;
-        }
         // The pipeline reads the clusters fine first, the file has them coarse first.
-        const n = Math.min(span, p.clusters - job.at), out = new Uint32Array(n * CLUSTER_TRIANGLES * 3), place = placer(job.vertices);
-        for (let c = 0; c < n; c++) writeCluster(p, job.order![job.at + c], place, out, c * CLUSTER_TRIANGLES * 3);
-        this.pool.writeTriangles(job.clusterBase + job.at, out);
-        bytes -= out.byteLength;
+        const n = Math.min(SPAN, p.clusters - job.at), place = placer(resident ? [...resident.vertices, ...job.vertices] : job.vertices);
+        for (let c = 0; c < n; c++) writeCluster(p, p.clusters - 1 - job.at - c, place, corners, c * CLUSTER_TRIANGLES * 3);
+        this.pool.writeTriangles(job.clusterBase + job.at, corners, 0, n * CLUSTER_TRIANGLES * 3);
+        bytes -= n * PER_CLUSTER;
         job.at += n;
       }
       this.end(job);
@@ -419,36 +447,49 @@ export class VirtualStore {
   }
 
   private swap(job: Job) {
-    const { state: s, packed: p } = job, g = s.geometry, last = g.record.steps[job.steps - 1];
-    const chunks = new Float32Array(p!.clusters * CHUNK_FLOATS);
-    for (let c = 0; c < p!.clusters; c++) {
-      const from = job.order![c] * CHUNK_FLOATS;
-      for (let j = 0; j < CHUNK_FLOATS; j++) chunks[c * CHUNK_FLOATS + j] = p!.chunks[from + j];
-      // The finest clusters loaded are the finest there are for now, at any distance.
-      if (chunks[c * CHUNK_FLOATS + 16] <= last.error) chunks[c * CHUNK_FLOATS + 16] = 0;
+    const { state: s, packed } = job, p = packed!, g = s.geometry, r = g.resident, all = p.clusters + (r?.chunkCount ?? 0);
+    const chunks = new Float32Array(all * CHUNK_FLOATS), errors = new Float32Array(all);
+    for (let c = 0; c < p.clusters; c++) {
+      const from = (p.clusters - 1 - c) * CHUNK_FLOATS;
+      for (let j = 0; j < CHUNK_FLOATS; j++) chunks[c * CHUNK_FLOATS + j] = p.chunks[from + j];
+      errors[c] = chunks[c * CHUNK_FLOATS + 16];
+      if (chunks[c * CHUNK_FLOATS + 17] < ROOT) chunks[c * CHUNK_FLOATS + 17] *= s.errorScale;
     }
-    // Meshes of about one size share a draw.
-    const all = g.record.steps.at(-1)!.clusters, alone = [...s.meshes].some(m => (m as THREE.InstancedMesh).isInstancedMesh), size = alone ? sizeOf(all) : BUCKETS[bucketOf(all)][0];
-    // Values of each instance, set on the geometry as on any other of three.js.
-    const instanced = Object.entries(g.attributes).filter(([, a]) => (a as THREE.InstancedBufferAttribute).isInstancedBufferAttribute).map(([name, a]) => ({ name, itemSize: a.itemSize }));
-    const resident: Resident = {
-      virtual: true, steps: job.steps, error: last.error, vertices: job.vertices, clusterBase: job.clusterBase,
-      triangleBase: job.clusterBase * CLUSTER_TRIANGLES, chunkArray: chunks, chunkCount: p!.clusters, lodOffsetValues: job.bands!, lodCount: job.bands!.length,
-      hierarchy: true, maxChunks: size, instancedAttributes: instanced, attributeLayout: virtualLayout,
-      layoutKey: ["virtual", alone ? "one" : "many", size, ...instanced.map(a => a.name + a.itemSize)].join(":"),
-      geometry: g, boundingSphere: g.boundingSphere!, boundingBox: g.boundingBox!,
-    };
-    if (g.resident) this.retired.push(g.resident);
-    g.resident = resident;
+    if (r) {
+      chunks.set(r.chunkArray, p.clusters * CHUNK_FLOATS);
+      errors.set(r.errors, p.clusters);
+      if (!job.inPlace) this.pool.moveTriangles(r.clusterBase, job.clusterBase + p.clusters, r.chunkCount);
+      this.retired.push({ resident: r, vertices: [], clusterBase: r.clusterBase, clusters: job.inPlace ? 0 : r.chunkCount });
+    }
+    g.resident = this.resident(s, job.steps, r ? [...r.vertices, ...job.vertices] : job.vertices, job.clusterBase, chunks, errors);
     s.failures = 0;
     for (const done of s.waiting ?? []) done();
     s.waiting = undefined;
   }
 
-  private drop(r: Resident) {
-    this.pipeline.release(r);
-    for (const v of r.vertices) this.pool.vertices.give(v.at, v.count);
-    this.pool.clusters.give(r.clusterBase, r.chunkCount);
+  /** What is drawn of a mesh whose first `steps` steps are in the pool. */
+  private resident(s: State, steps: number, vertices: Range[], clusterBase: number, chunks: Float32Array, errors: Float32Array): Resident {
+    const g = s.geometry, last = g.record.steps[steps - 1];
+    // The finest clusters loaded are the finest there are for now, at any distance.
+    for (let c = 0; c < errors.length; c++) chunks[c * CHUNK_FLOATS + 16] = errors[c] <= last.error ? 0 : errors[c] * s.errorScale;
+    const lods = bands(chunks);
+    // Meshes of about one size share a draw.
+    const all = g.record.steps.at(-1)!.clusters, alone = [...s.meshes].some(m => (m as THREE.InstancedMesh).isInstancedMesh), size = alone ? sizeOf(all) : BUCKETS[bucketOf(all)][0];
+    // Values of each instance, set on the geometry as on any other of three.js.
+    const instanced = Object.entries(g.attributes).filter(([, a]) => (a as THREE.InstancedBufferAttribute).isInstancedBufferAttribute).map(([name, a]) => ({ name, itemSize: a.itemSize }));
+    return {
+      virtual: true, steps, error: last.error, vertices, clusterBase,
+      triangleBase: clusterBase * CLUSTER_TRIANGLES, chunkArray: chunks, errors, chunkCount: errors.length, lodOffsetValues: lods, lodCount: lods.length,
+      hierarchy: true, maxChunks: size, instancedAttributes: instanced, attributeLayout: virtualLayout,
+      layoutKey: ["virtual", alone ? "one" : "many", size, ...instanced.map(a => a.name + a.itemSize)].join(":"),
+      geometry: g, boundingSphere: g.boundingSphere!, boundingBox: g.boundingBox!,
+    };
+  }
+
+  private drop({ resident, vertices, clusterBase, clusters }: Retired) {
+    this.pipeline.release(resident);
+    for (const v of vertices) this.pool.vertices.give(v.at, v.count);
+    this.pool.clusters.give(clusterBase, clusters);
   }
 
   dispose() {
@@ -471,26 +512,23 @@ export function placer(ranges: readonly Range[]): (vertex: number) => number {
 }
 
 const MAX_BANDS = 6;
-/** Clusters in the order of their parents' error, and up to six runs of them with the errors each run spans. A mesh
+/** Up to six runs of clusters that lie in the order of their parents' error, with the errors each run spans. A mesh
  *  passes over the runs that none of its distances can choose from. */
-export function bands(d: Pick<Packed, "clusters" | "chunks">, finest: number) {
-  const n = d.clusters, order = new Uint32Array(n), parent = (c: number) => d.chunks[c * CHUNK_FLOATS + 17];
-  for (let i = 0; i < n; i++) order[i] = n - 1 - i;
-  const count = Math.min(MAX_BANDS, Math.max(1, Math.ceil(Math.log2(n / 32 + 1)))), out: THREE.Vector4[] = [];
+export function bands(chunks: Float32Array) {
+  const n = chunks.length / CHUNK_FLOATS, count = Math.min(MAX_BANDS, Math.max(1, Math.ceil(Math.log2(n / 32 + 1)))), out: THREE.Vector4[] = [];
   let at = 0;
   for (let b = 0; b < count && at < n; b++) {
     // The finest run has half of the clusters, the next a quarter: as many as the levels of the DAG have.
     const end = b === count - 1 ? n : Math.min(n, at + Math.max(1, Math.ceil((n - at) / 2)));
     let low = Infinity, high = 0;
     for (let i = at; i < end; i++) {
-      const e = d.chunks[order[i] * CHUNK_FLOATS + 16];
-      low = Math.min(low, e <= finest ? 0 : e);
-      high = Math.max(high, parent(order[i]));
+      low = Math.min(low, chunks[i * CHUNK_FLOATS + 16]);
+      high = Math.max(high, chunks[i * CHUNK_FLOATS + 17]);
     }
     out.push(new THREE.Vector4(at * CLUSTER_TRIANGLES, (end - at) * CLUSTER_TRIANGLES, low, high));
     at = end;
   }
-  return { order, bands: out };
+  return out;
 }
 
 /** The meshes of a pack by name, read through `fetch` with byte ranges. */

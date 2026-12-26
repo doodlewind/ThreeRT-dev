@@ -1,0 +1,142 @@
+// What the store has put into the memory of the GPU, against the file. The device here is one whose buffers can be read.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import * as THREE from "three/webgpu";
+import { buildVirtualMesh, ready } from "../src/virtual/build.ts";
+import { CHUNK_FLOATS, createDecoded, decodeStep, ROOT, VERTEX_BYTES } from "../src/virtual/format.ts";
+import type { VirtualGeometry } from "../src/virtual/geometry.ts";
+import { VirtualStore } from "../src/virtual/stream.ts";
+
+await ready;
+
+type Memory = { data: Uint8Array; destroy(): void };
+function device() {
+  const kept = new Map<object, { buffer?: Memory }>(), bytesOf = (v: ArrayBufferView) => new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+  Object.assign(globalThis, { GPUBufferUsage: { STORAGE: 128, COPY_DST: 8, COPY_SRC: 4, VERTEX: 32 } });
+  const count = { written: 0, moved: 0 };
+  const gpu = {
+    limits: { maxStorageBufferBindingSize: 2 ** 30, maxBufferSize: 2 ** 30 },
+    createBuffer: ({ size }: { size: number }): Memory => ({ data: new Uint8Array(size), destroy() {} }),
+    createCommandEncoder() {
+      const work: (() => void)[] = [];
+      return {
+        copyBufferToBuffer(a: Memory, from: number, b: Memory, to: number, size: number) { assert.notEqual(a, b, "WebGPU copies between two buffers only"); work.push(() => { b.data.set(a.data.subarray(from, from + size), to); count.moved += size; }); },
+        finish: () => () => { for (const w of work) w(); },
+      };
+    },
+    queue: {
+      writeBuffer(b: Memory, at: number, v: ArrayBufferView & { BYTES_PER_ELEMENT: number }, from: number, size: number) { const n = v.BYTES_PER_ELEMENT; b.data.set(bytesOf(v).subarray(from * n, (from + size) * n), at); count.written += size * n; },
+      submit(list: (() => void)[]) { for (const run of list) run(); },
+    },
+  };
+  const renderer = { backend: { device: gpu, get: (a: object) => kept.get(a) ?? kept.set(a, {}).get(a)! } } as unknown as THREE.WebGPURenderer;
+  return { renderer, count };
+}
+
+function sheet(side: number, k = 0.7) {
+  const position = new Float32Array(side * side * 3), normal = new Float32Array(side * side * 3), index: number[] = [];
+  for (let z = 0; z < side; z++) for (let x = 0; x < side; x++) {
+    const i = z * side + x; position.set([x, Math.sin(x * k) * Math.cos(z * 0.9), z], i * 3); normal[i * 3 + 1] = 1;
+    if (x && z) index.push(i, i - side, i - 1, i - side, i - side - 1, i - 1);
+  }
+  return buildVirtualMesh({ position, normal, index: Uint32Array.from(index) });
+}
+const proxy = () => ({ position: new Float32Array(9), normal: new Float32Array(9), uv: new Float32Array(6), index: Uint32Array.from([0, 1, 2]) });
+
+/** Every triangle and every row of the cluster table of what is drawn, against the same steps read from the file at once. */
+function same(store: VirtualStore, g: VirtualGeometry, built: ReturnType<typeof sheet>) {
+  const r = g.resident!, d = createDecoded(built.record, r.steps), pool = store.pool as unknown as { vertex: { buffer: Memory }; index: { buffer: Memory } };
+  for (let k = 0; k < r.steps; k++) { const s = built.record.steps[k]; decodeStep(built.record, k, built.bytes.subarray(s.offset, s.offset + s.bytes), d); }
+  assert.equal(r.chunkCount, d.clusters);
+  assert.equal(r.vertices.reduce((n, v) => n + v.count, 0), d.vertices);
+  assert.equal(r.error, built.record.steps[r.steps - 1].error);
+  const index = new Uint32Array(pool.index.buffer.data.buffer, r.triangleBase * 12, d.index.length), vertex = new Uint32Array(pool.vertex.buffer.data.buffer), was = new Uint32Array(d.vertex.buffer), words = VERTEX_BYTES / 4;
+  let wrong = 0;
+  for (let c = 0; c < d.clusters; c++) {
+    const from = d.clusters - 1 - c;
+    for (let j = 0; j < 192; j++) { const a = index[c * 192 + j] * words, b = d.index[from * 192 + j] * words; for (let w = 0; w < words; w++) if (vertex[a + w] !== was[b + w]) wrong++; }
+    for (let j = 0; j < CHUNK_FLOATS; j++) { const e = d.chunks[from * CHUNK_FLOATS + j]; if (r.chunkArray[c * CHUNK_FLOATS + j] !== (j === 16 && e <= r.error ? 0 : e)) wrong++; }
+  }
+  assert.equal(wrong, 0);
+  assert.equal(r.lodOffsetValues.reduce((n, l) => n + l.y, 0), d.clusters * 64, "the runs hold all clusters");
+}
+
+const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1e6);
+
+test("each byte of a mesh is read once, and what is there is never uploaded again", () => {
+  const built = sheet(150), { renderer, count } = device(), asked: [number, number][] = [];
+  const store = new VirtualStore(renderer, { memoryMiB: 64, uploadMiB: 64, budgetMs: 1e9 }), g = store.geometry(built.record, (at, n) => { asked.push([at, n]); return built.bytes.subarray(at, at + n); }, proxy());
+  store.add(new THREE.Mesh(g), () => 0.05);
+  for (let k = 0; k < 40; k++) { store.update(camera, 1000, 1 / 60); if (g.resident) same(store, g, built); }
+  assert.equal(g.resident!.steps, built.record.steps.length);
+  assert.ok(asked.length > 2);
+  let end = 0;
+  for (const [at, n] of asked) { assert.equal(at, end); end += n; }
+  assert.equal(end, built.record.bytes);
+  const last = built.record.steps.at(-1)!;
+  assert.equal(count.written, last.vertices * VERTEX_BYTES + last.clusters * 768);
+});
+
+test("what gives up detail reads and uploads nothing, and is the coarser mesh", () => {
+  const built = sheet(150), { renderer, count } = device(), steps = built.record.steps, last = steps.at(-1)!; let reads = 0;
+  // Room for the clusters of one mesh in full and little more.
+  const store = new VirtualStore(renderer, { memoryMiB: Math.ceil(last.vertices * VERTEX_BYTES * 1.3 / 0.66 / 2 ** 20 * 10) / 10, uploadMiB: 64, budgetMs: 1e9 });
+  const add = () => { const g = store.geometry(built.record, (at, n) => { reads++; return built.bytes.subarray(at, at + n); }, proxy()), place = { near: 0.05 }; store.add(new THREE.Mesh(g), () => place.near); return { g, place }; };
+  const a = add(); for (let k = 0; k < 60; k++) store.update(camera, 1000, 1 / 60);
+  const full = a.g.resident!.steps; assert.ok(full > 2);
+  a.place.near = 1e5; const { written } = count, before = reads; store.update(camera, 1000, 1 / 60);
+  assert.equal(a.g.resident!.steps, full, "detail stays as long as nobody needs the room");
+  const b = add(); let shortened = -1;
+  for (let k = 0; k < 60; k++) {
+    store.update(camera, 1000, 1 / 60);
+    if (shortened < 0 && a.g.resident!.steps < full) shortened = k;
+    same(store, a.g, built); if (b.g.resident) same(store, b.g, built);
+  }
+  assert.ok(shortened >= 0);
+  assert.equal(a.g.resident!.steps, 1);
+  assert.ok(b.g.resident!.steps >= full - 1);
+  const now = steps[b.g.resident!.steps - 1];
+  assert.equal(count.written - written, now.vertices * VERTEX_BYTES + now.clusters * 768, "only the other one was uploaded");
+  assert.ok(reads - before <= steps.length);
+});
+
+test("many meshes that come and go in too little memory are always whole, and leave nothing behind", () => {
+  const kinds = [sheet(60), sheet(90, 0.4), sheet(130, 1.1)], { renderer } = device(); let seed = 11;
+  const next = () => { seed = Math.imul(seed, 1103515245) + 12345 & 0x7fffffff; return seed / 0x7fffffff; };
+  const store = new VirtualStore(renderer, { memoryMiB: 3, uploadMiB: 0.4, budgetMs: 1e9 }), here: { g: VirtualGeometry; kind: number; place: { near: number } }[] = [], waiting: (() => void)[] = [];
+  const free = [store.pool.vertices.free, store.pool.clusters.free]; let changes = 0;
+  for (let k = 0; k < 900; k++) {
+    if (here.length < 14 && next() < 0.2) {
+      const kind = Math.floor(next() * kinds.length), built = kinds[kind], place = { near: 0.05 };
+      const g = store.geometry(built.record, (at, n) => ({ then: (done: (b: Uint8Array) => void) => waiting.push(() => done(built.bytes.subarray(at, at + n))) }) as unknown as Promise<Uint8Array>, proxy());
+      store.add(new THREE.Mesh(g), () => place.near); here.push({ g, kind, place });
+    }
+    if (here.length && next() < 0.03) store.forget(here.splice(Math.floor(next() * here.length), 1)[0].g);
+    for (const h of here) if (next() < 0.03) h.place.near = 10 ** (next() * 6 - 1);
+    const was = here.map(h => h.g.resident);
+    store.update(camera, 1000, 1 / 60);
+    here.forEach(({ g, kind }, i) => { if (g.resident && g.resident !== was[i]) { changes++; same(store, g, kinds[kind]); } });
+    if (k % 50 === 0) for (const { g, kind } of here) if (g.resident) same(store, g, kinds[kind]);
+    for (const answer of waiting.splice(0, Math.floor(next() * 4))) answer();
+  }
+  assert.ok(changes > 100, changes + " changes");
+  for (const { g } of here) store.forget(g);
+  store.update(camera, 1000, 1 / 60); store.update(camera, 1000, 1 / 60);
+  assert.deepEqual([store.pool.vertices.free, store.pool.clusters.free], free);
+});
+
+test("errors that count for a quarter ask for the detail of four times the distance, on both sides", () => {
+  const built = sheet(150), { renderer } = device(), read = (at: number, n: number) => built.bytes.subarray(at, at + n), seen = new Set<number>();
+  for (const near of [1, 6, 30, 200, 1500]) {
+    const store = new VirtualStore(renderer, { memoryMiB: 64, uploadMiB: 64, budgetMs: 1e9 });
+    const a = store.geometry(built.record, read, proxy(), { errorScale: 0.25 }), b = store.geometry(built.record, read, proxy());
+    store.add(new THREE.Mesh(a), () => near); store.add(new THREE.Mesh(b), () => near * 4);
+    for (let k = 0; k < 30; k++) store.update(camera, 1000, 1 / 60);
+    const [x, y] = [a.resident!, b.resident!];
+    assert.equal(x.steps, y.steps); seen.add(x.steps);
+    // The GPU chooses by the errors in the table.
+    for (let c = 0; c < x.chunkCount; c++) for (const j of [16, 17]) { const e = y.chunkArray[c * CHUNK_FLOATS + j]; assert.equal(x.chunkArray[c * CHUNK_FLOATS + j], e < ROOT ? Math.fround(e * 0.25) : e); }
+    store.dispose();
+  }
+  assert.ok(seen.size > 2, "the distances are of different detail");
+});
