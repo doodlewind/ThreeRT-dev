@@ -3,7 +3,7 @@
 // prototype are untouched. Only presentation sources and explicit opt-ins enter the RT pass.
 import { installDrawingPipeline } from "../js/admission.ts";
 import { StandardDrawingPipeline, Scene, type Object3D, type Camera } from "three/webgpu";
-import { type ReflectionDebugView, createExposureMeter, createMotionResolve, HybridRenderer, type HybridRendererParameters, createHybridPass, renderRasterView } from "@threert/three/hybrid";
+import { type ReflectionDebugView, createExposureMeter, createMotionResolve, HybridRenderer, type HybridRendererParameters, createHybridPass, drawLamps, renderRasterView } from "@threert/three/hybrid";
 import { lightingOptions, prewarm } from "./lighting.ts";
 import { bindWindow, unbindWindow, sys } from "./platform.ts";
 import { CoverageTimeline } from "./timeline.ts";
@@ -115,7 +115,7 @@ export class WebGPURenderer extends HybridRenderer {
             (this.auxScenes ??= new WeakSet()).add(scene);
           }
         }
-        return this.renderBase(scene, camera);
+        return drawLamps(this, scene, () => this.renderBase(scene, camera));
       } finally {
         this.drawing = false;
       }
