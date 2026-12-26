@@ -10,6 +10,10 @@ compared before the game runs, as with everything else in [HOSTS.md](HOSTS.md).
 | `ui.html` | Elements over the canvas, laid out by a browser's engine |
 | `ui.components` | A script makes a tree of components. The host lays it out, draws it in the scene's own frame and gives it the fingers on the screen. There is no document. |
 
+There is a third case, in which the game draws nothing: an app that embeds the engine. `hud.set(...)` of
+[`@threert/gameplay`](../packages/gameplay/README.md) describes a crosshair, figures, bars and menus, and that app draws
+them with its own views. The ways below are for a game that brings its HUD along.
+
 Neither id names a product. ThreeRT's own hosts with `ui.components` use [PocketJS](https://github.com/pocket-nexus/pocketjs);
 a host can have another implementation, and then the project's build uses that one.
 
