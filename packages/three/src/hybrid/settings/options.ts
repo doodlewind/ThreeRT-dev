@@ -84,10 +84,11 @@ export interface HybridOptions {
   raySampling?: RaySampling;
   /** Diagnostic atomics, read explicitly using readSamplingCounters(). */
   samplingCounters?: boolean;
-  /** World-space occlusion radius. Zero disables AO. */
+  /** World-space occlusion radius. Zero disables AO. Beside screen probes it ends half way from one to the next. */
   aoRadius?: number;
   /** Defaults to zero when both indirect lobes are traced, because their
-   * rays already find nearby occluders. */
+   * rays already find nearby occluders. Screen probes miss what is only a few
+   * pixels wide: with samples, short rays shade that. */
   aoSamples?: number;
   aoStrength?: number;
   /** Trace the occlusion of a quarter of the ray grid in each frame, and leave the rest to the filters. A quarter of

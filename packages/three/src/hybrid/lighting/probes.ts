@@ -19,7 +19,8 @@ import { surfaceWorld, worldBytes, worldPasses, WorldProbes, worldTraceWGSL, wor
 // light came from in the last frame. Probes share their light with those
 // beside them direction by direction, and a pixel takes the light that falls on
 // its own normal from the four around it.
-const spacing = 16;
+export const probeSpacing = 16;
+const spacing = probeSpacing;
 const resolution = 8;
 const texels = resolution * resolution;
 const extraSamples = 8;

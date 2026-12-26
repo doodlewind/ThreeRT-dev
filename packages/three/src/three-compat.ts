@@ -228,6 +228,8 @@ export type LightingHooks = {
   shadow?: T.Node;
   shadowLight?: T.Light;
   ao?: T.Node<"float">;
+  /** Set while a material with any occlusion computes its light. */
+  ambientOcclusion?: T.Node<"float">;
   indirectDiffuse?: T.Node<"vec4">;
   indirectSpecular?: T.Node<"vec4">;
   /** Of the material being built, with the environment and the light map it brings along. */

@@ -1,7 +1,7 @@
 // What the camera pass takes from the rays. Three draws the picture with its own materials, and this context of node
 // overrides gives them the traced shadows, occlusion and indirect light in place of what Three would have computed.
 import * as THREE from "three/webgpu";
-import { context, Fn, float, int, ivec2, mix, normalWorld, normalWorldGeometry, output, screenCoordinate, textureLoad, uniform, vec3, vec4 } from "three/tsl";
+import { ambientOcclusion, context, diffuseColor, Fn, float, int, ivec2, mix, normalWorld, normalWorldGeometry, output, screenCoordinate, textureLoad, uniform, vec3, vec4 } from "three/tsl";
 import type { LightVolume } from "../lighting/light-volume.ts";
 import type { VolumetricFog } from "../lighting/volumetric-fog.ts";
 import type { RayGrid } from "../settings/options.ts";
@@ -162,7 +162,7 @@ export class CameraLighting {
     const poses = frame.velocity?.finish();
     const key = [
       original.version, frame.environment, this.setup.media.cameraCount, variant.volumetricFog, frame.glass, frame.air, variant.colored, variant.extraShadows,
-      variant.interleavedGI, routed, poses?.id, frame.meshlets, frame.mixed, !!frame.specularAA, frame.directSpecular, ...lights.map(light => light.id),
+      variant.interleavedGI, variant.screenProbes, routed, poses?.id, frame.meshlets, frame.mixed, !!frame.specularAA, frame.directSpecular, ...lights.map(light => light.id),
     ].join();
     if (!this.contexts || original !== this.previous || this.key !== key) {
       this.build(frame, this.setup.shadows ? lights.slice() : [], routed, !!poses);
@@ -189,7 +189,7 @@ export class CameraLighting {
 
     this.slots = routed ? lights.map(shadowSlot) : undefined;
     const shadows = this.shadowOverrides(frame, lights, surface);
-    const indirect = indirectLight(hooks, surface, frame.environment);
+    const indirect = indirectLight(hooks, surface, frame.environment, variant.screenProbes);
     const { diffuseVisibility, specularVisibility } = setup;
     const make = (rasterShadows: () => boolean) => {
       const overrides = shadows.create(hooks.overrideNodes as Overrides | undefined, rasterShadows);
@@ -342,6 +342,13 @@ interface Receivers {
 // The rays know the geometric normal. Outdoors the light comes from above: let a normal map lean into it.
 const relief = normalWorld.y.sub(normalWorldGeometry.y).mul(0.6).add(1).clamp(0.4, 1.6);
 
+/** What a crease leaves of the light, with what its walls throw to each other. Jimenez et al. 2016, "Practical Realtime
+ * Strategies for Accurate Indirect Occlusion": the same fit that three.js uses for light that no ray has brought. */
+function creased(open: THREE.Node<"float">, albedo: THREE.Node<"vec3">) {
+  const a = albedo.mul(2.0404).sub(0.3324), b = albedo.mul(-4.7951).add(0.6417), c = albedo.mul(2.7552).add(0.6903);
+  return a.mul(open).add(b).mul(open).add(c).mul(open).max(vec3(open));
+}
+
 /** The environment a shader can leave to the rays. Its own map can turn out to be the sky of the scene at each draw. */
 function skyOf({ scene, material }: Builder, traced: boolean): Sky {
   return tracedSky(scene, traced) === "unseen" ? "unseen" : (traced && (material as Surface).envMap) || null;
@@ -353,9 +360,10 @@ function given(b: Builder, receiver: Receivers["receiver"]) {
   return receiver ? receiver.and(sharesSky) : sharesSky;
 }
 
-/** Light from the rays for each lobe. Rays include all of its indirect light, so each has one source.
+/** Light from the rays for each lobe. Rays include all of its indirect light, so each has one source. Probes stand too
+ * far apart to see what lies in a crease: the occlusion, from rays or from the material's own map, takes it from them.
  * Three keeps any receiver with an environment they can't see. */
-function indirectLight(hooks: ReturnType<typeof flow>, { receiver, accepts, traced, mask }: Receivers, environment: boolean) {
+function indirectLight(hooks: ReturnType<typeof flow>, { receiver, accepts, traced, mask }: Receivers, environment: boolean, probes: boolean) {
   const source = <N extends "float" | "vec4">(node: (b: Builder) => THREE.Node<N>) => Fn(b => node(b as unknown as Builder))() as unknown as THREE.Node<N>;
   const ao = hooks.ao ?? float(1);
   return {
@@ -363,7 +371,8 @@ function indirectLight(hooks: ReturnType<typeof flow>, { receiver, accepts, trac
     diffuse: (rays: THREE.Node<"vec3">) => source<"vec4">(b => {
       const base = hooks.indirectDiffuse ?? vec4(0);
       if (!traced(b)) return base;
-      const value = vec4(base.rgb.add(ownStrength(b, rays, "diffuse")), 1), where = given(b, receiver);
+      const light = ownStrength(b, rays, "diffuse"), closed = probes && b.context.ambientOcclusion;
+      const value = vec4(base.rgb.add(closed ? light.mul(creased(ambientOcclusion, diffuseColor.rgb)) : light), 1), where = given(b, receiver);
       return where ? where.select(value, base) : value;
     }),
     specular: (rays: THREE.Node<"vec3">) => source<"vec4">(b => {

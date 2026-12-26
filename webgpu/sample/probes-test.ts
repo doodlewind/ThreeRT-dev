@@ -268,6 +268,49 @@ async function main() {
     sealed.pass.dispose();
   }
 
+  // Probes stand many pixels apart, and blur the light of what is narrower. Short rays shade that, and only that: slits
+  // that the probes see already do not get darker. An occlusion map stands for creases that the mesh does not have.
+  target.setSize(256, 256);
+  for (const width of [0.1, 0.4]) {
+    const slits = new T.Scene(), paint = new T.MeshStandardMaterial({ color: 0x909090, roughness: 1 });
+    slits.environment = sky;
+    const ground = new T.Mesh(new T.PlaneGeometry(40, 40), paint);
+    ground.rotation.x = -Math.PI / 2;
+    slits.add(ground);
+    for (let i = -20; i <= 20; i++) {
+      const fin = new T.Mesh(new T.BoxGeometry(width, 2 * width, 12), paint);
+      fin.position.set(2 * width * i, width, 0);
+      slits.add(fin);
+    }
+    const over = new T.PerspectiveCamera(30, 1, 0.1, 60);
+    over.position.set(0, 7, 0.001);
+    over.lookAt(0, 0, 0);
+    // The ground in the middle of the slit beside the camera.
+    const middle = 0.5 + width / (14 * Math.tan(Math.PI / 12)), wide = 1.5 / 256;
+    const bottom: Box = [middle - wide, 0.15, middle + wide, 0.85];
+    const truth = mean(await reference(slits, over, bottom));
+    const share = async (settings: HybridOptions) => {
+      const view = setup(slits, { shadows: false, ...settings });
+      await view.draw(over, 60);
+      check(view.pass.stats.screenProbes, "no probes over slits " + view.pass.stats.screenProbesReason);
+      const light = mean(await read(bottom)) / truth;
+      view.pass.dispose();
+      return light;
+    };
+    const plain = await share({}), shaded = await share({ aoSamples: 8, aoRadius: 2 });
+    console.log("probes slits of", width, "m:", plain.toFixed(3), "with short rays", shaded.toFixed(3));
+    check(Math.abs(shaded - 1) < 0.08, "short rays leave " + shaded + " of the light in slits of " + width);
+    if (width > 0.2) continue;
+    check(plain - shaded > 0.05, "short rays shade no slit");
+    const half = new T.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
+    half.needsUpdate = true;
+    paint.aoMap = half;
+    paint.needsUpdate = true;
+    const mapped = await share({}) / plain;
+    console.log("probes occlusion map of a half", mapped.toFixed(3));
+    check(mapped > 0.5 && mapped < 0.75, "an occlusion map of a half leaves " + mapped);
+  }
+
   // Old distant light also goes after a camera cut, which starts the random sequence over. The view is wide enough to
   // want more probes than there are turns for.
   const wide = new T.Scene(), glow = new T.MeshStandardMaterial({ color: 0, emissive: 0xffffff, side: T.BackSide });
