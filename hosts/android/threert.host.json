@@ -6,7 +6,7 @@
   "form": "takeover",
   "display": { "logicalViewports": [[960, 540]] },
   "renderers": ["webgpu", "hybrid"],
-  "capabilities": ["audio.output", "storage.persistent", "memory.footprint"],
+  "capabilities": ["audio.output", "storage.persistent", "memory.footprint", "memory.available", "memory.available.gpu"],
   "varies": [
     "ui.html",
     "input.buttons",

@@ -162,7 +162,7 @@ export function installRuntime() {
   if (__native.c2d && !g.Image) Object.assign(g, { Image: RuntimeImage, HTMLImageElement: RuntimeImage });
   if (__native.net || __native.sys.readAsset) installNet();
   installThreeRTCapabilities().setStorageFeatures(win.localStoragePersists ? ["local", "persistent"] : ["local"]);
-  if (__native.sys.memory) installThreeRTCapabilities().setMemorySource(__native.sys.memory);
+  if (__native.sys.memory) installThreeRTCapabilities().addMemorySource(__native.sys.memory);
   if (__native.audio) installAudio();
   installOS(); // ThreeRT.os: app icons, wallpaper, appearance... (empty without __native.os)
 

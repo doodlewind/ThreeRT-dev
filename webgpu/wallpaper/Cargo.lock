@@ -1672,6 +1672,7 @@ dependencies = [
 name = "threert-webgpu"
 version = "0.1.0"
 dependencies = [
+ "ash",
  "objc2",
  "objc2-metal",
  "pollster",
@@ -1680,6 +1681,7 @@ dependencies = [
  "threert-gpu",
  "threert-jsc",
  "threert-rt",
+ "threert-system",
  "wgpu",
 ]
 

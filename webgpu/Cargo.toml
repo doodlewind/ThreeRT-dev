@@ -12,6 +12,7 @@ license = "MIT"
 jsc = { package = "threert-jsc", path = "../runtime/crates/jsc", default-features = false }
 rt = { package = "threert-rt", path = "../runtime/crates/rt" }
 canvas2d = { package = "threert-canvas2d", path = "../runtime/crates/canvas2d" }
+system = { package = "threert-system", path = "../runtime/crates/system" }
 wgpu = "31"
 
 [package]
@@ -38,6 +39,7 @@ v8 = ["jsc/v8"]
 jsc.workspace = true
 rt.workspace = true
 canvas2d.workspace = true
+system.workspace = true
 wgpu.workspace = true
 threert-gpu = { path = "../gpu/crates/core" }
 threert-reconstruction = { path = "../gpu/crates/reconstruction", optional = true, features = ["hybrid"] }
@@ -49,6 +51,12 @@ pollster = "0.4"
 # Keep a retained Metal texture until the work-done callback.
 objc2 = "0.6"
 objc2-metal = { version = "0.3", default-features = false, features = ["MTLTexture", "MTLResource"] }
+
+# What the GPU has left (src/memory.rs).
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+objc2-metal = { version = "0.3", default-features = false, features = ["MTLDevice"] }
+[target.'cfg(not(any(target_os = "macos", target_os = "ios")))'.dependencies]
+ash = { version = "0.38", default-features = false }
 
 [dev-dependencies]
 wgpu = { workspace = true, features = ["noop"] }

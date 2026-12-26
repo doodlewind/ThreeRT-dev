@@ -88,8 +88,22 @@ to any address. The list is empty in the library's clients, which answer `fetch`
 answer is null, as in a browser. With `gpu` too, the number has in it the textures and buffers that the GPU holds: on
 macOS and iOS it is the number of Activity Monitor, and the one that iOS holds against an app's limit. On Windows,
 Linux and Android the number is the process's private memory alone, so a page cannot compare it with a Mac's. The call
-asks the system each time: a few times a second is enough for a gauge. A host contract has the same two as
-`memory.footprint` and `memory.footprint.gpu` ([HOSTS.md](HOSTS.md)).
+asks the system each time: a few times a second is enough for a gauge.
+
+With `available`, `ThreeRT.memory.available()` gives the bytes of main memory the page can still take before the system
+swaps, or ends the app: on iOS what the app's limit leaves it, elsewhere the memory that is free or only keeps files.
+With `available-gpu`, `ThreeRT.memory.availableGpu()` gives the bytes of textures and buffers the GPU can still take
+before it has to move something out. On a machine whose GPU has no memory of its own the two are of one memory: what goes
+to one is gone from the other. Both are facts of the moment, since other programs take and give back too. Ask before
+making what is large, leave some for the rest of the page, and have a smaller version for the answer that is too small:
+
+```ts
+const left = ThreeRT.memory.availableGpu();
+const size = left === null || left < 6 * 2 ** 30 ? 1024 : 2048;
+```
+
+A host contract has the four as `memory.footprint`, `memory.footprint.gpu`, `memory.available` and `memory.available.gpu`
+([HOSTS.md](HOSTS.md)). The last depends on the graphics driver on Windows.
 
 ### App and distribution manifests
 
