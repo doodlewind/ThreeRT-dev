@@ -5,6 +5,7 @@ import * as THREE from "three/webgpu";
 import { nativeBackend, type Draw } from "./three-compat.ts";
 import { HybridViews, hasBeautyOutput, isRayTracingView } from "./hybrid/views.ts";
 import { meshletPipeline } from "./hybrid/raster/meshlet.ts";
+import { drawLamps } from "./hybrid/raster/lamps.ts";
 import { MaterialWarmup } from "./hybrid/warmup.ts";
 import { retainShadowSources } from "./hybrid/view/source.ts";
 import type { ReflectionDebugView, ReflectionDebugImage } from "./hybrid/lighting/reflection-debug.ts";
@@ -38,6 +39,7 @@ export {
   type HybridIssue,
 } from "./hybrid/materials/diagnostics.ts";
 export { retainShadowSources } from "./hybrid/view/source.ts";
+export { drawLamps } from "./hybrid/raster/lamps.ts";
 export { reflectionDebugViews, type ReflectionDebugView, type ReflectionDebugImage } from "./hybrid/lighting/reflection-debug.ts";
 export type { ReflectionInput } from "./hybrid/view/receiver.ts";
 export type { ReflectionCounters, SamplingCounters } from "./hybrid/view/counters.ts";
@@ -100,7 +102,7 @@ const installed = new WeakMap<THREE.WebGPURenderer, { dispose(): void }>();
  * fallback. Leave the canvas and any application-owned hook untouched. */
 export function renderRasterView(
   renderer: THREE.WebGPURenderer,
-  draw: () => void,
+  submitScene: () => void,
   warmup?: MaterialWarmup,
   scene?: THREE.Scene,
   camera?: THREE.Camera,
@@ -108,6 +110,7 @@ export function renderRasterView(
 ) {
   const target = renderer.getRenderTarget?.();
   const tag = !!target && (main || isRayTracingView(target));
+  const draw = main && scene && standardDraws(renderer) ? () => drawLamps(renderer, scene, submitScene) : submitScene;
   if (
     !standardDraws(renderer) ||
     !renderer.setRenderObjectFunction ||
