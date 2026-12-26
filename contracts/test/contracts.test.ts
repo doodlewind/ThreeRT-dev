@@ -49,8 +49,8 @@ test("what the hosts say of memory is what the runtime reports on their systems"
   const memory = (all: readonly string[] = []) => all.filter(c => c.startsWith("memory."));
   for (const id of ids) {
     const { platform, capabilities, varies } = host(id);
-    // A browser tells nothing: packages/three/src/web.ts estimates.
-    if (platform === "web") { assert.deepEqual(memory([...capabilities, ...varies ?? []]), ["memory.budget"], id); continue; }
+    // A browser tells nothing: packages/three/src/start.ts estimates and counts.
+    if (platform === "web") { assert.deepEqual(memory([...capabilities, ...varies ?? []]), ["memory.budget", "memory.held"], id); continue; }
     const features = ["macos", "ios"].includes(platform) ? apple : others;
     // What the GPU has left is the driver's to say. Where it shares main memory, that is always an answer.
     const gpu = ["memory.available.gpu"], shared = platform !== "windows";

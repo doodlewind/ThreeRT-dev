@@ -105,9 +105,10 @@ const size = left === null || left < 6 * 2 ** 30 ? 1024 : 2048;
 A host contract has the four as `memory.footprint`, `memory.footprint.gpu`, `memory.available` and `memory.available.gpu`
 ([HOSTS.md](HOSTS.md)). The last depends on the graphics driver on Windows.
 
-A browser tells none of them. A page that begins with `start` of `@threert/three/web` has `budget` there instead:
-`ThreeRT.memory.budget()` gives the bytes it may plan with in all, which is an estimate
-([HOSTS.md](HOSTS.md#in-a-browser)). The other three calls answer null.
+A browser tells none of them. A page that begins with `start` of `@threert/three/start` has `budget` and `held` there
+instead: `ThreeRT.memory.budget()` gives the bytes it may plan with in all, which is an estimate, and
+`ThreeRT.memory.held()` those of its textures and buffers, which are counted
+([HOSTS.md](HOSTS.md#a-page-that-fits-every-device)). The other three calls answer null.
 
 ### App and distribution manifests
 

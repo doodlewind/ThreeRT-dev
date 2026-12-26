@@ -116,7 +116,7 @@ function build(name: string): string {
         "./path": { types: "./dist/path.d.ts", default: "./dist/path.js" },
         "./tsl": { types: "./dist/tsl.d.ts", default: "./dist/tsl.js" },
         "./nodes": { types: "./dist/nodes.d.ts", default: "./dist/nodes.js" },
-        "./web": { types: "./dist/web.d.ts", default: "./dist/web.js" },
+        "./start": { types: "./dist/start.d.ts", default: "./dist/start.js" },
         "./hybrid": { types: "./dist/hybrid.d.ts", default: "./dist/hybrid.js" },
       } : {}),
     },
