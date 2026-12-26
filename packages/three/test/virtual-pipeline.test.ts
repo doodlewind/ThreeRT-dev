@@ -26,7 +26,7 @@ const arrived = (g: VirtualGeometry, error = 0) => { g.resident = { virtual: tru
 
 /** As much of a renderer as the pool asks for. */
 function renderer() {
-  const kept = new Map<object, object>(), device = { limits: { maxStorageBufferBindingSize: 2 ** 30, maxBufferSize: 2 ** 30 }, createBuffer: () => ({}), queue: { writeBuffer() {} } };
+  const kept = new Map<object, object>(), device = { limits: { maxStorageBufferBindingSize: 2 ** 30, maxBufferSize: 2 ** 30 }, createBuffer: () => ({}), createCommandEncoder: () => ({ copyBufferToBuffer() {}, finish() {} }), queue: { writeBuffer() {}, submit() {} } };
   Object.assign(globalThis, { GPUBufferUsage: { STORAGE: 128, COPY_DST: 8, COPY_SRC: 4, VERTEX: 32 } });
   return { backend: { device, get: (a: object) => kept.get(a) ?? kept.set(a, {}).get(a) } } as unknown as THREE.WebGPURenderer;
 }
@@ -127,7 +127,7 @@ test("a large mesh is uploaded over several frames, and drawn when all of it is 
   let frames = 0;
   while ((g.resident?.steps ?? 0) < built.record.steps.length && frames < 100) { written = 0; store.update(camera, 1000, 1 / 60); frames++; assert.ok(written < 2 * 2 ** 20, written + " bytes"); }
   assert.equal(g.resident!.chunkCount, last.clusters);
-  assert.ok(all >= last.vertices * 32 + last.clusters * 128 * 12);
+  assert.equal(all, last.vertices * 32 + last.clusters * 64 * 12, "each vertex and each cluster once");
   assert.ok(frames > 4);
 });
 
@@ -158,6 +158,20 @@ test("what is as true as the mesh it replaces may do so at any distance", () => 
   arrived(fine, 0.003); arrived(coarse, 0.04);
   assert.ok(store.error(next) > store.error(now));
   assert.equal(store.replaces(next, now), true);
+});
+
+test("an ordinary mesh can do without clusters", () => {
+  const addon = MeshletDrawingPipeline.prototype as unknown as Record<"_isMeshlet", () => boolean>, was = addon._isMeshlet;
+  addon._isMeshlet = () => true;
+  try {
+    const store = new VirtualStore(renderer(), { memoryMiB: 8 }), mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial()), asked = (o: THREE.Mesh) => store.pipeline._isMeshlet(o, o.geometry, o.material as THREE.Material, null);
+    assert.equal(asked(mesh), true);
+    mesh.userData.threeRTMeshlets = false;
+    assert.equal(asked(mesh), false);
+    const virtual = new THREE.Mesh(store.geometry(record([[1, 8]]), () => new Promise<Uint8Array>(() => {}), proxy()), mesh.material);
+    virtual.userData.threeRTMeshlets = false;
+    assert.equal(asked(virtual), true, "a virtual one has no other way to be drawn");
+  } finally { addon._isMeshlet = was; }
 });
 
 test("large meshes have a draw of their own size, and too large ones say so",()=>{

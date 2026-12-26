@@ -41,6 +41,8 @@ async function main(){
     await next();pass.render(scene,camera);shot("edit");
     if(pass.stats.tlasBuilt || pass.stats.blasBuilds || pass.stats.materialPrograms!==1)
       throw Error("history test changed the scene "+JSON.stringify(pass.stats));
+    for(let j=0;j<4;j++){await next();pass.render(scene,camera);}
+    shot("late");
     await next();pass.resetHistory();pass.render(scene,camera);shot("cold");
     await next();ref.render(scene,camera);shot("reference");
     await next();

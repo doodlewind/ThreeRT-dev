@@ -8,6 +8,19 @@ import { Rows } from "../graph/rows.ts";
 import type { NativeWorld } from "../../three-compat.ts";
 import { regionCapacity, type ViewParams } from "./view.ts";
 
+export const motionRegionWGSL = /* wgsl */ `
+// How many frames can add up at a place. Near something that moves it is a short tail, and not one frame, which would
+// gather the light from scratch every time.
+fn frameLimit(pos: vec3f) -> u32 {
+  for (var i = 0u; i < params.regionCount; i++) {
+    let region = params.regions[i];
+    let d = pos-region.xyz;
+    if (dot(d,d) <= region.w*region.w) { return min(4u,params.historyLimit); }
+  }
+  return params.historyLimit;
+}
+`;
+
 // Tight world bounds for rigid motion. Fold nearby parts of a rigid
 // assembly together before using a slot. Unbounded geometry only raises
 // the residual test, it must not restart the whole temporal filter.
@@ -37,6 +50,7 @@ class MotionRegions {
   }
 
   moved(g: THREE.BufferGeometry, from: THREE.Matrix4, to: THREE.Matrix4) {
+    if (this.incomplete) return;
     if (!g.boundingSphere) g.computeBoundingSphere();
     const bounds = g.boundingSphere;
     if (!bounds) { this.incomplete = true; return; }
@@ -73,17 +87,13 @@ class MotionRegions {
     else { this.include(old); this.include(next); }
   }
 
-  /** Adds them after the regions of the lights. The number of those that had room. */
-  append(params: ViewParams) {
-    const first = params.regionCount;
+  write(params: ViewParams) {
+    params.regionCount = this.count;
     for (let i=0; i<this.count; i++) {
-      if (params.regionCount === regionCapacity) { this.incomplete = true; break; }
-      const sphere = this.items[i], at = 4*params.regionCount++;
-      sphere.center.toArray(params.regions,at);
-      params.regions[at+3] = -sphere.radius;
+      const { center, radius } = this.items[i];
+      center.toArray(params.regions,4*i);
+      params.regions[4*i+3] = radius;
     }
-    if (this.incomplete) params.lightChanged = 1;
-    return params.regionCount-first;
   }
 }
 
@@ -103,8 +113,17 @@ type Previous = {
   index: number;
 };
 
+/** The copies of a batch in arrays, in place of a record for each. */
+type Copies = Omit<Previous, "matrix" | "moved" | "nativeWorld" | "id" | "tint" | "colorWeights"> & {
+  /** Where each was in the last frame, as three rows of four. */
+  poses: Float32Array;
+  ids: Float64Array;
+};
+
 type MotionBatch = {
+  /** Without entries while there are `flat` ones. */
   instances: Previous[];
+  flat?: Copies;
   prevWorlds?: Float32Array;
   registered: number;
   frame: number;
@@ -250,6 +269,11 @@ export class MotionTable {
   // A replayed bundle can bypass the per-draw visibility callback.
   hasBundle = false;
   readonly rows = new Rows(16);
+  /** For every instance that a ray can hit, one more than its row while it moves, and zero while it stands still. */
+  readonly movers = new Rows(1);
+  /** The frame of every place in there that is not zero. */
+  private readonly moverFrames = new Map<number, number>();
+  private readonly mover = new Float32Array(1);
   readonly bounds = new MotionRegions();
   private objects = new WeakMap<THREE.Object3D, MotionBatch>();
   private groups = new WeakMap<THREE.Object3D, WeakMap<THREE.Material, MotionBatch>>();
@@ -285,6 +309,7 @@ export class MotionTable {
     this.hasBundle = false;
     this.bounds.begin();
     this.rows.begin();
+    this.movers.begin();
     // Leave a gap so neither scalar nor packed copies can use a pose
     // from a failed submission or from a different view.
     this.frame += discontinuous ? 2 : 1;
@@ -357,6 +382,15 @@ export class MotionTable {
   }
 
   retain(batch: MotionBatch, instance: number) {
+    const { flat } = batch;
+    if (flat) {
+      const frames = batch.frames!, moved = frames[instance] < 0;
+      frames[instance] = this.frame;
+      if (batch.recolored) flat.ids[instance] = ++this.next;
+      if (moved || batch.rewrite || batch.recolored) this.write3x4(batch, instance, flat.ids[instance], undefined, 0);
+      else this.rows.retain(batch.offset + instance);
+      return;
+    }
     const old = batch.instances[instance];
     if (batch.frames) batch.frames[instance] = this.frame;
     else batch.frame = this.frame;
@@ -384,11 +418,80 @@ export class MotionTable {
     this.rows.retain(batch.offset + end - 1);
   }
 
+  /** Copies that no ray meets and that their own matrices place in the scene: a crowd, the traffic. Goes through all of
+   * them at once, in arrays. `slots` are those of an `InstanceTracker`'s batch. False: the batch has to be added copy by copy. */
+  addCopies(mesh: THREE.InstancedMesh, batch: MotionBatch, slots: Int32Array, count: number, g = mesh.geometry) {
+    const { frames } = batch, local = mesh.instanceMatrix.array;
+    if (!frames || this.validateColor || batch.copies !== 1 || !(local instanceof Float32Array) ||
+        mesh.matrixWorld.elements.some((v, i) => v !== (i % 5 ? 0 : 1))) return false;
+    const m = mesh.material as THREE.Material, p = g.getAttribute("position") as THREE.BufferAttribute, idx = g.index?.version ?? 0;
+    let { flat } = batch;
+    if (!flat || flat.ids.length < count) {
+      const size = Math.max(count, (flat?.ids.length ?? 0) * 2), poses = new Float32Array(size * 12), ids = new Float64Array(size);
+      if (flat) {
+        poses.set(flat.poses);
+        ids.set(flat.ids);
+      } else {
+        const { length } = batch.instances;
+        batch.instances.length = 0;
+        batch.instances.length = length;
+      }
+      flat = batch.flat = { material: m, materialVersion: m.version, geometry: g, positions: p, indices: g.index, position: p.version, index: idx, ...flat, poses, ids };
+    }
+    const same = flat.geometry === g && flat.material === m && flat.materialVersion === m.version && flat.positions === p &&
+      flat.indices === g.index && flat.position === p.version && flat.index === idx && p.usage !== THREE.DynamicDrawUsage &&
+      g.index?.usage !== THREE.DynamicDrawUsage;
+    Object.assign(flat, { material: m, materialVersion: m.version, geometry: g, positions: p, indices: g.index, position: p.version, index: idx });
+    const { poses, ids } = flat, { frame, placed: now, step } = this;
+    for (let i = 0; i < count; i++) {
+      if (slots[i] >= 0) {
+        if (frames[i] < 0 || batch.rewrite) this.retain(batch, i);
+        else { frames[i] = frame; this.rows.retain(batch.offset + i); }
+        continue;
+      }
+      if (slots[i] === -1) continue;
+      const o = i * 16, q = i * 12;
+      const a = local[o], b = local[o + 4], c = local[o + 8], d = local[o + 1], e = local[o + 5], f = local[o + 9],
+        h = local[o + 2], j = local[o + 6], k = local[o + 10], x = local[o + 12], y = local[o + 13], z = local[o + 14];
+      const A = e * k - f * j, B = f * h - d * k, C = d * j - e * h, det = a * A + b * B + c * C;
+      if (!Number.isFinite(det) || det === 0) { slots[i] = -1; continue; }
+      const previous = Math.abs(frames[i]), valid = same && ids[i] > 0 && previous === frame - 1;
+      now[0] = a; now[1] = b; now[2] = c; now[3] = x; now[4] = d; now[5] = e; now[6] = f; now[7] = y; now[8] = h; now[9] = j; now[10] = k; now[11] = z;
+      let moved = false;
+      if (valid) for (let n = 0; n < 12; n++) if (poses[q + n] !== now[n]) { moved = true; break; }
+      if (!valid && previous !== frame) ids[i] = ++this.next;
+      if (moved) {
+        // From where it is now to where it was: the pose before times the inverse of this one.
+        const s = 1 / det, A1 = (c * j - b * k) * s, B1 = (a * k - c * h) * s, C1 = (b * h - a * j) * s, A2 = (b * f - c * e) * s, B2 = (c * d - a * f) * s, C2 = (a * e - b * d) * s;
+        const A0 = A * s, B0 = B * s, C0 = C * s, X = -(A0 * x + A1 * y + A2 * z), Y = -(B0 * x + B1 * y + B2 * z), Z = -(C0 * x + C1 * y + C2 * z);
+        for (let r = 0; r < 12; r += 4) {
+          const u = poses[q + r], v = poses[q + r + 1], w = poses[q + r + 2];
+          step[r] = u * A0 + v * B0 + w * C0;
+          step[r + 1] = u * A1 + v * B1 + w * C1;
+          step[r + 2] = u * A2 + v * B2 + w * C2;
+          step[r + 3] = u * X + v * Y + w * Z + poses[q + r + 3];
+        }
+        this.moving++;
+        if (!this.bounds.incomplete) this.bounds.moved3x4(g, poses, q, now, 0);
+      }
+      this.write3x4(batch, i, ids[i], moved ? step : undefined, 0);
+      frames[i] = moved ? -frame : frame;
+      for (let n = 0; n < 12; n++) poses[q + n] = now[n];
+      slots[i] = 0;
+    }
+    return true;
+  }
+  private readonly placed = new Float32Array(12);
+  private readonly step = new Float32Array(12);
+  /** Its copies are records again. None of them knows where it was. */
+  private unpack(batch: MotionBatch) { batch.flat = undefined; }
+
   add(mesh: THREE.Mesh, batch: MotionBatch, instance: number, world: THREE.Matrix4, g = mesh.geometry, material?: THREE.Material, positionVersion?: number) {
     const m = (material ?? mesh.material) as THREE.MeshStandardMaterial;
     const p = g.getAttribute("position") as THREE.BufferAttribute;
     const idx = g.index?.version ?? 0;
     const revision = positionVersion ?? p.version;
+    if (batch.flat) this.unpack(batch);
     let old = batch.instances[instance];
     const previous = old ? Math.abs(batch.frames ? batch.frames[instance] : batch.frame) : -1;
     let valid = old && !old.nativeWorld && !batch.recolored && previous === this.frame - 1 && old.geometry === g && old.material === m &&
@@ -487,6 +590,7 @@ export class MotionTable {
     const p = g.getAttribute("position") as THREE.BufferAttribute;
     const idx = g.index?.version ?? 0;
     const revision = positionVersion ?? p.version;
+    if (batch.flat) this.unpack(batch);
     let old = batch.instances[instance];
     const previous = old ? Math.abs(batch.frames ? batch.frames[instance] : batch.frame) : -1;
     let prevWorlds = batch.prevWorlds;
@@ -573,6 +677,23 @@ export class MotionTable {
     this.rows.set(batch.offset + instance, a);
   }
 
+  /** Rays hit this instance at `slot`, or not at all without one. */
+  place(batch: MotionBatch, instance: number, slot: number) {
+    if (slot < 0 || !batch.instances[instance].moved) return;
+    this.moverFrames.set(slot, this.frame);
+    this.mover[0] = batch.offset + instance + 1;
+    this.movers.set(slot, this.mover);
+  }
+
+  /** All instances have their places. */
+  end() {
+    this.mover[0] = 0;
+    for (const [slot, frame] of this.moverFrames) if (frame !== this.frame) {
+      this.movers.set(slot, this.mover);
+      this.moverFrames.delete(slot);
+    }
+  }
+
   offset(object: THREE.Object3D, material?: THREE.Material) {
     const batch = material ? this.groups.get(object)?.get(material) : this.objects.get(object);
     // An old batch retains the previous poses even when this view skipped
@@ -595,7 +716,10 @@ export class MotionTable {
   }
 
   get fits() { return this.count <= MAX_ROWS; }
-  dispose() { this.rows.buffer?.destroy(); }
+  dispose() {
+    this.rows.buffer?.destroy();
+    this.movers.buffer?.destroy();
+  }
 }
 
 export const decodeMotion = /* wgsl */ `

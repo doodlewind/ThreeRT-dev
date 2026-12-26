@@ -31,15 +31,15 @@ const shader = new Shader("history", `
 @group(0) var newGuide: texture_storage_2d<rgba32uint,write>;
 @group(0) var velocityOut: texture_storage_2d<rgba16float,write>;
 @group(0) var velocity: texture_2d<f32>;
-@group(0) var oldMoments: texture_2d<u32>;
-@group(0) var newMoments: texture_storage_2d<r32uint,write>;
+@group(0) var oldState: texture_2d<u32>;
+@group(0) var newState: texture_storage_2d<r32uint,write>;
 @compute @workgroup_size(8,8) fn reproject() { _ = oldGuide; _ = newGuide; _ = velocityOut; }
 @compute @workgroup_size(8,8) fn accumulateShadows() { _ = signalIn; _ = signalBefore; _ = signalOut; _ = velocity; }
 @compute @workgroup_size(8,8) fn accumulateReflections() {
   _ = diffuseIn; _ = specularIn; _ = specularOut; _ = previousDiffuse; _ = previousSpecular; _ = reflectionErrorOut;
-  _ = oldGuide; _ = velocity; _ = oldMoments; _ = newMoments;
+  _ = oldGuide; _ = velocity; _ = oldState; _ = newState;
 }
-@compute @workgroup_size(8,8) fn filterReflections() { _ = diffuseIn; _ = previousSpecular; _ = specularOut; _ = oldGuide; _ = oldMoments; }
+@compute @workgroup_size(8,8) fn filterReflections() { _ = diffuseIn; _ = previousSpecular; _ = specularOut; _ = oldGuide; _ = oldState; }
 @compute @workgroup_size(8,8) fn accumulateDiffuse() { _ = signalIn; _ = signalBefore; _ = signalOut; _ = velocity; _ = reflectionError; }`);
 const order = ["reproject", "accumulateShadows", "accumulateReflections", "filterReflections", "accumulateDiffuse"] as const;
 const batch = Object.fromEntries(order.map(name => [name, shader.kernel(name, name)])) as unknown as Batch;
@@ -113,8 +113,8 @@ test("reflection history uses the current parity across display filtering, regri
     const [motionPass, shadows, reflections, display, diffuse] = passes.map(named);
     assert.equal(motionPass.oldGuide, reflections.oldGuide);
     assert.equal(motionPass.newGuide, display.oldGuide);
-    assert.equal(reflections.newMoments, display.oldMoments);
-    assert.notEqual(reflections.oldMoments, display.oldMoments);
+    assert.equal(reflections.newState, display.oldState);
+    assert.notEqual(reflections.oldState, display.oldState);
     assert.equal(display.specularOut, outputs[2]);
     assert.equal(display.previousSpecular, reflections.previousSpecular);
     assert.notEqual(reflections.specularIn, outputs[2]);
@@ -130,14 +130,14 @@ test("reflection history uses the current parity across display filtering, regri
   }
   const first = draw(51,33);
   const next = draw(51,33);
-  assert.equal(first.newMoments, next.oldMoments);
+  assert.equal(first.newState, next.oldState);
   filter.resize(39,25,true);
-  const [signals,moments] = commands.splice(0);
+  const [signals,states] = commands.splice(0);
   assert.equal(signals.entries.length,8);
-  assert.equal(moments.entries.length,2);
-  assert.equal(moments.entries[0],next.newMoments);
-  assert.equal(moments.entries[1].format,"r32uint");
-  assert.equal(draw(39,25).oldMoments,moments.entries[1]);
+  assert.equal(states.entries.length,2);
+  assert.equal(states.entries[0],next.newState);
+  assert.equal(states.entries[1].format,"r32uint");
+  assert.equal(draw(39,25).oldState,states.entries[1]);
   assert.deepEqual(ages,[1,2,2]);
   // Light from probes is no history for light from rays. The surfaces and the shadows go on.
   const kept = draw(39,25), switched = draw(39,25,"probes");
@@ -146,7 +146,7 @@ test("reflection history uses the current parity across display filtering, regri
   assert.equal(filter.hasPreviousView,true);
   assert.notEqual(switched.previousSpecular,kept.previousSpecular);
   assert.equal(switched.velocity,kept.velocity);
-  assert.notEqual(switched.oldMoments,kept.newMoments);
+  assert.notEqual(switched.oldState,kept.newState);
   draw(39,25,"probes");
   assert.deepEqual(ages,[1,2,2]);
   filter.reset();

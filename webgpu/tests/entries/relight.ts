@@ -21,11 +21,12 @@ let frame=0;
 const stride=options?.stride??90;
 const started=performance.now();
 // Let the visible wall converge, turn completely away and come back.
-// Repeat with the key switched off while the wall is out of view. The
-// camera cut discards screen history. The radiance cache keeps the room.
+// Repeat with the key switched off while the wall is out of view, and wait
+// until its light is gone. The camera cut discards screen history. The
+// radiance cache keeps the room.
 function returnToWall(t:number) {
   const span=stride+4;
-  const away=t%span>=stride;
+  const away=t<2*span && t%span>=stride;
   room.state(t<span+stride+1?1:0,0);
   if(away) room.camera.lookAt(0.17,1.4,20);
   controls.setIndirectSpecularVisible?.(false);
@@ -33,7 +34,7 @@ function returnToWall(t:number) {
   const stats=controls.getHybridStats?.();
   if(!stats?.active || !stats.radianceCache)
     throw Error("No radiance cache "+JSON.stringify(stats));
-  const id=[stride-2,span,span+3,span+stride-2,2*span,2*span+stride-2].indexOf(t);
+  const id=[stride-2,span,span+3,span+stride-2,2*span,2*span+3*stride-2].indexOf(t);
   if(id>=0){
     console.log("return",id,stats.historyFrames);
     __native.sys.shot(options!.directory+"/0"+id+".png");
@@ -56,7 +57,7 @@ await renderer.setAnimationLoop(()=>{
     if (!s?.active || !s.tracedSky || s.lights!==11 || s.diffuseBounces!==2 || s.reflectionMode!=="hardware")
       throw Error("Incomplete lighting "+JSON.stringify(s));
     if(phase===0 || phase===Math.floor(stride*0.38) || phase===stride-2){
-      console.log("room",step,phase,JSON.stringify({age:s.historyFrames,regions:s.localLightRegions,cacheBytes:s.radianceCacheBytes,moving:s.movingInstances,x:room.project().x}));
+      console.log("room",step,phase,JSON.stringify({age:s.historyFrames,cacheBytes:s.radianceCacheBytes,moving:s.movingInstances,x:room.project().x}));
       const id=(step<10?"0":"")+step;
       __native.sys.shot(options.directory+"/"+id+(phase===stride-2?"":phase===0?"-start":"-move")+".png");
     }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
-import { LightHistory,writeEnvironmentTint } from "../src/hybrid/lights/light-history.ts";
+import { writeEnvironmentTint } from "../src/hybrid/lights/light-history.ts";
 import { packedMapLayout } from "../src/hybrid/scene/textures.ts";
 import { ViewParams } from "../src/hybrid/view/view.ts";
 
@@ -12,18 +12,13 @@ test("a directional HDR multiplier is world-space, finite and exclusive to trace
   const profile=scene.userData.threeRTEnvironmentGradient={
     horizon:new T.Color(1,2,3),falloff:4,forward:new T.Color(6,5,4),direction:new T.Vector3(3,0,4),exponent:16
   };
-  const history=new LightHistory();
-  const write=()=>{
-    writeEnvironmentTint(data,scene,true);
-    return history.update(data,scene,[]);
-  };
-  assert.equal(write(),true);
-  assert.equal(write(),false);
+  const write=()=>writeEnvironmentTint(data,scene,true);
+  write();
   assert.deepEqual([...data.horizonTint,data.horizonFalloff,...data.glowTint,data.glowExponent],[1,2,3,4,6,5,4,16]);
   assert.ok(Math.abs(data.glowDirection[0]-0.6)<1e-6);
   profile.direction.set(-1,0,0);
-  assert.equal(write(),true);
-  assert.equal(write(),false);
+  write();
+  assert.deepEqual([...data.glowDirection],[-1,0,0]);
   profile.direction.set(0,0,0);
   write();
   assert.deepEqual([data.horizonFalloff,data.glowExponent],[4,0]);

@@ -1,0 +1,43 @@
+#include "around.cg"
+#include "mirror.cg"
+uniform sampler2D shadow_map : TEXUNIT8;
+uniform float4 e_shadow[5];
+uniform float4 e_sun;
+uniform float4 e_screen;
+uniform float4 p_fog;
+uniform float4 p_ambient;
+uniform float4 p_sun;
+half4 main(half4 color : COLOR0, float3 n : TEXCOORD0, float3 to_eye : TEXCOORD1, float4 sun : TEXCOORD2, float4 lamp0 : TEXCOORD3, float4 lamp1 : TEXCOORD6, half3 color1 : TEXCOORD7,
+           half3 color0 : COLOR1, float4 place : TEXCOORD4, float above : TEXCOORD5, float2 at : WPOS) : COLOR {
+  half3 N = normalize((half3)n);
+  float2 far = sun.xy * e_shadow[3].xy + e_shadow[3].zw;
+  float2 edge = abs(sun.xy * float2(2, 1) - 0.5);
+  float3 s = max(edge.x, edge.y) < 0.49 ? sun.xyz : float3(far, sun.z + e_shadow[4].x);
+  half lit = tex2D(shadow_map, s).x * saturate(dot(N, (half3)e_sun.xyz));
+  half3 light = p_ambient.rgb * (0.6h + 0.4h * N.y);
+#ifdef SHINY
+  // What stands around lights it and shows in it.
+  light = matte_light(N, place, light);
+#endif
+  light += p_sun.rgb * lit;
+#ifdef LAMPS
+  half d0 = dot(lamp0.xyz, lamp0.xyz), d1 = dot(lamp1.xyz, lamp1.xyz);
+  light += color0 * (lamp0.w * saturate(dot(N, (half3)lamp0.xyz) / sqrt(d0)) / d0);
+  light += color1 * (lamp1.w * saturate(dot(N, (half3)lamp1.xyz) / sqrt(d1)) / d1);
+#endif
+  half3 c = color.rgb * light;
+#ifdef FLOOR
+  c += light_of(tex2D(mirror, at * e_screen.xy)) * 0.35h;
+#endif
+#ifdef SHINY
+  half3 v = normalize((half3)to_eye);
+  half rim = 1 - saturate(dot(N, v));
+  c = c * 0.6h + reflected(place, 2 * dot(N, v) * N - v, 0.1h) * (0.3h + 0.7h * rim * rim * rim);
+#endif
+  half fog = saturate(length(to_eye) * p_fog.x);
+  c = lerp(c, p_fog.yzw, fog * fog);
+#ifdef MIRROR
+  return image_of(c, above);
+#endif
+  return half4(sqrt(c), 1);
+}

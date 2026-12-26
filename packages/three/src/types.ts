@@ -515,6 +515,8 @@ export interface NodeMaterialContext {
     surfaceFootprint?: boolean | "rgb";
     unavailable?: ReadonlySet<import("three").Texture>;
     attribute?: (name: string, source?: HybridAttribute["source"], instanced?: boolean) => HybridAttribute | undefined;
+    /** Whether the mesh has a pose of its skin or morph targets, or a matrix of each instance. */
+    mesh?: (has: "pose" | "instances") => boolean;
   };
   /**
    * The geometry's attributes that are a value of each instance (`InstancedBufferAttribute`), by name, with their

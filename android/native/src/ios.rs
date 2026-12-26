@@ -60,6 +60,8 @@ struct Swapchain {
     logical: [u32; 2],
     current: Option<wgpu::SurfaceTexture>,
     reconfigure_next: bool,
+    /// Time spent waiting for a picture since it was last asked for.
+    waited: std::time::Duration,
 }
 
 impl Swapchain {
@@ -67,6 +69,7 @@ impl Swapchain {
         if let Some(frame) = &self.current {
             return Ok(Some(frame.texture.clone()));
         }
+        let asked = std::time::Instant::now();
         let got = crate::acquire::frame(
             &mut self.reconfigure_next,
             |reconfigure| {
@@ -76,7 +79,9 @@ impl Swapchain {
                 crate::acquire::next(&self.surface)
             },
             webgpu::gpu::is_lost,
-        ).map_err(|e| format!("{SURFACE} acquire: {e}"))?;
+        ).map_err(|e| format!("{SURFACE} acquire: {e}"));
+        self.waited += asked.elapsed();
+        let got = got?;
         let Some(frame) = got else { return Ok(None) };
         let texture = frame.texture.clone();
         self.current = Some(frame);
@@ -98,7 +103,10 @@ impl MetalWindow {
         // queries where the GPU has them (Apple M3 and A17 Pro or later, DirectX 12
         // ray queries; the device is created once per process, and only what the
         // adapter has is requested).
-        let options = webgpu::GpuOptions { extra_features: wgpu::Features::EXPERIMENTAL_RAY_QUERY, ..Default::default() };
+        // The statistics' time of each pass (docs/STATS.md). Not on Windows yet: with a clock on its queue the traced
+        // view would also start to time itself there, which nobody has tried.
+        let clock = if cfg!(windows) { wgpu::Features::empty() } else { wgpu::Features::TIMESTAMP_QUERY };
+        let options = webgpu::GpuOptions { extra_features: wgpu::Features::EXPERIMENTAL_RAY_QUERY | clock, ..Default::default() };
         let gpu = webgpu::init(&options)?;
         // SAFETY: the shell passes a CAMetalLayer (Windows: an ISwapChainPanelNative)
         // it owns for the surface's lifetime.
@@ -131,7 +139,7 @@ impl MetalWindow {
         surface.configure(&gpu.device, &config);
         log::info!("{}: {width}×{height} {:?}", gpu.adapter.get_info().name, config.format);
         let window = Self(Rc::new(RefCell::new(Swapchain {
-            surface, config, logical: view.logical(), current: None, reconfigure_next: false,
+            surface, config, logical: view.logical(), current: None, reconfigure_next: false, waited: Default::default(),
         })));
         window.bind();
         Ok(window)
@@ -191,6 +199,7 @@ impl MetalWindow {
             ui.present(&view, (texture.width(), texture.height()), (!out.drew).then_some(wgpu::Color::BLACK))?;
         }
         let Some(frame) = s.current.take() else { return Ok(false) };
+        webgpu::overlay::draw(webgpu::device(), webgpu::queue(), &frame.texture);
         webgpu::queue().present(frame);
         Ok(out.drew || has_ui)
     }
@@ -209,7 +218,13 @@ struct Page {
     window: Option<MetalWindow>,
     guest: Guest,
     last: f64,
+    /// The GPU's out-of-memory count after the last frame, and how many frames in a row ran out.
+    oom: (u64, u32),
 }
+
+/// Frames in a row that may run out of GPU memory before the page stops with that reason: the picture has stopped
+/// changing, and the shell's card says why instead of leaving it on the screen (a grey one on Windows' WARP).
+const OOM_FRAMES: u32 = 90;
 
 impl Drop for Page {
     fn drop(&mut self) {
@@ -220,6 +235,7 @@ impl Drop for Page {
         }
         rt::reset_page();
         let _ = webgpu::take_stats();
+        crate::stats::end();
     }
 }
 
@@ -288,7 +304,7 @@ pub extern "C" fn threert_start(
         let config = view.boot(serde_json::from_str(unsafe { text(boot)? }).map_err(|e| format!("Boot JSON: {e}"))?)?;
         let window = MetalWindow::new(layer, view, config["clear"] == true)?;
         let guest = Guest::new(view, window.format(), config, unsafe { text(runtime)? }.to_owned(), "", &[])?;
-        PAGE.set(Some(Page { window: Some(window), guest, last: 0.0 }));
+        PAGE.set(Some(Page { window: Some(window), guest, last: 0.0, oom: (webgpu::gpu::out_of_memory().0, 0) }));
         Ok(())
     })
 }
@@ -326,11 +342,30 @@ pub extern "C" fn threert_frame(presented: *mut bool) -> *mut c_char {
             }
             let Some(window) = &page.window else { return Ok(()) };
             page.last = rt::page_now().max(page.last);
+            let start = std::time::Instant::now();
+            window.0.borrow_mut().waited = Default::default();
+            crate::stats::before();
             advance(page.guest.ctx()?, page.last)?;
             page.guest.advance_ui()?;
+            let scripts = start.elapsed();
+            crate::stats::drawn();
             let drew = window.finish(&mut page.guest)?;
             webgpu::poll();
-            let _ = webgpu::take_stats();
+            let measured = {
+                let s = window.0.borrow();
+                crate::stats::Measured {
+                    drew, scripts, total: start.elapsed(), wait: s.waited, interval: None,
+                    size: [s.config.width, s.config.height], format: Some(s.config.format),
+                }
+            };
+            crate::stats::after(page.guest.ctx()?, measured, &webgpu::take_stats())?;
+            let (count, last) = webgpu::gpu::out_of_memory();
+            page.oom = (count, if count > page.oom.0 { page.oom.1 + 1 } else { 0 });
+            if page.oom.1 >= OOM_FRAMES {
+                return Err(format!(
+                    "The GPU ran out of memory on every frame ({last}). Turn ray tracing off or lower the resolution in Settings, then try again."
+                ));
+            }
             if !presented.is_null() {
                 // SAFETY: the shell passes a writable bool.
                 unsafe { *presented = drew };

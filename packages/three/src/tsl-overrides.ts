@@ -1,8 +1,9 @@
 // Node substitutions and synthetic Three nodes for a material flow.
 import * as THREE from "three/webgpu";
 import { surfaceDifferential } from "./hybrid/materials/footprint.ts";
-import { T, type Node, type Override } from "./tsl-compat.ts";
+import { OverrideContext, T, type Node, type Override } from "./tsl-compat.ts";
 import { fromFloats } from "./tsl-inputs.ts";
+import { isFlat } from "./tsl-textures.ts";
 
 // Build the index with Three so loops, instanceIndex and computed indices all
 // use the same type conversions and scopes as ordinary TSL array accesses.
@@ -89,9 +90,14 @@ export class StorageRead extends THREE.Node {
 
 export class Overrides extends Map<Node, Override> {
   depth?: Override;
-  footprint?: () => void;
+  /** Called where the footprint of a hit is used: for a `derivative`, or for the level of a texture read. */
+  footprint?: (derivative: boolean) => void;
   delta?: (name: string) => [Node, Node] | undefined;
+  /** `normalLocal` as a varying has it. */
+  vertexNormal?: () => Node;
   readonly differentialLocals = new Set<Node>();
+  /** The locals in the coordinates of reads with a bias. Without the set a bias stays a level. */
+  biasLocals?: Set<Node>;
   private readonly made = new Map<Node, Override>();
   private readonly attribute: (node: Node) => Node;
   private readonly builder: THREE.NodeBuilder;
@@ -105,11 +111,9 @@ export class Overrides extends Map<Node, Override> {
   override get(node: Node): Override | undefined {
     const known = super.get(node);
     if (this.depth && sceneDepthGap(node, this.builder)) return this.depth;
-    if (this.footprint && node.isMathNode && /^(fwidth|dFdx|dFdy)$/.test(node.method)) {
-      if (known) return known;
-      const value = surfaceDifferential(node, this.delta, this.differentialLocals);
+    if (!known) {
+      const value = this.derived(node);
       if (value) {
-        this.footprint();
         const callback = () => value;
         this.set(node, callback);
         return callback;
@@ -123,6 +127,31 @@ export class Overrides extends Map<Node, Override> {
       this.made.set(node, f);
     }
     return f;
+  }
+
+  /** What stands for a node that a rasterizer has from the pixels around, or from the vertices. */
+  private derived(node: Node): Node | undefined {
+    if (this.footprint && node.isMathNode && /^(fwidth|dFdx|dFdy)$/.test(node.method)) {
+      const value = surfaceDifferential(node, this.delta, this.differentialLocals);
+      if (value) this.footprint(true);
+      return value;
+    }
+    // A bias is on the level that the footprint of the pixel has: the gradients of this footprint, longer by the bias.
+    if (this.footprint && this.biasLocals && node.isTextureNode && node.biasNode && isFlat(node.value)) {
+      const own = node.uvNode ?? node.getDefaultUV(),
+        uv = node.updateMatrix ? node.getTransformedUV(own) : own;
+      const [dx, dy] = [T.dFdx(uv), T.dFdy(uv)].map(d => surfaceDifferential(d, this.delta, this.biasLocals));
+      if (!dx || !dy) return;
+      this.footprint(false);
+      const scale = T.exp2(node.biasNode);
+      const value = node.grad(dx.mul(scale), dy.mul(scale));
+      value.biasNode = null;
+      return value;
+    }
+    // The vertex stage leaves the normal with the pose, and with the matrix of the instance.
+    if (this.vertexNormal && node.isVaryingNode) {
+      return new OverrideContext(new Map([[T.normalLocal, this.vertexNormal]]), node.node);
+    }
   }
 }
 

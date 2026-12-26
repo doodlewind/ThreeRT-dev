@@ -7,11 +7,12 @@ import { historyWGSL } from "./history-filter.ts";
 import { pixelsWGSL } from "../view/pixels.ts";
 import { rayBudget, tally } from "../view/sampling.ts";
 import { leavesProxy, rayOriginWGSL } from "./shadows.ts";
+import { probeSpacing } from "./probes.ts";
 import type { ViewProgram } from "../view/program.ts";
 
 // The part of the hemisphere above a point that is open, up to the radius of the occlusion.
 const ambientWGSL = (query: string) => /* wgsl */ `
-fn ambient(origin: vec3f, normal: vec3f, cell: vec2u, count: u32) -> f32 {
+fn ambient(origin: vec3f, normal: vec3f, cell: vec2u, count: u32, radius: f32) -> f32 {
   if (count == 0u) { return 1.0; }
   let frame = basis(normal);
   var hits = 0.0;
@@ -22,14 +23,22 @@ fn ambient(origin: vec3f, normal: vec3f, cell: vec2u, count: u32) -> f32 {
     ${query}
     let hit = rayQueryGetCommittedIntersection(&query);
     if (hit.kind != 0u) {
-      hits += 1.0 - smoothstep(0.0, params.occlusionRadius, hit.t);
+      hits += 1.0 - smoothstep(0.0, radius, hit.t);
     }
   }
   return 1.0 - params.occlusionStrength * hits / f32(count);
 }
 `;
+/** How far occlusion reaches from a surface. Probes see what is wider than half the way from one to the next, and would
+ * have it darken their light twice. So beside them it is for what is smaller, whatever the distance. */
+const reachWGSL = (view: ViewProgram) => /* wgsl */ `
+fn occlusionReach(world: vec4f, size: vec2u) -> f32 {
+  ${view.screenProbes ? `let halfPixel = abs(world.w) * length(params.worldFromClip[1].xyz) / f32(size.y);
+  return min(params.occlusionRadius, halfPixel * ${probeSpacing}.0);` : "return params.occlusionRadius;"}
+}
+`;
 const ambientQuery = (candidates: boolean, start?: string) =>
-  traceQuery("query", "2u", "params.occlusionRadius", "d", candidates, false, false, "2u", start);
+  traceQuery("query", "2u", "radius", "d", candidates, false, false, "2u", start);
 
 /** Ambient occlusion with rays in every shadow cell. The shadow pass takes the result along, so that both are filtered
  * together. */
@@ -42,7 +51,8 @@ ${pixelsWGSL(view)}
 ${counters ? counterWGSL : ""}
 ${coverageRepair ? coverageWGSL : ""}
 ${rayOriginWGSL(origins, view.proxyTolerance)}
-${ambientWGSL(ambientQuery(!!coverage, leavesProxy(view) ? "min(rayStart, params.occlusionRadius)" : undefined))}
+${reachWGSL(view)}
+${ambientWGSL(ambientQuery(!!coverage, leavesProxy(view) ? "min(rayStart, radius)" : undefined))}
 @group(0) var occlusionOut: texture_storage_2d<r32float, write>;
 
 @compute @workgroup_size(8, 8)
@@ -61,7 +71,7 @@ fn traceOcclusion(@builtin(global_invocation_id) thread: vec3u) {
     let count = ${rayBudget(sampling, "occlusion", "params.occlusionSamples")};
     ${tally(counted, "aoRays", "count")}
     ${tally(counted, "aoLimit", "params.occlusionSamples")}
-    open = ambient(origin, normal, id.xy / u32(shadowStride / stride), count);
+    open = ambient(origin, normal, id.xy / u32(shadowStride / stride), count, occlusionReach(world, size));
   }
   textureStore(occlusionOut, id.xy, vec4f(open));
 }
@@ -115,7 +125,7 @@ fn unpackRay(w: f32) -> vec4f {
 export function sparseOcclusionWGSL(view: ViewProgram) {
   const light = view.interleavedGI;
   // With a pass for cut-outs their test stays out of this one. Their share of the occlusion is not worth it.
-  const ambient = view.cutoutPass ? `rayQueryInitialize(&query, scene, RayDesc(0x80u, 2u, 0.0, params.occlusionRadius, origin, d));
+  const ambient = view.cutoutPass ? `rayQueryInitialize(&query, scene, RayDesc(0x80u, 2u, 0.0, radius, origin, d));
     rayQueryProceed(&query);` : ambientQuery(!!view.coverage);
   return /* wgsl */ `
 ${raysWGSL(light || view.cutoutPass ? "" : view.coverage, "")}
@@ -169,7 +179,7 @@ fn bounced(point: vec3f, d: vec3f) -> vec3f {
   }
   return 0.3 / PI * light;
 }
-` : ambientWGSL(ambient)}
+` : reachWGSL(view) + ambientWGSL(ambient)}
 // xyz = the point in the world, w = its visibility or its ray, or -1 for the sky.
 @compute @workgroup_size(8, 8)
 fn occlude(@builtin(global_invocation_id) id: vec3u) {
@@ -198,7 +208,7 @@ fn occlude(@builtin(global_invocation_id) id: vec3u) {
     let level = max(incoming.r, max(incoming.g, incoming.b));
     incoming *= min(1.0, 12.0 / max(level, 1e-6));
     result = vec4f(world.xyz, packRay(d, hit.kind == 0u));`
-    : "result = vec4f(world.xyz, ambient(origin, normal, id.xy, params.occlusionSamples));"}
+    : "result = vec4f(world.xyz, ambient(origin, normal, id.xy, params.occlusionSamples, occlusionReach(world, size)));"}
   }
   textureStore(occlusionOut, id.xy, result);
   ${light ? "textureStore(bounceOut, id.xy, vec4f(incoming, cosine));" : ""}

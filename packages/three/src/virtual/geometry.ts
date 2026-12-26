@@ -16,6 +16,8 @@ export type Resident = {
   clusterBase: number;
   triangleBase: number;
   chunkArray: Float32Array;
+  /** The error of each cluster in the file. In `chunkArray` it is 0 for the finest ones loaded. */
+  errors: Float32Array;
   chunkCount: number;
   lodOffsetValues: THREE.Vector4[];
   lodCount: number;

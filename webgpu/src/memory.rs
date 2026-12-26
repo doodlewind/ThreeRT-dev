@@ -1,6 +1,8 @@
 //! How much more the GPU takes before it has to move something out (`ThreeRT.memory.availableGpu`, docs/CAPABILITIES.md).
-//! The driver's budget counts what every program holds. Where the GPU has no memory of its own, what is left of the
-//! machine's (threert-system) is a limit too: the driver does not see what the processor's side has taken.
+//! The driver's budget is what it lets this program have. Vulkan's goes down as other programs take memory; DXGI's
+//! stayed the same on an RTX 5070 while another one held 6.5 GB, so on Windows a full card can say more than there is.
+//! Where the GPU has no memory of its own, what is left of the machine's (threert-system) is a limit too: the driver does
+//! not see what the processor's side has taken.
 
 /// Bytes, or nothing where the driver does not tell.
 pub fn available() -> Option<u64> {

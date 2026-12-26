@@ -1,6 +1,6 @@
-// The npm packages: @threert/scene, @threert/gameplay, @threert/voxel and @threert/three as they are published, in
-// out/npm/<name>/.
-//   node tools/npm-pack.ts                      build and check all four
+// The npm packages: @threert/scene, @threert/gameplay, @threert/voxel, @threert/three and @threert/sculpt as they are
+// published, in out/npm/<name>/.
+//   node tools/npm-pack.ts                      build and check all five
 //   node tools/npm-pack.ts --publish [--tag t]  then publish the ones whose version npm does not have yet (the npm
 //                                               workflow does; from a terminal npm asks for the account's second factor)
 //   node tools/npm-pack.ts --version x.y.z      another version than the root package.json's (a trial; not written back)
@@ -9,8 +9,8 @@
 // clients' SDK bundle from there, with no build step. npm gets JavaScript and declarations instead. For each package:
 //   out/npm/<name>/dist/     tsc's output of src/ (one .js and one .d.ts a source file; .ts specifiers become .js)
 //   out/npm/<name>/package.json   the package's own, without `private`, with the version (the root package.json's:
-//                            the three are released together), `exports` on dist/, and @threert/scene as a peer of
-//                            the other two: the scene classes are one copy in a program (instanceof, the engine)
+//                            they are released together), its `exports` on dist/, and @threert/scene as a peer of
+//                            gameplay and voxel: the scene classes are one copy in a program (instanceof, the engine)
 //   README.md, LICENSE       the package's README and the repository's licence
 // @threert/scene reads the render presets from presets/*.json, outside the package; here they become modules of the
 // package (src/presets/<name>.ts), so the published code and its declarations are whole.
@@ -29,7 +29,7 @@ const opt = (k: string) => (args.includes(k) ? args[args.indexOf(k) + 1] : undef
 const version: string = opt("--version") ?? JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
 if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version ?? "")) throw new Error(`version ${version}: the root package.json's "version" (or --version) is x.y.z`);
 const SDK_NAMES = ["scene", "gameplay", "voxel"]; // scene first: the others are built against its declarations
-const NAMES = [...SDK_NAMES, "three"];
+const NAMES = [...SDK_NAMES, "three", "sculpt"];
 const REPO = "https://github.com/meshy-dev/ThreeRT";
 const run = (cmd: string, argv: string[], cwd: string, stdio: "inherit" | "pipe" = "inherit") => {
   // On Windows npm is a .cmd shim, which execFileSync cannot invoke directly.
@@ -71,13 +71,13 @@ function build(name: string): string {
   writeFileSync(join(dir, "tsconfig.json"), JSON.stringify({
     compilerOptions: {
       target: "es2023", module: "esnext", moduleResolution: "bundler",
-      lib: name === "three" ? ["es2023", "dom"] : ["es2023"],
+      lib: SDK_NAMES.includes(name) ? ["es2023"] : ["es2023", "dom"],
       types: ["node"], // console, TextEncoder, structuredClone: every host has them
       strict: true, skipLibCheck: true, verbatimModuleSyntax: true, erasableSyntaxOnly: true, isolatedModules: true,
       allowImportingTsExtensions: true, rewriteRelativeImportExtensions: true,
       declaration: true, rootDir: "src", outDir: "dist",
       // The other SDK packages: against the scene package as published (built before them).
-      paths: name === "scene" || name === "three" ? undefined : { "@threert/scene": ["../scene/dist/index.d.ts"] },
+      paths: name === "scene" || !SDK_NAMES.includes(name) ? undefined : { "@threert/scene": ["../scene/dist/index.d.ts"] },
     },
     include: ["src"],
   }, null, 2));
@@ -108,19 +108,11 @@ function build(name: string): string {
     repository: { type: "git", url: `git+${REPO}.git`, directory: `packages/${name}` },
     bugs: `${REPO}/issues`,
     type: "module",
-    exports: {
-      ".": { types: "./dist/index.d.ts", default: "./dist/index.js" },
-      // @threert/three/path: the path tracer (the same as "."). @threert/three/tsl: node materials (the renderer with their compiler). @threert/three/nodes: the nodes an
-      // application's materials use (three.js's node system and nothing of the renderer: a browser preview loads it).
-      ...(name === "three" ? {
-        "./path": { types: "./dist/path.d.ts", default: "./dist/path.js" },
-        "./tsl": { types: "./dist/tsl.d.ts", default: "./dist/tsl.js" },
-        "./nodes": { types: "./dist/nodes.d.ts", default: "./dist/nodes.js" },
-        "./start": { types: "./dist/start.d.ts", default: "./dist/start.js" },
-        "./controls": { types: "./dist/controls.d.ts", default: "./dist/controls.js" },
-        "./hybrid": { types: "./dist/hybrid.d.ts", default: "./dist/hybrid.js" },
-      } : {}),
-    },
+    exports: Object.fromEntries(Object.entries(own.exports as Record<string, string>).map(([entry, file]) => {
+      const to = /^\.\/src\/(.+)\.ts$/.exec(file)?.[1];
+      if (!to || !existsSync(join(dir, "dist", `${to}.js`))) throw new Error(`packages/${name}/package.json exports ${entry} as ${file}: no such file in dist/`);
+      return [entry, { types: `./dist/${to}.d.ts`, default: `./dist/${to}.js` }];
+    })),
     main: "./dist/index.js",
     types: "./dist/index.d.ts",
     files: ["dist"],
@@ -190,6 +182,14 @@ if (!about.handlers.includes("click") || about.pointer !== "look" || host.post({
   console.log("check: the tarballs install, typecheck (strict, no skipLibCheck, no Node or DOM types) and build a scene and a game (with input, a HUD and the host channel) in Node");
 }
 
+/** The peers `three` and `@types/three` from this repository's node_modules, so that a check needs no network for them and typechecks strictly. */
+function linkThree(project: string): void {
+  const dirLink = process.platform === "win32" ? "junction" : "dir";
+  mkdirSync(join(project, "node_modules/@types"), { recursive: true });
+  symlinkSync(join(root, "node_modules/three"), join(project, "node_modules/three"), dirLink);
+  symlinkSync(join(root, "node_modules/@types/three"), join(project, "node_modules/@types/three"), dirLink);
+}
+
 function checkThree(threeDir: string): void {
   const project = join(out, "check-three");
   rmSync(project, { recursive: true, force: true });
@@ -197,11 +197,7 @@ function checkThree(threeDir: string): void {
   const tarball = join(project, run("npm", ["pack", threeDir, "--pack-destination", project, "--silent"], project, "pipe").trim().split("\n").pop()!);
   writeFileSync(join(project, "package.json"), JSON.stringify({ name: "check-three", private: true, type: "module" }));
   run("npm", ["install", "--silent", "--no-audit", "--no-fund", "--ignore-scripts", "--legacy-peer-deps", tarball], project);
-  // Link peer `three` and `@types/three` from root/node_modules so offline strict typechecking & execution run cleanly.
-  const dirLink = process.platform === "win32" ? "junction" : "dir";
-  symlinkSync(join(root, "node_modules/three"), join(project, "node_modules/three"), dirLink);
-  mkdirSync(join(project, "node_modules/@types"), { recursive: true });
-  symlinkSync(join(root, "node_modules/@types/three"), join(project, "node_modules/@types/three"), dirLink);
+  linkThree(project);
   writeFileSync(join(project, "use-three.ts"), `import * as THREE from "three";
 import { PathTracedRenderer, type PathTracedRendererParameters, ThreeRTSkyAtmosphere, PMREMGenerator } from "@threert/three/path";
 import { PathTracedRenderer as RootRenderer } from "@threert/three";
@@ -210,7 +206,10 @@ import { float, fwidth, positionWorld, sin, uv } from "three/tsl";
 import { PathTracedRenderer as TSLPathTracedRenderer, compileNodeMaterial } from "@threert/three/tsl";
 import { rayTraced } from "@threert/three/nodes";
 import { createHybridPass, enableHybridRayTracing, enableRayTracing, rayTracingOptions } from "@threert/three/hybrid";
+import { VirtualBatch, VirtualStore } from "@threert/three/virtual";
+import { buildVirtualMesh, ready } from "@threert/three/virtual/build";
 
+if (typeof VirtualStore !== "function" || typeof VirtualBatch !== "function") throw new Error("Missing @threert/three/virtual entry point");
 if (RootRenderer !== PathTracedRenderer) throw new Error("@threert/three and its ./path entry export different renderers");
 if (typeof createHybridPass !== "function" || typeof enableHybridRayTracing !== "function" || enableRayTracing !== enableHybridRayTracing || rayTracingOptions({ quality: "ultra" }).rayScale !== 1) throw new Error("Missing @threert/three/hybrid entry point");
 
@@ -272,6 +271,12 @@ const edged = new MeshStandardNodeMaterial();
 edged.roughnessNode = rayTraced(fwidth(uv().x), float(0.5));
 const made = compileNodeMaterial(edged);
 if (made.dropped.length !== 0 || !made.code.includes("o.roughness = 0.5;")) throw new Error("@threert/three/nodes: rayTraced did not give the compiler the path tracer's node");
+
+// A mesh cut into clusters (./virtual/build), as a build script does it.
+await ready;
+const ball = new THREE.SphereGeometry(1, 48, 24), vertices = ball.getAttribute("position").count;
+const built = buildVirtualMesh({ position: ball.getAttribute("position").array as Float32Array, normal: ball.getAttribute("normal").array as Float32Array, index: new Uint32Array(ball.index!.array) });
+if (vertices === 0 || built.bytes.length === 0 || built.record.steps.length < 2) throw new Error("@threert/three/virtual/build did not cut a mesh into clusters with coarser ones over them");
 `);
   for (const [module, moduleResolution] of [["esnext", "bundler"], ["nodenext", "nodenext"]]) {
     writeFileSync(join(project, "tsconfig.json"), JSON.stringify({
@@ -290,12 +295,36 @@ if (made.dropped.length !== 0 || !made.code.includes("o.roughness = 0.5;")) thro
   if (loads.length === 0) throw new Error("@threert/three/nodes: no import found in dist/nodes.js (this check reads them by their form)");
   const others = loads.filter((from) => !from.startsWith("three/"));
   if (others.length > 0) throw new Error(`@threert/three/nodes loads ${others.join(", ")}: it is to load three.js alone`);
-  console.log("check-three: @threert/three tarball installs, typechecks (bundler + nodenext), renders a THREE.Scene, compiles a node material in Node, and its ./nodes entry loads three.js alone");
+  console.log("check-three: @threert/three tarball installs, typechecks (bundler + nodenext), renders a THREE.Scene, compiles a node material and cuts a mesh into clusters in Node, and its ./nodes entry loads three.js alone");
+}
+
+function checkSculpt(dir: string): void {
+  const project = join(out, "check-sculpt");
+  rmSync(project, { recursive: true, force: true });
+  mkdirSync(project, { recursive: true });
+  const tarball = join(project, run("npm", ["pack", dir, "--pack-destination", project, "--silent"], project, "pipe").trim().split("\n").pop()!);
+  writeFileSync(join(project, "package.json"), JSON.stringify({ name: "check-sculpt", private: true, type: "module" }));
+  run("npm", ["install", "--silent", "--no-audit", "--no-fund", "--ignore-scripts", "--legacy-peer-deps", tarball], project);
+  linkThree(project);
+  writeFileSync(join(project, "use-sculpt.ts"), `import { blend, box, cylinder, mesh, ready } from "@threert/sculpt";
+
+await ready;
+const post = blend(0.03, box(0.34, 0.12, 0.34, 0.02).at(0, 0.06, 0), cylinder(0.11, 0.8, { r: 0.03 }).at(0, 0.5, 0)).paint(1);
+const m = mesh(post, { cell: 0.02 });
+if (m.index.length < 300 || m.position.length !== m.normal.length) throw new Error("@threert/sculpt did not mesh a solid");
+`);
+  for (const [module, moduleResolution] of [["esnext", "bundler"], ["nodenext", "nodenext"]]) {
+    writeFileSync(join(project, "tsconfig.json"), JSON.stringify({ compilerOptions: { target: "es2023", module, moduleResolution, lib: ["es2023", "dom"], types: [], strict: true, noEmit: true, skipLibCheck: true, erasableSyntaxOnly: true }, include: ["use-sculpt.ts"] }));
+    step(`@threert/sculpt check's typecheck (${moduleResolution})`, process.execPath, [tsc, "-p", project], project);
+  }
+  step("@threert/sculpt check's run", process.execPath, ["use-sculpt.ts"], project);
+  console.log("check-sculpt: @threert/sculpt tarball installs, typechecks (bundler + nodenext) and meshes a solid in Node");
 }
 
 const dirs = NAMES.map(build);
 check(dirs.slice(0, SDK_NAMES.length));
 checkThree(dirs[SDK_NAMES.length]);
+checkSculpt(dirs[SDK_NAMES.length + 1]);
 
 if (args.includes("--publish")) {
   const tag = opt("--tag") ?? "latest";

@@ -65,6 +65,9 @@ export type BuildOptions = {
    *  error of a part, as a share of its size; parts thinner than a fifth of the error, as twigs among leaves, are left
    *  out. The parts are drawn from both sides: no cluster is culled by its cone. */
   aggregate?: number;
+  /** How many rounds of making it coarser there are, at most. With 0 there is only the mesh itself, in clusters: made
+   *  two to four times sooner, to look at a shape that is still being worked on. It costs the same to draw from any distance. */
+  levels?: number;
   /** Errors count this many times over: for things whose outline and highlights the eye follows, as cars. */
   detail?: number;
   user?: unknown;
@@ -345,7 +348,7 @@ export function buildVirtualMesh(mesh: MeshData, options: BuildOptions = {}): Bu
   };
   const lengths: number[] = []; for (let t = 0; t < index.length; t += 3 * Math.max(1, Math.floor(index.length / 30000))) { const a = index[t] * 3, b = index[t + 1] * 3; lengths.push(Math.hypot(position[a] - position[b], position[a + 1] - position[b + 1], position[a + 2] - position[b + 2])); }
   let limit = Math.max(lengths.sort((a, b) => a - b)[lengths.length >> 1] * START, base * 0.5, radius * 1e-6);
-  for (let level = 0; level < 64 && current.length > 1; level++) {
+  for (let level = 0, most = options.levels ?? 64; level < most && current.length > 1; level++) {
     const sets = groups(current, place);
     owner.fill(-1); locked.fill(0);
     sets.forEach((set, g) => { for (const c of set) for (const v of current[c].triangles) { const p = place[v]; if (owner[p] === -1) owner[p] = g; else if (owner[p] !== g) locked[p] = 1; } });
@@ -541,7 +544,7 @@ function buildAggregate(input: MeshData, options: BuildOptions, share: number): 
   };
   const base = Math.fround(options.error ?? 0), all: Cluster[] = [];
   let current = clusters([...parts].sort((a, b) => a.key - b.key), 0, base);
-  for (let level = 1; level < 24 && current.length > 1; level++) {
+  for (let level = 1, most = options.levels ?? 23; level <= most && current.length > 1; level++) {
     const grow = Math.SQRT2, next: Group[] = [], error = Math.fround(base + share * size * grow ** level);
     for (let i = 0; i < current.length;) {
       // The last group takes what would be too few for one of their own.

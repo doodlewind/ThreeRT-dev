@@ -279,6 +279,11 @@ pub fn report(kind: ErrKind, msg: String) {
         }
         return;
     }
+    if kind == ErrKind::OutOfMemory {
+        let mut o = OUT_OF_MEMORY.lock().unwrap_or_else(|e| e.into_inner());
+        o.0 += 1;
+        o.1.clone_from(&msg);
+    }
     if let Some(log) = ERROR_LOG.get() {
         if s.seen.len() < 10 && !s.seen.iter().any(|(k, m)| *k == kind && *m == msg) {
             s.seen.push((kind, msg.clone()));
@@ -292,6 +297,14 @@ pub fn report(kind: ErrKind, msg: String) {
         s.uncaptured.push((kind, msg));
         HAS_UNCAPTURED.store(true, Ordering::Relaxed);
     }
+}
+
+/// Out-of-memory errors no error scope took, and the last one's text. A page whose every frame runs out of GPU memory
+/// draws nothing new; its host can stop it with that reason (android/native src/ios.rs) rather than show a still picture.
+static OUT_OF_MEMORY: Mutex<(u64, String)> = Mutex::new((0, String::new()));
+
+pub fn out_of_memory() -> (u64, String) {
+    OUT_OF_MEMORY.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 pub fn validation(msg: impl Into<String>) {

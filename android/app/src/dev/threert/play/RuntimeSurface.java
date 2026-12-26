@@ -25,7 +25,11 @@ final class RuntimeSurface extends SurfaceView implements SurfaceHolder.Callback
     private final Metrics metrics;
     private final boolean pipeline;
     private final FrameBudget budget;
-    private final SteadyPace steady;
+    private SteadyPace steady;
+    private int pace;
+    private long told;
+    private int toldHeat=-1;
+    private float toldRate;
     private final GameHints hints;
     private GpuClock.Client clock;
     private final Rumble rumble;
@@ -66,14 +70,15 @@ final class RuntimeSurface extends SurfaceView implements SurfaceHolder.Callback
         budget=boot.optBoolean("adaptive")?new FrameBudget(
             boot.optInt("resolution"),lastHeight,boot.optInt("targetFps"),
             boot.optInt("minNormalHeight",324),highTier):null;
-        steady=boot.optInt("frameRate")>0?new SteadyPace(boot.optInt("frameRate")):null;
+        pace=boot.optInt("frameRate");
+        steady=pace>0?new SteadyPace(pace):null;
         presentation=switch(boot.optString("presentation")){
             case "timed"->4;
             case "late"->5;
             case "manual","vote"->0;
             default->-1;
         };
-        hints=(budget==null&&steady==null&&!pipeline)?null:new GameHints(a,budget!=null&&!"manual".equals(boot.optString("presentation")));
+        hints=library?null:new GameHints(a,budget!=null&&!"manual".equals(boot.optString("presentation")));
         if(library)getHolder().setSizeFromLayout();
         else {
             int height=budget==null?boot.optInt("resolution",720):lastHeight;
@@ -149,8 +154,8 @@ final class RuntimeSurface extends SurfaceView implements SurfaceHolder.Callback
                 }else{
                     // Told that the page may take most of its period, Android lowers the clocks until it does, and
                     // the next busy frame is late. A traced page asks for the highest ones.
-                    if(steady==null)hints.target(60);
-                    else hints.target(boot.optInt("frameRate"),SteadyPace.work(boot.optInt("frameRate")));
+                    if(steady!=null)hints.target(pace,SteadyPace.work(pace));
+                    else if(pipeline)hints.target(60);
                 }
             }
             if (!started){
@@ -306,6 +311,15 @@ final class RuntimeSurface extends SurfaceView implements SurfaceHolder.Callback
             case "rumble": if(rumble!=null&&!paused)rumble.play(msg);break;
             case "optimizer": metrics.optimizerAttached=boot.optBoolean("optimize");break;
             case "activity": metrics.activity(msg);break;
+            case "frameRate":
+                // The rate the page's quality controller settled on (docs/STATS.md): even, instead of anything below 60.
+                if(budget==null&&!library&&msg.optInt("fps")>0)frameRate(msg.optInt("fps"));
+                break;
+            case "stats":
+                if(msg.has("log")){Development.log(activity,msg.optString("log"));break;}
+                if(msg.has("value"))Development.log(activity,msg.optString("value"));
+                activity.runOnUiThread(()->{if(!disposed)activity.message(msg,library);});
+                break;
             case "presentation":
                 if(hints!=null && !started){
                     timestamps=msg.optBoolean("timed")&&presentation!=0;
@@ -347,6 +361,33 @@ final class RuntimeSurface extends SurfaceView implements SurfaceHolder.Callback
                 break;
             case "error": failed=true; activity.runOnUiThread(()->{if(!disposed)activity.problem(msg.optString("message"));});break;
             default: activity.runOnUiThread(()->{if(!disposed)activity.message(msg,library);});
+        }
+    }
+    private void frameRate(int fps){
+        pace=fps;
+        float hz=hints.modeHz();
+        steady=fps<.9f*(hz>0?hz:60)?new SteadyPace(fps):null;
+        if(steady!=null)hints.target(fps,SteadyPace.work(fps));
+        else hints.target(pipeline?60:0);
+    }
+    /** What the statistics cannot measure from inside the page: Android's thermal state, on a scale from 0 (nominal) to
+     * 3 (critical), the battery's temperature and the display's rate. */
+    private void tellDevice(long now){
+        if(now-told<2_000_000_000L)return;
+        boolean first=told==0;
+        told=now;
+        int status=hints.thermalStatus();
+        int heat=status<0?-1:new int[]{0,1,1,2,3,3,3}[Math.min(status,6)];
+        float hz=hints.modeHz();
+        if(heat!=toldHeat||hz!=toldRate||first||now/10_000_000_000L!=(now-2_000_000_000L)/10_000_000_000L){
+            toldHeat=heat;toldRate=hz;
+            JSONObject event=json("type","stats");
+            if(heat>=0)put(event,"thermal",heat);
+            if(hz>0)put(event,"refresh",hz);
+            android.content.Intent battery=activity.registerReceiver(null,new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
+            int tenths=battery==null?0:battery.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE,0);
+            if(tenths>0)put(event,"temperature",tenths/10f);
+            check(NativeHost.event(event.toString(),null));
         }
     }
     private void pace(long timeNanos){
@@ -400,7 +441,7 @@ final class RuntimeSurface extends SurfaceView implements SurfaceHolder.Callback
             // refresh as the previous one. Never simulate or count it twice.
             if(timeNanos<=lastTick || budget!=null&&!budget.due(timeNanos) || steady!=null&&!steady.due(timeNanos,hints.modeHz())){request();return;}
             lastTick=timeNanos;
-            long deadline=!timestamps?0:steady!=null?steady.shown(hints.modeHz()):budget==null||budget.target()!=30?0:
+            long deadline=!timestamps?0:steady!=null?boot.optInt("frameRate")>0?steady.shown(hints.modeHz()):0:budget==null||budget.target()!=30?0:
                 FrameBudget.presentationTime(budget.displaySlot(timeNanos),hints.modeHz(),presentation<0?budget.lead():presentation);
             check(NativeHost.frame(steady!=null?steady.slot():timeNanos,deadline,stats));
             if(boot.optBoolean("frameLog"))Development.log(activity,"{\"type\":\"frame\",\"t\":"+timeNanos+",\"stats\":"+java.util.Arrays.toString(stats)+"}");
@@ -412,6 +453,7 @@ final class RuntimeSurface extends SurfaceView implements SurfaceHolder.Callback
                 if(budget!=null)pace(timeNanos);
                 else if(hints!=null)hints.frame(stats[3]);
                 metrics.nativeFrame(timeNanos,stats,active);
+                tellDevice(timeNanos);
                 if(!measured && metrics.finished()){
                     measured=true;
                     active=false;

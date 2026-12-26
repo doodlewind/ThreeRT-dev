@@ -1,0 +1,11 @@
+// Resolves the two samples of a pixel and adds the light scattered in the lens.
+// The picture is seldom as wide as the display. Two looks half a sample to
+// either side give both kinds of sample the same weight wherever they fall.
+uniform sampler2D from : TEXUNIT0;
+uniform sampler2D glow : TEXUNIT1;
+uniform float4 e_lens;     // scene_view.lens
+half4 main(float4 uv : TEXCOORD0, float4 two : TEXCOORD1) : COLOR {
+  half3 c = tex2D(from, two.xy).rgb * 0.5h + tex2D(from, two.zw).rgb * 0.5h + tex2D(glow, uv.xy).rgb * e_lens.x;
+  half r = dot(uv.zw, uv.zw);
+  return half4(c * (1 - r * e_lens.y), 1);
+}

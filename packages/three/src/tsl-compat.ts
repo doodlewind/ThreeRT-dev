@@ -71,8 +71,14 @@ interface BuilderContract extends THREE.NodeBuilder {
   getVarFromNode(node: Node): unknown;
   hasWriteUsage(node: Node): boolean;
   addNode(node: Node): void;
-  getCodes(stage: string): string;
+  getStructs(stage: string): string;
+  getVars(stage: string, global?: boolean): string;
+  globalVars: { fragment?: unknown[] };
+  declarations: Record<string, Record<string, Node>>;
+  registerDeclaration(node: Node): void;
+  _functionNodes: Record<string, unknown>;
   generateConst(type: string): string;
+  generateTextureGather(texture: SampledTexture, ...args: string[]): string;
   flowStagesNode(node: Node, type: string): Flow;
   getMethod(method: string, output: string): string;
   getDeclarationName(node: Node): string;
@@ -89,7 +95,7 @@ const WGSLBuilder = (
 const NodeBuilder: Pick<BuilderContract, "getUniformFromNode"> = Object.getPrototypeOf(WGSLBuilder.prototype);
 export const OverrideContext = (
   THREE as unknown as {
-    OverrideContextNode: new (overrides: Map<Node, Override>, flowNode: Node, shaderStage: string) => Node;
+    OverrideContextNode: new (overrides: Map<Node, Override>, flowNode: Node, shaderStage?: string) => Node;
   }
 ).OverrideContextNode;
 
@@ -105,6 +111,8 @@ export class Builder extends WGSLBuilder {
   inlineLayouts = false;
   protected layouts = false;
   override _getLayoutInputs(shader: Node, inputs: Node) {
+    // Only the code of the material itself can tell which of its textures is meant.
+    if (shader.layout.inputs.some((input: Node) => /texture/i.test(input.type))) return null;
     this.layouts = true;
     return this.inlineLayouts ? null : super._getLayoutInputs(shader, inputs);
   }

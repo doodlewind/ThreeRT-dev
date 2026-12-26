@@ -183,19 +183,20 @@ function installUsageFlags(t: TestContext) {
 
 test("compileAsync includes reflection filtering only for eligible temporal views", async t => {
   installUsageFlags(t);
-  const cases: [HybridOptions, boolean][] = [
-    [{}, true],
-    [{ reflectionDenoising: false }, false],
-    [{ reflectionSamples: 0 }, false],
-    [{ denoiser: "spatial" }, false],
+  // The history is the same without the filter.
+  const cases: [HybridOptions, boolean, boolean][] = [
+    [{}, true, true],
+    [{ reflectionDenoising: false }, true, false],
+    [{ reflectionSamples: 0 }, false, false],
+    [{ denoiser: "spatial" }, false, false],
   ];
-  for (const [options, active] of cases) {
+  for (const [options, history, filter] of cases) {
     const view = fixture(16, options);
     try {
       await view.compile();
       assert.ok(view.modules.length);
-      assert.equal(view.shader("reflection history").includes("var newMoments:"), active);
-      assert.equal(view.pipelines.some(p => p.compute.entryPoint === "filterReflections"), active);
+      assert.equal(view.shader("reflection history").includes("var newState:"), history);
+      assert.equal(view.pipelines.some(p => p.compute.entryPoint === "filterReflections"), filter);
     } finally {
       view.dispose();
     }
@@ -454,11 +455,11 @@ test("camera guides use the same layout at compile and draw, with a scalar fallb
   }
 });
 
-test("probes trace the diffuse light where two more tables fit, and otherwise each receiver does", async t => {
+test("probes trace the diffuse light where three more tables fit, and otherwise each receiver does", async t => {
   installUsageFlags(t);
   for (const [limit, extra, reason] of [
-    [13, {}, null],
-    [12, {}, "storage-limit"],
+    [14, {}, null],
+    [13, {}, "storage-limit"],
     [16, { bufferBytes: worldBytes - 1 }, "storage-limit"],
     [16, { radianceCache: false }, "radiance-cache"],
     [16, { denoiser: "spatial" }, "radiance-cache"],
@@ -473,7 +474,7 @@ test("probes trace the diffuse light where two more tables fit, and otherwise ea
       await view.compile();
       assert.equal(view.stats.screenProbes, !reason);
       const bindings = new Set([...view.layouts.values()].flatMap(entries => [...entries.keys()]));
-      for (const name of ["probeTable", "worldTable"]) assert.equal(bindings.has(name), !reason);
+      for (const name of ["probeTable", "worldTable", "movers"]) assert.equal(bindings.has(name), !reason);
       assert.equal(view.pipelines.some(p => p.compute.entryPoint === "traceProbes"), !reason);
       assert.ok(view.pipelines.some(p => p.compute.entryPoint === "indirectLight"));
     } finally {

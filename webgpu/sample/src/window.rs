@@ -142,7 +142,8 @@ pub fn install_assets(c: Ctx, sys: Value, script: &str) {
             let ticket = a.first().map(|v| v.to_num(c)).unwrap_or_default() as u64;
             let taken = collect.get().and_then(|reads| reads.done.lock().unwrap().remove(&ticket));
             let Some(bytes) = taken.transpose()? else { return Ok(c.null()) };
-            Ok(c.typed_array(jsc::TypedArrayType::Uint8, bytes.len(), &bytes))
+            // (As it was read. A copy of some megabytes would take milliseconds of the page's frame.)
+            Ok(jsc::array_buffer(c, bytes))
         }),
     );
 }

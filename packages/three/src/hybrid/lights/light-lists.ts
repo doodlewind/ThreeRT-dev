@@ -53,8 +53,8 @@ export class LightLists {
   }
 
   finishScene(camera: T.Camera) {
-    // The lists of materials precede the lights of the scene. Check this prefix before adding
-    // those, whose finite lights already have local invalidation.
+    // The lists of materials precede the lights of the scene. Check this prefix before adding those, which the history
+    // of the lights follows one by one.
     // Removing the last list can change the binding without writing a row.
     this.materialChanged ||= this.rows.bytes !== this.materialBytes || this.rows.changed;
     this.materialBytes = this.rows.bytes;

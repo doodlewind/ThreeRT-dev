@@ -42,6 +42,16 @@ export class Ranges {
     return at;
   }
 
+  /** The `count` units before `at`, if all of them are free. */
+  takeBefore(at: number, count: number): boolean {
+    const i = this.starts.findIndex((s, k) => s + this.sizes[k] === at);
+    if (i < 0 || this.sizes[i] < count) return false;
+    if (this.sizes[i] === count) { this.starts.splice(i, 1); this.sizes.splice(i, 1); }
+    else this.sizes[i] -= count;
+    this.free -= count;
+    return true;
+  }
+
   /** Ranges that hold `count` units together: one if any is long enough, or else the longest there are. */
   gather(count: number): Range[] | undefined {
     if (count > this.free) return undefined;
@@ -95,6 +105,8 @@ export class VirtualPool {
   private readonly device: GPUDevice;
   private readonly vertex: ReturnType<typeof gpuOnly>;
   private readonly index: ReturnType<typeof gpuOnly>;
+  /** Between two places of one buffer a copy has to go through another one. */
+  private between?: GPUBuffer;
   /** What the drawing pipeline reads vertices and triangles through, in the shape of three.js's own pool. */
   readonly vertexNode: { element(at: Corner): THREE.Node };
   readonly indexNode: { element(at: Uint): Corner };
@@ -125,7 +137,20 @@ export class VirtualPool {
     this.device.queue.writeBuffer(this.index.buffer, cluster * CLUSTER_TRIANGLES * 12, index as Uint32Array<ArrayBuffer>, from, count);
   }
 
+  /** Copies the triangles of `count` clusters to another place, in the order of the queue. */
+  moveTriangles(from: number, to: number, count: number) {
+    const per = CLUSTER_TRIANGLES * 12, room = 8192, encoder = this.device.createCommandEncoder({ label: "ThreeRT virtual triangles" });
+    this.between ??= this.device.createBuffer({ label: "ThreeRT virtual triangles on their way", size: room * per, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+    for (let i = 0; i < count; i += room) {
+      const bytes = Math.min(room, count - i) * per;
+      encoder.copyBufferToBuffer(this.index.buffer, (from + i) * per, this.between, 0, bytes);
+      encoder.copyBufferToBuffer(this.between, 0, this.index.buffer, (to + i) * per, bytes);
+    }
+    this.device.queue.submit([encoder.finish()]);
+  }
+
   dispose() {
+    this.between?.destroy();
     this.vertex.attribute.dispose();
     this.index.attribute.dispose();
   }

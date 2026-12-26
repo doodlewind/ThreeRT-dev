@@ -3,8 +3,7 @@ import test from "node:test";
 import { planRayGrid } from "../src/hybrid/settings/options.ts";
 import * as THREE from "three/webgpu";
 import { VisibilityPipelines } from "../src/hybrid/pipelines.ts";
-import type { Entry } from "../src/hybrid/view/program.ts";
-import type { EffectShader } from "../src/hybrid/view-shaders.ts";
+import type { EffectShader, Entry } from "../src/hybrid/view/program.ts";
 import { HitTextures } from "../src/hybrid/scene/surface.ts";
 import { BounceMaterials } from "../src/hybrid/tracing/bounce.ts";
 import { ViewParams } from "../src/hybrid/view/view.ts";
@@ -14,7 +13,8 @@ Object.assign(globalThis, { GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4
 /** A shader that has nothing but its name and its entry points. */
 const program = (name: string, ...others: Entry[]) => {
   const entries: Entry[] = ["traceShadows", ...others];
-  return [{ label: "ThreeRT test", entries, code: `// ${name}\n` + entries.map(entry => `@compute @workgroup_size(1) fn ${entry}() {}`).join("\n") }];
+  const code = `// ${name}\n` + entries.map(entry => `@compute @workgroup_size(1) fn ${entry}() {}`).join("\n");
+  return [{ label: "test", code, passes: Object.fromEntries(entries.map(entry => [entry, entry])) }];
 };
 const nameOf = ({ code }: { code: string }) => /\/\/ (.*)/.exec(code)![1];
 const layouts = { createBindGroupLayout: () => ({}), createPipelineLayout: () => ({}) };
@@ -59,7 +59,7 @@ test("a view that changes one effect keeps the shaders and pipelines of the othe
     createComputePipelineAsync: async ({ compute }: GPUComputePipelineDescriptor) => { pipelines.push(compute.entryPoint!); return {}; },
   } as unknown as GPUDevice;
   const effect = (name: string, entry: Entry): EffectShader =>
-    ({ label: "ThreeRT " + name, code: `// ${name}\nfn ${entry}() {}`, entries: [entry] });
+    ({ label: name, code: `// ${name}\nfn ${entry}() {}`, passes: { [entry]: entry } });
   const view = (...rays: string[]) => () => [effect("shadows", "traceShadows"), ...rays.map(name => effect(name, "indirectLight"))];
   const cache = new VisibilityPipelines(device);
   const first = cache.use("first", view("soft")).batch;
@@ -200,6 +200,8 @@ test("a failed background job is reported once and an explicit retry can recover
   assert.equal(draw(), "pipeline-error");
   assert.equal(draw(), "pipeline-error");
   assert.equal(attempts, 1);
+  // Nothing that could be left out is to blame.
+  for (let i = 0; i < 2; i++) assert.equal(cache.recover(() => assert.fail("asked")), false);
   assert.equal(logged.mock.callCount(), 1);
   failed = false;
   await cache.compileAsync("new", () => program("fixed"));
@@ -210,6 +212,40 @@ test("a failed background job is reported once and an explicit retry can recover
   cache.dispose();
   await new Promise<void>(done => setImmediate(done));
   assert.equal(logged.mock.callCount(), 1);
+});
+
+test("a view that does not compile is written again without what is to blame", async () => {
+  let error: string | null = null;
+  const device = {
+    ...layouts,
+    createShaderModule(shader: { code: string }) {
+      if (nameOf(shader).startsWith("bad")) error ??= nameOf(shader);
+      return {};
+    },
+    createComputePipeline: () => ({}),
+  } as unknown as GPUDevice;
+  const errorOf = (make: () => void) => { error = null; make(); return error; };
+  const prepareShader = async (shader: { code: string }) => {
+    if (nameOf(shader).startsWith("bad")) throw new Error(nameOf(shader));
+    return {} as GPUShaderModule;
+  };
+  // A frame needs it now, or it is prepared ahead.
+  for (const ahead of [false, true]) {
+    const cache = new VisibilityPipelines(device, prepareShader, errorOf);
+    let names = ["good", "bad"];
+    const view = () => names.map((name, i) => ({ ...program(name)[0], label: "effect " + i }));
+    if (ahead) await assert.rejects(cache.compileAsync("view", view), /^Error: bad$/);
+    else assert.equal(cache.make("view", view), false);
+    assert.equal(cache.make("view", () => assert.fail("tried again")), false);
+    assert.ok(cache.recover(errorOf => {
+      assert.equal(errorOf(), "bad");
+      names = ["good", "fine"];
+      return errorOf() === null;
+    }));
+    assert.ok(cache.make("rest", view));
+    assert.equal(cache.use("rest", () => assert.fail("written twice")).source, "render");
+    cache.dispose();
+  }
 });
 
 test("secondary filters change bindings without duplicating the material graph or copying direct maps", () => {

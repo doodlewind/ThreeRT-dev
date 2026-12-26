@@ -1,12 +1,11 @@
-import { reflectionMoments } from "./reflection-filter.ts";
+import { reflectionState } from "./reflection-filter.ts";
 import { Shader, type Bindable } from "../graph/shader.ts";
 import { struct, u32 } from "../graph/struct.ts";
 import { adaptiveWGSL, interleavedPhaseWGSL } from "../view/sampling.ts";
 import type { RaySampling } from "../settings/options.ts";
 
 export const reflectionDebugViews = [
-  "motion", "hit-distance", "roughness", "history-age", "confidence",
-  "disocclusion", "variance", "ray-budget",
+  "motion", "hit-distance", "roughness", "history-age", "disocclusion", "variance", "ray-budget",
 ] as const;
 
 export type ReflectionDebugView = typeof reflectionDebugViews[number];
@@ -19,7 +18,7 @@ const Settings = struct("Settings", { mode: u32, limit: u32, phase: u32, spacing
 // Compile and read back on demand only. A buffer avoids row padding at odd
 // sizes. No diagnostic color ever enters a lighting or display history.
 const kernel = new Shader("ThreeRT reflection diagnostics", /* wgsl */ `
-${reflectionMoments}
+${reflectionState}
 ${adaptiveWGSL}
 ${interleavedPhaseWGSL}
 
@@ -27,7 +26,7 @@ ${Settings.wgsl}@group(0) var<uniform> settings: Settings;
 @group(0) var velocity: texture_2d<f32>;
 @group(0) var diffuse: texture_2d<f32>;
 @group(0) var specular: texture_2d<f32>;
-@group(0) var moments: texture_2d<u32>;
+@group(0) var state: texture_2d<u32>;
 @group(0) var<storage,read_write> pixels: array<u32>;
 
 fn budget(p: vec2i) -> f32 {
@@ -36,28 +35,27 @@ fn budget(p: vec2i) -> f32 {
   let phase = interleavedPhase(cell,i32(settings.phase));
   let offset = vec2i(phase & 1,phase >> 1u)*(spacing-1);
   let q = min(cell*spacing+offset,vec2i(textureDimensions(velocity))-1);
-  if (textureLoad(moments,q,0).x == 0u) { return 0.0; }
+  if (textureLoad(state,q,0).x == 0u) { return 0.0; }
   if (settings.adaptive == 0u) { return 1.0; }
   let flags = u32(textureLoad(velocity,q,0).w);
   return f32(reflectionCount(settings.samples,flags))/f32(settings.samples);
 }
 
 fn visualize(p: vec2i) -> vec3f {
-  let m = unpackMoments(textureLoad(moments,p,0).x);
-  if (settings.mode == 7u) { return vec3f(budget(p)); }
-  if (m.age == 0.0) { return vec3f(0); }
+  let s = unpackState(textureLoad(state,p,0).x);
+  if (settings.mode == 6u) { return vec3f(budget(p)); }
+  if (s.frames == 0.0) { return vec3f(0); }
   let v = textureLoad(velocity,p,0);
   switch settings.mode {
     case 0u: { return vec3f(0.5+v.xy/32.0,length(v.xy)/16.0); }
     case 1u: { return vec3f(log2(1.0+max(0.0,textureLoad(specular,p,0).a))/8.0); }
     case 2u: { return vec3f(textureLoad(diffuse,p,0).a); }
-    case 3u: { return vec3f(m.age/f32(settings.limit)); }
-    case 4u: { return vec3f(m.confidence); }
-    case 5u: {
+    case 3u: { return vec3f(s.frames/f32(settings.limit)); }
+    case 4u: {
       if (v.z <= 1.0) { return vec3f(1,0,0); }
-      return select(vec3f(0),vec3f(1,0.6,0),m.age <= 1.0);
+      return select(vec3f(0),vec3f(1,0.6,0),s.frames <= 1.0);
     }
-    default: { return vec3f(sqrt(m.variance)); }
+    default: { return vec3f(sqrt(s.variance)); }
   }
 }
 
@@ -93,8 +91,8 @@ export async function readReflectionDebug(device: GPUDevice, view: ReflectionDeb
     const encoder = device.createCommandEncoder();
     const pass = encoder.beginComputePass();
     pass.setPipeline(kernel.pipeline(device));
-    const [velocity, diffuse, specular, moments] = images;
-    pass.setBindGroup(0, kernel.group(device, kernel.resources<Bindable>({ settings, velocity, diffuse, specular, moments, pixels: output })));
+    const [velocity, diffuse, specular, state] = images;
+    pass.setBindGroup(0, kernel.group(device, kernel.resources<Bindable>({ settings, velocity, diffuse, specular, state, pixels: output })));
     pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8));
     pass.end();
     encoder.copyBufferToBuffer(output, 0, staging, 0, size);

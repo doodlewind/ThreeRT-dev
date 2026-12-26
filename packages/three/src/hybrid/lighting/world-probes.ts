@@ -1,6 +1,7 @@
 /// <reference types="@webgpu/types" />
 import type { Handle, RenderGraph, Resources } from "../graph/graph.ts";
 import type { Kernel } from "../graph/shader.ts";
+import type { ViewRecording } from "../view/recording.ts";
 
 // Distant light from probes on grids in the world. Each grid is twice as wide
 // as the one inside it, and they surround the camera. Only the probes that
@@ -20,8 +21,6 @@ export interface WorldPlan {
   probesPerFrame: number;
   /** Probes in a frame at the most, when many are new. */
   maxTraces: number;
-  /** The light of a probe is an average of this many turns. */
-  memory: number;
   /** How far away the light is taken to be, in lengths of a short ray. */
   sphere: number;
   /** Whoever asks for a probe also tells which directions matter, and the others get fewer rays. */
@@ -30,15 +29,20 @@ export interface WorldPlan {
 
 /** For the probes on the visible surfaces. */
 export const surfaceWorld: WorldPlan = {
-  name: "World", levels: 4, grid: 48, extent: 25, resolution: 32, capacity: 1 << 14, probesPerFrame: 150, maxTraces: 2752, memory: 4,
+  name: "World", levels: 4, grid: 48, extent: 25, resolution: 32, capacity: 1 << 14, probesPerFrame: 150, maxTraces: 2752,
   sphere: 1.5, guided: true,
 };
 
 const idleFrames = 8;
 const nearby = 40; // full resolution within this many metres
 const buckets = 16;
-const passes = ["mark", "keep", "seat", "rank", "pick", "spread", "split", "trace", "filter"] as const;
-type Pass = typeof passes[number];
+/** In this order. Their labels have the name of the plan. */
+const passes = {
+  mark: "# probe places", keep: "kept # probes", seat: "new # probes", rank: "# probe budget", pick: "# probe turns", spread: "# probe lobes",
+  split: "# probe tiles", trace: "# probe rays", filter: "# probe filter",
+};
+type Pass = keyof typeof passes;
+const order = Object.keys(passes) as Pass[];
 
 function sizesOf({ levels, grid, resolution, capacity, maxTraces, guided }: WorldPlan) {
   const cells = grid ** 3 * levels, texels = resolution * resolution, headBytes = 64 + buckets * 4 + cells * 4;
@@ -47,9 +51,11 @@ function sizesOf({ levels, grid, resolution, capacity, maxTraces, guided }: Worl
 }
 export const worldBytes = sizesOf(surfaceWorld).bytes;
 
-export type WorldEntry<Name extends WorldPlan["name"] = WorldPlan["name"]> = `${Pass}${Name}`;
-export const worldEntries = <P extends WorldPlan>({ name, guided }: P) =>
-  passes.filter(pass => guided || (pass !== "spread" && pass !== "split")).map(pass => `${pass}${name}` as WorldEntry<P["name"]>);
+export type WorldPass = `${Pass}${WorldPlan["name"]}`;
+export function worldPasses({ name, guided }: WorldPlan) {
+  const used = order.filter(pass => guided || (pass !== "spread" && pass !== "split"));
+  return Object.fromEntries(used.map(pass => [pass + name, passes[pass].replace("#", name.toLowerCase())])) as Record<WorldPass, string>;
+}
 
 export class WorldProbes {
   private readonly device: GPUDevice;
@@ -71,8 +77,8 @@ export class WorldProbes {
   }
 
   /** `visit` runs a pass for everyone who asks for probes. */
-  record(graph: RenderGraph, scene: object, kernels: Partial<Record<WorldEntry, Kernel>>, resources: Resources & { worldTable: Handle<GPUBuffer> },
-    visit: (kernel: Kernel) => void) {
+  record(view: ViewRecording, resources: Resources & { worldTable: Handle<GPUBuffer> }, visit: (kernel: Kernel) => void) {
+    const { graph, scene } = view, kernels: Partial<Record<WorldPass, Kernel>> = view.batch as object;
     const { plan } = this, { name, capacity, maxTraces, guided } = plan, { cells, headBytes } = sizesOf(plan), { worldTable } = resources;
     this.indirect ??= this.device.createBuffer({ size: 32, usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST });
     // The groups of rays where some directions matter more, and after it those of all directions.
@@ -81,7 +87,7 @@ export class WorldProbes {
     else graph.addClear(worldTable);
     this.world = scene;
     const groups = { keep: capacity / 64, seat: cells / 64, rank: 1, pick: capacity / 64, split: maxTraces / 64 };
-    for (const pass of passes) {
+    for (const pass of order) {
       const kernel = kernels[`${pass}${name}`];
       if (!kernel) continue;
       // Indirect arguments must not alias a writable storage binding.
@@ -107,7 +113,7 @@ export class WorldProbes {
 }
 
 export function worldWGSL(plan: WorldPlan) {
-  const { name, levels, grid, extent, resolution, capacity, probesPerFrame, maxTraces, memory, sphere, guided } = plan;
+  const { name, levels, grid, extent, resolution, capacity, probesPerFrame, maxTraces, sphere, guided } = plan;
   const { cells, texels } = sizesOf(plan);
   return /* wgsl */ `
 struct WorldProbe {
@@ -136,7 +142,6 @@ ${guided ? `  tiles: array<u32, ${maxTraces * 16}>,
 }
 @group(0) var<storage, read_write> worldTable: WorldTable;
 const WORLD_FORCED = 0x80000000u;
-const WORLD_FIRST = 0x40000000u;
 const WORLD_BUDGET = ${probesPerFrame * (guided ? 4 : 1)}u;
 const WORLD_LOBE = 42949.67;
 const WORLD_FAR = 65503.0;
@@ -296,7 +301,6 @@ fn pick${name}(@builtin(global_invocation_id) id: vec3u) {
     // All of the new ones trace, with fewer rays where there are too many.
     if (atomicAdd(&worldTable.fresh, cost - 1u) + cost - 1u > WORLD_BUDGET) { flags = WORLD_FORCED; }
   }
-  if (bucket == 0u) { flags |= WORLD_FIRST; }
   let at = atomicAdd(&worldTable.chosen, 1u);
   if (at >= ${maxTraces}u) { return; }
   worldTable.queue[at] = i | flags;
@@ -336,11 +340,11 @@ fn split${name}(@builtin(global_invocation_id) id: vec3u) {
   }
 }
 ` : ""}
-// A probe averages with the six beside it where they see the same distant light.
+// A probe averages with the six beside it where they see the same distant light. Its own past takes no part. The rays
+// leave in the same directions every time, so there is little noise to remove, and the light would only be late.
 @compute @workgroup_size(64)
 fn filter${name}(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
-  let entry = worldTable.queue[group.x / ${texels / 64}u];
-  let i = entry & 0xffffu;
+  let i = worldTable.queue[group.x / ${texels / 64}u] & 0xffffu;
   let texel = (group.x % ${texels / 64}u) * 64u + lane;
   let place = worldTable.probes[i].place;
   let level = worldTable.probes[i].level - 1u;
@@ -368,8 +372,7 @@ fn filter${name}(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_
     let angle = acos(clamp(dot(toHit, d) / length(toHit), -1.0, 1.0));
     sum += vec4f(worldUnpack(worldTable.traced[next][texel]), 1.0) * (1.0 - saturate(angle / 0.2));
   }
-  let light = sum.rgb / sum.w;
-  worldTable.light[i][texel] = worldPack(mix(worldUnpack(worldTable.light[i][texel]), light, select(${(1 / memory).toFixed(4)}, 1.0, (entry & WORLD_FIRST) != 0u)));
+  worldTable.light[i][texel] = worldPack(sum.rgb / sum.w);
 }
 
 // Distant light towards a point, and how far away it is.
@@ -412,6 +415,8 @@ export function worldTraceWGSL({ name, resolution, guided }: WorldPlan) {
 var<private> pathStart: vec3f;
 var<private> pathLevel: u32;
 var<private> pathBeyond: f32;
+// The instance that it hits first.
+var<private> pathSlot: u32;
 fn farLight(d: vec3f, list: u32, short: bool) -> vec3f {
   pathBeyond = 0.0;
   if (!short) { return distantRadiance(d, list); }

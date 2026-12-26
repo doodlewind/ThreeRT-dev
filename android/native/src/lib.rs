@@ -29,6 +29,7 @@ mod clock;
 mod cores;
 mod decode_pool;
 mod page_data;
+mod stats;
 #[cfg(target_os = "android")]
 mod jsc_android;
 mod mesh;
@@ -314,6 +315,8 @@ fn install(c: Ctx, boot: &serde_json::Value, runtime: &str) -> Result<(), String
     audio::install(c, native);
     mesh::install(c, native);
     lod::install(c, native, boot);
+    stats::begin(boot);
+    stats::install(c, native);
     let tuned = boot["tune"] != "stock";
     PUMP_TIMERS.set(tuned);
     if tuned {

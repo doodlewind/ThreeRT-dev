@@ -32,6 +32,11 @@ export class ViewRecording {
     this.height = stats.renderHeight;
   }
 
+  /** The kernels of a feature, by the names of its passes. */
+  kernels<Passes>() {
+    return this.batch as unknown as Readonly<Record<keyof Passes, Kernel>>;
+  }
+
   /** Of a target that the camera has drawn. */
   attachment(name: string, texture: THREE.Texture) {
     return this.graph.import(name, this.texture(texture));

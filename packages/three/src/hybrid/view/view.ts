@@ -51,9 +51,9 @@ export const ViewParams = struct("ViewParams", {
   /** How many frames of each light can add up by now. Zero without any, and above the limit it bounds nothing. */
   diffuseAge: f32,
   reflectionAge: f32,
-  /** Whether any light changed without a region. */
+  /** Whether any light changed, or something moved that has no region. */
   lightChanged: u32,
-  /** Spheres where the light changed. A negative radius is one that moves on. */
+  /** Spheres around what moved. */
   regions: array(vec4f, regionCapacity),
   regionCount: u32,
 
@@ -100,8 +100,8 @@ export const ViewParams = struct("ViewParams", {
   linearFog: u32,
   fogStart: f32,
   fogEnd: f32,
-  fogAlbedo: f32,
-  fogAnisotropy: f32,
+  /** The depth where the cells in the air begin: the near plane of an orthographic camera. */
+  cellStart: f32,
   mediaCount: u32,
   media: array(LocalMedium, volumeCapacity),
 
@@ -143,8 +143,10 @@ export function writeCamera(params: ViewParams, camera: THREE.Camera) {
   if (camera instanceof THREE.OrthographicCamera) {
     camera.getWorldDirection(vector).negate().toArray(params.eye);
     params.perspective = 0;
+    params.cellStart = camera.near;
   } else {
     camera.getWorldPosition(vector).toArray(params.eye);
     params.perspective = 1;
+    params.cellStart = 0;
   }
 }

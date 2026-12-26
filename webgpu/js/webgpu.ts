@@ -194,6 +194,23 @@ class GPURayScene extends GPUObjectBase {
     const id = await compilationResult(N.queueShaderModule(code, label));
     return new GPUShaderModule(id, label);
   } : undefined;
+  /** What is wrong with what `make` creates, or null. The device answers at once, where an error scope has a promise. */
+  errorOf(make: () => void): string | null {
+    if (wbOps) flushWriteBatch();
+    N.pushErrorScope("internal");
+    N.pushErrorScope("validation");
+    wbErrorScopeDepth += 2;
+    let error: [number, string] | null = null;
+    try { make(); } finally {
+      if (wbOps) flushWriteBatch();
+      for (let i = 0; i < 2; i++) {
+        const found = N.popErrorScope();
+        error ??= found;
+        if (wbErrorScopeDepth > 0) wbErrorScopeDepth--;
+      }
+    }
+    return error && error[1];
+  }
   readonly vertexInputLimit = N.rayVertexInputLimit;
   prepareReconstruction(mode: string, iw: number, ih: number, w: number, h: number) {
     return JSON.parse(N.prepareReconstruction(this._id, mode, iw, ih, w, h));

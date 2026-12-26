@@ -1,0 +1,10 @@
+[package]
+name = "threert-stats"
+description = "Frame statistics, the bottleneck and the quality controller, the same on every ThreeRT backend"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# No dependencies, no std and single precision only: the same crate runs beside a desktop's Metal queue and on a
+# console's FPU (docs/STATS.md).
+[dependencies]

@@ -134,6 +134,8 @@ export interface RayScene extends ReconstructionAPI {
   readonly supportsSections?: boolean;
   profileHybrid?(pass: object): void;
   prepareShader?(descriptor: { code: string; label: string }): Promise<GPUShaderModule>;
+  /** What is wrong with what `make` creates, or null, without waiting. */
+  errorOf?(make: () => void): string | null;
   vertexInputLimit?(shader: string): number;
   /** The triangles of several meshes, split into chunks that lie apart in space. */
   readonly chunks?: {
@@ -226,6 +228,8 @@ export type LightingHooks = {
   shadow?: T.Node;
   shadowLight?: T.Light;
   ao?: T.Node<"float">;
+  /** Set while a material with any occlusion computes its light. */
+  ambientOcclusion?: T.Node<"float">;
   indirectDiffuse?: T.Node<"vec4">;
   indirectSpecular?: T.Node<"vec4">;
   /** Of the material being built, with the environment and the light map it brings along. */

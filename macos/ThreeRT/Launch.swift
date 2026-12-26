@@ -50,6 +50,8 @@ final class PlayerState: ObservableObject {
     @Published var reading = false
     @Published var failure: String?
     @Published var locked = false
+    /// The panel with the rendering statistics is over the game (docs/STATS.md).
+    @Published var statsShown = false
     // The ray tracing switch (RayTracing.swift, docs/RAY-TRACING-SWITCH.md).
     /// The open title is a hybrid project: the only kind with a switch.
     @Published var hybrid = false

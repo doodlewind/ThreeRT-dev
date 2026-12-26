@@ -1,0 +1,8 @@
+uniform sampler2D from : TEXUNIT0;
+half4 main(float4 uv : TEXCOORD0, float4 a : TEXCOORD1) : COLOR {
+  float2 s = a.xy - uv.xy;
+  half4 c = tex2D(from, uv.xy) * 0.227h;
+  c += (tex2D(from, uv.xy + s * 1.385) + tex2D(from, uv.xy - s * 1.385)) * 0.316h;
+  c += (tex2D(from, uv.xy + s * 3.231) + tex2D(from, uv.xy - s * 3.231)) * 0.0703h;
+  return c;
+}

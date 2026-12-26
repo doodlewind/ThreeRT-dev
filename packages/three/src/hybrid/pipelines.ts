@@ -1,9 +1,8 @@
 /// <reference types="@webgpu/types" />
 
 import type { PipelineSource } from "./settings/options.ts";
-import { passLabels, type Batch, type Entry } from "./view/program.ts";
-import { Shader, type Kernel } from "./graph/shader.ts";
-import type { EffectShader } from "./view-shaders.ts";
+import type { Batch, EffectShader } from "./view/program.ts";
+import { Shader, unchecked, type ErrorOf, type Kernel } from "./graph/shader.ts";
 import type { RayScene } from "../three-compat.ts";
 
 type Source = () => EffectShader[];
@@ -17,34 +16,38 @@ type Job = { key: string; promise: Promise<void>; result?: Program };
 export class VisibilityPipelines {
   private readonly device: GPUDevice;
   private readonly prepareShader: RayScene["prepareShader"];
+  private readonly errorOf: ErrorOf;
   private active?: { key: string; program: Program };
   private next?: Job;
-  private deferred?: {key:string; failed:boolean};
+  private failure?: { key: string; code: Source; error: unknown; told?: boolean };
+  /** For the frame that has asked for it. */
+  private made?: { key: string; program: Program };
   private pendingView?: {key:string; first:number; since:number};
   private readonly recent = new Map<string,Program>();
 
-  constructor(device: GPUDevice, prepareShader?: RayScene["prepareShader"]) {
+  constructor(device: GPUDevice, prepareShader?: RayScene["prepareShader"], errorOf: ErrorOf = unchecked) {
     this.device = device;
     this.prepareShader = prepareShader;
+    this.errorOf = errorOf;
   }
 
   // Views mostly differ in a few of their effects. Every other one keeps its shader, with the pipelines it has.
   private program(effects: EffectShader[]): Program {
     const ready = [this.active?.program, this.next?.result, ...this.recent.values()];
-    const shaders = new Map<string, Shader>(), batch: Partial<Record<Entry, Kernel>> = {};
-    for (const { label, code, entries } of effects) {
-      const shader = ready.map(program => program?.shaders.get(code)).find(Boolean) ?? new Shader(label, code);
+    const shaders = new Map<string, Shader>(), batch: Record<string, Kernel> = {};
+    for (const { label, code, passes } of effects) {
+      const shader = ready.map(program => program?.shaders.get(code)).find(Boolean) ?? new Shader("ThreeRT " + label, code);
       shaders.set(code, shader);
-      for (const name of entries) batch[name] = shader.kernel(name, "ThreeRT " + passLabels[name]);
+      for (const name in passes) batch[name] = shader.kernel(name, "ThreeRT " + passes[name]);
     }
-    return { batch: batch as Batch, shaders };
+    return { batch: batch as unknown as Batch, shaders };
   }
 
   async compileAsync(key: string, code: Source) {
     this.pendingView = undefined;
     if (this.active?.key === key || this.recent.has(key)) return;
     if (this.next?.key === key) return this.next.promise;
-    if (this.deferred?.failed && this.deferred.key === key) this.deferred = undefined;
+    if (this.failure?.key === key) this.failure = undefined;
     // Snapshot the code before yielding. The next gather can reuse
     // every input table while the worker validates these modules.
     const program = this.program(code());
@@ -63,6 +66,7 @@ export class VisibilityPipelines {
       key,
       promise: build().catch(error => {
         if (this.next === job) this.next = undefined;
+        this.failure = { key, code, error };
         throw error;
       }),
     };
@@ -80,7 +84,7 @@ export class VisibilityPipelines {
   defer(key:string, code:Source, draw?:number): "pipeline-compiling" | "pipeline-error" | null {
     if (!this.device.createComputePipelineAsync || this.active?.key === key ||
         this.recent.has(key) || (this.next?.key === key && this.next.result)) return null;
-    if (this.deferred?.key === key && this.deferred.failed) return "pipeline-error";
+    if (this.failure?.key === key) return "pipeline-error";
     if (this.next) {
       if (!this.next.result) return "pipeline-compiling";
       this.remember(this.next.key,this.next.result);
@@ -95,13 +99,33 @@ export class VisibilityPipelines {
       if (pending.key !== key) { pending.key = key; pending.since = draw; }
       if (draw - pending.since < 2 && draw - pending.first < 4) return "pipeline-compiling";
     }
-    const request = this.deferred = {key,failed:false};
-    this.compileAsync(key,code).catch(error=>{
-      if (this.deferred !== request) return;
-      this.deferred.failed = true;
-      console.error("ThreeRT background pipeline failed. Using raster for this variant.",error);
-    });
+    this.compileAsync(key,code).catch(()=>{}); // The next draw hears of it.
     return "pipeline-compiling";
+  }
+
+  /** Makes the shaders for a frame that cannot wait. Returns false if they do not compile. */
+  make(key: string, code: Source) {
+    if (this.active?.key === key || this.recent.has(key) || (this.next?.key === key && this.next.result)) return true;
+    if (this.failure?.key === key) return false;
+    const program = this.program(code());
+    const error = this.errorOf(() => { for (const shader of program.shaders.values()) shader.module(this.device); });
+    if (error === null) this.made = { key, program };
+    else this.failure = { key, code, error };
+    return error === null;
+  }
+
+  /** After a failure. `leaveOut` takes something out of the view, asking whether it compiles now, and returns whether it
+   * has found what was wrong. If not, the application hears of the failure, once. */
+  recover(leaveOut: (errorOf: () => string | null) => boolean) {
+    const { failure } = this;
+    if (!failure || failure.told) return false;
+    const errorIn = ({ label, code }: EffectShader) => this.errorOf(() => new Shader("ThreeRT " + label, code).module(this.device));
+    // One of its shaders is enough to ask. What is wrong with another one shows when the view is made again.
+    const failed = failure.code().find(effect => errorIn(effect) !== null)?.label;
+    if (failed !== undefined && leaveOut(() => errorIn(failure.code().find(({ label }) => label === failed)!))) return true;
+    failure.told = true;
+    console.error("ThreeRT: a view does not compile. It is drawn without rays.", failure.error);
+    return false;
   }
 
   reuse() {
@@ -115,9 +139,10 @@ export class VisibilityPipelines {
     const ready = this.next?.key === key ? this.next.result : undefined;
     let program = cached ?? ready;
     if (!program) {
-      program = this.program(code());
+      program = this.made?.key === key ? this.made.program : this.program(code());
       for (const kernel of Object.values(program.batch)) kernel.pipeline(this.device);
     }
+    this.made = undefined;
     if (this.next?.key === key) this.next = undefined;
     if (cached) this.recent.delete(key);
     if (this.active) this.remember(this.active.key,this.active.program);
@@ -128,7 +153,7 @@ export class VisibilityPipelines {
   dispose() {
     this.recent.clear();
     this.pendingView = undefined;
-    this.deferred = undefined;
+    this.failure = undefined;
     this.active = undefined;
     this.next = undefined;
   }

@@ -277,6 +277,6 @@ function install(budget: number, held: () => number, input: readonly string[], i
     has: (id: string) => capabilities.includes(id),
     capabilities: { memory: ["budget", "held"] },
     device: { capabilities: input, inputScheme },
-    memory: { budget: () => budget, held, footprint: nobody, available: nobody, availableGpu: nobody },
+    memory: { budget: () => budget, held, footprint: nobody, available: nobody, availableGpu: nobody, collect() {} },
   };
 }

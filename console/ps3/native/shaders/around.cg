@@ -1,0 +1,29 @@
+// What stands around the thing that is drawn, as rays found it this frame
+// (native/trace.h). A program that reads this gets the picture for its node, or
+// for a still part the one from the eye: nothing else has to be asked for.
+#ifdef VERTEX
+// For `place` in the fragment program. `p` is the vertex in the world.
+float4 round_place(float3 p) { return float4(p - o[14].xyz, o[14].w); }
+#else
+uniform sampler2D around_map : TEXUNIT15;
+#define AROUND_EYE 0.4921875     // place.w of the picture from the eye
+half4 around_at(float3 d, float edge, half level) {
+  d /= dot(abs(d), 1);
+  float2 at = d.z >= 0 ? d.xy : (1 - abs(d.yx)) * (d.xy >= 0 ? 1 : -1);
+  return tex2Dlod(around_map, float4(at * edge + 0.5, 0, level));
+}
+// The light that falls on a matte surface that faces n. `known`, from the vertex
+// program, is what it gets where no rays were traced.
+half3 matte_light(half3 n, float4 place, half3 known) {
+  half4 c = around_at(n, place.w, 8);
+  return c.a > 0 ? c.rgb : known;
+}
+// What a surface with this roughness gives back from the way r. The rays all
+// left from one point beside it. What they met four times as far along r as that
+// point is away tells about how far r goes, and there it is looked for again.
+half3 reflected(float4 place, float3 r, half roughness) {
+  float3 d = normalize((half3)place.xyz) + r * 4;
+  float far = dot(d, r) * rsqrt(dot(d, d)) / max(around_at(d, place.w, 1).a, 0.0001) - dot(place.xyz, r);
+  return around_at(place.xyz + r * max(far, 0), place.w, 5 * roughness - 0.25h).rgb;
+}
+#endif

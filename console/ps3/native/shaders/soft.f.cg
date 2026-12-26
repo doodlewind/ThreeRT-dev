@@ -1,0 +1,12 @@
+// The mirror as a rough surface shows it. That scatters light most along the way
+// its normal goes on the screen, the more so the flatter one looks at it.
+uniform sampler2D from : TEXUNIT0;
+uniform float4 e_soft;     // a step that way, and one across
+half4 main(float4 uv : TEXCOORD0) : COLOR {
+  float2 a = e_soft.xy, b = e_soft.zw;
+  half4 c = tex2D(from, uv.xy) * 0.2h;
+  c += (tex2D(from, uv.xy + a * 5 + b) + tex2D(from, uv.xy - a * 5 - b)) * 0.17h;
+  c += (tex2D(from, uv.xy + a * 11 - b * 2) + tex2D(from, uv.xy - a * 11 + b * 2)) * 0.13h;
+  c += (tex2D(from, uv.xy + a * 18 + b * 2) + tex2D(from, uv.xy - a * 18 - b * 2)) * 0.1h;
+  return c;
+}

@@ -1779,6 +1779,7 @@ dependencies = [
  "bitflags",
  "block2",
  "objc2",
+ "objc2-core-foundation",
  "objc2-foundation",
 ]
 
@@ -3155,6 +3156,10 @@ version = "0.1.0"
 dependencies = [
  "threert-jsc",
 ]
+
+[[package]]
+name = "threert-stats"
+version = "0.1.0"
 
 [[package]]
 name = "threert-system"
