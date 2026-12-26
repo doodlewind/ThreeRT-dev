@@ -1,7 +1,8 @@
 import * as THREE from "three/webgpu";
 import { instanceIndex, uniform, modelWorldMatrix, overrideNodes, positionGeometry, positionPrevious, storage, velocity } from "three/tsl";
+import { cameFrom } from "../../came-from.ts";
 import type { GuidePipeline } from "./prepass.ts";
-import { nodeCoverage, type Surface } from "../scene/sections.ts";
+import { nodeCoverage, untracedSurface, type Surface } from "../scene/sections.ts";
 import type { MotionTable } from "../view/motion.ts";
 
 // Borrow the scene/camera list supplied by r188, including batches built
@@ -24,7 +25,8 @@ type RenderList = {
 type DrawBatch = { meshes: THREE.Mesh[]; capacity: number };
 type Entry = {
   objects: THREE.Mesh[];
-  objectClusters: { lodCount: number }[];
+  /** `virtual`: the mesh's own geometry, which rays meet, is a coarse cut. */
+  objectClusters: { lodCount: number; virtual?: boolean }[];
   material: THREE.Material;
   count: number;
   batch: DrawBatch | null;
@@ -77,7 +79,11 @@ function instanceSlot(material: THREE.NodeMaterial) {
 }
 
 type Slot = { batch: Batch; source: THREE.Material; index?: THREE.Node<"uint">; row?: THREE.Node<"float">; surface?: THREE.Node<"float"> };
-type Pose = { submission: number; offset: number; frame: number; current: Float32Array; last?: Float32Array };
+type Pose = { submission: number; offset: number; frame: number; current: Float32Array; last?: Float32Array;
+  /** What `current` was made of. While it is the same the object rests. */
+  count: number; source?: THREE.InstancedBufferAttribute; version: number; world: Float32Array;
+  /** Its number among the owners of rows, and whether its rows still hold the pose at rest. */
+  id: number; settled: boolean };
 type RayInstances = WeakMap<THREE.Object3D, Uint32Array>;
 
 // Own just the slot tables. Detaching a pass leaves Three's batches live.
@@ -128,10 +134,11 @@ class Batch {
       const object = entry.objects[k];
       const base = motion ? motion.offset(object, Array.isArray(object.material) ? entry.material : undefined) : poses?.offset(object);
       if ((motion || poses) && base === undefined) { valid = false; break; }
-      const surfaces = rays && entry.objectClusters[k].lodCount > 1 ? rays.get(object) : undefined;
+      const surfaces = rays && (entry.objectClusters[k].lodCount > 1 || entry.objectClusters[k].virtual) ? rays.get(object) : undefined;
       const count = object instanceof THREE.InstancedMesh ? object.count : 1;
+      const other = rays && object.userData.threeRTTraced === false ? untracedSurface(object) : 0;
       for (let i=0; i<count; i++, slot++) {
-        const row = (base ?? 0) + i, surface = surfaces?.[i] ?? 0;
+        const row = (base ?? 0) + i, surface = other || (surfaces?.[i] ?? 0);
         if (values[slot*2] === row && values[slot*2+1] === surface) continue;
         values[slot*2] = row;
         values[slot*2+1] = surface;
@@ -158,6 +165,9 @@ export class MeshletVelocity {
   private submission = 0;
   private changed = false;
   private enabled = false;
+  // Which pose wrote each row last. Another camera, or a list in another order, writes over them.
+  private owners = new Uint32Array(0);
+  private readonly known: (WeakRef<Pose> | undefined)[] = [undefined];
 
   begin(camera: THREE.Camera, frame: number, meshlets = true) {
     this.enabled ||= meshlets;
@@ -180,20 +190,38 @@ export class MeshletVelocity {
     // Several materials and PassNodes can request the same pose. Advance
     // only once per animation frame, independently for each camera.
     let pose = this.poses.get(object);
-    const fresh = !pose;
+    const fresh = !pose, instances = object instanceof THREE.InstancedMesh ? object.instanceMatrix : undefined;
+    const version = instances?.version ?? 0, world = object.matrixWorld.elements;
+    // Three uploads a dynamic buffer on every draw, any other when its version says so.
+    const rests = pose !== undefined && instances?.usage !== THREE.DynamicDrawUsage && pose.count === count && pose.source === instances && pose.version === version && world.every((v,i) => pose!.world[i] === Math.fround(v));
     if (!pose) {
-      pose = { frame:this.frame, current:new Float32Array(count*16), offset, submission:0 };
+      pose = { frame:this.frame, current:new Float32Array(count*16), offset, submission:0, count, source:instances, version, world:new Float32Array(world), id:this.known.length, settled:false };
+      this.known.push(new WeakRef(pose));
       this.poses.set(object, pose);
+    } else if (rests) {
+      // Nothing to work out: a city's thousands of instances cost nothing here from the second frame on.
+      if (pose.frame !== this.frame) { pose.last = pose.current; pose.frame = this.frame; }
+      pose.submission = this.submission;
+      if (pose.settled && pose.offset === offset && pose.last === pose.current) {
+        this.count = Math.max(this.count, offset + count);
+        return;
+      }
     } else if (pose.frame !== this.frame) {
       const spare = pose.last;
       pose.last = pose.current;
-      pose.current = spare?.length === count*16 ? spare : new Float32Array(count*16);
+      pose.current = spare !== pose.last && spare?.length === count*16 ? spare : new Float32Array(count*16);
       pose.frame = this.frame;
-    } else if (pose.current.length !== count*16) pose.current = new Float32Array(count*16);
+    } else if (pose.current.length !== count*16 || pose.current === pose.last) pose.current = new Float32Array(count*16);
+    pose.offset = offset;
+    pose.settled = false;
     if (pose.submission !== this.submission) {
       pose.submission = this.submission;
-      pose.offset = offset;
-      if (object instanceof THREE.InstancedMesh) {
+      pose.count = count; pose.source = instances; pose.version = version; pose.world.set(world);
+      if (instances && world.every((v,i) => v === (i%5 ? 0 : 1))) {
+        // The usual crowd stands in the world itself: its matrices are the poses.
+        const { array } = instances;
+        pose.current.set(array.length === count*16 ? array : (array as Float32Array).subarray(0,count*16));
+      } else if (object instanceof THREE.InstancedMesh) {
         for (let i=0; i<count; i++) {
           object.getMatrixAt(i,this.world);
           this.world.premultiply(object.matrixWorld).toArray(pose.current,i*16);
@@ -219,20 +247,34 @@ export class MeshletVelocity {
     this.count = Math.max(this.count, offset + count);
     if (!this.previous || this.previous.count < this.count) {
       const size = THREE.MathUtils.ceilPowerOfTwo(Math.max(16,this.count));
-      const next = new THREE.StorageBufferAttribute(new Float32Array(16*size),16);
+      const next = new THREE.StorageBufferAttribute(new Float32Array(16*size),16), owners = new Uint32Array(size);
+      owners.set(this.owners);
+      this.owners = owners;
       if (this.previous) {
         next.array.set(this.previous.array);
         this.previous.dispose();
       }
       this.previous = next;
     }
-    const values = this.previous.array;
-    for (let i=0; i<count*16; i++) {
-      const value = pose.last?.[i] ?? pose.current[i];
-      if (values[16*offset+i] === value) continue;
-      values[16*offset+i] = value;
-      this.changed = true;
+    const values = this.previous.array, { owners } = this;
+    for (let i=offset, last=0; i<offset+count; i++) {
+      const id = owners[i];
+      if (id !== pose.id && id !== last) { const other = this.known[id]?.deref(); if (other) other.settled = false; last = id; }
+      owners[i] = pose.id;
     }
+    pose.settled = pose.last === pose.current;
+    let rows = pose.last ?? pose.current;
+    const start = 16*offset;
+    // Instances added since the last frame have no pose before this one.
+    if (rows.length < count*16) { rows = pose.current.slice(); rows.set(pose.last!); }
+    let from = 0, to = count*16;
+    while (from < to && values[start+from] === rows[from]) from++;
+    while (to > from && values[start+to-1] === rows[to-1]) to--;
+    // The table holds every instance in view, and few of them move.
+    if (from === to) return;
+    (values as Float32Array).set(rows.subarray(from,to), start+from);
+    this.previous.addUpdateRange(start+from, to-from);
+    this.changed = true;
   }
 
   finish() {
@@ -273,7 +315,7 @@ export class MeshletVelocity {
         const row = batch(object)?.row;
         if (!row && this.offset(object) === undefined) return node;
         const index = row ? row.toUint() : base.add(instanceIndex);
-        return overrideNodes([[velocity.previousModelWorldMatrix,matrix.element(index)],[positionPrevious,positionGeometry]],node);
+        return overrideNodes([[velocity.previousModelWorldMatrix,matrix.element(index)],[positionPrevious,positionGeometry.add(cameFrom)]],node);
       });
     }
   }

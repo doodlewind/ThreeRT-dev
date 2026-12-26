@@ -6,8 +6,19 @@ import type { Decal } from "./decals.ts";
 
 // Match WebGPURenderer draw calls. A scalar material ignores geometry.groups.
 // Every group in an array has its own primitive 0, including non-indexed draws.
-export type DrawSection = { material: THREE.Material; group: number; start: number; count: number; decal?: Decal; layer?: BlendLayer; discards?: boolean };
+export type DrawSection = { material: THREE.Material; traced?: THREE.Material; group: number; start: number; count: number; decal?: Decal; layer?: BlendLayer; discards?: boolean };
 export type Surface = THREE.MeshPhysicalNodeMaterial;
+
+/** In place of a surface's own instance in the ray scene: it is in none (`threeRTTraced` is false), other meshes stand
+ *  for it there. The largest number a guide attachment holds exactly. */
+export const ANY_SURFACE = 0xffffff;
+/** The numbers just below it say from which distance on the surface's rays meet something, in steps of 5 cm. */
+export const RAY_START = { steps: 63, metres: 0.05 };
+/** What a mesh that is in no ray scene writes for its surface. `userData.threeRTRayStart`: metres that rays from it pass
+ *  before they meet anything. For foliage, of which rays meet a few large leaves in place of thousands of small ones: those
+ *  would stand before every one that is drawn, and take its light. */
+export const untracedSurface = (o: THREE.Object3D) =>
+  ANY_SURFACE - Math.min(RAY_START.steps, Math.max(0, Math.round((Number(o.userData.threeRTRayStart) || 0) / RAY_START.metres)));
 
 export function drawSections(mesh: THREE.Mesh, visit: (material: THREE.Material, group: number,
     start: number, count: number) => void) {
@@ -110,6 +121,13 @@ export function cutout(material: THREE.Material) {
 
 // Shadow-only masks also require non-opaque BLAS candidates. They must
 // never turn an opaque camera draw into an alpha-tested draw.
+/** What a ray evaluates where it meets a surface: `material.userData.threeRTHitMaterial`, else the drawn material. A
+ * graph too costly or too camera-bound for ray hits can be drawn with its own material and be traced with a plain one. */
+export function hitMaterial(material: THREE.Material): THREE.Material {
+  const hit = material.userData.threeRTHitMaterial as THREE.Material | undefined;
+  return hit?.isMaterial ? hit : material;
+}
+
 export function rayCutout(material: THREE.Material) {
   const m = material as Surface;
   return cutout(material) || !!(m.maskShadowNode || m.castShadowNode);
@@ -178,7 +196,7 @@ export function needsSections(g: THREE.BufferGeometry, start: number, count: num
 // The lower bits of the TLAS mask are common to the whole object. Glass in a
 // mixed BLAS is a candidate so that shadow/AO rays can pass through that group.
 export function sectionPacket(g: THREE.BufferGeometry, parts: DrawSection[], mixedGlass: boolean, previous?: Uint32Array) {
-  if (parts.length === 1 && !parts[0].layer && !parts[0].discards && !needsSections(g, parts[0].start, parts[0].count, parts[0].material)) return;
+  if (parts.length === 1 && !parts[0].layer && !parts[0].discards && !needsSections(g, parts[0].start, parts[0].count, parts[0].traced ?? parts[0].material)) return;
   // Published packets are immutable. Their identity can safely participate in
   // a retained slot's dependencies, even across an abandoned gather.
   const size = parts.length * 3;

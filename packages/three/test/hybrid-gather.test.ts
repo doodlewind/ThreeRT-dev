@@ -742,6 +742,102 @@ test("opaque reuse respects live feature toggles and attribute layouts", () => {
   mat.dispose();
 });
 
+test("what only rays meet, and nodes of a hit material, are classified once until an edit", () => {
+  const { scene, frame, draws, hits } = fixture();
+  const light = Object.assign(new T.DirectionalLight(), { castShadow: true });
+  scene.add(light);
+  const plan = (o: T.Mesh) => (draws as unknown as { opaqueCache: WeakMap<T.Mesh, object> }).opaqueCache.get(o);
+  const lit = new T.MeshStandardNodeMaterial({ roughness: 0.8 });
+  lit.emissiveNode = T.TSL.vec3(1, 0, 0);
+  const shell = new T.Mesh(new T.BoxGeometry(), lit);
+  shell.castShadow = true;
+  shell.userData.threeRTTraced = "only";
+  shell.layers.set(5);
+  light.shadow.camera.layers.enable(5);
+  scene.add(shell);
+  assert.equal(frame().instances, 1);
+  const first = plan(shell);
+  assert.ok(first);
+  assert.equal(frame().reusedInstances, 1);
+  assert.equal(plan(shell), first);
+  assert.equal(draws.receives(shell, lit), false);
+
+  // Every edit is seen, with or without a new version.
+  lit.alphaTest = 0.5;
+  assert.equal(frame().maskedGroups, 1);
+  assert.equal(hits.candidates, true);
+  lit.alphaTest = 0;
+  assert.equal(frame().maskedGroups, 0);
+  lit.castShadowNode = T.TSL.vec4(0.5);
+  assert.equal(frame().maskedGroups, 1);
+  lit.castShadowNode = null;
+  assert.equal(frame().maskedGroups, 0);
+  shell.userData.threeRTTraced = false;
+  assert.equal(frame().instances, 0);
+  shell.userData.threeRTTraced = "only";
+  assert.equal(frame().instances, 1);
+  // On the camera's layer it is a surface like any other.
+  shell.layers.enable(0);
+  assert.equal(frame().instances, 1);
+  assert.equal(draws.receives(shell, lit), true);
+  shell.layers.disable(0);
+  assert.equal(frame().instances, 1);
+  assert.equal(draws.receives(shell, lit), false);
+
+  // Drawn with one graph and hit with another: both have nodes.
+  const shown = new T.MeshStandardNodeMaterial();
+  shown.colorNode = T.TSL.vec3(0, 1, 0);
+  shown.userData.threeRTHitMaterial = lit;
+  const wall = new T.Mesh(new T.BoxGeometry(), shown);
+  scene.add(wall);
+  assert.equal(frame().instances, 2);
+  assert.ok(plan(wall));
+  assert.equal(frame().reusedInstances, 2);
+  assert.equal(draws.receives(wall, shown), true);
+  // A graph that is drawn and hit can ask for the camera once it is compiled. It is looked at each time.
+  shown.userData.threeRTHitMaterial = undefined;
+  shown.needsUpdate = true;
+  frame();
+  const before = plan(wall);
+  frame();
+  assert.equal(plan(wall), before);
+  draws.dispose();
+  for (const o of [shell, wall]) o.geometry.dispose();
+  lit.dispose();
+  shown.dispose();
+});
+
+test("what rays will meet soon is in their scene, out of their way, until it takes its place", () => {
+  const { scene, frame, draws, submitted } = fixture();
+  const shell = (x: number) => {
+    const mesh = new T.Mesh(new T.BoxGeometry(), new T.MeshStandardMaterial());
+    mesh.position.x = x;
+    mesh.layers.set(5);
+    mesh.userData.threeRTTraced = "only";
+    scene.add(mesh);
+    return mesh;
+  };
+  const coarse = shell(0);
+  assert.equal(frame().instances, 1);
+  const mask = submitted[0][8], fine = shell(1);
+  assert.ok(mask);
+  submitted.length = 0;
+  fine.userData.threeRTTraced = "soon";
+  assert.equal(frame().instances, 2);
+  assert.deepEqual(submitted.map(row => row[8]), [0]);
+  submitted.length = 0;
+  // It takes no work while it waits.
+  assert.equal(frame().reusedInstances, 2);
+  assert.equal(submitted.length, 0);
+  // Both change places in one frame.
+  fine.userData.threeRTTraced = "only";
+  coarse.visible = false;
+  assert.equal(frame().instances, 1);
+  assert.deepEqual(submitted.map(row => row[8]), [mask]);
+  draws.dispose();
+  for (const o of [coarse, fine]) { o.geometry.dispose(); o.material.dispose(); }
+});
+
 test("a cached mesh with zero draws leaves the ray scene and can rejoin", () => {
   for (const instanced of [false, true]) {
     const { scene, frame, draws } = fixture();
@@ -1469,4 +1565,53 @@ test("stable native batches skip per-copy ray packets while preserving hit and m
   assert.equal(frame().instances, 3);
   assert.equal(direct.live, 0);
   assert.ok(updates.changes > 0);
+});
+
+test("copies that only the camera sees keep their motion history while they stand still", () => {
+  const { scene, frame, motion } = fixture();
+  const mesh = new T.InstancedMesh(new T.BoxGeometry(), new T.MeshStandardMaterial(), 40), at = new T.Matrix4();
+  mesh.userData.threeRTTraced = false;
+  for (let i = 0; i < 40; i++) mesh.setMatrixAt(i, at.makeTranslation(i, 0, 0));
+  scene.add(mesh);
+  let added = 0;
+  const add = motion.add.bind(motion);
+  motion.add = (...args) => { added++; add(...args); };
+  const next = () => { added = 0; assert.equal(frame().instances, 0); return added; };
+  const put = (i: number, m: T.Matrix4) => { mesh.setMatrixAt(i, m); mesh.instanceMatrix.needsUpdate = true; };
+  assert.equal(next(), 40);
+  assert.equal(next(), 0);
+  // One copy moves and stops: only that one is written, and its neighbours stay.
+  put(7, at.makeTranslation(7, 1, 0));
+  assert.equal(next(), 1);
+  assert.equal(motion.moving, 1);
+  assert.equal(next(), 0);
+  assert.equal(motion.moving, 0);
+  // Without a size a copy is not there. It comes back as a new one.
+  put(9, at.makeScale(0, 0, 0));
+  next();
+  assert.equal(next(), 0);
+  put(9, at.makeTranslation(9, 0, 0));
+  assert.equal(next(), 1);
+  assert.equal(motion.moving, 0);
+  // Announced ranges are all that is looked at, unless a write was missed in between.
+  const range = (i: number) => { mesh.instanceMatrix.clearUpdateRanges(); mesh.instanceMatrix.addUpdateRange(i * 16, 16); mesh.instanceMatrix.needsUpdate = true; };
+  assert.equal(next(), 0);
+  mesh.setMatrixAt(3, at.makeTranslation(3, 2, 0)); mesh.setMatrixAt(30, at.makeTranslation(30, 2, 0));
+  range(3);
+  assert.equal(next(), 1);
+  assert.equal(next(), 0);
+  range(5); range(30);
+  assert.equal(next(), 1);
+  assert.equal(next(), 0);
+  mesh.instanceMatrix.clearUpdateRanges();
+  // The parent moves all of them, and a hidden frame breaks the history.
+  mesh.position.x = 1;
+  assert.equal(next(), 40);
+  assert.equal(motion.moving, 40);
+  assert.equal(next(), 0);
+  mesh.visible = false;
+  assert.equal(next(), 0);
+  mesh.visible = true;
+  assert.equal(next(), 40);
+  assert.equal(motion.moving, 0);
 });

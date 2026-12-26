@@ -207,3 +207,37 @@ test("a provider receiving motion guides keeps local light changes scoped", () =
     filter.dispose();
   }
 });
+
+test("a street of lamps that fade together keeps the view's history", () => {
+  const regions = new LightRegions(), p = ViewParams.create();
+  const lamps = Array.from({ length: 26 }, (_, i) => { const l = new T.SpotLight(0xffffff, 10, 30, 1.2); l.position.set(i*20,8,0); l.target.position.set(i*20,0,0); l.updateMatrixWorld(); l.target.updateMatrixWorld(); return l; });
+  regions.update(p,lamps); assert.equal(regions.update(p,lamps),false);
+  lamps.forEach(l => { l.intensity *= 1.15; });
+  assert.equal(regions.update(p,lamps),false);
+  assert.equal(p.regionCount,regionCapacity);
+  assert.equal(p.lightChanged,1);
+  // One that is switched off meanwhile takes the place of one that fades.
+  lamps.forEach(l => { l.intensity *= 1.15; }); lamps[25].intensity = 0;
+  assert.equal(regions.update(p,lamps),false);
+  assert.deepEqual([...p.regions.slice(0,4)],[500,8,0,30]);
+  // More than there is room for at once still restarts everything.
+  lamps.forEach(l => { l.intensity = l.intensity ? 0 : 10; });
+  assert.equal(regions.update(p,lamps),true);
+});
+
+test("a headlight's region follows its cone", () => {
+  const regions = new LightRegions(), p = ViewParams.create();
+  const lamp = new T.SpotLight(0xffffff, 10, 40, 0.4); lamp.position.set(0,1,0); lamp.target.position.set(10,1,0); lamp.updateMatrixWorld(); lamp.target.updateMatrixWorld();
+  regions.update(p,[lamp]);
+  const half = 40 / (2*Math.cos(0.4));
+  assert.ok(Math.abs(p.regions[0]-half) < 1e-3 && Math.abs(p.regions[3]-half) < 1e-3);
+});
+
+test("a gradual lamp keeps the history round it until it jumps", () => {
+  const regions = new LightRegions(), p = ViewParams.create(), lamp = new T.SpotLight(0xffffff, 0, 30, 1.2); lamp.updateMatrixWorld(); lamp.target.updateMatrixWorld(); lamp.position.set(0,8,0); lamp.updateMatrixWorld(); lamp.userData.threeRTGradual = true;
+  regions.update(p,[lamp]);
+  for (let on = 0.02; on < 100; on *= 1.1) { lamp.intensity = on; assert.equal(regions.update(p,[lamp]),false); assert.equal(p.regionCount,0,`${on}`); }
+  assert.equal(p.lightChanged,0);
+  lamp.position.x += 0.5; lamp.updateMatrixWorld(); regions.update(p,[lamp]); assert.equal(p.regionCount,0);
+  lamp.intensity = 0; regions.update(p,[lamp]); assert.equal(p.regionCount,1); assert.ok(p.regions[3] > 0);
+});

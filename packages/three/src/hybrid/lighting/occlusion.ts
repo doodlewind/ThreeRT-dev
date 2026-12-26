@@ -6,7 +6,7 @@ import { skyMapWGSL } from "../lights/environment.ts";
 import { historyWGSL } from "./history-filter.ts";
 import { pixelsWGSL } from "../view/pixels.ts";
 import { rayBudget, tally } from "../view/sampling.ts";
-import { rayOriginWGSL } from "./shadows.ts";
+import { leavesProxy, rayOriginWGSL } from "./shadows.ts";
 import type { ViewProgram } from "../view/program.ts";
 
 // The part of the hemisphere above a point that is open, up to the radius of the occlusion.
@@ -28,7 +28,8 @@ fn ambient(origin: vec3f, normal: vec3f, cell: vec2u, count: u32) -> f32 {
   return 1.0 - params.occlusionStrength * hits / f32(count);
 }
 `;
-const ambientQuery = (candidates: boolean) => traceQuery("query", "2u", "params.occlusionRadius", "d", candidates);
+const ambientQuery = (candidates: boolean, start?: string) =>
+  traceQuery("query", "2u", "params.occlusionRadius", "d", candidates, false, false, "2u", start);
 
 /** Ambient occlusion with rays in every shadow cell. The shadow pass takes the result along, so that both are filtered
  * together. */
@@ -40,8 +41,8 @@ ${raysWGSL(coverage, "")}
 ${pixelsWGSL(view)}
 ${counters ? counterWGSL : ""}
 ${coverageRepair ? coverageWGSL : ""}
-${rayOriginWGSL(origins)}
-${ambientWGSL(ambientQuery(!!coverage))}
+${rayOriginWGSL(origins, view.proxyTolerance)}
+${ambientWGSL(ambientQuery(!!coverage, leavesProxy(view) ? "min(rayStart, params.occlusionRadius)" : undefined))}
 @group(0) var occlusionOut: texture_storage_2d<r32float, write>;
 
 @compute @workgroup_size(8, 8)

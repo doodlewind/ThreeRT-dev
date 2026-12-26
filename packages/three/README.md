@@ -19,6 +19,7 @@ npm install three @threert/three
 | `@threert/three/path` | Path tracing: `PathTracedRenderer` takes the place of `THREE.WebGLRenderer`, and ThreeRT draws every pixel. `@threert/three` exports the same. |
 | `@threert/three/tsl` | The same renderer with three.js node materials (TSL) compiled. |
 | `@threert/three/hybrid` | Hybrid ray tracing: `enableHybridRayTracing(renderer)` keeps three.js's own `WebGPURenderer` drawing the image and adds ray-traced lighting. |
+| `@threert/three/virtual` | [Virtual geometry](#virtual-geometry): meshes of any size, streamed so that no error on the screen exceeds a pixel. |
 | `@threert/three/start` | `start()` gives a page the finest of its versions that the device has the memory for, in ThreeRT and in browsers, phones included. [A page that fits every device](../../docs/HOSTS.md#a-page-that-fits-every-device). |
 | `@threert/three/controls` | `createWalkControls()`: walking about in a scene by keys and mouse, controller or two thumbs, read in the same way whichever it is. The stick for the thumb shows where `ThreeRT.device.inputScheme` is `touch`. |
 
@@ -112,6 +113,42 @@ Opt into `enableHybridRayTracing(renderer, { prewarm:true })` to prepare eligibl
 Use `light.castShadow`, `mesh.castShadow` and `mesh.receiveShadow` as in three.js. Check `hybrid.available` and `hybrid.stats` for the actual render size, traced geometry and reconstruction provider. Use `hybrid.resetHistory()` on cuts. `reflectionMode` defaults to `"hardware"`. `"screen-first"` attempts a screen intersection before the hardware query. `"hit-reuse"` keeps the hardware intersection and tries to reuse previous color for the hit. Both require hardware ray queries and a valid previous image to skip work. For explicit HDR targets and custom compositors use `createHybridPass` directly. See [presets and supported geometry](https://github.com/meshy-dev/ThreeRT/blob/main/webgpu/HYBRID.md).
 
 If a custom presentation node throws while ThreeRT inspects its inputs, the handle returned by `enableHybridRayTracing` exposes the stage and a short error in `hybrid.viewFailure`. The next presentation clears that message before inspecting the graph again. With diagnostics enabled, inspect `hybrid.diagnostics.draws[].issues[].needs` for light and material binding failures. A transient exception in a registered light or a material's light selection is retried on the next scene gather.
+
+## Virtual geometry
+
+`@threert/three/virtual` draws scenes that do not fit in memory. A mesh is cut into clusters of at most 64 triangles offline, and simplified group by group into a graph whose every cut is watertight. At run time three.js r188's `MeshletDrawingPipeline` picks the clusters of each frame on the GPU, and a store keeps in a pool of fixed size what the camera can resolve, now and where it will be shortly. There are no levels of detail to make and none to see changing.
+
+```ts
+// When the assets are built (Node, or a worker):
+import { buildVirtualMesh, ready } from "@threert/three/virtual/build";
+await ready;
+const { record, bytes } = buildVirtualMesh({ position, normal, uv, surf, paint, index }, { name: "hall" });
+
+// In the page:
+import { VirtualStore, VirtualBatch } from "@threert/three/virtual";
+const store = new VirtualStore(renderer, { memoryMiB: 1024 });
+renderer.drawingPipeline = store.pipeline;
+
+const mesh = new THREE.Mesh(store.geometry(record, read, proxy), material); // read(offset, bytes): a range of the file
+store.add(mesh);
+await store.ready(mesh.geometry); // its coarsest step is there: the rest comes while it is on the screen
+scene.add(mesh);
+
+store.update(camera, height, dt); // once a frame, before the scene is drawn; height in pixels that are drawn
+```
+
+- **The file** holds a mesh as steps from coarse to fine, and any number of them from the start is the whole mesh. Reading more of a file is all that refining is.
+- **Memory** never grows. Where the pool cannot hold the detail that a view asks for, what is beside the picture gets coarser first (`beside`, up to 6 times), and only then every target by one factor (`stats.pressure`): the picture is a little softer, and nothing is missing.
+- **After a leap** the store reads and unpacks first what the picture lacks most, and lets go of what was on its way for the old place. Whoever gives a distance of their own with `nearest` multiplies it by `store.away(center, radius)`, so that it counts for less beside the picture too.
+- **Leaves, grass, wires** and other crowds of small things have no surface to simplify. With `aggregate` the builder thins them out and enlarges those that stay, so that a tree keeps its density.
+- **Materials** are told apart by the two vertex colours `surf` and `paint`. A line between two materials stays where it is until it is thinner than the error, and no material spreads.
+- **`VirtualBatch`** draws thousands of meshes with places of their own as a handful of objects. `batch.place(geometry, matrix)` gives a part that `store.add` takes as it would a mesh.
+- **No late frames.** Meshes of about one size share a draw, and a new or outgrown draw compiles its material on the way. `batch.warm(clusterCounts)` makes the draws of the sizes to come while the scene is loading, and `material.userData.threeRTRoom = clusters => count` says how many instances each needs room for. Keep the `count` of an `InstancedMesh` as it is, with zero matrices in free places: one more moves the rows of all objects behind it. `store.budgetMs` and `store.uploadMiB` bound what a frame takes in, and may be larger while a picture waits.
+- **`store.replaces(a, b)`** says whether one mesh can take the place of another without a loss, as a district for its streets. A hidden mesh asks for the detail of the distance that `add(mesh, nearest)` gives.
+- **People and other things that change their shape** are a row of poses, each a virtual mesh of its own. `material.userData.threeRTMorph = read => ({ now, before })` returns two offsets of a vertex in TSL, to where it is in this frame and to where it was in the last, so that one pose leads into the next and the motion of the picture is right. `read(name)` gives an attribute of the vertex or of the instance. Keep the offsets small against a cluster: its bounds stay those of the pose.
+- **To show the clusters**, a material of a virtual mesh with `userData.threeRTDrawn = true` can read `drawnTriangle` and `drawnInstance` in TSL: the number of a pixel's triangle in the pool (a cluster is 64 of them), and that of the copy.
+- **Many small lamps.** `light.userData.threeRTGradual = true` leaves a slow change of a lamp to the filter's usual clamp, where it would otherwise have the light around it gathered anew. Meant for street lamps and headlights by the hundred; a lamp that jumps or is switched is still handled at once.
+- **Rays** meet `proxy`, an ordinary small mesh, usually a cut (`cutMesh`). `hybrid.proxyTolerance` is how far it may be off from what is drawn, and `hybrid.reserveTriangles` makes room for as many as there will be at once. Where other meshes stand for one to rays (`userData.threeRTTraced = false`), `userData.threeRTRayStart` is how many metres its own rays pass first: foliage needs that, or the few large leaves that rays meet take the light from the small ones that are drawn. What rays alone meet (`"only"`, on a layer the camera does not see) can come in without a stall: with `"soon"` its triangles are packed and its acceleration structure is built, and no ray meets it. Bring in a few tens of thousands of triangles a frame that way, and turn all that belong together to `"only"` at once, in the frame in which what they replace is hidden.
 
 ## Usage
 

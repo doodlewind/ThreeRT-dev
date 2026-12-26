@@ -127,6 +127,7 @@ export class VisibilityPass {
   private readonly rays: RayScene;
   inspector?: HybridInspector;
   private readonly shadows: boolean;
+  private readonly proxyTolerance: number;
   private readonly visible?: VisibleTriangles;
   private readonly chunks?: RayChunks;
   // One for each effect, with its textures and its passes.
@@ -171,6 +172,7 @@ export class VisibilityPass {
     rays.profileHybrid?.(this);
     this.backend = backend;
     this.shadows = options.shadows ?? true;
+    this.proxyTolerance = options.proxyTolerance ?? 0;
     const maxShadowLights = this.maxShadowLights = options.maxShadowLights ?? 3;
     if (!Number.isInteger(maxShadowLights) || maxShadowLights < 1 || maxShadowLights > shadowLightCapacity)
       throw new RangeError("maxShadowLights must be an integer from 1 to 11");
@@ -211,6 +213,7 @@ export class VisibilityPass {
         this.reflections?.mode,
         countRays
       );
+      this.bounce.setReserve(options.reserveTriangles ?? 0);
       this.diffuseRays = Math.floor(clamp(options.diffuseSamples ?? 0, 0, 64));
       if (options.screenProbes !== false && this.diffuseRays) this.probes = new ScreenProbes(device);
       if (options.lightVolume !== false && this.diffuseRays) this.air = new LightVolume(device, 32 * this.samplingPlan.grid.diffuse);
@@ -376,6 +379,7 @@ export class VisibilityPass {
       grid: this.samplingPlan.grid,
       bounces: Math.max(1, this.samplingPlan.bounces),
       motion: !!this.temporal,
+      proxyTolerance: this.proxyTolerance,
       coverage: hits.coverage,
       paths: hits.paths,
       counters: this.probe,

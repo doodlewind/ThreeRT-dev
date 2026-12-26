@@ -10,6 +10,7 @@ import { radianceWGSL } from "./radiance.ts";
 import { directionsWGSL } from "./directions.ts";
 import type { Kernel } from "../graph/shader.ts";
 import type { ViewProgram } from "../view/program.ts";
+import { leavesProxy, rayOriginWGSL } from "./shadows.ts";
 import { surfaceWorld, worldBytes, worldEntries, WorldProbes, worldTraceWGSL, worldWGSL, type WorldEntry } from "./world-probes.ts";
 
 // Diffuse light from probes on the visible surfaces. A probe stands on one
@@ -489,7 +490,7 @@ fn sumProbes(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_inde
 
 `;
 
-const traceWGSL = /* wgsl */ `
+const traceWGSL = (leaves: boolean) => /* wgsl */ `
 // The brightest light of one ray, as bright as ten on the screen.
 fn probeCeiling() -> f32 { return onScreen(10.0); }
 var<workgroup> probeChance: array<f32, 64>;
@@ -571,12 +572,15 @@ fn traceProbes(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_in
     let at = select((vec2f(cell * 2u + vec2u(part & 1u, part >> 1u)) + inside) / 2.0, vec2f(cell) + inside, whole);
     let d = probeDirection(at / ${resolution}.0);
     let size = textureDimensions(depth);
-    let world = unproject(vec2i(pixel), size, textureLoad(depth, vec2i(pixel), 0));
+    let z = textureLoad(depth, vec2i(pixel), 0);
+    let world = unproject(vec2i(pixel), size, z);
+    let bias = receiverBias(world, probe.normal, size);
+    let origin = ${leaves ? "rayOrigin(vec2i(pixel), size, z, probe.position, probe.normal, bias)" : "probe.position + probe.normal * bias"};
     beginPath(pixel / u32(stride), lane, false, 1.0, true);
     pathStart = probe.position;
     pathLevel = worldLevel(probe.position);
     pathReach = select(0.0, worldReach(pathLevel), pathLevel < ${surfaceWorld.levels}u);
-    let hit = incoming(probe.position + probe.normal * receiverBias(world, probe.normal, size), d, 1u, false);
+    let hit = incoming(origin, d, 1u, false);
     let far = select(hit.w, select(pathBeyond, PROBE_FAR, pathBeyond <= 0.0), hit.w <= 0.0);
     let ceiling = probeCeiling();
     let light = limitLight(select(vec3f(0), hit.rgb, all(hit.rgb >= vec3f(0))) * select(0.25, 1.0, whole), ceiling);
@@ -614,7 +618,8 @@ ${probeLookupWGSL}
 ${worldWGSL(surfaceWorld)}
 ${worldTraceWGSL(surfaceWorld)}
 ${passesWGSL}
-${traceWGSL}
+${leavesProxy(view) ? rayOriginWGSL(true, view.proxyTolerance) : ""}
+${traceWGSL(leavesProxy(view))}
 `;
 
 /** How much this frame counts in the light of the probes. */

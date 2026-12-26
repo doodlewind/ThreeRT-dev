@@ -12,6 +12,8 @@
     ".": "./src/index.ts",
     "./path": "./src/path.ts",
     "./hybrid": "./src/hybrid.ts",
+    "./virtual": "./src/virtual/index.ts",
+    "./virtual/build": "./src/virtual/build.ts",
     "./tsl": "./src/tsl.ts",
     "./nodes": "./src/nodes.ts",
     "./start": "./src/start.ts", "./controls": "./src/controls.ts"

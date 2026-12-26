@@ -59,6 +59,15 @@ export interface HybridOptions {
    * times as far every fourth. The camera still draws its current pose; the shadows it casts are up to three frames
    * late. Saves GPU time with a crowd of skinned meshes. Default: always refit. */
   distantRefits?: number;
+  /** Metres a mesh's traced geometry can lie outside the surface that is drawn. For scenes that draw fine clusters and
+   * trace a coarse cut of them: a ray that starts inside its own coarse cut starts at that cut's outside instead, for
+   * shadows, occlusion, indirect light and reflections. Default 0: only simplified meshlets are corrected, for shadows
+   * and occlusion, within a pixel. */
+  proxyTolerance?: number;
+  /** Triangles that rays will meet at once in a scene that streams. Room for their records, 48 bytes each, is made with
+   * the first of them. Without it the records are moved to a larger buffer, all at once, whenever they outgrow theirs,
+   * and that frame is late. Default 0. */
+  reserveTriangles?: number;
   /** Primary shadow budget from 1 to 11, prioritized by view and influence. Every light has a history of
    * its own. The default is three, which fit into one layer of the mask. A larger budget takes a layer for every four
    * more, allocated once a view has a fourth light. */
@@ -489,6 +498,10 @@ export function checkHybridOptions(options: RayTracingOptions) {
     throw new RangeError("reservedGpuMs must be a finite nonnegative number");
   if (options.distantRefits !== undefined && !(options.distantRefits >= 0))
     throw new RangeError("distantRefits must be a nonnegative number");
+  if (options.proxyTolerance !== undefined && !(options.proxyTolerance >= 0 && options.proxyTolerance < Infinity))
+    throw new RangeError("proxyTolerance must be a finite nonnegative number");
+  if (options.reserveTriangles !== undefined && !(Number.isInteger(options.reserveTriangles) && options.reserveTriangles >= 0))
+    throw new RangeError("reserveTriangles must be a nonnegative integer");
   for (const name of ["finiteLightSpecular", "reflectionGuide", "specularAA", "reflectionDenoising", "radianceCache", "screenProbes", "lightVolume", "materialBinning", "retainedPrepass", "visibleTriangles", "rayChunks", "nearLights", "interleavedAO", "interleavedGI", "tintedShadows", "cutoutPass"] as const) {
     if (options[name] !== undefined && typeof options[name] !== "boolean")
       throw new TypeError(name + " must be a boolean");

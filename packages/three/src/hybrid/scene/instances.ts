@@ -62,11 +62,16 @@ class Batch {
   private localView?: Uint32Array;
   private colorView?: Uint32Array;
   private readonly world = new THREE.Matrix4();
+  /** The matrices' version of the last frame. */
+  private revision = -1;
+  /** Nothing has changed since the last frame. Only known of copies that no ray meets. */
+  steady = false;
+  private present?: number[];
   native?: NativeHandle;
   private bindings?: {
     world?: NativeWorld;
     mask: number; geometry: THREE.BufferGeometry; sections?: Uint32Array;
-    positions: GPUBuffer; position: THREE.BufferAttribute; pv: number; vertices: number;
+    positions: GPUBuffer | null; position: THREE.BufferAttribute; pv: number; vertices: number;
     indices: GPUBuffer | null; index: THREE.BufferAttribute | null; iv?: number; elements?: number; width?: number;
     material: THREE.Mesh["material"]; version?: number; history?: object;
     matrix?: THREE.InstancedBufferAttribute; color?: THREE.InstancedBufferAttribute | null;
@@ -152,6 +157,43 @@ class Batch {
     }
   }
 
+  // Copies that only the camera sees are drawn from what was uploaded, so an
+  // unannounced write changes nothing. A pool of a hundred thousand places
+  // costs nothing while none of them changes, and else what was announced.
+  private follow(a: THREE.InstancedBufferAttribute, count: number) {
+    const known = this.revision;
+    this.revision = a.version;
+    if (a.version === known) { this.steady = true; return; }
+    this.present = undefined;
+    // Ranges tell of one write. Were there more, some may have been consumed.
+    if (a.version !== known + 1 || !a.updateRanges.length) { this.diff(a, this.local!, count, true, false); return; }
+    const src = a.array, previous = this.local!, { slots } = this;
+    let now = this.localView;
+    if (!now || now.buffer !== src.buffer || now.byteOffset !== src.byteOffset || now.length !== count * 16)
+      now = this.localView = new Uint32Array(src.buffer, src.byteOffset, count * 16);
+    for (const range of a.updateRanges) {
+      const end = Math.min(count * 16, range.start + range.count);
+      for (let i = range.start; i < end; i++) {
+        if (previous[i] === now[i]) continue;
+        previous[i] = now[i];
+        slots[i >>> 4] = CHANGED;
+      }
+    }
+  }
+  /** Where copies stand, as pairs of the first and the one after the last. Of a steady batch. */
+  runs(): readonly number[] {
+    if (this.present) return this.present;
+    const { slots, count } = this, out: number[] = this.present = [];
+    for (let i = 0; i < count; i++) {
+      if (slots[i] < 0) continue;
+      let end = i + 1;
+      while (end < count && slots[end] >= 0) end++;
+      out.push(i, end);
+      i = end;
+    }
+    return out;
+  }
+
   // Geometry groups share one slot, but each receiving material has its
   // own motion identity. Detect in-place edits to a material array.
   private sameGroups(groups?: ReadonlyMap<THREE.Material, object>) {
@@ -170,7 +212,7 @@ class Batch {
     return same;
   }
 
-  begin(mesh: THREE.Mesh, continuous: boolean, geometry: THREE.BufferGeometry, positions: GPUBuffer,
+  begin(mesh: THREE.Mesh, continuous: boolean, geometry: THREE.BufferGeometry, positions: GPUBuffer | null,
       indices: GPUBuffer | null, mask: number, history?: object, sections?: Uint32Array,
       groups?: ReadonlyMap<THREE.Material,object>) {
     const instances = mesh instanceof THREE.InstancedMesh ? mesh : undefined;
@@ -199,10 +241,17 @@ class Batch {
     }
     // A pool can grow or shrink without touching the surviving prefix. Tail
     // slots may have been freed and assigned to a different mesh in between.
+    const same = reuse && this.count === mesh.count;
+    this.steady = false;
     this.slots.fill(CHANGED, reuse ? this.count : 0, mesh.count);
     this.count = mesh.count;
     this.singularCount = 0;
-    this.diff(instances.instanceMatrix, this.local!, mesh.count, reuse, false);
+    if (same && !positions && !instances.instanceColor) this.follow(instances.instanceMatrix, mesh.count);
+    else {
+      this.revision = instances.instanceMatrix.version;
+      this.present = undefined;
+      this.diff(instances.instanceMatrix, this.local!, mesh.count, reuse, false);
+    }
     if (instances.instanceColor) {
       this.colors ??= new Uint32Array(this.slots.length * 3);
       this.diff(instances.instanceColor, this.colors, mesh.count, reuse, true);
@@ -373,7 +422,8 @@ export class InstanceTracker {
     this.outCap = cap;
   }
 
-  begin(mesh: THREE.Mesh, frame: number, geometry: THREE.BufferGeometry, positions: GPUBuffer,
+  /** Without positions the mesh has no ray instances, and a slot only says that a copy is still what it was. */
+  begin(mesh: THREE.Mesh, frame: number, geometry: THREE.BufferGeometry, positions: GPUBuffer | null,
       indices: GPUBuffer | null, mask: number, history?: object, sections?: Uint32Array,
       groups?: ReadonlyMap<THREE.Material,object>) {
     const instances = mesh instanceof THREE.InstancedMesh ? mesh : undefined;

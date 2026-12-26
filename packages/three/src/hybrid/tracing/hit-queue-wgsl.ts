@@ -54,7 +54,7 @@ fn classifyHit(origin: vec3f, d: vec3f, address: u32, mirror: bool, spread: f32,
   // A new path has its complete crossing and layer budgets. Candidate
   // coverage is identical to the inline query, including alpha discards.
   var q: ray_query;
-  ${traceQuery("q", "4u", "params.secondaryDistance", "d", candidates)}
+  ${traceQuery("q", "4u", "params.secondaryDistance", "d", candidates, false, false, "4u", "rayStart")}
   let hit = rayQueryGetCommittedIntersection(&q);
   if (hit.kind == 0u) {
     // A path includes the distant light even without a surface to queue.

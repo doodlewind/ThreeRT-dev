@@ -1,0 +1,265 @@
+// Draws virtual meshes with three.js r188's meshlet pipeline: its GPU culling, two-phase occlusion and error-based choice
+// of clusters, over clusters that were made offline and arrive while the camera moves.
+//
+// The addon builds the clusters of a mesh itself, on the main thread, and only ever adds them to its tables. Three things
+// are different here. A virtual mesh brings its clusters. Their vertices are read from a pool of fixed size. And the
+// tables take and return ranges, so that refining a mesh is an upload of that mesh, never a rebuild of all of them.
+import * as THREE from "three/webgpu";
+import { varying, vec4 } from "three/tsl";
+import * as addon from "three/addons/pipelines/MeshletDrawingPipeline.js";
+import { MeshletDrawingPipeline, type MeshletDrawingPipelineParameters } from "three/addons/pipelines/MeshletDrawingPipeline.js";
+import { cameFrom, cameFromInWorld } from "../came-from.ts";
+import { EMPTY, type ShelfGeometry } from "./batch.ts";
+import { BUCKETS, bucketOf } from "./buckets.ts";
+import { drawnInstance, drawnTriangle } from "./drawn.ts";
+import { isVirtual, type Resident } from "./geometry.ts";
+import { Ranges, type VirtualPool } from "./pool.ts";
+
+// The parts of the addon that this file relies on. They are private there: a new three.js needs a look at each of them,
+// and test/virtual-pipeline.test.ts fails when one is gone.
+type Clusters = Resident | { virtual?: undefined; chunkCount: number };
+type Capacity = { batches: number; objects: number; data: number; queue: number; clusters: number; visibility: number; visibilityFits: boolean; chunks: number; geometries: number };
+type Batch = { capacity: number; added: boolean; index: number; objectOffset: number; writeGeometries(objects: THREE.Mesh[], rows: number[]): void };
+type Entry = {
+  clusters: Clusters; objects: THREE.Mesh[]; objectClusters: Clusters[]; count: number; instanced: boolean;
+  queueBudget: number; queueMeasured: boolean; maxChunks: number; batch: Batch | null;
+  material: THREE.Material; receiveShadow: boolean; instanceColor: boolean; maxPairChunks: number;
+};
+type Culling = {
+  capacity: Capacity; chunkEnd: number; geometryEnd: number; geometryIndices: WeakMap<object, number>;
+  addGeometry(clusters: Clusters, triangleBase: number): number;
+  getGeometry(clusters: Clusters): number;
+  resize(capacity: Capacity): void;
+  recordArray: Uint32Array;
+  recordAttribute: THREE.BufferAttribute;
+  attributes: THREE.BufferAttribute[];
+  visibilityAttribute: THREE.BufferAttribute | null;
+  queueAttribute: THREE.BufferAttribute | null;
+  bufferNodes: [{ value: object; bufferCount: number }, string][];
+};
+type Base = {
+  renderer: THREE.WebGPURenderer | null;
+  _geometryPool: object;
+  _records: Set<WeakRef<{ culling: Culling | null }>>;
+  _hasClusters(geometry: THREE.BufferGeometry, group: object | null): boolean;
+  _getClusters(geometry: THREE.BufferGeometry, group?: object | null, prepare?: boolean): Clusters | null;
+  _usesDither(entry: Entry): boolean;
+  _getCullingCapacity(entries: Entry[], capacities: number[], occlusion: boolean, shadow: boolean, budget?: number): Capacity;
+  _addGeometries(culling: Culling, entries: Entry[]): boolean;
+  _usesDepthPrepass(): boolean;
+  _isMeshlet(object: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.Material, group: object | null): boolean;
+  createBatch(entry: Entry, capacity: number, view: object | null, culling: Culling): Batch;
+};
+const QUEUE = 1 << 16, UNMEASURED = 1 << 20, ROOM = 1.06, SPARE = ROOM / 1.5;
+/** The buffers of a culling that only the GPU writes: their field in its capacity, and numbers for each place. */
+const OWN = [["visibilityAttribute", "visibility", 1], ["queueAttribute", "queue", 4]] as const;
+/** Gives a culling another capacity. The queue and the visibility are most of its memory, and only the GPU writes them: as
+ *  long as what is asked for fits into those there are, they stay. New ones would stand beside the old ones until the GPU is
+ *  done with these. */
+export function resizeKeeping(culling: Pick<Culling, "capacity" | "attributes" | "visibilityAttribute" | "queueAttribute" | "bufferNodes">, capacity: Capacity, resize: (capacity: Capacity) => void) {
+  const kept = OWN.flatMap(([key, field, size]) => { const a = culling[key]; return a && Math.ceil(capacity[field] / ROOM) * size <= a.array.length ? [{ key, field, a, room: culling.capacity[field] }] : []; });
+  culling.attributes = culling.attributes.filter(a => !kept.some(k => k.a === a));
+  const next = { ...capacity }; for (const k of kept) next[k.field] = 1;
+  resize(next);
+  for (const { key, field, a, room } of kept) {
+    culling.attributes[culling.attributes.indexOf(culling[key]!)] = a;
+    culling[key] = a; next[field] = room;
+    for (const [node, name] of culling.bufferNodes) if (name === key) { node.value = a; node.bufferCount = a.count; }
+  }
+}
+
+const Meshlets = MeshletDrawingPipeline as unknown as new (options?: MeshletDrawingPipelineParameters) => THREE.StandardDrawingPipeline & Base;
+/** The members above, for the test. */
+export const relied = ["_geometryPool", "_records", "_hasClusters", "_getClusters", "_usesDither", "_getCullingCapacity", "_addGeometries", "_isMeshlet", "createBatch"] as const;
+
+/** Poses that lead into each other. Each is a mesh of its own, whose vertices say in an attribute how they came there
+ *  from the pose before; what is drawn lies between the two. `material.userData.threeRTMorph` returns two offsets from a
+ *  vertex, in the space of the mesh: to where it is now, and to where it was in the last frame, for the motion of the
+ *  picture. `read` gives an attribute of the vertex, or of the part. The offsets are to be small against the clusters,
+ *  whose bounds stay those of the pose. */
+export type Morph = (read: (name: string) => THREE.Node<"vec4">) => { now: THREE.Node<"vec3">; before: THREE.Node<"vec3"> };
+type Element = (at: unknown) => THREE.Node<"vec4">;
+type Matrices = { element(at: unknown): THREE.Node<"mat4"> };
+type Source = { triangle: THREE.Node<"uint">; corner: THREE.Node<"uint">; instance: THREE.Node<"uint"> };
+type Shared = { material: THREE.Material; clusters: Resident; position(vertex: unknown): THREE.Node<"vec3">; attribute(name: string, vertex: unknown): THREE.Node<"vec4">; hasAttribute(name: string): boolean; indexBuffer: { element: Element }; instanceData: { element: Element }; instanced: boolean; instanceWorld: Matrices; objectWorld: Matrices; instanceLocal: Matrices };
+type Pulled = { context: { value: { overrideNodes: Map<THREE.Node, unknown> } } };
+const morphOf = (material: THREE.Material) => material.userData?.threeRTMorph as Morph | undefined;
+const tells = (material: THREE.Material) => !!material.userData?.threeRTDrawn;
+
+/** The declarations of the addon leave this class out. */
+export const { MeshletBatch } = addon as unknown as { MeshletBatch: { prototype: Record<string, unknown> } };
+const Meshes = MeshletBatch as unknown as new (...args: unknown[]) => Batch & { instanceDataStride: number; createPulledContext(source: Source, shared: Shared, transition?: unknown): Pulled };
+class OwnBatch extends Meshes {
+  override createPulledContext(source: Source, shared: Shared, transition: unknown = null) {
+    const morph = morphOf(shared.material), own: [THREE.Node, unknown][] = [];
+    let pulled: Pulled;
+    if (morph) {
+      const { instancedAttributes } = shared.clusters, vertex = shared.indexBuffer.element(source.triangle.mul(3).add(source.corner));
+      const { now, before } = morph(name => {
+        const i = instancedAttributes.findIndex(a => a.name === name);
+        return i < 0 ? shared.attribute(name, vertex) : shared.instanceData.element(source.instance.mul(this.instanceDataStride).add(1 + i));
+      });
+      pulled = super.createPulledContext(source, { ...shared, position: at => shared.position(at).add(now) }, transition);
+      const came = before.sub(now), turned = shared.instanced ? shared.instanceLocal.element(source.instance).mul(vec4(came, 0)) : vec4(came, 0), world = (shared.instanced ? shared.objectWorld : shared.instanceWorld).element(source.instance).mul(turned);
+      own.push([cameFrom, varying(came)], [cameFromInWorld, varying(world.xyz)]);
+    } else pulled = super.createPulledContext(source, shared, transition);
+    if (tells(shared.material)) own.push([drawnTriangle, varying(source.triangle)], [drawnInstance, varying(source.instance)]);
+    for (const [node, value] of own) pulled.context.value.overrideNodes.set(node, () => value);
+    return pulled;
+  }
+}
+
+/** Work items that the queue of a draw has at first, 16 bytes each. A queue that overflows grows for the next frame. */
+
+type Parts = NonNullable<ShelfGeometry["resident"]>["parts"];
+type Tables = { chunks: Ranges; rows: Ranges; taken: Map<Resident, { row: number; chunk: number }> };
+
+/** Instances of meshes that a material is to be drawn on at once, all of those of a size together: up to `clusters`
+ *  clusters in all their levels of detail, a size of `BUCKETS` for a `VirtualBatch` and one that `sizeOf` gives for instanced meshes. */
+export type Room = (clusters: number) => number | undefined;
+
+export type VirtualPipelineOptions = MeshletDrawingPipelineParameters & {
+  /** Meshes that can be resident at once. */
+  meshes?: number;
+};
+
+export class VirtualGeometryPipeline extends Meshlets {
+  /** Error in pixels that may be seen. It may change from frame to frame. */
+  declare lodThreshold: number;
+  private readonly store: VirtualPool;
+  private readonly meshes: number;
+  private readonly tables = new WeakMap<Culling, Tables>();
+
+  constructor(pool: VirtualPool, { meshes = 8192, ...options }: VirtualPipelineOptions = {}) {
+    super({ dag: true, ...options });
+    this.store = pool;
+    this.meshes = meshes;
+  }
+
+  override _hasClusters(geometry: THREE.BufferGeometry, group: object | null) {
+    return isVirtual(geometry) ? !!geometry.resident : super._hasClusters(geometry, group);
+  }
+  override _getClusters(geometry: THREE.BufferGeometry, group?: object | null, prepare?: boolean) {
+    return isVirtual(geometry) ? (geometry.resident ?? null) : super._getClusters(geometry, group, prepare);
+  }
+  // The error of the clusters keeps a change of detail under a pixel. Nothing fades.
+  override _usesDither(entry: Entry) { return !entry.clusters.virtual && super._usesDither(entry); }
+
+  private warned = false;
+  /** A draw is made once, with room for what may come: making it again compiles its material. An application that knows
+   *  how many instances it will draw at once says so in `material.userData.threeRTRoom`. */
+  private room(entry: Entry, capacity: number) {
+    if (!entry.clusters.virtual) return capacity;
+    const [, usual] = BUCKETS[bucketOf(entry.clusters.maxChunks)], own = (entry.objects[0]?.material as THREE.Material | undefined)?.userData?.threeRTRoom as Room | undefined;
+    return Math.max(entry.count, own?.(entry.clusters.maxChunks) ?? Math.max(capacity, usual));
+  }
+
+  override _getCullingCapacity(entries: Entry[], capacities: number[], occlusion: boolean, shadow: boolean, budget = 0) {
+    let virtual = false;
+    for (const e of entries) {
+      if (!e.clusters.virtual) continue;
+      virtual = true;
+      // The addon would shrink these to what the first frame drew.
+      e.queueMeasured = true;
+      if (e.queueBudget === UNMEASURED) e.queueBudget = QUEUE;
+    }
+    const capacity = super._getCullingCapacity(entries, capacities.map((c, i) => this.room(entries[i], c)), occlusion, shadow, budget);
+    if (virtual) {
+      if (occlusion && !capacity.visibilityFits && !this.warned) { this.warned = true; console.warn(`Virtual geometry: the draws have room for more clusters (${(capacity.visibility / 2 ** 20 * 4).toFixed(0)} MB for what was seen of them) than one buffer holds. Nothing hidden is culled. See userData.threeRTRoom.`); }
+      capacity.chunks += this.store.clusters.size;
+      capacity.geometries = Math.min(capacity.geometries + this.meshes, 65535);
+      // The draws have their own room to grow in. The addon would add half of everything on top.
+      capacity.visibility = Math.ceil(capacity.visibility * SPARE);
+      capacity.queue = Math.ceil(capacity.queue * SPARE);
+    }
+    return capacity;
+  }
+
+  override createBatch(entry: Entry, capacity: number, view: object | null, culling: Culling) {
+    if (!entry.clusters.virtual) return super.createBatch(entry, capacity, view, culling);
+    const own = this._geometryPool;
+    this._geometryPool = this.store;
+    try {
+      const batch = this.makeBatch(entry, this.room(entry, capacity), view, culling), write = batch.writeGeometries;
+      batch.writeGeometries = (objects, rows) => { write.call(batch, objects, rows); this.writeParts(batch, objects, culling); };
+      return batch;
+    } finally { this._geometryPool = own; }
+  }
+
+  private makeBatch(entry: Entry, capacity: number, view: object | null, culling: Culling): Batch {
+    if (!morphOf(entry.material) && !tells(entry.material)) return super.createBatch(entry, capacity, view, culling);
+    return new OwnBatch(entry.clusters, entry.material, entry.receiveShadow, capacity, this.renderer, culling, {
+      depthPrepass: this._usesDepthPrepass(), instanced: entry.instanced, instanceColor: entry.instanceColor, queueBudget: entry.queueBudget,
+      maxChunks: entry.maxChunks, maxPairChunks: entry.maxPairChunks, pool: this._geometryPool, view,
+    });
+  }
+
+  // The addon writes one geometry for all instances of an object. Those of a shelf each have their own.
+  private writeParts(batch: Batch, objects: THREE.Mesh[], culling: Culling) {
+    const { recordArray: records, recordAttribute: attribute } = culling, empty = culling.getGeometry(EMPTY);
+    let slot = batch.objectOffset, from = -1, to = -1;
+    const flush = () => { if (from >= 0) { attribute.addUpdateRange(from * 4, (to - from) * 4); attribute.needsUpdate = true; } from = -1; };
+    for (const o of objects) {
+      const count = (o as THREE.InstancedMesh).isInstancedMesh ? (o as THREE.InstancedMesh).count : 1, parts = (o.geometry as ShelfGeometry).resident?.parts;
+      if (parts) for (let i = 0; i < count; i++) {
+        const part = parts[i], shown = part?.visible ? part.geometry.resident : undefined, row = shown ? culling.getGeometry(shown) : empty;
+        const value = (batch.index | (row << 16)) >>> 0, at = slot + i;
+        if (records[at * 4 + 3] === value) continue;
+        records[at * 4 + 3] = value;
+        if (from >= 0 && at > to + 16) flush();
+        if (from < 0) from = at;
+        to = at + 1;
+      }
+      slot += count;
+    }
+    flush();
+  }
+
+  override _addGeometries(culling: Culling, entries: Entry[]) {
+    const regular: Entry[] = [], known = (c: Resident) => culling.getGeometry(c) !== -1 || culling.addGeometry(c, c.triangleBase) !== -1;
+    if (!this.tables.has(culling)) this.manage(culling);
+    for (const e of entries) {
+      if (!e.clusters.virtual) { regular.push(e); continue; }
+      for (const c of e.objectClusters as (Resident & { parts?: Parts })[]) {
+        if (!c.parts) { if (!known(c)) return false; continue; }
+        // A shelf has no clusters of its own. Its row is that of an empty slot.
+        if (!known(EMPTY)) return false;
+        culling.geometryIndices.set(c, culling.getGeometry(EMPTY));
+        for (const part of c.parts) if (part?.visible && part.geometry.resident && !known(part.geometry.resident)) return false;
+      }
+    }
+    return super._addGeometries(culling, regular);
+  }
+
+  // The addon appends to the tables of a culling. Point its ends at a free range for the time of the call.
+  private manage(culling: Culling) {
+    const fresh = (): Tables => ({ chunks: new Ranges(culling.capacity.chunks), rows: new Ranges(culling.capacity.geometries), taken: new Map() });
+    this.tables.set(culling, fresh());
+    const add = culling.addGeometry, resize = culling.resize;
+    culling.addGeometry = (clusters, triangleBase) => {
+      const known = culling.geometryIndices.get(clusters);
+      if (known !== undefined) return known;
+      const t = this.tables.get(culling)!;
+      const row = t.rows.take(1), chunk = row < 0 ? -1 : t.chunks.take(clusters.chunkCount);
+      if (chunk < 0) { if (row >= 0) t.rows.give(row, 1); return -1; }
+      culling.geometryEnd = row;
+      culling.chunkEnd = chunk;
+      const index = add.call(culling, clusters, triangleBase);
+      if (clusters.virtual) t.taken.set(clusters, { row, chunk });
+      return index;
+    };
+    culling.resize = capacity => { resizeKeeping(culling, capacity, c => resize.call(culling, c)); this.tables.set(culling, fresh()); };
+  }
+
+  /** Forgets clusters that are not drawn any more. Their ranges are free for the next mesh. */
+  release(resident: Resident) {
+    for (const ref of this._records) {
+      const culling = ref.deref()?.culling, t = culling && this.tables.get(culling), at = t?.taken.get(resident);
+      if (!culling || !t || !at) continue;
+      t.taken.delete(resident);
+      t.rows.give(at.row, 1);
+      t.chunks.give(at.chunk, resident.chunkCount);
+      culling.geometryIndices.delete(resident);
+    }
+  }
+}

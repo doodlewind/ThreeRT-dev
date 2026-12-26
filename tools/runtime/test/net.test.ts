@@ -46,6 +46,23 @@ test("a page's own files come from its package, everything else from the network
   assert.deepEqual([r.status, r.type, r.headers.get("content-type"), await r.text()], [200, "cors", "text/plain", "好"]);
 });
 
+test("a range of a page's own file is read off its thread", async () => {
+  const { g } = page(false), sys = g.__native.sys, asked: number[][] = [];
+  let polls = 0;
+  sys.readAssetRange = (_: string, offset: number, bytes: number) => asked.push([offset, bytes]);
+  sys.takeAssetRange = (ticket: number) => ++polls < 3 ? null : new Uint8Array([1, 2, 3, 4, 5, 6]).slice(...[asked[ticket - 1][0], asked[ticket - 1][0] + asked[ticket - 1][1]]);
+  g.setTimeout = (done: () => void) => queueMicrotask(done);
+  const ranged = (range: string) => g.fetch("data/level.json", { headers: { range } });
+  const part = await ranged("bytes=2-4");
+  assert.deepEqual([part.status, part.headers.get("content-range"), [...new Uint8Array(await part.arrayBuffer())]], [206, "bytes 2-4/*", [3, 4, 5]]);
+  assert.equal(polls, 3);
+  // The end of the file cuts it short, and past the end there is nothing.
+  assert.equal((await ranged("bytes=4-99")).headers.get("content-range"), "bytes 4-5/*");
+  assert.equal((await ranged("bytes=9-12")).status, 416);
+  // Other forms of a range get the whole file, as the standard allows.
+  assert.equal((await ranged("bytes=-2")).status, 200);
+});
+
 test("a failure reads as it does in a browser", async () => {
   const { g, asked, dropped, answer } = page();
   const start = (init?: object) => { const reply = g.fetch("https://scores.test/", init); return { reply, id: asked.at(-1)![0] }; };

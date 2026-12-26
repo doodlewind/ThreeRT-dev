@@ -9,6 +9,7 @@ import { pixelsWGSL } from "../view/pixels.ts";
 import { probeLookupWGSL } from "./probes.ts";
 import { radianceWGSL } from "./radiance.ts";
 import { rayBudget, reflectionLimitWGSL, tally, tallyReceiver } from "../view/sampling.ts";
+import { leavesProxy, rayOriginWGSL } from "./shadows.ts";
 import { thinDeclarations, thinTrace } from "./thin-reflections.ts";
 import type { ViewProgram } from "../view/program.ts";
 
@@ -157,7 +158,7 @@ ${sampleDirections(view, false)}
 /** One dispatch for all of it, or with a queue one that traces, those of the queue, and one that adds the light up. */
 export function receiverRaysWGSL(view: ViewProgram) {
   const { grid, coverageRepair: repairs, thinReflections: thin, materialBinning: queued, emitterFeedback, radianceCache, probes, coverage } = view;
-  const counted = !!view.counters?.sampling, adaptive = view.sampling === "adaptive";
+  const counted = !!view.counters?.sampling, adaptive = view.sampling === "adaptive", leaves = leavesProxy(view);
   const entry = (queues: boolean) => /* wgsl */ `
 @compute @workgroup_size(8, 8)
 fn ${queues ? "traceHits" : "indirectLight"}(@builtin(global_invocation_id) ${queued ? "local" : "thread"}: vec3u) {
@@ -175,9 +176,9 @@ fn ${queues ? "traceHits" : "indirectLight"}(@builtin(global_invocation_id) ${qu
   ${thin ? "let reflectionCell = vec2u(pixel / reflectionStride);\n  var query: EyeRay;" : ""}
   if (z < 1.0 && material.w >= 0.0) {
     let world = unproject(pixel, size, z);
-    let pos = world.xyz;
     let normal = normalize(material.xyz);
     let bias = receiverBias(world, normal, size);
+    let pos = ${leaves ? "rayOrigin(pixel, size, z, world.xyz, normal, bias) - normal * bias" : "world.xyz"};
     let lobe = ${view.guide ? "lobeAt(pixel, material)" : "vec4f(normal,material.w)"};
     let metalness = ${view.motion ? "movementAt(textureLoad(normals,pixel,0)).info.w" : "0.0"};
     ${adaptive ? "let flags = u32(textureLoad(velocity,pixel,0).w);" : ""}
@@ -225,6 +226,7 @@ fn ${queues ? "traceHits" : "indirectLight"}(@builtin(global_invocation_id) ${qu
   return /* wgsl */ `
 ${raysWGSL(view.paths!(queued ? "queue" : "receivers"), shadowQuery(!!coverage, view.tinted))}
 ${pixelsWGSL(view)}
+${leaves ? rayOriginWGSL(true, view.proxyTolerance) : ""}
 ${view.counters ? counterWGSL : ""}
 ${repairs ? coverageWGSL : ""}
 ${radianceCache ? radianceWGSL(view) : ""}

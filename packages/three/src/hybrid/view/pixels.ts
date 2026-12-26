@@ -32,6 +32,8 @@ ${ViewParams.wgsl}${lightWGSL}@group(0) var<uniform> params: ViewParams;
 @group(0) var depth: texture_depth_2d;
 @group(0) var normals: texture_2d<f32>;
 ${library}
+// Metres that the first ray of a path passes before it meets anything, see threeRTRayStart.
+var<private> rayStart: f32;
 ${samplingWGSL(sampling)}
 fn halves(v: vec2u) -> vec4f { return vec4f(unpack2x16float(v.x), unpack2x16float(v.y)); }
 fn pack(v: vec4f) -> vec2u { return vec2u(pack2x16float(v.xy), pack2x16float(v.zw)); }
