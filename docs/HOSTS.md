@@ -49,6 +49,40 @@ ThreeRT.host          // { id: "macos-widget", platform: "macos", form: "widget"
 ThreeRT.has("frame.demand")
 ```
 
+## In a browser
+
+A browser is a host as well ([its contract](../hosts/browser/threert.host.json)), with one difference: it keeps its limits
+to itself. A page that takes too much is ended without a word. Safari on an iPhone then loads it again, and it ends again.
+A page that takes much memory therefore begins with `start` of `@threert/three/web`:
+
+```js
+import { start } from "@threert/three/web";
+
+start({
+  id: "the-great-library",
+  memory: 3 * 2 ** 30,                       // what it takes at its smallest, scripts and GPU together
+  features: ["texture-compression-bc"],      // of WebGPU, if it cannot do without
+  run: ({ budget }) => import("./main.js"),  // plans with this many bytes
+  instead: why => showFilm(),                // where it cannot run, or cannot go on
+});
+```
+
+`instead` is called before anything is loaded where WebGPU, a feature or the memory is missing. Where the page runs,
+`budget` is what it may plan with, and `ThreeRT.memory.budget()` says the same later. The number is an estimate on the
+careful side:
+
+| | |
+| --- | --- |
+| Phones and tablets | 1 GiB, or a quarter of the memory where the browser tells of less than 4 GB. Safari 27 on an iPhone 17 Pro Max ends a page at 2 GiB, scripts and GPU together. |
+| Computers | half of the memory the browser tells of, and 4 GiB where it tells nothing |
+
+The page's past corrects it. A page that the browser ended while someone looked at it gets half as much the next time,
+for a day, until that is less than its `memory`: then `instead` is called with `"ended"`. So a page whose own numbers are
+wrong goes down once or twice, and not for ever. Being closed, reloaded, open in a second tab, or put away in the
+background does not count. If the GPU is lost or has no memory left, `instead` is called at once.
+
+Measure `memory` in the browser's task manager, with everything loaded: the tab and the GPU process together.
+
 ## Several projects in one repository
 
 A `threert.json` with `contents` instead of `entry` is a **collection**: an album of things, each in a folder with a

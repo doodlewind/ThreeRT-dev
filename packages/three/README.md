@@ -19,6 +19,7 @@ npm install three @threert/three
 | `@threert/three/path` | Path tracing: `PathTracedRenderer` takes the place of `THREE.WebGLRenderer`, and ThreeRT draws every pixel. `@threert/three` exports the same. |
 | `@threert/three/tsl` | The same renderer with three.js node materials (TSL) compiled. |
 | `@threert/three/hybrid` | Hybrid ray tracing: `enableHybridRayTracing(renderer)` keeps three.js's own `WebGPURenderer` drawing the image and adds ray-traced lighting. |
+| `@threert/three/web` | For a page in a browser: `start()` runs it with a memory budget, or shows something else where it would take the tab down. [Starting in a browser](../../docs/HOSTS.md#in-a-browser). |
 
 For full path tracing, use `PathTracedRenderer` and `PathTracedRendererParameters` from `@threert/three/path`. The renderer exposes `isPathTracedRenderer`. For hybrid lighting, keep your `WebGPURenderer` and check the handle returned by `enableHybridRayTracing` (`stats.active` after a draw).
 

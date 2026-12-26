@@ -85,7 +85,7 @@ to any address. The list is empty in the library's clients, which answer `fetch`
 
 `ThreeRT.capabilities.memory` says what a page can know of its own weight. With `footprint`,
 `ThreeRT.memory.footprint()` gives the bytes the page's process takes, as the system counts them. Without it, the
-answer is null, as in a browser. With `gpu` too, the number has in it the textures and buffers that the GPU holds: on
+answer is null. With `gpu` too, the number has in it the textures and buffers that the GPU holds: on
 macOS and iOS it is the number of Activity Monitor, and the one that iOS holds against an app's limit. On Windows,
 Linux and Android the number is the process's private memory alone, so a page cannot compare it with a Mac's. The call
 asks the system each time: a few times a second is enough for a gauge.
@@ -104,6 +104,10 @@ const size = left === null || left < 6 * 2 ** 30 ? 1024 : 2048;
 
 A host contract has the four as `memory.footprint`, `memory.footprint.gpu`, `memory.available` and `memory.available.gpu`
 ([HOSTS.md](HOSTS.md)). The last depends on the graphics driver on Windows.
+
+A browser tells none of them. A page that begins with `start` of `@threert/three/web` has `budget` there instead:
+`ThreeRT.memory.budget()` gives the bytes it may plan with in all, which is an estimate
+([HOSTS.md](HOSTS.md#in-a-browser)). The other three calls answer null.
 
 ### App and distribution manifests
 
