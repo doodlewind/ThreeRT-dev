@@ -20,6 +20,7 @@ npm install three @threert/three
 | `@threert/three/tsl` | The same renderer with three.js node materials (TSL) compiled. |
 | `@threert/three/hybrid` | Hybrid ray tracing: `enableHybridRayTracing(renderer)` keeps three.js's own `WebGPURenderer` drawing the image and adds ray-traced lighting. |
 | `@threert/three/start` | `start()` gives a page the finest of its versions that the device has the memory for, in ThreeRT and in browsers, phones included. [A page that fits every device](../../docs/HOSTS.md#a-page-that-fits-every-device). |
+| `@threert/three/controls` | `createWalkControls()`: walking about in a scene by keys and mouse, controller or two thumbs, read in the same way whichever it is. The stick for the thumb shows where `ThreeRT.device.inputScheme` is `touch`. |
 
 For full path tracing, use `PathTracedRenderer` and `PathTracedRendererParameters` from `@threert/three/path`. The renderer exposes `isPathTracedRenderer`. For hybrid lighting, keep your `WebGPURenderer` and check the handle returned by `enableHybridRayTracing` (`stats.active` after a draw).
 

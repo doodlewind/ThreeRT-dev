@@ -7,11 +7,11 @@ const G = 2 ** 30;
 
 test("a budget is on the careful side, on phones most of all", () => {
   // Safari on an iPhone 17 Pro Max ends a page at 2 GiB, and tells no memory.
-  assert.equal(estimate({ mobile: true }), G);
-  assert.equal(estimate({ mobile: true, memory: 16 }), G);
-  assert.equal(estimate({ mobile: true, memory: 2 }), G / 2);
-  assert.equal(estimate({ mobile: false }), 4 * G);
-  assert.equal(estimate({ mobile: false, memory: 32 }), 16 * G);
+  assert.equal(estimate({ handheld: true }), G);
+  assert.equal(estimate({ handheld: true, memory: 16 }), G);
+  assert.equal(estimate({ handheld: true, memory: 2 }), G / 2);
+  assert.equal(estimate({ handheld: false }), 4 * G);
+  assert.equal(estimate({ handheld: false, memory: 32 }), 16 * G);
 });
 
 test("a run whose tab is gone was ended, and what it took is too much", () => {
@@ -41,7 +41,7 @@ test("textures weigh what their formats say", () => {
 interface Test { memory: number; name: string }
 const levels: [Test, ...Test[]] = [{ memory: 8 * G, name: "fine" }, { memory: 3 * G, name: "coarse" }, { memory: 0.9 * G, name: "small" }];
 /** A browser with one page after the other in it: `tab` starts one, and says how to leave it or to end it. */
-function browser(device: { mobile?: boolean; memory?: number; features?: string[]; gpu?: boolean; host?: object }) {
+function browser(device: { phone?: boolean; tablet?: boolean; memory?: number; features?: string[]; gpu?: boolean; host?: object }) {
   const kept = new Map<string, string>(), held = new Set<string>(), g = globalThis as any;
   const set = (name: string, value: unknown) => Object.defineProperty(g, name, { value, configurable: true, writable: true });
   return {
@@ -58,11 +58,11 @@ function browser(device: { mobile?: boolean; memory?: number; features?: string[
       set("ThreeRT", device.host);
       set("location", { reload() { said.again++; } });
       set("localStorage", { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) });
-      set("matchMedia", (q: string) => ({ matches: q.includes("coarse") === !!device.mobile }));
+      set("matchMedia", (q: string) => ({ matches: q.startsWith("(any") && device.tablet || q.includes("coarse") === !!device.phone }));
       set("document", { visibilityState: "visible", addEventListener: (n: string, f: () => void) => { on[n] = f; } });
       set("addEventListener", (n: string, f: () => void) => { on[n] = f; });
       set("navigator", {
-        gpu: device.gpu === false ? undefined : { requestAdapter: async () => adapter }, deviceMemory: device.memory, maxTouchPoints: device.mobile ? 5 : 0, platform: "",
+        gpu: device.gpu === false ? undefined : { requestAdapter: async () => adapter }, deviceMemory: device.memory,
         locks: { query: async () => ({ held: [...held].map(name => ({ name })) }), request: (name: string, f: () => void) => { held.add(name); mine.push(name); f(); return new Promise(() => {}); } },
       });
       await start({ id: "page", levels, run: (level, { budget }) => { said.level = level.name; said.budget = budget; return adapter.requestDevice(); }, instead: why => { said.why = why; }, ...o });
@@ -77,12 +77,15 @@ test("a page gets the finest level that fits the device", async () => {
   const level = async (device: Parameters<typeof browser>[0], o = {}) => { const { said } = await browser(device).tab(o); return said.level ?? said.why; };
   assert.equal(await level({ memory: 32 }), "fine");
   assert.equal(await level({}), "coarse");
-  assert.equal(await level({ mobile: true }), "small");
-  assert.equal(await level({ mobile: true, memory: 2 }), "memory");
+  assert.equal(await level({ phone: true }), "small");
+  assert.equal(await level({ phone: true, memory: 2 }), "memory");
+  // With a trackpad its main pointer is a fine one. It is still a tablet.
+  assert.equal(await level({ tablet: true }), "small");
+  assert.equal(await level({ tablet: true, memory: 16 }), "fine");
   assert.equal(await level({ gpu: false }), "webgpu");
   assert.equal(await level({}, { features: ["texture-compression-bc"] }), "features");
   assert.equal(await level({ features: ["texture-compression-bc"] }, { features: ["texture-compression-bc"] }), "coarse");
-  assert.equal(await level({ mobile: true }, { budget: 4 * G }), "coarse");
+  assert.equal(await level({ phone: true }, { budget: 4 * G }), "coarse");
 });
 
 test("a host of ThreeRT's is asked what is left", async () => {
@@ -103,6 +106,12 @@ test("a page that the browser ends comes back one level lower, until nothing is 
     end();
   }
   assert.deepEqual(seen, ["fine", "coarse", "small", "ended"]);
+});
+
+test("what somebody asked for is tried once", async () => {
+  const phone = browser({ phone: true }), first = await phone.tab({ budget: Infinity });
+  first.end();
+  assert.deepEqual([first.said.level, (await phone.tab({ budget: Infinity })).said.level], ["fine", "small"]);
 });
 
 test("a page that makes too much starts one level lower before the browser ends it", async () => {
@@ -146,6 +155,13 @@ test("a lost GPU is a reason to go lower, and at the smallest level to show some
   assert.equal(last.said.level, "small");
   await last.lose("unknown");
   assert.deepEqual([last.said.again, last.said.why], [0, "lost"]);
+});
+
+test("a page is played in the way that the device and the page both have", async () => {
+  const input = { touch: { needs: ["input.touch"], controls: "page" }, keyboard: { needs: ["input.text", "input.pointer"] } };
+  const scheme = async (device: Parameters<typeof browser>[0], i: StartOptions<Test>["input"]) => { const { said } = await browser(device).tab({ input: i }); return said.why ?? (globalThis as any).ThreeRT.device.inputScheme; };
+  assert.deepEqual([await scheme({ phone: true }, input), await scheme({}, input), await scheme({ phone: true }, undefined)], ["touch", "keyboard", "touch"]);
+  assert.equal(await scheme({ phone: true }, { keyboard: input.keyboard }), "input");
 });
 
 test("a page finds the browser where it finds every other host", async () => {

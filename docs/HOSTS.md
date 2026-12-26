@@ -86,6 +86,27 @@ So a wrong number costs one start, and never leads round in a circle. `instead` 
 missing, and where the smallest level is too much. Find a level's `memory` in the browser's task manager, with
 everything loaded: the tab and the GPU process together. The console says when textures and buffers alone are more.
 
+**How it is played** is settled in the same place. `input` has the form it has in `threert.json`
+([INPUT.md](../android/INPUT.md)): the ways the page can be played, and what each needs. The browser is asked what it
+delivers, the first way that fits is `ThreeRT.device.inputScheme`, and `instead` is called if none does.
+
+```js
+import { createWalkControls } from "@threert/three/controls";
+
+start({
+  // …
+  input: { keyboard: { needs: ["input.text", "input.pointer"] }, touch: { needs: ["input.touch"], controls: "page" } },
+});
+
+const controls = createWalkControls(renderer.domElement, { tap: (x, y) => pick(x, y) });
+const { move, rise, fast, look } = controls.read(seconds);   // once a frame
+```
+
+`createWalkControls` is for scenes to walk about in: W A S D and a drag of the mouse, a controller's sticks, or the left
+thumb on a stick and the right one on the picture. The page reads where to go and how far to turn, never what from. The
+stick is on the screen only where `inputScheme` is `touch`; `.threert-stick` in the page's CSS moves and colours it. A
+page needs no test for a phone, a system or a browser.
+
 What usually makes a page smaller: let go of an attribute's `array` once the GPU has it, free what was only for the
 start, and give things that are near more detail than the rest.
 

@@ -18,9 +18,13 @@
 //  - counts the textures and buffers while the page makes them, and starts it one level lower before they are too many;
 //  - knows a run that the browser ended all the same, and goes one level lower the next time.
 // The page only has to be right about the order of its levels, not about any device.
+//
+// With `input`, the page's ways to be played (threert.json, android/INPUT.md), the runtime chooses one as ThreeRT's apps
+// do and says so in `ThreeRT.device.inputScheme`. controls.ts goes by it.
+import { admit, detect, mode, type PageInput, type Scheme } from "./input.ts";
 
-/** Why nothing runs: no WebGPU, a missing feature, too little memory, the browser ended the smallest level, the GPU was lost, `run` threw. */
-export type Why = "webgpu" | "features" | "memory" | "ended" | "lost" | "failed";
+/** Why nothing runs: no WebGPU, a missing feature, no way to play it, too little memory, the browser ended the smallest level, the GPU was lost, `run` threw. */
+export type Why = "webgpu" | "features" | "input" | "memory" | "ended" | "lost" | "failed";
 
 export interface Level {
   /** Bytes it takes in all, scripts and GPU together. Measure it: a browser's task manager has the numbers. */
@@ -33,7 +37,9 @@ export interface StartOptions<L extends Level> {
   levels: readonly [L, ...L[]];
   /** WebGPU features it cannot do without. */
   features?: readonly string[];
-  /** Bytes it may take, where somebody said so: in place of the runtime's own number. */
+  /** The ways it can be played, as in its threert.json. Without it, all that the device has. */
+  input?: PageInput;
+  /** Bytes it may take, where somebody said so, in an address for example. It holds until a browser ended the page over it. */
   budget?: number | undefined;
   run(level: L, page: { budget: number }): unknown;
   /** Shows something else. Called once at most, in place of `run` or after it. */
@@ -43,8 +49,8 @@ export interface StartOptions<L extends Level> {
 const G = 2 ** 30, DAY = 864e5;
 
 export interface Device {
-  /** A phone or a tablet. */
-  mobile: boolean;
+  /** It is held in the hand: a phone, a tablet. Systems are strict with a page there. */
+  handheld: boolean;
   /** `navigator.deviceMemory`: gigabytes, rounded. Safari and Firefox do not have it. */
   memory?: number | undefined;
 }
@@ -55,8 +61,8 @@ export interface Device {
  * (measured 2026-12-26). Phones with less memory have lower limits, and the system needs room too: half of it.
  * Computers have no such line, and the page shares the memory with everything else: half of it as well.
  */
-export function estimate({ mobile, memory = mobile ? 4 : 8 }: Device): number {
-  return mobile ? Math.min(1, memory / 4) * G : memory / 2 * G;
+export function estimate({ handheld, memory = handheld ? 4 : 8 }: Device): number {
+  return handheld ? Math.min(1, memory / 4) * G : memory / 2 * G;
 }
 
 // ---------------------------------------------------------------- What became of the page before
@@ -182,9 +188,11 @@ interface Host {
   memory?: { available?(): number | null; availableGpu?(): number | null };
 }
 
-const matches = (query: string) => typeof matchMedia === "function" && matchMedia(query).matches;
-/** An iPad calls itself a Mac, and a Mac has no touch screen. */
-const mobile = () => matches("(pointer: coarse)") || navigator.maxTouchPoints > 1 && /^(Mac|iP)/.test(navigator.platform);
+/** By what one touches it with. A tablet with a trackpad is one too: its browser does not tell of memory, and it has a touchscreen. */
+const device = (has: readonly string[]): Device => {
+  const { deviceMemory: memory } = navigator as { deviceMemory?: number };
+  return { handheld: mode() === "touch" || memory === undefined && has.includes("input.touch"), memory };
+};
 
 export async function start<L extends Level>(o: StartOptions<L>): Promise<void> {
   let done = () => {}, called = false;
@@ -214,16 +222,18 @@ export async function start<L extends Level>(o: StartOptions<L>): Promise<void> 
   const native = (globalThis as { ThreeRT?: Host }).ThreeRT;
   if (native?.host && native.host.platform !== "web") {
     const left = [native.memory?.available?.(), native.memory?.availableGpu?.()].filter(n => typeof n === "number"),
-      budget = o.budget ?? (left.length ? Math.min(...left) : estimate({ mobile: false })), level = fit(o.levels, budget);
+      budget = o.budget ?? (left.length ? Math.min(...left) : estimate({ handheld: false })), level = fit(o.levels, budget);
     return level ? run(level, budget) : instead("memory");
   }
 
   const key = `threert:${o.id}`, smallest = o.levels[o.levels.length - 1]!.memory, locks = (await navigator.locks.query()).held ?? [];
   const alive = new Set(locks.map(l => l.name ?? "").filter(n => n.startsWith(key + ":")).map(n => n.slice(key.length + 1)));
   store.change(key, p => learn(p, alive, Date.now(), smallest));
-  const { under } = store.read(key), budget = o.budget ?? estimate({ mobile: mobile(), memory: (navigator as { deviceMemory?: number }).deviceMemory });
+  const { under } = store.read(key), has = detect(), safe = estimate(device(has)), scheme = admit(o.input, has, mode());
+  const budget = under === undefined ? o.budget ?? safe : Math.min(o.budget ?? safe, safe);
   let held = () => 0;
-  install(budget, () => held());
+  install(budget, () => held(), has, scheme ?? mode());
+  if (!scheme) return instead("input");
   const level = fit(o.levels, budget, under);
   if (!level) return instead(fit(o.levels, budget) ? "ended" : "memory");
 
@@ -258,16 +268,15 @@ export async function start<L extends Level>(o: StartOptions<L>): Promise<void> 
 }
 
 /** The page's `ThreeRT`, as far as a browser has it. A host's own is left alone. */
-function install(budget: number, held: () => number) {
+function install(budget: number, held: () => number, input: readonly string[], inputScheme: Scheme) {
   const g = globalThis as { ThreeRT?: unknown };
   if (g.ThreeRT) return;
-  const capabilities = ["display.viewport.live", "ui.html", "memory.budget", "memory.held",
-    ...matches("(any-pointer: coarse)") ? ["input.touch"] : [], ...matches("(any-hover: hover)") ? ["input.pointer", "input.text"] : []];
-  const nobody = () => null;
+  const capabilities = ["display.viewport.live", "ui.html", "memory.budget", "memory.held", ...input], nobody = () => null;
   g.ThreeRT = {
     host: { id: "browser", platform: "web", form: "window", capabilities },
     has: (id: string) => capabilities.includes(id),
     capabilities: { memory: ["budget", "held"] },
+    device: { capabilities: input, inputScheme },
     memory: { budget: () => budget, held, footprint: nobody, available: nobody, availableGpu: nobody },
   };
 }
