@@ -1,19 +1,22 @@
 // Builds an app for the VideoCore IV backend into out/console-vc4, or into
-// out/console-vc4-<name> for one that is not app/main.ts:
-//   bun console/vc4/tools/build.ts [app.ts] [--demos=6] [--trials=300]
+// out/console-vc4-<name> for one that is not app/hud.tsx:
+//   bun console/vc4/tools/build.ts [app.ts | app.tsx] [--demos=6] [--trials=300]
+// A .tsx is a HUD of components over the scenes of the main.ts beside it, which it
+// imports as ./main.js; PocketJS compiles it in the checkout of threert-vc4.
 // 1. bundles the script and unpacks its assets, 2. runs it for some frames with
 // `vc4rt record`, which lists the programs it draws with and cooks its textures,
 // 3. compiles those programs from TSL to QPU code, one process each.
 // THREERT_VC4 is a checkout of threert-vc4, beside this repository by default.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { inflateSync } from "node:zlib";
+import ts from "typescript";
 
 const HERE = resolve(import.meta.dir, ".."), ROOT = resolve(HERE, "../..");
 const VC4 = resolve(process.env.THREERT_VC4 ?? [join(ROOT, "../threert-vc4"), join(ROOT, "../../threert-vc4")].find((d) => existsSync(join(d, "compiler/src/tsl.ts"))) ?? "../threert-vc4");
-const app = resolve(process.argv.slice(2).find((a) => !a.startsWith("--")) ?? join(HERE, "app/main.ts"));
-const OUT = join(ROOT, app.endsWith("/main.ts") ? "out/console-vc4" : `out/console-vc4-${basename(app, ".ts")}`), CACHE = join(ROOT, "out/console-vc4-programs");
+const app = resolve(process.argv.slice(2).find((a) => !a.startsWith("--")) ?? join(HERE, "app/hud.tsx"));
+const parts = extname(app) === ".tsx", OUT = join(ROOT, app === join(HERE, "app/hud.tsx") ? "out/console-vc4" : `out/console-vc4-${basename(app, extname(app))}`), CACHE = join(ROOT, "out/console-vc4-programs");
 const COMPILER = join(VC4, "compiler/src");
 const { bundle, compileMaterial } = await import(join(COMPILER, "material.ts"));
 const { adopt, material } = await import(join(COMPILER, "tsl.ts"));
@@ -63,7 +66,7 @@ const run = async (command: string[], cwd = ROOT): Promise<void> => {
 mkdirSync(join(OUT, "assets"), { recursive: true });
 mkdirSync(CACHE, { recursive: true });
 const built = await Bun.build({
-  entrypoints: [app], target: "browser", format: "iife", minify: { syntax: true, whitespace: true },
+  entrypoints: [parts ? join(dirname(app), "main.ts") : app], target: "browser", format: parts ? "esm" : "iife", minify: { syntax: true, whitespace: true },
   plugins: [{
     name: "showcase",
     setup(b) {
@@ -77,7 +80,29 @@ const built = await Bun.build({
   }],
 });
 if (!built.success) throw new AggregateError(built.logs);
-await Bun.write(join(OUT, "main.js"), built.outputs[0]!);
+if (parts) {
+  const { compile } = await import(join(VC4, "tools/app.ts")), name = basename(OUT), work = join(VC4, "out/apps", name);
+  mkdirSync(work, { recursive: true });
+  copyFileSync(app, join(work, "app.tsx"));
+  await Bun.write(join(work, "main.js"), built.outputs[0]!);
+  // The compiler checks types, and finds those of the scenes by what main.ts writes on its exports.
+  const scenes = join(dirname(app), "main.ts"), types = ts.transpileDeclaration(readFileSync(scenes, "utf8"), { fileName: scenes, reportDiagnostics: true });
+  if (types.diagnostics?.length) throw new Error(ts.flattenDiagnosticMessageText(types.diagnostics[0]!.messageText, "\n"));
+  await Bun.write(join(work, "main.d.ts"), types.outputText);
+  await Bun.write(join(work, "pocket.host.config.ts"), `import { defineHostConfig } from "@pocketjs/framework/host-config";
+export default defineHostConfig({
+  hosts: ["../../../pocket.host.json"],
+  app: {
+    id: "dev.threert.${name}", title: "ThreeRT", version: "1.0.0", entry: "app.tsx", output: "main", framework: "solid",
+    viewport: { fixed: { logical: [[640, 360]], presentation: "native" } }, tickHz: 30, features: ["input.touch", "text.glyphs.baked"],
+  },
+});
+`);
+  await compile(join(work, "pocket.host.config.ts"), "main", OUT, ROOT);
+} else {
+  await Bun.write(join(OUT, "main.js"), built.outputs[0]!);
+  rmSync(join(OUT, "main.pak"), { force: true });
+}
 const assets = join(ROOT, "console/showcase/assets");
 await Promise.all(readdirSync(assets).map(async (name) => {
   const to = join(OUT, "assets", basename(name).replace(/\.(png|bin)$/, ""));

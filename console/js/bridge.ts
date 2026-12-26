@@ -167,6 +167,10 @@ export interface ThreeNativeBridge {
   nowMs(): number;
   getRightStick?(): Float32Array | null;
   getControl?(): string | null;
+  /** What a host with a contract in hosts/ has here and now, by the ids of contracts/capabilities.ts. */
+  readonly capabilities?: readonly string[];
+  /** The app's own, which VideoCore IV's runtime calls once per frame: seconds, and x, y in 0..1 of each finger that is down. */
+  frame?(seconds: number, touches: Float32Array): void;
 }
 
 // Backward-compatible type aliases for PS3 scene code.

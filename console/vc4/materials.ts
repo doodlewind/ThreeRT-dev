@@ -240,6 +240,14 @@ function blur(): N {
 }
 const glow = (): N => vec4(texture(map("glow", "linear"), varying(place, "from")).rgb.mul(number("glowIntensity")), 1);
 
+/** A vertex of the HUD's draw list: `Corner` in threert-vc4's src/ui/sheet.rs. */
+const corner: Layout = { words: 5, attributes: { position: { word: 0, format: "f32", size: 3 }, corner: { word: 3, format: "i16n", size: 2 }, tint: { word: 4, format: "u8n", size: 4 } } };
+/** The HUD of components, in clip space over everything. */
+const hud = (name: string): Nodes => ({
+  name, layout: corner, depth: false, blend: "alpha", clip: vec4(attribute("position").xy, 0, 1),
+  color: varying(attribute("tint"), "tint").mul(texture(map("hud", "linear"), varying(attribute("corner"), "corner"))),
+});
+
 const COVERS: Record<string, () => N> = { sky, extract, blur, glow };
 const KINDS: Record<string, (has: Set<string>, own?: Own) => N> = {
   lit, unlit, points, lines: unlit, earth, atmo, shadow,
@@ -257,6 +265,7 @@ export function nodes(name: string, own?: Own): Nodes {
   if (COVERS[kind!]) {
     return { name, layout: cover, clip: vec4(positionLocal.xy, 1, 1), color: COVERS[kind!]!(), depth: kind === "sky" ? undefined : false, blend: kind === "glow" ? "add" : undefined };
   }
+  if (kind === "hud") return hud(name);
   const make = KINDS[kind!];
   if (!make) throw new Error(`no program ${name}`);
   OUTPUT = undefined;

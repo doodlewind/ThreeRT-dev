@@ -1,6 +1,7 @@
 // ThreeRT's console showcase on VideoCore IV: the six scenes of
-// console/showcase, drawn by threert-vc4's runtime. A finger turns the view, two
-// zoom, and a tap on the right or left third shows the next or the last scene.
+// console/showcase, drawn by threert-vc4's runtime. A finger turns the view and
+// two zoom. hud.tsx has buttons for the rest; without them a tap on the right or
+// left third shows the next or the last scene, and one between stops the turning.
 import * as THREE from "three";
 import { registerConsoleRenderer } from "../../js/capabilities.ts";
 import { ConsoleRenderer } from "../../js/renderer.ts";
@@ -32,6 +33,26 @@ function select(next: number): void {
 }
 select(0);
 
+const NAMES: Record<string, string> = { showroom: "Chrome & Gold", helmet: "Damaged Helmet", mercury: "Liquid Metal", galaxy: "Living Earth", instanced: "Instanced Wave", matgrid: "Material Grid" };
+/** What a HUD shows of this, and does to it. */
+export interface Showcase {
+  /** Whether a tap on the picture does what the buttons would. */
+  taps: boolean;
+  turning: boolean;
+  glow: boolean;
+  title(): string;
+  step(by: number): void;
+}
+export const showcase: Showcase = {
+  taps: true,
+  title: () => NAMES[demo.id] ?? demo.title,
+  step: (by) => select(index + by),
+  get turning() { return turning; },
+  set turning(on) { turning = on; },
+  get glow() { return renderer.bloomEnabled; },
+  set glow(on) { renderer.bloomEnabled = on; },
+};
+
 let last = "";
 function control(raw: string | null): void {
   if (!raw || raw === last) return;
@@ -53,7 +74,7 @@ function control(raw: string | null): void {
 let fingers: number[] = [], start: number[] = [], held = 0, moved = false;
 function touch(now: ArrayLike<number>, seconds: number): void {
   const count = now.length >> 1, before = fingers.length >> 1;
-  if (count === 0 && before > 0 && !moved && held < 0.35) {
+  if (showcase.taps && count === 0 && before > 0 && !moved && held < 0.35) {
     if (start[0]! > 0.66) select(index + 1);
     else if (start[0]! < 0.34) select(index - 1);
     else turning = !turning;
@@ -73,8 +94,7 @@ function touch(now: ArrayLike<number>, seconds: number): void {
   fingers = Array.from(now);
 }
 
-// biome-ignore lint: the runtime calls this once per frame.
-(globalThis as any).frame = (seconds: number, touches: Float32Array): void => {
+globalThis.__v3d3d!.frame = (seconds, touches) => {
   control(renderer.pollControl());
   touch(touches, seconds);
   shown += seconds;

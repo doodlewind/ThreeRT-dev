@@ -4,6 +4,7 @@
 import {
   installThreeRTCapabilities,
   type ComputeCapabilities,
+  type HostInfo,
   type PlatformId,
   type RendererDescriptor,
   type ThreeRTRuntimeAPI,
@@ -14,6 +15,8 @@ export interface ConsoleBackendProfile {
   readonly platform: PlatformId;
   readonly descriptor: RendererDescriptor;
   readonly compute: ComputeCapabilities;
+  /** For `ThreeRT.host` and `ThreeRT.has`: a console with a contract in hosts/. */
+  readonly host?: HostInfo;
 }
 
 export function detectConsoleBackend(): ConsoleBackendProfile | null {
@@ -75,6 +78,7 @@ export function detectConsoleBackend(): ConsoleBackendProfile | null {
         vramBudgetMB: 64,
       },
       compute: { backend: "cpu-workers", workers: 4 },
+      host: { id: "videocore", platform: "linux", form: "takeover", capabilities: globalThis.__v3d3d.capabilities ?? [] },
     };
   }
   return null;
@@ -90,6 +94,7 @@ export function registerConsoleRenderer(
   const profile = detectConsoleBackend();
   if (!profile) return null;
   rt.setPlatform(profile.platform);
+  if (profile.host) rt.setHost(profile.host);
   rt.setComputeCapabilities(profile.compute);
   rt.registerRenderer<ConsoleRenderer>({
     descriptor: profile.descriptor,

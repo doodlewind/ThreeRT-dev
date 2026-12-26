@@ -117,7 +117,7 @@ limb.add(bones[0]!);
 limb.bind(new THREE.Skeleton(bones));
 
 let yaw = 0.12, pitch = 0.3, distance = 9.5, seconds = 0, last = "", from: number[] = [];
-(globalThis as { frame?: unknown }).frame = (passed: number, touches: Float32Array): void => {
+globalThis.__v3d3d!.frame = (passed, touches) => {
   const raw = renderer.pollControl();
   if (raw && raw !== last) {
     last = raw;
