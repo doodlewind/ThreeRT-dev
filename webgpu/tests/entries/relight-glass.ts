@@ -48,7 +48,7 @@ await renderer.setAnimationLoop(()=>{
   const step=Math.floor(frameId/stride)%9;
   orange.emissiveIntensity=blue.emissiveIntensity=step===0?0:18;
   shutter.position.y=step===2?1.4:8;
-  // The rays are for sharp reflections. Rougher glass has the environment, and here there is none.
+  // The rays are for sharp reflections. Rougher glass takes its light from the air around, which is far softer.
   pane.roughness=step===3?0.3:step===7?0.5:0.045;
   front.position.x=step===5?0:9;
   wall.visible=step!==6;

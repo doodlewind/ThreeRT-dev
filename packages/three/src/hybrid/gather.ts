@@ -1230,6 +1230,8 @@ export class SceneDraws {
           tracks?.set(part.material, part.history);
         }
       const history = first.history;
+      // The parts of a mesh move as one.
+      const pose: Part["history"] = history ?? tracks?.values().next().value;
       if (view.velocity && motion && !shadowOnly && !deformed && !particle && !placed && this.receivers.has(o)) {
         for (const part of parts) if (part.history)
           view.velocity.add(o, count, part.history.offset, view.seedVelocity ? part.history.instances : undefined,
@@ -1361,6 +1363,7 @@ export class SceneDraws {
             if (!direct) rays.retain!(slot);
             stats.reusedInstances++;
           }
+          if (moved && pose) motion!.place(pose, i, slot);
           if (emitter) emitters!.placeRowMajor(emitter, o, i, slot, outF32, off + 2);
           if (first.hit) {
             if (!surface) {
@@ -1435,6 +1438,7 @@ export class SceneDraws {
           }
         }
         if (slot >= 0) {
+          if (pose) motion!.place(pose, 0, slot);
           seen?.occupy(slot, kind);
           stats.instances++;
           stats.triangles += triangles * count;
@@ -1520,6 +1524,7 @@ export class SceneDraws {
             deforming
           );
           if (batch) batch.slots[i] = slot;
+          if (pose) motion!.place(pose, i, slot);
           if (emitter) emitters!.place(emitter, o, i, slot, world);
         }
         if (rayIds) rayIds[i] = slot + 1;
@@ -1541,6 +1546,7 @@ export class SceneDraws {
     stats.rayChunks = chunks?.submit((slot, chunk) => this.input.visible?.chunk(slot, chunk)) ?? 0;
     if (view.velocity && view.rasterPoses) for (const mesh of view.rasterPoses) view.velocity.rigid(mesh);
     emitters?.feedback?.end();
+    motion?.end();
     stats.pendingMeshes = waiting?.size ?? 0;
     visible.length = 0;
     this.input.deformations.end();

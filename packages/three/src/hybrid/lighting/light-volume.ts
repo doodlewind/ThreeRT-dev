@@ -25,7 +25,7 @@ const plan: CellPlan = { slices: 26, octave: 4, depth: 1 }, { slices, octave } =
 const directions = 3;
 
 const airWorld: WorldPlan = {
-  name: "Air", levels: 3, grid: 24, extent: 25, resolution: 8, capacity: 1 << 14, probesPerFrame: 100, maxTraces: 2752, memory: 1,
+  name: "Air", levels: 3, grid: 24, extent: 25, resolution: 8, capacity: 1 << 14, probesPerFrame: 100, maxTraces: 2752,
   sphere: 10, guided: false,
 };
 export const airRayEntries = [...worldEntries(airWorld), "lightCells"] as Entry[];
@@ -99,6 +99,9 @@ export class LightVolume {
     this.forget();
     this.world.invalidate();
   }
+
+  /** The light from afar starts over, and what the cells had goes over into it. */
+  renewDistance() { this.world.invalidate(); }
 
   private forget() {
     this.past?.forEach(texture => texture.destroy());

@@ -324,6 +324,7 @@ export class VisibilityPass {
     const motion = this.temporal?.motion;
     if (motion) {
       stats.motionUploadBytes = motion.rows.upload(device);
+      if (this.probes) stats.motionUploadBytes += motion.movers.upload(device);
       stats.movingInstances = motion.moving;
     }
     stats.denoiser = this.samplingPlan.filter;
@@ -807,6 +808,10 @@ export class VisibilityPass {
       hits.emissions?.finish() ?? false, this.surfaceContext.standard ? this.sky : undefined, plan, signalSources(variant, !!hits.paths),
       this.mask.layers
     ) ?? 0;
+    if (this.temporal?.lighting.jumped) {
+      this.probes?.invalidate();
+      this.air?.renewDistance();
+    }
     stats.localMotionRegions = this.temporal?.movingRegions ?? 0;
     stats.localLightRegions = params.regionCount - stats.localMotionRegions;
   }
@@ -893,6 +898,7 @@ export class VisibilityPass {
       ...surfaces, ...this.hits.inputs(), scene: this.rays as unknown as GPUBindingResource,
       velocity: motion?.velocity, lightPast: motion?.lightPast,
       previousDiffuse: motion && temporal!.previousDiffuse(graph, motion),
+      ...(probes && { movers: graph.import("movement of hits", temporal!.motion.movers.buffer!), lastGloss: temporal!.previousGloss(graph, motion!) }),
       sources: feedback?.record(graph, stats.historyFrames <= 1),
       shadowDelta: gbuffer.shadowDelta && view.attachment("shadow origins", gbuffer.shadowDelta),
       visibility: traced[0], diffuseOut: traced[1], specularOut: traced[2],

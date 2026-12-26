@@ -12,6 +12,7 @@ function view(tracedSky = false) {
   const scene = new T.Scene();
   const camera = new T.PerspectiveCamera();
   const params = ViewParams.create();
+  params.exposure = 1;
   const writer = new LightWriter();
   filter.lighting.writer = writer;
   let sequence = 0;
@@ -30,7 +31,17 @@ function view(tracedSky = false) {
     sequence++;
     return age;
   }
-  return { frame, params, scene, writer };
+  // How long the shadows, the light of the probes and the reflections have added up. All go on but that of the probes.
+  function jumps(lights: T.Light[] = []) {
+    const shown = lights.filter(light => light instanceof T.DirectionalLight), age = frame(shown, lights);
+    if (age > 1) {
+      assert.equal(filter.lighting.jumped, params.diffuseAge === 1);
+      assert.ok(params.reflectionAge > 1);
+      if (shown.length) assert.ok(params.shadowHistory[0] > 0);
+    }
+    return filter.lighting.jumped;
+  }
+  return { frame, jumps, params, scene, writer };
 }
 
 test("individual light sizes use path units and restore the pass default", () => {
@@ -65,29 +76,60 @@ test("individual light sizes use path units and restore the pass default", () =>
   }
 });
 
-test("abrupt changes to the sun's disk reset history, smooth changes converge", () => {
-  const {frame} = view();
-  const sun = new T.DirectionalLight();
-  const lights = [sun];
-  sun.userData.angularDiameter = 0.5;
-  assert.equal(frame(lights), 1);
-  sun.userData.angularDiameter = 0.51;
-  assert.equal(frame(lights), 2);
-  sun.userData.angularDiameter = 12;
-  assert.equal(frame(lights), 1);
-  assert.equal(frame(lights), 2);
+test("only a jump of the sun or of the sky renews the light of the probes", () => {
+  const { jumps, scene } = view();
+  const sun = new T.DirectionalLight(0xffffff, 3), moon = new T.DirectionalLight(0x8899ff, 0.1);
+  const dome = new T.HemisphereLight(0x8899ff, 0x443322, 1), ambient = new T.AmbientLight(0xffffff, 0.5);
+  const lights = [moon, dome, sun, ambient];
+  const after = (edit: () => void) => {
+    edit();
+    const jumped = jumps(lights);
+    assert.equal(jumps(lights), false);
+    return jumped;
+  };
+  jumps(lights);
+  // Neither the pose nor the colour counts, nor which light comes first.
+  assert.equal(after(() => sun.position.set(1, 0, 0)), false);
+  assert.equal(after(() => sun.color.set(0xff9955)), false);
+  assert.equal(after(() => dome.position.set(1, 0, 0)), false);
+  assert.equal(after(() => sun.intensity = 0.8), false);
+  assert.equal(after(() => sun.intensity = 0), true);
+  assert.equal(after(() => sun.intensity = 3), true);
+  // The dimmer of the suns does not count.
+  assert.equal(after(() => moon.intensity = 0), false);
+  // All parts of the sky count together.
+  assert.equal(after(() => ambient.intensity = 0), false);
+  assert.equal(after(() => dome.intensity = 0.2), true);
+  assert.equal(after(() => scene.environment = new T.Texture()), true);
+  assert.equal(after(() => scene.environment = new T.Texture()), false);
+  assert.equal(after(() => scene.environmentRotation.y = Math.PI), false);
+  assert.equal(after(() => scene.environmentIntensity = 0.3), false);
+  assert.equal(after(() => scene.environmentIntensity = 0.01), true);
+  // One light can stand in for another.
+  assert.equal(after(() => { lights.splice(lights.indexOf(sun), 1, sun.clone()); }), false);
 });
 
-test("a panel or a sky that jumps, turns or grows resets history, a slow one converges", () => {
+test("what nobody can see at this exposure is no jump", () => {
+  for (const exposure of [1, 0.001]) {
+    const { jumps, params } = view();
+    params.exposure = exposure;
+    const sun = new T.DirectionalLight(0xffffff, 0.009 / exposure);
+    jumps([sun]);
+    sun.intensity = 0;
+    assert.equal(jumps([sun]), false);
+    sun.intensity = 0.05 / exposure;
+    assert.equal(jumps([sun]), true);
+  }
+});
+
+test("a panel that jumps, turns or grows resets history, a slow one converges", () => {
   const { frame } = view();
   const panel = new T.RectAreaLight(0xffffff, 5, 2, 1);
-  const sky = new T.HemisphereLight(0x8899ff, 0x443322, 1);
-  const lights = [panel, sky];
-  const step = () => frame([], lights);
+  const step = () => frame([], [panel]);
   assert.equal(step(), 1);
   assert.equal(step(), 2);
   for (const edit of [() => panel.position.set(0, 9, 0), () => panel.rotation.x = Math.PI / 2, () => panel.rotation.z = Math.PI / 2,
-    () => panel.width = 6, () => sky.position.set(1, 0, 0)]) {
+    () => panel.width = 6]) {
     edit();
     assert.equal(step(), 1);
     assert.equal(step(), 2);
@@ -96,7 +138,6 @@ test("a panel or a sky that jumps, turns or grows resets history, a slow one con
     panel.position.x += 0.2;
     panel.rotation.y += 0.05;
     panel.width *= 1.03;
-    sky.position.y += 0.1;
     assert.equal(step(), i);
   }
   panel.intensity = 0;
@@ -106,25 +147,8 @@ test("a panel or a sky that jumps, turns or grows resets history, a slow one con
   assert.equal(step(), 2);
 });
 
-test("time-of-day cuts invalidate shadows, motion and reuse even with stable light IDs", () => {
-  const { frame } = view();
-  const sun = new T.DirectionalLight();
-  const lights = [sun];
-  assert.equal(frame(lights), 1);
-  assert.equal(frame(lights), 2);
-  sun.position.set(1, 0, 0);
-  assert.equal(frame(lights), 1);
-  assert.equal(frame(lights), 2);
-  sun.color.set(0x779aff);
-  assert.equal(frame(lights), 1);
-  sun.intensity = 0.15;
-  assert.equal(frame(lights), 1);
-  assert.equal(frame(lights), 2);
-  assert.equal(frame([sun.clone()]), 1);
-});
-
 test("smooth solar motion, fades and environment rotations preserve temporal convergence", () => {
-  const { frame, scene } = view();
+  const { frame, params, scene } = view();
   scene.environment = new T.Texture();
   const light = new T.DirectionalLight();
   const lamp = new T.SpotLight();
@@ -136,26 +160,8 @@ test("smooth solar motion, fades and environment rotations preserve temporal con
     scene.environmentIntensity = 1 - 0.97 * t;
     scene.environmentRotation.y = t;
     assert.equal(frame([light, lamp]), Math.min(12, i + 1));
+    assert.equal(params.diffuseAge > 1, i > 0);
   }
-});
-
-test("a sky swap, an intensity cut, or a large sky rotation resets history once", () => {
-  const { scene, frame } = view();
-  scene.environment = new T.Texture();
-  assert.equal(frame(), 1);
-  assert.equal(frame(), 2);
-  scene.environment = new T.Texture();
-  assert.equal(frame(), 1);
-  assert.equal(frame(), 2);
-  scene.environmentIntensity = 0.06;
-  assert.equal(frame(), 1);
-  scene.environmentRotation.y = Math.PI;
-  assert.equal(frame(), 1);
-  scene.environmentRotation.y = -Math.PI;
-  assert.equal(frame(), 2);
-  scene.environment = null;
-  assert.equal(frame(), 1);
-  assert.equal(frame(), 2);
 });
 
 test("sky tint stays neutral for invalid or additive inputs", () => {
@@ -175,41 +181,33 @@ test("sky tint stays neutral for invalid or additive inputs", () => {
   }
 });
 
-test("a traced sky follows in-place tint edits and tests the combined radiance for cuts", () => {
-  const { scene, frame } = view(true);
+test("the tint of a traced sky counts with its intensity", () => {
+  const { scene, jumps } = view(true);
   scene.environment = new T.CubeTexture();
-  const sun = new T.Color(1,1,1);
-  scene.userData.threeRTEnvironmentTint = sun;
-  assert.equal(frame(), 1);
-  for (let i = 1; i <= 25; i++) {
-    sun.r = 1 - i / 25;
-    assert.equal(frame(), Math.min(i+1,12));
-  }
-  sun.setRGB(1,0.25,0);
-  assert.equal(frame(), 1);
+  const tint = scene.userData.threeRTEnvironmentTint = new T.Color(1,1,1);
+  jumps();
+  assert.equal(jumps(), false);
+  tint.setRGB(0.2,0.1,0.1);
+  assert.equal(jumps(), true);
   scene.environmentIntensity = 0.5;
-  sun.multiplyScalar(2);
-  assert.equal(frame(), 2);
+  tint.multiplyScalar(2);
+  assert.equal(jumps(), false);
   delete scene.userData.threeRTEnvironmentTint;
-  assert.equal(frame(), 1);
-  assert.equal(frame(), 2);
+  assert.equal(jumps(), false);
   scene.environmentIntensity = 0;
-  assert.equal(frame(), 1);
-  scene.userData.threeRTEnvironmentTint = sun;
-  assert.equal(frame(), 2);
+  assert.equal(jumps(), true);
+  scene.userData.threeRTEnvironmentTint = tint;
+  assert.equal(jumps(), false);
 });
 
-test("secondary scene lamps, hemisphere ground and spot targets participate in cut detection", () => {
+test("secondary scene lamps and spot targets participate in cut detection", () => {
   const { frame } = view();
   const lamp = new T.PointLight(0xff9933, 0);
-  const sky = new T.HemisphereLight(0xffffff, 0x666666);
   const spot = new T.SpotLight();
-  const render = () => frame([spot], [sky, lamp, spot]);
+  const render = () => frame([spot], [lamp, spot]);
   assert.equal(render(), 1);
   assert.equal(render(), 2);
   lamp.intensity = 20;
-  assert.equal(render(), 1);
-  sky.groundColor.set(0xffffff);
   assert.equal(render(), 1);
   spot.target.position.x = 10;
   assert.equal(render(), 1);
@@ -256,34 +254,15 @@ test("windows can fade from zero and back without interrupting accumulation", ()
   }
 });
 
-test("a faint sun can hand over to a rising moon without a cut", () => {
-  const { frame } = view();
-  const key = new T.DirectionalLight(0xff9955,0.002);
-  key.position.set(1,0.01,0);
-  assert.equal(frame([key]),1);
-  key.position.set(-1,0.01,0);
-  key.color.set(0x6688ff);
-  key.intensity = 0.0001;
-  assert.equal(frame([key]),2);
-  key.intensity = 0.004;
-  assert.equal(frame([key]),3);
-  key.intensity = 0.8;
-  assert.equal(frame([key]),1);
-  key.position.set(1,0.01,0);
-  key.intensity = 0;
-  assert.equal(frame([key]),1);
-});
-
 test("lamps outside the shadow slots follow parent transforms, targets and source sizes", () => {
   const { frame, writer } = view();
   writer.lampRadius = writer.sunRadius = 0.8;
   const group = new T.Group();
   const bulb = new T.PointLight(0xffb16d, 30);
   const spot = new T.SpotLight(0xffffff, 100);
-  const sun = new T.DirectionalLight();
   group.add(bulb);
   const selected = [new T.DirectionalLight(), new T.SpotLight(), new T.SpotLight()];
-  const all = [...selected, bulb, spot, sun];
+  const all = [...selected, bulb, spot];
   const render = () => frame(selected, all);
   assert.equal(render(), 1);
   assert.equal(render(), 2);
@@ -291,8 +270,6 @@ test("lamps outside the shadow slots follow parent transforms, targets and sourc
   assert.equal(render(), 1);
   assert.equal(render(), 2);
   spot.target.position.z = -3;
-  assert.equal(render(), 1);
-  sun.target.position.z = 3;
   assert.equal(render(), 1);
   bulb.userData.radius = 0.06;
   assert.equal(render(), 1);

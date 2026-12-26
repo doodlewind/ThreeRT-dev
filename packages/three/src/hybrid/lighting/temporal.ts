@@ -253,6 +253,11 @@ export class TemporalFilter {
     if (this.motion.renewed || this.scene !== scene || this.camera !== camera || this.target !== target) this.reset();
     else if (Math.abs(this.rotation.dot(this.current)) < 0.94 || this.eye.distanceToSquared(this.position) > 16 ||
         Math.abs(1 - scale / this.projectionScale) > 0.18) this.reset();
+    // Shadows do not depend on how bright the sun is, and a sharp reflection follows what this frame saw.
+    if (this.lighting.jumped) {
+      this.diffuse.renew();
+      this.gloss.renew();
+    }
     // All of the light starts over, or only the signals that are new or made in another way.
     const { limit } = this, restarts = !this.historyFrames;
     // A receiver can be older than its lamp's place in a channel. Cap
@@ -322,6 +327,11 @@ export class TemporalFilter {
     return this.diffuse.texture ? graph.import("last diffuse light", this.diffuse.texture) : velocity;
   }
 
+  /** The gloss of the last frame, with the count of its frames. Without any the shader does not use this. */
+  previousGloss(graph: RenderGraph, { velocity }: Reprojection) {
+    return this.gloss.texture ? graph.import("last gloss", this.gloss.texture) : velocity;
+  }
+
   /** For the light of this frame alone, before `accumulate` puts it into the outputs. */
   targets(graph: RenderGraph, outputs: readonly Handle<GPUTexture>[], denoised: boolean) {
     if (!denoised) {
@@ -351,7 +361,7 @@ export class TemporalFilter {
       previousDiffuse: this.diffuse.last(graph, outputs[1]),
     }, surfaces, outputs[2]);
     if (batch.accumulateDiffuse)
-      this.diffuse.accumulate(graph, batch.accumulateDiffuse, { ...shared, reflectionError: errors }, targets[1], outputs[1]);
+      this.diffuse.accumulate(graph, batch.accumulateDiffuse, { ...shared, reflectionError: errors, glossIn: gloss }, targets[1], outputs[1]);
   }
 
   private get signals(): SignalHistory[] { return [this.shadows, this.diffuse, this.gloss, this.reflections]; }

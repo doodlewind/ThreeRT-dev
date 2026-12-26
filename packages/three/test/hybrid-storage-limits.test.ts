@@ -454,11 +454,11 @@ test("camera guides use the same layout at compile and draw, with a scalar fallb
   }
 });
 
-test("probes trace the diffuse light where two more tables fit, and otherwise each receiver does", async t => {
+test("probes trace the diffuse light where three more tables fit, and otherwise each receiver does", async t => {
   installUsageFlags(t);
   for (const [limit, extra, reason] of [
-    [13, {}, null],
-    [12, {}, "storage-limit"],
+    [14, {}, null],
+    [13, {}, "storage-limit"],
     [16, { bufferBytes: worldBytes - 1 }, "storage-limit"],
     [16, { radianceCache: false }, "radiance-cache"],
     [16, { denoiser: "spatial" }, "radiance-cache"],
@@ -473,7 +473,7 @@ test("probes trace the diffuse light where two more tables fit, and otherwise ea
       await view.compile();
       assert.equal(view.stats.screenProbes, !reason);
       const bindings = new Set([...view.layouts.values()].flatMap(entries => [...entries.keys()]));
-      for (const name of ["probeTable", "worldTable"]) assert.equal(bindings.has(name), !reason);
+      for (const name of ["probeTable", "worldTable", "movers"]) assert.equal(bindings.has(name), !reason);
       assert.equal(view.pipelines.some(p => p.compute.entryPoint === "traceProbes"), !reason);
       assert.ok(view.pipelines.some(p => p.compute.entryPoint === "indirectLight"));
     } finally {

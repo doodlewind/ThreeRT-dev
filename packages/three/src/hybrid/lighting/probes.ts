@@ -3,7 +3,7 @@ import { raysWGSL, shadowQuery } from "../materials/alpha.ts";
 import { counterWGSL } from "../view/counters.ts";
 import type { RenderGraph, Resources } from "../graph/graph.ts";
 import type { HybridStats } from "../settings/options.ts";
-import { lightPastWGSL } from "./history.ts";
+import { lightPastWGSL, previousPoseWGSL } from "./history.ts";
 import { historyWGSL } from "./history-filter.ts";
 import { pixelsWGSL } from "../view/pixels.ts";
 import { radianceWGSL } from "./radiance.ts";
@@ -18,8 +18,8 @@ import { surfaceWorld, worldBytes, worldEntries, WorldProbes, worldTraceWGSL, wo
 // light came from in the last frame. Probes share their light with those
 // beside them direction by direction, and a pixel takes the light that falls on
 // its own normal from the four around it.
-// This table and the one of the world probes.
-export const probeBuffers = 2;
+// This table and the one of the world probes, and the movement of what a ray hits.
+export const probeBuffers = 3;
 const spacing = 16;
 const resolution = 8;
 const texels = resolution * resolution;
@@ -34,7 +34,7 @@ const steps = [
 export type ProbeEntry = typeof steps[number][0] | WorldEntry<"World">;
 export const probeEntries = [...steps.map(step => step[0]), ...worldEntries(surfaceWorld)] as ProbeEntry[];
 const headBytes = 48;
-const slotBytes = 2 * 32 + 7 * 16 + 4 * texels * 8 + 4 * (2 + extraSamples + 9 + 1);
+const slotBytes = 2 * 32 + 7 * 16 + 4 * texels * 8 + 4 * (2 + extraSamples + 9 + 2 + 3);
 // A pixel lies between the probes of four tiles, so there are two each way at least.
 const tilesOf = (width: number, height: number) => Math.max(Math.ceil(width / spacing), 2) * Math.max(Math.ceil(height / spacing), 2);
 
@@ -126,8 +126,9 @@ struct ProbeSlot {
   // Samples of a tile that no probe around it covers, then the probes added there.
   mask: atomic<u32>, added: atomic<u32>,
   list: array<u32, ${extraSamples}>,
-  // How much each direction matters to the pixels around, and whether most of them are new.
-  lobe: array<f32, 9>, fresh: u32,
+  // How much each direction matters to the pixels around, whether most of them are new, and the share of the rays that
+  // hit something in motion.
+  lobe: array<f32, 9>, fresh: u32, moving: f32,
 }
 struct ProbeTable {
   groups: array<atomic<u32>, 3>, extra: atomic<u32>,
@@ -301,6 +302,29 @@ fn probeGloss(p: vec2i, probes: ProbeSet, at: Probe, lobe: vec4f, irradiance: ve
 }
 `;
 
+/** For how many frames the light at a pixel has added up. The alpha of the gloss keeps it. */
+const probeCountWGSL = /* wgsl */ `
+const PROBE_FRAMES = 10.0;
+// Light that comes from something in motion is soon out of date, so the haste takes a share of the frames away.
+struct ProbeCount { frames: f32, haste: f32 }
+fn probeCountPack(count: ProbeCount) -> f32 { return ceil(count.haste * 15.0) * 16.0 + count.frames; }
+fn probeCountUnpack(v: f32) -> ProbeCount { return ProbeCount(v - floor(v / 16.0) * 16.0, floor(v / 16.0) / 15.0); }
+// What the last frame left at the four pixels, with this frame counted.
+fn probeCountBefore(image: texture_2d<f32>, p: vec2i, motion: vec2f) -> ProbeCount {
+  let past = pastOf(p, motion);
+  if (all(past.weights <= vec4f(0)) || params.diffuseAge < 2.0) { return ProbeCount(0.0, 0.0); }
+  var count = ProbeCount(1.0, 0.0);
+  for (var i = 0u; i < 4u; i++) {
+    if (past.weights[i] <= 0.0) { continue; }
+    let one = probeCountUnpack(textureLoad(image, pastPixel(past, i), 0).a);
+    count.frames += one.frames * past.weights[i];
+    count.haste += one.haste * past.weights[i];
+  }
+  count.frames = min(count.frames, PROBE_FRAMES);
+  return count;
+}
+`;
+
 const passesWGSL = /* wgsl */ `
 @compute @workgroup_size(64)
 fn placeProbes(@builtin(global_invocation_id) id: vec3u) {
@@ -394,7 +418,10 @@ fn surveyProbes(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_i
       let gap = dot(probe.position - at.position, at.normal) / probe.depth;
       if (center || exp2(PROBE_DEPTH_WEIGHT * gap * gap) > 0.01) {
         surveyed[lane] = probeLobe(at.normal);
-        surveyedPixels[lane] = vec2u(1u, select(0u, 1u, lightAge(p) - 1.0 < 4.0));
+        // Without a history here, somebody else has one.
+        var frames = lightAge(p) - 1.0;
+        if (params.accumulates != 0u) { frames = probeCountBefore(lastGloss, p, textureLoad(velocity, p, 0).xy).frames; }
+        surveyedPixels[lane] = vec2u(1u, select(0u, 1u, frames < 4.0));
       }
     }
   }
@@ -422,6 +449,8 @@ fn spreadWorld(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_in
   if (probe.depth > 0.0) { worldSpread(probe.position, lane, probeTable.slots[group.x].lobe); }
 }
 
+const PROBES_AROUND = array<vec2i, 12>(vec2i(-1, 0), vec2i(1, 0), vec2i(0, -1), vec2i(0, 1),
+  vec2i(-2, 0), vec2i(2, 0), vec2i(0, -2), vec2i(0, 2), vec2i(-1, 1), vec2i(1, 1), vec2i(-1, -1), vec2i(1, -1));
 // A direction of every probe averages with the same one of the four probes
 // beside it, where that light comes from nearly the same place.
 fn probeNeighbours(index: u32, texel: u32, own: vec4f, pass_: u32) -> vec3f {
@@ -430,10 +459,12 @@ fn probeNeighbours(index: u32, texel: u32, own: vec4f, pass_: u32) -> vec3f {
   let probe = probeTable.slots[index].probes[now];
   let tile = probeTile(index, probe);
   let d = probeDirection((vec2f(vec2u(texel % ${resolution}u, texel / ${resolution}u)) + progressivePoint(0u, 1u, tile, 41u)) / ${resolution}.0);
-  let relaxed = probeTable.slots[index].fresh != 0u;
+  // Where the history gets shorter, more of the probes around stand in for it.
+  let moving = probeTable.slots[index].moving > 0.01;
+  let relaxed = moving || probeTable.slots[index].fresh != 0u;
   var sum = select(vec4f(0), vec4f(own.rgb, 1.0), own.w >= 0.0);
-  for (var i = 0u; i < 4u; i++) {
-    let at = vec2i(tile) + array<vec2i, 4>(vec2i(-1, 0), vec2i(1, 0), vec2i(0, -1), vec2i(0, 1))[i];
+  for (var i = 0u; i < select(4u, 12u, moving); i++) {
+    let at = vec2i(tile) + PROBES_AROUND[i];
     if (any(at < vec2i(0)) || any(at >= vec2i(grid))) { continue; }
     let next = u32(at.y) * grid.x + u32(at.x);
     let far = probeTable.slots[next].probes[now].depth;
@@ -499,6 +530,18 @@ var<workgroup> probeOrder: array<u32, 64>;
 // Fixed point: three colours, the number of rays and the nearest hit.
 var<workgroup> probeGathered: array<array<atomic<u32>, 5>, 64>;
 const PROBE_LEAST_CHANCE = 0.1;
+
+// The rays that meet something in motion. One that covers a quarter of a texel counts one, the others four.
+var<workgroup> probeMoving: atomic<u32>;
+// How far a point came since the last frame.
+fn stepLength(x: vec4f, y: vec4f, z: vec4f, p: vec3f, pose: vec4f) -> f32 { return distance(p, vec3f(dot(x, pose), dot(y, pose), dot(z, pose))); }
+fn hitSpeed(p: vec3f) -> f32 {
+  if (pathSlot >= arrayLength(&movers)) { return 0.0; }
+  let row = u32(movers[pathSlot]);
+  if (row == 0u) { return 0.0; }
+  let moved = movement[row - 1u];
+  return stepLength(moved.x, moved.y, moved.z, p, vec4f(p, 1));
+}
 
 // The light from a direction in the last frame.
 fn probeBefore(probe: Probe, texel: u32) -> f32 {
@@ -582,6 +625,11 @@ fn traceProbes(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_in
     pathLevel = worldLevel(probe.position);
     pathReach = select(0.0, worldReach(pathLevel), pathLevel < ${surfaceWorld.levels}u);
     let hit = incoming(origin, d, 1u, false);
+    if (hit.w > 0.0) {
+      let own = movementAt(textureLoad(normals, pixel, 0));
+      let speed = stepLength(own.x, own.y, own.z, probe.position, previousPose(vec2i(pixel), probe.position));
+      if (abs(hitSpeed(origin + d * hit.w) - speed) > 0.005 * max(probe.depth, 1.0)) { atomicAdd(&probeMoving, select(1u, 4u, whole)); }
+    }
     let far = select(hit.w, select(pathBeyond, PROBE_FAR, pathBeyond <= 0.0), hit.w <= 0.0);
     let ceiling = probeCeiling();
     let light = limitLight(select(vec3f(0), hit.rgb, all(hit.rgb >= vec3f(0))) * select(0.25, 1.0, whole), ceiling);
@@ -605,6 +653,7 @@ fn traceProbes(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_in
     result = vec4f(sum * (probeCeiling() / 67108000.0), bitcast<f32>(0xffffffffu - atomicLoad(&probeGathered[lane][4])));
   }
   probeTable.slots[group.x].traced[lane] = pack(result);
+  if (lane == 0u) { probeTable.slots[group.x].moving = f32(atomicLoad(&probeMoving)) / 256.0; }
 }
 `;
 
@@ -613,6 +662,10 @@ export const probeRaysWGSL = (view: ViewProgram) => /* wgsl */ `
 ${raysWGSL(view.paths!("probes"), shadowQuery(!!view.coverage, view.tinted))}
 ${pixelsWGSL(view)}
 ${lightPastWGSL}
+${previousPoseWGSL(view.deformed)}
+${probeCountWGSL}
+@group(0) var<storage, read> movers: array<f32>;
+@group(0) var lastGloss: texture_2d<f32>;
 ${view.counters ? counterWGSL : ""}
 ${radianceWGSL(view)}
 ${probeLookupWGSL}
@@ -625,10 +678,10 @@ ${traceWGSL(leavesProxy(view))}
 
 /** How much this frame counts in the light of the probes. */
 const probeBlendWGSL = /* wgsl */ `
-// Light from the probes is a plain average of ten frames. Without any, the history counts for more.
-fn probeBlend(light: vec4f, age: f32) -> f32 {
-  let frames = select(0.0, min(max(age,1.0)-1.0,10.0), params.accumulates != 0u);
-  return 1.0/(1.0+frames*select(1.0,4.0,light.r < 0.0));
+${probeCountWGSL}
+// Light from the probes is a plain average of ten frames, or fewer. Without any, the history counts for more.
+fn probeBlend(light: vec4f, frames: f32) -> f32 {
+  return 1.0/(1.0+frames*select(1.0,4.0,light.r < 0.0 && frames >= 1.0));
 }
 `;
 
@@ -640,16 +693,18 @@ export const probeHistoryWGSL = (view: ViewProgram) => historyWGSL(view, {
   format: "rgba16float",
   blend: /* wgsl */ `
 ${probeBlendWGSL}
+@group(0) var glossIn: texture_2d<f32>;
 fn blend(p: vec2i, q: vec2i, size: vec2u, motion: vec4f, last: vec4f) -> vec4f {
   let light = textureLoad(signalIn,p,0);
-  return vec4f(mix(last.rgb,max(light.rgb,vec3f(0)),probeBlend(light,motion.z)),light.a);
+  let frames = probeCountUnpack(textureLoad(glossIn,p,0).a).frames;
+  return vec4f(mix(last.rgb,max(light.rgb,vec3f(0)),probeBlend(light,frames)),light.a);
 }
 `,
   errors: view.sampling === "adaptive",
 });
 
 /** The history of what the probes give to the reflections. Every pixel has one, as its roughness can change with the
- * jitter. The new diffuse light comes in with the roughness in alpha. */
+ * jitter. The new diffuse light comes in with the roughness in alpha. This also counts the frames, for both. */
 export const glossHistoryWGSL = (view: ViewProgram) => historyWGSL(view, {
   entry: "accumulateGloss",
   light: true,
@@ -663,8 +718,17 @@ fn blend(p: vec2i, q: vec2i, size: vec2u, motion: vec4f, last: vec4f) -> vec4f {
   let at = probeOnPixel(p,size);
   if (at.depth <= 0.0) { return vec4f(0); }
   var gloss = vec3f(0);
-  if (light.r >= 0.0) { gloss = probeGloss(p,probesAround(p,at,size),at,lobeAt(p,receiver(p)),light.rgb); }
-  return vec4f(mix(last.rgb,gloss,probeBlend(light,motion.z)),0.0);
+  var moving = 0.0;
+  if (light.r >= 0.0) {
+    let probes = probesAround(p,at,size);
+    gloss = probeGloss(p,probes,at,lobeAt(p,receiver(p)),light.rgb);
+    for (var i = 0u; i < 4u; i++) { moving += probeTable.slots[probes.index[i]].moving * probes.weights[i]; }
+  }
+  // It begins with two rays in a hundred and is complete with ten. Light is also out of date where the thing was a frame ago.
+  let haste = clamp((moving/0.1-0.2)/0.8,0.0,0.9);
+  let before = probeCountBefore(signalBefore,p,motion.xy);
+  let frames = select(0.0,min(before.frames,(1.0-max(haste,min(before.haste,0.9)))*PROBE_FRAMES),params.accumulates != 0u);
+  return vec4f(mix(last.rgb,gloss,probeBlend(light,frames)),probeCountPack(ProbeCount(frames,haste)));
 }
 `,
 });

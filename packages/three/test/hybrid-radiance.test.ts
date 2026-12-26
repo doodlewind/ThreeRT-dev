@@ -57,13 +57,12 @@ test("animated lighting rejects stale history while all four subpixels keep rota
   assert.equal(phases.size, 4);
   assert.equal(prepare(), 2);
   assert.equal(params.hasHistory, 1);
-  const sun = new T.DirectionalLight();
-  assert.equal(prepare([sun]), 1);
+  const lamp = new T.PointLight(0xffffff, 5);
+  assert.equal(prepare([lamp]), 1);
   assert.equal(params.hasHistory, 0);
   assert.equal(params.frame, 5);
   assert.equal(prepare(), 1);
   assert.equal(params.frame, 6);
-  sun.dispose();
   filter.reset();
   assert.equal(prepare(), 1);
   assert.equal(params.frame, 0);

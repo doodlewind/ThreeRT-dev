@@ -260,6 +260,11 @@ export class MotionTable {
   // A replayed bundle can bypass the per-draw visibility callback.
   hasBundle = false;
   readonly rows = new Rows(16);
+  /** For every instance that a ray can hit, one more than its row while it moves, and zero while it stands still. */
+  readonly movers = new Rows(1);
+  /** The frame of every place in there that is not zero. */
+  private readonly moverFrames = new Map<number, number>();
+  private readonly mover = new Float32Array(1);
   readonly bounds = new MotionRegions();
   private objects = new WeakMap<THREE.Object3D, MotionBatch>();
   private groups = new WeakMap<THREE.Object3D, WeakMap<THREE.Material, MotionBatch>>();
@@ -295,6 +300,7 @@ export class MotionTable {
     this.hasBundle = false;
     this.bounds.begin();
     this.rows.begin();
+    this.movers.begin();
     // Leave a gap so neither scalar nor packed copies can use a pose
     // from a failed submission or from a different view.
     this.frame += discontinuous ? 2 : 1;
@@ -662,6 +668,23 @@ export class MotionTable {
     this.rows.set(batch.offset + instance, a);
   }
 
+  /** Rays hit this instance at `slot`, or not at all without one. */
+  place(batch: MotionBatch, instance: number, slot: number) {
+    if (slot < 0 || !batch.instances[instance].moved) return;
+    this.moverFrames.set(slot, this.frame);
+    this.mover[0] = batch.offset + instance + 1;
+    this.movers.set(slot, this.mover);
+  }
+
+  /** All instances have their places. */
+  end() {
+    this.mover[0] = 0;
+    for (const [slot, frame] of this.moverFrames) if (frame !== this.frame) {
+      this.movers.set(slot, this.mover);
+      this.moverFrames.delete(slot);
+    }
+  }
+
   offset(object: THREE.Object3D, material?: THREE.Material) {
     const batch = material ? this.groups.get(object)?.get(material) : this.objects.get(object);
     // An old batch retains the previous poses even when this view skipped
@@ -684,7 +707,10 @@ export class MotionTable {
   }
 
   get fits() { return this.count <= MAX_ROWS; }
-  dispose() { this.rows.buffer?.destroy(); }
+  dispose() {
+    this.rows.buffer?.destroy();
+    this.movers.buffer?.destroy();
+  }
 }
 
 export const decodeMotion = /* wgsl */ `
