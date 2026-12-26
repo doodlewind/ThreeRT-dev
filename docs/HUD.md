@@ -36,7 +36,15 @@ capability, so a way can be for more than a kind of drawing:
 | --- | --- |
 | A page beside a second screen, with the controls down there | `["ui.html", "display.auxiliary", "input.touch.auxiliary"]` |
 | Components on a television, for a controller alone | `["ui.components", "input.buttons"]` |
-| Readouts the game draws in its own scene, on every host | `[]` |
+| Readouts that are objects of the game's own scene | `[]` |
+
+A HUD in the scene is not free of the host. The console renderers ([console/](../console/README.md)) draw one picture per
+frame with a perspective camera: **a second `render()` in a frame replaces the first**, so a HUD scene under an
+orthographic camera shows alone. No capability says this yet, and `threert check` does not find it.
+
+`id` is the project's own word, and a way says nothing of what the HUD looks like. A page has any elements, and
+`ui.components` has any tree of PocketJS's components with its own gestures: neither needs `@threert/hud`, which is one
+ready HUD for one kind of game.
 
 Without `hud`, a project with `html` has the one way `page`. `threert check --host videocore` then says:
 
