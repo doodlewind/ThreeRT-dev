@@ -75,6 +75,8 @@
   .plot .key { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-bottom: 12px; font: 500 12.5px/1.3 var(--font-mono); color: var(--bone-2); }
   .plot .key i { display: inline-block; width: 16px; height: 0; margin-right: 8px; vertical-align: middle; border-top: 2px solid; }
   .plot .tip { position: absolute; top: 58px; pointer-events: none; visibility: hidden; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--ink-3); font: 500 12px/1.6 var(--font-mono); color: var(--bone); white-space: nowrap; }
+  .fig { margin: 24px 0 0; }
+  @media (max-width: 700px) { .tbl td[data-l]::before { content: attr(data-l) ": "; color: var(--mute); } }
   .lead { color: var(--bone); font-weight: 600; }
 </style>
 </head>
@@ -221,12 +223,13 @@
     <section id="numbers">
       <span class="num">06</span>
       <h2>Under load</h2>
-      <p>EdinburghRT, ray traced at 1600 × 900 on an M3 Max, twice the same minute: with the controller, and with everything fixed at its best. After 12 seconds a compute pass takes a large share of the GPU, as another program would; after 34 seconds every frame of the game’s code takes 30 ms longer.</p>
+      <p>EdinburghRT, ray traced at 1600 × 900 on an M3 Max, twice the same minute: with the controller, and with everything fixed at its best. After 10 seconds a compute pass takes a large share of the GPU, as another program would; after 34 seconds every frame of the game’s code takes 30 ms longer.</p>
+      <p>The second load shows what the controller is for and what it is not. Fewer pixels cannot help the scripts, so it gives the resolution back, sends part of the crowd away and settles on 20 frames a second. The fixed run makes 23 there, and a 60 Hz display holds them for two refreshes or for three in turn; at 20 every frame gets the same three.</p>
       <figure class="fig">
         <div class="plot" id="plot">
           <div class="key"><span><i style="border-color:#d18a1f"></i>adaptive</span><span><i style="border-color:#5b8def"></i>everything fixed at its best</span><span><i style="border-top-style:dashed;border-color:var(--bone-2)"></i>the goal the controller chose</span></div>
           <svg viewBox="0 0 760 268" role="img" aria-label="Frames a second over 54 seconds, with the controller and without. The table below has the numbers.">
-            <rect class="load" x="193.6" y="14" width="159.6" height="228"/><text x="200.6" y="28">load on the GPU</text>
+            <rect class="load" x="167.0" y="14" width="159.6" height="228"/><text x="174.0" y="28">load on the GPU</text>
             <rect class="load" x="486.1" y="14" width="133.0" height="228"/><text x="493.1" y="28">load on the scripts</text>
             <line class="grid" x1="34" x2="752" y1="242.0" y2="242.0"/><text x="26" y="246.0" text-anchor="end">0</text>
             <line class="grid" x1="34" x2="752" y1="185.0" y2="185.0"/><text x="26" y="189.0" text-anchor="end">10</text>
@@ -246,16 +249,16 @@
           </svg>
           <div class="tip"></div>
         </div>
-        <figcaption>Frames a second, half a second at a time. Point at the figure for the values.</figcaption>
+        <figcaption>Frames a second, one second at a time. Point at the figure for the values.</figcaption>
       </figure>
       <div class="tbl-wrap"><table class="tbl">
         <thead><tr><th>Part of the minute</th><th>Adaptive</th><th>Fixed</th><th>Given up by then</th></tr></thead>
         <tbody>
-          <tr><td>No load, 4–12 s</td><td>27 fps</td><td>23 fps</td><td>resolution 72 %, rays: half</td></tr>
-          <tr><td>Load on the GPU, 18–24 s</td><td>20 fps</td><td>19 fps</td><td>resolution 50 %, rays: half, crowd: nobody</td></tr>
-          <tr><td>Load over, 28–34 s</td><td>30 fps</td><td>26 fps</td><td>resolution 72 %</td></tr>
-          <tr><td>Load on the scripts, 38–44 s</td><td>20 fps</td><td>23 fps</td><td>crowd: within 15 m</td></tr>
-          <tr><td>Load over, 48–54 s</td><td>29 fps</td><td>27 fps</td><td>resolution 85 %, crowd: within 40 m</td></tr>
+          <tr><td>No load, 4–10 s</td><td data-l="adaptive">28 fps</td><td data-l="fixed">25 fps</td><td data-l="given up">resolution 72 %, rays: half</td></tr>
+          <tr><td>Load on the GPU, 16–22 s</td><td data-l="adaptive">20 fps</td><td data-l="fixed">16 fps</td><td data-l="given up">resolution 50 %, rays: half, crowd: nobody</td></tr>
+          <tr><td>Load over, 28–34 s</td><td data-l="adaptive">30 fps</td><td data-l="fixed">26 fps</td><td data-l="given up">resolution 72 %</td></tr>
+          <tr><td>Load on the scripts, 38–44 s</td><td data-l="adaptive">20 fps</td><td data-l="fixed">23 fps</td><td data-l="given up">crowd: within 15 m</td></tr>
+          <tr><td>Load over, 48–54 s</td><td data-l="adaptive">29 fps</td><td data-l="fixed">27 fps</td><td data-l="given up">resolution 85 %, crowd: within 40 m</td></tr>
         </tbody>
       </table></div>
       <script type="application/json" id="plotData">{"x0":34,"x1":752,"seconds":54,"on":[[4.4,18.8,60],[5.4,28.6,60],[6.4,31.9,30],[7.5,30.0,30],[8.5,30.1,30],[9.5,30.0,30],[10.6,26.7,30],[11.6,19.3,30],[12.6,19.6,30],[13.7,17.5,30],[14.7,19.8,30],[15.7,19.9,20],[16.7,19.7,20],[17.7,20.2,20],[18.7,20.4,20],[19.8,20.0,20],[20.8,20.0,20],[21.9,20.0,20],[22.9,20.0,20],[23.9,20.1,20],[24.9,27.4,30],[26.0,30.0,30],[27.0,30.0,30],[28.0,27.9,30],[29.0,30.0,30],[30.0,30.0,30],[31.0,28.7,30],[32.0,30.3,30],[33.0,30.0,30],[34.1,29.1,30],[35.1,23.1,30],[36.2,23.5,20],[37.3,20.0,20],[38.3,21.1,20],[39.3,20.0,20],[40.3,18.7,20],[41.4,20.2,20],[42.4,20.0,20],[43.5,20.0,20],[44.5,20.6,20],[45.5,20.0,20],[46.5,20.0,20],[47.5,23.7,30],[48.5,26.2,30],[49.5,30.4,30],[50.5,30.0,30],[51.6,29.6,30],[52.6,30.2,30],[53.6,28.8,30]],"off":[[4.4,18.7],[5.4,24.0],[6.4,25.4],[7.5,26.5],[8.5,26.5],[9.5,26.6],[10.5,23.5],[11.6,16.6],[12.6,16.5],[13.6,15.0],[14.7,16.1],[15.7,15.7],[16.7,15.8],[17.7,15.9],[18.8,16.1],[19.8,16.2],[20.9,16.1],[21.9,16.2],[22.9,23.7],[23.9,25.8],[25.0,26.1],[26.0,26.1],[27.0,26.2],[28.1,26.3],[29.1,26.3],[30.1,25.9],[31.1,26.1],[32.2,26.1],[33.2,25.6],[34.2,24.3],[35.2,22.5],[36.3,22.5],[37.3,22.5],[38.3,22.3],[39.4,22.0],[40.4,22.7],[41.4,23.4],[42.4,22.6],[43.5,23.3],[44.5,25.4],[45.5,27.2],[46.5,27.1],[47.6,27.0],[48.6,25.7],[49.6,27.8],[50.6,27.7],[51.6,27.3],[52.6,27.0],[53.7,25.5]]}</script>
@@ -272,7 +275,7 @@ s.limit;                // { by: "gpu", stage, cost, budget, hot, inferred }
 s.quality.record;       // every decision: step, why, before, after</pre>
       <p>A trial makes a run repeatable: start levels, no controller, or a load at a given second. The figure above was made this way.</p>
       <pre class="code sh" aria-label="Terminal"><span class="c">$</span> THREERT_STATS='{"shown":true,"log":1,
-    "play":[{"at":12,"gpu":40000},{"at":24,"gpu":0},
+    "play":[{"at":10,"gpu":40000},{"at":22,"gpu":0},
             {"at":34,"script":30},{"at":44,"script":0}]}' \
   THREERT_STATS_LOG=run.jsonl ThreeRT.app/Contents/MacOS/threert-client</pre>
       <p>Every line of the log is the same record <code>read()</code> gives. <code>"adaptive": false</code> holds everything still, for the run to compare with. All fields are in <a href="https://github.com/meshy-dev/ThreeRT/blob/main/docs/STATS.md#trials" rel="noopener">STATS.md</a>.</p>
