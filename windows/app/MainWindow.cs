@@ -39,8 +39,10 @@ public sealed class MainWindow : Window
     readonly Grid detailHost = new() { Visibility = Visibility.Collapsed };
     readonly Grid playerHost = new() { Visibility = Visibility.Collapsed, Background = new SolidColorBrush(Colors.Black) };
     readonly Grid overlay = new();
-    /// The title's poster under the page's view until its first frame (the view is clear until then).
-    readonly Grid backdrop = new() { IsHitTestVisible = false };
+    // An attached swap chain can be opaque black before the first Present. Keep the poster above it,
+    // but below the HUD's child window, so an early CSS menu remains visible and interactive.
+    readonly Grid loadingPoster = new() { IsHitTestVisible = false };
+    internal bool LoadingPosterVisible => Playing && loadingPoster.Children.Count != 0;
     readonly Grid noticeHost = new() { VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Center, MaxWidth = 560, Margin = new Thickness(20) };
     /// The ray tracing notice over the picture's top centre after a change (RayTracing.cs).
     readonly Border rayNotice = new()
@@ -92,6 +94,7 @@ public sealed class MainWindow : Window
             RebuildOverlay();
             UpdateNotice();
         };
+        Page.Shared.State.Ticked += () => { if (Playing && stageLine != null) stageLine.Text = Page.Shared.State.Line; };
         root.AddHandler(UIElement.PreviewKeyDownEvent, new KeyEventHandler((_, e) => Key(e, true)), true);
         root.AddHandler(UIElement.PreviewKeyUpEvent, new KeyEventHandler((_, e) => Key(e, false)), true);
         root.Loaded += (_, _) =>
@@ -120,7 +123,9 @@ public sealed class MainWindow : Window
         Closed += (_, _) =>
         {
             closing = true;
+            Log.Write("window closed");
             Page.Shared.Close();
+            Log.Write("exit");
             Application.Current.Exit();
         };
     }
@@ -324,8 +329,13 @@ public sealed class MainWindow : Window
             Page.Shared.AttachInput(Hwnd);
             var view = Page.Shared.Open(launch);
             playerHost.Children.Clear();
-            playerHost.Children.Add(backdrop);
             playerHost.Children.Add(view);
+            loadingPoster.Children.Clear();
+            var cover = UI.Picture(lib.Covers.GetValueOrDefault(id), 44);
+            cover.Opacity = 0.5;
+            loadingPoster.Children.Add(cover);
+            loadingPoster.Children.Add(new Border { Background = new SolidColorBrush(Ink.C(0x060709, 0.55)) });
+            playerHost.Children.Add(loadingPoster);
             playerHost.Children.Add(overlay);
             noticeShown = null;
             rayNotice.Opacity = 0;
@@ -369,6 +379,7 @@ public sealed class MainWindow : Window
     public void Stop()
     {
         Page.Shared.Close();
+        loadingPoster.Children.Clear();
         playerHost.Children.Clear();
         if (FullScreen) ToggleFullScreen();
         var (kind, id) = returnTo;
@@ -376,14 +387,17 @@ public sealed class MainWindow : Window
         Library.Shared.Wake();
     }
 
-    /// The loading card until the first frame, or a card when the game stops. Before anything shows, the card covers
-    /// the player; once the page's HUD has laid out (a menu may come before the first frame), the poster stays under
-    /// the page's view and the loading line runs along the bottom, out of the menu's way.
+    /// The loading line's stage text (its clock ticks without a rebuild).
+    TextBlock? stageLine;
+
+    /// A HUD layout can precede the game's first frame. Move just the loading line out of the menu's way.
     void RebuildOverlay()
     {
         overlay.Children.Clear();
-        backdrop.Children.Clear();
+        stageLine = null;
+        Page.Shared.HudFloor(null);
         var state = Page.Shared.State;
+        if (state.Drawn || state.Failure != null) loadingPoster.Children.Clear();
         var lib = Library.Shared;
         var name = lib.Titles.FirstOrDefault(t => t.Id == ScreenId)?.Name ?? lib.Project(ScreenId)?.Name ?? "";
         if (state.Failure is { } failure)
@@ -394,7 +408,7 @@ public sealed class MainWindow : Window
             var buttons = UI.H(8, UI.Button("Back to Library", null, Kind.Ghost, Stop), UI.Button("Report…", null, Kind.Secondary, () => ShowReport()), UI.Button("Try Again", null, Kind.Primary, () => Play(ScreenId)));
             buttons.HorizontalAlignment = HorizontalAlignment.Center;
             buttons.Margin = new Thickness(0, 6, 0, 0);
-            var title = UI.Text("The game stopped", 14, true, Ink.FaultText);
+            var title = UI.Text(state.Drawn ? "The game stopped" : "The game could not start", 14, true, Ink.FaultText);
             title.HorizontalAlignment = HorizontalAlignment.Center;
             var card = UI.Raised(UI.V(12, title, message, buttons));
             card.Padding = new Thickness(24);
@@ -405,12 +419,8 @@ public sealed class MainWindow : Window
             return;
         }
         if (state.Drawn) return;
-        var under = state.Presented ? backdrop : overlay;
-        var cover = UI.Picture(lib.Covers.GetValueOrDefault(ScreenId), 44);
-        cover.Opacity = 0.5;
-        under.Children.Add(cover);
-        under.Children.Add(new Border { Background = new SolidColorBrush(Ink.C(0x060709, 0.55)) });
-        var line = UI.H(10, new ProgressRing { IsActive = true, Width = 16, Height = 16, Foreground = Ink.Bone2 }, UI.Caption(state.Stage, Ink.Bone2));
+        stageLine = UI.Caption(state.Line, Ink.Bone2);
+        var line = UI.H(10, new ProgressRing { IsActive = true, Width = 16, Height = 16, Foreground = Ink.Bone2 }, stageLine);
         var reading = state.Reading && state.Expected > 0;
         if (reading) line.Children.Add(UI.Text($"{Format.Bytes(state.Served)} of {Format.Bytes(state.Expected)}", 11, false, Ink.Mute, mono: true));
         else if (state.Expected == 0 && state.Received > 0) line.Children.Add(UI.Text(Format.Bytes(state.Received), 11, false, Ink.Mute, mono: true));
@@ -430,6 +440,8 @@ public sealed class MainWindow : Window
             stack.Padding = new Thickness(16, 10, 16, 10);
             var strip = new Border { Child = stack, Background = new SolidColorBrush(Ink.C(0x060709, 0.72)), VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
             overlay.Children.Add(strip);
+            // The HUD's window is above all XAML: it stops where the strip starts.
+            Page.Shared.HudFloor(strip);
             return;
         }
         var heading = UI.Text(name, 22, true);
@@ -446,6 +458,7 @@ public sealed class MainWindow : Window
         NoticeText = text;
         noticeHost.Children.Clear();
         if (text != null) noticeHost.Children.Add(LibraryView.Notice(text, Tone.Warn, "Dismiss", () => Notify(null)));
+        Page.Shared.CoverHud("notice", text != null);
     }
 
     /// A link from outside: threert://github.com/owner/repo (or an https://github.com address, or a title's id; a Meshy
@@ -479,6 +492,12 @@ public sealed class MainWindow : Window
 
     void Key(KeyRoutedEventArgs e, bool down)
     {
+        // A dialog has the keys to itself. The page only hears of those that come up: one may have been held till now.
+        if (dialogOpen)
+        {
+            if (!down && Playing) Page.Shared.Key(e, false);
+            return;
+        }
         var ctrl = (Native.GetKeyState(0x11) & 0x8000) != 0;
         var shift = (Native.GetKeyState(0x10) & 0x8000) != 0;
         var alt = e.KeyStatus.IsMenuKeyDown;
@@ -504,7 +523,17 @@ public sealed class MainWindow : Window
 
     // -------------------------------------------------------------------------------------------- dialogs
 
-    bool dialogOpen;
+    bool dialogShown;
+    /// A dialog of the app's is open. The HUD's window would be above it, and hides meanwhile.
+    bool dialogOpen
+    {
+        get => dialogShown;
+        set
+        {
+            dialogShown = value;
+            Page.Shared.CoverHud("dialog", value);
+        }
+    }
 
     public async void AddProject()
     {

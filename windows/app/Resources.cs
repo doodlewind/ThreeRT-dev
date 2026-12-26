@@ -169,6 +169,20 @@ public static class Http
         catch { return null; }
     }
 
+    /// These small manifests are read before the player starts, outside its first-frame watchdog.
+    /// Bound the whole response, including a server that sends headers and then stops.
+    public static async Task<HttpResponseMessage> Manifest(Uri url)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoCache = true };
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        try { return await Client.SendAsync(request, HttpCompletionOption.ResponseContentRead, limit.Token); }
+        catch (OperationCanceledException) when (limit.IsCancellationRequested)
+        {
+            throw new Failure($"Could not read {Path.GetFileName(url.AbsolutePath)} within 45 seconds. Check the connection and try again.");
+        }
+    }
+
     static readonly Downloader Files = new(new HttpClient(new SocketsHttpHandler
     {
         AutomaticDecompression = DecompressionMethods.None,
