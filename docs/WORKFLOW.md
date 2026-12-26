@@ -69,8 +69,8 @@ The software device is a second device, not the Mac's: it says whether a change 
 
 ## The npm packages
 
-`@threert/scene`, `@threert/gameplay` and `@threert/voxel` are published from `packages/` with one version, the root
-`package.json`'s. In the repository they are their sources (no build step); `node tools/npm-pack.ts` builds what npm
+`@threert/scene`, `@threert/gameplay`, `@threert/voxel`, `@threert/three` and `@threert/sculpt` are published from
+`packages/` with one version, the root `package.json`'s, and with the entries that each one's own `exports` name. In the repository they are their sources (no build step); `node tools/npm-pack.ts` builds what npm
 gets (JavaScript and declarations, in `out/npm/`) and checks it in an empty project, and CI runs it on every PR. To
 release: raise the version in a PR, merge it, and run the `npm` workflow (Actions → npm → Run workflow). It publishes
 the packages whose version npm does not have yet, without a token (npm trusts that workflow of this repository).
