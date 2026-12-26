@@ -1,0 +1,11 @@
+{
+  "name": "@threert/sculpt",
+  "private": true,
+  "license": "MIT",
+  "description": "Sculpt solids in code: primitives, smooth booleans, repeats, bends, brushes and noise, meshed with sharp edges for three.js.",
+  "keywords": ["threert", "three.js", "threejs", "sculpting", "signed distance field", "sdf", "dual contouring", "procedural modeling", "typescript"],
+  "type": "module",
+  "exports": {".": "./src/index.ts"},
+  "peerDependencies": {"three": "^0.188.0"},
+  "devDependencies": {"three": "0.188.0"}
+}
