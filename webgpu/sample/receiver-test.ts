@@ -440,7 +440,9 @@ async function main() {
   traced.setIndirectSpecularVisible(false);
   await draw("paint-hidden", paint, true, traced);
   const local = paint.clone();
-  local.envMap = sky;
+  // A picture of its own, unlike the sky of the scene, stays when the rays are hidden.
+  local.envMap = sky.clone();
+  local.envMap.needsUpdate = true;
   await draw("paint-local", local, false, traced);
   traced.setIndirectSpecularVisible(true);
   const pane = paint.clone();

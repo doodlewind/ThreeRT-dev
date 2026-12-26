@@ -24,7 +24,7 @@ test("only a view with see-through surfaces has the light volume, with probes of
 });
 
 test("cells light what the camera sees through and three.js lights", () => {
-  const glass = { transparent: true, opacity: 0.4 }, takes = (m: T.Material) => takesAirLight(m, false);
+  const glass = { transparent: true, opacity: 0.4 }, takes = (m: T.Material) => takesAirLight(m, null);
   for (const Lit of [T.MeshStandardMaterial, T.MeshPhysicalMaterial, T.MeshPhongMaterial, T.MeshLambertMaterial, T.MeshToonMaterial, T.MeshStandardNodeMaterial]) {
     assert.ok(takes(new Lit(glass)), Lit.name);
     assert.ok(!takes(new Lit()), "solid " + Lit.name);
@@ -33,6 +33,8 @@ test("cells light what the camera sees through and three.js lights", () => {
   assert.ok(takes(new T.MeshStandardMaterial({ ...glass, blending: T.AdditiveBlending })));
   assert.ok(!takes(new T.MeshBasicMaterial(glass)), "unlit");
   assert.ok(!takes(new T.MeshStandardMaterial({ ...glass, envMap: new T.Texture() })), "its own environment");
+  const sky = new T.Texture();
+  assert.ok(takesAirLight(new T.MeshStandardMaterial({ ...glass, envMap: sky }), sky), "the sky of the scene");
   const own = new T.MeshStandardNodeMaterial(glass);
   own.fragmentNode = vec3(1);
   assert.ok(!takes(own));

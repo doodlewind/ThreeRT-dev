@@ -5,7 +5,7 @@ import * as T from "three/webgpu";
 import { context, Fn, time, uniform, vec3, vec4, viewportTexture } from "three/tsl";
 import { NormalMaterials, paneMRT } from "../src/hybrid/raster/prepass.ts";
 import { HitTextures } from "../src/hybrid/scene/surface.ts";
-import { reflectionInput, lightUse, packReceiver, receiverRoughness, untracedEnvironment, usesLight, zeroReflection } from "../src/hybrid/view/receiver.ts";
+import { ownsEnvironment, reflectionInput, lightUse, packReceiver, receiverRoughness, skyRatio, tracedSky, usesLight, zeroReflection } from "../src/hybrid/view/receiver.ts";
 import { knownReach } from "../src/hybrid/lights/lights.ts";
 import { rayTracingOptions } from "../src/hybrid/settings/options.ts";
 import { MotionTable } from "../src/hybrid/view/motion.ts";
@@ -275,19 +275,43 @@ test("material overrides and draw callbacks cannot prove a zero or override the 
     m.roughness = 0.2;
   };
   assert.equal(zeroReflection(m, mesh), false);
-  assert.equal(reflectionInput(m, false, mesh), "fallback");
+  assert.equal(reflectionInput(m, null, mesh), "fallback");
   assert.equal(m.roughness, 1);
   const scene = new T.Scene();
-  assert.equal(untracedEnvironment(scene, false), false);
+  assert.equal(tracedSky(scene, false), null);
   scene.environment = new T.Texture();
-  assert.ok(untracedEnvironment(scene, false));
-  assert.equal(untracedEnvironment(scene, true), false);
+  assert.equal(tracedSky(scene, false), "unseen");
+  assert.equal(tracedSky(scene, true), scene.environment);
   scene.environmentNode = vec3(0);
-  assert.ok(untracedEnvironment(scene, true));
-  assert.equal(reflectionInput(m, true), "none");
+  assert.equal(tracedSky(scene, true), "unseen");
+  assert.equal(reflectionInput(m, "unseen"), "none");
   scene.environment.dispose();
   mesh.geometry.dispose();
   m.dispose();
+});
+
+test("a map that is the sky of the scene leaves it to the rays", () => {
+  const scene = new T.Scene(), sky = scene.environment = new T.Texture();
+  const m = new T.MeshStandardMaterial({ roughness: 0.5, envMap: sky, envMapIntensity: 1.5 });
+  assert.equal(ownsEnvironment(m, tracedSky(scene, true)), false);
+  assert.equal(reflectionInput(m, tracedSky(scene, true)), "scalar");
+  assert.equal(skyRatio(m, scene), 1.5);
+  scene.environmentIntensity = 0.5;
+  assert.equal(skyRatio(m, scene), 3);
+  // The rays have no sky to make stronger.
+  scene.environmentIntensity = 0;
+  assert.equal(skyRatio(m, scene), 0);
+  assert.ok(ownsEnvironment(m, tracedSky(scene, true)));
+  scene.environmentIntensity = 1;
+  assert.ok(ownsEnvironment(m, tracedSky(scene, false)), "the rays cannot read it");
+  m.envMap = sky.clone();
+  assert.ok(ownsEnvironment(m, tracedSky(scene, true)), "another map");
+  assert.equal(skyRatio(m, scene), 0);
+  const node = new T.MeshStandardNodeMaterial({ envMap: sky });
+  node.envNode = vec3(1);
+  assert.ok(ownsEnvironment(node, tracedSky(scene, true)), "its own node");
+  assert.equal(ownsEnvironment(new T.MeshPhongMaterial(), "unseen"), false, "takes none");
+  for (const x of [m, node, sky, m.envMap]) x.dispose();
 });
 
 test("camera replay rejects viewport reads and callbacks without executing them", () => {

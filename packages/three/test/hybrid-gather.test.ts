@@ -114,6 +114,7 @@ function fixture() {
       particles,
       lights: [],
       params,
+      sky: null,
       origins: false,
       vertexMotion: false,
     });

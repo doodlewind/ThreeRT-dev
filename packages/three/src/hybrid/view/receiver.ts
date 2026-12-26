@@ -134,20 +134,33 @@ function unitRoughness(m: Surface) {
   return m.roughness === 1 && !m.roughnessMap && !m.roughnessNode && !m.clearcoat && !m.clearcoatNode;
 }
 
+/** The environment the rays bring, if any. "unseen" if the scene has one they cannot read. */
+export type Sky = T.Texture | null | "unseen";
+
 // A scene node takes precedence over the environment texture in Three.
-export function untracedEnvironment(scene: T.Scene | null, traced: boolean) {
-  return !!scene?.environmentNode?.isNode || (!!scene?.environment && !traced);
+export function tracedSky(scene: T.Scene | null, traced: boolean): Sky {
+  if (scene?.environmentNode?.isNode) return "unseen";
+  if (!scene?.environment) return null;
+  if (!traced) return "unseen";
+  return scene.environmentIntensity > 0 ? scene.environment : null;
 }
 
-// Only standard materials take light from an environment.
-export function ownsEnvironment(material: T.Material, untracedEnvironment: boolean) {
+/** Whether a material has an environment the rays do not bring. Only standard materials take light from one. */
+export function ownsEnvironment(material: T.Material, sky: Sky) {
   const m = material as Surface;
-  return !!m.isMeshStandardMaterial && !!(m.envMap || m.envNode || untracedEnvironment);
+  return !!m.isMeshStandardMaterial && (!!m.envNode || sky === "unseen" || (!!m.envMap && m.envMap !== sky));
 }
 
-export function cameraReflection(material: T.Material, untracedEnvironment: boolean) {
+/** How strong the material has the sky of the scene, relative to the scene. 0 if its map is another one, or if either has none. */
+export function skyRatio(material: T.Material | null, scene: T.Scene | null) {
+  const { envMap, envMapIntensity } = material as Surface;
+  if (!envMap || envMap !== scene?.environment || !(scene.environmentIntensity > 0)) return 0;
+  return Math.max(envMapIntensity / scene.environmentIntensity, 0);
+}
+
+export function cameraReflection(material: T.Material, sky: Sky) {
   const m = material as Surface;
-  return !!m.isMeshStandardMaterial && !m.transparent && !ownsEnvironment(m, untracedEnvironment);
+  return !!m.isMeshStandardMaterial && !m.transparent && !ownsEnvironment(m, sky);
 }
 
 // The prepass is another render. Replaying a viewport copy, an application
@@ -210,18 +223,18 @@ export const sharpGloss = 0.4;
 
 /** A see-through surface that takes its reflection from the rays, where they have one. It says nothing about the
  * roughness, which can change without a new shader. */
-export function reflectivePane(material: T.Material, untracedEnvironment: boolean) {
+export function reflectivePane(material: T.Material, sky: Sky) {
   const m = material as Surface;
   return !!m.isMeshStandardMaterial && !m.fragmentNode && !m.lightsNode && m.depthTest && m.colorWrite &&
     (m.transmission > 0 || !!m.transmissionNode || (m.transparent && m.blending === T.NormalBlending)) &&
-    !ownsEnvironment(m, untracedEnvironment);
+    !ownsEnvironment(m, sky);
 }
 
 /** A see-through surface whose indirect light can come from the air around it. */
-export function takesAirLight(material: T.Material, untracedEnvironment: boolean) {
+export function takesAirLight(material: T.Material, sky: Sky) {
   const m = material as Surface & T.MeshPhongMaterial & T.MeshLambertMaterial & T.MeshToonMaterial;
   return (m.isMeshStandardMaterial || m.isMeshPhongMaterial || m.isMeshLambertMaterial || m.isMeshToonMaterial) &&
-    (m.transparent || m.transmission > 0 || !!m.transmissionNode) && !m.fragmentNode && !m.lightsNode && !ownsEnvironment(m, untracedEnvironment);
+    (m.transparent || m.transmission > 0 || !!m.transmissionNode) && !m.fragmentNode && !m.lightsNode && !ownsEnvironment(m, sky);
 }
 
 /** Whether it has sharp spots now, and whether only its pixels can tell where. */
@@ -240,11 +253,11 @@ export type ReflectionInput = "none" | "zero" | "scalar" | "surface" | "fallback
 
 export function reflectionInput(
   material: T.Material,
-  untracedEnvironment = false,
+  sky: Sky = null,
   object?: T.Object3D
 ): ReflectionInput {
   const m = material as Surface;
-  if (!cameraReflection(m, untracedEnvironment) || m.fragmentNode) return "none";
+  if (!cameraReflection(m, sky) || m.fragmentNode) return "none";
   if (m.contextNode && flow(m.contextNode).getOutput) return "none";
   if (!standardVariants(m, object)) return "fallback";
   if (unitRoughness(m)) return "zero";
@@ -334,14 +347,7 @@ function lobes(material: T.Material) {
   return { base: base.mul(weight.oneMinus()), coat: weight.mul(clearcoatRoughness.oneMinus()) };
 }
 
-// Three's EnvironmentNode accumulates the base and clearcoat separately.
-// Both need the traced incident light, before Three evaluates either BRDF.
-// At thin silhouettes keep each lobe's own environment fallback.
-export function replaceRadiance(builder: T.NodeBuilder, incoming: T.Node<"vec3">, coverage?: T.Node<"float">) {
-  mapRadiance(builder, target => coverage ? mix(target, incoming, coverage) : incoming);
-}
-
-/** Change the light a gloss and a clear coat reflect. */
+/** Change the light a gloss and a clear coat reflect, before Three evaluates either BRDF. */
 export function mapRadiance(builder: T.NodeBuilder, change: (incoming: T.Node<"vec3">) => T.Node<"vec3">) {
   for (const target of gatheredRadiance(builder)) target.assign(change(target));
 }

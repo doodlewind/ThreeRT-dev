@@ -47,7 +47,7 @@ import {
 } from "./scene/instances.ts";
 import { ShadowSet } from "./lights/shadow-set.ts";
 import { castsShadow, isDirectLight, isDistant, knownReach, sunOf, type DirectLight as Light } from "./lights/lights.ts";
-import { reflectionInput, reflectivePane, sharpPane, takesAirLight, supportsAlbedo, untracedEnvironment } from "./view/receiver.ts";
+import { reflectionInput, reflectivePane, sharpPane, takesAirLight, supportsAlbedo, tracedSky, type Sky } from "./view/receiver.ts";
 import type { Panes } from "./raster/panes.ts";
 import { type BounceMaterials, missingCoverage } from "./tracing/bounce.ts";
 
@@ -132,7 +132,7 @@ interface CachedOpaquePlan {
   vertexColors: boolean;
   castShadow: boolean;
   receiveShadow: boolean;
-  untracedEnvironment: boolean;
+  sky: Sky;
   reflectionSurface: boolean;
   draw: Drawn;
 }
@@ -190,7 +190,8 @@ interface View extends ScenePrograms {
   velocity?: MeshletVelocity;
   seedVelocity?: boolean;
   rasterPoses?: THREE.Mesh[];
-  untracedEnvironment?: boolean;
+  /** The environment the rays bring. */
+  sky: Sky;
   vertexMotion: boolean;
   pending?: ReadonlySet<number>;
 }
@@ -296,7 +297,7 @@ export class SceneDraws {
     if (!preview) this.input.deformations.begin(scene, camera, clock);
     hits.begin(scene, camera, params, clock);
     if (view.projection?.canSimplify) view.origins = !this.input.reflections?.reuse || hits.textures.reserveOrigin();
-    view.untracedEnvironment = untracedEnvironment(scene, !!params.environment);
+    view.sky = tracedSky(scene, !!params.environment);
     // A shadow proxy is often on a layer the main camera never draws.
     // Defer only those meshes until we know the lights, in either scene order.
     let proxies: THREE.Mesh[] | undefined;
@@ -707,7 +708,7 @@ export class SceneDraws {
       o.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender ||
       o.morphTargetInfluences?.length ||
       (o instanceof THREE.InstancedMesh && o.morphTexture) ||
-      c.untracedEnvironment !== !!view.untracedEnvironment
+      c.sky !== view.sky
     )
       return false;
     const copies = drawInstances(o);
@@ -727,17 +728,17 @@ export class SceneDraws {
   }
 
   /** Whether the camera sees something see-through here that takes light. */
-  private inAir(o: THREE.Mesh, camera: THREE.Camera, { untracedEnvironment }: View) {
-    const lit = (m: THREE.Material) => m.visible && m.opacity > 0 && takesAirLight(m, !!untracedEnvironment);
+  private inAir(o: THREE.Mesh, camera: THREE.Camera, { sky }: View) {
+    const lit = (m: THREE.Material) => m.visible && m.opacity > 0 && takesAirLight(m, sky);
     if (Array.isArray(o.material) ? !o.material.some(lit) : !lit(o.material)) return false;
     return !o.frustumCulled || this.frustum.setFromProjectionMatrix(this.clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
       camera.coordinateSystem, camera.reversedDepth).intersectsObject(o);
   }
 
-  private addPanes({ stats, preview, untracedEnvironment }: View, o: THREE.Mesh, parts: readonly Part[]) {
+  private addPanes({ stats, preview, sky }: View, o: THREE.Mesh, parts: readonly Part[]) {
     const { draws, mapped } = this.panes;
     for (const { material } of parts) {
-      const sharp = reflectivePane(material, !!untracedEnvironment) && sharpPane(material, o);
+      const sharp = reflectivePane(material, sky) && sharpPane(material, o);
       if (!sharp) continue;
       stats.thinReflections = true;
       if (preview) return;
@@ -951,7 +952,7 @@ export class SceneDraws {
         if (albedo && !updates && !this.albedoSurfaces.has(part.material) && supportsAlbedo(part.material, o))
           this.albedoSurfaces.add(part.material);
         if (!this.input.traceReflections) continue;
-        let input = reflectionInput(part.material, view.untracedEnvironment, o);
+        let input = reflectionInput(part.material, view.sky, o);
         if (input === "surface" && updates) input = "fallback";
         if (part.diagnostic) part.diagnostic.reflectionInput = input;
         if (input === "surface") {
@@ -1061,7 +1062,7 @@ export class SceneDraws {
           vertexColors: m.vertexColors,
           castShadow: o.castShadow,
           receiveShadow: o.receiveShadow,
-          untracedEnvironment: !!view.untracedEnvironment,
+          sky: view.sky,
           reflectionSurface,
           draw: { o, owner: o, geometry: o.geometry, mask, parts: [cachedPart], triangles, solid: true },
         });

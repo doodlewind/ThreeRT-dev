@@ -506,6 +506,7 @@ export class VisibilityPass {
       params: preview ? ViewParams.copy(this.params) : this.params,
       inspector: preview ? undefined : this.inspector,
       routed: routesShadows(this.renderer.contextNode),
+      sky: null,
       origins: false,
       vertexMotion: false,
     });

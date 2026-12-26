@@ -80,16 +80,17 @@ test("a pane is changed once when its lights move into a loop",()=>{
 
 test("sharp glass is found by its material alone",()=>{
   const glass={transparent:true,opacity:0.4,roughness:0.1}, texture=new T.Texture();
-  const sheet=(m:T.Material)=>reflectivePane(m,false) ? sharpPane(m) : "none";
+  const sheet=(m:T.Material)=>reflectivePane(m,null) ? sharpPane(m) : "none";
   assert.equal(sheet(new T.MeshStandardMaterial(glass)),"all");
   assert.equal(sheet(new T.MeshPhysicalMaterial({transmission:1,roughness:0.1})),"all","transmission needs no blending");
   assert.equal(sheet(new T.MeshStandardMaterial({...glass,transparent:false})),"none","solid");
   assert.equal(sheet(new T.MeshStandardMaterial({...glass,blending:T.AdditiveBlending})),"none","glow");
   assert.equal(sheet(new T.MeshStandardMaterial({...glass,envMap:texture})),"none","its own environment");
+  assert.ok(reflectivePane(new T.MeshStandardMaterial({...glass,envMap:texture}),texture),"the sky of the scene");
   assert.equal(sheet(new T.MeshBasicMaterial({transparent:true}) as T.Material),"none","unlit");
   // The roughness only decides about the rays, so that a change needs no new shader for the camera.
   const rough=new T.MeshStandardMaterial({...glass,roughness:sharpGloss});
-  assert.ok(reflectivePane(rough,false) && !sharpPane(rough));
+  assert.ok(reflectivePane(rough,null) && !sharpPane(rough));
   assert.equal(sharpPane(new T.MeshStandardMaterial({...glass,opacity:0})),undefined);
   // Where a map tells, each pixel decides.
   for (const maps of [{roughness:1,roughnessMap:texture},{normalMap:texture},{alphaMap:texture},{map:texture}])

@@ -25,6 +25,7 @@ import type { RenderGraph, Resources } from "../graph/graph.ts";
 import { compileVolume, volumeShape } from "../materials/volumes.ts";
 import { inputsWGSL, storageWGSL, surfaceMapMask } from "../materials/inputs.ts";
 import type { ParticleBatch } from "../scene/particles.ts";
+import { ownsEnvironment, skyRatio, tracedSky } from "../view/receiver.ts";
 import { HitNormals } from "../scene/normals.ts";
 import type { EmissionHistory } from "../lights/light-history.ts";
 import { LightLists, type LightResult } from "../lights/light-lists.ts";
@@ -678,7 +679,9 @@ export class BounceMaterials {
     );
     const unsupportedEnv = info.unsupportedEnv = !this.visibilityOnly && (model === "phong" || model === "lambert" || model === "direct") &&
       !!(mat.envMap || fn?.used.includes("envNode"));
-    if (!unsupportedEnv && (mat.envMap as THREE.CubeTexture)?.isCubeTexture && !fn?.used.includes("envNode")) {
+    // A ray that goes on from here finds the sky of the scene by itself.
+    if (!unsupportedEnv && (mat.envMap as THREE.CubeTexture)?.isCubeTexture && !fn?.used.includes("envNode") &&
+        ownsEnvironment(mat, tracedSky(this.frame.scene, true))) {
       props[51] = this.textures.add(mat.envMap);
     }
     storeVec4(props, 52,
@@ -808,7 +811,7 @@ export class BounceMaterials {
     }
     if (info.unsupportedEnv) {
       notes.push(problem("material-feature",info.fn?.used.includes("envNode") ? "envNode" : "envMap"));
-    } else if (mat.envMap) {
+    } else if (mat.envMap && skyRatio(mat, this.frame.scene) !== 1) {
       if ((mat.envMap as THREE.CubeTexture).isCubeTexture) check(mat.envMap, "envMap");
       else notes.push(problem("material-feature", "envMap"));
     }
