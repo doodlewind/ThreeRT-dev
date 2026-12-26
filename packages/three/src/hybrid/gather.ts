@@ -510,7 +510,7 @@ export class SceneDraws {
     // once per layout before choosing opaque versus candidate sections.
     const surface =
       !batch && !issue && (m.positionNode || m.colorNode || m.opacityNode || m.fragmentNode || m.alphaTestNode)
-        ? hits.compileMaterial(m, o.geometry, copies)
+        ? hits.compileMaterial(m, o.geometry, copies, o)
         : undefined;
     const program = m.positionNode ? surface : undefined;
     const discards = !!surface?.fn?.discards;
@@ -533,7 +533,7 @@ export class SceneDraws {
         (!rays.supportsSections && (discards || group >= 0 || needsSections(o.geometry, start, count, traced))
           ? "native-sections"
           : undefined) ??
-        hits.alphaIssue(traced, o.geometry, layer, copies, batch, discards, colorMorph, surface));
+        hits.alphaIssue(traced, o.geometry, layer, copies, batch, discards, colorMorph, surface, o));
     const diagnostic = inspector?.record(effect ?? o, material, group, start, count, reason);
     if (!shadowOnly && !reason && o.receiveShadow && this.input.shadows && !layer && !decal && !transmits(m)) {
       if (typeof shown.receivedShadowNode === "function") diagnostic?.compiled.push("receivedShadowNode");
@@ -561,7 +561,7 @@ export class SceneDraws {
         );
     }
     if (diagnostic && reason === "custom-alpha" && !batch) {
-      const entry = surface ?? hits.compileMaterial(m, o.geometry, copies);
+      const entry = surface ?? hits.compileMaterial(m, o.geometry, copies, o);
       const failed = missingCoverage(entry.result);
       diagnostic.issues[0].slot = failed?.slot;
       diagnostic.issues[0].needs = failed?.needs ?? [entry.failure ?? "camera-only coverage"];
@@ -907,7 +907,7 @@ export class SceneDraws {
     }
     if (mask & 1 && hasCastShadowPos) {
       const same = first.castShadowPositionNode && first.castShadowPositionNode === first.positionNode;
-      const compiled = hits.compileMaterial(first, o.geometry, copies).result;
+      const compiled = hits.compileMaterial(first, o.geometry, copies, o).result;
       const projection = compiled?.shadowVertex;
       const issue = deformationIssue(o, first, projection);
       const placed = !!projection && placedVertex(o, projection);

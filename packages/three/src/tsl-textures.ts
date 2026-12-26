@@ -2,7 +2,23 @@
 // function that takes a texture is given that number there, and what it reads of the texture it reads of the table.
 
 const texture2D = (t: string, uv: string, level: string, offset?: string) =>
-  `mapLevel(${t}, ${uv}${offset ? ` + vec2f(${offset}) / vec2f(mapSize(${t}, u32(${level})))` : ""}, false, ${level})`;
+  `mapLevel(${t}, ${offsetUV(t, uv, level, offset)}, false, ${level})`;
+export const texture3D = (t: string, p: string, level: string, offset?: string | null) =>
+  `sampleField(${t}, ${p}${offset ? ` + vec3f(${offset}) / vec3f(fieldSize(${t}, u32(${level})))` : ""}, ${level})`;
+
+export const isFlat = (t: { isCubeTexture?: boolean; is3DTexture?: boolean; isData3DTexture?: boolean }) =>
+  !t.isCubeTexture && !t.is3DTexture && !t.isData3DTexture;
+
+/** `uv` with an offset in texels of the level. */
+export function offsetUV(t: string, uv: string, level: string, offset?: string | null) {
+  return offset ? `${uv} + vec2f(${offset}) / vec2f(mapSize(${t}, u32(${level})))` : uv;
+}
+
+/** The level that a read with these gradients has. */
+export const gradientLevel = (t: string, dx: string, dy: string) => {
+  const texels = (d: string) => `length((${d}) * vec2f(mapSize(${t}, 0u)))`;
+  return `log2(max(1.0, max(${texels(dx)}, ${texels(dy)})))`;
+};
 
 /** The table's function for each function of WGSL, by the type of the texture. (A hit has no derivatives: level 0.) */
 const READS: Record<string, Record<string, (args: string[]) => string | undefined>> = {
@@ -10,16 +26,13 @@ const READS: Record<string, Record<string, (args: string[]) => string | undefine
     textureSample: ([t, , uv, offset]) => texture2D(t!, uv!, "0.0", offset),
     textureSampleBias: ([t, , uv, bias, offset]) => texture2D(t!, uv!, bias!, offset),
     textureSampleLevel: ([t, , uv, level, offset]) => texture2D(t!, uv!, level!, offset),
-    textureSampleGrad: ([t, , uv, dx, dy, offset]) => {
-      const texels = (d: string) => `length((${d}) * vec2f(mapSize(${t}, 0u)))`;
-      return texture2D(t!, uv!, `log2(max(1.0, max(${texels(dx!)}, ${texels(dy!)})))`, offset);
-    },
+    textureSampleGrad: ([t, , uv, dx, dy, offset]) => texture2D(t!, uv!, gradientLevel(t!, dx!, dy!), offset),
     textureLoad: ([t, texel, level]) => `loadAt(${t}, vec2i(${texel}), u32(${level}))`,
     textureDimensions: ([t, level = "0"]) => `mapSize(${t}, u32(${level}))`,
   },
   texture_3d: {
-    textureSample: ([t, , p, offset]) => (offset ? undefined : `sampleField(${t}, ${p}, 0.0)`),
-    textureSampleLevel: ([t, , p, level, offset]) => (offset ? undefined : `sampleField(${t}, ${p}, ${level})`),
+    textureSample: ([t, , p, offset]) => texture3D(t!, p!, "0.0", offset),
+    textureSampleLevel: ([t, , p, level, offset]) => texture3D(t!, p!, level!, offset),
   },
   texture_cube: {
     textureSample: ([t, , d]) => `cubeAt(${t}, ${d}, 0.0)`,

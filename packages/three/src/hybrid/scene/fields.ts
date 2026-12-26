@@ -57,6 +57,12 @@ export function fieldsWGSL(count:number) {
   return /* wgsl */ `
 ${indices.map(i=>`@group(0) var fieldMap${i}: texture_3d<f32>;
 @group(0) var fieldSampler${i}: sampler;`).join("\n")}
+fn fieldSize(slot:f32, level:u32) -> vec3u {
+  switch u32(-slot) {
+    ${indices.map(i=>`case ${first+i}u: {return textureDimensions(fieldMap${i},min(level,textureNumLevels(fieldMap${i})-1u));}`).join("\n")}
+    default: {return vec3u(1);}
+  }
+}
 fn sampleField(slot:f32, p:vec3f, level:f32) -> vec4f {
   switch u32(-slot) {
     ${indices.map(i=>`case ${first+i}u: {return textureSampleLevel(fieldMap${i},fieldSampler${i},p,level);}`).join("\n")}

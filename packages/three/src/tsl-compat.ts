@@ -95,7 +95,7 @@ const WGSLBuilder = (
 const NodeBuilder: Pick<BuilderContract, "getUniformFromNode"> = Object.getPrototypeOf(WGSLBuilder.prototype);
 export const OverrideContext = (
   THREE as unknown as {
-    OverrideContextNode: new (overrides: Map<Node, Override>, flowNode: Node, shaderStage: string) => Node;
+    OverrideContextNode: new (overrides: Map<Node, Override>, flowNode: Node, shaderStage?: string) => Node;
   }
 ).OverrideContextNode;
 

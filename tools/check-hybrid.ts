@@ -1162,6 +1162,8 @@ if (!log.includes("hardware ray queries: true")) {
   }
   await runFixture("program-names",/program name checks passed/);
   equivalent("names-written","names-direct");
+  await runFixture("local-values",/local value checks passed/);
+  equivalent("local-written","local-direct");
   await runFixture("volume",/volume checks passed/);
   for (const label of ["box","clipped","linear","exp","split","box-split"]) {
     equivalent("volume-"+label,"volume-reference");
