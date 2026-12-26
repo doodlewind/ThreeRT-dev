@@ -71,6 +71,7 @@ star-hop/
 | `assets` | A folder copied as-is. The game reads `assets/level.json` with `fetch("assets/level.json")`. |
 | `icon` | A square PNG, 1024 px. Without one the app uses the ThreeRT mark. |
 | `hosts`, `viewport`, `requires`, `enhances` | Which hosts it is for and what it needs of them: [docs/HOSTS.md](../docs/HOSTS.md). |
+| `hud` | The ways it can show its HUD, and what each needs: [docs/HUD.md](../docs/HUD.md). |
 | `splash` | What shows from launch to the game's first frame. Without it, the ThreeRT mark turns on a dark screen. See [Splash](#splash). |
 | `resolution` | Height of the image the game draws: 540, 720 (default), 900 or 1080. The shell scales it to the screen. |
 | `renderer` | Select `"webgpu"` (default) or `"hybrid"` for downloadable projects. |

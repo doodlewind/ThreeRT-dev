@@ -8,10 +8,19 @@ import type { Size } from "./host.ts";
 /** `fixed`: the page has one size and is scaled as a whole. `dynamic`: it lays itself out for the size it gets, any size where it names no `min` or `max`. */
 export type Viewport = { fixed: Size } | { dynamic: { initial: Size; min?: Size; max?: Size } };
 
+/**
+ * One way to show the game's HUD: its buttons, its readouts, its menus. `needs` is what the host has to have for it,
+ * `ui.html` or `ui.components` and whatever else this way is made for (`display.auxiliary`). Without needs, the game
+ * draws it in its own scene.
+ */
+export interface HudWay { id: string; needs: CapabilityId[] }
+
 export interface HostFields {
   /** Ids of the hosts it is made for. Without them, every host whose contract fits. */
   hosts?: string[];
   viewport?: Viewport;
+  /** The ways it can show its HUD, the one it likes best first. */
+  hud?: HudWay[];
   /** It cannot run without these. */
   requires?: CapabilityId[];
   /** It uses these where they are (`ThreeRT.has`) and does without elsewhere. */
@@ -40,6 +49,12 @@ export const HOST_FIELDS: Record<keyof HostFields, JsonSchema> = {
         type: "object", additionalProperties: false, required: ["initial"], properties: { initial: size, min: size, max: size } } } },
     ],
   },
+  hud: {
+    type: "array", minItems: 1, items: {
+      type: "object", additionalProperties: false, required: ["id", "needs"],
+      properties: { id: { type: "string", pattern: "^[a-z][a-z0-9]*(-[a-z0-9]+)*$", description: "lowercase words with hyphens" }, needs: ids },
+    },
+  },
   requires: ids,
   enhances: ids,
 };
@@ -57,10 +72,11 @@ export function validateHostFields(m: Record<string, unknown>): string[] {
   const problems: string[] = [];
   for (const [key, schema] of Object.entries(HOST_FIELDS)) if (m[key] !== undefined) problems.push(...checkSchema(m[key], schema, "/" + key).map(sentence));
   if (problems.length) return problems;
-  const { requires = [], enhances = [], viewport } = m as HostFields;
+  const { requires = [], enhances = [], hud = [], viewport } = m as HostFields;
+  if (new Set(hud.map(w => w.id)).size < hud.length) problems.push("hud: two ways have the same id");
   for (const id of requires) if (enhances.includes(id)) problems.push(`${id} is in both requires and enhances`);
   // A project that names no host has nobody to define other ids.
-  if (!m.hosts) for (const id of unknownCapabilities([...requires, ...enhances])) problems.push(`${id} is not a capability ThreeRT defines; name the host that has it in hosts`);
+  if (!m.hosts) for (const id of unknownCapabilities([...new Set([...requires, ...enhances, ...hud.flatMap(w => w.needs)])])) problems.push(`${id} is not a capability ThreeRT defines; name the host that has it in hosts`);
   if (viewport && "dynamic" in viewport) {
     const { initial, min = initial, max = initial } = viewport.dynamic;
     if ([0, 1].some(i => min[i] > initial[i] || initial[i] > max[i])) problems.push("viewport.dynamic: initial must lie between min and max");

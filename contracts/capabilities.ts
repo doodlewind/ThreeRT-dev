@@ -28,6 +28,7 @@ export const CAPABILITIES = {
   "display.clear": "where the page's canvas is clear, what lies behind shows",
   "frame.demand": "no work between frames: the host runs the page when it asked for a frame, when a timer is due and when something happened",
   "ui.html": "HTML elements above the canvas are drawn and take input",
+  "ui.components": "a tree of components that a script makes is laid out, drawn in the scene's own frame and takes input, without a document",
 
   // ---- What outlives a frame
   "audio.output": "Web Audio reaches a loudspeaker",

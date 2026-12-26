@@ -1,0 +1,10 @@
+{
+  "format": "threert-host/1",
+  "id": "videocore",
+  "about": "The runtime for VideoCore IV without a GL driver (console/vc4): a CardputerZero, and other boards with a BCM2710.",
+  "platform": "linux",
+  "form": "takeover",
+  "display": { "logicalViewports": [[1280, 720]] },
+  "renderers": ["console"],
+  "capabilities": ["input.touch", "ui.components"]
+}

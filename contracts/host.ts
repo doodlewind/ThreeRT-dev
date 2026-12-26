@@ -22,7 +22,8 @@ export const HOST_FILE = "threert.host.json";
 export const FORMS = ["takeover", "window", "widget", "embedded"] as const;
 export type Form = typeof FORMS[number];
 export const PLATFORMS = ["macos", "windows", "ios", "android", "linux", "web", "any"] as const;
-export const RENDERERS = ["webgpu", "hybrid"] as const;
+/** `console`: a renderer of console/, which has three.js's scenes, materials and TSL and no WebGPU device. */
+export const RENDERERS = ["webgpu", "hybrid", "console"] as const;
 export type HostRenderer = typeof RENDERERS[number];
 /** What WebGPURenderer can do on every host (`rendererRequirements`, android/runtime/platform.ts); more depends on the device, and only "hybrid" has it. */
 export const WEBGPU_FEATURES = ["tsl", "compute", "custom-postfx", "native-scene"] as const;

@@ -249,7 +249,7 @@ export interface TrialSpec {
   telemetry?: TrialTelemetrySpec;
 }
 
-/** Where it can run (`hosts`, `viewport`, `requires`, `enhances`): docs/HOSTS.md. */
+/** Where it can run (`hosts`, `viewport`, `hud`, `requires`, `enhances`): docs/HOSTS.md. */
 export interface ThreeRTManifest extends HostFields {
   $schema?: string;
   schemaVersion?: 1;
@@ -284,8 +284,9 @@ export interface ThreeRTManifest extends HostFields {
   /** The page's markup and styles: an HTML file inside the project (default: an empty page). */
   html?: string;
   /** "webgpu" (default), or "hybrid": three.js WebGPURenderer with ThreeRT's ray-traced
-   * lighting in the desktop clients (webgpu/HYBRID.md); raster where there are no ray queries. */
-  renderer?: "webgpu" | "hybrid" | RendererPreference;
+   * lighting in the desktop clients (webgpu/HYBRID.md); raster where there are no ray queries.
+   * "console": a renderer of console/, on hosts without a WebGPU device. */
+  renderer?: "webgpu" | "hybrid" | "console" | RendererPreference;
   /** Required device features and renderer preferences, independent of the source Web API. */
   rendererRequirements?: RendererPreference;
   /** Ray tracing settings for "hybrid" (packages/three/src/hybrid.ts RayTracingOptions). */
@@ -311,15 +312,15 @@ export const KNOWN_FIELDS: ReadonlySet<string> = new Set([
   "version", "build", "entry", "assets", "icon", "cover", "splash", "resolution", "origin",
   "input", "limits", "controls", "guide", "companion", "quality", "trial", "pgo",
   "description", "root", "html", "renderer", "rendererRequirements", "hybrid", "poster", "web", "package",
-  "license", "hosts", "viewport", "requires", "enhances", "contents",
+  "license", "hosts", "viewport", "hud", "requires", "enhances", "contents",
 ]);
 
 /** A renderer object is shorthand for rendererRequirements. Keep the project's
  * renderer mode and the hosted origin's Web API separate from these constraints. */
 export function rendererRequirements(m: { renderer?: unknown; rendererRequirements?: unknown }): RendererPreference | undefined {
   if (typeof m.renderer === "string") {
-    if (m.renderer !== "webgpu" && m.renderer !== "hybrid") {
-      throw new TypeError('renderer must be "webgpu", "hybrid" or a renderer requirements object');
+    if (m.renderer !== "webgpu" && m.renderer !== "hybrid" && m.renderer !== "console") {
+      throw new TypeError('renderer must be "webgpu", "hybrid", "console" or a renderer requirements object');
     }
   } else if (m.renderer !== undefined) {
     if (m.rendererRequirements !== undefined) throw new TypeError("Specify renderer requirements only once, in renderer or rendererRequirements");

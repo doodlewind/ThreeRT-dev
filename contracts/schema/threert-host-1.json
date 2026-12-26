@@ -108,7 +108,8 @@
       "items": {
         "enum": [
           "webgpu",
-          "hybrid"
+          "hybrid",
+          "console"
         ]
       },
       "minItems": 1,

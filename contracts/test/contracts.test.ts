@@ -47,7 +47,8 @@ test("what the hosts say of memory is what the runtime reports on their systems"
   const [apple, others] = [...read("runtime/crates/system/src/memory.rs").matchAll(/const FEATURES: &\[&str\] = &\[(.*?)\];/g)].map(m => [...m[1].matchAll(/"(\w+)"/g)].map(f => f[1]));
   assert.deepEqual([apple, others], [["footprint", "gpu", "available"], ["footprint", "available"]]);
   const memory = (all: readonly string[] = []) => all.filter(c => c.startsWith("memory."));
-  for (const id of ids) {
+  // A console's runtime is its own (console/), and says nothing of memory.
+  for (const id of ids.filter(id => !host(id).renderers.includes("console"))) {
     const { platform, capabilities, varies } = host(id);
     // A browser tells nothing: packages/three/src/start.ts estimates and counts.
     if (platform === "web") { assert.deepEqual(memory([...capabilities, ...varies ?? []]), ["memory.budget", "memory.held"], id); continue; }
@@ -104,6 +105,32 @@ test("ray tracing falls back to raster, sizes to the nearest one, and what depen
   assert.deepEqual(codes(pad, host("macos-window")), ["input.varies"]);
   assert.deepEqual(codes(pad, host("macos-widget")), ["input.unavailable"]);
   assert.deepEqual(codes({ input: { keyboard: { needs: ["input.pointer"] } } }, host("macos-widget")), []);
+});
+
+test("a HUD is shown in the first way the host has, and a host without one says what is missing", () => {
+  const zero = host("videocore"), page = { id: "page", needs: ["ui.html"] }, standard = { id: "standard", needs: ["ui.components"] }, two = { id: "two-screens", needs: ["ui.html", "display.auxiliary"] };
+  const shown = (m: Resolvable, id: string) => { const r = resolve(m, host(id)); return r.ok ? r.plan.hud : r.diagnostics.filter(d => d.code.startsWith("hud.")).map(d => [d.code, d.path]); };
+  assert.equal(shown({ hud: [page, standard] }, "macos-window"), "page");
+  assert.equal(shown({ renderer: "console", hud: [page, standard] }, "videocore"), "standard");
+  // Drawn by the game in its own scene: it needs nothing.
+  assert.equal(shown({ renderer: "console", hud: [page, { id: "scene", needs: [] }] }, "videocore"), "scene");
+  // A game whose HUD is HTML alone, whether it says so or has markup and says nothing.
+  assert.deepEqual(shown({ renderer: "console", hud: [page] }, "videocore"), [["hud.unavailable", "/hud"]]);
+  assert.deepEqual(shown({ renderer: "console", html: "index.html" }, "videocore"), [["hud.unavailable", "/html"]]);
+  const no = resolve({ renderer: "console", hud: [two, page] }, zero);
+  assert.ok(!no.ok);
+  assert.match(no.diagnostics[0].message, /^videocore has none of its ways to show its HUD \(two-screens needs ui\.html and display\.auxiliary; page needs ui\.html\)\. It draws components: /);
+  assert.deepEqual(codes({ renderer: "console" }, zero), ["hud.undeclared"]);
+  // What depends on the device is chosen there (packages/hud, `way`), and only a project that says so hears of it.
+  assert.deepEqual(codes({ hud: [two, page] }, host("android")), ["hud.varies"]);
+  assert.deepEqual(codes({ html: "index.html" }, host("android")), []);
+  assert.deepEqual(codes({ renderer: "console" }, host("macos-window")), ["renderer.unavailable"]);
+  const bad = (hud: unknown) => validateHostFields({ hud }).join("\n");
+  assert.equal(bad([page, standard]), "");
+  assert.match(bad([]), /at least 1 item/);
+  assert.match(bad([page, page]), /same id/);
+  assert.match(bad([{ id: "page" }]), /needs/);
+  assert.match(bad([{ id: "page", needs: ["ui.pocket"] }]), /ui\.pocket is not a capability/);
 });
 
 test("a dynamic page takes any size it does not limit, and gets one the host has", () => {

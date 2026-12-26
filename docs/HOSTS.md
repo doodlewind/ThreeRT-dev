@@ -38,6 +38,7 @@ The model is PocketJS's, with the same words for the same things:
 | `viewport` | `{ "fixed": [w, h] }`: the page has one size in its own pixels, and the host scales it as a whole. `{ "dynamic": { "initial": [w, h], "min", "max" } }`: it lays itself out for the size it gets, any size where `min` or `max` is left out. Without `viewport`, the host's first size. |
 | `requires` | It cannot run without these. |
 | `enhances` | It uses these where they are and does without elsewhere. Ask in the page: `ThreeRT.has("widget.menu")`. |
+| `hud` | The ways it can show its HUD, each with an `id` and what it `needs`: `ui.html` for a page, `ui.components` for a host without a document. The first that fits is `plan.hud`. [HUD.md](HUD.md) |
 
 `renderer` and `input` mean what they always did ([PROJECTS.md](PROJECTS.md), [android/INPUT.md](../android/INPUT.md)); the
 capabilities a project names in `input` are of the same list.
@@ -156,6 +157,8 @@ nothing else.
   `properties`, `required`, `additionalProperties`, `propertyNames`, `minProperties`, `items`, `minItems`, `maxItems`,
   `uniqueItems`, `minLength`, `maxLength`, `pattern`, `minimum`, `maximum`, `exclusiveMinimum`, `$defs`, `$ref` to
   `#/$defs/…`, and the ones that only describe. Another keyword is an error, not ignored.
+- **`renderers`**: `webgpu` and `hybrid`, or `console` for a runtime that draws three.js scenes without a WebGPU device
+  ([console/](../console/README.md)).
 - `display.dynamicViewport` with `min` and `max`: pages of other sizes, which may change while they run.
 
 The schema of the contract itself is [threert-host-1.json](../contracts/schema/threert-host-1.json). A program for the Mac can
@@ -174,5 +177,6 @@ be built from the same parts as ThreeRT's widgets: [macos/Widget](../macos/Widge
 | `capability.varies` | it is there on some devices only (a note) |
 | `capability.unavailable` | something in `enhances` is not there (a note) |
 | `capability.unknown` | neither ThreeRT nor the host defines the id |
+| `hud.unavailable`, `hud.varies`, `hud.undeclared` | none of the ways to show its HUD work here, or on some devices only (a note), or it does not say how and the host draws no HTML (a note): [HUD.md](HUD.md) |
 | `input.unavailable`, `input.varies` | none of the ways to play it work here, or on some devices only |
 | `section.missing`, `section.invalid` | a field the host asks for is missing or wrong |
