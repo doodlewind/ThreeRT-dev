@@ -53,6 +53,9 @@ pub fn buffer(id: u32) -> Option<wgpu::Buffer> {
             return None;
         }
         let buf = b.buf.clone();
+        if let Some(known) = &b.arguments {
+            known.bound();
+        }
         if st.slab.raster_access(id).is_none() {
             st.history.forget(id);
             st.slab.mark_raster(id, RasterAccess::Shared);
@@ -114,6 +117,7 @@ pub fn insert_buffer(buf: wgpu::Buffer) -> u32 {
         map_write: false,
         map_token: 0.,
         destroyed: false,
+        arguments: None,
     }))
 }
 

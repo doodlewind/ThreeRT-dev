@@ -1713,6 +1713,7 @@ mod tests {
             map_write: false,
             map_token: 0.0,
             destroyed: false,
+            arguments: None,
         })
     }
 

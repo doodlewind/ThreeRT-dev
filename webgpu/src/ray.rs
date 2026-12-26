@@ -1018,6 +1018,7 @@ mod tests {
                 map_write: false,
                 map_token: 0.0,
                 destroyed,
+                arguments: None,
             })
         };
         let pos_ok = slab.insert(make(

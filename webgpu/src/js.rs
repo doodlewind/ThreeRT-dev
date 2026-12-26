@@ -8,6 +8,7 @@ use jsc::{Ctx, NativeResult, TypedArrayType, Value};
 use serde_json::Value as J;
 
 use crate::args;
+use crate::arguments::Arguments;
 use crate::canvas::{Canvas, Config};
 use crate::replay;
 use crate::shader::ShaderSpec;
@@ -709,7 +710,7 @@ fn create_buffer(c: Ctx, a: &[Value]) -> NativeResult {
     }
     let map = if mapped && ok { MapState::Mapped } else { MapState::Unmapped };
     let id = with(|st| {
-        let id = st.slab.insert(Res::Buffer(BufferRes { buf, size, usage, map, map_range: 0..size, map_write: mapped, map_token: 0.0, destroyed: !ok }));
+        let id = st.slab.insert(Res::Buffer(BufferRes { buf, size, usage, map, map_range: 0..size, map_write: mapped, map_token: 0.0, destroyed: !ok, arguments: Arguments::of(usage, size) }));
         st.history.forget(id);
         id
     });
@@ -911,7 +912,12 @@ fn unmap(c: Ctx, a: &[Value]) -> NativeResult {
                             continue;
                         }
                         match b.buf.slice(*off..end).get_mapped_range_mut() {
-                            Ok(mut range) => range.copy_from_slice(data),
+                            Ok(mut range) => {
+                                range.copy_from_slice(data);
+                                if let Some(known) = &b.arguments {
+                                    known.write(*off, data);
+                                }
+                            }
                             Err(e) => gpu::validation(format!("unmap: {e}")),
                         }
                     }

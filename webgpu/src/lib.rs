@@ -57,6 +57,7 @@ use std::time::Duration;
 use jsc::{Ctx, Value};
 
 mod args;
+pub mod arguments;
 mod canvas;
 mod completions;
 pub use completions::idle_until_callback;
@@ -500,6 +501,9 @@ pub(crate) fn encode_writes_slice(
             }
         } else if let Ok(b) = slab.buffer(id) {
             enc.copy_buffer_to_buffer(&staging, base + src as u64, &b.buf, dst, size as u64);
+            if let Some(known) = &b.arguments {
+                known.write(dst, &staging_bytes[src as usize..(src + size) as usize]);
+            }
             stats.upload_ops += 1;
             stats.upload_bytes += size as u64;
         }
@@ -566,7 +570,11 @@ fn flush_inline(st: &mut State, g: &Gpu, end_frame: bool) -> Option<wgpu::Submis
         // nothing deferred: a couple of writes go straight to the queue
         for &(id, dst, src, size) in &st.writes.ops {
             if let Ok(b) = st.slab.buffer(id) {
-                g.queue.write_buffer(&b.buf, dst, &st.writes.staging[src as usize..(src + size) as usize]);
+                let bytes = &st.writes.staging[src as usize..(src + size) as usize];
+                g.queue.write_buffer(&b.buf, dst, bytes);
+                if let Some(known) = &b.arguments {
+                    known.write(dst, bytes);
+                }
                 st.pending_uploads = true;
                 st.stats.upload_ops += 1;
                 st.stats.upload_bytes += size as u64;

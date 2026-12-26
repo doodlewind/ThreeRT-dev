@@ -6,6 +6,8 @@
 use std::sync::Arc;
 use std::ops::Range;
 
+use crate::arguments::Arguments;
+
 pub const INDEX_BITS: u32 = 22;
 const INDEX_MASK: u32 = (1 << INDEX_BITS) - 1;
 const GEN_MASK: u32 = (1 << (32 - INDEX_BITS)) - 1;
@@ -29,6 +31,8 @@ pub struct BufferRes {
     /// token of the pending/current mapAsync (late callbacks of aborted maps are ignored)
     pub map_token: f64,
     pub destroyed: bool,
+    /// for a buffer of draw arguments: what the page wrote into it
+    pub arguments: Option<Arc<Arguments>>,
 }
 
 #[derive(Clone)]
@@ -444,7 +448,7 @@ mod tests {
             });
             Res::Buffer(BufferRes {
                 buf, size: 4, usage, map: MapState::Unmapped, map_range: 0..0,
-                map_write: false, map_token: 0., destroyed: false,
+                map_write: false, map_token: 0., destroyed: false, arguments: None,
             })
         };
         let mut page = Slab::default();

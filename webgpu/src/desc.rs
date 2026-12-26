@@ -399,6 +399,7 @@ impl BindGroupSpec {
             let resource = match r {
                 BgResource::Buffer { id, offset, size } => {
                     let b = slab.buffer(*id)?;
+                    b.arguments.iter().for_each(|known| known.bound());
                     wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &b.buf, offset: *offset, size: size.and_then(wgpu::BufferSize::new) })
                 }
                 BgResource::Object(id) => match slab.get(*id) {
@@ -407,7 +408,10 @@ impl BindGroupSpec {
                     Some(Res::Sampler(s)) => wgpu::BindingResource::Sampler(s),
                     Some(Res::View(ViewRes { view, .. })) => wgpu::BindingResource::TextureView(view),
                     Some(Res::Texture(_)) => wgpu::BindingResource::TextureView(&views.iter().find(|(i, _)| i == id).unwrap().1),
-                    Some(Res::Buffer(b)) => wgpu::BindingResource::Buffer(b.buf.as_entire_buffer_binding()),
+                    Some(Res::Buffer(b)) => {
+                        b.arguments.iter().for_each(|known| known.bound());
+                        wgpu::BindingResource::Buffer(b.buf.as_entire_buffer_binding())
+                    }
                     Some(other) => return Err(format!("binding {binding}: a {} cannot be bound", other.kind())),
                     None => return Err(format!("binding {binding}: invalid or destroyed object id {id}")),
                 },

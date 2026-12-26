@@ -2496,6 +2496,13 @@ native code under `android/native/src` or Java beside `RuntimeSurface`.
   `dmesg` then has "premature free" and "GPU hang detected", and the device is lost: one launch in thirty with the
   city's 4.5 million triangles in view. The driver never makes the buffers smaller, so ten passes, each alone on the
   GPU, grow them past what a game needs before its first frame. That takes 0.35 s.
+- **Indirect draws with their numbers** (`webgpu/src/arguments.rs`, every client). A tile based GPU decides from the
+  size of its draws how to go about a pass. It does not know the size of an indirect draw, and then draws everything
+  straight to memory. On an Adreno 610 (Snapdragon 680, 960 × 540, four samples) 720 indirect draws of 0.46 million
+  triangles in one colour took 35 ms, and 13 ms as ordinary draws. Scripts mostly fill the argument buffers
+  themselves, with what their own culling chose, so the client remembers what `writeBuffer` and mapping at creation put
+  there and encodes `drawIndexedIndirect` as `drawIndexed`. It stays indirect when the buffer is in a bind group (a
+  shader may write to it), after a copy into it, in a render bundle, and with more than one instance.
 - **The GPU's clock** (`clock.rs`, `GpuClock.java`, `gpuClock`). The governor lowers the clock until a frame is late,
   so a page at 30 fps always runs at the edge of its period. Qualcomm's OpenCL has a performance hint that keeps the
   highest clock while a context works: 64 bytes every 20 ms are enough. The page tells about every frame it draws,
