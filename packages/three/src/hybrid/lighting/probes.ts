@@ -180,7 +180,8 @@ fn probeCorners(p: vec2f, offset: vec2f, at: Probe, size: vec2u) -> ProbeCorners
   let grid = probeGrid();
   let coordinate = vec2u(clamp(p - vec2f(probeJitter(params.frame)) + offset, vec2f(0), vec2f(size) - 1.0));
   let tile = min(coordinate / ${spacing}u, grid - 2u);
-  let t = (vec2f(coordinate) - vec2f(tile * ${spacing}u) + 1.0) / ${spacing + 2}.0;
+  // Nothing stands beyond the last probe: what lies there has its light.
+  let t = min((vec2f(coordinate) - vec2f(tile * ${spacing}u) + 1.0) / ${spacing + 2}.0, vec2f(1));
   let area = vec4f((1.0 - t.y) * (1.0 - t.x), (1.0 - t.y) * t.x, t.y * (1.0 - t.x), t.y * t.x);
   var close = vec4f(0);
   var loosely = vec4f(0);

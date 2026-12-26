@@ -187,6 +187,21 @@ async function main() {
     beside.pass.dispose();
   }
 
+  // Beyond the last probes of a view stands no other. An even light is even up to all four edges.
+  {
+    const open = new T.Scene();
+    open.environment = sky;
+    open.environmentIntensity = 0.5;
+    open.add(new T.Mesh(new T.PlaneGeometry(200, 200), new T.MeshStandardMaterial({ color: 0xffffff, roughness: 1 })));
+    const even = setup(open, { shadows: false, diffuseSamples: 8, reflectionSamples: 8 });
+    await even.draw(above, 24);
+    const middle = await read([0.4, 0.4, 0.6, 0.6]);
+    for (const [name, edge] of Object.entries<Box>({ left: [0, 0, 0.05, 1], right: [0.95, 0, 1, 1], top: [0, 0, 1, 0.05], bottom: [0, 0.95, 1, 1] })) {
+      near("at the " + name + " edge", await read(edge), middle, 0.01);
+    }
+    even.pass.dispose();
+  }
+
   // A thin wall keeps the next room dark.
   const rooms = new T.Scene();
   // Walls that take nothing away would add up the least leak for ever.
