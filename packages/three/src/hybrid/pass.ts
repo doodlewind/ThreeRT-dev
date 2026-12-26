@@ -149,13 +149,15 @@ export class VisibilityPass {
     this.renderer = renderer;
     this.device = device;
     this.rays = rays;
-    this.particles = new ParticlePass(renderer, device, a => attributeBuffer(renderer, a, 3));
+    const errorOf = rays.errorOf?.bind(rays);
+    this.particles = new ParticlePass(renderer, device, a => attributeBuffer(renderer, a, 3), errorOf);
     this.deformations = new DeformationPass(
       device,
       renderer,
       a => attributeBuffer(renderer, a, 3),
       t => backend.get(t).texture,
-      rays.vertexInputLimit
+      rays.vertexInputLimit,
+      errorOf
     );
     steadyVelocity(renderer);
     rays.profileHybrid?.(this);
@@ -193,7 +195,7 @@ export class VisibilityPass {
       );
       this.temporal.motion.classifyReflections = plan.classifyReflections;
     }
-    this.pipelines = new VisibilityPipelines(device, rays.prepareShader?.bind(rays));
+    this.pipelines = new VisibilityPipelines(device, rays.prepareShader?.bind(rays), errorOf);
     if ((options.diffuseSamples ?? 0) >= 1 || (options.reflectionSamples ?? 0) >= 1) {
       this.bounce = new BounceMaterials(
         renderer,
@@ -456,9 +458,15 @@ export class VisibilityPass {
         return;
       const features = this.prepareVisibility(hits, stats, plan, attachments.wanted, preview);
       if (!features) return;
-      const variant = this.variant(hits, stats, plan, features, attachments, preview.groups);
+      const compile = async () => {
+        for (;;) {
+          const { key, code } = this.variant(hits, stats, plan, features, attachments, preview.groups);
+          try { return await this.pipelines.compileAsync(key, code); }
+          catch (error) { if (!this.leaveOut(hits)) throw error; }
+        }
+      };
       await Promise.all([
-        this.pipelines.compileAsync(variant.key, variant.code),
+        compile(),
         this.particles.compileAsync(preview.particles),
         this.deformations.compileAsync(preview.vertices),
       ]);
@@ -946,10 +954,21 @@ export class VisibilityPass {
 
   render(scene: THREE.Scene, camera: THREE.Camera, stats: HybridStats): RasterReason | null {
     try {
-      return this.renderFrame(scene, camera, stats);
+      let reason = this.renderFrame(scene, camera, stats);
+      while (reason === "pipeline-error" && this.leaveOut(this.hits)) {
+        Object.assign(stats, emptyStats());
+        this.inspector?.begin();
+        reason = this.renderFrame(scene, camera, stats);
+      }
+      return reason;
     } finally {
       this.draws.abort();
     }
+  }
+
+  // One program that does not compile must not cost the view all of its light.
+  private leaveOut(hits: BounceMaterials) {
+    return this.pipelines.recover(errorOf => hits.leaveOut(errorOf));
   }
 
   private renderFrame(scene: THREE.Scene, camera: THREE.Camera, stats: HybridStats): RasterReason | null {
@@ -998,6 +1017,9 @@ export class VisibilityPass {
           reusePipeline = true;
         }
       }
+    } else if (this.hits.dispatch !== this.current?.dispatch) {
+      const { key, code } = this.variant(this.hits, stats, plan, features);
+      if (!this.pipelines.make(key, code)) return "pipeline-error";
     }
     stats.bounce = !!this.bounce;
     stats.diffuseBounces = this.samplingPlan.bounces;

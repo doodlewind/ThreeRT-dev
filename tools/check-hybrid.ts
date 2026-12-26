@@ -1148,6 +1148,11 @@ if (!log.includes("hardware ray queries: true")) {
     }
     if (mode !== "camera") equivalent(prefix+"sheet",prefix+"sheet-baked");
   }
+  await runFixture("bad-programs",/bad program checks passed/);
+  for (const name of ["unlit","lit","cutout","vertices","shadow","particles","volume","light"]) {
+    for (const path of ["draw","prepared","background"]) equivalent("bad-"+name+"-"+path,"bad-"+name+"-reference");
+  }
+  equivalent("bad-front-draw","bad-front-reference");
   await runFixture("volume",/volume checks passed/);
   for (const label of ["box","clipped","linear","exp","split","box-split"]) {
     equivalent("volume-"+label,"volume-reference");

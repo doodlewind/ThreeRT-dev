@@ -1,7 +1,7 @@
 // Local-space positionNode for the native hybrid pass. A single, tightly
 // packed GPU result drives the visible surface, depth/normal pass and BLAS.
 import * as T from "three/webgpu";
-import { Kernels, Shader, type Bindable, type Kernel } from "../graph/shader.ts";
+import { Kernels, Shader, type Bindable, type ErrorOf, type Kernel } from "../graph/shader.ts";
 import { array, f32, struct, u32, vec4f, vec4u, type View } from "../graph/struct.ts";
 import { InstanceVertices, instanceNormalWGSL, trianglesPerCopy } from "./instance-vertices.ts";
 import { drawInstances } from "./attributes.ts";
@@ -578,7 +578,7 @@ export class DeformationPass {
   private originals = new WeakMap<T.Material,T.Material>();
   private draws = new Map<T.Object3D, Deformed | Map<T.Material,Deformed>>();
   private live: Deformed[] = [];
-  private readonly kernels = new Kernels();
+  private readonly kernels: Kernels;
   private readonly limits = new Map<string,number>();
   private readonly vertexInputLimit?: (shader: string)=>number;
   private readonly layouts = new WeakMap<T.BufferGeometry,WeakMap<Vertex,VertexLayout>>();
@@ -591,8 +591,9 @@ export class DeformationPass {
   dispatched = 0;
 
   constructor(device: GPUDevice, renderer: T.WebGPURenderer, allocate: ReadStorage, texture: (t:T.Texture)=>GPUTexture,
-      vertexInputLimit?: (shader: string)=>number) {
+      vertexInputLimit?: (shader: string)=>number, errorOf?: ErrorOf) {
     this.vertexInputLimit = vertexInputLimit;
+    this.kernels = new Kernels(errorOf);
     this.inputs = new DeformationInputs(!!vertexInputLimit);
     this.renderer = renderer;
     this.texture = texture;
@@ -635,7 +636,7 @@ export class DeformationPass {
   }
 
   async compileAsync(programs: Map<string,()=>Shader>) {
-    await Promise.all(Array.from(programs,([key,shader])=>this.kernels.use(key,shader).compileAsync(this.device)));
+    await Promise.all(Array.from(programs,([key,shader])=>this.kernels.make(key,shader,this.device)?.compileAsync(this.device)));
   }
 
   private morphOnly?: Vertex;
@@ -740,6 +741,8 @@ export class DeformationPass {
         count*stride*4 > max || corners*4 > max || total*resultWidth*4 > max || words*4 > max ||
         copies*(16+width*4)*4 > max ||
         Math.max(total, corners/3) > 64*limits.maxComputeWorkgroupsPerDimension) return;
+    const kernel = this.kernels.make(variant,()=>this.shader(vertex,layout),this.device);
+    if (!kernel) return;
     let group = this.entries.get(g);
     if (!group) this.entries.set(g, group = new Map());
     const source = vertex.perObject === false && !copies && !pose ? m : owner;
@@ -777,7 +780,6 @@ export class DeformationPass {
         this.bytes += bytes;
         if (bytes) d.changed = true;
       }
-      const kernel = this.kernels.get(variant) ?? this.kernels.add(variant,this.shader(vertex,layout));
       const before = this.inputs.bytes;
       const rest = this.inputs.rest(this.device,g,extras);
       this.bytes += this.inputs.bytes-before +

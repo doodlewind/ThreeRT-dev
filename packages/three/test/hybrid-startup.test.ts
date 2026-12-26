@@ -200,6 +200,8 @@ test("a failed background job is reported once and an explicit retry can recover
   assert.equal(draw(), "pipeline-error");
   assert.equal(draw(), "pipeline-error");
   assert.equal(attempts, 1);
+  // Nothing that could be left out is to blame.
+  for (let i = 0; i < 2; i++) assert.equal(cache.recover(() => assert.fail("asked")), false);
   assert.equal(logged.mock.callCount(), 1);
   failed = false;
   await cache.compileAsync("new", () => program("fixed"));
@@ -210,6 +212,40 @@ test("a failed background job is reported once and an explicit retry can recover
   cache.dispose();
   await new Promise<void>(done => setImmediate(done));
   assert.equal(logged.mock.callCount(), 1);
+});
+
+test("a view that does not compile is written again without what is to blame", async () => {
+  let error: string | null = null;
+  const device = {
+    ...layouts,
+    createShaderModule(shader: { code: string }) {
+      if (nameOf(shader).startsWith("bad")) error ??= nameOf(shader);
+      return {};
+    },
+    createComputePipeline: () => ({}),
+  } as unknown as GPUDevice;
+  const errorOf = (make: () => void) => { error = null; make(); return error; };
+  const prepareShader = async (shader: { code: string }) => {
+    if (nameOf(shader).startsWith("bad")) throw new Error(nameOf(shader));
+    return {} as GPUShaderModule;
+  };
+  // A frame needs it now, or it is prepared ahead.
+  for (const ahead of [false, true]) {
+    const cache = new VisibilityPipelines(device, prepareShader, errorOf);
+    let names = ["good", "bad"];
+    const view = () => names.map((name, i) => ({ ...program(name)[0], label: "effect " + i }));
+    if (ahead) await assert.rejects(cache.compileAsync("view", view), /^Error: bad$/);
+    else assert.equal(cache.make("view", view), false);
+    assert.equal(cache.make("view", () => assert.fail("tried again")), false);
+    assert.ok(cache.recover(errorOf => {
+      assert.equal(errorOf(), "bad");
+      names = ["good", "fine"];
+      return errorOf() === null;
+    }));
+    assert.ok(cache.make("rest", view));
+    assert.equal(cache.use("rest", () => assert.fail("written twice")).source, "render");
+    cache.dispose();
+  }
 });
 
 test("secondary filters change bindings without duplicating the material graph or copying direct maps", () => {
