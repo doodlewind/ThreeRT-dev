@@ -217,6 +217,9 @@ interface View extends ScenePrograms {
   rasterPoses?: THREE.Mesh[];
   /** The environment the rays bring. */
   sky: Sky;
+  /** The camera can see sharp glass or water, and anything see-through that takes light. */
+  glass: boolean;
+  air: boolean;
   vertexMotion: boolean;
   pending?: ReadonlySet<number>;
 }
@@ -377,7 +380,7 @@ export class SceneDraws {
         if ((this.input.shadows || this.input.bounce) && castsShadow(o)) lights.push(o);
         if (isDistant(o)) sun = sunOf(sun, o);
       }
-      if (!stats.lightVolume && this.input.bounce && o instanceof THREE.Mesh) stats.lightVolume = this.inAir(o, camera, view);
+      if (!view.air && this.input.bounce && o instanceof THREE.Mesh) view.air = this.inAir(o, camera, view);
       if (o instanceof THREE.Mesh && o.material instanceof THREE.VolumeNodeMaterial) {
         const m = o.material;
         if (!m.visible) return;
@@ -773,13 +776,13 @@ export class SceneDraws {
       camera.coordinateSystem, camera.reversedDepth).intersectsObject(o);
   }
 
-  private addPanes({ stats, preview, sky }: View, o: THREE.Mesh, parts: readonly Part[]) {
+  private addPanes(view: View, o: THREE.Mesh, parts: readonly Part[]) {
     const { draws, mapped } = this.panes;
     for (const { material } of parts) {
-      const sharp = reflectivePane(material, sky) && sharpPane(material, o);
+      const sharp = reflectivePane(material, view.sky) && sharpPane(material, o);
       if (!sharp) continue;
-      stats.thinReflections = true;
-      if (preview) return;
+      view.glass = true;
+      if (view.preview) return;
       const selected = draws.get(o);
       if (selected) selected.add(material);
       else draws.set(o, new Set([material]));

@@ -1,25 +1,24 @@
 /// <reference types="@webgpu/types" />
 import { raysWGSL, shadowQuery } from "../materials/alpha.ts";
 import { counterWGSL } from "../view/counters.ts";
-import type { RenderGraph, Resources } from "../graph/graph.ts";
+import type { Resources } from "../graph/graph.ts";
 import type { HybridStats } from "../settings/options.ts";
 import { lightPastWGSL, previousPoseWGSL } from "./history.ts";
 import { historyWGSL } from "./history-filter.ts";
 import { pixelsWGSL } from "../view/pixels.ts";
-import { radianceWGSL } from "./radiance.ts";
+import { RadianceCache, radianceWGSL } from "./radiance.ts";
 import { directionsWGSL } from "./directions.ts";
-import type { Kernel } from "../graph/shader.ts";
-import type { ViewProgram } from "../view/program.ts";
+import type { Feature, FeatureSetup, FeatureView } from "../view/feature.ts";
+import type { EffectShader, FeatureSwitches, ViewProgram } from "../view/program.ts";
+import type { ViewRecording } from "../view/recording.ts";
 import { leavesProxy, rayOriginWGSL } from "./shadows.ts";
-import { surfaceWorld, worldBytes, worldEntries, WorldProbes, worldTraceWGSL, worldWGSL, type WorldEntry } from "./world-probes.ts";
+import { surfaceWorld, worldBytes, worldPasses, WorldProbes, worldTraceWGSL, worldWGSL } from "./world-probes.ts";
 
 // Diffuse light from probes on the visible surfaces. A probe stands on one
 // pixel of every 16×16 and sends 64 rays over the sphere, more of them where
 // light came from in the last frame. Probes share their light with those
 // beside them direction by direction, and a pixel takes the light that falls on
 // its own normal from the four around it.
-// This table and the one of the world probes, and the movement of what a ray hits.
-export const probeBuffers = 3;
 const spacing = 16;
 const resolution = 8;
 const texels = resolution * resolution;
@@ -27,12 +26,12 @@ const extraSamples = 8;
 // In this order. The world probes come between the places of the probes and
 // their rays, which end where the light of the world probes takes over.
 const steps = [
-  ["placeProbes", "tiles"], ["markProbes", "samples"], ["spawnProbes", "samples"], ["settleProbes", 1],
-  ["surveyProbes", "probes"], ["traceProbes", "probes"],
-  ["filterProbes0", "probes"], ["filterProbes1", "probes"], ["filterProbes2", "probes"], ["sumProbes", "probes"],
+  ["placeProbes", "tiles", "probe places"], ["markProbes", "samples", "probe gaps"], ["spawnProbes", "samples", "added probes"],
+  ["settleProbes", 1, "probe count"], ["surveyProbes", "probes", "probe lobes"], ["traceProbes", "probes", "probe rays"],
+  ["filterProbes0", "probes", "probe filter 1"], ["filterProbes1", "probes", "probe filter 2"], ["filterProbes2", "probes", "probe filter 3"],
+  ["sumProbes", "probes", "probe irradiance"],
 ] as const;
-export type ProbeEntry = typeof steps[number][0] | WorldEntry<"World">;
-export const probeEntries = [...steps.map(step => step[0]), ...worldEntries(surfaceWorld)] as ProbeEntry[];
+const passes = Object.fromEntries(steps.map(([name, , label]) => [name, label])) as Record<typeof steps[number][0], string>;
 const headBytes = 48;
 const slotBytes = 2 * 32 + 7 * 16 + 4 * texels * 8 + 4 * (2 + extraSamples + 9 + 2 + 3);
 // A pixel lies between the probes of four tiles, so there are two each way at least.
@@ -40,25 +39,44 @@ const tilesOf = (width: number, height: number) => Math.max(Math.ceil(width / sp
 
 const bytesOf = (width: number, height: number) => headBytes + Math.ceil(tilesOf(width, height) * 1.5) * slotBytes;
 
-export class ScreenProbes {
+export class ScreenProbes implements Feature {
+  /** This table and the one of the world probes, and the movement of what a ray hits. */
+  static readonly tables = 3;
+
+  static create({ device, options, plan, diffuse }: FeatureSetup) {
+    return diffuse && options.screenProbes !== false ? new ScreenProbes(device, plan.grid.diffuse === 1) : undefined;
+  }
+
+  static shaders(view: ViewProgram): EffectShader[] {
+    return [{ label: "probes", code: probeRaysWGSL(view), passes: { ...passes, ...worldPasses(surfaceWorld) } }];
+  }
+
   private readonly device: GPUDevice;
+  /** Every pixel would have rays without them. */
+  private readonly full: boolean;
   private readonly world: WorldProbes;
   private buffer?: GPUBuffer;
   private indirect?: GPUBuffer;
 
-  constructor(device: GPUDevice) {
+  constructor(device: GPUDevice, full: boolean) {
     this.device = device;
+    this.full = full;
     this.world = new WorldProbes(device, surfaceWorld);
   }
 
-  blocker(buffers: number, limits: GPUSupportedLimits, width: number, height: number): HybridStats["screenProbesReason"] {
-    const bytes = Math.max(worldBytes, bytesOf(width, height));
-    return buffers + probeBuffers > limits.maxStorageBuffersPerShaderStage ||
-      bytes > limits.maxStorageBufferBindingSize || bytes > limits.maxBufferSize ? "storage-limit" : null;
+  wanted() { return true; }
+
+  /** They are a denoiser too. A joint provider does better with the rays of each receiver, unless they need our own
+   * expansion first. */
+  allowed({ joint, buffers, repair, limits, width, height, stats }: FeatureView, { radianceCache }: FeatureSwitches) {
+    const fits = buffers + Number(repair) + RadianceCache.tables + ScreenProbes.tables <= limits.maxStorageBuffersPerShaderStage &&
+      Math.max(worldBytes, bytesOf(width, height)) <= Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize);
+    stats.screenProbesReason = joint && this.full ? "joint-denoiser" : !radianceCache ? "radiance-cache" : fits ? null : "storage-limit";
+    return !stats.screenProbesReason;
   }
 
   /** The tables, with what the last frame left in them. */
-  tables(graph: RenderGraph, width: number, height: number) {
+  begin({ graph, width, height }: ViewRecording) {
     // Half as many again can be added where the even ones miss a surface.
     const size = bytesOf(width, height);
     if (this.buffer?.size !== size) {
@@ -70,28 +88,26 @@ export class ScreenProbes {
     return { probeTable: graph.import("screen probes", this.buffer), worldTable: this.world.table(graph) };
   }
 
-  record(graph: RenderGraph, scene: object, kernels: Partial<Record<ProbeEntry, Kernel>>, resources: Resources & ReturnType<ScreenProbes["tables"]>,
-    width: number, height: number) {
-    const tiles = tilesOf(width, height), { probeTable } = resources;
+  record(view: ViewRecording, resources: Resources & ReturnType<ScreenProbes["begin"]>) {
+    const { graph } = view, kernels = view.kernels<typeof passes>(), tiles = tilesOf(view.width, view.height), { probeTable } = resources;
     const count = graph.import("probe count", this.indirect!);
     graph.addClear(probeTable, 0, 16);
     for (const [name, size] of steps) {
-      const kernel = kernels[name]!;
+      const kernel = kernels[name];
       // Indirect arguments must not alias a writable storage binding.
       if (name === "surveyProbes") graph.addBufferCopy(probeTable, 0, count, 12);
-      if (name === "traceProbes") this.world.record(graph, scene, kernels, resources, visit => graph.addDispatchIndirect(visit, resources, count));
+      if (name === "traceProbes") this.world.record(view, resources, visit => graph.addDispatchIndirect(visit, resources, count));
       if (size === "probes") graph.addDispatchIndirect(kernel, resources, count);
       else graph.addDispatch(kernel, resources, size === "tiles" ? Math.ceil(tiles / 64) : size === "samples" ? Math.ceil(tiles * extraSamples / 64) : size);
     }
   }
 
-  invalidate() {
-    this.world.invalidate();
-  }
+  // The probes on the surfaces keep their light with the pixels.
+  rest() { this.world.invalidate(); }
+  invalidate() { this.world.invalidate(); }
+  lightJumped() { this.world.invalidate(); }
 
-  get bytes() {
-    return (this.buffer?.size ?? 0) + this.world.bytes;
-  }
+  report(stats: HybridStats) { stats.screenProbeBytes = (this.buffer?.size ?? 0) + this.world.bytes; }
 
   dispose() {
     this.buffer?.destroy();
@@ -658,7 +674,7 @@ fn traceProbes(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_in
 `;
 
 /** The probes on the screen and in the world: where they stand, their rays, and what they share of their light. */
-export const probeRaysWGSL = (view: ViewProgram) => /* wgsl */ `
+const probeRaysWGSL = (view: ViewProgram) => /* wgsl */ `
 ${raysWGSL(view.paths!("probes"), shadowQuery(!!view.coverage, view.tinted))}
 ${pixelsWGSL(view)}
 ${lightPastWGSL}

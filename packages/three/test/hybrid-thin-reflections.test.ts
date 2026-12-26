@@ -74,7 +74,7 @@ test("a pane is changed once when its lights move into a loop",()=>{
   assert.equal(filtered,1,"one filter");
   assert.equal(code.match(/\bradiance = mix\( nodeVar\d+, radiance, /g)?.length,1,"one tint");
   assert.equal(code.match(/\bradiance = \( mix\( radiance, /g)?.length,1,"one exchange");
-  setup.panes.dispose();
+  setup.panes?.dispose();
   lighting.dispose();
 });
 

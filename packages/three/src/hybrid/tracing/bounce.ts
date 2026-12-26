@@ -190,8 +190,6 @@ export class BounceMaterials {
   shaderKey = "";
   // Rays read the radiance cache and fill it.
   sharesRadiance = false;
-  // Diffuse light comes from probes instead of a ray per receiver.
-  usesProbes = false;
   private program = "";
   dispatch?: SurfaceDispatch;
   uploadBytes = 0;

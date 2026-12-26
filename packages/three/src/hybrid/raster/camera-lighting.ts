@@ -74,7 +74,7 @@ export interface CameraLightingSetup {
   /** The diffuse and the specular light. */
   outputs: readonly THREE.Texture[];
   fog?: VolumetricFog;
-  panes: PaneReflections;
+  panes?: PaneReflections;
   air?: LightVolume;
   skyTint: SkyTint;
   media: HitMedia;
@@ -253,7 +253,7 @@ export class CameraLighting {
           const sky = skyOf(b, frame.environment), carries = frame.environment && carriesMap(b.material);
           const pane = frame.glass && reflectivePane(b.material, sky), airy = frame.air && takesAirLight(b.material, sky);
           if (pane || airy) keepStrength(b, () => {
-            if (pane) panes.light(b, grid.reflection === 2, specularVisibility);
+            if (pane) panes!.light(b, grid.reflection === 2, specularVisibility);
             // The last one comes first, so that a ray counts for more.
             if (airy) air!.light(b, diffuseVisibility, specularVisibility);
           });

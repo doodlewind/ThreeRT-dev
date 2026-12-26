@@ -5,12 +5,14 @@ import { raysWGSL, shadowQuery } from "../materials/alpha.ts";
 import type { Resources } from "../graph/graph.ts";
 import { lightWalkWGSL } from "../lights/light-grid.ts";
 import { lightListsWGSL } from "../lights/light-table.ts";
+import type { HybridStats } from "../settings/options.ts";
+import type { Feature, FeatureScene, FeatureSetup, FeatureView } from "../view/feature.ts";
 import { pixelsWGSL } from "../view/pixels.ts";
-import type { ViewProgram } from "../view/program.ts";
+import type { EffectShader, FeatureSwitches, ViewProgram } from "../view/program.ts";
 import type { ViewRecording } from "../view/recording.ts";
 import type { ViewParams } from "../view/view.ts";
 import { cellShiftWGSL, cellsWGSL, type CellPlan } from "./cells.ts";
-import { airLightWGSL } from "./light-volume.ts";
+import { airLightWGSL, type AirPasses } from "./light-volume.ts";
 
 // The scene's fog, lit by the scene. Cells fill the view up to some distance. Each of them has the light that it turns
 // towards the camera: of every lamp and the sun, with a shadow ray each, and of the surroundings from the light volume.
@@ -23,8 +25,20 @@ const end = 60;
 const plan: CellPlan = { slices: 64, octave: 32, depth: end / 3 }, { slices, octave, depth } = plan;
 /** The mean cosine of the angle by which fog turns the light. */
 const anisotropy = 0.2;
+const passes = { lightFog: "fog light", sumFog: "fog sum" };
 
-export class VolumetricFog {
+export class VolumetricFog implements Feature {
+  static create({ device, options, diffuse }: FeatureSetup) {
+    return options.volumetricFog && diffuse ? new VolumetricFog(device) : undefined;
+  }
+
+  static shaders(view: ViewProgram): EffectShader[] {
+    return [
+      { label: "fog", code: fogRaysWGSL(view), passes: { lightFog: passes.lightFog } },
+      { label: "fog sum", code: fogSumWGSL(view), passes: { sumFog: passes.sumFog } },
+    ];
+  }
+
   private readonly device: GPUDevice;
   /** The light of the cells in this frame and in the last one. */
   private cells: GPUTexture[] = [];
@@ -48,8 +62,12 @@ export class VolumetricFog {
     this.sum.generateMipmaps = false;
   }
 
+  wanted({ fog, scene }: FeatureScene) { return fog && !scene.fogNode; }
+  /** The light of the surroundings comes from there. */
+  allowed(_: FeatureView, { lightVolume }: FeatureSwitches) { return lightVolume; }
+
   record(view: ViewRecording, resources: Resources, params: ViewParams) {
-    const { graph, batch } = view;
+    const { graph } = view, { measureCells, lightFog, sumFog } = view.kernels<typeof passes & AirPasses>();
     const width = Math.ceil(view.width / cell), height = Math.ceil(view.height / cell);
     const { image } = this.sum as unknown as { image: { width: number; height: number; depth: number } };
     if (image.width !== width || image.height !== height || !this.cells.length) {
@@ -66,16 +84,19 @@ export class VolumetricFog {
     this.filled.value = linearFog ? THREE.MathUtils.smoothstep(far, fogStart, fogEnd) : 1 - Math.exp(-((fogDensity * far) ** 2));
 
     const cellDepth = graph.createTexture({ name: "depth of fog cells", width, height, format: "r32float" });
-    graph.addDispatch(batch.measureCells!, { ...resources, cellDepthOut: cellDepth }, width, height);
+    graph.addDispatch(measureCells, { ...resources, cellDepthOut: cellDepth }, width, height);
     const [now, last] = [this.turn, 1 - this.turn].map(i => graph.import("light in fog", this.cells[i]!));
-    graph.addDispatch(batch.lightFog!, { ...resources, cellDepth, volumeSampler: this.sampler, fogPast: last, fogOut: now },
+    graph.addDispatch(lightFog, { ...resources, cellDepth, volumeSampler: this.sampler, fogPast: last, fogOut: now },
       Math.ceil(width / 4), Math.ceil(height / 4), slices / 4);
-    graph.addDispatch(batch.sumFog!, { ...resources, cellDepth, fogLight: now, fogOut: view.import("fog in front", this.sum) },
+    graph.addDispatch(sumFog, { ...resources, cellDepth, fogLight: now, fogOut: view.import("fog in front", this.sum) },
       Math.ceil(width / 8), Math.ceil(height / 8));
     this.turn = 1 - this.turn;
   }
 
-  /** The light starts over, or nothing needs it now. */
+  rest() { this.invalidate(); }
+  /** The average of the last frames takes the change in by itself, in some 20 of them. */
+  lightJumped() {}
+
   invalidate() {
     this.cells.forEach(texture => texture.destroy());
     this.cells = [];
@@ -114,9 +135,9 @@ export class VolumetricFog {
     return positionView.z.negate().sub(this.start);
   }
 
-  get bytes() {
+  report(stats: HybridStats) {
     const { width, height } = (this.sum as unknown as { image: { width: number; height: number } }).image;
-    return this.cells.length ? width * height * slices * 24 : 0;
+    stats.volumetricFogBytes = this.cells.length ? width * height * slices * 24 : 0;
   }
 
   dispose() {
@@ -239,7 +260,7 @@ fn sumFog(@builtin(global_invocation_id) id: vec3u) {
 }
 `;
 
-export const fogRaysWGSL = (view: ViewProgram) => /* wgsl */ `
+const fogRaysWGSL = (view: ViewProgram) => /* wgsl */ `
 ${raysWGSL(view.coverage, shadowQuery(!!view.coverage, view.tinted))}
 ${pixelsWGSL(view)}
 ${lightListsWGSL}
@@ -248,7 +269,7 @@ ${cellsWGSL(plan)}
 ${fogWGSL}
 `;
 
-export const fogSumWGSL = (view: ViewProgram) => /* wgsl */ `
+const fogSumWGSL = (view: ViewProgram) => /* wgsl */ `
 ${pixelsWGSL(view)}
 ${cellsWGSL(plan)}
 ${sumWGSL}

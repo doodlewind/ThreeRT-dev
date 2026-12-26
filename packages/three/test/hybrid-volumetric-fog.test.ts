@@ -27,7 +27,7 @@ test("rays and cells know the fog of the scene", () => {
 });
 
 test("only a view that lights its fog has the passes for it", () => {
-  const base = { paths: () => "// test", motion: true, radianceCache: true, probes: true, lightVolume: true };
+  const base = { paths: () => "// test", motion: true, radianceCache: true, screenProbes: true, lightVolume: true };
   const { fog: rays, "fog sum": sum, ...others } = shadersOf({ ...base, volumetricFog: true });
   assert.ok(rays!.includes("fn lightFog(") && sum!.includes("fn sumFog("));
   assert.deepEqual(others, shadersOf(base));

@@ -1,9 +1,8 @@
 /// <reference types="@webgpu/types" />
 
 import type { PipelineSource } from "./settings/options.ts";
-import { passLabels, type Batch, type Entry } from "./view/program.ts";
+import type { Batch, EffectShader } from "./view/program.ts";
 import { Shader, type Kernel } from "./graph/shader.ts";
-import type { EffectShader } from "./view-shaders.ts";
 import type { RayScene } from "../three-compat.ts";
 
 type Source = () => EffectShader[];
@@ -31,13 +30,13 @@ export class VisibilityPipelines {
   // Views mostly differ in a few of their effects. Every other one keeps its shader, with the pipelines it has.
   private program(effects: EffectShader[]): Program {
     const ready = [this.active?.program, this.next?.result, ...this.recent.values()];
-    const shaders = new Map<string, Shader>(), batch: Partial<Record<Entry, Kernel>> = {};
-    for (const { label, code, entries } of effects) {
-      const shader = ready.map(program => program?.shaders.get(code)).find(Boolean) ?? new Shader(label, code);
+    const shaders = new Map<string, Shader>(), batch: Record<string, Kernel> = {};
+    for (const { label, code, passes } of effects) {
+      const shader = ready.map(program => program?.shaders.get(code)).find(Boolean) ?? new Shader("ThreeRT " + label, code);
       shaders.set(code, shader);
-      for (const name of entries) batch[name] = shader.kernel(name, "ThreeRT " + passLabels[name]);
+      for (const name in passes) batch[name] = shader.kernel(name, "ThreeRT " + passes[name]);
     }
-    return { batch: batch as Batch, shaders };
+    return { batch: batch as unknown as Batch, shaders };
   }
 
   async compileAsync(key: string, code: Source) {

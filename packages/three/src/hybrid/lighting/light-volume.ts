@@ -3,16 +3,18 @@ import * as THREE from "three/webgpu";
 import { cameraNear, cameraViewMatrix, clearcoatNormalView, clearcoatRoughness, int, mix, normalView, normalWorld, positionView, positionViewDirection, roughness, screenUV, texture3D, uniform, vec3 } from "three/tsl";
 import { raysWGSL, shadowQuery } from "../materials/alpha.ts";
 import { counterWGSL } from "../view/counters.ts";
-import type { Handle, RenderGraph, Resources } from "../graph/graph.ts";
+import type { Handle, Resources } from "../graph/graph.ts";
+import type { HybridStats } from "../settings/options.ts";
+import type { Feature, FeatureScene, FeatureSetup, FeatureView } from "../view/feature.ts";
 import { pixelsWGSL } from "../view/pixels.ts";
-import type { Entry, ViewProgram } from "../view/program.ts";
+import type { EffectShader, FeatureSwitches, ViewProgram } from "../view/program.ts";
 import { gatheredRadiance } from "../view/receiver.ts";
 import type { ViewRecording } from "../view/recording.ts";
 import type { Builder } from "../../three-compat.ts";
 import { cellShiftWGSL, cellsWGSL, type CellPlan } from "./cells.ts";
 import { directionsWGSL } from "./directions.ts";
 import { radianceWGSL } from "./radiance.ts";
-import { WorldProbes, worldEntries, worldTraceWGSL, worldWGSL, type WorldPlan } from "./world-probes.ts";
+import { worldPasses, WorldProbes, worldTraceWGSL, worldWGSL, type WorldPlan } from "./world-probes.ts";
 
 // The light in the air, for everything that the camera sees through: glass, water and smoke. A grid of cells fills the
 // view, finer near the camera. Every cell that is not hidden sends nine short rays over the sphere. They end where the
@@ -28,10 +30,26 @@ const airWorld: WorldPlan = {
   name: "Air", levels: 3, grid: 24, extent: 25, resolution: 8, capacity: 1 << 14, probesPerFrame: 100, maxTraces: 2752,
   sphere: 10, guided: false,
 };
-export const airRayEntries = [...worldEntries(airWorld), "lightCells"] as Entry[];
-export const airCellEntries: Entry[] = ["measureCells", "blurCellsX", "blurCellsY", "blurCellsZ", "gatherCells"];
+const rayPasses = { ...worldPasses(airWorld), lightCells: "cell rays" };
+const cellPasses = {
+  measureCells: "cell depth", blurCellsX: "cell filter 1", blurCellsY: "cell filter 2", blurCellsZ: "cell filter 3", gatherCells: "cell light",
+};
+export type AirPasses = typeof rayPasses & typeof cellPasses;
 
-export class LightVolume {
+export class LightVolume implements Feature {
+  static readonly stays = "resting";
+
+  static create({ device, options, plan, diffuse }: FeatureSetup) {
+    return diffuse && options.lightVolume !== false ? new LightVolume(device, 32 * plan.grid.diffuse) : undefined;
+  }
+
+  static shaders(view: ViewProgram): EffectShader[] {
+    return [
+      { label: "light volume", code: airCellsWGSL(view), passes: cellPasses },
+      { label: "light volume rays", code: airRaysWGSL(view), passes: rayPasses },
+    ];
+  }
+
   private readonly device: GPUDevice;
   /** Pixels along a side of a cell. */
   private readonly cell: number;
@@ -51,9 +69,17 @@ export class LightVolume {
     this.world = new WorldProbes(device, airWorld);
   }
 
+  /** The fog takes the light of its surroundings from here. */
+  wanted({ air }: FeatureScene, { volumetricFog }: FeatureSwitches) { return air || volumetricFog; }
+
+  /** Its rays have no other table of their own than that of its probes. */
+  allowed({ buffers, limits }: FeatureView, { radianceCache }: FeatureSwitches) {
+    return buffers + Number(radianceCache) < limits.maxStorageBuffersPerShaderStage;
+  }
+
   /** Returns what a shader with `airLight` reads. */
   record(view: ViewRecording, resources: Resources): Resources {
-    const { graph, batch, scene } = view;
+    const { graph } = view, kernels = view.kernels<AirPasses>();
     const width = Math.ceil(view.width / this.cell), height = Math.ceil(view.height / this.cell);
     const { image } = this.ambient as unknown as { image: { width: number; height: number; depth: number } };
     if (image.width !== width || image.height !== height || image.depth !== slices) {
@@ -68,20 +94,20 @@ export class LightVolume {
       size: [width, height, slices], usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }));
     const [ambientPast, alongPast] = this.past.map(texture => graph.import("last light in the air", texture));
     const cellDepth = graph.createTexture({ name: "depth of cells", width, height, format: "r32float" });
-    graph.addDispatch(batch.measureCells!, { ...resources, cellDepthOut: cellDepth }, width, height);
+    graph.addDispatch(kernels.measureCells, { ...resources, cellDepthOut: cellDepth }, width, height);
 
     const table: Resources & { worldTable: Handle<GPUBuffer> } = { ...resources, cellDepth, worldTable: this.world.table(graph) };
-    this.world.record(graph, scene, batch, table, mark =>
+    this.world.record(view, table, mark =>
       graph.addDispatch(mark, table, Math.ceil(width / 4), Math.ceil(height / 4), Math.ceil(slices / 4)));
     const rays = { width: width * directions, height: height * directions };
     let light: Handle<GPUTexture> | undefined;
     for (const name of ["lightCells", "blurCellsX", "blurCellsY", "blurCellsZ"] as const) {
       const next = graph.createTexture({ name: "rays of cells", ...rays, layers: slices, format: "rgba16float" });
-      graph.addDispatch(batch[name]!, { ...table, cellRays: light, cellRaysOut: next }, Math.ceil(rays.width / 8), Math.ceil(rays.height / 8), slices);
+      graph.addDispatch(kernels[name], { ...table, cellRays: light, cellRaysOut: next }, Math.ceil(rays.width / 8), Math.ceil(rays.height / 8), slices);
       light = next;
     }
     const ambient = view.import("light in the air", this.ambient), along = view.import("direction of the light in the air", this.along);
-    graph.addDispatch(batch.gatherCells!, { ...table, cellRays: light, ambientPast, alongPast, volumeSampler: this.sampler, ambientOut: ambient, alongOut: along },
+    graph.addDispatch(kernels.gatherCells, { ...table, cellRays: light, ambientPast, alongPast, volumeSampler: this.sampler, ambientOut: ambient, alongOut: along },
       Math.ceil(width / 4), Math.ceil(height / 4), Math.ceil(slices / 4));
     graph.addTextureCopy(ambient, ambientPast!);
     graph.addTextureCopy(along, alongPast!);
@@ -101,7 +127,7 @@ export class LightVolume {
   }
 
   /** The light from afar starts over, and what the cells had goes over into it. */
-  renewDistance() { this.world.invalidate(); }
+  lightJumped() { this.world.invalidate(); }
 
   private forget() {
     this.past?.forEach(texture => texture.destroy());
@@ -138,9 +164,9 @@ export class LightVolume {
     };
   }
 
-  get bytes() {
+  report(stats: HybridStats) {
     const { width, height, depth } = (this.ambient as unknown as { image: { width: number; height: number; depth: number } }).image;
-    return this.world.bytes + width * height * depth * 32;
+    stats.lightVolumeBytes = this.world.bytes + width * height * depth * 32;
   }
 
   dispose() {
@@ -316,7 +342,7 @@ fn gatherCells(@builtin(global_invocation_id) id: vec3u) {
 }
 `;
 
-export const airRaysWGSL = (view: ViewProgram) => /* wgsl */ `
+const airRaysWGSL = (view: ViewProgram) => /* wgsl */ `
 ${raysWGSL(view.paths!("probes"), shadowQuery(!!view.coverage, view.tinted))}
 ${pixelsWGSL(view)}
 ${view.counters ? counterWGSL : ""}
@@ -328,7 +354,7 @@ ${airWGSL}
 ${rayWGSL}
 `;
 
-export const airCellsWGSL = (view: ViewProgram) => /* wgsl */ `
+const airCellsWGSL = (view: ViewProgram) => /* wgsl */ `
 ${pixelsWGSL(view)}
 ${directionsWGSL(true)}
 ${airWGSL}

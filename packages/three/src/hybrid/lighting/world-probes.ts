@@ -1,6 +1,7 @@
 /// <reference types="@webgpu/types" />
 import type { Handle, RenderGraph, Resources } from "../graph/graph.ts";
 import type { Kernel } from "../graph/shader.ts";
+import type { ViewRecording } from "../view/recording.ts";
 
 // Distant light from probes on grids in the world. Each grid is twice as wide
 // as the one inside it, and they surround the camera. Only the probes that
@@ -35,8 +36,13 @@ export const surfaceWorld: WorldPlan = {
 const idleFrames = 8;
 const nearby = 40; // full resolution within this many metres
 const buckets = 16;
-const passes = ["mark", "keep", "seat", "rank", "pick", "spread", "split", "trace", "filter"] as const;
-type Pass = typeof passes[number];
+/** In this order. Their labels have the name of the plan. */
+const passes = {
+  mark: "# probe places", keep: "kept # probes", seat: "new # probes", rank: "# probe budget", pick: "# probe turns", spread: "# probe lobes",
+  split: "# probe tiles", trace: "# probe rays", filter: "# probe filter",
+};
+type Pass = keyof typeof passes;
+const order = Object.keys(passes) as Pass[];
 
 function sizesOf({ levels, grid, resolution, capacity, maxTraces, guided }: WorldPlan) {
   const cells = grid ** 3 * levels, texels = resolution * resolution, headBytes = 64 + buckets * 4 + cells * 4;
@@ -45,9 +51,11 @@ function sizesOf({ levels, grid, resolution, capacity, maxTraces, guided }: Worl
 }
 export const worldBytes = sizesOf(surfaceWorld).bytes;
 
-export type WorldEntry<Name extends WorldPlan["name"] = WorldPlan["name"]> = `${Pass}${Name}`;
-export const worldEntries = <P extends WorldPlan>({ name, guided }: P) =>
-  passes.filter(pass => guided || (pass !== "spread" && pass !== "split")).map(pass => `${pass}${name}` as WorldEntry<P["name"]>);
+export type WorldPass = `${Pass}${WorldPlan["name"]}`;
+export function worldPasses({ name, guided }: WorldPlan) {
+  const used = order.filter(pass => guided || (pass !== "spread" && pass !== "split"));
+  return Object.fromEntries(used.map(pass => [pass + name, passes[pass].replace("#", name.toLowerCase())])) as Record<WorldPass, string>;
+}
 
 export class WorldProbes {
   private readonly device: GPUDevice;
@@ -69,8 +77,8 @@ export class WorldProbes {
   }
 
   /** `visit` runs a pass for everyone who asks for probes. */
-  record(graph: RenderGraph, scene: object, kernels: Partial<Record<WorldEntry, Kernel>>, resources: Resources & { worldTable: Handle<GPUBuffer> },
-    visit: (kernel: Kernel) => void) {
+  record(view: ViewRecording, resources: Resources & { worldTable: Handle<GPUBuffer> }, visit: (kernel: Kernel) => void) {
+    const { graph, scene } = view, kernels: Partial<Record<WorldPass, Kernel>> = view.batch as object;
     const { plan } = this, { name, capacity, maxTraces, guided } = plan, { cells, headBytes } = sizesOf(plan), { worldTable } = resources;
     this.indirect ??= this.device.createBuffer({ size: 32, usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST });
     // The groups of rays where some directions matter more, and after it those of all directions.
@@ -79,7 +87,7 @@ export class WorldProbes {
     else graph.addClear(worldTable);
     this.world = scene;
     const groups = { keep: capacity / 64, seat: cells / 64, rank: 1, pick: capacity / 64, split: maxTraces / 64 };
-    for (const pass of passes) {
+    for (const pass of order) {
       const kernel = kernels[`${pass}${name}`];
       if (!kernel) continue;
       // Indirect arguments must not alias a writable storage binding.

@@ -5,6 +5,8 @@ import { float, vec4 } from "three/tsl";
 import type { RenderGraph } from "../src/hybrid/graph/graph.ts";
 import { RadianceCache, radianceBytes } from "../src/hybrid/lighting/radiance.ts";
 import { TemporalFilter } from "../src/hybrid/lighting/temporal.ts";
+import { emptyStats } from "../src/hybrid/settings/options.ts";
+import type { FeatureView } from "../src/hybrid/view/feature.ts";
 import { MotionTable } from "../src/hybrid/view/motion.ts";
 import { ViewParams } from "../src/hybrid/view/view.ts";
 import { shadersOf } from "./view-program.ts";
@@ -18,12 +20,19 @@ test("the cache needs a history, a free binding and space for the whole table", 
     maxBufferSize: radianceBytes,
     maxStorageBufferBindingSize: radianceBytes,
   } as GPUSupportedLimits;
-  assert.equal(cache.blocker(true, 7, limits), null);
-  assert.equal(cache.blocker(true, 8, limits), "storage-limit");
+  const reason = (view: Partial<FeatureView>) => {
+    const stats = emptyStats();
+    const on = cache.allowed({ temporal: true, buffers: 7, repair: false, limits, stats, ...view } as FeatureView);
+    assert.equal(on, !stats.radianceCacheReason);
+    return stats.radianceCacheReason;
+  };
+  assert.equal(reason({}), null);
+  assert.equal(reason({ buffers: 8 }), "storage-limit");
+  assert.equal(reason({ repair: true }), "storage-limit");
   for (const key of ["maxStorageBufferBindingSize", "maxBufferSize"] as const) {
-    assert.equal(cache.blocker(true, 7, { ...limits, [key]: radianceBytes - 1 }), "storage-limit");
+    assert.equal(reason({ limits: { ...limits, [key]: radianceBytes - 1 } }), "storage-limit");
   }
-  assert.equal(cache.blocker(false, 7, limits), "temporal-required");
+  assert.equal(reason({ temporal: false }), "temporal-required");
 });
 
 test("cells are cleared for a new scene and once after each reset", () => {
@@ -31,12 +40,12 @@ test("cells are cleared for a new scene and once after each reset", () => {
   let clears = 0;
   const graph = { import: () => ({}), addClear: () => { clears++; } } as unknown as RenderGraph;
   const scene = new T.Scene(), other = new T.Scene();
-  for (let i = 0; i < 3; i++) cache.begin(graph, scene);
+  for (let i = 0; i < 3; i++) cache.begin({ graph, scene });
   assert.equal(clears, 1);
   cache.invalidate();
-  for (let i = 0; i < 3; i++) cache.begin(graph, scene);
+  for (let i = 0; i < 3; i++) cache.begin({ graph, scene });
   assert.equal(clears, 2);
-  for (let i = 0; i < 3; i++) cache.begin(graph, other);
+  for (let i = 0; i < 3; i++) cache.begin({ graph, scene: other });
   assert.equal(clears, 3);
 });
 

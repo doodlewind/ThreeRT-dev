@@ -3,14 +3,27 @@ import type { RayProbe } from "./counters.ts";
 import type { RayGrid, RaySampling } from "../settings/options.ts";
 import type { Kernel } from "../graph/shader.ts";
 
-/** The switches of the visibility shaders. Together they are the key of a view's program, the options that its text
- * is written with, and what decides its passes. What never changes within a renderer is not a switch. */
-export interface VisibilityVariant {
-  sampling: RaySampling;
+/** The switch of every feature (feature.ts). Its class decides it. */
+export interface FeatureSwitches {
+  /** Ambient occlusion with rays in a few cells, which the resolve spreads. */
+  interleavedAO: boolean;
+  /** Sharp glass and water have reflections of their own. */
+  thinReflections: boolean;
   /** Traced surfaces share their light. */
   radianceCache: boolean;
   /** The diffuse light comes from probes. */
-  probes: boolean;
+  screenProbes: boolean;
+  /** See-through surfaces take their indirect light from cells in the air. */
+  lightVolume: boolean;
+  /** The fog of the scene has the light in the air for its color. */
+  volumetricFog: boolean;
+}
+export type FeatureName = keyof FeatureSwitches;
+
+/** The switches of the visibility shaders. Together they are the key of a view's program, the options that its text
+ * is written with, and what decides its passes. What never changes within a renderer is not a switch. */
+export interface VisibilityVariant extends FeatureSwitches {
+  sampling: RaySampling;
   /** Without probes, the history blurs the new diffuse light over its neighbours. */
   filterIrradiance: boolean;
   /** Reflections have a history of their own. */
@@ -23,11 +36,6 @@ export interface VisibilityVariant {
   materialBinning: boolean;
   /** Reflections follow the normal map and the roughness of each pixel. */
   guide: boolean;
-  thinReflections: boolean;
-  /** See-through surfaces take their indirect light from cells in the air. */
-  lightVolume: boolean;
-  /** The fog of the scene has the light in the air for its color. */
-  volumetricFog: boolean;
   /** Shadows have a layer with the color for each light. */
   colored: boolean;
   /** Transparent surfaces tint the shadow rays. */
@@ -40,8 +48,6 @@ export interface VisibilityVariant {
   deformed: boolean;
   /** Ambient occlusion with rays in every shadow cell. */
   occlusion: boolean;
-  /** Ambient occlusion with rays in a few cells, which the resolve spreads. */
-  interleavedAO: boolean;
   /** The interleaved ray also brings light back. */
   interleavedGI: boolean;
   /** Cut-outs are tested in a second dispatch. */
@@ -72,7 +78,14 @@ export interface ViewProgram extends VisibilityVariant {
 /** How a view makes each signal, or nothing where it has none. One that was made in another way is no history for it. */
 export interface SignalSources { occlusion?: string; diffuse?: string; reflections?: string }
 
-/** Every pass that the shaders of a view can have, by the name of its function. */
+/** The shader of one effect. Its passes have labels, by the names of their functions. */
+export interface EffectShader {
+  label: string;
+  code: string;
+  passes: Readonly<Record<string, string>>;
+}
+
+/** The passes of the view itself. Those of a feature stand in its class. */
 export const passLabels = {
   traceShadows: "shadows",
   traceOcclusion: "occlusion",
@@ -89,51 +102,7 @@ export const passLabels = {
   groupHits: "group hits",
   shadeHits: "shade hits",
   indirectLight: "indirect light",
-  resolveRadiance: "radiance resolve",
-  chooseCells: "radiance choice",
-  gatherLight: "radiance rays",
-  shareRows: "radiance rows",
-  shareColumns: "radiance columns",
-  placeProbes: "probe places",
-  markProbes: "probe gaps",
-  spawnProbes: "added probes",
-  settleProbes: "probe count",
-  surveyProbes: "probe lobes",
-  markWorld: "world probe places",
-  keepWorld: "kept world probes",
-  seatWorld: "new world probes",
-  rankWorld: "world probe budget",
-  pickWorld: "world probe turns",
-  spreadWorld: "world probe lobes",
-  splitWorld: "world probe tiles",
-  traceWorld: "world probe rays",
-  filterWorld: "world probe filter",
-  traceProbes: "probe rays",
-  filterProbes0: "probe filter 1",
-  filterProbes1: "probe filter 2",
-  filterProbes2: "probe filter 3",
-  sumProbes: "probe irradiance",
-  measureCells: "cell depth",
-  markAir: "air probe places",
-  keepAir: "kept air probes",
-  seatAir: "new air probes",
-  rankAir: "air probe budget",
-  pickAir: "air probe turns",
-  traceAir: "air probe rays",
-  filterAir: "air probe filter",
-  lightCells: "cell rays",
-  blurCellsX: "cell filter 1",
-  blurCellsY: "cell filter 2",
-  blurCellsZ: "cell filter 3",
-  gatherCells: "cell light",
-  lightFog: "fog light",
-  sumFog: "fog sum",
-  occlude: "ambient occlusion",
-  widenRows: "light rows",
-  widenColumns: "light columns",
   testCutouts: "cutouts",
-  thinHorizontal: "thin reflection horizontal",
-  thinVertical: "thin reflection vertical",
 } as const;
 export type Entry = keyof typeof passLabels;
 export const hitEntries = ["traceHits", "hitOffsets", "groupHits", "shadeHits"] as const;

@@ -3,8 +3,7 @@ import test from "node:test";
 import { planRayGrid } from "../src/hybrid/settings/options.ts";
 import * as THREE from "three/webgpu";
 import { VisibilityPipelines } from "../src/hybrid/pipelines.ts";
-import type { Entry } from "../src/hybrid/view/program.ts";
-import type { EffectShader } from "../src/hybrid/view-shaders.ts";
+import type { EffectShader, Entry } from "../src/hybrid/view/program.ts";
 import { HitTextures } from "../src/hybrid/scene/surface.ts";
 import { BounceMaterials } from "../src/hybrid/tracing/bounce.ts";
 import { ViewParams } from "../src/hybrid/view/view.ts";
@@ -14,7 +13,8 @@ Object.assign(globalThis, { GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4
 /** A shader that has nothing but its name and its entry points. */
 const program = (name: string, ...others: Entry[]) => {
   const entries: Entry[] = ["traceShadows", ...others];
-  return [{ label: "ThreeRT test", entries, code: `// ${name}\n` + entries.map(entry => `@compute @workgroup_size(1) fn ${entry}() {}`).join("\n") }];
+  const code = `// ${name}\n` + entries.map(entry => `@compute @workgroup_size(1) fn ${entry}() {}`).join("\n");
+  return [{ label: "test", code, passes: Object.fromEntries(entries.map(entry => [entry, entry])) }];
 };
 const nameOf = ({ code }: { code: string }) => /\/\/ (.*)/.exec(code)![1];
 const layouts = { createBindGroupLayout: () => ({}), createPipelineLayout: () => ({}) };
@@ -59,7 +59,7 @@ test("a view that changes one effect keeps the shaders and pipelines of the othe
     createComputePipelineAsync: async ({ compute }: GPUComputePipelineDescriptor) => { pipelines.push(compute.entryPoint!); return {}; },
   } as unknown as GPUDevice;
   const effect = (name: string, entry: Entry): EffectShader =>
-    ({ label: "ThreeRT " + name, code: `// ${name}\nfn ${entry}() {}`, entries: [entry] });
+    ({ label: name, code: `// ${name}\nfn ${entry}() {}`, passes: { [entry]: entry } });
   const view = (...rays: string[]) => () => [effect("shadows", "traceShadows"), ...rays.map(name => effect(name, "indirectLight"))];
   const cache = new VisibilityPipelines(device);
   const first = cache.use("first", view("soft")).batch;
