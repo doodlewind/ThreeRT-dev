@@ -2,7 +2,7 @@
 // of the scene. The traced view has them in a loop (../lights/light-loop.ts), which needs what
 // that view knows of the depth. Without it a hall with two hundred lamps took 2.6 s a frame on an Apple M5, and kept
 // NVIDIA's compiler busy for minutes. There three.js's own clusters take over: only the lamps that reach a surface.
-import { type Light, Lighting, type Object3D, type WebGPURenderer } from "three/webgpu";
+import { type Camera, type Light, Lighting, type Object3D, type WebGPURenderer } from "three/webgpu";
 import { ClusteredLighting } from "three/addons/lighting/ClusteredLighting.js";
 import ClusteredLightsNode from "three/addons/tsl/lighting/ClusteredLightsNode.js";
 
@@ -12,12 +12,24 @@ const MOST = 1024, TILE = 32, SLICES = 24, IN_ONE = 48;
 
 const local = (o: Object3D) => "isPointLight" in o || "isSpotLight" in o;
 
+/** What three.js keeps to itself. */
+type Inside = { _isClusteredLight(light: Light): boolean; _updateLightsTexture(camera: Camera): void; clusteredLights: Light[] };
+const inside = ClusteredLightsNode.prototype as unknown as Inside;
+
 class Lamps extends ClusteredLightsNode {
   shadows = () => false;
 
+  /** A lamp that is switched off is in no cluster: by day no surface asks for it. The programs stay the same. */
+  _updateLightsTexture(camera: Camera) {
+    const own = this as unknown as Inside, all = own.clusteredLights;
+    own.clusteredLights = all.filter(light => light.intensity > 0);
+    try { inside._updateLightsTexture.call(this, camera); }
+    finally { own.clusteredLights = all; }
+  }
+
   /** three.js leaves out lamps with shadows. Without shadow maps they are lamps like any other. */
   _isClusteredLight(light: Light): boolean {
-    const own = (ClusteredLightsNode.prototype as unknown as { _isClusteredLight(light: Light): boolean })._isClusteredLight;
+    const own = inside._isClusteredLight;
     if (!light.castShadow || this.shadows()) return own.call(this, light);
     light.castShadow = false;
     try { return own.call(this, light); }
@@ -66,9 +78,9 @@ export class RasterLamps {
 }
 
 const installed = new WeakMap<WebGPURenderer, RasterLamps>();
-/** Draws the main view without rays. The clusters go with the renderer. */
-export function drawLamps(renderer: WebGPURenderer, scene: Object3D, draw: () => void) {
+/** Draws the main view without rays, or begins to compile it. The clusters go with the renderer. */
+export function drawLamps<R>(renderer: WebGPURenderer, scene: Object3D, draw: () => R): R {
   let lamps = installed.get(renderer);
   if (!lamps) installed.set(renderer, lamps = new RasterLamps(renderer));
-  lamps.draw(scene, draw);
+  return lamps.draw(scene, draw);
 }

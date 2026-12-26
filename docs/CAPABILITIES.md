@@ -30,6 +30,9 @@ installed desktop app).
    - `path` (`paradigm: "path-tracing"`, `priority: 100`): hardware ray queries, physical GI, OIDN, MetalFX / DLSS.
    - `webgpu` (`paradigm: "raster"`, `priority: 80`): standard `THREE.WebGPURenderer` + TSL node materials, NPR / toon, custom post-FX.
    - `rsx` (`paradigm: "raster"`, `priority: 50`): PS3 RSX NV40 + 6× Cell SPU (FP16 HDR, Bayer LOD cross-fade, async SPU MLAA, VRAM slab streaming).
+     Its host for compiled apps (`console/ps3/native`) also traces mirrors, reflections and ambient
+     light on the SPUs. That is not something an app selects or detects: the same scene and shaders get
+     traced or drawn pictures, whichever the renderer can make (`console/README.md`, *Ray tracing on the SPUs*).
    - `gxm` (`paradigm: "raster"`, `priority: 40`): PS Vita SGX543MP4+ + 3× Cortex-A9.
    - `pica` (`paradigm: "raster"`, `priority: 30`): Old 3DS PICA200 fixed-function TEV + stereoscopic 3D.
 

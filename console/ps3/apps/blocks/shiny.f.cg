@@ -1,0 +1,2 @@
+#define SHINY
+#include "block.f.cg"

@@ -199,6 +199,7 @@ export const instanceNormalWGSL = /* wgsl */ `
 fn placedNormal(m: mat4x4f, n: vec3f) -> vec3f {
   let basis = mat3x3f(m[0].xyz,m[1].xyz,m[2].xyz);
   let squares = vec3f(dot(basis[0],basis[0]),dot(basis[1],basis[1]),dot(basis[2],basis[2]));
-  return basis * (n / max(squares,vec3f(1e-20)));
+  let normal = basis * (n / max(squares,vec3f(1e-20)));
+  return normal * inverseSqrt(max(dot(normal,normal),1e-20));
 }
 `;

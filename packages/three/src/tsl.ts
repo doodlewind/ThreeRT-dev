@@ -43,7 +43,15 @@ import { T, buildFailure, type Flow, type Node } from "./tsl-compat.ts";
 import { HitBuilder, block, fnv1a, type BindingReads } from "./tsl-builder.ts";
 import { paramsOf } from "./tsl-bindings.ts";
 import { ownNames } from "./tsl-names.ts";
-import { ATTRIBUTES, TO_ENGINE_UV, POINT_PLACE, expression, hitInputs, quadPosition } from "./tsl-inputs.ts";
+import {
+  ATTRIBUTES,
+  GeometryRead,
+  TO_ENGINE_UV,
+  POINT_PLACE,
+  expression,
+  hitInputs,
+  quadPosition,
+} from "./tsl-inputs.ts";
 import { ColorCheck, SurfaceOutputs } from "./tsl-overrides.ts";
 import {
   PLACEMENT,
@@ -288,12 +296,7 @@ function surfaceAttributes(builder: HitBuilder, on: NodeMaterialContext) {
   const instanced: CompiledNodeMaterial["instanced"] = [];
   const named = new Map<string, Node>();
   const getAttribute = (name: string): Node => {
-    // Placement reads the original mesh, e.g. a billboard corner before
-    // the instance's rotation and translation. Use its barycentric value.
-    if (builder.replaying && !builder.carries && (name === "position" || name === "normal")) {
-      const original = builder.extra(name);
-      if (original) return original;
-    }
+    if (on.hybrid && !builder.carries && (name === "position" || name === "normal")) return new GeometryRead(name);
     // (Where a point of a `THREE.Points` is in its object's space: the particle's centre taken back, not carried.)
     if (on.hybrid && builder.carries) {
       if (builder.vertices) {

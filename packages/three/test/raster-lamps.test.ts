@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three/webgpu";
+import { compileHybridView } from "../src/hybrid.ts";
 import { RasterLamps } from "../src/hybrid/raster/lamps.ts";
 
 function hall(lamps: number, shadows = false) {
@@ -52,4 +53,41 @@ test("a lamp's shadow keeps it out of the clusters only where there are shadow m
     assert.equal(node.clusteredLights.length, maps ? 0 : 20);
     assert(lights.every(l => l.castShadow));
   }
+});
+
+test("a lamp that is off is in no cluster, and comes back with its light", () => {
+  const { renderer, lamps } = make(), scene = hall(30), lights = scene.children as THREE.PointLight[];
+  for (const l of lights) (l as unknown as { _lightNode: unknown })._lightNode = THREE.PointLightNode;
+  const node = lamps.draw(scene, () => renderer.lighting.getNode(scene).setLights(lights)) as unknown as {
+    clusteredLights: THREE.Light[]; _updateLightsTexture(camera: THREE.Camera): void;
+  };
+  const camera = new THREE.PerspectiveCamera(), seen: number[] = [];
+  const base = Object.getPrototypeOf(Object.getPrototypeOf(node)) as { _updateLightsTexture(camera: THREE.Camera): void };
+  const own = base._updateLightsTexture;
+  base._updateLightsTexture = function (this: typeof node) { seen.push(this.clusteredLights.length); };
+  try {
+    node._updateLightsTexture(camera);
+    lights.slice(0, 12).forEach(l => { l.intensity = 0; });
+    node._updateLightsTexture(camera);
+    lights.forEach(l => { l.intensity = 1; });
+    node._updateLightsTexture(camera);
+  } finally { base._updateLightsTexture = own; }
+  assert.deepEqual(seen, [30, 18, 30]);
+  assert.equal(node.clusteredLights.length, 30, "the programs are made for all of them");
+});
+
+test("what is compiled ahead has the lighting its frames will have", async () => {
+  const { renderer, own } = make(), scene = hall(30), camera = new THREE.PerspectiveCamera();
+  const used = async (traced: boolean, target: THREE.RenderTarget | null = null) => {
+    let lighting: unknown;
+    const view = { traces: () => traced, prepareAsync: async () => {} };
+    Object.assign(renderer, { getRenderTarget: () => target });
+    await compileHybridView(renderer as unknown as THREE.WebGPURenderer, [scene, camera],
+      async () => { lighting = renderer.lighting; }, () => view);
+    assert.equal(renderer.lighting, own);
+    return lighting;
+  };
+  assert.notEqual(await used(false), own);
+  assert.equal(await used(true), own, "rays read the lamps themselves");
+  assert.equal(await used(false, new THREE.RenderTarget(8, 8)), own, "not the main view");
 });

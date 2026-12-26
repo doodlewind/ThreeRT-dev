@@ -22,7 +22,7 @@ ${reflectionGuide}
 ${shownWGSL}
 ${historyCoordinates}
 ${skyMotionWGSL}
-${reflectionFootprint(true,true)}
+${reflectionFootprint(true)}
 
 fn red(q: vec2i, delta: vec2f) -> f32 {
   return previousReflection(vec2f(q)+delta,q,textureLoad(previousSpecular,q,0)).r;
@@ -45,13 +45,12 @@ fn check() {
   result[3] = red(vec2i(0,1),vec2f(0.49,0));
   result[4] = red(vec2i(2,0),vec2f(0.49,0));
   result[5] = red(vec2i(0,0),vec2f(0.4,0.25));
-  result[6] = materialSupport(vec2i(0),vec2u(4,2),textureLoad(oldGuide,vec2i(0),0),109u << 8u);
 
   // Orthographic view. A shift of 0.025 in device depth is 4 pixels
   // along Z, but still in the same plane with normal (4, 0, 1).
   params.previousWorldFromClip = mat4x4f(x,y,vec4f(0,0,-10,0),vec4f(0,0,0,1));
-  result[7] = red(vec2i(0,0),vec2f(0.49,0));
-  result[8] = red(vec2i(2,1),vec2f(0.49,0));
+  result[6] = red(vec2i(0,0),vec2f(0.49,0));
+  result[7] = red(vec2i(2,1),vec2f(0.49,0));
 
   // The centre ray of a 9x9 view. Neither camera's translation nor
   // opposite quarter-pixel jitters should contribute to sky motion.
@@ -68,16 +67,16 @@ fn check() {
   params.worldFromClip = mat4x4f(right,up,-eye,origin+vec4f(j,j,-1,0));
   params.previousClipFromWorld = mat4x4f(right,up,vec4f(-j,-j,-1,-1),shift);
   let stationary = skyVelocity(vec2i(4),vec2u(9));
-  result[9] = stationary.x;
-  result[10] = stationary.y;
+  result[8] = stationary.x;
+  result[9] = stationary.y;
   // Turn left and up. The old coordinate moves left and up in image space.
   params.jitter = vec2f(0);
   params.previousJitter = vec2f(0);
   params.worldFromClip[3] = origin+vec4f(normalize(vec3f(-0.25,0.5,-1)),0);
   params.previousClipFromWorld[2] = vec4f(0,0,-1,-1);
   let rotated = skyVelocity(vec2i(4),vec2u(9));
-  result[11] = rotated.x;
-  result[12] = rotated.y;
+  result[10] = rotated.x;
+  result[11] = rotated.y;
 }
 `).kernel("check");
 
@@ -103,7 +102,7 @@ async function main() {
   device.queue.writeTexture({ texture: light }, radiance, { bytesPerRow: 32 }, size);
 
   // For the diagonal footprint discard only the right tap (weight 0.3).
-  const expected = [25, 8, 0, 0.49, 0.49, 0.1 / 0.7, 0, 0, 0.49, 0, 0, -1.125, -2.25];
+  const expected = [25, 8, 0, 0.49, 0.49, 0.1 / 0.7, 0, 0.49, 0, 0, -1.125, -2.25];
   const bytes = expected.length * 4;
   const output = device.createBuffer({ size: bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
   const read = device.createBuffer({ size: bytes, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });

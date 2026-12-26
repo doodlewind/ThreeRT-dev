@@ -163,6 +163,8 @@ struct Page {
     cores: Option<crate::cores::Cores>,
     began: Option<Instant>,
     frame_number: u64,
+    /// The refresh the last picture was made for.
+    shown_at: i64,
     zero: i64,
     last: f64,
     paused: Vec<u32>,
@@ -181,6 +183,7 @@ impl Drop for Page {
         trace::stage("reset");
         rt::reset_page();
         let _ = webgpu::take_known_stats();
+        crate::stats::end();
         trace::stage("drop");
     }
 }
@@ -255,6 +258,7 @@ impl Page {
             cores,
             began: None,
             frame_number: 0,
+            shown_at: 0,
             zero,
             last: 0.0,
             paused: vec![],
@@ -354,11 +358,13 @@ impl Page {
             vsync.saturating_sub(self.zero) as f64 / 1e6
         };
         self.last = stamp.min(rt::page_now()).max(self.last);
+        crate::stats::before();
         let c = self.guest.ctx()?;
         advance(c, self.last)?;
         self.guest.advance_ui()?;
         let finish = Instant::now();
         let js_acquire = surface.take_acquire_time();
+        crate::stats::drawn();
         let deadline = if desired_ns > vsync
             && desired_ns <= vsync.saturating_add(100_000_000)
             && desired_ns > monotonic_ns()
@@ -404,6 +410,14 @@ impl Page {
         }
         crate::clock::frame();
         self.began = Some(start);
+        let interval = (vsync > 0 && self.shown_at > 0 && vsync > self.shown_at)
+            .then(|| std::time::Duration::from_nanos((vsync - self.shown_at) as u64));
+        if presented { self.shown_at = vsync; }
+        let (size, format) = surface.picture();
+        crate::stats::after(self.guest.ctx()?, crate::stats::Measured {
+            drew: presented, total: start.elapsed(), scripts: finish - start, wait: js_acquire + ui_acquire, interval,
+            size, format: Some(format),
+        }, &stats)?;
         Ok([
             presented as i64,
             start.elapsed().as_nanos() as i64,

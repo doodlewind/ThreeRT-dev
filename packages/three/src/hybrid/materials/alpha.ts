@@ -139,6 +139,7 @@ fn candidateSample(hit: ResolvedHit, b: vec2f, front: bool, p: vec3f, d: vec3f,
     let priorModel = rayModel;
     let priorInverse = rayInverse;
     let priorSide = rayFront;
+    let priorNormal = rayNormal;
     rayModel = model;
     rayInverse = inverse;
     rayFront = front;
@@ -152,6 +153,7 @@ fn candidateSample(hit: ResolvedHit, b: vec2f, front: bool, p: vec3f, d: vec3f,
     rayModel = priorModel;
     rayInverse = priorInverse;
     rayFront = priorSide;
+    rayNormal = priorNormal;
     let fx = finish.fx;
     let keep = select(fx.keep,fx.shadowKeep,shadow && (bits & 8u) != 0u);
     if (!keep || select(fx.drop,fx.shadowDrop,shadow)) { return vec4f(-1); }

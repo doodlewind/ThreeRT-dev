@@ -1,0 +1,3 @@
+#define VERTEX
+#include "engine.cg"
+float4 main(float4 at : ATTR0) : POSITION { return project(node_point(part_position(at.xyz))); }

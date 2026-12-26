@@ -1444,7 +1444,7 @@ fn render_pipeline(c: Ctx, a: &[Value]) -> Result<Result<u32, String>, String> {
         let p = driver_failure_as_validation(&g.device, || spec.create_cached(&g.device, &st.slab, st.pipeline_cache.as_ref().or_else(|| g.cache())))?;
         st.stats.pipelines += 1;
         st.stats.pipeline_ns += begin.elapsed().as_nanos() as u64;
-        Ok(st.slab.insert(Res::RenderPipeline(p)))
+        Ok(st.slab.insert(Res::RenderPipeline(crate::res::RenderRes { pipeline: p, label: spec.label.as_deref().map(Into::into) })))
     }))
 }
 
@@ -1535,7 +1535,7 @@ fn get_bind_group_layout(c: Ctx, a: &[Value]) -> NativeResult {
     let (id, index) = (u(c, a, 0), u(c, a, 1));
     let r = with(|st| -> Result<u32, String> {
         let l = match st.slab.get(id) {
-            Some(Res::RenderPipeline(p)) => p.get_bind_group_layout(index),
+            Some(Res::RenderPipeline(p)) => p.pipeline.get_bind_group_layout(index),
             Some(Res::ComputePipeline(p)) => p.pipeline.get_bind_group_layout(index),
             _ => return Err(format!("invalid pipeline id {id}")),
         };

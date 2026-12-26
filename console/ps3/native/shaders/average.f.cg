@@ -1,0 +1,6 @@
+// Four looks into a cell of a picture that is far smaller.
+uniform sampler2D from : TEXUNIT0;
+half4 main(float4 a : TEXCOORD1, float4 b : TEXCOORD2) : COLOR {
+  half3 c = tex2D(from, a.xy).rgb + tex2D(from, a.zw).rgb + tex2D(from, b.xy).rgb + tex2D(from, b.zw).rgb;
+  return half4(c * 0.25h, 1);
+}

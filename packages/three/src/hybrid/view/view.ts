@@ -51,9 +51,9 @@ export const ViewParams = struct("ViewParams", {
   /** How many frames of each light can add up by now. Zero without any, and above the limit it bounds nothing. */
   diffuseAge: f32,
   reflectionAge: f32,
-  /** Whether any light changed without a region. */
+  /** Whether any light changed, or something moved that has no region. */
   lightChanged: u32,
-  /** Spheres where the light changed. A negative radius is one that moves on. */
+  /** Spheres around what moved. */
   regions: array(vec4f, regionCapacity),
   regionCount: u32,
 

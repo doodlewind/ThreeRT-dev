@@ -20,9 +20,13 @@ console/
 │   ├── runtime/            PSL1GHT host program (`main.c`, `Makefile`)
 │   ├── apps/
 │   │   ├── showcase/       PS3 3× Retina SolidJS HUD entrypoint + `pak.json`
-│   │   └── threert-scenes/ PS3 `.p3s` viewer for ThreeRT's Bistro Night & Zero-Day
+│   │   ├── threert-scenes/ PS3 `.p3s` viewer for ThreeRT's Bistro Night & Zero-Day
+│   │   └── blocks/         Smallest app for `native/`: its scene, shaders and TypeScript
+│   ├── native/             Host and RSX renderer for apps compiled ahead of time, without a JavaScript engine
+│   ├── aot/                tsn's runtime on the console and the `node:wasi` module apps import
 │   ├── compiler/           Offline Blender Cycles + DXT1/5 `.p3s` compiler (`compile_scene.py`, `pack_p3s.c`)
-│   └── tools/              `build.ts` (apps + `EBOOT.BIN` & `threert-ps3.pkg` via `hldtux/ps3dev`)
+│   └── tools/              `build.ts` (apps + `EBOOT.BIN` & `threert-ps3.pkg` via `hldtux/ps3dev`);
+│                           for `native/`: `native.py`, `shaders.py`, `scenepack.py`, `rays.py`, `device.py`
 ├── vita/                   PlayStation Vita backend (4× Cortex-A9 + SGX543MP4+ GXM, 960×544)
 │   ├── runtime/            Standalone Rust Vita SELF crate (`threert-vita-console`) + 12 Cg shaders
 │   │                       (on-device `libshacccg.suprx` compile + SHA-256 disk cache, persistent 3×A9 compute pool)
@@ -97,3 +101,65 @@ bun console/ps3/tools/build.ts
 ```
 
 See `console/ps3/compiler/` for building offline `.p3s` scenes (Bistro Night & Zero-Day).
+
+### PlayStation 3, compiled apps (`console/ps3/native`)
+
+For one large scene at a steady 30 fps, `native/` replaces QuickJS and the scene-graph bridge. [tsn 0.5.2](https://github.com/typenoon/tsn) compiles the app's TypeScript to C, and the app sends the renderer one frame of numbers at a time. [EdinburghRT](https://github.com/threert/EdinburghRT) uses it for its walk along the Royal Mile.
+
+The host holds no game code. An app brings three things:
+
+* **A scene file.** A Python script fills a `Pack` from `tools/scenepack.py` with textures, materials, models, eight levels of detail and visibility cells. A material names its shaders for each pass, and models may have bones. A second file for ray tracing is optional (below).
+* **Shaders.** Cg sources for its materials. They read `e_*` parameters from the renderer, `p_*` parameters from the app and `o[]` for the current draw (`native/shaders/engine.cg`). Up to 64 names of `p_*` parameters are the app's to choose. `mirror.cg` and `around.cg` beside it hold what a shader needs to draw into the mirror, to read it and to show its surroundings.
+* **TypeScript.** It imports `node:wasi`, which `aot/host.ts` implements. `frame(fn)` runs once a picture with the pad's state, `submit(channel, data, count)` fills a channel of `native/scene.h` (view, parameters, lights, nodes, poses, screen quads), and `receive` returns a 32 × 18 copy of the last picture to set the exposure by.
+
+The renderer takes nothing for granted about the scene. The view names the way up, so a Three.js scene keeps its y axis. The mirror may be any plane, a wall as well as a floor. Lights have colours of their own. Lengths are in the app's unit, and what depends on the size of things follows from their size on the screen or from the scene's extent.
+
+`apps/blocks` is a complete example in 220 lines, ray tracing included.
+
+What the renderer does with a frame:
+
+* The PPU chooses parts by visibility cell, frustum and level of detail, then writes the command list. Five SPUs meanwhile test every triangle of the still scene and pack the ones that face the eye and touch a sample into new index lists. The RSX has no early depth test for single pixels and spends about 15 ns on each triangle it discards, so this saves it several milliseconds.
+* The forward pass writes finished display colours into a 2× MSAA target. A material may name cheaper programs for distant parts, for parts no local lamp reaches and for frames without a mirror.
+* The SPUs trace rays for mirrors, for whatever shines and for the light on what moves (next section).
+* There are two sun shadow maps in one texture, a planar mirror with a second copy blurred the way a rough surface seen at that angle scatters it, bloom, and quads for the interface.
+* `budget` in the view is the RSX time a picture may take. The resolution follows it, from 1440 × 808 down to six tenths of that, and the picture is scaled to the television's mode.
+* `tools/registers.py` assigns the registers of every fragment program again after `cgc`, because the RSX slows down with each pair a program holds.
+
+#### Ray tracing on the SPUs
+
+An app never asks for rays. It writes a scene and shaders in the terms every console app uses, and the renderer traces what they look at if it can:
+
+| The app | With rays | Without (`rays.pak` missing, SPUs not running) |
+| --- | --- | --- |
+| gives a mirror plane in the view | The still scene in the mirror is traced at up to 640 × 360, with depth. Moving nodes are drawn into the same picture. | All of it is drawn by the RSX. |
+| has a shader that calls `reflected(place, r, roughness)` of `native/shaders/around.cg` | It reads a picture of everything around the node, traced this frame from its middle. Its levels are blurred for roughness. | It gets the colour of the haze. |
+| has a shader that calls `matte_light(n, place, known)` | It gets the light that falls on a surface facing `n`: the last level of the same picture. | It gets `known`, the app's own estimate. |
+
+No line of TypeScript differs. The renderer sees which programs sample texture unit 15, traces a picture for each of the nearest six nodes that use one (the rest share the nearest's), and one from the eye for still parts. A ray that leaves the scene finds the materials marked `sky`, which the RSX draws for it into a small cube, one side a frame.
+
+`rays.pak` holds one level of the still scene under a bounding volume hierarchy. A cook reads the triangles back from its finished `scene.pak` with `rays.still()`, turns its own vertex format into an albedo and seven channels of baked light a corner, and calls `rays.write()`. Once a frame the app submits what a full channel is worth right now (`SCENE_BAKED`). The first channel is light from above and below, the other six are the app's: suns, groups of lamps, whatever it switches or fades. When that changes, the SPUs add up the light of every triangle again in the background, with shadow rays for the sun, so a ray that hits something already has its colour.
+
+How the work is divided:
+
+* `native/work.h` is a job queue in main memory for all five SPUs. Rays go first, then the triangle tests, then lighting. The PPU spends its time on the command list and waits only for the first two.
+* A node holds the boxes of its two children in 32 bytes, a triangle takes 32 as well, and eight of either make the 256-byte line an SPU fetches at once. Each SPU keeps 128 KiB of such lines in its local store. The mirror's rays go in packets of sixteen, those of the pictures around a node in fours.
+* When the SPUs would hold the next frame up, the mirror gets fewer rays, down to a quarter. When a quarter of the frame is left over it gets them back.
+
+| Measured on a console | Rays a frame | SPU time a frame, each of five | Rays a second |
+| --- | --- | --- | --- |
+| `apps/blocks`: 732 triangles, 60 fps | 209,000 | 6.3 ms | 6.7 million an SPU |
+| EdinburghRT, wet street: 267,642 triangles, 30 fps | 50,000–154,000 | 16–25 ms | 1.2 million an SPU at most |
+
+It needs Docker, Python 3, tsn 0.5.2 and NVIDIA's Cg 3.1 compiler, which runs in an x86 container:
+
+```bash
+mkdir -p ~/.cache/threert/cg
+curl -L https://developer.download.nvidia.com/cg/Cg_3.1/Cg-3.1_April2012_x86_64.tgz | tar xz -C ~/.cache/threert/cg
+
+cd console/ps3 && out=../../out/console-ps3/blocks
+uv run --with numpy apps/blocks/cook.py $out/app
+python3 tools/shaders.py $out/app/shaders native/shaders apps/blocks
+python3 tools/native.py --out $out --app apps/blocks/app.ts --appid RTBL00001 --title Blocks --data $out/app --pkg
+```
+
+`tools/device.py` works with a console that runs webMAN. It installs a package, copies files into an installed title and starts it, then talks to the title: `status` (time of every pass on the RSX), `log`, `shot`, `input`, `reload` (shaders, without a restart) and `set` (tuning values). A title listens on port 8623 when a file named `shell` lies beside its program. `push` puts one there and a package has none. The port has no password, so use it on a network you trust.

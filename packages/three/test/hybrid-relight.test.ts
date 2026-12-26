@@ -5,64 +5,76 @@ import { lights } from "three/tsl";
 import { directPlan } from "../src/hybrid/view/frame-plan.ts";
 import { LightLists } from "../src/hybrid/lights/light-lists.ts";
 import { LightWriter } from "../src/hybrid/lights/lights.ts";
-import { LightRegions } from "../src/hybrid/lights/relight.ts";
 import { TemporalFilter } from "../src/hybrid/lighting/temporal.ts";
 import type { SignalSources } from "../src/hybrid/view/program.ts";
-import { regionCapacity, ViewParams } from "../src/hybrid/view/view.ts";
+import { ViewParams } from "../src/hybrid/view/view.ts";
 
-test("bounded lighting records both old and new volumes and handles stable traversal", () => {
-  const regions = new LightRegions();
-  const p = ViewParams.create();
-  const group = new T.Group();
-  const red = new T.PointLight(0xff0000,10,5);
-  const green = new T.SpotLight(0x00ff00,10,7);
-  green.position.set(1,2,3);
-  group.add(red);
-  const run = (lights:T.Light[]) => { assert.equal(regions.update(p,lights),false); return p.regionCount; };
-  assert.equal(run([red,green]),2);
-  assert.equal(run([green,red]),0);
-  red.intensity = 0;
-  assert.equal(run([green,red]),1);
-  assert.deepEqual([...p.regions.slice(0,4)],[0,0,0,5]);
-  red.intensity = 50;
-  assert.equal(run([green,red]),1);
-  group.position.z = 18;
-  assert.equal(run([red,green]),2);
-  assert.deepEqual([...p.regions.slice(0,8)],[0,0,0,5,0,0,18,5]);
-  group.position.z += 0.2;
-  assert.equal(run([red,green]),1);
-  assert.ok(p.regions[3]<-5);
-  green.target.position.y += 5;
-  assert.equal(run([red,green]),1);
-  assert.equal(run([]),2);
-  assert.equal(run([]),0);
+test("a light that changes takes no history from the others", () => {
+  const filter = new TemporalFilter({} as GPUDevice, 3);
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera(), p = ViewParams.create();
+  const sun = new T.DirectionalLight(), spot = new T.SpotLight(0xffccaa, 10), bulb = new T.PointLight(0x99bbff, 3, 5);
+  const panel = new T.RectAreaLight(0xffffff, 5, 2, 1), post = new T.Group().add(bulb);
+  const shown = [sun, spot, bulb], all: T.Light[] = [...shown, panel];
+  // How many frames of light there are, whether the filter looks for a change, and the history of the three shadows.
+  const frame = () => [filter.prepare(p, scene, camera, null, shown, all), p.lightChanged, ...p.shadowHistory.subarray(0, 3)];
+  const after = (edit: () => void) => {
+    edit();
+    const row = frame();
+    assert.deepEqual([p.diffuseAge, p.reflectionAge, p.regionCount], [4, 4, 0]);
+    for (let i = 0; i < 3; i++) frame();
+    assert.deepEqual(frame(), [3, 0, 1, 1, 1]);
+    return row;
+  };
+  assert.deepEqual(frame(), [1, 1, 0, 0, 0]);
+  assert.deepEqual(frame(), [2, 0, 1, 1, 1]);
+  // How bright a lamp is does not matter for its shadow, with or without an end.
+  for (const lamp of [spot, bulb]) {
+    assert.deepEqual(after(() => lamp.intensity = 90), [3, 1, 1, 1, 1]);
+    assert.deepEqual(after(() => lamp.intensity = 0), [3, 1, 1, 1, 1]);
+    assert.deepEqual(after(() => lamp.color.set(0xff0000)), [3, 0, 1, 1, 1]);
+    lamp.intensity = 5;
+    for (let i = 0; i < 4; i++) frame();
+  }
+  // Where it is, where it points and what it reaches do.
+  assert.deepEqual(after(() => bulb.position.x = 0.001), [3, 1, 1, 1, 0]);
+  assert.deepEqual(after(() => post.position.z = 18), [3, 1, 1, 1, 0]);
+  assert.deepEqual(after(() => bulb.distance = 0), [3, 1, 1, 1, 0]);
+  assert.deepEqual(after(() => bulb.userData.radius = 0.3), [3, 1, 1, 1, 0]);
+  assert.deepEqual(after(() => spot.target.position.x = 5), [3, 1, 1, 0, 1]);
+  assert.deepEqual(after(() => spot.angle = 0.4), [3, 1, 1, 0, 1]);
+  assert.deepEqual(after(() => spot.penumbra = 0.4), [3, 1, 1, 1, 1]);
+  // The sun turns all day long.
+  assert.deepEqual(after(() => sun.position.set(3, 4, 0)), [3, 0, 1, 1, 1]);
+  for (const edit of [() => panel.position.set(0, 9, 0), () => panel.rotation.x = 1, () => panel.width = 6, () => panel.intensity = 0,
+    () => all.push(new T.PointLight(0xff8333, 8)), () => all.pop()]) assert.deepEqual(after(edit), [3, 1, 1, 1, 1]);
 });
 
-test("a finite lamp does not discard distant history, unbounded changes and overflow still cut", () => {
-  const filter = new TemporalFilter({} as GPUDevice, 24);
-  const p = ViewParams.create();
-  const scene = new T.Scene();
-  const camera = new T.PerspectiveCamera();
-  const lights = [new T.PointLight(0xffffff,0,6)];
-  const tick = (emission=false) => filter.prepare(p,scene,camera,null,[],lights,emission);
-  assert.equal(tick(),1);
-  assert.equal(tick(),2);
-  lights[0].intensity=30;
-  assert.equal(tick(true),3);
-  assert.equal(p.regionCount,1);
-  assert.equal(p.lightChanged,1);
-  assert.equal(tick(),4);
-  assert.equal(p.regionCount,0);
-  lights[0].distance=0;
-  assert.equal(tick(),1);
-  assert.equal(tick(),2);
-  for (let j=0;j<=regionCapacity;j++) lights.push(new T.PointLight(0x442200,10,4));
-  assert.equal(tick(),1);
-  assert.equal(filter.regions.overflow,true);
-  assert.equal(tick(),2);
+test("a lamp that keeps moving gathers its shadow anew, and goes on when it stands", () => {
+  const filter = new TemporalFilter({} as GPUDevice, 12);
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera(), p = ViewParams.create(), lamps = [new T.PointLight(), new T.PointLight()];
+  const frame = () => { filter.prepare(p, scene, camera, null, lamps); return [...p.shadowHistory.subarray(0, 2)]; };
+  frame();
+  for (let i = 0; i < 5; i++) {
+    lamps[0].position.x += 0.01;
+    assert.deepEqual(frame(), [0, 1]);
+  }
+  assert.deepEqual(frame(), [0.5, 1]);
+  assert.deepEqual(frame(), [Math.fround(2 / 3), 1]);
 });
 
-test("only material light edits cut history when scene and material rows share a buffer", t => {
+test("the shadow of a lamp that only a material has starts over when it moves", () => {
+  const filter = new TemporalFilter({} as GPUDevice, 12);
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera(), p = ViewParams.create(), shared = new T.PointLight(), own = new T.PointLight();
+  const frame = () => { filter.prepare(p, scene, camera, null, [shared, own], [shared]); return [...p.shadowHistory.subarray(0, 2)]; };
+  for (let i = 0; i < 4; i++) frame();
+  own.position.x = 1;
+  assert.deepEqual(frame(), [1, 0]);
+  assert.deepEqual(frame(), [1, 0.5]);
+  shared.position.x = 1;
+  assert.deepEqual(frame(), [0, Math.fround(2 / 3)]);
+});
+
+test("the lights of materials are told apart from those of the scene in the same buffer", t => {
   if (!("GPUBufferUsage" in globalThis)) {
     Reflect.set(globalThis, "GPUBufferUsage", { STORAGE: 128, COPY_DST: 8 });
     t.after(() => { Reflect.deleteProperty(globalThis, "GPUBufferUsage"); });
@@ -99,7 +111,7 @@ test("only material light edits cut history when scene and material rows share a
   assert.deepEqual(tick(undefined, false), [false, false]);
 });
 
-test("shadow routing only rejects replaced channels, lighting cuts keep geometric motion", () => {
+test("shadow routing only rejects replaced channels, a camera cut takes them all", () => {
   const filter = new TemporalFilter({} as GPUDevice, 12);
   const scene = new T.Scene();
   const camera = new T.PerspectiveCamera();
@@ -124,12 +136,7 @@ test("shadow routing only rejects replaced channels, lighting cuts keep geometri
   // A lamp that just took over a channel must not weigh its first noisy
   // frame like the long history of the receiver it falls on.
   assert.deepEqual(frame(spot,other,bulb), [5,0.5,Math.fround(2/3),0,1]);
-  // A shadow does not depend on how bright its light is, but the one of a lamp without an end can go anywhere.
-  sun.intensity = 8;
   assert.deepEqual(frame(sun,other,bulb), [6,0,0.75,0.5,1]);
-  spot.intensity = 90;
-  assert.deepEqual(frame(sun,other,bulb), [1,0,0,0,1]);
-  assert.deepEqual(frame(sun,other,bulb), [2,1,1,1,1]);
   camera.position.x = 10;
   assert.deepEqual(frame(sun,other,bulb), [1,0,0,0,0]);
 });
@@ -177,7 +184,7 @@ test("a signal that is made in another way starts over alone", () => {
   filter.dispose();
 });
 
-test("a provider receiving motion guides keeps local light changes scoped", () => {
+test("a provider of the light still gets motion guides", () => {
   for (const joint of [false, true]) {
     const filter = new TemporalFilter({} as GPUDevice, 12, joint);
     const plan = { ...directPlan, joint };
@@ -186,59 +193,20 @@ test("a provider receiving motion guides keeps local light changes scoped", () =
     const camera = new T.PerspectiveCamera();
     const lamp = new T.SpotLight(0xffffff, 0, 5);
     const p = ViewParams.create();
-    const tick = (emission = false) => filter.prepare(p, scene, camera, null, [], [lamp], emission, undefined, plan);
+    const tick = (changed = false) => filter.prepare(p, scene, camera, null, [], [lamp], changed, undefined, plan);
     assert.equal(tick(), 1);
     assert.equal(p.hasPreviousView, 0);
-    lamp.intensity = 2;
     assert.equal(tick(), 2);
-    assert.equal(p.regionCount, 1);
-    assert.equal(p.regions[3], 5);
-    lamp.position.x += 0.02;
+    assert.equal(p.lightChanged, 0);
+    lamp.intensity = 2;
     assert.equal(tick(), 3);
-    assert.ok(p.regions[3] < -5);
-    assert.equal(tick(true), 4);
-    assert.equal(p.regionCount, 0);
     assert.equal(p.lightChanged, 1);
-    lamp.distance = 0;
-    assert.equal(tick(), 1);
+    assert.equal(tick(true), 4);
+    assert.equal(p.lightChanged, 1);
     assert.equal(p.hasPreviousView, 1);
     camera.position.z += 10;
     assert.equal(tick(), 1);
     assert.equal(p.hasPreviousView, 0);
     filter.dispose();
   }
-});
-
-test("a street of lamps that fade together keeps the view's history", () => {
-  const regions = new LightRegions(), p = ViewParams.create();
-  const lamps = Array.from({ length: 26 }, (_, i) => { const l = new T.SpotLight(0xffffff, 10, 30, 1.2); l.position.set(i*20,8,0); l.target.position.set(i*20,0,0); l.updateMatrixWorld(); l.target.updateMatrixWorld(); return l; });
-  regions.update(p,lamps); assert.equal(regions.update(p,lamps),false);
-  lamps.forEach(l => { l.intensity *= 1.15; });
-  assert.equal(regions.update(p,lamps),false);
-  assert.equal(p.regionCount,regionCapacity);
-  assert.equal(p.lightChanged,1);
-  // One that is switched off meanwhile takes the place of one that fades.
-  lamps.forEach(l => { l.intensity *= 1.15; }); lamps[25].intensity = 0;
-  assert.equal(regions.update(p,lamps),false);
-  assert.deepEqual([...p.regions.slice(0,4)],[500,8,0,30]);
-  // More than there is room for at once still restarts everything.
-  lamps.forEach(l => { l.intensity = l.intensity ? 0 : 10; });
-  assert.equal(regions.update(p,lamps),true);
-});
-
-test("a headlight's region follows its cone", () => {
-  const regions = new LightRegions(), p = ViewParams.create();
-  const lamp = new T.SpotLight(0xffffff, 10, 40, 0.4); lamp.position.set(0,1,0); lamp.target.position.set(10,1,0); lamp.updateMatrixWorld(); lamp.target.updateMatrixWorld();
-  regions.update(p,[lamp]);
-  const half = 40 / (2*Math.cos(0.4));
-  assert.ok(Math.abs(p.regions[0]-half) < 1e-3 && Math.abs(p.regions[3]-half) < 1e-3);
-});
-
-test("a gradual lamp keeps the history round it until it jumps", () => {
-  const regions = new LightRegions(), p = ViewParams.create(), lamp = new T.SpotLight(0xffffff, 0, 30, 1.2); lamp.updateMatrixWorld(); lamp.target.updateMatrixWorld(); lamp.position.set(0,8,0); lamp.updateMatrixWorld(); lamp.userData.threeRTGradual = true;
-  regions.update(p,[lamp]);
-  for (let on = 0.02; on < 100; on *= 1.1) { lamp.intensity = on; assert.equal(regions.update(p,[lamp]),false); assert.equal(p.regionCount,0,`${on}`); }
-  assert.equal(p.lightChanged,0);
-  lamp.position.x += 0.5; lamp.updateMatrixWorld(); regions.update(p,[lamp]); assert.equal(p.regionCount,0);
-  lamp.intensity = 0; regions.update(p,[lamp]); assert.equal(p.regionCount,1); assert.ok(p.regions[3] > 0);
 });

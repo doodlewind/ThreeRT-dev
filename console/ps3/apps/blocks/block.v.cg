@@ -1,0 +1,34 @@
+#define VERTEX
+#include "engine.cg"
+#include "around.cg"
+#include "mirror.cg"
+uniform float4 e_shadow[5];
+struct OUT { float4 position : POSITION; float4 color : COLOR0; float3 n : TEXCOORD0; float3 to_eye : TEXCOORD1;
+  float4 sun : TEXCOORD2; float4 lamp0 : TEXCOORD3; float4 lamp1 : TEXCOORD6; float4 color0 : COLOR1; float3 color1 : TEXCOORD7;
+  float4 place : TEXCOORD4; float above : TEXCOORD5; float clip : CLP0; };
+OUT main(float4 at : ATTR0, float3 n : ATTR2, float4 color : ATTR3, float4 seen : ATTR5) {
+  OUT r;
+#ifdef NODE
+  float3 p = node_point(part_position(at.xyz));
+  r.n = node_vector(n);
+  r.color = color * o[4];
+#else
+  float3 p = part_position(at.xyz);
+  r.n = n;
+  r.color = color;
+#endif
+  r.position = project(p);
+  r.to_eye = e_eye.xyz - p;
+  float4 q = float4(p, 1);
+  r.sun = float4(dot(q, e_shadow[0]), dot(q, e_shadow[1]), dot(q, e_shadow[2]), 1);
+  // An interpolated colour ends at one, so the greatest of it goes apart.
+  float most0 = max(o[11].x, max(o[11].y, o[11].z)), most1 = max(o[12].x, max(o[12].y, o[12].z));
+  r.lamp0 = float4(o[8].xyz - p, seen.x * most0);
+  r.lamp1 = float4(o[9].xyz - p, seen.x * most1);
+  r.color0 = float4(o[11].rgb / max(most0, 0.001), 1);
+  r.color1 = o[12].rgb / max(most1, 0.001);
+  r.clip = over_mirror(p);
+  r.above = beyond(r.clip);
+  r.place = round_place(p);
+  return r;
+}

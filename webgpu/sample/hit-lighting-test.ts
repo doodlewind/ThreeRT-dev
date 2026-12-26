@@ -89,19 +89,26 @@ async function main() {
   const privateLight=new T.AmbientLight(0xffffff,.2);
   lit.lightsNode=lights([privateLight]);
   lit.needsUpdate=true;
-  const temporal=createHybridPass(r,{reflectionSamples:1,aoSamples:0,rayScale:.5,
+  const create=()=>createHybridPass(r,{reflectionSamples:1,aoSamples:0,rayScale:.5,
     reflectionMode:"hardware",denoiser:"temporal"});
-  async function history(expected:number) {
-    await next();
-    temporal.render(scene,camera);
-    check(temporal.stats.active && temporal.stats.historyFrames===expected,
-      "material light history expected "+expected+", got "+temporal.stats.historyFrames);
+  let temporal=create();
+  async function history(name:string,from:number,frames:number) {
+    for(let i=0;i<frames;i++) {
+      await next();
+      temporal.render(scene,camera);
+      const expected=Math.min(from+i,12);
+      check(temporal.stats.active && temporal.stats.historyFrames===expected,
+        "material light history expected "+expected+", got "+temporal.stats.historyFrames);
+    }
+    __native.sys.shot(__THREERT_SHOT_DIR__+"/hit-light-private-"+name+".png");
   }
-  await history(1);
-  await history(2);
+  // A change takes no history from the view, and the reflection still follows it.
+  await history("dim",1,12);
   privateLight.intensity=1;
-  await history(1);
-  await history(2);
+  await history("soon",13,12);
+  temporal.dispose();
+  temporal=create();
+  await history("bright",1,12);
   temporal.dispose();
 
   // No alpha test or transparency hint. A discard hidden in a TSL Fn

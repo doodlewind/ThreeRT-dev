@@ -1,0 +1,2 @@
+#define MIRROR
+#include "block.f.cg"

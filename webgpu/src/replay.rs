@@ -431,6 +431,9 @@ fn finish_batch(
     st.stats.raster.add(batch.counts.raster);
     st.stats.passes += batch.counts.passes as u64;
     st.stats.draws += batch.counts.draws as u64;
+    st.stats.vertices += batch.counts.vertices;
+    st.stats.indirect += batch.counts.indirect as u64;
+    st.stats.states += batch.counts.states as u64;
     st.stats.bundle_draws += batch.counts.bundle_draws as u64;
     st.stats.cached_draws += batch.counts.cached_draws as u64;
     st.stats.bundle_builds += batch.counts.bundle_builds as u64;
@@ -507,7 +510,7 @@ fn handle_submit(
         canvases: &st.canvases,
         pending: clears,
         used: mem::take(&mut b.used_canvases),
-        timer: st.timer.as_mut(),
+        timer: clock(&mut st.view_scope, &mut st.timer),
         history: &mut st.history,
     };
     let mut decoded = Ok(());
@@ -535,6 +538,9 @@ fn handle_submit(
         let b = batch.take().unwrap();
         let _ = b.encoder.finish();
         let _ = pollster::block_on(b.scope.pop());
+        if let Some(scope) = &mut st.view_scope {
+            scope.timer.rollback(0); // Its passes went with the encoder.
+        }
         replay_fallback(
             b.entries,
             b.upload_ops_start,
@@ -681,6 +687,7 @@ impl Worker {
                             st.stats.replay_ns += start.elapsed().as_nanos() as u64;
                             if let Some(frame) = frame {
                                 if !crate::gpu::is_lost() {
+                                    crate::overlay::draw(&g.device, &g.queue, &frame.texture);
                                     g.queue.present(frame);
                                 } else {
                                     drop(frame);
@@ -939,6 +946,9 @@ fn merge_stats(dst: &mut Stats, src: Stats) {
     dst.bundle_draws += src.bundle_draws;
     dst.cached_draws += src.cached_draws;
     dst.bundle_builds += src.bundle_builds;
+    dst.vertices += src.vertices;
+    dst.states += src.states;
+    dst.indirect += src.indirect;
     dst.passes += src.passes;
     dst.submits += src.submits;
     #[cfg(feature = "native-raster")]
@@ -977,6 +987,7 @@ pub(crate) fn wait_present_for(st: &mut State, budget: Option<Duration>) -> bool
             };
             let wait = start.elapsed().as_nanos() as u64;
             st.stats.replay_wait_ns += wait;
+            st.stats.present_wait_ns += wait;
             st.stats.submit_ns += wait;
             match received {
                 Ok(reply) => Some(reply),
@@ -1028,6 +1039,7 @@ pub(crate) fn present(
     if st.replay.worker.is_none() {
         flush_inline(st, g, true);
         if !gpu::is_lost() {
+            crate::overlay::draw(&g.device, &g.queue, &frame.texture);
             g.queue.present(frame);
         }
         return;
@@ -1036,6 +1048,7 @@ pub(crate) fn present(
         flush_inline(st, g, true);
         if let Some(frame) = frame {
             if !gpu::is_lost() {
+                crate::overlay::draw(&g.device, &g.queue, &frame.texture);
                 g.queue.present(frame);
             }
         }
@@ -1192,6 +1205,14 @@ impl cmd::Hooks for CanvasHooks<'_> {
     }
 }
 
+/// Whose clock the passes run against: the view that is being measured, else the profiler's.
+fn clock<'a>(view: &'a mut Option<ViewScope>, timer: &'a mut Option<Timer>) -> Option<&'a mut Timer> {
+    match view {
+        Some(view) => Some(&mut view.timer),
+        None => timer.as_mut(),
+    }
+}
+
 /// Single-submit path: one encoder and validation scope per WebGPU submit.
 fn encode(st: &mut State, device: &wgpu::Device, streams: &[Vec<u32>], pending: &mut Vec<u32>) {
     gpu::before_commands();
@@ -1215,16 +1236,18 @@ fn encode(st: &mut State, device: &wgpu::Device, streams: &[Vec<u32>], pending: 
         stats,
         finished,
         timer,
+        view_scope,
         history,
         ..
     } = st;
+    let mut timer = clock(view_scope, timer);
     let mut counts = cmd::Counts::default();
-    let checkpoint = timer.as_ref().map_or(0, crate::timing::Timer::checkpoint);
+    let checkpoint = timer.as_ref().map_or(0, |t| t.checkpoint());
     let mut hooks = CanvasHooks {
         canvases,
         pending,
         used: Vec::new(),
-        timer: timer.as_mut(),
+        timer: timer.as_deref_mut(),
         history,
     };
     let mut decoded = Ok(());
@@ -1265,6 +1288,9 @@ fn encode(st: &mut State, device: &wgpu::Device, streams: &[Vec<u32>], pending: 
     }
     stats.passes += counts.passes as u64;
     stats.draws += counts.draws as u64;
+    stats.vertices += counts.vertices;
+    stats.indirect += counts.indirect as u64;
+    stats.states += counts.states as u64;
     stats.bundle_draws += counts.bundle_draws as u64;
     stats.cached_draws += counts.cached_draws as u64;
     stats.bundle_builds += counts.bundle_builds as u64;

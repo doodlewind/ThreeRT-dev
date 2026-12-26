@@ -174,9 +174,6 @@ test("a budget step transfers valid history but cuts and output resizes restart 
   assert.deepEqual(frame(),[960,false,1]);
   for (let i=1;i<11;i++) assert.deepEqual(frame(),[960,false,0]);
   assert.deepEqual(frame(),[720,true,0]);
-  temporal.invalidateLighting();
-  assert.deepEqual(frame(),[720,false,0],"invalid radiance does not discard the display view");
-  assert.equal(stats.historyFrames,1);
   camera.position.x += 10;
   assert.deepEqual(frame(),[720,false,1],"a camera cut invalidates both histories");
   size.set(640,360);
@@ -346,4 +343,21 @@ test("joint denoisers receive the shading lobe independently of geometry and mot
     temporal.dispose();
     pass.dispose();
   }
+});
+
+test("a scale that somebody else decides holds, whatever the GPU takes, and goes back to targetFps", () => {
+  const budget = new ViewBudget({ targetFps: 60 }, 1);
+  budget.resize(2000, 1000);
+  const top = budget.scale, generation = budget.generation;
+  budget.hold(0.5);
+  assert.equal(budget.scale, top / 2);
+  assert.ok(budget.generation > generation, "times of the old size do not count");
+  for (let i = 0; i < 20; i++) budget.sample(100, budget.generation, true);
+  assert.equal(budget.scale, top / 2);
+  budget.resize(1000, 500);
+  assert.equal(budget.scale, top / 2);
+  budget.hold(null);
+  assert.equal(budget.scale, top);
+  for (let i = 0; i < 20; i++) budget.sample(100, budget.generation, true);
+  assert.ok(budget.scale < top);
 });

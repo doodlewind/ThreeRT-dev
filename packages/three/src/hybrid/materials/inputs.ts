@@ -72,8 +72,10 @@ fn vertex_color(i: MatIn) -> vec3f { return i.custom.xyz; }
 var<private> rayModel: mat4x3f;
 var<private> rayFront: bool;
 var<private> rayInverse: mat4x3f;
+// The mesh's own normal between the vertices, before it is turned to the ray (unpack() has it 511 long).
+var<private> rayNormal: vec3f;
 fn object_local_position(i: MatIn) -> vec3f { return rayInverse * vec4f(i.wp,1); }
-fn object_local_normal(i: MatIn) -> vec3f { return normalize((transpose(rayModel) * i.n).xyz); }
+fn object_local_normal(i: MatIn) -> vec3f { return rayNormal / 511.0; }
 fn affine(x: mat4x3f) -> mat4x4f {
   return mat4x4f(vec4f(x[0],0), vec4f(x[1],0), vec4f(x[2],0), vec4f(x[3],1));
 }
@@ -135,6 +137,7 @@ fn readSurface(hit: ResolvedHit, b: vec2f, p: vec3f, d: vec3f, depth: u32) -> Sh
   let record = hit.copyOffset + primitive;
   let tri = triangles[u32(row.geometry.x) + record];
   let interpolated = unpack(tri.x) * (1.0-b.x-b.y) + unpack(tri.y)*b.x + unpack(tri.z)*b.y;
+  rayNormal = interpolated;
   let frame = transpose(rayInverse);
   let ng = oriented((frame * unpack(tri.w)).xyz, d);
   let n = select(oriented((frame * interpolated).xyz, d), ng, row.geometry.y > 0.5 && row.optics.z >= 0.0);

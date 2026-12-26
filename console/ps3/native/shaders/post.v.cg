@@ -1,0 +1,10 @@
+// One triangle over the target. o[0].xy is a step the filter uses.
+#include "engine.cg"
+void main(float4 at : ATTR0, out float4 position : POSITION, out float4 uv : TEXCOORD0, out float4 a : TEXCOORD1,
+          out float4 b : TEXCOORD2) {
+  position = float4(at.xy, 0, 1);
+  float2 t = at.xy * float2(0.5, -0.5) + 0.5;
+  uv = float4(t, at.xy);
+  a = float4(t + o[0].xy, t - o[0].xy);
+  b = float4(t + o[0].xy * float2(1, -1), t + o[0].xy * float2(-1, 1));
+}

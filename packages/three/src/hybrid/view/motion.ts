@@ -8,6 +8,19 @@ import { Rows } from "../graph/rows.ts";
 import type { NativeWorld } from "../../three-compat.ts";
 import { regionCapacity, type ViewParams } from "./view.ts";
 
+export const motionRegionWGSL = /* wgsl */ `
+// How many frames can add up at a place. Near something that moves it is a short tail, and not one frame, which would
+// gather the light from scratch every time.
+fn frameLimit(pos: vec3f) -> u32 {
+  for (var i = 0u; i < params.regionCount; i++) {
+    let region = params.regions[i];
+    let d = pos-region.xyz;
+    if (dot(d,d) <= region.w*region.w) { return min(4u,params.historyLimit); }
+  }
+  return params.historyLimit;
+}
+`;
+
 // Tight world bounds for rigid motion. Fold nearby parts of a rigid
 // assembly together before using a slot. Unbounded geometry only raises
 // the residual test, it must not restart the whole temporal filter.
@@ -74,17 +87,13 @@ class MotionRegions {
     else { this.include(old); this.include(next); }
   }
 
-  /** Adds them after the regions of the lights. The number of those that had room. */
-  append(params: ViewParams) {
-    const first = params.regionCount;
+  write(params: ViewParams) {
+    params.regionCount = this.count;
     for (let i=0; i<this.count; i++) {
-      if (params.regionCount === regionCapacity) { this.incomplete = true; break; }
-      const sphere = this.items[i], at = 4*params.regionCount++;
-      sphere.center.toArray(params.regions,at);
-      params.regions[at+3] = -sphere.radius;
+      const { center, radius } = this.items[i];
+      center.toArray(params.regions,4*i);
+      params.regions[4*i+3] = radius;
     }
-    if (this.incomplete) params.lightChanged = 1;
-    return params.regionCount-first;
   }
 }
 

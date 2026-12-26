@@ -1,0 +1,22 @@
+// The picture of what the view's plane mirrors. A material's MIRROR program draws
+// into it for an eye behind the plane, and rays do where there are any. Every
+// other program may read it where it lies on the screen. It is black when there
+// is no mirror.
+#ifndef MIRROR_CG
+#define MIRROR_CG
+#ifdef VERTEX
+// After engine.cg. A MIRROR program puts the height over the plane in CLP0, which
+// leaves out what is below it, and hands beyond() of it to image_of().
+uniform float4 e_plane;
+float over_mirror(float3 p) { return dot(float4(p, 1), e_plane); }
+float beyond(float h) { return h / -over_mirror(e_eye.xyz); }     // in heights of the eye
+#else
+uniform sampler2D mirror : TEXUNIT9;
+uniform sampler2D mirror_soft : TEXUNIT10;     // as a rough surface scatters it
+// Texels are the square root of a quarter of the light. Alpha is how much of the
+// way lies before the mirror: 1 where a thing touches it, 0 for the sky. The
+// farther the rest, the more a rough surface scatters it.
+half4 image_of(half3 light, float beyond) { return half4(sqrt(light * 0.25h), 1 / (1 + beyond)); }
+half3 light_of(half4 image) { return image.rgb * image.rgb * 4; }
+#endif
+#endif

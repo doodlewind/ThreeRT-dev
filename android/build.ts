@@ -182,7 +182,7 @@ if (preview) {
   const xml=readFileSync(manifest,'utf8').replace('android:label="ThreeRT"', 'android:label="ThreeRT Preview"');
   manifest=join(out,'AndroidManifest.xml');
   writeFileSync(manifest,xml);
-  identity.push('--rename-manifest-package','dev.threert.preview');
+  identity.push('--rename-manifest-package',process.env.THREERT_PREVIEW_ID ?? 'dev.threert.preview');
 }
 if (distribution) identity.push('--rename-manifest-package','dev.threert.android','--version-code',String(versionCode),'--version-name',version!,'--replace-version');
 if(app){

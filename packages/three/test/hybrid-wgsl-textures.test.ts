@@ -38,8 +38,12 @@ test("a function without textures, or with a read that the table does not have, 
     "fn plain(x: f32) -> f32 { return x; } // a note",
     "fn four(map: texture_2d<f32>, s: sampler, p: vec2f) -> vec4f { return textureGather(0, map, s, p); }",
     "fn layer(map: texture_2d_array<f32>, s: sampler, p: vec2f) -> vec4f { return textureSampleLevel(map, s, p, 1, 0.0); }",
-    "fn beside(map: texture_3d<f32>, s: sampler, p: vec3f) -> vec4f { return textureSampleLevel(map, s, p, 0.0, vec3i(1)); }",
+    "fn steep(map: texture_3d<f32>, s: sampler, p: vec3f) -> vec4f { return textureSampleGrad(map, s, p, p, p); }",
   ]) assert.equal(numberedTextures(code), code);
+  assert.match(
+    numberedTextures("fn beside(map: texture_3d<f32>, s: sampler, p: vec3f) -> vec4f { return textureSampleLevel(map, s, p, 1.0, vec3i(1)); }"),
+    /sampleField\(map, p \+ vec3f\(vec3i\(1\)\) \/ vec3f\(fieldSize\(map, u32\(1\.0\)\)\), 1\.0\)/
+  );
 });
 
 test("a hit hands over the slot of a texture, and a vertex program its binding", () => {

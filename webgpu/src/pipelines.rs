@@ -8,7 +8,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
 use crate::desc::{ComputePipelineSpec, PipelineInputs, RenderPipelineSpec};
-use crate::res::{ComputeRes, Res, ShaderRes, Slab};
+use crate::res::{ComputeRes, RenderRes, Res, ShaderRes, Slab};
 use crate::shader::ShaderSpec;
 
 pub(crate) enum Spec {
@@ -31,7 +31,7 @@ struct Task {
 
 pub(crate) enum Compiled {
     Shader(ShaderRes),
-    Render(wgpu::RenderPipeline),
+    Render(RenderRes),
     Compute(ComputeRes),
 }
 
@@ -70,7 +70,12 @@ impl Task {
                     None => Ok(Compiled::Shader(shader)),
                 }
             }
-            Work::Render(spec, inputs) => spec.build(device, &inputs, cache).map(Compiled::Render),
+            Work::Render(spec, inputs) => spec.build(device, &inputs, cache).map(|pipeline| {
+                Compiled::Render(RenderRes {
+                    pipeline,
+                    label: spec.label.as_deref().map(Into::into),
+                })
+            }),
             Work::Compute(spec, inputs) => spec.build(device, &inputs, cache).map(|pipeline| {
                 Compiled::Compute(ComputeRes {
                     pipeline,

@@ -44,6 +44,15 @@ export function inputShape(g: T.BufferGeometry, instances: number, name: string,
   return d ? -a.itemSize : a.itemSize;
 }
 
+/** What a program asks of the mesh that it is on, and the answers. */
+export type MeshTrait = "pose" | "instances";
+export type MeshTraits = Partial<Record<MeshTrait, boolean>>;
+export function hasTrait(o: T.Object3D | undefined, trait: MeshTrait) {
+  if (trait === "instances") return o instanceof T.InstancedMesh;
+  const morphs = (o as T.Mesh | undefined)?.geometry?.morphAttributes;
+  return o instanceof T.SkinnedMesh || !!morphs?.position || !!morphs?.normal;
+}
+
 export function resolver(g: T.BufferGeometry, instances: number, reads: Dependency[]) {
   return (name: string, source?: Attribute, instanced?: boolean) => {
     const signature = inputShape(g,instances,name,source,instanced);

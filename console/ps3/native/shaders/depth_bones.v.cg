@@ -1,0 +1,5 @@
+#define VERTEX
+#include "engine.cg"
+float4 main(float4 at : ATTR0, float4 weight : ATTR1, float4 bone : ATTR6) : POSITION {
+  return project(node_point(bone_point(at.xyz, weight, bone)));
+}

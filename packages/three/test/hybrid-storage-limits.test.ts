@@ -183,19 +183,20 @@ function installUsageFlags(t: TestContext) {
 
 test("compileAsync includes reflection filtering only for eligible temporal views", async t => {
   installUsageFlags(t);
-  const cases: [HybridOptions, boolean][] = [
-    [{}, true],
-    [{ reflectionDenoising: false }, false],
-    [{ reflectionSamples: 0 }, false],
-    [{ denoiser: "spatial" }, false],
+  // The history is the same without the filter.
+  const cases: [HybridOptions, boolean, boolean][] = [
+    [{}, true, true],
+    [{ reflectionDenoising: false }, true, false],
+    [{ reflectionSamples: 0 }, false, false],
+    [{ denoiser: "spatial" }, false, false],
   ];
-  for (const [options, active] of cases) {
+  for (const [options, history, filter] of cases) {
     const view = fixture(16, options);
     try {
       await view.compile();
       assert.ok(view.modules.length);
-      assert.equal(view.shader("reflection history").includes("var newMoments:"), active);
-      assert.equal(view.pipelines.some(p => p.compute.entryPoint === "filterReflections"), active);
+      assert.equal(view.shader("reflection history").includes("var newState:"), history);
+      assert.equal(view.pipelines.some(p => p.compute.entryPoint === "filterReflections"), filter);
     } finally {
       view.dispose();
     }

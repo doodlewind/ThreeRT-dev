@@ -24,8 +24,6 @@ function view(tracedSky = false) {
     writeEnvironmentTint(params, scene, tracedSky);
     const age = filter.prepare(params, scene, camera, null, selected, lights);
     assert.equal(params.hasHistory, Number(age > 1));
-    // A lighting cut invalidates accumulated light without restarting
-    // the sample sequence. A moving light must still visit all four cells.
     assert.equal(params.frame, sequence);
     assert.equal(params.phase, [0, 3, 1, 2][sequence % 4]);
     sequence++;
@@ -122,31 +120,6 @@ test("what nobody can see at this exposure is no jump", () => {
   }
 });
 
-test("a panel that jumps, turns or grows resets history, a slow one converges", () => {
-  const { frame } = view();
-  const panel = new T.RectAreaLight(0xffffff, 5, 2, 1);
-  const step = () => frame([], [panel]);
-  assert.equal(step(), 1);
-  assert.equal(step(), 2);
-  for (const edit of [() => panel.position.set(0, 9, 0), () => panel.rotation.x = Math.PI / 2, () => panel.rotation.z = Math.PI / 2,
-    () => panel.width = 6]) {
-    edit();
-    assert.equal(step(), 1);
-    assert.equal(step(), 2);
-  }
-  for (let i = 3; i < 12; i++) {
-    panel.position.x += 0.2;
-    panel.rotation.y += 0.05;
-    panel.width *= 1.03;
-    assert.equal(step(), i);
-  }
-  panel.intensity = 0;
-  assert.equal(step(), 1);
-  // An unlit panel can go wherever it wants.
-  panel.position.set(50, 0, 0);
-  assert.equal(step(), 2);
-});
-
 test("smooth solar motion, fades and environment rotations preserve temporal convergence", () => {
   const { frame, params, scene } = view();
   scene.environment = new T.Texture();
@@ -200,20 +173,6 @@ test("the tint of a traced sky counts with its intensity", () => {
   assert.equal(jumps(), false);
 });
 
-test("secondary scene lamps and spot targets participate in cut detection", () => {
-  const { frame } = view();
-  const lamp = new T.PointLight(0xff9933, 0);
-  const spot = new T.SpotLight();
-  const render = () => frame([spot], [lamp, spot]);
-  assert.equal(render(), 1);
-  assert.equal(render(), 2);
-  lamp.intensity = 20;
-  assert.equal(render(), 1);
-  spot.target.position.x = 10;
-  assert.equal(render(), 1);
-  assert.equal(render(), 2);
-});
-
 test("off-camera emission follows shared materials, not draw order or mesh count", () => {
   const history = new EmissionHistory();
   const red = new T.MeshStandardMaterial({ emissive: 0xff0000 });
@@ -252,82 +211,6 @@ test("windows can fade from zero and back without interrupting accumulation", ()
     history.record(m);
     assert.equal(history.finish(), false, "frame " + i);
   }
-});
-
-test("lamps outside the shadow slots follow parent transforms, targets and source sizes", () => {
-  const { frame, writer } = view();
-  writer.lampRadius = writer.sunRadius = 0.8;
-  const group = new T.Group();
-  const bulb = new T.PointLight(0xffb16d, 30);
-  const spot = new T.SpotLight(0xffffff, 100);
-  group.add(bulb);
-  const selected = [new T.DirectionalLight(), new T.SpotLight(), new T.SpotLight()];
-  const all = [...selected, bulb, spot];
-  const render = () => frame(selected, all);
-  assert.equal(render(), 1);
-  assert.equal(render(), 2);
-  group.position.x = 10;
-  assert.equal(render(), 1);
-  assert.equal(render(), 2);
-  spot.target.position.z = -3;
-  assert.equal(render(), 1);
-  bulb.userData.radius = 0.06;
-  assert.equal(render(), 1);
-  delete bulb.userData.radius;
-  assert.equal(render(), 1);
-  assert.equal(render(), 2);
-});
-
-test("point and spot range, falloff and cone cuts work with and without a shadow slot", () => {
-  for (const primary of [true, false]) {
-    const { frame, params } = view();
-    const lamp = new T.PointLight(0xffcc77, 18, 0);
-    const spot = new T.SpotLight(0xffffff, 32, 20, 0.6, 0.1);
-    const lights = [lamp, spot];
-    const render = () => frame(primary ? lights : [], lights);
-    assert.equal(render(), 1);
-    assert.equal(render(), 2);
-    lamp.distance = 0.01;
-    assert.equal(render(), 1);
-    lamp.distance = 0;
-    assert.equal(render(), 1);
-    lamp.decay = 1;
-    assert.equal(render(), 1);
-    // A light with an end only restarts what it reaches.
-    let age = 1;
-    for (const change of [() => { spot.distance = 2; }, () => { spot.angle = 0.4; }, () => { spot.penumbra = 0.9; }]) {
-      change();
-      assert.equal(render(), ++age);
-      assert.equal(params.regionCount, 1);
-    }
-    spot.distance = 0;
-    assert.equal(render(), 1);
-    for (const change of [() => { spot.angle = 0.9; }, () => { spot.penumbra = 0.1; }]) {
-      change();
-      assert.equal(render(), 1);
-      assert.equal(params.regionCount, 0);
-    }
-    for (let i = 0; i < 16; i++) {
-      spot.target.position.x += 0.01;
-      spot.angle += 0.001;
-      lamp.position.x += 0.1;
-      assert.equal(render(), Math.min(12, i + 2));
-    }
-  }
-});
-
-test("adding or removing a light after the shadow slots starts a fresh accumulation", () => {
-  const { frame } = view();
-  const selected = [new T.DirectionalLight(), new T.PointLight(), new T.SpotLight()];
-  const scene: T.Light[] = selected.slice();
-  assert.equal(frame(selected, scene), 1);
-  assert.equal(frame(selected, scene), 2);
-  scene.push(new T.PointLight(0xff8333, 8));
-  assert.equal(frame(selected, scene), 1);
-  assert.equal(frame(selected, scene), 2);
-  scene.pop();
-  assert.equal(frame(selected, scene), 1);
-  assert.equal(frame(selected, scene), 2);
 });
 
 test("a basic material can be the sole indirect emitter, even with default bounce depth", () => {

@@ -3,6 +3,7 @@
 //! Ids are `index | generation << INDEX_BITS`: slots are reused, and a stale id (an object the
 //! page dropped whose slot now holds something else) fails the generation check instead of
 //! aliasing the new object.
+use std::sync::Arc;
 use std::ops::Range;
 
 pub const INDEX_BITS: u32 = 22;
@@ -57,6 +58,13 @@ pub struct ShaderRes {
 }
 
 #[derive(Clone)]
+pub struct RenderRes {
+    pub pipeline: wgpu::RenderPipeline,
+    /// For a profile: whose material it is.
+    pub label: Option<Arc<str>>,
+}
+
+#[derive(Clone)]
 pub struct ComputeRes {
     pub pipeline: wgpu::ComputePipeline,
     pub label: Option<String>,
@@ -87,7 +95,7 @@ pub enum Res {
     PipelineLayout(wgpu::PipelineLayout),
     BindGroup(wgpu::BindGroup),
     Shader(ShaderRes),
-    RenderPipeline(wgpu::RenderPipeline),
+    RenderPipeline(RenderRes),
     // Only the id is shared with the page. The unfinished encoder is thread-local.
     RenderBundleEncoder,
     RenderBundle(crate::cmd::Bundle),
@@ -381,10 +389,13 @@ impl Slab {
     getter!(pipeline_layout, PipelineLayout, wgpu::PipelineLayout);
     getter!(bind_group, BindGroup, wgpu::BindGroup);
     getter!(shader, Shader, ShaderRes);
-    getter!(render_pipeline, RenderPipeline, wgpu::RenderPipeline);
+    getter!(render_resource, RenderPipeline, RenderRes);
     getter!(render_bundle, RenderBundle, crate::cmd::Bundle);
     getter!(compute_resource, ComputePipeline, ComputeRes);
 
+    pub fn render_pipeline(&self, id: u32) -> Result<&wgpu::RenderPipeline, String> {
+        Ok(&self.render_resource(id)?.pipeline)
+    }
     pub fn compute_pipeline(&self, id: u32) -> Result<&wgpu::ComputePipeline, String> {
         Ok(&self.compute_resource(id)?.pipeline)
     }

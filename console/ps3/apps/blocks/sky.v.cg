@@ -1,0 +1,9 @@
+// A box around the eye, as far away as can be.
+#define VERTEX
+#include "engine.cg"
+void main(float4 at : ATTR0, out float4 position : POSITION, out float3 way : TEXCOORD0, out float clip : CLP0) {
+  way = part_position(at.xyz);
+  position = project(e_eye.xyz + way * 100);
+  position.z = position.w * 0.99999;
+  clip = 1;
+}

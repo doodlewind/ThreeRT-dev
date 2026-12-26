@@ -45,6 +45,22 @@ export const ATTRIBUTES: Record<string, Expression> = {
   color: ["vertex_color(hit)", "vec3"],
 };
 
+/**
+ * `position` or `normal` as the geometry of the mesh has it. (three.js also asks for the type of a value that a
+ * program does not read: what the read takes is taken where it is written.)
+ */
+export class GeometryRead extends THREE.Node {
+  readonly attribute: "position" | "normal";
+  constructor(attribute: "position" | "normal") {
+    super("vec3");
+    this.attribute = attribute;
+  }
+  override generate(builder: HitBuilder) {
+    const node = builder.original(this.attribute) ?? expression(...ATTRIBUTES[this.attribute]!);
+    return node.build(builder, "vec3");
+  }
+}
+
 /** three.js's texture coordinate -> the engine's, for a lookup (a helper of the function that samples a texture). */
 export const TO_ENGINE_UV = "fn engine_uv ( uv : vec2<f32> ) -> vec2<f32> { return vec2<f32>( uv.x, 1.0 - uv.y ); }\n";
 
@@ -55,8 +71,48 @@ export const TO_ENGINE_UV = "fn engine_uv ( uv : vec2<f32> ) -> vec2<f32> { retu
  */
 export const POINT_PLACE = "fn point_place ( i : MatIn ) -> vec3<f32> { return object_local_point( i, i.op ); }\n";
 
+/** The matrix of the object itself, without that of an instance. */
+const objectMatrix: Node = T.uniform(new THREE.Matrix4()).onObjectUpdate(
+  ({ object }: { object: THREE.Object3D }) => object.matrixWorld
+);
+
+/** What takes a normal from the object's space: a ray has no view space, so to the world's. */
+export const normalViewMatrix = (builder: HitBuilder): Node =>
+  T.Fn(() =>
+    builder.has("instances")
+      ? T.modelWorldMatrixInverse.transpose()
+      : T.expression("transpose(object_matrix_inverse(hit))", "mat4")
+  )();
+
+/** `normalLocal` as the vertex stage leaves it: of the pose, and turned by the matrix of the instance. */
+export function vertexNormal(builder: HitBuilder): Node {
+  const normal = expression("object_local_normal(hit)", "vec3", "normal");
+  if (!builder.has("instances")) return normal;
+  return T.mat3(objectMatrix)
+    .transpose()
+    .mul(T.expression("object_normal_matrix(hit)", "mat3").mul(normal))
+    .normalize();
+}
+
+/** `positionLocal` as the vertex stage leaves it: where the hit is, by the matrix of the object itself. */
+function vertexPosition(builder: HitBuilder): Node {
+  if (!builder.has("instances")) return T.expression("object_local_position(hit)", "vec3");
+  return T.modelWorldMatrixInverse.mul(T.vec4(T.expression("hit.wp", "vec3"), 1)).xyz;
+}
+
+/** What a `positionNode` finds. (With a pose or an instance a hit only knows the place that the vertex has after it.) */
+export function positionInputs(builder: HitBuilder): Map<Node, () => Node> {
+  const placed = () => builder.has("instances") || builder.has("pose");
+  return new Map([
+    [T.positionLocal, () => (!placed() && builder.original("position")) || vertexPosition(builder)],
+    [T.normalLocal, () => vertexNormal(builder)],
+  ]);
+}
+
 /** three.js's standard surface inputs -> what the path tracer knows at a hit. */
 export function hitInputs(builder: HitBuilder, afterLighting = false): [Node, () => Node][] {
+  // The matrix at a hit is that of the instance and the object. three.js keeps the object's own.
+  const object = (hit: () => Node, own: () => Node) => () => (builder.has("instances") ? own() : hit());
   const list: [string, () => Node][] = [
     // (A point of a `THREE.Points` is one vertex: what three.js has of it is the same all over its quad, and its
     // place the particle's centre, which the engine gives a hit on a particle as the object's pivot.)
@@ -76,13 +132,18 @@ export function hitInputs(builder: HitBuilder, afterLighting = false): [Node, ()
             builder.translated
               ? e("object_local_position(hit) - object_local_point(hit,hit.op)", "vec3")
               : !builder.carries
-                ? e("object_local_position(hit)", "vec3")
+                ? () => new GeometryRead("position")
                 : builder.vertices
                   ? e("object_local_point(hit,hit.op)", "vec3")
                   : quadPosition,
           ],
-          ["normalGeometry", e("object_local_normal(hit)", "vec3", "normal")],
-          ["modelDirection", e("normalize(object_matrix(hit)[2].xyz)", "vec3")],
+          ["normalGeometry", () => new GeometryRead("normal")],
+          [
+            "modelDirection",
+            object(e("normalize(object_matrix(hit)[2].xyz)", "vec3"), () => objectMatrix.element(2).xyz.normalize()),
+          ],
+          // Where the vertices were moved to, by each instance's matrix too.
+          ...(builder.carries ? [] : [["positionLocal", () => vertexPosition(builder)]]),
         ] as [string, () => Node][])
       : []),
     ["normalWorldGeometry", e("hit.ng", "vec3", "normal")],
@@ -94,7 +155,9 @@ export function hitInputs(builder: HitBuilder, afterLighting = false): [Node, ()
     ["positionViewDirection", e("hit.view", "vec3")],
     [
       "positionWorldDirection",
-      e(builder.hybrid ? "normalize(hit.wp - object_matrix(hit)[3].xyz)" : "(-hit.view)", "vec3"),
+      object(e(builder.hybrid ? "normalize(hit.wp - object_matrix(hit)[3].xyz)" : "(-hit.view)", "vec3"), () =>
+        T.expression("hit.wp", "vec3").sub(objectMatrix.element(3).xyz).normalize()
+      ),
     ],
     [
       "positionView",
@@ -129,19 +192,28 @@ export function hitInputs(builder: HitBuilder, afterLighting = false): [Node, ()
     ],
     // What three.js keeps for each object: the object's matrix is the engine's own (`object_matrix`), its position
     // the object's pivot, its scale the lengths of the matrix's columns.
-    ["modelWorldMatrix", e("object_matrix(hit)", "mat4")],
+    ["modelWorldMatrix", object(e("object_matrix(hit)", "mat4"), () => objectMatrix)],
     // (At a hit on a particle the pivot is the particle's own centre: its object's place is the matrix's.)
-    ["modelPosition", e(builder.carries === true ? "object_matrix(hit)[3].xyz" : "hit.op", "vec3")],
     [
-      "modelScale",
-      e(
-        "vec3<f32>(length(object_matrix(hit)[0].xyz), length(object_matrix(hit)[1].xyz), length(object_matrix(hit)[2].xyz))",
-        "vec3"
+      "modelPosition",
+      object(
+        e(builder.carries === true ? "object_matrix(hit)[3].xyz" : "hit.op", "vec3"),
+        () => objectMatrix.element(3).xyz
       ),
     ],
-    ["modelWorldMatrixInverse", e("object_matrix_inverse(hit)", "mat4")],
+    [
+      "modelScale",
+      object(
+        e(
+          "vec3<f32>(length(object_matrix(hit)[0].xyz), length(object_matrix(hit)[1].xyz), length(object_matrix(hit)[2].xyz))",
+          "vec3"
+        ),
+        () => T.vec3(...[0, 1, 2].map(i => objectMatrix.element(i).xyz.length()))
+      ),
+    ],
+    ["modelWorldMatrixInverse", object(e("object_matrix_inverse(hit)", "mat4"), () => T.modelWorldMatrixInverse)],
     // (three.js's takes a normal to view space, which here has the world's axes.)
-    ["modelNormalMatrix", e("object_normal_matrix(hit)", "mat3")],
+    ["modelNormalMatrix", object(e("object_normal_matrix(hit)", "mat3"), () => T.modelNormalMatrix)],
     // The others are made with the camera's matrix.
     [
       "modelViewMatrix",

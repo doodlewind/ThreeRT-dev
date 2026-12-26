@@ -1,0 +1,10 @@
+#include "mirror.cg"
+uniform float4 p_fog;
+uniform float4 p_sky;      // straight up; the fog's colour is at the horizon and below
+half4 main(float3 way : TEXCOORD0) : COLOR {
+  half3 c = lerp(p_fog.yzw, p_sky.rgb, sqrt(saturate((half)normalize(way).y)));
+#ifdef MIRROR
+  return half4(image_of(c, 0).rgb, 0);
+#endif
+  return half4(sqrt(c), 1);
+}

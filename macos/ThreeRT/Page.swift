@@ -259,6 +259,11 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             "input": ["capabilities": device.capabilities.sorted(), "mode": device.mode.rawValue, "scheme": scheme.rawValue],
         ]
         if hybrid { boot["rayTracing"] = rayTracingWanted }
+        // The rendering statistics (docs/STATS.md): the panel's switch, and what a measuring run sets.
+        var stats = (ProcessInfo.processInfo.environment["THREERT_STATS"].flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) } as? [String: Any]) ?? [:]
+        if stats["shown"] == nil { stats["shown"] = state.statsShown }
+        state.statsShown = stats["shown"] as? Bool ?? false
+        boot["stats"] = stats
         if ProcessInfo.processInfo.environment["THREERT_DIAGNOSTIC"] == "1" { boot["diagnostic"] = true }
         boot["client"] = ClientFacts.json
         boot["package"] = launch.package
@@ -275,11 +280,24 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         }
         guard check(threert_eval(pad, "pad.js")), check(threert_eval(player, "player.js")) else { return }
         trace("three.js and player evaluated")
+        tellDevice()
         let link = view.game.displayLink(target: self, selector: #selector(tick))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 120, preferred: 60)
         link.add(to: .main, forMode: .common)
         self.link = link
         if let window = view.window { setVisible(window.occlusionState.contains(.visible)) }
+    }
+
+    /// What the statistics cannot measure from inside the page: the system's thermal state and the display's rate.
+    private func tellDevice() {
+        let hz = view?.window?.screen?.maximumFramesPerSecond ?? 60
+        send(["type": "stats", "thermal": ProcessInfo.processInfo.thermalState.rawValue, "refresh": hz])
+    }
+
+    /// The panel with the rendering statistics (docs/STATS.md), over the picture on the screen.
+    func showStats(_ shown: Bool) {
+        state.statsShown = shown
+        send(["type": "stats", "shown": shown])
     }
 
     @objc private func tick() {
@@ -434,6 +452,16 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         case "cursor":
             let grab = (m["grab"] as? Bool) ?? false
             DispatchQueue.main.async { grab ? self.grab() : self.release(notify: true) }
+        case "stats":
+            // A page that shows or hides the panel itself, or the answer to a question (Hooks).
+            if let shown = m["shown"] as? Bool { state.statsShown = shown }
+            if let line = m["log"] as? String { StatsLog.write(Data(line.utf8)) }
+            if let value = m["value"], let line = try? JSONSerialization.data(withJSONObject: value) { StatsLog.write(line) }
+        case "frameRate":
+            // The rate the quality controller settled on: an even 30 instead of anything between 30 and 60.
+            if let fps = (m["fps"] as? NSNumber)?.floatValue, fps > 0 {
+                link?.preferredFrameRateRange = CAFrameRateRange(minimum: min(30, fps), maximum: fps < 60 ? fps : 120, preferred: fps)
+            }
         case "rayTracing":
             let on = (m["enabled"] as? Bool) ?? false, available = (m["available"] as? Bool) ?? false
             let reason = m["reason"] as? String
@@ -579,6 +607,7 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: .GCControllerDidConnect, object: nil, queue: .main) { [weak self] _ in self?.controllers() })
         observers.append(center.addObserver(forName: .GCControllerDidDisconnect, object: nil, queue: .main) { [weak self] _ in self?.controllers() })
+        observers.append(center.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.tellDevice() })
         // Another app in front: the game keeps running where it can be seen, as a browser tab does,
         // but lets go of the mouse and of any key it was holding.
         observers.append(center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.blur() })
