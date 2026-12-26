@@ -16,7 +16,6 @@ import { Reconstruction } from "./upscaling/reconstruction.ts";
 import { LightLoops } from "./lights/light-loop.ts";
 import { SkyTint } from "./raster/sky-tint.ts";
 import { CameraLighting, routesShadows, separateShadows } from "./raster/camera-lighting.ts";
-import { FogLight } from "./lighting/fog-light.ts";
 import { LightVolume } from "./lighting/light-volume.ts";
 import { InterleavedRays } from "./lighting/interleaved.ts";
 import { PaneReflections } from "./raster/panes.ts";
@@ -30,6 +29,7 @@ import { VisibilityPipelines } from "./pipelines.ts";
 import { reportVariant, signalSources, variantKey, visibilityVariant, type VariantSetup } from "./variant.ts";
 import type { VisibilityVariant, Batch } from "./view/program.ts";
 import { TemporalFilter } from "./lighting/temporal.ts";
+import { VolumetricFog } from "./lighting/volumetric-fog.ts";
 import { directionalSky, skyOccluder } from "./lighting/sky-motion.ts";
 import { meteredGain } from "./exposure.ts";
 import { EmissionHistory, writeEnvironmentTint } from "./lights/light-history.ts";
@@ -94,6 +94,7 @@ export class VisibilityPass {
   private readonly radiance?: RadianceCache;
   private readonly probes?: ScreenProbes;
   private readonly air?: LightVolume;
+  private readonly fog?: VolumetricFog;
   /** Something in the picture takes its light, or did before. */
   private seesAir = false;
   private airUsed = false;
@@ -133,7 +134,6 @@ export class VisibilityPass {
   // One for each effect, with its textures and its passes.
   private readonly interleaved: InterleavedRays;
   private readonly panes = new PaneReflections();
-  private readonly fog = new FogLight();
   private readonly mask = new ShadowMask();
   private readonly maxShadowLights: number;
   private readonly skyTint = new SkyTint();
@@ -217,6 +217,7 @@ export class VisibilityPass {
       this.diffuseRays = Math.floor(clamp(options.diffuseSamples ?? 0, 0, 64));
       if (options.screenProbes !== false && this.diffuseRays) this.probes = new ScreenProbes(device);
       if (options.lightVolume !== false && this.diffuseRays) this.air = new LightVolume(device, 32 * this.samplingPlan.grid.diffuse);
+      if (options.volumetricFog && this.air) this.fog = new VolumetricFog(device);
       if (this.temporal) this.bounce.emissions = new EmissionHistory();
       if (options.radianceCache !== false) this.radiance = new RadianceCache(device);
       if (options.materialBinning !== false)
@@ -367,6 +368,7 @@ export class VisibilityPass {
       guide: stats.reflectionGuide,
       thinReflections: stats.thinReflections,
       lightVolume: stats.lightVolume,
+      volumetricFog: stats.volumetricFog,
       origins: surface.origins,
       deformed: surface.vertexMotion,
     });
@@ -535,9 +537,11 @@ export class VisibilityPass {
     if (!preview) this.panes.used ||= stats.thinReflections;
     stats.thinReflections ||= this.panes.used;
     stats.thinReflections &&= this.tracesGlass(plan) &&
-      this.device.limits.maxStorageTexturesPerShaderStage >= 4 + extra + Number(view.hits.media.scattering) &&
+      this.device.limits.maxStorageTexturesPerShaderStage >= 4 + extra &&
       view.hits.textures.reserveGuides(Number(origins) + Number(guide) + this.samplingPlan.historyTextures);
     // Its programs stay, so that glass can come and go without compiling again.
+    stats.volumetricFog = !!this.fog && view.hits.media.fog && !scene.fogNode;
+    stats.lightVolume ||= stats.volumetricFog;
     stats.lightVolume &&= !!this.air;
     if (!preview) {
       this.seesAir = stats.lightVolume;
@@ -891,7 +895,7 @@ export class VisibilityPass {
       sources: feedback?.record(graph, stats.historyFrames <= 1),
       shadowDelta: gbuffer.shadowDelta && view.attachment("shadow origins", gbuffer.shadowDelta),
       visibility: traced[0], diffuseOut: traced[1], specularOut: traced[2],
-      ...color?.rays, ...(variant.scattering && this.fog.record(view)), ...(variant.thinReflections && this.panes.record(view)),
+      ...color?.rays, ...(variant.thinReflections && this.panes.record(view)),
       coverageList: receivers, rayCounts, radiance: cache, ...probes,
     };
 
@@ -913,12 +917,13 @@ export class VisibilityPass {
       if (batch.indirectLight) view.dispatch(batch.indirectLight, rays, rayWidth, rayHeight);
     }
     if (probes) this.probes!.record(graph, scene, batch, { ...rays, ...probes }, width, height);
-    if (variant.lightVolume && this.seesAir) this.air!.record(view, rays);
-    else this.air?.rest();
+    const air = variant.lightVolume && this.seesAir ? this.air!.record(view, rays) : this.air?.rest();
+    if (variant.volumetricFog && air) this.fog!.record(view, { ...rays, ...air }, this.params);
+    else this.fog?.invalidate();
     if (cache) this.radiance!.resolve(graph, cache, batch, rays);
     this.panes.filter(view, rays);
     if (resolve) view.dispatch(resolve, { raw: traced[0], diffuseIn: traced[1], specularIn: traced[2], ...rays, ...expansion }, width, height);
-    // The sparse pass does not write the half-rate fog and thin-reflection targets.
+    // The sparse pass does not write the half-rate thin-reflection target.
     repair?.trace(graph, receivers!, { ...rays, ...expansion, ...occlusion("repaired occlusion", width, height) },
       batch.traceOcclusion, batch.traceShadows, batch.indirectLight);
     if (targets !== outputs)
@@ -928,6 +933,7 @@ export class VisibilityPass {
     stats.radianceCacheBytes = this.radiance?.bytes ?? 0;
     stats.screenProbeBytes = this.probes?.bytes ?? 0;
     stats.lightVolumeBytes = this.air?.bytes ?? 0;
+    stats.volumetricFogBytes = this.fog?.bytes ?? 0;
   }
 
   private context(original: Context, rasterShadows: boolean, glass: boolean) {
@@ -1105,7 +1111,7 @@ export class VisibilityPass {
     const { contextNode: original, drawingPipeline } = renderer;
     const target = renderer.getRenderTarget();
     const isolate = this.projected && target && !renderer.getMRT();
-    const enabled = renderer.shadowMap.enabled;
+    const enabled = renderer.shadowMap.enabled, { backgroundNode } = scene;
     try {
       // The same cutout and vertex graphs run in both camera passes. They
       // must see the same effective shadow state. Three's analytic lights
@@ -1137,11 +1143,13 @@ export class VisibilityPass {
       if (this.projected) renderer.drawingPipeline = this.projected;
       else renderer.setRenderObjectFunction(this.stage(scene, camera, stats, lit, true));
       this.lighting.drawing = true;
+      if (stats.volumetricFog) scene.backgroundNode = this.fog!.plain(scene, renderer) ?? backgroundNode;
       renderer.render(scene, camera);
       stats.prewarmedDraws = (this.warmup?.prepared ?? 0) - before;
       stats.active = true;
     } finally {
       this.lighting.drawing = false;
+      scene.backgroundNode = backgroundNode;
       this.visible?.end();
       if (isolate) renderer.setMRT(null);
       if (renderer.drawingPipeline !== drawingPipeline) renderer.drawingPipeline = drawingPipeline;
@@ -1158,6 +1166,7 @@ export class VisibilityPass {
     this.radiance?.invalidate();
     this.probes?.invalidate();
     this.air?.invalidate();
+    this.fog?.invalidate();
   }
 
   resetHistory() {
@@ -1226,7 +1235,7 @@ export class VisibilityPass {
     this.reconstruction?.dispose();
     this.temporal?.dispose();
     this.outputTextures.length = 0;
-    this.fog.dispose();
+    this.fog?.dispose();
     this.panes.dispose();
     this.mask.dispose();
     this.interleaved.dispose();

@@ -1341,6 +1341,7 @@ if (!log.includes("hardware ray queries: true")) {
   await runFixture("light-volume", /light volume checks passed/);
   await runFixture("own-sky", /own sky checks passed/);
   await runFixture("ray-limits", /ray limit checks passed/);
+  await runFixture("volumetric-fog", /volumetric fog checks passed/);
   await runFixture("reconstruction", /reconstruction checks passed/);
   await runFixture("ray-grid", /ray grid checks passed/);
   equivalent("grid-1-1", "grid-1-0.5");

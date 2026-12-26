@@ -32,6 +32,7 @@ export interface VariantView {
   guide: boolean;
   thinReflections: boolean;
   lightVolume: boolean;
+  volumetricFog: boolean;
   origins: boolean;
   deformed: boolean;
 }
@@ -48,6 +49,8 @@ export function visibilityVariant(setup: VariantSetup, view: VariantView): Visib
   const interleavedGI = plan.interleavedGI && !indirect && history && view.sky;
   const interleavedAO = interleavedGI || (plan.interleavedAO && !indirect && history && setup.occlusion);
   const occlusion = setup.occlusion && !interleavedAO;
+  // It has no other storage buffer than the table of its probes.
+  const lightVolume = view.lightVolume && indirect && view.buffers + Number(radianceCache) < limits.maxStorageBuffersPerShaderStage;
   return {
     sampling: effectiveSampling(plan.requested, history),
     radianceCache,
@@ -63,9 +66,9 @@ export function visibilityVariant(setup: VariantSetup, view: VariantView): Visib
     materialBinning,
     guide: view.guide && indirect,
     thinReflections: view.thinReflections && indirect,
-    // It has no other storage buffer than the table of its probes.
-    lightVolume: view.lightVolume && indirect && view.buffers + Number(radianceCache) < limits.maxStorageBuffersPerShaderStage,
-    scattering: setup.bounce && hits.media.scattering && limits.maxStorageTexturesPerShaderStage >= 4 + Number(colored),
+    lightVolume,
+    // The light of the surroundings comes from there.
+    volumetricFog: view.volumetricFog && lightVolume,
     colored,
     tinted,
     extraShadows,
@@ -98,7 +101,7 @@ export function reportVariant(stats: HybridStats, variant: VisibilityVariant) {
   stats.radianceCache = variant.radianceCache;
   stats.screenProbes = variant.probes;
   stats.materialBinning = variant.materialBinning;
-  stats.fogScattering = variant.scattering;
+  stats.volumetricFog = variant.volumetricFog;
   stats.coloredShadows = variant.tinted && stats.lights > 0;
   stats.lightVolume = variant.lightVolume;
   stats.interleavedAO = variant.interleavedAO;

@@ -2,7 +2,6 @@ import { raysWGSL, shadowQuery } from "../materials/alpha.ts";
 import { counterWGSL } from "../view/counters.ts";
 import { cellTraces, cellWGSL, coverageWGSL } from "../tracing/coverage.ts";
 import { cutoutStartWGSL, findCutoutsWGSL, requestCutoutsWGSL } from "../tracing/cutouts.ts";
-import { scatterWGSL } from "../materials/fog-scattering.ts";
 import { historyWGSL, separateBlendWGSL } from "./history-filter.ts";
 import { pixelsWGSL } from "../view/pixels.ts";
 import { lightUse } from "../view/receiver.ts";
@@ -70,7 +69,7 @@ fn rayOrigin(pixel: vec2i, size: vec2u, z: f32, pos: vec3f, normal: vec3f, bias:
 
 /** With a pass for cut-outs, the first one finds the cells behind them and the second one tests those again. */
 export function shadowsWGSL(view: ViewProgram, cutouts?: "find" | "test") {
-  const { colored, extraShadows, scattering, origins, occlusion, coverageRepair, counters, tinted } = view;
+  const { colored, extraShadows, origins, occlusion, coverageRepair, counters, tinted } = view;
   const adaptive = view.sampling === "adaptive", counted = !!counters?.sampling;
   const coverage = cutouts === "find" ? "" : view.coverage;
   return /* wgsl */ `
@@ -80,7 +79,6 @@ ${counters ? counterWGSL : ""}
 ${cutouts === "test" || coverageRepair ? coverageWGSL : ""}
 ${rayOriginWGSL(origins, view.proxyTolerance)}
 ${shadowRegionWGSL}
-${scattering ? scatterWGSL : ""}
 @group(0) var visibility: texture_storage_2d_array<rgba8unorm, write>;
 const LAYERS = ${extraShadows ? shadowMaskLayers : 1}u;
 ${maskChannelWGSL}
@@ -158,7 +156,6 @@ fn ${cutouts === "test" ? "testCutouts" : "traceShadows"}(@builtin(global_invoca
   ${colored ? `if (!receives) {
     for (var i = 0u; i < params.lightCount; i++) { textureStore(chroma,id.xy,i,vec4f(1)); }
   }` : ""}
-  ${scattering ? `${coverageRepair ? "if (!repair) { " : ""}textureStore(scattered,pixel / shadowStride,cameraScattering(pixel,size,z));${coverageRepair ? " }" : ""}` : ""}
   for (var i = 0u; i < min(LAYERS, textureNumLayers(visibility)); i++) {
     textureStore(visibility, id.xy, i, vec4f(result[4u * i], result[4u * i + 1u], result[4u * i + 2u], result[4u * i + 3u]));
   }

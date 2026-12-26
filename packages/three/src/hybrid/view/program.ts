@@ -26,8 +26,8 @@ export interface VisibilityVariant {
   thinReflections: boolean;
   /** See-through surfaces take their indirect light from cells in the air. */
   lightVolume: boolean;
-  /** Fog lit by the shadow lights. */
-  scattering: boolean;
+  /** The fog of the scene has the light in the air for its color. */
+  volumetricFog: boolean;
   /** Shadows have a layer with the color for each light. */
   colored: boolean;
   /** Transparent surfaces tint the shadow rays. */
@@ -126,6 +126,8 @@ export const passLabels = {
   blurCellsY: "cell filter 2",
   blurCellsZ: "cell filter 3",
   gatherCells: "cell light",
+  lightFog: "fog light",
+  sumFog: "fog sum",
   occlude: "ambient occlusion",
   widenRows: "light rows",
   widenColumns: "light columns",

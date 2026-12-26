@@ -48,10 +48,10 @@ function build(entry:string){
   return out;
 }
 const stride=28;
-function capture(app:string,name:string,fixture:"room"|"fog"|"glass"|"turn"|"furnace"|"range"="room",reverse=false){
+function capture(app:string,name:string,fixture:"room"|"glass"|"turn"|"furnace"|"range"="room",reverse=false){
   const directory=join(run,name).replaceAll("\\","/");
   mkdirSync(directory,{recursive:true});
-  const count={room:12,fog:6,glass:9,turn:6,furnace:3,range:4}[fixture];
+  const count={room:12,glass:9,turn:6,furnace:3,range:4}[fixture];
   const turn=fixture==="turn";
   const frames=turn?3*stride+8:count*stride;
   const prefix="globalThis."+(turn?"room":fixture)+"Test="+JSON.stringify({directory,stride,reverse,turn})+";\n";
@@ -110,12 +110,6 @@ const turnSheet=new PNG({width:width*2,height:height*2});
 for(const [i,shot] of [turn[1],turn[3],turn[4],turn[5]].entries())
   PNG.bitblt(shot,turnSheet,0,0,width,height,(i%2)*width,Math.floor(i/2)*height);
 writeFileSync(join(run,"turn.png"),PNG.sync.write(turnSheet));
-const fog=capture(build("relight-fog"),"fog","fog");
-const beam=fog.map(image=>red(image,0.59,0.475,0.78,0.525));
-const near=fog.map(image=>red(image,0.28,0.48,0.36,0.52));
-assert.ok(beam[1]>20 && beam[4]>20 && near[2]>20,"Expected scattered light, including an offscreen source");
-assert.ok([0,2,3,5].every(i=>beam[i]<2),"Scattered light leaked through the shutter");
-assert.ok(Math.abs(near[1]-near[2])<2 && Math.abs(near[4]-near[5])<2,"The shutter affected the wrong side");
 const panes=capture(build("relight-glass"),"glass","glass");
 const glass=panes.map(image=>red(image,0.482,0.475,0.518,0.525));
 const stripe=panes.map(image=>red(image,0.405,0.48,0.415,0.52));
@@ -188,6 +182,6 @@ const rangeError=[0,2].map(step=>{
   assert.ok(worst<6,"Moving the near plane changed surface visibility by "+worst);
   return worst;
 });
-const report={profile,bounce,differences,beam,near,glass,stripe,wall,back,uniform,corner,rangeError,path:compare?await comparePath():undefined};
+const report={profile,bounce,differences,glass,stripe,wall,back,uniform,corner,rangeError,path:compare?await comparePath():undefined};
 writeFileSync(join(run,"results.json"),JSON.stringify(report,null,2));
 console.log(run,JSON.stringify(report));

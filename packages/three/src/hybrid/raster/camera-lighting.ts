@@ -2,8 +2,8 @@
 // overrides gives them the traced shadows, occlusion and indirect light in place of what Three would have computed.
 import * as THREE from "three/webgpu";
 import { context, Fn, float, int, ivec2, mix, normalWorld, normalWorldGeometry, output, screenCoordinate, textureLoad, uniform, vec3, vec4 } from "three/tsl";
-import type { FogLight } from "../lighting/fog-light.ts";
 import type { LightVolume } from "../lighting/light-volume.ts";
+import type { VolumetricFog } from "../lighting/volumetric-fog.ts";
 import type { RayGrid } from "../settings/options.ts";
 import { directLights } from "../lights/highlights.ts";
 import type { LightLoops } from "../lights/light-loop.ts";
@@ -73,7 +73,7 @@ export interface CameraLightingSetup {
   mask: ShadowMask;
   /** The diffuse and the specular light. */
   outputs: readonly THREE.Texture[];
-  fog: FogLight;
+  fog?: VolumetricFog;
   panes: PaneReflections;
   air?: LightVolume;
   skyTint: SkyTint;
@@ -161,7 +161,7 @@ export class CameraLighting {
     const lights = routed ? candidates : frame.lights;
     const poses = frame.velocity?.finish();
     const key = [
-      original.version, frame.environment, this.setup.media.cameraCount, variant.scattering, frame.glass, frame.air, variant.colored, variant.extraShadows,
+      original.version, frame.environment, this.setup.media.cameraCount, variant.volumetricFog, frame.glass, frame.air, variant.colored, variant.extraShadows,
       variant.interleavedGI, routed, poses?.id, frame.meshlets, frame.mixed, !!frame.specularAA, frame.directSpecular, ...lights.map(light => light.id),
     ].join();
     if (!this.contexts || original !== this.previous || this.key !== key) {
@@ -215,7 +215,7 @@ export class CameraLighting {
   /** Puts the traced shadows in place of Three's, finds its lights a loop or a highlight of their own size, and gives
    * a pane its reflections. */
   private shadowOverrides(frame: CameraLightingFrame, lights: readonly DirectLight[], { accepts, traced, receiver }: Receivers) {
-    const { mask, writer, loops, panes, air, grid, skyTint, diffuseVisibility, specularVisibility } = this.setup, { slots, skipsMap } = this;
+    const { mask, writer, loops, panes, air, fog, grid, skyTint, diffuseVisibility, specularVisibility } = this.setup, { slots, skipsMap } = this;
     const { variant, specularAA: aa, directSpecular } = frame, sparse = variant.interleavedGI;
     const received = (b: Builder, factor: THREE.Node<"vec3">) => {
       const m = b.material as THREE.Material & { receivedShadowNode?: (v: THREE.Node<"vec3">) => THREE.Node<"vec3"> };
@@ -241,7 +241,7 @@ export class CameraLighting {
       override get(node: THREE.Node) {
         const known = super.get(node);
         if (known !== undefined) return known;
-        const resolve = lean?.get(node) ?? this.light(node) ?? this.shadow(node);
+        const resolve = lean?.get(node) ?? this.light(node) ?? this.shadow(node) ?? this.fog(node);
         if (resolve) this.set(node, resolve);
         return resolve;
       }
@@ -268,6 +268,13 @@ export class CameraLighting {
         };
       }
 
+      // three.js mixes this color into every material that the fog hides.
+      private fog(node: THREE.Node) {
+        const { object, property } = node as THREE.Node & { object?: Partial<THREE.Fog & THREE.FogExp2>; property?: string };
+        if (!variant.volumetricFog || property !== "color" || !(object?.isFog || object?.isFogExp2)) return;
+        return () => fog!.inFront(object as THREE.Fog);
+      }
+
       private shadow(node: THREE.Node) {
         const shadow = node as THREE.Node & { isShadowNode?: boolean; light: DirectLight };
         if (!shadow.isShadowNode) return;
@@ -291,23 +298,22 @@ export class CameraLighting {
         };
       }
     }(entries);
-    return { create, used: lights.length > 0 || lists || !!lean };
+    return { create, used: lights.length > 0 || lists || !!lean || variant.volumetricFog };
   }
 
   /** The last step of a material: what lies between the surface and the camera. */
   private composition({ variant }: CameraLightingFrame, own: ((input: THREE.Node<"vec4">, builder: Builder) => THREE.Node<"vec4">) | undefined,
     relookup: (merged: unknown) => Overrides | undefined) {
-    const { media, grid, fog } = this.setup;
+    const { media, fog } = this.setup;
     return (input: THREE.Node<"vec4">, builder: Builder) => {
       // A nested material context copies the map and loses lazy lookup.
       const merged = builder.context.overrideNodes;
       const lookup = merged && relookup(merged);
       if (lookup) builder.context.overrideNodes = lookup;
       const material = builder.material as THREE.MeshStandardMaterial & THREE.MeshStandardNodeMaterial;
-      const { object, camera } = builder, ortho = camera instanceof THREE.OrthographicCamera;
+      const { object, camera } = builder;
       let color = media.camera(input, object, material, camera);
-      if (variant.scattering && object instanceof THREE.Mesh && !object.userData.threeRTComposite)
-        color = fog.composite(color, material, grid.shadow === 2, ortho);
+      if (variant.volumetricFog) color = fog!.overSky(color, material);
       const result = own ? own(color, builder) : color;
       // Three resolves the shared output variable *before* getOutput.
       // With a custom outputNode, Three itself performs this write.

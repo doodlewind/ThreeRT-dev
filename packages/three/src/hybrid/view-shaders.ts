@@ -9,6 +9,7 @@ import { reflectionFilterWGSL } from "./lighting/reflection-filter.ts";
 import { shadowHistoryWGSL, shadowsWGSL } from "./lighting/shadows.ts";
 import { reprojectionWGSL } from "./lighting/temporal.ts";
 import { thinFilterWGSL } from "./lighting/thin-reflections.ts";
+import { fogRaysWGSL, fogSumWGSL } from "./lighting/volumetric-fog.ts";
 import { type ViewProgram, hitEntries, type Entry } from "./view/program.ts";
 
 /** The shader of one effect, and the passes it has in a view. */
@@ -44,6 +45,10 @@ export function viewShaders(view: ViewProgram, plan: Pick<ReturnType<typeof plan
   if (view.lightVolume) {
     add("light volume", airCellsWGSL(view), ...airCellEntries);
     add("light volume rays", airRaysWGSL(view), ...airRayEntries);
+  }
+  if (view.volumetricFog) {
+    add("fog", fogRaysWGSL(view), "lightFog");
+    add("fog sum", fogSumWGSL(view), "sumFog");
   }
   // Queue the most expensive one last.
   if (view.paths) add("receiver rays", receiverRaysWGSL(view), ...(view.materialBinning ? hitEntries : []), "indirectLight");
