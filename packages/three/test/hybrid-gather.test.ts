@@ -115,6 +115,8 @@ function fixture() {
       lights: [],
       params,
       sky: null,
+      glass: false,
+      air: false,
       origins: false,
       vertexMotion: false,
     });
@@ -123,7 +125,7 @@ function fixture() {
     if (commit) draws.build();
     assert.equal(stats.instances, submitted.length + retained.length + direct.live);
     assert.equal(stats.reusedInstances, retained.length + direct.live - direct.changed);
-    return stats;
+    return { ...stats, air: view.air };
   }
   return { scene, camera, frame, draws, params, hits, submitted, retained, ranges, motion, buffers, rays, input, updates, direct };
 }
@@ -133,17 +135,17 @@ test("the light volume runs while the camera sees something that takes its light
   const smoke = new T.Mesh(new T.PlaneGeometry(), new T.MeshStandardMaterial({ transparent: true, opacity: 0.3 }));
   scene.add(new T.Mesh(new T.PlaneGeometry(), new T.MeshStandardMaterial()));
   camera.updateMatrixWorld();
-  assert.equal(frame().lightVolume, false, "solid");
+  assert.equal(frame().air, false, "solid");
   scene.add(smoke);
   for (const [z, seen] of [[-5, true], [5, false]] as const) {
     smoke.position.z = z;
     scene.updateMatrixWorld(true);
-    assert.equal(frame().lightVolume, seen, "at " + z);
+    assert.equal(frame().air, seen, "at " + z);
   }
   smoke.frustumCulled = false;
-  assert.equal(frame().lightVolume, true);
+  assert.equal(frame().air, true);
   smoke.material.opacity = 0;
-  assert.equal(frame().lightVolume, false, "clear");
+  assert.equal(frame().air, false, "clear");
   draws.dispose();
 });
 

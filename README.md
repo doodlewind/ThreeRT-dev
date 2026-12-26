@@ -244,7 +244,7 @@ npm run test:render                                                      # the r
 | [`android/`](android/README.md) | Android host, PocketJS library, package builder, game adapters and performance collector |
 | [`raster/`](raster/README.md) | Native raster renderer, three.js scene adapter and TSL mobile shading |
 | [`webgpu/`](webgpu) | The `webgpu` renderer: `navigator.gpu` over wgpu, the sample, the headless `webgpu-shot`, and the Wayland wallpaper host |
-| [`packages/`](packages) | `@threert/scene`, `@threert/gameplay`, `@threert/voxel` |
+| [`packages/`](packages) | `@threert/scene`, `@threert/gameplay`, `@threert/voxel`, `@threert/three`, `@threert/sculpt` |
 | [`scenes/`](scenes), [`games/`](games) | The reference catalog (Cornell box, material grid, Bistro, Zero-Day, …) and the playable content |
 | [`tests/`](tests) | The render test suite (analytic and temporal checks) and the three.js compatibility set |
 | [`tools/`](tools) | Bundling, benches and gates, the three.js comparison, the Tokyo pipeline |

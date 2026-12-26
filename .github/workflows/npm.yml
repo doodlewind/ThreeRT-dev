@@ -1,5 +1,5 @@
-# Publishes @threert/scene, @threert/gameplay, @threert/voxel and @threert/three to npm, when asked (Actions -> npm
-# -> Run workflow), from main: the version in the root package.json, built and checked by tools/npm-pack.ts. A
+# Publishes @threert/scene, @threert/gameplay, @threert/voxel, @threert/three and @threert/sculpt to npm, when asked
+# (Actions -> npm -> Run workflow), from main: the version in the root package.json, built and checked by tools/npm-pack.ts. A
 # package whose version npm already has is skipped, so a run after a failed one finishes it, and a second run changes
 # nothing. To release: raise "version" in the root package.json in a PR, merge it, run this.
 #

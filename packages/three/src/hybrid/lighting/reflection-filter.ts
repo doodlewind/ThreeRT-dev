@@ -365,7 +365,7 @@ fn filterReflections(@builtin(global_invocation_id) gid: vec3u) {
 
 /** The passes that blend the reflections with their history and, with moments, filter what the picture shows of it. */
 export function reflectionFilterWGSL(view: ViewProgram) {
-  const { deformed, guide, probes, reflectionDenoising: denoised } = view;
+  const { deformed, guide, screenProbes: probes, reflectionDenoising: denoised } = view;
   const adaptive = view.sampling === "adaptive", half = view.grid.reflection === 2;
   return /* wgsl */ `
 ${pixelsWGSL(view)}

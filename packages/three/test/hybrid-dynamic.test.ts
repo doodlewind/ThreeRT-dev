@@ -358,6 +358,56 @@ test("deformed geometry disallows temporal reuse on revision changes without inv
   motion.dispose();
 });
 
+test("rays find the movement of what they hit, until it stops", () => {
+  const usage = Object.getOwnPropertyDescriptor(globalThis, "GPUBufferUsage");
+  if (!usage) Object.defineProperty(globalThis, "GPUBufferUsage", { value: { STORAGE: 1, COPY_DST: 2 }, configurable: true });
+  // What the buffer holds once all uploads are done.
+  const seen = new Float32Array(64);
+  const device = {
+    limits: { maxStorageBufferBindingSize: 2 ** 27 },
+    createBuffer: ({ size }: { size: number }) => ({ size, destroy() {} }),
+    queue: { writeBuffer: (_: GPUBuffer, offset: number, data: Float32Array, start = 0, count = data.length - start) =>
+      seen.set(data.subarray(start, start + count), offset / 4) },
+  } as unknown as GPUDevice;
+  const motion = new MotionTable();
+  const still = new T.Mesh(new T.PlaneGeometry(), new T.MeshStandardMaterial()), ball = still.clone();
+  const gather = (slots: Map<T.Mesh, number>) => {
+    motion.begin();
+    for (const [mesh, slot] of slots) {
+      const batch = motion.register(mesh, 1);
+      motion.add(mesh, batch, 0, mesh.matrixWorld);
+      motion.place(batch, 0, slot);
+    }
+  };
+  const frame = (step: number, slots = new Map([[still, 3], [ball, 7]])) => {
+    ball.position.x += step;
+    ball.updateMatrixWorld();
+    gather(slots);
+    motion.end();
+    motion.movers.upload(device);
+    return [seen[3], seen[7], seen[9]];
+  };
+  try {
+    assert.deepEqual(frame(0), [0, 0, 0]);
+    assert.deepEqual(frame(0.1), [0, 2, 0]);
+    assert.deepEqual(frame(0.1), [0, 2, 0]);
+    // Its instance can change places, and so can its row.
+    assert.deepEqual(frame(0.1, new Map([[ball, 9], [still, 3]])), [0, 0, 1]);
+    // Rays do not meet every instance.
+    assert.deepEqual(frame(0.1, new Map([[ball, -1], [still, 3]])), [0, 0, 0]);
+    assert.deepEqual(frame(0), [0, 0, 0]);
+    // Nothing is left behind by a frame that broke off, or by a mesh that is gone.
+    frame(0.1);
+    ball.position.x += 0.1;
+    ball.updateMatrixWorld();
+    gather(new Map([[ball, 9]]));
+    assert.deepEqual(frame(0, new Map([[still, 3]])), [0, 0, 0]);
+  } finally {
+    motion.dispose();
+    if (!usage) delete (globalThis as { GPUBufferUsage?: unknown }).GPUBufferUsage;
+  }
+});
+
 test("deformed meshes share only matching rest streams and reupload every edited source once",()=>{
   const freed=new Set<GPUBuffer>(), uploads:GPUBuffer[]=[];
   const device={

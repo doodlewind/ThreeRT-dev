@@ -2,7 +2,7 @@
 // One BLAS per draw. A placement reads CPU attributes once per edit and
 // GPU attributes in place. The camera continues to draw the original object.
 import * as T from "three/webgpu";
-import { Kernels, Shader, type Kernel } from "../graph/shader.ts";
+import { Kernels, Shader, type ErrorOf, type Kernel } from "../graph/shader.ts";
 import { array, f32, mat4x4f, struct, u32, vec2f, vec3f, vec4f } from "../graph/struct.ts";
 import { isFatLine } from "../../lines.ts";
 import { compileLine, lineHit, segmentRange } from "./lines.ts";
@@ -245,9 +245,9 @@ function pipelineKey(plan: Plan, l: Layout) {
   return [plan.program.particle!.name,!!plan.translated,plan.used.join(","),plan.carried.join(","),!!l.index,l.cpu.join(","),
     ...l.gpu.map(id=>[id,l.steps[id],size(l.sources[id]!)].join("/"))].join(":");
 }
-const particleKernel = (kernels: Kernels, plan: Plan, l: Layout) => {
+const particleKernel = (kernels: Kernels, plan: Plan, l: Layout, device: GPUDevice) => {
   const key = pipelineKey(plan,l);
-  return kernels.use(key,()=>new Shader(key,shader(plan,l)));
+  return kernels.make(key,()=>new Shader(key,shader(plan,l)),device);
 };
 const columns = (plan:Plan) => plan.translated ? 1 : 2+Number(!!plan.line);
 const tile = 32; // split large copies over the second dispatch dimension
@@ -476,7 +476,8 @@ export class ParticleBatch {
       }
       streams["attr"+id] = gpu;
     }
-    const kernel = particleKernel(kernels,plan,l);
+    const kernel = particleKernel(kernels,plan,l,device);
+    if (!kernel) return fail("effect-input");
     if (!this.buffer || this.buffer.size !== bytes) {
       this.buffer?.destroy();
       this.buffer = device.createBuffer({size:bytes,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.VERTEX});
@@ -576,7 +577,7 @@ export class ParticleBatch {
 
 export class ParticlePass {
   private readonly entries = new Map<Source,ParticleBatch>();
-  private readonly kernels = new Kernels();
+  private readonly kernels: Kernels;
   private frame = 0;
   private width = 1;
   private height = 1;
@@ -586,9 +587,10 @@ export class ParticlePass {
   bytes = 0;
   dispatched = 0;
 
-  constructor(renderer?: T.WebGPURenderer, device?: GPUDevice, read?: ReadStorage) {
+  constructor(renderer?: T.WebGPURenderer, device?: GPUDevice, read?: ReadStorage, errorOf?: ErrorOf) {
     this.device = device;
     this.read = read;
+    this.kernels = new Kernels(errorOf);
     this.state = {renderer,object:null,material:null,camera:null,scene:null,time:0};
   }
 
@@ -603,12 +605,12 @@ export class ParticlePass {
   }
 
   async compileAsync(preview: ParticlePass) {
-    const jobs: Promise<void>[] = [];
+    const jobs: (Promise<void> | undefined)[] = [];
     const device = this.device!;
     for (const batch of preview.entries.values()) {
       const l = batch.preview;
       if (!l || !batch.block) continue;
-      jobs.push(particleKernel(this.kernels,batch.plan,l).compileAsync(device));
+      jobs.push(particleKernel(this.kernels,batch.plan,l,device)?.compileAsync(device));
     }
     await Promise.all(jobs);
   }

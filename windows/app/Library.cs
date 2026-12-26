@@ -483,9 +483,7 @@ public sealed class Library
             var data = candidate;
             if (data == null)
             {
-                using var request = new HttpRequestMessage(HttpMethod.Get, filesUrl);
-                request.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoCache = true };
-                using var response = await Http.Client.SendAsync(request);
+                using var response = await Http.Manifest(filesUrl);
                 if ((int)response.StatusCode != 200) throw new Failure($"No package at {filesUrl.AbsoluteUri}");
                 data = await response.Content.ReadAsByteArrayAsync();
             }

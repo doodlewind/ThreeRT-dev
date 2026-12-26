@@ -11,7 +11,7 @@ import { shadowLightCapacity, shadowMaskLayers } from "../view/view.ts";
 
 /** Expands the rays of a grid to the pixels, along the surfaces they were traced on. */
 export function resolveWGSL(view: ViewProgram) {
-  const { grid, colored, extraShadows, filterIrradiance, guide, probes, interleavedAO, interleavedGI, filterFull } = view;
+  const { grid, colored, extraShadows, filterIrradiance, guide, screenProbes: probes, interleavedAO, interleavedGI, filterFull } = view;
   const { reflectionDenoising: filterReflections, coverageRepair: recovery } = view, bounce = !!view.paths;
   // With many lamps most receivers only need a few layers. Leave out the
   // others on every tap, including the half-rate repair.

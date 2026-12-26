@@ -69,12 +69,12 @@ test("a pane is changed once when its lights move into a loop",()=>{
   const lighting=new CameraLighting(setup);
   const {overrideNodes}=flow(lighting.update(frame,false));
   const pane=new T.MeshStandardNodeMaterial({transparent:true});
-  const code=cameraShader(pane,[lamp],()=>overrideNodes!,false,vec3(0.2,0.3,0.4)).split("fn main(")[1]!;
+  const code=cameraShader(pane,[lamp],()=>overrideNodes!,false,{environmentNode:vec3(0.2,0.3,0.4)}).split("fn main(")[1]!;
   assert.match(code,/\bfor \(/);
   assert.equal(filtered,1,"one filter");
   assert.equal(code.match(/\bradiance = mix\( nodeVar\d+, radiance, /g)?.length,1,"one tint");
   assert.equal(code.match(/\bradiance = \( mix\( radiance, /g)?.length,1,"one exchange");
-  setup.panes.dispose();
+  setup.panes?.dispose();
   lighting.dispose();
 });
 

@@ -428,7 +428,7 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, band
       result += throughput * select(${use === "probes" ? "farLight(d,lights,reach < params.secondaryDistance)" : "distantRadiance(d,lights)"}, localFallback.xyz, localFallback.w > 0.0);
       break;
     }
-    if (ix == 0u) { firstHit = min(hit.t, 65504.0); }
+    if (ix == 0u) { firstHit = min(hit.t, 65504.0);${use === "probes" ? " pathSlot = hit.instance_custom_data;" : ""} }
     let resolved = resolveHit(hit.instance_custom_data, hit.geometry_index, hit.primitive_index);
     var row = resolved.row;${reflection.hit}
     let p = origin + d * hit.t;

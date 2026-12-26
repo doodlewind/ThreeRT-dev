@@ -69,6 +69,29 @@ test("ray-scene preparation uses the compiler queue only when supplied by the ho
   assert.equal(device.createShaderModule({ code: "ok" })._id, 7);
 });
 
+test("a ray scene says at once what is wrong with what is made, and leaves the error scopes as they were", () => {
+  const scopes: { filter: string; error: [number, string] | null }[] = [];
+  const native = {
+    createRayScene: () => 1,
+    takeErrors: () => null,
+    pushErrorScope: (filter: string) => scopes.push({ filter, error: null }),
+    popErrorScope: () => scopes.pop()!.error,
+    createShaderModule(code: string) {
+      if (code !== "ok") scopes.findLast(({ filter }) => filter === code)!.error = [0, `bad ${code}`];
+      return 7;
+    },
+  };
+  const api = runInNewContext(script + "\nbridge", { __native: { gpu: native } });
+  api.installWebGPU();
+  const device = new api.GPUDevice(new Set(), {}, {});
+  const scene = device.createRayScene();
+  const errorOf = (code: string) => scene.errorOf(() => device.createShaderModule({ code }));
+  scopes.push({ filter: "validation", error: null });
+  assert.deepEqual(["ok", "validation", "internal", "ok"].map(errorOf), [null, "bad validation", "bad internal", null]);
+  assert.throws(() => scene.errorOf(() => { throw new Error("not the device"); }), /not the device/);
+  assert.deepEqual(scopes, [{ filter: "validation", error: null }]);
+});
+
 test("a GPU wake replaces the timer without losing pending work or polling twice", async () => {
   const results: number[] = [];
   const timers = new Map<number, () => void>();

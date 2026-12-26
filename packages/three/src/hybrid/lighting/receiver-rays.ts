@@ -157,7 +157,7 @@ ${sampleDirections(view, false)}
 
 /** One dispatch for all of it, or with a queue one that traces, those of the queue, and one that adds the light up. */
 export function receiverRaysWGSL(view: ViewProgram) {
-  const { grid, coverageRepair: repairs, thinReflections: thin, materialBinning: queued, emitterFeedback, radianceCache, probes, coverage } = view;
+  const { grid, coverageRepair: repairs, thinReflections: thin, materialBinning: queued, emitterFeedback, radianceCache, screenProbes: probes, coverage } = view;
   const counted = !!view.counters?.sampling, adaptive = view.sampling === "adaptive", leaves = leavesProxy(view);
   const entry = (queues: boolean) => /* wgsl */ `
 @compute @workgroup_size(8, 8)

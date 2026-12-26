@@ -11,7 +11,7 @@ import { cameraShader } from "./camera-shader.ts";
 import { shadersOf } from "./view-program.ts";
 
 test("only a view with see-through surfaces has the light volume, with probes of its own", () => {
-  const base = { paths: () => "// test", motion: true, radianceCache: true, probes: true };
+  const base = { paths: () => "// test", motion: true, radianceCache: true, screenProbes: true };
   const names = Object.keys(shadersOf(base));
   assert.ok(!names.some(name => name.startsWith("light volume")));
   const { "light volume": cells, "light volume rays": rays, ...others } = shadersOf({ ...base, lightVolume: true });

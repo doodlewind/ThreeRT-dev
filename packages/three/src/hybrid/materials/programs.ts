@@ -1,4 +1,5 @@
 import type { TSLMaterial } from "../../tsl.ts";
+import { tellRefused } from "../graph/shader.ts";
 
 type Kernel = Pick<
   TSLMaterial,
@@ -44,10 +45,13 @@ export class SurfacePrograms {
   private changed = false;
   private heavy = false;
   private key = "";
+  /** Programs that do not compile, by their names, with the error. Materials do without them. */
+  readonly refused: Map<string, string>;
 
   // A compile preview must assign the same switch labels as the next
   // render without evicting any currently active program.
   constructor(previous?: SurfacePrograms) {
+    this.refused = previous?.refused ?? new Map();
     if (previous) {
       this.resident = new Map(previous.resident);
       this.key = previous.key;
@@ -98,8 +102,7 @@ export class SurfacePrograms {
   finish() {
     if (this.changed || (!this.active.size && this.resident.size)) {
       const sorted = [...this.active.values()].sort((a,b)=>a.slot-b.slot);
-      this.resident = new Map(sorted.map(entry=>[entry.name,entry]));
-      this.key = sorted.map(p=>p.slot+"/"+p.name+(p.decal?"*":"")).join(",");
+      this.hold(sorted);
       this.occupied.clear();
       // Sorting incurs traffic even on misses. Restrict automatic use to
       // diverse, texture-heavy switches. Count sample sites rather than
@@ -116,6 +119,37 @@ export class SurfacePrograms {
       this.heavy = textured >= 16 && sites >= 96;
     }
     return this.key;
+  }
+
+  private hold(programs: Program[]) {
+    this.resident = new Map(programs.map(entry=>[entry.name,entry]));
+    this.key = programs.map(p=>p.slot+"/"+p.name+(p.decal?"*":"")).join(",");
+    this.changed = false;
+  }
+
+  /** The programs are cases of the same shaders, where one that does not compile takes all the others along. This finds
+   * those to blame by halves. `errorOf` says what is wrong with a shader that has the programs which are here now.
+   * Returns false if none of them is to blame. */
+  refuse(errorOf: () => string | null) {
+    const all = [...this.resident.values()], before = this.refused.size;
+    const withFirst = (count: number) => { this.hold(all.slice(0, count)); return errorOf(); };
+    // So many of them compile, from the first one on.
+    let good = 0;
+    if (withFirst(0) === null) {
+      for (let error = withFirst(all.length); error !== null; error = withFirst(all.length)) {
+        for (let bad = all.length; bad - good > 1;) {
+          const middle = (good + bad) >> 1, found = withFirst(middle);
+          if (found === null) good = middle;
+          else { bad = middle; error = found; }
+        }
+        const [{ name }] = all.splice(good, 1);
+        this.refused.set(name, error);
+        this.active.delete(name);
+        tellRefused(error);
+      }
+    }
+    this.hold(all);
+    return this.refused.size > before;
   }
 
   usesFields(subset?: ReadonlySet<number>) {

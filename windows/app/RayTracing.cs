@@ -528,6 +528,8 @@ public sealed class RayPill
             Content = RayPieces.Explainer(s, Shortcut),
             Placement = FlyoutPlacementMode.BottomEdgeAlignedRight,
             FlyoutPresenterStyle = RayPieces.Card(typeof(FlyoutPresenter)),
+            // Its own window, over the HUD's (HudWindow.cs) where it reaches the picture.
+            ShouldConstrainToRootBounds = false,
         };
         flyout.ShowAt(Root);
     }

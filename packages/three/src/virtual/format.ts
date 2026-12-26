@@ -105,8 +105,11 @@ function head(f32: Float32Array, i8: Int8Array, f: number, chunks: Float32Array,
   chunks[o + 17] = f32[f + 14];
 }
 
-/** The clusters of a mesh's first steps. Their vertices and triangles stay packed in the bytes as they were read. */
+/** The clusters of some steps of a mesh, one after the other. Their vertices and triangles stay packed in the bytes as they were read. */
 export type Packed = {
+  /** The steps before these, which are not in the bytes, and where the first of these begins in the file. */
+  from: number;
+  base: number;
   clusters: number;
   chunks: Float32Array;
   used: Uint8Array;
@@ -117,19 +120,20 @@ export type Packed = {
   refs: Uint32Array;
   corners: Uint32Array;
 };
-/** Room for the clusters of the first `steps` steps, whose bytes are all there. Filled step by step with `readStep`. */
-export function createPacked(mesh: MeshRecord, steps: number, bytes: Uint8Array): Packed {
-  const { clusters } = mesh.steps[steps - 1], whole = bytes.byteOffset & 3 ? bytes.slice() : bytes;
+/** Room for the clusters of the first `steps` steps, less those of the first `from`. The bytes are those of these steps.
+ *  Filled step by step with `readStep`. */
+export function createPacked(mesh: MeshRecord, steps: number, bytes: Uint8Array, from = 0): Packed {
+  const clusters = mesh.steps[steps - 1].clusters - (from ? mesh.steps[from - 1].clusters : 0), whole = bytes.byteOffset & 3 ? bytes.slice() : bytes;
   return {
-    clusters, chunks: new Float32Array(clusters * CHUNK_FLOATS), used: new Uint8Array(clusters), bytes: whole,
+    from, base: mesh.steps[from].offset, clusters, chunks: new Float32Array(clusters * CHUNK_FLOATS), used: new Uint8Array(clusters), bytes: whole,
     words: new Uint32Array(whole.buffer, whole.byteOffset, whole.byteLength >> 2),
     span: new Uint16Array(clusters), refs: new Uint32Array(clusters), corners: new Uint32Array(clusters),
   };
 }
-/** Reads what step `k` says of its clusters. */
+/** Reads what step `k` says of its clusters. They are numbered from the first of `p`. */
 export function readStep(mesh: MeshRecord, k: number, p: Packed) {
-  const step = mesh.steps[k], prior = k ? mesh.steps[k - 1] : undefined, c0 = prior?.clusters ?? 0, nc = step.clusters - c0;
-  const at = step.offset + (step.vertices - (prior?.vertices ?? 0)) * VERTEX_BYTES, { bytes, words } = p;
+  const step = mesh.steps[k], prior = k ? mesh.steps[k - 1] : undefined, before = prior?.clusters ?? 0, nc = step.clusters - before, c0 = before - (p.from ? mesh.steps[p.from - 1].clusters : 0);
+  const at = step.offset - p.base + (step.vertices - (prior?.vertices ?? 0)) * VERTEX_BYTES, { bytes, words } = p;
   const f32 = new Float32Array(bytes.buffer, bytes.byteOffset + at, nc * 16), i8 = new Int8Array(bytes.buffer, bytes.byteOffset + at, nc * CLUSTER_BYTES);
   let ref = (at + nc * CLUSTER_BYTES) >> 2, corner = at + nc * CLUSTER_BYTES + (step.refs - (prior?.refs ?? 0)) * 4;
   for (let i = 0; i < nc; i++) {

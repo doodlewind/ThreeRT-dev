@@ -35,6 +35,15 @@ function describe(space: string, type: string): Omit<Binding, "name" | "number">
     : { access: read, layout: { texture: { sampleType: format === "u32" ? "uint" : "float", ...dimension } }, view: dimension && { dimension: viewDimension } };
 }
 
+/** Runs `make` and says at once what is wrong with what it creates, or null. */
+export type ErrorOf = (make: () => void) => string | null;
+/** For a host that cannot say it. */
+export const unchecked: ErrorOf = make => { make(); return null; };
+
+export function tellRefused(error: string) {
+  console.error("ThreeRT: rays do without a program that does not compile.\n" + error);
+}
+
 interface Reach { calls: Set<string>; resources: Set<string>; filtered: Set<string> }
 
 // Which functions and resources a function names. Its parameters and variables can hide them.
@@ -259,6 +268,10 @@ export class Blit extends Program<GPURenderPipeline> {
 /** Kernels of a family, each written when it is first needed. The key says everything that its text depends on. */
 export class Kernels {
   private readonly kernels = new Map<string, Kernel>();
+  private readonly refused = new Set<string>();
+  private readonly errorOf: ErrorOf;
+
+  constructor(errorOf: ErrorOf = unchecked) { this.errorOf = errorOf; }
 
   get(key: string) { return this.kernels.get(key); }
 
@@ -269,6 +282,16 @@ export class Kernels {
   }
 
   use(key: string, shader: () => Shader) { return this.get(key) ?? this.add(key, shader()); }
+
+  /** One that the graph of an application writes, or nothing if it does not compile. */
+  make(key: string, shader: () => Shader, device: GPUDevice) {
+    const known = this.kernels.get(key);
+    if (known || this.refused.has(key)) return known;
+    const made = shader(), error = this.errorOf(() => made.module(device));
+    if (error === null) return this.add(key, made);
+    this.refused.add(key);
+    tellRefused(error);
+  }
 
   clear() { this.kernels.clear(); }
 }

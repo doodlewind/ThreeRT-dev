@@ -217,6 +217,9 @@ interface View extends ScenePrograms {
   rasterPoses?: THREE.Mesh[];
   /** The environment the rays bring. */
   sky: Sky;
+  /** The camera can see sharp glass or water, and anything see-through that takes light. */
+  glass: boolean;
+  air: boolean;
   vertexMotion: boolean;
   pending?: ReadonlySet<number>;
 }
@@ -377,7 +380,7 @@ export class SceneDraws {
         if ((this.input.shadows || this.input.bounce) && castsShadow(o)) lights.push(o);
         if (isDistant(o)) sun = sunOf(sun, o);
       }
-      if (!stats.lightVolume && this.input.bounce && o instanceof THREE.Mesh) stats.lightVolume = this.inAir(o, camera, view);
+      if (!view.air && this.input.bounce && o instanceof THREE.Mesh) view.air = this.inAir(o, camera, view);
       if (o instanceof THREE.Mesh && o.material instanceof THREE.VolumeNodeMaterial) {
         const m = o.material;
         if (!m.visible) return;
@@ -773,13 +776,13 @@ export class SceneDraws {
       camera.coordinateSystem, camera.reversedDepth).intersectsObject(o);
   }
 
-  private addPanes({ stats, preview, sky }: View, o: THREE.Mesh, parts: readonly Part[]) {
+  private addPanes(view: View, o: THREE.Mesh, parts: readonly Part[]) {
     const { draws, mapped } = this.panes;
     for (const { material } of parts) {
-      const sharp = reflectivePane(material, sky) && sharpPane(material, o);
+      const sharp = reflectivePane(material, view.sky) && sharpPane(material, o);
       if (!sharp) continue;
-      stats.thinReflections = true;
-      if (preview) return;
+      view.glass = true;
+      if (view.preview) return;
       const selected = draws.get(o);
       if (selected) selected.add(material);
       else draws.set(o, new Set([material]));
@@ -1206,7 +1209,7 @@ export class SceneDraws {
       const instances = o instanceof THREE.InstancedMesh ? o : null;
       const tint = instances?.instanceColor;
       const count = placed?.count ?? (instances ? drawInstances(instances) : 1);
-      const rayIds = !shadowOnly && !placed && view.origins && view.projection?.canSimplify
+      const rayIds = !shadowOnly && !placed && view.origins && view.projection?.canSimplify && o.userData.threeRTTraced !== false
         ? view.projection.instances(o, count) : undefined;
       const array = Array.isArray(o.material);
       const first = parts[0];
@@ -1230,6 +1233,8 @@ export class SceneDraws {
           tracks?.set(part.material, part.history);
         }
       const history = first.history;
+      // The parts of a mesh move as one.
+      const pose: Part["history"] = history ?? tracks?.values().next().value;
       if (view.velocity && motion && !shadowOnly && !deformed && !particle && !placed && this.receivers.has(o)) {
         for (const part of parts) if (part.history)
           view.velocity.add(o, count, part.history.offset, view.seedVelocity ? part.history.instances : undefined,
@@ -1361,6 +1366,7 @@ export class SceneDraws {
             if (!direct) rays.retain!(slot);
             stats.reusedInstances++;
           }
+          if (moved && pose) motion!.place(pose, i, slot);
           if (emitter) emitters!.placeRowMajor(emitter, o, i, slot, outF32, off + 2);
           if (first.hit) {
             if (!surface) {
@@ -1390,6 +1396,7 @@ export class SceneDraws {
         for (let i = 0; i < runs.length; i += 2) motion!.retainRange(history!, runs[i], runs[i + 1]);
         continue;
       }
+      if (batch && instances && history && !positions && !tracks && motion!.addCopies(instances, history, batch.slots, count, geometry)) continue;
       if (placed) {
         // The compute pass already applied the instance matrices. A shared
         // BLAS can use a single section for consecutive complete copies.
@@ -1434,6 +1441,7 @@ export class SceneDraws {
           }
         }
         if (slot >= 0) {
+          if (pose) motion!.place(pose, 0, slot);
           seen?.occupy(slot, kind);
           stats.instances++;
           stats.triangles += triangles * count;
@@ -1519,6 +1527,7 @@ export class SceneDraws {
             deforming
           );
           if (batch) batch.slots[i] = slot;
+          if (pose) motion!.place(pose, i, slot);
           if (emitter) emitters!.place(emitter, o, i, slot, world);
         }
         if (rayIds) rayIds[i] = slot + 1;
@@ -1540,6 +1549,7 @@ export class SceneDraws {
     stats.rayChunks = chunks?.submit((slot, chunk) => this.input.visible?.chunk(slot, chunk)) ?? 0;
     if (view.velocity && view.rasterPoses) for (const mesh of view.rasterPoses) view.velocity.rigid(mesh);
     emitters?.feedback?.end();
+    motion?.end();
     stats.pendingMeshes = waiting?.size ?? 0;
     visible.length = 0;
     this.input.deformations.end();

@@ -41,3 +41,18 @@ pub fn array_buffer(c: Ctx, bytes: Vec<u8>) -> Value {
 pub fn array_buffer(c: Ctx, bytes: Vec<u8>) -> Value {
     c.array_buffer(bytes)
 }
+
+/// Has what the page dropped collected. On Windows it is gone when this returns: JavaScriptCore frees large arrays from a
+/// timer of a run loop, which hosts there do not have. Elsewhere the engine is told to do it soon.
+pub fn collect(c: Ctx) {
+    #[cfg(all(windows, feature = "jsc", not(feature = "v8")))]
+    {
+        unsafe extern "C" {
+            fn JSSynchronousGarbageCollectForDebugging(c: JSContextRef);
+        }
+        // SAFETY: a live context on its own thread. The function takes the engine's lock itself.
+        unsafe { JSSynchronousGarbageCollectForDebugging(c.0) };
+    }
+    #[cfg(not(all(windows, feature = "jsc", not(feature = "v8"))))]
+    c.gc();
+}

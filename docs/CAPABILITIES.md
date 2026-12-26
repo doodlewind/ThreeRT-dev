@@ -102,6 +102,10 @@ const left = ThreeRT.memory.availableGpu();
 const size = left === null || left < 6 * 2 ** 30 ? 1024 : 2048;
 ```
 
+`ThreeRT.memory.collect()` has the engine collect what the page has dropped. Loading leaves a lot of that behind, and the
+engine would get to it some seconds into the game, in a frame that takes a tenth of a second. Call it once at the end of a
+loading screen, where nobody sees that frame. It does nothing in a browser.
+
 A host contract has the four as `memory.footprint`, `memory.footprint.gpu`, `memory.available` and `memory.available.gpu`
 ([HOSTS.md](HOSTS.md)). The last depends on the graphics driver on Windows.
 

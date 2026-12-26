@@ -32,6 +32,18 @@ test("Great ranges are taken from the far end", () => {
   assert.equal(r.longest, 100);
 });
 
+test("A range grows towards the start where that is free", () => {
+  const r = new Ranges(100), a = r.takeLast(20);
+  assert.equal(r.takeBefore(a, 30), true);
+  assert.equal(r.free, 50);
+  assert.equal(r.takeBefore(a - 30, 51), false);
+  assert.equal(r.takeBefore(a, 1), false, "it is taken");
+  assert.equal(r.takeBefore(a - 30, 50), true);
+  assert.equal(r.free, 0);
+  r.give(0, 100);
+  assert.equal(r.longest, 100);
+});
+
 test("Ranges never overlap in long use", () => {
   const next = dice(7), size = 4096, r = new Ranges(size), used = new Uint8Array(size), held: { at: number; count: number }[][] = [];
   for (let i = 0; i < 4000; i++) {

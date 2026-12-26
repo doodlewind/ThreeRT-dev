@@ -209,7 +209,13 @@ struct Page {
     window: Option<MetalWindow>,
     guest: Guest,
     last: f64,
+    /// The GPU's out-of-memory count after the last frame, and how many frames in a row ran out.
+    oom: (u64, u32),
 }
+
+/// Frames in a row that may run out of GPU memory before the page stops with that reason: the picture has stopped
+/// changing, and the shell's card says why instead of leaving it on the screen (a grey one on Windows' WARP).
+const OOM_FRAMES: u32 = 90;
 
 impl Drop for Page {
     fn drop(&mut self) {
@@ -288,7 +294,7 @@ pub extern "C" fn threert_start(
         let config = view.boot(serde_json::from_str(unsafe { text(boot)? }).map_err(|e| format!("Boot JSON: {e}"))?)?;
         let window = MetalWindow::new(layer, view, config["clear"] == true)?;
         let guest = Guest::new(view, window.format(), config, unsafe { text(runtime)? }.to_owned(), "", &[])?;
-        PAGE.set(Some(Page { window: Some(window), guest, last: 0.0 }));
+        PAGE.set(Some(Page { window: Some(window), guest, last: 0.0, oom: (webgpu::gpu::out_of_memory().0, 0) }));
         Ok(())
     })
 }
@@ -331,6 +337,13 @@ pub extern "C" fn threert_frame(presented: *mut bool) -> *mut c_char {
             let drew = window.finish(&mut page.guest)?;
             webgpu::poll();
             let _ = webgpu::take_stats();
+            let (count, last) = webgpu::gpu::out_of_memory();
+            page.oom = (count, if count > page.oom.0 { page.oom.1 + 1 } else { 0 });
+            if page.oom.1 >= OOM_FRAMES {
+                return Err(format!(
+                    "The GPU ran out of memory on every frame ({last}). Turn ray tracing off or lower the resolution in Settings, then try again."
+                ));
+            }
             if !presented.is_null() {
                 // SAFETY: the shell passes a writable bool.
                 unsafe { *presented = drew };

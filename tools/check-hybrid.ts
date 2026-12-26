@@ -1148,6 +1148,17 @@ if (!log.includes("hardware ray queries: true")) {
     }
     if (mode !== "camera") equivalent(prefix+"sheet",prefix+"sheet-baked");
   }
+  await runFixture("bad-programs",/bad program checks passed/);
+  for (const name of ["unlit","lit","cutout","vertices","shadow","particles","volume","light"]) {
+    for (const path of ["draw","prepared","background"]) equivalent("bad-"+name+"-"+path,"bad-"+name+"-reference");
+  }
+  equivalent("bad-front-draw","bad-front-reference");
+  await runFixture("wgsl-textures",/handed texture checks passed/);
+  for (const name of ["read","texel","offset","gradient","nested","layout","volume","cube","vertices","gathered"]) {
+    equivalent("wgsl-"+name,"wgsl-"+name+"-direct");
+  }
+  await runFixture("program-names",/program name checks passed/);
+  equivalent("names-written","names-direct");
   await runFixture("volume",/volume checks passed/);
   for (const label of ["box","clipped","linear","exp","split","box-split"]) {
     equivalent("volume-"+label,"volume-reference");
@@ -1341,6 +1352,7 @@ if (!log.includes("hardware ray queries: true")) {
   await runFixture("light-volume", /light volume checks passed/);
   await runFixture("own-sky", /own sky checks passed/);
   await runFixture("ray-limits", /ray limit checks passed/);
+  await runFixture("volumetric-fog", /volumetric fog checks passed/);
   await runFixture("reconstruction", /reconstruction checks passed/);
   await runFixture("ray-grid", /ray grid checks passed/);
   equivalent("grid-1-1", "grid-1-0.5");

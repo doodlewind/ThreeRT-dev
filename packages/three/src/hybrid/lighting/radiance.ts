@@ -1,14 +1,13 @@
 /// <reference types="@webgpu/types" />
 import { raysWGSL, shadowQuery } from "../materials/alpha.ts";
 import { counterWGSL, record } from "../view/counters.ts";
-import type { Handle, RenderGraph, Resources } from "../graph/graph.ts";
+import type { Handle, Resources } from "../graph/graph.ts";
 import type { HybridStats } from "../settings/options.ts";
+import type { Feature, FeatureSetup, FeatureView } from "../view/feature.ts";
 import { pixelsWGSL } from "../view/pixels.ts";
+import type { EffectShader, ViewProgram } from "../view/program.ts";
+import type { ViewRecording } from "../view/recording.ts";
 import { tally } from "../view/sampling.ts";
-import type { Kernel } from "../graph/shader.ts";
-import type { ViewProgram } from "../view/program.ts";
-
-// Volume textures end at 68. The vertex motion texture occupies 72.
 
 const cells = 1 << 18;
 const threads = 64;
@@ -23,13 +22,25 @@ const idleFrames = 16;
 const headBytes = 32 + 2 * buckets * 4;
 const planBytes = headBytes + (gatherCells + lampCells) * 4;
 export const radianceBytes = cells * (4 + 4 * 8 + 48) + planBytes;
-export const radianceEntries = ["resolveRadiance", "chooseCells", "gatherLight", "shareRows", "shareColumns"] as const;
-export type RadianceEntry = typeof radianceEntries[number];
+/** In this order. */
+const passes = {
+  resolveRadiance: "radiance resolve", chooseCells: "radiance choice", gatherLight: "radiance rays", shareRows: "radiance rows", shareColumns: "radiance columns",
+};
 
 // This table belongs to a view. No staging buffers or host readback.
 // The shader library supplies the same keying and quantization functions as
 // the path tracer.
-export class RadianceCache {
+export class RadianceCache implements Feature {
+  static readonly tables = 1;
+
+  static create({ device, options, bounce }: FeatureSetup) {
+    return bounce && options.radianceCache !== false ? new RadianceCache(device) : undefined;
+  }
+
+  static shaders(view: ViewProgram): EffectShader[] {
+    return [{ label: "radiance cache", code: cellRaysWGSL(view), passes }];
+  }
+
   private readonly device: GPUDevice;
   private buffer?: GPUBuffer;
   private indirect?: GPUBuffer;
@@ -40,23 +51,23 @@ export class RadianceCache {
     this.device = device;
   }
 
-  blocker(temporal: boolean, buffers: number, limits: GPUSupportedLimits): HybridStats["radianceCacheReason"] {
-    if (!temporal) return "temporal-required";
-    if (
-      buffers >= limits.maxStorageBuffersPerShaderStage ||
-      radianceBytes > limits.maxStorageBufferBindingSize ||
-      radianceBytes > limits.maxBufferSize
-    )
-      return "storage-limit";
-    return null;
+  wanted() { return true; }
+
+  /** Repairing holes comes first when there is only one binding left. */
+  allowed({ temporal, buffers, repair, limits, stats }: FeatureView) {
+    const fits = buffers + Number(repair) + RadianceCache.tables <= limits.maxStorageBuffersPerShaderStage &&
+      radianceBytes <= Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize);
+    stats.radianceCacheReason = !temporal ? "temporal-required" : fits ? null : "storage-limit";
+    return !stats.radianceCacheReason;
   }
 
-  invalidate() {
-    this.world = undefined;
-  }
+  rest() { this.invalidate(); }
+  invalidate() { this.world = undefined; }
+  /** Its cells follow every change of the light by themselves. */
+  lightJumped() {}
 
   /** The table, with the light that the last frames left in it. */
-  begin(graph: RenderGraph, scene: object) {
+  begin({ graph, scene }: Pick<ViewRecording, "graph" | "scene">) {
     this.buffer ??= this.device.createBuffer({
       label: "ThreeRT radiance cache",
       size: radianceBytes,
@@ -70,22 +81,21 @@ export class RadianceCache {
   }
 
   /** Rays from the cells see the same scene as the rays of the picture. */
-  resolve(graph: RenderGraph, table: Handle<GPUBuffer>, kernels: Partial<Record<RadianceEntry, Kernel>>, resources: Resources) {
+  resolve(view: ViewRecording, table: Handle<GPUBuffer>, resources: Resources) {
+    const { graph } = view, kernels = view.kernels<typeof passes>();
     const plan = radianceBytes - planBytes, rays = graph.import("radiance rays", this.indirect!);
     graph.addClear(table, plan, headBytes);
-    for (const name of radianceEntries) {
-      if (name !== "gatherLight") graph.addDispatch(kernels[name]!, resources, cells / threads);
+    for (const name of Object.keys(passes) as (keyof typeof passes)[]) {
+      if (name !== "gatherLight") graph.addDispatch(kernels[name], resources, cells / threads);
       else {
         // Indirect arguments must not alias a writable storage binding.
         graph.addBufferCopy(table, plan, rays, 12);
-        graph.addDispatchIndirect(kernels[name]!, resources, rays);
+        graph.addDispatchIndirect(kernels[name], resources, rays);
       }
     }
   }
 
-  get bytes() {
-    return this.buffer?.size ?? 0;
-  }
+  report(stats: HybridStats) { stats.radianceCacheBytes = this.buffer?.size ?? 0; }
 
   dispose() {
     this.buffer?.destroy();
@@ -385,7 +395,7 @@ fn shareColumns(@builtin(global_invocation_id) gid: vec3u) {
 `;
 
 /** The rays of the cells, and the passes that choose among them and share their light. */
-export const cellRaysWGSL = (view: ViewProgram) => /* wgsl */ `
+const cellRaysWGSL = (view: ViewProgram) => /* wgsl */ `
 ${raysWGSL(view.paths!("cells"), shadowQuery(!!view.coverage, view.tinted))}
 ${pixelsWGSL(view)}
 ${view.counters ? counterWGSL : ""}

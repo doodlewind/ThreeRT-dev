@@ -523,7 +523,9 @@ fn main() {
                 }
                 if o.demo.profile {
                     if let Some(sample) = webgpu::timing::take_with_passes() {
-                        eprintln!("[gpu-profile] {}", sample.as_json());
+                        // Standard error has no buffer: written piece by piece this takes longer than the frame.
+                        let line = format!("[gpu-profile] {}\n", sample.as_json());
+                        let _ = std::io::Write::write_all(&mut std::io::stderr(), line.as_bytes());
                     }
                 }
             }

@@ -42,6 +42,7 @@ import type { CompiledNodeMaterial, NodeMaterialContext, PathTracedRendererParam
 import { T, buildFailure, type Flow, type Node } from "./tsl-compat.ts";
 import { HitBuilder, block, fnv1a, type BindingReads } from "./tsl-builder.ts";
 import { paramsOf } from "./tsl-bindings.ts";
+import { ownNames } from "./tsl-names.ts";
 import { ATTRIBUTES, TO_ENGINE_UV, POINT_PLACE, expression, hitInputs, quadPosition } from "./tsl-inputs.ts";
 import { ColorCheck, SurfaceOutputs } from "./tsl-overrides.ts";
 import {
@@ -474,10 +475,9 @@ function surfaceCode(
       (directLighting && "\n// direct\n" + directLighting) +
       (mask && "\n// mask\n" + mask)
   )}`;
-  const own = [...helpers.matchAll(/\bfn\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/g)].map(x => x[1]!);
-  const rename = (text: string) =>
-    own.reduce((t, n) => t.replace(new RegExp(`\\b${n}\\b(?=\\s*\\()`, "g"), `${name}_${n}`), text);
-  helpers = rename(helpers);
+  const own = ownNames(helpers, name),
+    rename = own.rename;
+  helpers = own.helpers;
   body = rename(body);
   const code = `    let hit = i;\n${body}\n${animated ? "    o.animated = true;\n" : ""}`;
 

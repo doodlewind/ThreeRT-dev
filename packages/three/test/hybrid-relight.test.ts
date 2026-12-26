@@ -124,12 +124,13 @@ test("shadow routing only rejects replaced channels, lighting cuts keep geometri
   // A lamp that just took over a channel must not weigh its first noisy
   // frame like the long history of the receiver it falls on.
   assert.deepEqual(frame(spot,other,bulb), [5,0.5,Math.fround(2/3),0,1]);
-  // A previously unselected source can change on the same frame it enters.
+  // A shadow does not depend on how bright its light is, but the one of a lamp without an end can go anywhere.
   sun.intensity = 8;
+  assert.deepEqual(frame(sun,other,bulb), [6,0,0.75,0.5,1]);
+  spot.intensity = 90;
   assert.deepEqual(frame(sun,other,bulb), [1,0,0,0,1]);
   assert.deepEqual(frame(sun,other,bulb), [2,1,1,1,1]);
   camera.position.x = 10;
-  sun.intensity = 0;
   assert.deepEqual(frame(sun,other,bulb), [1,0,0,0,0]);
 });
 

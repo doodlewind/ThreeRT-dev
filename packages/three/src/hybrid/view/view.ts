@@ -100,8 +100,8 @@ export const ViewParams = struct("ViewParams", {
   linearFog: u32,
   fogStart: f32,
   fogEnd: f32,
-  fogAlbedo: f32,
-  fogAnisotropy: f32,
+  /** The depth where the cells in the air begin: the near plane of an orthographic camera. */
+  cellStart: f32,
   mediaCount: u32,
   media: array(LocalMedium, volumeCapacity),
 
@@ -143,8 +143,10 @@ export function writeCamera(params: ViewParams, camera: THREE.Camera) {
   if (camera instanceof THREE.OrthographicCamera) {
     camera.getWorldDirection(vector).negate().toArray(params.eye);
     params.perspective = 0;
+    params.cellStart = camera.near;
   } else {
     camera.getWorldPosition(vector).toArray(params.eye);
     params.perspective = 1;
+    params.cellStart = 0;
   }
 }

@@ -185,6 +185,16 @@ test("an aggregate of loose leaves keeps their area", () => {
   assert.ok(Math.abs(total(last.error) / full - 1) < 0.25, `${total(last.error)} of ${full}`);
 });
 
+test("without levels there is the mesh alone, whole and as fine as it came", () => {
+  const mesh = knot(120, 20), all = buildVirtualMesh(mesh), one = buildVirtualMesh(mesh, { levels: 0 }), two = buildVirtualMesh(mesh, { levels: 3 });
+  const drawn = (built: typeof all) => { const d = load(built.record, built.bytes); return { finest: cut(d, 0).index.length / 3, coarsest: cut(d, 1e9).index.length / 3, open: openEdges(d, 1e9) }; };
+  const [a, b, c] = [all, one, two].map(drawn), triangles = mesh.index.length / 3;
+  assert.deepEqual(b, { finest: triangles, coarsest: triangles, open: 0 });
+  assert.equal(c.finest, triangles);
+  assert.ok(c.coarsest < triangles && c.coarsest > a.coarsest, `${c.coarsest} between ${a.coarsest} and ${triangles}`);
+  assert.equal(c.open, 0);
+});
+
 test("detail below `finest` is left out, and what stays is still whole", () => {
   const mesh = knot(), all = buildVirtualMesh(mesh).record, less = buildVirtualMesh(mesh, { finest: 0.01 }), last = less.record.steps.at(-1)!;
   assert.equal(all.steps.at(-1)!.error, 0);

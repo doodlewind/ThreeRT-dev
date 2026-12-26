@@ -39,15 +39,15 @@ async function main() {
       await next();
       pass.render(scene,camera);
       if(!pass.stats.active || pass.stats.lights !== n) throw Error(name+JSON.stringify(pass.stats));
-      if (adaptive && name === "back" && pass.stats.historyFrames !== 1)
-        throw Error("a change outside the three temporal shadow channels kept stale history");
+      if (adaptive && name === "back" && pass.stats.historyFrames < 2)
+        throw Error("lamps that came back restarted the light of the whole view");
       __native.sys.shot(__THREERT_SHOT_DIR__ + "/shadows-" + (adaptive ? "half-" : "full-") + name + ".png");
     };
     await draw(11,"all");
     await draw(4,"four");
     await draw(3,"three");
-    // Relighting restarts the integration age but keeps the 2x2 sample
-    // sequence running. Compare the two 11-light frames at the same phase.
+    // A lamp that comes back has a new shadow, so the two frames with 11 lights must be equal. The 2x2 sample sequence
+    // keeps running, so compare them at the same phase.
     if (adaptive) await draw(3,"hold");
     await draw(11,"back");
     // Change the live mask without changing the pipeline or the light list.

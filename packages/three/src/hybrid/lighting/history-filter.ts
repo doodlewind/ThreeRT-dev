@@ -141,8 +141,12 @@ fn ${entry}(@builtin(global_invocation_id) id: vec3u) {
   ${errors ? `let value = blend(p,q,size,motion,last);
   let error = nextError(u32(textureLoad(signalBefore,q,0).w) & 31u,textureLoad(signalIn,p,0).rgb,last.rgb,motion.z,0.0);
   textureStore(signalOut,p,vec4f(value.rgb,f32(error | (textureLoad(reflectionError,p,0).x << 5u))));` :
-  layered ? `for (layer = 0u; layer < textureNumLayers(signalOut); layer++) {
-    textureStore(signalOut,p,layer,blend(p,q,size,motion,textureLoad(signalBefore,q,layer,0)));
+  layered ? `// A history takes small steps to the light of each frame. The last ones are less than one of 8 bits, and would
+  // all round to nothing. So the rounding is at random, which is right on average.
+  let random = progressivePoint(0u,1u,id.xy,53u).x;
+  for (layer = 0u; layer < textureNumLayers(signalOut); layer++) {
+    let value = blend(p,q,size,motion,textureLoad(signalBefore,q,layer,0));
+    textureStore(signalOut,p,layer,floor(value*255.0+random)/255.0);
   }` : "textureStore(signalOut,p,blend(p,q,size,motion,last));"}
 }
 `;
@@ -267,6 +271,12 @@ export class SignalHistory {
   begin(source: string | undefined, restarts: boolean, limit: number) {
     if (this.age.source !== source) this.release();
     return this.age.next(source, restarts, limit);
+  }
+
+  /** The next frame begins without a past. */
+  renew() {
+    this.release();
+    this.age.source = undefined;
   }
 
   /** The last value, as large as the `output` that shows the signal. */

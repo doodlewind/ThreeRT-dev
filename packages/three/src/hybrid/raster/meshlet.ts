@@ -100,6 +100,9 @@ class Batch {
   private readonly entry: Entry;
   private readonly ids: THREE.StorageBufferAttribute;
   private frame = -1;
+  /** What the rows of an object without ray instances were made of. They stay while this does: a pool of thousands of
+   * places that no ray meets is not gone through in every frame. */
+  private readonly kept: { object?: THREE.Object3D; from: number; base: number; count: number; surface: number }[] = [];
 
   constructor(entry: Entry, { meshes, capacity }: DrawBatch,
       slots: WeakMap<THREE.Object3D, Slot>, tables: MeshletTables) {
@@ -137,6 +140,15 @@ class Batch {
       const surfaces = rays && (entry.objectClusters[k].lodCount > 1 || entry.objectClusters[k].virtual) ? rays.get(object) : undefined;
       const count = object instanceof THREE.InstancedMesh ? object.count : 1;
       const other = rays && object.userData.threeRTTraced === false ? untracedSurface(object) : 0;
+      const kept = this.kept[k] ??= { from: 0, base: 0, count: 0, surface: 0 };
+      if (other || !surfaces) {
+        const first = base ?? 0;
+        if (kept.object === object && kept.from === slot && kept.base === first && kept.count === count && kept.surface === other) {
+          slot += count;
+          continue;
+        }
+        Object.assign(kept, { object, from: slot, base: first, count, surface: other });
+      } else kept.object = undefined;
       for (let i=0; i<count; i++, slot++) {
         const row = (base ?? 0) + i, surface = other || (surfaces?.[i] ?? 0);
         if (values[slot*2] === row && values[slot*2+1] === surface) continue;
@@ -145,6 +157,7 @@ class Batch {
         changed = true;
       }
     }
+    this.kept.length = entry.objects.length;
     if (changed) ids.needsUpdate = true;
     if (!valid || slot !== entry.count || slot > ids.count) return false;
     this.frame = frame;
@@ -343,6 +356,8 @@ export class MeshletView extends THREE.StandardDrawingPipeline {
   private fallback = false;
   private velocity?: MeshletVelocity;
   private raster = false;
+  /** Drawn before all else into the camera's target: the depth that the G-buffer has. */
+  seed?: THREE.Mesh;
 
   constructor(source: Pipeline, guides: GuidePipeline, select: Select, tables = new MeshletTables()) {
     super();
@@ -377,7 +392,7 @@ export class MeshletView extends THREE.StandardDrawingPipeline {
 
   end() {
     this.items.length = this.lights.length = 0;
-    this.list = this.scene = this.camera = this.motion = this.velocity = undefined;
+    this.list = this.scene = this.camera = this.motion = this.velocity = this.seed = undefined;
     this.renderContext = undefined;
   }
 
@@ -479,6 +494,8 @@ export class MeshletView extends THREE.StandardDrawingPipeline {
       super.beginRenderList(list);
     }
     for (const light of this.lights) (target as RenderList).pushLight(light);
+    const { seed } = this;
+    if (primary && seed) super.pushRenderItem(target, seed, seed.geometry, seed.material as THREE.Material, -Infinity, 0, null, null as unknown as Item[7]);
     for (const item of this.items) {
       const slot = this.slots.get(item[1]);
       item[0] = target;

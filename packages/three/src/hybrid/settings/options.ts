@@ -84,10 +84,11 @@ export interface HybridOptions {
   raySampling?: RaySampling;
   /** Diagnostic atomics, read explicitly using readSamplingCounters(). */
   samplingCounters?: boolean;
-  /** World-space occlusion radius. Zero disables AO. */
+  /** World-space occlusion radius. Zero disables AO. Beside screen probes it ends half way from one to the next. */
   aoRadius?: number;
   /** Defaults to zero when both indirect lobes are traced, because their
-   * rays already find nearby occluders. */
+   * rays already find nearby occluders. Screen probes miss what is only a few
+   * pixels wide: with samples, short rays shade that. */
   aoSamples?: number;
   aoStrength?: number;
   /** Trace the occlusion of a quarter of the ray grid in each frame, and leave the rest to the filters. A quarter of
@@ -140,6 +141,9 @@ export interface HybridOptions {
    * least one. Runs only while the camera sees such a surface. Set false to leave them the environment and the ambient
    * light, as if nothing stood in the way. The cells are 64 pixels wide, or 32 with diffuse rays at full rate. */
   lightVolume?: boolean;
+  /** The lamps, the sun and the surroundings light scene.fog up to 60 metres away, with shadows. three.js still decides
+   * how dense it is, and its color is that of the fog farther away. Needs the light volume. Default false. */
+  volumetricFog?: boolean;
   /** Segment limit for diffuse paths. Defaults to one. Later segments
    * can sample diffuse or GGX at a standard surface. */
   diffuseBounces?: 1 | 2 | 3 | 4;
@@ -307,8 +311,9 @@ export interface HybridStats {
   /** Deformation stages prepared this frame and time spent building them. */
   prewarmedStages: number;
   materialWarmupMs: number;
-  /** Single scattering from bounded sources, up to the first visible surface. */
-  fogScattering: boolean;
+  /** The fog of the scene is lit by its lights. */
+  volumetricFog: boolean;
+  volumetricFogBytes: number;
   /** Rays look for the reflection in the nearest sharp see-through surface. */
   thinReflections: boolean;
   /** Glass, water and smoke take their indirect light from cells in the air. */
@@ -426,7 +431,8 @@ export const emptyStats = (): HybridStats => ({
   prewarmedDraws: 0,
   prewarmedStages: 0,
   materialWarmupMs: 0,
-  fogScattering: false,
+  volumetricFog: false,
+  volumetricFogBytes: 0,
   thinReflections: false,
   lightVolume: false,
   lightVolumeBytes: 0,
@@ -502,7 +508,7 @@ export function checkHybridOptions(options: RayTracingOptions) {
     throw new RangeError("proxyTolerance must be a finite nonnegative number");
   if (options.reserveTriangles !== undefined && !(Number.isInteger(options.reserveTriangles) && options.reserveTriangles >= 0))
     throw new RangeError("reserveTriangles must be a nonnegative integer");
-  for (const name of ["finiteLightSpecular", "reflectionGuide", "specularAA", "reflectionDenoising", "radianceCache", "screenProbes", "lightVolume", "materialBinning", "retainedPrepass", "visibleTriangles", "rayChunks", "nearLights", "interleavedAO", "interleavedGI", "tintedShadows", "cutoutPass"] as const) {
+  for (const name of ["finiteLightSpecular", "reflectionGuide", "specularAA", "reflectionDenoising", "radianceCache", "screenProbes", "lightVolume", "volumetricFog", "materialBinning", "retainedPrepass", "visibleTriangles", "rayChunks", "nearLights", "interleavedAO", "interleavedGI", "tintedShadows", "cutoutPass"] as const) {
     if (options[name] !== undefined && typeof options[name] !== "boolean")
       throw new TypeError(name + " must be a boolean");
   }

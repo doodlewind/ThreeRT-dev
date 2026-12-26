@@ -11,7 +11,7 @@ const bundle = (await build({
   bundle: true, format: "iife", write: false, target: "es2022",
 })).outputFiles[0].text;
 
-function page(languages?: string[], memory?: { features: string[]; footprint(): number | null; available(): number | null }) {
+function page(languages?: string[], memory?: { features: string[]; footprint(): number | null; available(): number | null; collect?(): void }) {
   const sys = {
     now: () => 0, wakeAt() {}, requestFrame() {}, log() {},
     digest(algorithm: string, bytes: Uint8Array, done: (digest: ArrayBuffer) => void) {
@@ -58,7 +58,12 @@ test("a page knows the memory it takes and the memory that is left, where the ho
   assert.deepEqual([ThreeRT.memory.availableGpu(), ThreeRT.memory.available(), ThreeRT.memory.footprint()], [8e9, 13e9, 3e9]);
   bytes = null;
   assert.equal(ThreeRT.memory.footprint(), null);
+  let collected = 0;
+  const swept = page(undefined, { features: ["footprint"], footprint: () => 1, available: () => null, collect: () => { collected++; } }).ThreeRT;
+  swept.memory.collect();
+  assert.equal(collected, 1);
   const without = page().ThreeRT;
+  without.memory.collect();
   assert.equal(without.capabilities.memory.length, 0);
   assert.equal(without.memory.footprint(), null);
   assert.equal(without.memory.available(), null);
