@@ -36,6 +36,7 @@ import {
   type Row,
 } from "./tsl-inputs.ts";
 import { ofEachObject, type Param } from "./tsl-bindings.ts";
+import { numberedTextures } from "./tsl-textures.ts";
 
 const integerFormats = new Set<number>([THREE.RedIntegerFormat, THREE.RGIntegerFormat, THREE.RGBAIntegerFormat]);
 
@@ -348,6 +349,8 @@ export class HitBuilder extends Builder {
         )
       )
         return "function-local shader inputs";
+      const unread = helper && this.kind === "hit" && /\btexture_\w+/.exec(src);
+      if (unread) return `what a WGSL function reads of its ${unread[0]}`;
       if (this.blocked.size)
         for (const call of src.matchAll(/\b(\w+)\s*\(/g)) {
           const issue = this.blocked.get(call[1]!);
@@ -355,6 +358,7 @@ export class HitBuilder extends Builder {
         }
     };
     const functions: { code: string }[] = this.codes.fragment ?? [];
+    for (const f of functions) f.code = this.bound(this.kind === "hit" ? numberedTextures(f.code) : f.code);
     // Includes normally precede their callers. Iterate to cover forward
     // references in user-supplied WGSL too.
     let changed: boolean;
@@ -449,8 +453,12 @@ export class HitBuilder extends Builder {
         this.replaying = false;
       }
     }
-    if (this.hybrid)
+    if (this.hybrid) {
+      flow.code = this.bound(flow.code);
+      flow.result = this.bound(flow.result);
+      if (node instanceof SurfaceOutputs) node.values = node.values.map(value => this.bound(value));
       this.computeFlow(flow.code + "\n" + (node instanceof SurfaceOutputs ? node.values.join("\n") : flow.result));
+    }
     if (this.readsField || this.readsStorage) {
       const scope = this.directInputs || this.inputs.litOutput ? "lighting" : "surface";
       const used = (this.bindingsUsed ??= {});
@@ -628,10 +636,10 @@ export class HitBuilder extends Builder {
   // -- uniforms: the function's parameter floats (8 vec4; a matrix takes a vec4 a column)
   override getPropertyName(node: Node, shaderStage: string = this.shaderStage): string {
     if (node.isNodeUniform === true && !/texture/i.test(node.type)) return this.param(node);
-    const property = super.getPropertyName(node, shaderStage);
-    if (this.hybrid && node.isNodeUniform && node.node?.isTextureNode) {
-      this.textureUniforms.set(property, node.node.getBase());
-    }
+    if (!this.hybrid || !node.isNodeUniform || !node.node?.isTextureNode) return super.getPropertyName(node, shaderStage);
+    // (`bound` writes what this stands for. No parameter of a WGSL function has such a name.)
+    const property = `rtTexture_${node.name}`;
+    this.textureUniforms.set(property, node.node.getBase());
     return property;
   }
   /**
@@ -717,7 +725,8 @@ export class HitBuilder extends Builder {
   }
 
   // -- textures: the function's slots, the mip from the ray's footprint
-  sample(texture: SampledTexture, uv: string, lod = "", property = ""): string {
+  /** The slot of a texture that the function reads, if it can. */
+  private slotOf(texture: SampledTexture, property: string): number | undefined {
     if (this.kind === "vertex" && this.hybrid) {
       if (
         this.hybrid.unavailable?.has(texture) ||
@@ -731,19 +740,19 @@ export class HitBuilder extends Builder {
         texture.isStorageTexture
       ) {
         this.missing("a vertex texture other than a sampled 2D image");
-        return "vec4<f32>(0.0)";
+        return;
       }
       let k = this.hit.textures.indexOf(texture);
       if (k < 0) k = this.hit.textures.push(texture) - 1;
       if (k >= 8) {
         this.missing("more than 8 vertex textures");
-        return "vec4<f32>(0.0)";
+        return;
       }
-      return `textureSampleLevel(vertexMap${k}, vertexSampler${k}, ${uv}, ${lod ? "f32(" + lod + ")" : "0.0"})`;
+      return k;
     }
     if (this.kind !== "hit") {
       this.missing(`a texture (a ${this.kind} function has none)`);
-      return "vec4<f32>(0.0)";
+      return;
     }
     if (
       this.hybrid &&
@@ -754,12 +763,12 @@ export class HitBuilder extends Builder {
             (texture.isRenderTargetTexture && (!this.hybrid.extraResources || !texture.renderTarget)))))
     ) {
       this.missing("an unavailable texture or screen render target");
-      return "vec4<f32>(0.0)";
+      return;
     }
     const field = texture.is3DTexture || texture.isData3DTexture;
     if ((!this.hybrid && (texture.isCubeTexture || field)) || texture.isDepthTexture || texture.isArrayTexture) {
       this.missing("a cube, 3D, array or depth texture");
-      return "vec4<f32>(0.0)";
+      return;
     }
     // Keep a live reference for ping-pong render targets as well as 3D
     // fields. The texture can change without a material version change.
@@ -770,21 +779,34 @@ export class HitBuilder extends Builder {
     if (k >= this.mapLimit) {
       this.hit.textures.length = this.mapLimit;
       this.missing(`more than ${this.mapLimit} textures`);
-      return "vec4<f32>(0.0)";
+      return;
     }
     if (fieldNode) this.fields[k] = fieldNode;
-    if (this.hybrid && field) {
-      this.readsField = true;
-      return `sampleField(${this.mapAt(k)}, ${uv}, ${lod ? "f32(" + lod + ")" : "0.0"})`;
+    if (this.hybrid && field) this.readsField = true;
+    else if (!this.hybrid || !texture.isCubeTexture) this.hit.samples++;
+    return k;
+  }
+  sample(texture: SampledTexture, uv: string, lod = "", property = ""): string {
+    const k = this.slotOf(texture, property);
+    if (k === undefined) return "vec4<f32>(0.0)";
+    const level = lod ? "f32(" + lod + ")" : "0.0";
+    if (this.kind === "vertex") return `textureSampleLevel(vertexMap${k}, vertexSampler${k}, ${uv}, ${level})`;
+    if (this.hybrid && (texture.is3DTexture || texture.isData3DTexture)) {
+      return `sampleField(${this.mapAt(k)}, ${uv}, ${level})`;
     }
-    if (this.hybrid && texture.isCubeTexture)
-      return `msample_cube(m, ${k}u, ${uv}, ${lod ? "f32(" + lod + ")" : "0.0"})`;
-    this.hit.samples++;
-    if (this.hybrid && lod) {
-      return `msample_level(m, hit, ${k}u, engine_uv(${uv}), f32(${lod}))`;
-    }
+    if (this.hybrid && texture.isCubeTexture) return `msample_cube(m, ${k}u, ${uv}, ${level})`;
+    if (this.hybrid && lod) return `msample_level(m, hit, ${k}u, engine_uv(${uv}), ${level})`;
     const f = texture.colorSpace === THREE.SRGBColorSpace ? "msample_color" : "msample";
     return `${f}(m, hit, ${k}u, engine_uv(${uv}), exp2(hit.uvd${lod === "" ? "" : ` + (${lod})`}))`;
+  }
+  /** `code` with the textures and samplers that it hands to functions: a vertex program binds them, a hit has their slot. */
+  private bound(code: string): string {
+    return code.replace(/\b(rtTexture_\w+?)(_sampler)?\b/g, (_, property: string, sampler?: string) => {
+      if (sampler && this.kind === "hit") return "0.0";
+      const k = this.slotOf(this.textureUniforms.get(property).value, property);
+      if (k === undefined) return "0.0";
+      return this.kind === "hit" ? this.mapAt(k) : `${sampler ? "vertexSampler" : "vertexMap"}${k}`;
+    });
   }
   private get mapLimit() {
     return this.hybrid?.extraResources && this.kind === "hit" ? 16 : 8;
@@ -862,6 +884,15 @@ export class HitBuilder extends Builder {
     return this.kind === "vertex"
       ? "textureLoad(vertexMap" + k + ", " + texel + ")"
       : "loadAt(" + this.mapAt(k) + ", " + texel + ")";
+  }
+  override generateTextureGather(t: SampledTexture, ...args: string[]): string {
+    if (this.kind === "vertex") return super.generateTextureGather(t, ...args);
+    this.missing("four texels gathered at once");
+    return "vec4<f32>(0.0)";
+  }
+  generateStorageTextureLoad(): string {
+    this.missing("a texel of a storage texture");
+    return "vec4<f32>(0.0)";
   }
   isFlipY(): boolean {
     return false;

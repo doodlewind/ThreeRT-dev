@@ -73,6 +73,7 @@ interface BuilderContract extends THREE.NodeBuilder {
   addNode(node: Node): void;
   getCodes(stage: string): string;
   generateConst(type: string): string;
+  generateTextureGather(texture: SampledTexture, ...args: string[]): string;
   flowStagesNode(node: Node, type: string): Flow;
   getMethod(method: string, output: string): string;
   getDeclarationName(node: Node): string;
@@ -105,6 +106,8 @@ export class Builder extends WGSLBuilder {
   inlineLayouts = false;
   protected layouts = false;
   override _getLayoutInputs(shader: Node, inputs: Node) {
+    // Only the code of the material itself can tell which of its textures is meant.
+    if (shader.layout.inputs.some((input: Node) => /texture/i.test(input.type))) return null;
     this.layouts = true;
     return this.inlineLayouts ? null : super._getLayoutInputs(shader, inputs);
   }
