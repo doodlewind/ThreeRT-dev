@@ -9,6 +9,7 @@
 //    or `ThreeRT.quality.register(...)` to adapt internal game-engine workloads.
 import { defaults, type DrawLimits } from './budget.ts';
 import type { RenderPolicy } from './policy.ts';
+import type { Declared, Hands, Plan } from './stats.ts';
 import { MAX_QUALITY_STEPS, type CpuQualityStep, type GpuQualityStep, type GeometryLodSpec, type QualityLadderSpec } from '../catalog/manifest.ts';
 
 export type DeviceTierName = 'low' | 'mid' | 'high';
@@ -153,7 +154,7 @@ function createDeclarativePolicy(
   return { policy, sync };
 }
 
-export function installProfileBridge(host: any, post: (msg: unknown) => void) {
+export function installProfileBridge(host: any, post: (msg: unknown) => void, declare?: (plan: Plan, hands: Hands) => Declared) {
   const boot = host.__boot ?? {};
   let state: ProfileState | null = null;
   let warmHandler: ((s: ProfileState) => Promise<void> | void) | null = null;
@@ -369,6 +370,9 @@ export function installProfileBridge(host: any, post: (msg: unknown) => void) {
       warmHandler = handler;
     },
     warmup: runWarmup,
+    // Axes for the controller that all backends share (docs/STATS.md). The launcher's frame budget, where it runs,
+    // already moves the ladder above, and two controllers must not pull at one game.
+    ...(declare && !boot.adaptive ? { declare } : {}),
   });
 
   const trialApi = Object.freeze({

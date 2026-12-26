@@ -347,3 +347,20 @@ test("joint denoisers receive the shading lobe independently of geometry and mot
     pass.dispose();
   }
 });
+
+test("a scale that somebody else decides holds, whatever the GPU takes, and goes back to targetFps", () => {
+  const budget = new ViewBudget({ targetFps: 60 }, 1);
+  budget.resize(2000, 1000);
+  const top = budget.scale, generation = budget.generation;
+  budget.hold(0.5);
+  assert.equal(budget.scale, top / 2);
+  assert.ok(budget.generation > generation, "times of the old size do not count");
+  for (let i = 0; i < 20; i++) budget.sample(100, budget.generation, true);
+  assert.equal(budget.scale, top / 2);
+  budget.resize(1000, 500);
+  assert.equal(budget.scale, top / 2);
+  budget.hold(null);
+  assert.equal(budget.scale, top);
+  for (let i = 0; i < 20; i++) budget.sample(100, budget.generation, true);
+  assert.ok(budget.scale < top);
+});

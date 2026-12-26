@@ -212,6 +212,15 @@ final class MenuView extends FrameLayout {
         diagText.setTypeface(Theme.MONO);
         diagText.setPadding(Theme.px(ctx, 4), 0, Theme.px(ctx, 4), Theme.px(ctx, 8));
         diagText.setVisibility(GONE);
+        LinearLayout row = new LinearLayout(ctx);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Theme.px(ctx, 4), 0, Theme.px(ctx, 4), Theme.px(ctx, 10));
+        row.addView(Widgets.text(ctx, "Statistics over the game", 15, Theme.MEDIUM, Theme.IVORY), new LinearLayout.LayoutParams(0, -2, 1));
+        Widgets.Toggle over = new Widgets.Toggle(ctx, "Statistics over the game");
+        over.onChange = menu::setStats;
+        over.set(menu.statsShown(), true, false);
+        row.addView(over, new LinearLayout.LayoutParams(-2, -2));
+        stats.addView(row, new LinearLayout.LayoutParams(-1, -2));
         stats.addView(diagText, new LinearLayout.LayoutParams(-1, -2));
         stats.addView(perf, new LinearLayout.LayoutParams(-1, 0, 1));
         page("performance", stats);

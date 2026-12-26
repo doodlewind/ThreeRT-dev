@@ -60,3 +60,10 @@ image availability fence. A timeout after acquisition retains the image index, s
 flag and semaphore slot. The next attempt waits for the same fence. Teardown waits for
 any outstanding signal before freeing synchronization resources. Other hosts keep their
 existing wait budgets.
+
+## The GPU's time on Metal
+
+`metal::busy::ns()` (`src/metal/mod.rs`) adds up `GPUStartTime` to `GPUEndTime` of the command buffers a process submits,
+overlaps once, from a completion handler on each. Timestamp queries on Metal only work inside passes, so there was no
+time for a whole frame (`webgpu/src/timing.rs`). ThreeRT's statistics (docs/STATS.md) read the difference between two
+frames. Where other programs use the GPU as well, a buffer's time has in it what they took in between.

@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ThreeRT Docs — rendering statistics and adaptive quality</title>
+<meta name="description" content="What a frame costs on this device, what limits it, and what a game gives up to hold its frame rate: ThreeRT's statistics panel, the quality.declare API, how the controller decides, and repeatable trials under load.">
+<meta property="og:site_name" content="ThreeRT">
+<meta property="og:type" content="website">
+<meta property="og:title" content="ThreeRT Docs — rendering statistics and adaptive quality">
+<meta property="og:description" content="What a frame costs on this device, what limits it, and what a game gives up to hold its frame rate: ThreeRT's statistics panel, the quality.declare API, how the controller decides, and repeatable trials under load.">
+<meta property="og:url" content="https://threert.dev/docs/performance/">
+<meta property="og:image" content="https://threert.dev/brand/card.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="ThreeRT: Three.js at full power, native everywhere.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@ThreeRT3D">
+<link rel="icon" href="../../brand/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../css/threert.css">
+<style>
+  .doc { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 64px; align-items: start; padding-bottom: 112px; }
+  .toc { position: sticky; top: 96px; display: grid; gap: 2px; font-size: 14px; }
+  .toc a { text-decoration: none; color: var(--mute); padding: 6px 0 6px 14px; border-left: 1.5px solid var(--line); }
+  .toc a:hover { color: var(--bone); border-left-color: var(--bone-2); }
+  .toc .ext { margin-top: 14px; padding-left: 0; border-left: 0; color: var(--bone-2); }
+  .prose { max-width: 820px; min-width: 0; }
+  .prose section { padding: 0 0 64px; scroll-margin-top: 88px; }
+  .prose section + section { padding-top: 56px; border-top: 1px solid var(--line); }
+  .prose .num { display: block; font: 500 12.5px/1 var(--font-mono); color: var(--tungsten); margin-bottom: 14px; }
+  .prose h2 { font: 620 clamp(28px, 3vw, 38px)/1.08 var(--font-sans); letter-spacing: -0.04em; }
+  .prose h3 { font: 600 18px/1.3 var(--font-sans); letter-spacing: -0.015em; margin-top: 30px; }
+  .prose p { margin-top: 16px; color: var(--bone-2); font-size: 16px; line-height: 1.62; max-width: 70ch; }
+  .prose p a, .prose li a, .prose td a { color: var(--bone); }
+  .prose ul { margin: 16px 0 0; padding-left: 20px; color: var(--bone-2); display: grid; gap: 8px; max-width: 70ch; }
+  .prose .code { margin-top: 20px; font-size: 12.5px; line-height: 1.7; max-height: 460px; }
+  .prose .code.sh { color: var(--bone); }
+  .prose .code.sh .c { font-style: normal; }
+  .prose .acts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+  .tbl { width: 100%; margin-top: 20px; border-collapse: collapse; font-size: 14.5px; }
+  .tbl th { text-align: left; font: 500 12px/1 var(--font-mono); color: var(--mute); padding: 0 16px 10px 0; border-bottom: 1px solid var(--line-2); }
+  .tbl td { padding: 11px 16px 11px 0; border-bottom: 1px solid var(--line); color: var(--bone-2); vertical-align: top; line-height: 1.5; }
+  .tbl td:first-child { white-space: nowrap; color: var(--bone); }
+  .tbl-wrap { overflow-x: auto; }
+  .callout { margin-top: 22px; padding: 16px 18px; border: 1px solid var(--line-2); border-radius: 14px; background: var(--ink-1); font-size: 14.5px; line-height: 1.55; color: var(--bone-2); max-width: 70ch; }
+  .refs { margin-top: 22px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .refs a { display: block; text-decoration: none; padding: 16px 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--ink-1); transition: border-color 0.2s; }
+  .refs a:hover { border-color: var(--line-2); }
+  .refs b { display: block; font: 600 15px/1.3 var(--font-sans); color: var(--bone); }
+  .refs span { display: block; margin-top: 5px; font-size: 13.5px; line-height: 1.5; color: var(--mute); }
+  /* A phone: each table row is a block, the command above what it does. */
+  @media (max-width: 700px) {
+    .tbl, .tbl tbody, .tbl tr, .tbl td { display: block; }
+    .tbl thead { display: none; }
+    .tbl tr { padding: 12px 0; border-bottom: 1px solid var(--line); }
+    .tbl td { padding: 0; border: 0; }
+    .tbl td:first-child { white-space: normal; line-height: 1.9; }
+    .tbl td + td { margin-top: 6px; }
+  }
+  @media (max-width: 960px) { .doc { grid-template-columns: 1fr; gap: 28px; } .toc { position: static; display: flex; flex-wrap: wrap; gap: 6px 18px; } .toc a { padding: 2px 0; border-left: 0; } .toc .ext { margin-top: 0; } .refs { grid-template-columns: 1fr; } }
+
+  .fig { margin-top: 24px; }
+  .fig video, .fig img { display: block; width: 100%; height: auto; border-radius: 14px; border: 1px solid var(--line); background: #000; }
+  .fig figcaption { margin-top: 10px; font-size: 13.5px; line-height: 1.5; color: var(--mute); max-width: 80ch; }
+  .plot { position: relative; margin-top: 24px; padding: 18px 18px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--ink-1); }
+  .plot svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .plot text { font: 500 11.5px/1 var(--font-mono); fill: var(--mute); }
+  .plot .name { fill: var(--bone-2); }
+  .plot .grid { stroke: var(--line); }
+  .plot .load { fill: rgba(236, 232, 225, 0.05); }
+  .plot .goal { stroke: var(--bone-2); stroke-width: 1.5; stroke-dasharray: 6 4; fill: none; }
+  .plot .on, .plot .off { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .plot .on { stroke: #d18a1f; } .plot .off { stroke: #5b8def; }
+  .plot .cross { stroke: var(--line-2); visibility: hidden; }
+  .plot .key { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-bottom: 12px; font: 500 12.5px/1.3 var(--font-mono); color: var(--bone-2); }
+  .plot .key i { display: inline-block; width: 16px; height: 0; margin-right: 8px; vertical-align: middle; border-top: 2px solid; }
+  .plot .tip { position: absolute; top: 58px; pointer-events: none; visibility: hidden; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--ink-3); font: 500 12px/1.6 var(--font-mono); color: var(--bone); white-space: nowrap; }
+  .lead { color: var(--bone); font-weight: 600; }
+</style>
+</head>
+<body>
+
+<nav class="nav" aria-label="Site">
+  <div class="wrap">
+    <a class="logo" href="../../" aria-label="ThreeRT home"><img src="../../brand/mark.svg" alt=""><span>Three<span class="rt">RT</span></span></a>
+    <div class="links"><a href="../../blog/">Blog</a><a href="../../download/">Download</a><a href="../../docs/" aria-current="page">Docs</a><a class="star" href="https://github.com/meshy-dev/ThreeRT" rel="noopener" aria-label="Star ThreeRT on GitHub" title="Star ThreeRT on GitHub"><svg class="si" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .2a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 .2Z"/></svg><span>Star</span><b data-stars hidden></b></a><a class="ic" href="https://discord.gg/n7vsVmAKCK" rel="noopener" aria-label="ThreeRT on Discord" title="Discord"><svg class="si" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a><a class="ic" href="https://x.com/ThreeRT3D" rel="noopener" aria-label="ThreeRT on X" title="X"><svg class="si" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg></a></div>
+  </div>
+</nav>
+
+<header class="page-head">
+  <div class="wrap">
+    <span class="eyebrow">Docs · Statistics and quality</span>
+    <h1 class="h-1">Know what a frame costs.<br><span class="mute">Spend it where it is seen.</span></h1>
+    <p class="lede">One panel says what every frame costs on the device in front of you and what keeps it from being faster. A game says once what it can do with less of. ThreeRT then takes the steps this device needs, checks that each one helped, and shows you which and why.</p>
+  </div>
+</header>
+
+<div class="wrap doc">
+  <nav class="toc" aria-label="On this page">
+    <a href="#panel">1 · The panel</a>
+    <a href="#limit">2 · What limits it</a>
+    <a href="#declare">3 · What a game can give up</a>
+    <a href="#controller">4 · How it decides</a>
+    <a href="#order">5 · A good order</a>
+    <a href="#numbers">6 · Under load</a>
+    <a href="#read">7 · In code and in tests</a>
+    <a href="#devices">8 · Devices</a>
+    <a href="../">← Getting started</a>
+    <a href="../rendering/">Rendering settings →</a>
+    <a class="ext" href="https://github.com/meshy-dev/ThreeRT/blob/main/docs/STATS.md" rel="noopener">STATS.md ↗</a>
+  </nav>
+
+  <main class="prose">
+    <figure class="fig" style="margin-top:0">
+      <img src="../../media/performance/panel.webp" alt="EdinburghRT with the statistics panel over the upper left: 30 frames a second, CPU 10.5 ms, GPU 19.5 ms, draws, triangles, memory, and the quality axes with the last decisions" width="1600" height="900">
+      <figcaption>EdinburghRT on an M3 Max, ray traced, a moment after a heavy load on its GPU ended. The resolution, the rays and the crowd are still lowered, and the frame rate has just come back from 20 to 30.</figcaption>
+    </figure>
+
+    <section id="panel" style="margin-top:56px">
+      <span class="num">01</span>
+      <h2>The panel</h2>
+      <p>It is part of every ThreeRT client and works in every game, also in a released one. There is nothing to add to the game.</p>
+      <div class="tbl-wrap"><table class="tbl">
+        <thead><tr><th>Where</th><th>Switch</th></tr></thead>
+        <tbody>
+          <tr><td>macOS</td><td><kbd>⇧⌘I</kbd>, or <b>Game › Rendering Statistics</b></td></tr>
+          <tr><td>Android</td><td><b>Statistics</b> in the game menu</td></tr>
+          <tr><td>A script</td><td><code>ThreeRT.stats.show(true)</code></td></tr>
+        </tbody>
+      </table></div>
+      <p>From the top:</p>
+      <ul>
+        <li><b>The time a frame takes</b>: frames a second, the median, 95 % and 99 % of the frame times, the worst one, and the goal. Below it the last seconds, frame by frame: one long frame is a line you can see, where an average would hide it.</li>
+        <li><b>What limits the frame rate now</b>, in one line, and the CPU (scripts, then draws) and GPU against the same time.</li>
+        <li><b>What is drawn</b>: draws, how many of them change state, triangles, passes, lights, the size of the scene and of the screen, shaders built, bytes uploaded, triangles the rays can hit, memory and heat.</li>
+        <li><b>What the game gave up</b> for its frame rate, and the last three decisions with the numbers before and after.</li>
+      </ul>
+      <p>A number the device does not give reads <code>n/a</code>. It is never shown as 0, and never estimated without saying so. The panel is laid over the finished frame, so captures of the game’s canvas do not contain it.</p>
+    </section>
+
+    <section id="limit">
+      <span class="num">02</span>
+      <h2>What limits it</h2>
+      <p>A list of counters leaves the hardest part to you: which one matters? A frame passes through stages that run beside each other, so only the slowest one counts, and making another one cheaper changes nothing. The panel names it when the goal is missed:</p>
+      <div class="tbl-wrap"><table class="tbl">
+        <thead><tr><th>It says</th><th>It means</th><th>What helps</th></tr></thead>
+        <tbody>
+          <tr><td><code>gpu</code></td><td>Pixels, rays or passes. The most expensive pass stands next to it</td><td>Resolution, rays, cheaper materials, fewer passes</td></tr>
+          <tr><td><code>geometry</code></td><td>Vertices and tiles, on GPUs that work on them apart</td><td>Coarser meshes, fewer of them</td></tr>
+          <tr><td><code>script</code></td><td>The game’s own code</td><td>Fewer things that move or think</td></tr>
+          <tr><td><code>encode</code></td><td>Issuing the draws</td><td>Instancing, merged meshes, fewer states</td></tr>
+          <tr><td><code>compile</code></td><td>Shaders are being built. This passes</td><td><code>renderer.compileAsync</code> before they are needed</td></tr>
+          <tr><td><code>memory</code></td><td>The device is running out</td><td>Smaller textures</td></tr>
+          <tr><td><code>elsewhere</code></td><td>Every stage has time left: the frame waits for something outside the game</td><td>Look at what else is running</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <section id="declare">
+      <span class="num">03</span>
+      <h2>What a game can give up</h2>
+      <p>Only the game knows whether its picture bears fewer people better than fewer pixels. So it says so, once, and does not ask which device it is on:</p>
+      <pre class="code" id="declareCode" aria-label="TypeScript">const quality = ThreeRT.quality.declare({
+  rates: [60, 30, 20],
+  rateRank: [4, 12],
+  axes: [
+    { name: "textures", relieves: ["memory"],
+      steps: ["as painted", "1024 px", "512 px"], needs: [1.5e9, 3.5e8, 0] },
+    { name: "resolution", relieves: ["gpu"],
+      steps: ["100 %", "85 %", "72 %", "60 %"], rank: [1, 2, 6] },
+    { name: "crowd", relieves: ["script", "encode", "gpu"],
+      steps: ["everyone", "within 40 m", "nobody"], rank: [5, 11] },
+  ],
+}, {
+  // the hands: who applies a level
+  resolution(level) { renderer.setViewScale([1, 0.85, 0.72, 0.6][level]); },
+  crowd(level) { people.reach = [Infinity, 40, 0][level]; },
+});</pre>
+      <ul>
+        <li><b><code>relieves</code></b>: which stages get cheaper. When scripts are too slow, lowering the resolution would cost picture and win nothing, so it is left alone.</li>
+        <li><b><code>rank</code></b>: the place of each step among the steps of all axes. The lowest is given up first and comes back last. <code>rateRank</code> places the frame rate in the same order: here 30 frames a second are worth more than a full street, and less than the last step of resolution.</li>
+        <li><b><code>needs</code></b>: for what is decided before loading, the free memory in bytes that a level asks for. The first one that fits is chosen, and stays.</li>
+      </ul>
+      <p>An axis without a hand does not exist on this device. The same declaration therefore serves a traced picture, a rasterised one, and a device that can do neither the way a desktop does. <code>quality.choose("crowd", 0)</code> lets the player decide, and <code>quality.adapt(false)</code> stops the controller.</p>
+    </section>
+
+    <section id="controller">
+      <span class="num">04</span>
+      <h2>How it decides</h2>
+      <ul>
+        <li><b>Too slow</b>: it lowers the steps with the lowest rank that relieve the stage at fault. Close to the goal it takes one, far away as many as it expects to need.</li>
+        <li><b>It checks.</b> A step that did not help is taken back and left alone, longer each time. What each step did save on this device is remembered for the next decision.</li>
+        <li><b>Room to spare</b>: the last sacrifice comes back first, if what it is known to cost fits.</li>
+        <li><b>Hot</b>: from a serious thermal state on it aims at 70 % of the time, before the system lowers the clocks for you.</li>
+        <li><b>The next start</b> begins where this one came to rest.</li>
+      </ul>
+      <p>While shaders are built or the game is in the background, nothing is judged. No device is named anywhere in this: a list of devices would be out of date the day it is written, and would not know that another program is using the GPU.</p>
+    </section>
+
+    <section id="order">
+      <span class="num">05</span>
+      <h2>A good order</h2>
+      <p>The controller holds the frame rate. How the game looks while it does is up to the order you give it.</p>
+      <ul>
+        <li>Give up first what is seen least: a few rays, a glow, people far away.</li>
+        <li>Give the resolution few steps and a floor. A small picture enlarged is what everybody sees.</li>
+        <li>When a device needs more than that, make its pixels <span class="lead">cheaper</span> instead of fewer: light baked into the scene, simpler materials, no passes over the whole screen. That is an axis like any other.</li>
+        <li>Look at every level yourself with <code>choose</code> before you trust the controller with it.</li>
+      </ul>
+      <p>What the renderer offers for the hands:</p>
+      <div class="tbl-wrap"><table class="tbl">
+        <thead><tr><th>Call</th><th>What gets cheaper</th></tr></thead>
+        <tbody>
+          <tr><td><code>renderer.setViewScale(share)</code></td><td>The pixels of the traced view</td></tr>
+          <tr><td><code>renderer.setRayShare(share)</code></td><td>Shadow, diffuse and reflection rays, at least one of each. The light stays complete and gets noisier</td></tr>
+          <tr><td><code>renderer.setPlainMaterials(on)</code></td><td>Physical materials without their mirror half, compiled beside the running game. Without ray tracing only</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <section id="numbers">
+      <span class="num">06</span>
+      <h2>Under load</h2>
+      <p>EdinburghRT, ray traced at 1600 × 900 on an M3 Max, twice the same minute: with the controller, and with everything fixed at its best. After 12 seconds a compute pass takes a large share of the GPU, as another program would; after 34 seconds every frame of the game’s code takes 30 ms longer.</p>
+      <figure class="fig">
+        <div class="plot" id="plot">
+          <div class="key"><span><i style="border-color:#d18a1f"></i>adaptive</span><span><i style="border-color:#5b8def"></i>everything fixed at its best</span><span><i style="border-top-style:dashed;border-color:var(--bone-2)"></i>the goal the controller chose</span></div>
+          <svg viewBox="0 0 760 268" role="img" aria-label="Frames a second over 54 seconds, with the controller and without. The table below has the numbers.">
+            <rect class="load" x="193.6" y="14" width="159.6" height="228"/><text x="200.6" y="28">load on the GPU</text>
+            <rect class="load" x="486.1" y="14" width="133.0" height="228"/><text x="493.1" y="28">load on the scripts</text>
+            <line class="grid" x1="34" x2="752" y1="242.0" y2="242.0"/><text x="26" y="246.0" text-anchor="end">0</text>
+            <line class="grid" x1="34" x2="752" y1="185.0" y2="185.0"/><text x="26" y="189.0" text-anchor="end">10</text>
+            <line class="grid" x1="34" x2="752" y1="128.0" y2="128.0"/><text x="26" y="132.0" text-anchor="end">20</text>
+            <line class="grid" x1="34" x2="752" y1="71.0" y2="71.0"/><text x="26" y="75.0" text-anchor="end">30</text>
+            <line class="grid" x1="34" x2="752" y1="14.0" y2="14.0"/><text x="26" y="18.0" text-anchor="end">40</text>
+            <text x="34.0" y="262" text-anchor="middle">0</text>
+            <text x="167.0" y="262" text-anchor="middle">10 s</text>
+            <text x="299.9" y="262" text-anchor="middle">20 s</text>
+            <text x="432.9" y="262" text-anchor="middle">30 s</text>
+            <text x="565.9" y="262" text-anchor="middle">40 s</text>
+            <text x="698.8" y="262" text-anchor="middle">50 s</text>
+            <path class="goal" d="M92.8 14.0H119.7V71.0H242.4V128.0H365.6V71.0H514.8V128.0H666.0V71.0H746.5"/>
+            <path class="off" d="M92.8 135.4L106.1 105.1L119.7 97.2L133.2 90.7L146.8 90.9L160.3 90.6L174.1 107.9L187.7 147.2L201.4 148.2L215.4 156.3L229.4 150.4L242.9 152.4L256.4 152.2L269.7 151.4L283.7 150.2L297.6 149.7L311.7 150.3L325.6 149.8L339.1 107.0L352.4 94.7L366.2 93.5L379.9 93.0L393.6 92.5L407.3 92.2L420.9 92.1L434.3 94.6L448.0 93.5L461.8 93.3L475.3 96.3L489.1 103.5L502.7 113.9L516.3 113.8L529.8 113.8L543.6 115.0L557.4 116.3L571.0 112.8L584.6 108.8L598.1 113.0L612.0 109.0L625.5 97.0L639.2 86.7L652.9 87.7L666.7 87.8L680.1 95.5L693.5 83.5L706.9 84.0L720.5 86.4L733.8 88.2L747.4 96.6"/>
+            <path class="on" d="M92.8 135.1L106.3 79.2L119.7 60.5L133.5 70.9L147.2 70.6L160.9 70.9L174.6 89.9L188.4 132.2L202.0 130.5L215.6 142.3L229.0 128.9L242.4 128.9L255.9 129.4L269.3 126.7L283.0 125.8L296.9 128.0L310.9 127.9L324.9 128.0L338.2 128.3L352.1 127.3L365.6 85.5L379.4 70.9L392.7 71.1L406.0 83.0L419.3 71.1L433.0 70.9L446.5 78.2L460.1 69.5L473.4 71.3L487.2 76.0L501.0 110.6L514.8 108.3L529.4 127.9L543.3 121.7L556.7 128.1L570.1 135.5L583.9 126.9L597.8 127.9L611.8 127.9L625.4 124.4L639.3 127.9L652.6 128.0L666.0 106.9L679.4 92.6L692.8 68.7L706.1 71.0L719.4 73.0L733.1 69.7L746.5 77.8"/>
+            <line class="cross" y1="14" y2="242"/>
+          </svg>
+          <div class="tip"></div>
+        </div>
+        <figcaption>Frames a second, half a second at a time. Point at the figure for the values.</figcaption>
+      </figure>
+      <div class="tbl-wrap"><table class="tbl">
+        <thead><tr><th>Part of the minute</th><th>Adaptive</th><th>Fixed</th><th>Given up by then</th></tr></thead>
+        <tbody>
+          <tr><td>No load, 4–12 s</td><td>27 fps</td><td>23 fps</td><td>resolution 72 %, rays: half</td></tr>
+          <tr><td>Load on the GPU, 18–24 s</td><td>20 fps</td><td>19 fps</td><td>resolution 50 %, rays: half, crowd: nobody</td></tr>
+          <tr><td>Load over, 28–34 s</td><td>30 fps</td><td>26 fps</td><td>resolution 72 %</td></tr>
+          <tr><td>Load on the scripts, 38–44 s</td><td>20 fps</td><td>23 fps</td><td>crowd: within 15 m</td></tr>
+          <tr><td>Load over, 48–54 s</td><td>29 fps</td><td>27 fps</td><td>resolution 85 %, crowd: within 40 m</td></tr>
+        </tbody>
+      </table></div>
+      <script type="application/json" id="plotData">{"x0":34,"x1":752,"seconds":54,"on":[[4.4,18.8,60],[5.4,28.6,60],[6.4,31.9,30],[7.5,30.0,30],[8.5,30.1,30],[9.5,30.0,30],[10.6,26.7,30],[11.6,19.3,30],[12.6,19.6,30],[13.7,17.5,30],[14.7,19.8,30],[15.7,19.9,20],[16.7,19.7,20],[17.7,20.2,20],[18.7,20.4,20],[19.8,20.0,20],[20.8,20.0,20],[21.9,20.0,20],[22.9,20.0,20],[23.9,20.1,20],[24.9,27.4,30],[26.0,30.0,30],[27.0,30.0,30],[28.0,27.9,30],[29.0,30.0,30],[30.0,30.0,30],[31.0,28.7,30],[32.0,30.3,30],[33.0,30.0,30],[34.1,29.1,30],[35.1,23.1,30],[36.2,23.5,20],[37.3,20.0,20],[38.3,21.1,20],[39.3,20.0,20],[40.3,18.7,20],[41.4,20.2,20],[42.4,20.0,20],[43.5,20.0,20],[44.5,20.6,20],[45.5,20.0,20],[46.5,20.0,20],[47.5,23.7,30],[48.5,26.2,30],[49.5,30.4,30],[50.5,30.0,30],[51.6,29.6,30],[52.6,30.2,30],[53.6,28.8,30]],"off":[[4.4,18.7],[5.4,24.0],[6.4,25.4],[7.5,26.5],[8.5,26.5],[9.5,26.6],[10.5,23.5],[11.6,16.6],[12.6,16.5],[13.6,15.0],[14.7,16.1],[15.7,15.7],[16.7,15.8],[17.7,15.9],[18.8,16.1],[19.8,16.2],[20.9,16.1],[21.9,16.2],[22.9,23.7],[23.9,25.8],[25.0,26.1],[26.0,26.1],[27.0,26.2],[28.1,26.3],[29.1,26.3],[30.1,25.9],[31.1,26.1],[32.2,26.1],[33.2,25.6],[34.2,24.3],[35.2,22.5],[36.3,22.5],[37.3,22.5],[38.3,22.3],[39.4,22.0],[40.4,22.7],[41.4,23.4],[42.4,22.6],[43.5,23.3],[44.5,25.4],[45.5,27.2],[46.5,27.1],[47.6,27.0],[48.6,25.7],[49.6,27.8],[50.6,27.7],[51.6,27.3],[52.6,27.0],[53.7,25.5]]}</script>
+
+    </section>
+
+    <section id="read">
+      <span class="num">07</span>
+      <h2>In code and in tests</h2>
+      <pre class="code" id="readCode" aria-label="TypeScript">const s = ThreeRT.stats.read();   // the last second
+s.frame.gpu;            // ms, or null where the device has no clock for it
+s.passes;               // [{ name, ms, draws, width, height }, …]
+s.limit;                // { by: "gpu", stage, cost, budget, hot, inferred }
+s.quality.record;       // every decision: step, why, before, after</pre>
+      <p>A trial makes a run repeatable: start levels, no controller, or a load at a given second. The figure above was made this way.</p>
+      <pre class="code sh" aria-label="Terminal"><span class="c">$</span> THREERT_STATS='{"shown":true,"log":1,
+    "play":[{"at":12,"gpu":40000},{"at":24,"gpu":0},
+            {"at":34,"script":30},{"at":44,"script":0}]}' \
+  THREERT_STATS_LOG=run.jsonl ThreeRT.app/Contents/MacOS/threert-client</pre>
+      <p>Every line of the log is the same record <code>read()</code> gives. <code>"adaptive": false</code> holds everything still, for the run to compare with. All fields are in <a href="https://github.com/meshy-dev/ThreeRT/blob/main/docs/STATS.md#trials" rel="noopener">STATS.md</a>.</p>
+    </section>
+
+    <section id="devices">
+      <span class="num">08</span>
+      <h2>Devices</h2>
+      <p>The record, the judgement, the controller and the panel are one small library without dependencies (<code>runtime/crates/stats</code>). A backend brings the numbers it can measure and the hands it has, and no policy of its own.</p>
+      <div class="tbl-wrap"><table class="tbl">
+        <thead><tr><th>Client</th><th>GPU time</th><th>Time of each pass</th></tr></thead>
+        <tbody>
+          <tr><td>macOS (Metal)</td><td>Every frame</td><td>Yes</td></tr>
+          <tr><td>Android (Vulkan)</td><td>One frame in eight, one in three below 40 fps</td><td>Yes</td></tr>
+          <tr><td>Windows, iOS</td><td colspan="2">Built from the same code, not yet tried on a device</td></tr>
+          <tr><td>Browser</td><td colspan="2">Not there: a page has no <code>ThreeRT.stats</code>. Check for it before you call it</td></tr>
+        </tbody>
+      </table></div>
+      <div class="callout">The panel and <code>ThreeRT.quality</code> are in the source now and come to the clients with the next release after 0.6.11.</div>
+    </section>
+  </main>
+</div>
+
+<footer class="foot">
+  <div class="wrap cols">
+    <div>
+      <a class="logo" href="../../" aria-label="ThreeRT home"><img src="../../brand/mark.svg" alt=""><span>Three<span class="rt">RT</span></span></a>
+      <p style="margin-top:14px">Three.js at full power, native everywhere.</p>
+      <div class="site"><a href="../../blog/">Blog</a><a href="../../download/">Download</a><a href="../../docs/">Docs</a><a class="star" href="https://github.com/meshy-dev/ThreeRT" rel="noopener" aria-label="Star ThreeRT on GitHub" title="Star ThreeRT on GitHub"><svg class="si" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .2a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 .2Z"/></svg><span>Star</span><b data-stars hidden></b></a><a class="ic" href="https://discord.gg/n7vsVmAKCK" rel="noopener" aria-label="ThreeRT on Discord" title="Discord"><svg class="si" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a><a class="ic" href="https://x.com/ThreeRT3D" rel="noopener" aria-label="ThreeRT on X" title="X"><svg class="si" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg></a></div>
+      <p class="legal">A research project from <a href="https://meshy.ai/" rel="noopener">MeshyAI</a> · © 2026 MeshyAI · <a href="../../privacy/">Privacy</a></p>
+    </div>
+    <div class="note">
+      <p>The engine, <code>@threert/scene</code> and <code>@threert/gameplay</code> are open source: <a href="https://github.com/meshy-dev/ThreeRT" rel="noopener">meshy-dev/ThreeRT</a>. The clients are free to use.</p>
+      <p>three.js is an independent open-source project; ThreeRT is not affiliated with it.</p>
+    </div>
+  </div>
+</footer>
+
+<script type="module">
+  import { $, highlight } from "../../js/threert.js";
+  import { guard } from "../../js/site.js";
+  guard("code", () => { for (const id of ["#declareCode", "#readCode"]) { const el = $(id); el.innerHTML = highlight(el.textContent); } });
+  guard("plot", () => {
+    const plot = $("#plot"), svg = $("svg", plot), cross = $(".cross", plot), tip = $(".tip", plot);
+    const { x0, x1, seconds, on, off } = JSON.parse($("#plotData").textContent);
+    const near = (rows, t) => rows.reduce((a, b) => (Math.abs(b[0] - t) < Math.abs(a[0] - t) ? b : a));
+    svg.addEventListener("pointermove", (e) => {
+      const box = svg.getBoundingClientRect(), scale = svg.viewBox.baseVal.width / box.width;
+      const x = Math.min(x1, Math.max(x0, (e.clientX - box.left) * scale)), t = ((x - x0) / (x1 - x0)) * seconds;
+      const a = near(on, t), b = near(off, t);
+      cross.setAttribute("x1", x); cross.setAttribute("x2", x);
+      tip.innerHTML = `${t.toFixed(0)} s<br>adaptive ${a[1].toFixed(1)} fps, goal ${a[2]}<br>fixed ${b[1].toFixed(1)} fps`;
+      tip.style.left = `${Math.min(x / scale + 32, plot.clientWidth - tip.offsetWidth - 12)}px`;
+      cross.style.visibility = tip.style.visibility = "visible";
+    });
+    svg.addEventListener("pointerleave", () => { cross.style.visibility = tip.style.visibility = "hidden"; });
+  });
+</script>
+
+</body>
+</html>

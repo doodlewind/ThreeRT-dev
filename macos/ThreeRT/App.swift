@@ -73,6 +73,11 @@ struct GameCommands: Commands {
         let rays = app.playing ? player.raySwitch(preference: settings.rayTracing) : nil
         CommandMenu("Game") {
             Button("Restart") { Page.shared.retry() }.keyboardShortcut("r").disabled(!app.playing)
+            Button(player.statsShown ? "Hide Rendering Statistics" : "Show Rendering Statistics") {
+                Page.shared.showStats(!Page.shared.state.statsShown)
+            }
+            .keyboardShortcut("i", modifiers: [.command, .shift])
+            .disabled(!app.playing)
             // The action reads the switch when it runs: a menu keeps the closure of the body it was built from.
             Button(rays?.lit ?? settings.rayTracing ? "Turn Ray Tracing Off" : "Turn Ray Tracing On") {
                 guard let now = Page.shared.state.raySwitch(preference: Preferences.shared.rayTracing), now.toggles else { return }

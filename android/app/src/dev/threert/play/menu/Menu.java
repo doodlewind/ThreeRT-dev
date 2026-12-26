@@ -642,6 +642,14 @@ public final class Menu implements DisplayManager.DisplayListener {
 
     void setDiagnostics(boolean on) { activity.getSharedPreferences("menu", Activity.MODE_PRIVATE).edit().putBoolean("diagnostics", on).apply(); }
 
+    /** Whether the rendering statistics are over the game (docs/STATS.md): the row on the Stats page. */
+    public boolean statsShown() { return activity.getSharedPreferences("menu", Activity.MODE_PRIVATE).getBoolean("stats", false); }
+
+    void setStats(boolean on) {
+        activity.getSharedPreferences("menu", Activity.MODE_PRIVATE).edit().putBoolean("stats", on).apply();
+        host.command(on ? "stats:on" : "stats:off");
+    }
+
     /** A diagnostic report from the page (three-hybrid.ts report()). */
     public void diagnostic(JSONObject m) {
         List<String> lines = new ArrayList<>();

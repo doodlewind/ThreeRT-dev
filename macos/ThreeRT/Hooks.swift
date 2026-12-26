@@ -20,6 +20,11 @@
 //                              can't run (the iOS Simulator): on, off, switching-on, switching-off, no-hardware,
 //                              locked-on, waiting-on, waiting-off; `+notice` adds the notice, `+explainer` the
 //                              explainer (e.g. `off+notice`)
+//   THREERT_STATS='{…}'        the rendering statistics' boot field (docs/STATS.md): {"shown":true} opens the panel,
+//                              {"levels":{"resolution":2}} starts an axis elsewhere, {"adaptive":false} holds them all
+//   THREERT_STATS_LOG=<path>   appends every answer to {"type":"stats","read":true} there, one JSON line each
+//   THREERT_SHOTS=<folder>     {"type":"stats","film":{"name":"a","rate":10,"seconds":5,"shrink":2}} writes the pictures
+//                              as the display gets them, with the panel: a-0001.png… (no seconds: one picture)
 //   THREERT_DATA=<folder>      keeps the library, downloads, game saves and caches there
 //                              (a fresh download without touching the person's own); settings are read from UserDefaults
 //                              but no change is saved: set them for a run with launch arguments, e.g. `--args -rayTracing NO`
@@ -30,6 +35,20 @@ import Foundation
 #if os(macOS)
 import AppKit
 #endif
+
+/// The statistics a run asked for (THREERT_STATS_LOG), one JSON line per answer.
+enum StatsLog {
+    private static let file: FileHandle? = {
+        guard let path = ProcessInfo.processInfo.environment["THREERT_STATS_LOG"], !path.isEmpty else { return nil }
+        FileManager.default.createFile(atPath: path, contents: nil)
+        return FileHandle(forWritingAtPath: path)
+    }()
+
+    static func write(_ line: Data) {
+        guard let file else { return }
+        file.write(line + Data("\n".utf8))
+    }
+}
 
 @MainActor
 enum Hooks {

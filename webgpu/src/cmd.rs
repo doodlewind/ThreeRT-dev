@@ -141,6 +141,11 @@ pub trait Hooks {
 pub struct Counts {
     pub passes: u32,
     pub draws: u32,
+    /// Vertices the draws ask for, of all instances. Indirect draws keep theirs to the GPU.
+    pub vertices: u64,
+    pub indirect: u32,
+    /// Pipelines set: draws that share one count once.
+    pub states: u32,
     pub commands: u32,
     pub bundle_draws: u32,
     pub cached_draws: u32,
@@ -284,6 +289,7 @@ fn depth_ops<V>(load: u32, store: u32, clear: V) -> Option<wgpu::Operations<V>> 
 struct DrawStats {
     draws: u32,
     vertices: u64,
+    states: u32,
     indirect: u32,
 }
 
@@ -291,6 +297,7 @@ impl DrawStats {
     fn add(&mut self, other: Self) {
         self.draws = self.draws.saturating_add(other.draws);
         self.vertices = self.vertices.saturating_add(other.vertices);
+        self.states = self.states.saturating_add(other.states);
         self.indirect = self.indirect.saturating_add(other.indirect);
     }
 }
@@ -327,7 +334,10 @@ fn draw_command<'a>(
     stats: &mut DrawStats,
 ) -> Result<(), String> {
     match op {
-        op::SET_PIPELINE => pass.set_pipeline(slab.render_pipeline(r.u()?)?),
+        op::SET_PIPELINE => {
+            stats.states += 1;
+            pass.set_pipeline(slab.render_pipeline(r.u()?)?)
+        }
         op::SET_BIND_GROUP => {
             let index = r.u()?;
             let id = r.u()?;
@@ -470,6 +480,13 @@ fn render_pass(
     let mut start = None;
     loop {
         let code = r.u()?;
+        if let Some(p) = profile.as_mut().filter(|p| code == op::SET_PIPELINE && p.labels.len() < 8) {
+            // A look ahead: a pass drawn from the cache is not read any further.
+            let label = r.w.get(r.pos).and_then(|&id| slab.render_resource(id).ok()?.label.clone());
+            if let Some(label) = label.filter(|l| p.labels.last().is_none_or(|last| **last != **l)) {
+                p.labels.push(label.chars().take(80).collect());
+            }
+        }
         if let Some((device, cache_ref)) = &mut cache {
             match code {
                 op::SET_VIEWPORT | op::SET_SCISSOR if start.is_none() => {}
@@ -497,6 +514,9 @@ fn render_pass(
                     cache.observe(layout, &r.w[offset..r.pos], draws.draws, counts.commands - commands - 1);
                 }
                 counts.draws = counts.draws.saturating_add(draws.draws);
+                counts.vertices = counts.vertices.saturating_add(draws.vertices);
+                counts.indirect = counts.indirect.saturating_add(draws.indirect);
+                counts.states = counts.states.saturating_add(draws.states);
                 if let Some(mut p) = profile {
                     p.vertices = p.vertices.saturating_add(draws.vertices);
                     p.indirect = p.indirect.saturating_add(draws.indirect);

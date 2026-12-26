@@ -500,6 +500,39 @@ pub struct Adapter {
 #[cfg(send_sync)]
 static_assertions::assert_impl_all!(Adapter: Send, Sync);
 
+/// ThreeRT: how long the GPU has worked for this process, by its own clock (PATCH.md).
+pub mod busy {
+    use objc2::runtime::ProtocolObject;
+    use objc2_metal::MTLCommandBuffer;
+
+    /// When the last command buffer ended, and the nanoseconds so far.
+    static DONE: std::sync::Mutex<(f64, u64)> = std::sync::Mutex::new((0.0, 0));
+
+    pub(super) fn watch(buffer: &ProtocolObject<dyn MTLCommandBuffer>) {
+        let block = block2::RcBlock::new(
+            |buffer: core::ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+                // SAFETY: Metal hands over the completed buffer for the time of the call.
+                let buffer = unsafe { buffer.as_ref() };
+                let (start, end) = (buffer.GPUStartTime(), buffer.GPUEndTime());
+                let mut done = DONE.lock().unwrap_or_else(|e| e.into_inner());
+                // Buffers overlap: the next one's vertices are drawn beside the last one's fragments. A moment counts once.
+                let from = start.max(done.0);
+                if start > 0.0 && end > from {
+                    done.1 += ((end - from) * 1e9) as u64;
+                    done.0 = end;
+                }
+            },
+        );
+        // SAFETY: the block takes what the signature says and is copied by Metal.
+        unsafe { buffer.addCompletedHandler(block2::RcBlock::as_ptr(&block)) };
+    }
+
+    /// Nanoseconds of GPU work since the process began, of all command buffers that have completed.
+    pub fn ns() -> u64 {
+        DONE.lock().unwrap_or_else(|e| e.into_inner()).1
+    }
+}
+
 #[derive(Debug)]
 pub struct Queue {
     shared: Arc<QueueShared>,
@@ -829,6 +862,7 @@ impl crate::Queue for Queue {
             };
 
             for cmd_buffer in command_buffers {
+                busy::watch(&cmd_buffer.raw);
                 cmd_buffer.raw.commit();
                 // One command buffer per `end_encoding` call moves from the
                 // "created but not yet submitted" bucket into the submitted

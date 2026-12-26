@@ -108,11 +108,20 @@ export class MotionResolve extends T.Node<"vec4"> {
     this.initialized=false;
   }
 
-  /** The size of what the pipeline draws into: a target of the application, or the window. */
+  /** The size of what the pipeline draws into: a target of the application, or the window. Or a share of it. */
+  private share=1;
   private measure(renderer:T.NodeBuilder["renderer"]){
     const target=renderer.getRenderTarget();
     if(target)this.screen.set(target.width,target.height);
     else renderer.getDrawingBufferSize(this.screen);
+    if(this.share<1)this.screen.multiplyScalar(this.share).floor();
+  }
+
+  /** Accumulates on a coarser grid than the display's, for a GPU that cannot fill it. Whoever reads the result enlarges it. */
+  setResolutionScale(share:number){
+    if(!(share>0&&share<=1))throw new RangeError("Expected a share above 0 and up to 1");
+    this.share=share;
+    return this;
   }
 
   private begin(renderer:T.NodeBuilder["renderer"]){

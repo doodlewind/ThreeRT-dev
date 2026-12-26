@@ -11,6 +11,7 @@ members = [
     "crates/audio",
     "crates/pocket-host",
     "crates/os",
+    "crates/stats",
     "third_party/pocket-wgpu-render",
 ]
 # A library of its own: its features and tests stay out of this lock file and test run.

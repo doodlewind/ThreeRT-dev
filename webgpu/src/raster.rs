@@ -173,7 +173,7 @@ pub fn upload(id: u32, offset: u64, bytes: &[u8]) -> bool {
 }
 
 pub fn insert_pipeline(pipeline: wgpu::RenderPipeline) -> u32 {
-    insert(Res::RenderPipeline(pipeline))
+    insert(Res::RenderPipeline(crate::res::RenderRes { pipeline, label: None }))
 }
 
 pub fn insert_bind_group(group: wgpu::BindGroup) -> u32 {
@@ -294,6 +294,7 @@ pub(crate) fn encode(
         if pipeline != d.pipeline {
             pass.set_pipeline(slab.render_pipeline(d.pipeline)?);
             pipeline = d.pipeline;
+            counts.states += 1;
             groups.fill(0);
             stats.state_changes += 1;
         }
@@ -312,8 +313,9 @@ pub(crate) fn encode(
                 stats.state_changes += 1;
             }
         }
+        let vertices = d.vertices.len() as u64 * d.instances.len() as u64;
+        counts.vertices = counts.vertices.saturating_add(vertices);
         if let Some(p) = profile.as_mut() {
-            let vertices = d.vertices.len() as u64 * d.instances.len() as u64;
             p.vertices = p.vertices.saturating_add(vertices);
         }
         if d.index != 0 {
