@@ -66,6 +66,20 @@ export class VisibilityPass {
     if (this.reconstruction) this.reconstruction.budget.reserved = milliseconds;
   }
 
+  setViewScale(share: number | null) {
+    this.reconstruction?.budget.hold(share);
+  }
+
+  /** The rays of each receiver as a share of what the options ask for, never less than one of a kind. */
+  private rayShare = 1;
+  private readonly most: Pick<ViewParams, "reflectionRays" | "shadowSamples">;
+  setRayShare(share: number) {
+    this.rayShare = share;
+  }
+  private raysOf(most: number) {
+    return most && Math.max(1, Math.round(most * this.rayShare));
+  }
+
   setDirectSpecularVisible(visible: boolean) {
     if (this.directSpecular === visible) return;
     this.directSpecular = visible;
@@ -177,6 +191,7 @@ export class VisibilityPass {
     if (plan.reuseMode) this.reflections = new ReflectionPass(device, plan.reuseMode);
     const { params } = this;
     writeSettings(params, options);
+    this.most = { reflectionRays: params.reflectionRays, shadowSamples: params.shadowSamples };
     if (plan.reconstruct) {
       if (options.specularAA && options.denoiser !== "oidn") this.specularAA = new SpecularAA();
       this.reconstruction = new Reconstruction(renderer, this.graph, rays, t => backend.get(t).texture, options);
@@ -771,7 +786,9 @@ export class VisibilityPass {
     const far = (camera as THREE.PerspectiveCamera).far;
     params.secondaryDistance = this.secondaryDistance ?? (Number.isFinite(far) ? clamp(far, 1000, 1e8) : 1000);
     writeEnvironmentTint(params, scene, stats.tracedSky);
-    params.diffuseRays = variant.screenProbes ? 0 : this.diffuseRays;
+    params.diffuseRays = variant.screenProbes ? 0 : this.raysOf(this.diffuseRays);
+    params.reflectionRays = this.raysOf(this.most.reflectionRays);
+    params.shadowSamples = this.raysOf(this.most.shadowSamples);
     params.exposure = Math.max(renderer.toneMappingExposure, 1e-5);
     // A material can reference lights outside the scene, with no bounds
     // in the scene's local light history.

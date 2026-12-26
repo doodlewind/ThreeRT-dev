@@ -10,11 +10,14 @@ import { resizeViewport } from './scaler.ts';
 import { installReport } from './report.ts';
 import { installRumble } from './rumble.ts';
 import { installHost } from './host.ts';
+import { installStats } from './stats.ts';
 const g=globalThis as any;
 const post=(msg:unknown)=>g.__androidPost(JSON.stringify(msg));
 if(sessionBoot?.rumble)installRumble(g,post);
 const hostEvent=installHost(g,sessionBoot,post);
-const profileBridge=installProfileBridge(g,post);
+const statistics=installStats(g,post);
+const profileBridge=installProfileBridge(g,post,statistics?.declare);
+if(statistics)Object.defineProperty(g.ThreeRT,'stats',{value:statistics.api,configurable:true,enumerable:true});
 if (g.__native.sys.readDatabase) g.indexedDB=pageRecords(g.__native.sys);
 const net=g.__native.net;
 if(net){
@@ -31,7 +34,7 @@ g.__androidEvent=(event:any,data:ArrayBuffer|null)=>{
     }
     return;
   }
-  if(hostEvent(event,data))return;
+  if(hostEvent(event,data)||statistics?.event(event))return;
   if(event.type==='companion'){g.__companion?.(event);return;}
   if(event.type==='compatibility'){g.__compatibility?.ask();return;}
   if(event.type==='budget') {

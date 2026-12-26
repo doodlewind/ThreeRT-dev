@@ -1,5 +1,5 @@
 // Put a built package (`threert package`) on a device's development build, without publishing it:
-//   node android/tools/push-package.ts <package folder> [--repo threert/EdinburghRT] [-s serial]
+//   node android/tools/push-package.ts <package folder> [--repo threert/EdinburghRT] [--app dev.threert.play] [-s serial]
 //   adb shell am start -n dev.threert.play/.MainActivity --es game <slug> --ez offline true
 // A repository the app has never seen is added to its library, with the fields of the package. Stop the app first.
 // Only files the device does not have yet are sent; the app checks nothing it did not download itself, so this does.
@@ -10,11 +10,15 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
-const APP = 'dev.threert.play';
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { repo: { type: 'string', default: 'threert/EdinburghRT' }, serial: { type: 'string', short: 's' } },
+  options: {
+    repo: { type: 'string', default: 'threert/EdinburghRT' },
+    app: { type: 'string', default: 'dev.threert.play' },
+    serial: { type: 'string', short: 's' },
+  },
 });
+const APP = values.app;
 const dir = positionals[0] && resolve(positionals[0]);
 if (!dir) throw new Error('Pass the folder that has files.json');
 const adb = (...args: string[]) =>

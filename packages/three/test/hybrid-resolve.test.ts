@@ -14,6 +14,8 @@ test("motion resolve validates sample weights and starts centred",()=>{
   const original=camera.projectionMatrix.clone();
   const a=createMotionResolve(image,depth,image,camera),b=createMotionResolve(image,depth,image,camera,{jitter:0});
   assert.notEqual(a.getTextureNode().value,b.getTextureNode().value);
+  for(const share of [0,-1,1.5,NaN])assert.throws(()=>a.setResolutionScale(share),RangeError);
+  assert.equal(a.setResolutionScale(2/3),a);
   a.reset();b.reset();a.dispose();b.dispose();
   assert.ok(camera.projectionMatrix.equals(original));
 });

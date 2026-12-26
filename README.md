@@ -260,6 +260,7 @@ npm run test:render                                                      # the r
 - [`docs/HOSTS.md`](docs/HOSTS.md): hosts and capabilities: what runs a page, what a project asks of it, several projects in one repository, a host of your own
 - [`docs/WIDGETS.md`](docs/WIDGETS.md): things on the Mac's desktop: a three.js page without a window, built with `threert build macos`
 - [`docs/DIAGNOSTICS.md`](docs/DIAGNOSTICS.md): compatibility reports: how well a project and a client match on a device, and what to send when a title does not work
+- [`docs/STATS.md`](docs/STATS.md): rendering statistics on every device, what limits the frame rate, and quality that adapts to it
 - [`docs/RUNTIME.md`](docs/RUNTIME.md): how scene code runs in the engine: setup, handlers, world handlers, frame scripts, physics
 - [`docs/MATERIAL_FUNCTIONS.md`](docs/MATERIAL_FUNCTIONS.md): a WGSL body on a material, run by the path tracer at every hit
 - [`docs/VOXEL.md`](docs/VOXEL.md): the voxel engine, measured on a destructible level

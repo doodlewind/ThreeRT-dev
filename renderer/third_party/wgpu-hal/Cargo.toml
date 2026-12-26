@@ -428,6 +428,8 @@ default-features = false
 version = "0.3.2"
 features = [
     "std",
+    # GPUStartTime and GPUEndTime (PATCH.md)
+    "objc2-core-foundation",
     "block2",
     "MTLAllocation",
     "MTLBlitCommandEncoder",

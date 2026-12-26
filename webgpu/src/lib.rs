@@ -71,6 +71,7 @@ mod reconstruction;
 pub mod image;
 mod js;
 mod memory;
+pub mod overlay;
 mod pipelines;
 #[cfg(feature = "native-raster")]
 #[doc(hidden)]
@@ -283,6 +284,10 @@ pub struct Stats {
     pub upload_bytes: u64,
     pub passes: u64,
     pub draws: u64,
+    /// See [`cmd::Counts`].
+    pub vertices: u64,
+    pub indirect: u64,
+    pub states: u64,
     pub bundle_draws: u64,
     pub cached_draws: u64,
     pub bundle_builds: u64,
@@ -302,6 +307,8 @@ pub struct Stats {
     pub async_callbacks: u64,
     pub replay_ns: u64,
     pub replay_wait_ns: u64,
+    /// Of it: for the last picture to be on its way, which a host counts as waiting for the next one.
+    pub present_wait_ns: u64,
     /// Worker staging and physical queue submission are subsets of replay_ns.
     pub replay_stage_ns: u64,
     pub replay_queue_ns: u64,
@@ -369,6 +376,11 @@ pub(crate) struct State {
     pub compiler: Option<pipelines::Compiler>,
     pub timer: Option<timing::Timer>,
     pub view_scope: Option<timing::ViewScope>,
+    /// See [`timing::frame`].
+    pub frame_timer: Option<Box<timing::Timer>>,
+    pub frame_token: i64,
+    pub frame_away: bool,
+    pub frame_dead: bool,
     /// Compatibility for unscoped callers. Hybrid scenes own their own transform histories.
     pub world: world::RetainedWorld,
     /// the encoder a submit replays into (writes queued before it, then its command buffers)
@@ -1010,6 +1022,13 @@ pub fn stats() -> Stats {
         let mut st = s.borrow_mut();
         replay::snapshot(&mut st);
         st.stats
+    })
+}
+/// How long the page has waited for the replay worker's commands since the counters were last taken, in nanoseconds.
+pub fn waited() -> u64 {
+    STATE.with(|s| {
+        let stats = &s.borrow().stats;
+        stats.replay_wait_ns.saturating_sub(stats.present_wait_ns)
     })
 }
 pub fn take_stats() -> Stats {

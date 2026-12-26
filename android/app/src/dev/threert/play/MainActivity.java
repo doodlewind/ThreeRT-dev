@@ -434,6 +434,9 @@ public final class MainActivity extends Activity implements Menu.Host {
         // from the device has none, so its own text tells it apart. A benchmark starts the same every time.
         if(!bench)put(boot,"saves",json("folder",new File(getFilesDir(),"saves").getAbsolutePath(),
             "game",code!=null&&!appMode?"local/"+sha256(code):selected));
+        // The rendering statistics over the game (docs/STATS.md).
+        put(boot,"stats",json("shown",menu.statsShown(),"device",android.os.Build.MODEL,
+            "touch",caps.contains("input.touch")&&!caps.contains("input.buttons")));
         if(hybrid){
             put(boot,"rayTracing",rayOn);put(boot,"rayLocked",rayLocked);
             HybridProfile.launch(boot,deviceProfile,rayOn);
@@ -731,6 +734,9 @@ public final class MainActivity extends Activity implements Menu.Host {
                     rayRaster=!on;
                     runtime.deliver(json("type","rayTracing","enabled",on),null);
                 }
+            }
+            case "stats:on","stats:off"->{
+                if(!library&&runtime!=null)runtime.deliver(json("type","stats","shown",action.endsWith(":on")),null);
             }
             case "library"->leave();
             case "input"->refreshInput();

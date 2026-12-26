@@ -5,6 +5,8 @@ import { createExposureMeter, createMotionResolve, enableHybridRayTracing, type 
 import {hybridLaunchOptions} from './policy.ts';
 import {readPackageHybrid} from '../catalog/hybrid-package.ts';
 import {simplifyCharacters} from './characters.ts';
+import {watchRenderer} from './three-stats.ts';
+import {plainMaterials} from './plain.ts';
 
 // The three.js a client gives a project that asks for hybrid ray
 // tracing (threert.json "renderer": "hybrid"). It is three.js r188's own
@@ -64,6 +66,10 @@ class WebGPURenderer extends THREE.WebGPURenderer {
   get rayTracingEnabled(){return this.rayTracing?.enabled??false;}
   getHybridStats(){return this.rayTracing?.stats??null;}
   reserveGpuTime(milliseconds:number){this.rayTracing?.reserveGpuTime(milliseconds);}
+  setViewScale(share:number|null){this.rayTracing?.setViewScale(share);}
+  setRayShare(share:number){this.rayTracing?.setRayShare(share);}
+  /** Raster only: the project's materials with less to compute (plain.ts). */
+  setPlainMaterials:(on:boolean)=>void;
   setIndirectDiffuseVisible(visible:boolean){this.rayTracing?.setIndirectDiffuseVisible(visible);}
   setDirectSpecularVisible(visible:boolean){this.rayTracing?.setDirectSpecularVisible(visible);}
   setIndirectSpecularVisible(visible:boolean){this.rayTracing?.setIndirectSpecularVisible(visible);}
@@ -80,6 +86,16 @@ class WebGPURenderer extends THREE.WebGPURenderer {
     if(this.rayTracing&&host.__rayTracingWanted===false)this.rayTracing.enabled=false;
     rasterFallback(this);
     if(characters&&this.rayTracing)simplifyCharacters(this);
+    this.setPlainMaterials=plainMaterials(this);
+    // What three.js builds beside a running game takes the time of its frames. The statistics must not blame the game.
+    const builds=host.__native?.stats?.builds, compile=this.compileAsync;
+    let building=0;
+    if(builds)this.compileAsync=async function(this:WebGPURenderer,...of:Parameters<typeof compile>){
+      if(!building++)builds(true);
+      try{return await compile.apply(this,of);}
+      finally{if(!--building)builds(false);}
+    };
+    watchRenderer(this,()=>this.rayTracing?.stats);
   }
   async init(){
     if(!this.initialized) installDrawingPipeline(this, THREE.StandardDrawingPipeline);

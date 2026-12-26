@@ -55,8 +55,13 @@ pub(crate) mod view {
     use crate::{Gpu, State, flush_writes_now, replay, res::Res};
 
     /// Take back what the worker has finished timing.
-    fn collect(st: &mut State) {
+    pub(super) fn collect(st: &mut State) {
         for (id, timer) in replay::timed_views(st) {
+            if id == super::frame::ID {
+                st.frame_timer = Some(timer);
+                st.frame_away = false;
+                continue;
+            }
             if let Some(Res::RayScene(scene)) = st.slab.get_mut(id) {
                 scene.view_timer = Some(timer);
                 scene.view_away = false;
@@ -138,6 +143,97 @@ pub(crate) mod view {
     }
 }
 
+/// The GPU's time for one of the page's frames, with its work on the replay worker as it is without a measurement.
+/// [`enable`] keeps the queue to the page's thread, which is right for a profile and wrong for a game that is watched
+/// while it runs.
+#[cfg(feature = "ray-query")]
+pub mod frame {
+    use super::{IDLE, Ordering, Timer, ViewScope, view};
+    use crate::{STATE, flush_writes_now, replay};
+
+    pub(super) const ID: u32 = u32::MAX;
+
+    /// One finished sample.
+    pub struct Sample {
+        pub token: i64,
+        /// All of the frame. Metal has no clock for this: see [`super::busy_ns`].
+        pub ns: Option<u64>,
+        /// What each pass took, if it was asked for. Tiles of several passes may overlap: they need not add up.
+        pub passes: Vec<serde_json::Value>,
+    }
+
+    /// Before the page's frame, and `passes` to time each of its passes too. False while the last sample is under way
+    /// or where the GPU has no such clock.
+    pub fn begin(token: i64, passes: bool) -> bool {
+        let Some(g) = crate::gpu() else { return false };
+        STATE.with(|s| {
+            let st = &mut *s.borrow_mut();
+            view::collect(st);
+            if st.view_scope.is_some() || st.replay.view.is_some() || st.timer.is_some() || st.frame_away || st.frame_dead {
+                return false;
+            }
+            let mut timer = match st.frame_timer.take() {
+                Some(timer) => timer,
+                None => {
+                    // Metal's timestamps are whole numbers of 64 bits.
+                    let metal = g.adapter.get_info().backend == wgpu::Backend::Metal;
+                    let bits = if metal { 64 } else { threert_gpu::vulkan_timestamp_bits(&g.device) };
+                    let Some(timer) = Timer::new(&g, bits, true) else {
+                        st.frame_dead = true;
+                        return false;
+                    };
+                    Box::new(timer)
+                }
+            };
+            if timer.state.load(Ordering::Acquire) != IDLE {
+                st.frame_timer = Some(timer);
+                return false;
+            }
+            timer.armed = true;
+            timer.overflow = false;
+            timer.profile_passes = passes;
+            timer.token = ID.into();
+            st.frame_token = token;
+            match replay::begin_view(st, ID, timer) {
+                Ok(()) => st.frame_away = true,
+                Err(timer) => {
+                    flush_writes_now(st, &g);
+                    st.view_scope = Some(ViewScope { timer, ending: false });
+                }
+            }
+            true
+        })
+    }
+
+    /// After the page's frame, before it is presented.
+    pub fn end() {
+        let Some(g) = crate::gpu() else { return };
+        STATE.with(|s| {
+            let st = &mut *s.borrow_mut();
+            if st.replay.view == Some(ID) {
+                return replay::end_view(st, ID);
+            }
+            let Some(scope) = st.view_scope.as_mut() else { return };
+            if scope.timer.token != i64::from(ID) {
+                return;
+            }
+            scope.ending = true;
+            flush_writes_now(st, &g);
+            st.frame_timer = st.view_scope.take().map(|v| v.timer);
+        })
+    }
+
+    /// Call after `webgpu::poll()`.
+    pub fn take() -> Option<Sample> {
+        STATE.with(|s| {
+            let st = &mut *s.borrow_mut();
+            view::collect(st);
+            let sample = st.frame_timer.as_mut()?.take()?;
+            Some(Sample { token: st.frame_token, ns: sample.ns, passes: sample.passes })
+        })
+    }
+}
+
 /// A sampled queue interval and optional per-render-pass observations. Timestamps
 /// come from the device. Never substitute the host time of a submit or a frame.
 pub struct Sample {
@@ -216,6 +312,15 @@ fn elapsed_ns(t0: u64, t1: u64, bits: u32, period: f64) -> Option<u64> {
     let ticks = t1.wrapping_sub(t0) & (u64::MAX >> (64 - bits));
     let ns = (ticks as f64 * period).round();
     (ns >= 1.0 && ns <= i64::MAX as f64).then_some(ns as u64)
+}
+
+/// Nanoseconds the GPU has worked for this process so far, where the platform counts them without queries (Metal). It
+/// has the frames that are complete, so the difference between two readings belongs to frames just before.
+pub fn busy_ns() -> Option<u64> {
+    #[cfg(target_vendor = "apple")]
+    return (crate::gpu()?.adapter.get_info().backend == wgpu::Backend::Metal).then(wgpu::hal::metal::busy::ns);
+    #[cfg(not(target_vendor = "apple"))]
+    None
 }
 
 /// Enable sampling on the current page. `valid_bits` must be from the actual

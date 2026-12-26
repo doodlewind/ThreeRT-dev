@@ -26,6 +26,8 @@ export class ViewBudget {
   generation = 0;
   /** Milliseconds of a frame for the page's own passes. */
   reserved: number;
+  /** Somebody else decides (ThreeRT.quality): a share of the finest scale. The time is still measured. */
+  private held: number | null = null;
   private readonly options: HybridOptions;
   private readonly ceiling: number;
   constructor(options: HybridOptions, ceiling: number) {
@@ -44,6 +46,15 @@ export class ViewBudget {
     this.over = this.under = this.average = 0;
   }
 
+  /** Keeps the view at a share of its finest scale, or gives it back (null). */
+  hold(share: number | null) {
+    if (this.held === share) return;
+    this.held = share;
+    this.level = 0;
+    this.scale = share === null ? this.top : Math.max(1 / 16, this.top * share);
+    this.changed();
+  }
+
   resize(w: number, h: number) {
     if (this.width !== w || this.height !== h) {
       this.width = w;
@@ -53,7 +64,8 @@ export class ViewBudget {
       this.top = this.scale = cap ? Math.min(this.ceiling, Math.sqrt(cap / (w * h))) : this.ceiling;
       const floor = this.options.minRenderPixels;
       this.bottom = Math.min(this.top, floor ? Math.sqrt(floor / (w * h)) : 0.5);
-      this.level = 0;
+      if (this.held === null) this.level = 0;
+      else this.scale = Math.max(1 / 16, this.top * this.held);
     }
   }
 
@@ -63,7 +75,7 @@ export class ViewBudget {
 
   sample(ms: number, generation: number, adaptive: boolean) {
     const fps = this.options.targetFps;
-    if (!fps || generation !== this.generation || !(ms > 0 && ms < 1000)) return;
+    if (this.held !== null || !fps || generation !== this.generation || !(ms > 0 && ms < 1000)) return;
     // Leave room for the final composite and application postprocessing.
     const budget = Math.max(230 / fps, 920 / fps - this.reserved);
     this.average = this.average ? this.average * 0.6 + ms * 0.4 : ms;

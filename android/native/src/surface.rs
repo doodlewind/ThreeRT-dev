@@ -370,6 +370,11 @@ impl VulkanWindow {
         Ok(self)
     }
 
+    pub fn picture(&self) -> ([u32; 2], wgpu::TextureFormat) {
+        let s = self.0.borrow();
+        ([s.config.width, s.config.height], s.config.format)
+    }
+
     pub fn format(&self) -> wgpu::TextureFormat {
         self.0.borrow().config.format
     }
@@ -425,6 +430,7 @@ impl VulkanWindow {
         let Some(frame) = surface.current.take() else {
             return Ok((false, false));
         };
+        webgpu::overlay::draw(&webgpu::device(), &webgpu::queue(), &frame.texture);
         // Vulkan has no portable way of cancelling an acquired frame on Android.
         // If JS reconfigured or resized just after acquiring, release through present.
         crate::trace::stage("surface.present");
