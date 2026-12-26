@@ -71,7 +71,12 @@ interface BuilderContract extends THREE.NodeBuilder {
   getVarFromNode(node: Node): unknown;
   hasWriteUsage(node: Node): boolean;
   addNode(node: Node): void;
-  getCodes(stage: string): string;
+  getStructs(stage: string): string;
+  getVars(stage: string, global?: boolean): string;
+  globalVars: { fragment?: unknown[] };
+  declarations: Record<string, Record<string, Node>>;
+  registerDeclaration(node: Node): void;
+  _functionNodes: Record<string, unknown>;
   generateConst(type: string): string;
   generateTextureGather(texture: SampledTexture, ...args: string[]): string;
   flowStagesNode(node: Node, type: string): Flow;

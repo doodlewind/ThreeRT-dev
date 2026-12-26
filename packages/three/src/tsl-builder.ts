@@ -36,6 +36,7 @@ import {
   type Row,
 } from "./tsl-inputs.ts";
 import { ofEachObject, type Param } from "./tsl-bindings.ts";
+import { TAKEN } from "./tsl-names.ts";
 import { numberedTextures } from "./tsl-textures.ts";
 
 const integerFormats = new Set<number>([THREE.RedIntegerFormat, THREE.RGIntegerFormat, THREE.RGBAIntegerFormat]);
@@ -325,12 +326,18 @@ export class HitBuilder extends Builder {
   private readonly blocked = new Map<string, string>();
   private readonly excluded = new Set<{ code: string }>();
 
+  // The functions of all slots meet in one module, with the variables that they share with their callers.
+  private readonly declared: Record<string, Node> = Object.fromEntries(TAKEN.map(name => [name, true]));
+  override registerDeclaration(node: Node) {
+    Object.assign((this.declarations[this.shaderStage] ??= {}), this.declared);
+    super.registerDeclaration(node);
+    if (node.isNodeCode || node.addressSpace) this.declared[node.name] = node;
+  }
+
+  /** What the program declares for the whole module: structs, variables and functions. */
   helpers(): string {
-    if (!this.excluded.size) return this.getCodes("fragment");
-    return this.codes.fragment
-      .filter(n => !this.excluded.has(n))
-      .map(n => n.code + "\n")
-      .join("");
+    const functions = this.codes.fragment?.filter(n => !this.excluded.has(n)).map(n => n.code + "\n") ?? [];
+    return [this.getStructs("fragment"), this.getVars("fragment", true), functions.join("")].filter(Boolean).join("\n");
   }
 
   // A dropped slot can leave several includes in the builder. Exclude the
@@ -385,6 +392,8 @@ export class HitBuilder extends Builder {
   flowAs(node: Node, type: string, inputs: [Node, () => Node][], getAttribute: (name: string) => Node): Flow {
     const build = (value: Node) => {
       this.globalCache = new THREE.NodeCache();
+      // Each slot sets the outer variables of its functions itself, so it needs functions that read these.
+      if (this.globalVars.fragment?.length) this._functionNodes = {};
       this.unboundVarying = false;
       // Only the emitted flow determines the scope of a resource. A
       // retry can read different bindings from the rejected expression.
@@ -431,7 +440,10 @@ export class HitBuilder extends Builder {
         this.hybrid && this.kind === "hit"
           ? { getAttribute, modelNormalViewMatrix: T.expression("transpose(object_matrix_inverse(hit))", "mat4") }
           : { getAttribute };
-      const result = this.flowStagesNode(new OverrideContext(overrides, T.context(value, context), "fragment"), type);
+      // A variable from outside of all functions is set in the outermost block.
+      const block = T.stack();
+      block.outputNode = value;
+      const result = this.flowStagesNode(new OverrideContext(overrides, T.context(block, context), "fragment"), type);
       for (const local of overrides.differentialLocals) {
         if (this.assigned.has(local) || local.isAssign(this)) this.missing("a screen derivative of a modified local");
       }

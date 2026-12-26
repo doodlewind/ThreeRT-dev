@@ -6,6 +6,7 @@ import { spriteQuad } from "./sprites.ts";
 import type { CompiledNodeMaterial, CompiledParticleFunction, NodeMaterialContext } from "./types.ts";
 import { T, buildFailure, type Flow, type Node } from "./tsl-compat.ts";
 import { HitBuilder, fnv1a, block } from "./tsl-builder.ts";
+import { ownNames } from "./tsl-names.ts";
 import {
   VERTEX_ATTRIBUTES,
   expression,
@@ -73,11 +74,9 @@ export function compileVertex(
   // (`vert`, not `i`: three.js names a loop's counter `i`.)
   let body = `    let vert = i;\n${(flow.vars ?? "").replace(/^\t*/gm, "    ")}\n${flow.code.replace(/^\t+/gm, "    ")}    p = ${flow.result};\n`;
   const name = `tslv_${fnv1a(body + helpers)}`;
-  const own = [...helpers.matchAll(/\bfn\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/g)].map(x => x[1]!);
-  const rename = (text: string) =>
-    own.reduce((t, n) => t.replace(new RegExp(`\\b${n}\\b(?=\\s*\\()`, "g"), `${name}_${n}`), text);
-  helpers = rename(helpers);
-  body = rename(body);
+  const own = ownNames(helpers, name);
+  helpers = own.helpers;
+  body = own.rename(body);
   const { uv, normal, restPosition, restNormal, time } = builder.inputs;
   return {
     name,
@@ -343,11 +342,9 @@ export function compileParticle(
           })) +
     `    o.custom = q_custom;\n`;
   const name = `tslp_${fnv1a(body + helpers)}`;
-  const own = [...helpers.matchAll(/\bfn\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/g)].map(x => x[1]!);
-  const rename = (text: string) =>
-    own.reduce((t, n) => t.replace(new RegExp(`\\b${n}\\b(?=\\s*\\()`, "g"), `${name}_${n}`), text);
-  helpers = rename(helpers);
-  body = rename(body);
+  const own = ownNames(helpers, name);
+  helpers = own.helpers;
+  body = own.rename(body);
 
   const rows = builder.hit.rows;
   const count = builder.hit.rowsUsed.length;

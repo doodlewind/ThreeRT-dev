@@ -1157,6 +1157,8 @@ if (!log.includes("hardware ray queries: true")) {
   for (const name of ["read","texel","offset","gradient","nested","layout","volume","cube","vertices","gathered"]) {
     equivalent("wgsl-"+name,"wgsl-"+name+"-direct");
   }
+  await runFixture("program-names",/program name checks passed/);
+  equivalent("names-written","names-direct");
   await runFixture("volume",/volume checks passed/);
   for (const label of ["box","clipped","linear","exp","split","box-split"]) {
     equivalent("volume-"+label,"volume-reference");
