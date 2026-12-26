@@ -11,7 +11,7 @@ const bundle = (await build({
   bundle: true, format: "iife", write: false, target: "es2022",
 })).outputFiles[0].text;
 
-function page(languages?: string[], memory?: { features: string[]; footprint(): number | null }) {
+function page(languages?: string[], memory?: { features: string[]; footprint(): number | null; available(): number | null }) {
   const sys = {
     now: () => 0, wakeAt() {}, requestFrame() {}, log() {},
     digest(algorithm: string, bytes: Uint8Array, done: (digest: ArrayBuffer) => void) {
@@ -43,18 +43,25 @@ test("the languages are the system's, by the names browsers have for them", () =
   assert.equal(page().navigator.language, "en-US");
 });
 
-test("a page knows the memory it takes where the host counts it", () => {
+test("a page knows the memory it takes and the memory that is left, where the host counts them", () => {
   let bytes: number | null = 5e9;
-  const { ThreeRT } = page(undefined, { features: ["footprint", "gpu"], footprint: () => bytes });
-  assert.equal([...ThreeRT.capabilities.memory].join(), "footprint,gpu");
+  const { ThreeRT } = page(undefined, { features: ["footprint", "gpu", "available"], footprint: () => bytes, available: () => 16e9 - (bytes ?? 0) });
+  assert.equal([...ThreeRT.capabilities.memory].join(), "footprint,gpu,available");
   assert.equal(ThreeRT.memory.footprint(), 5e9);
   bytes = 3e9;
   assert.equal(ThreeRT.memory.footprint(), 3e9, "asked each time");
+  assert.equal(ThreeRT.memory.available(), 13e9);
+  // The renderer's device tells of the GPU, after the system has told of main memory.
+  assert.equal(ThreeRT.memory.availableGpu(), null);
+  ThreeRT.addMemorySource({ features: ["available-gpu"], availableGpu: () => 8e9 });
+  assert.equal([...ThreeRT.capabilities.memory].join(), "footprint,gpu,available,available-gpu");
+  assert.deepEqual([ThreeRT.memory.availableGpu(), ThreeRT.memory.available(), ThreeRT.memory.footprint()], [8e9, 13e9, 3e9]);
   bytes = null;
   assert.equal(ThreeRT.memory.footprint(), null);
   const without = page().ThreeRT;
   assert.equal(without.capabilities.memory.length, 0);
   assert.equal(without.memory.footprint(), null);
+  assert.equal(without.memory.available(), null);
 });
 
 test("crypto.subtle has digests, and says so of what it has not", async () => {

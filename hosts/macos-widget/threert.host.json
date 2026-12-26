@@ -20,6 +20,8 @@
     "storage.persistent",
     "memory.footprint",
     "memory.footprint.gpu",
+    "memory.available",
+    "memory.available.gpu",
     "widget.shape",
     "widget.move",
     "widget.scale",

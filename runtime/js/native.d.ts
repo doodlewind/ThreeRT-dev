@@ -7,8 +7,8 @@ interface NativeSys {
   readAsset?(id: string): Uint8Array;
   /** Runs a classic script. What it declares at the top level is there for the scripts after it. */
   evaluate?(source: string, url: string): void;
-  /** The memory of this process (runtime/crates/system/src/memory.rs): what the number has in it, and the number. */
-  memory?: { features: string[]; footprint(): number | null };
+  /** The memory of this process, and what is left of the machine's (runtime/crates/system/src/memory.rs). */
+  memory?: { features: string[]; footprint(): number | null; available(): number | null };
   /** page time in ms (performance.now()) */
   now(): number;
   /** wake the page at page time `ms` (earliest pending timer); Infinity cancels */

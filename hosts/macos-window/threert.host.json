@@ -6,6 +6,6 @@
   "form": "window",
   "display": { "logicalViewports": [[960, 540]] },
   "renderers": ["webgpu", "hybrid"],
-  "capabilities": ["input.pointer", "input.text", "ui.html", "audio.output", "storage.persistent", "memory.footprint", "memory.footprint.gpu"],
+  "capabilities": ["input.pointer", "input.text", "ui.html", "audio.output", "storage.persistent", "memory.footprint", "memory.footprint.gpu", "memory.available", "memory.available.gpu"],
   "varies": ["input.buttons", "input.analog.left", "input.analog.right"]
 }

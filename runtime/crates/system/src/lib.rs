@@ -1,7 +1,7 @@
 //! What a page learns from the system it runs on: random bytes and digests for its `crypto` (runtime/js/core/web.ts),
-//! the languages the user reads (runtime/js/core/window.ts), and the memory its process takes.
+//! the languages the user reads (runtime/js/core/window.ts), the memory its process takes and the memory that is left.
 
-mod memory;
+pub mod memory;
 
 use std::sync::OnceLock;
 use std::sync::mpsc::{self, Sender};
@@ -23,7 +23,9 @@ pub fn install(c: Ctx, sys: Value) {
     if memory::footprint().is_some() {
         let o = c.object();
         o.set(c, "features", c.array(&memory::FEATURES.iter().map(|f| c.str(f)).collect::<Vec<_>>()));
-        o.set(c, "footprint", c.function(|c, _, _| Ok(memory::footprint().map_or(c.null(), |bytes| c.num(bytes as f64)))));
+        let bytes = |c: Ctx, n: Option<u64>| Ok(n.map_or(c.null(), |n| c.num(n as f64)));
+        o.set(c, "footprint", c.function(move |c, _, _| bytes(c, memory::footprint())));
+        o.set(c, "available", c.function(move |c, _, _| bytes(c, memory::available())));
         sys.set(c, "memory", o);
     }
     sys.set(
@@ -134,6 +136,7 @@ mod tests {
         // A page can hold a number against what it makes: here, in one process, only that there is one.
         if cfg!(any(target_os = "macos", target_os = "windows", target_os = "linux")) {
             assert_eq!(read("sys.memory.features[0] + (sys.memory.footprint() > 1e6)"), "footprinttrue");
+            assert_eq!(read("sys.memory.features.at(-1) + (sys.memory.available() > 1e6)"), "availabletrue");
         }
         for bad in ["sys.digest('MD5', new Uint8Array(), () => {})", "sys.digest('SHA-1', 'abc', () => {})", "sys.randomBytes('abc')"] {
             assert!(c.eval(bad, "bad.js").is_err(), "{bad}");

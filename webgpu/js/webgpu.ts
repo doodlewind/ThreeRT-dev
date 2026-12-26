@@ -8,6 +8,7 @@
 //   encoder. A finished render bundle owns native commands and replays by id.
 // * Creation dictionaries are passed as JSON with GPU objects replaced by their ids.
 import { RayUpdates } from "./ray-updates.ts";
+import { installThreeRTCapabilities } from "../../runtime/js/core/capabilities.ts";
 import { Event, EventTarget } from "../../runtime/js/core/events.ts";
 import { surfaces, type CanvasHost } from "../../runtime/js/shared/surfaces.ts";
 
@@ -1564,6 +1565,8 @@ export function installWebGPU() {
     };
     g.__rt.flushGpu = flushWriteBatch;
   }
+  // (A driver that does not tell has no number.)
+  if (N.memoryAvailable?.() != null) installThreeRTCapabilities().addMemorySource({ features: ["available-gpu"], availableGpu: () => N.memoryAvailable() });
   if (N.raster === 1) Object.defineProperty(GPURenderPassEncoder.prototype, "_raster", {value: raster, configurable: true});
   else if (GPURenderPassEncoder.prototype._raster === raster) delete GPURenderPassEncoder.prototype._raster;
   N.reportError ??= (_k: number, m: string) => console.warn("[webgpu]", m);

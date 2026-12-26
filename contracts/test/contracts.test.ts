@@ -45,10 +45,14 @@ test("the hosts of this repository are valid, and what they say of input is what
 
 test("what the hosts say of memory is what the runtime reports on their systems", () => {
   const [apple, others] = [...read("runtime/crates/system/src/memory.rs").matchAll(/const FEATURES: &\[&str\] = &\[(.*?)\];/g)].map(m => [...m[1].matchAll(/"(\w+)"/g)].map(f => f[1]));
-  assert.deepEqual([apple, others], [["footprint", "gpu"], ["footprint"]]);
+  assert.deepEqual([apple, others], [["footprint", "gpu", "available"], ["footprint", "available"]]);
+  const memory = (all: readonly string[] = []) => all.filter(c => c.startsWith("memory."));
   for (const id of ids) {
-    const features = ["macos", "ios"].includes(host(id).platform) ? apple : others;
-    assert.deepEqual(host(id).capabilities.filter(c => c.startsWith("memory.")), features.map(f => (f === "footprint" ? "memory.footprint" : `memory.footprint.${f}`)), id);
+    const { platform, capabilities, varies } = host(id), features = ["macos", "ios"].includes(platform) ? apple : others;
+    // What the GPU has left is the driver's to say. Where it shares main memory, that is always an answer.
+    const gpu = ["memory.available.gpu"], shared = platform !== "windows";
+    assert.deepEqual(memory(capabilities), [...features.map(f => (f === "gpu" ? "memory.footprint.gpu" : `memory.${f}`)), ...shared ? gpu : []], id);
+    assert.deepEqual(memory(varies), shared ? [] : gpu, id);
   }
 });
 
@@ -63,6 +67,7 @@ test("a host contract is refused for ids, sizes and sections that cannot be", ()
   assert.match(bad({ varies: ["song.clock"] }), /both capabilities and varies/);
   assert.match(bad({ capabilities: ["memory.free"] }), /memory\.free is not a capability ThreeRT defines/);
   assert.match(bad({ capabilities: ["memory.footprint.gpu"] }), /memory\.footprint\.gpu needs memory\.footprint/);
+  assert.equal(bad({ capabilities: ["memory.available.gpu"] }), "");
   assert.match(bad({ capabilities: ["input.touch.auxiliary"] }), /needs display\.auxiliary/);
   assert.match(bad({ sections: { input: { schema: {} } } }), /sections\.input is a field/);
   for (const path of ["../../secret.txt", "../secret.json", "a/../../x.json", "./x.json", "a//x.json", "/x.json", "a/%2e%2e/x.json", "C:/x.json", "a\\x.json", "x.json?y=.json"]) assert.match(bad({ sections: { song: { schema: path } } }), /schema must be the path/, path);

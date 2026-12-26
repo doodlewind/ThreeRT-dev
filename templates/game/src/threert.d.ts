@@ -117,8 +117,14 @@ declare const ThreeRT: {
   readonly host: ThreeRTHost;
   /** Whether the host has a capability here and now: `ThreeRT.has("widget.shape")`. */
   has(capability: string): boolean;
-  /** Bytes the page's process takes, or null (capability `memory.footprint`; `memory.footprint.gpu`: with the GPU's). */
-  readonly memory: { footprint(): number | null };
+  readonly memory: {
+    /** Bytes the page's process takes, or null (capability `memory.footprint`; `memory.footprint.gpu`: with the GPU's). */
+    footprint(): number | null;
+    /** Bytes of main memory the page can still take, or null (capability `memory.available`). */
+    available(): number | null;
+    /** Bytes of textures and buffers the GPU can still take, or null (capability `memory.available.gpu`). */
+    availableGpu(): number | null;
+  };
   /** Only on a host of the form "widget". */
   readonly widget?: ThreeRTWidget;
   readonly device: {

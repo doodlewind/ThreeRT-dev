@@ -70,6 +70,7 @@ pub mod ray;
 mod reconstruction;
 pub mod image;
 mod js;
+mod memory;
 mod pipelines;
 #[cfg(feature = "native-raster")]
 #[doc(hidden)]

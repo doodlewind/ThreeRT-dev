@@ -20,7 +20,7 @@ const integers = {
 
 const switches = [
   "shadows", "ambientOcclusion", "reflections", "globalIllumination",
-  "coverageRepair", "prewarm",
+  "coverageRepair", "prewarm", "nearLights",
 ] as const;
 const grids = ["rayScale", "shadowRayScale", "diffuseRayScale", "reflectionRayScale"] as const;
 

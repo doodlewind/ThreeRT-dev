@@ -361,6 +361,7 @@ pub fn install(c: Ctx, native: Value) {
     }
     let fns: &[(&str, F)] = &[
         ("info", info),
+        ("memoryAvailable", memory_available),
         ("preferredFormat", preferred_format),
         ("createBuffer", create_buffer),
         ("bufferDestroy", buffer_destroy),
@@ -660,6 +661,11 @@ fn info(c: Ctx, _a: &[Value]) -> NativeResult {
             "isFallbackAdapter": ai.device_type == wgpu::DeviceType::Cpu },
     });
     Ok(c.str(&out.to_string()))
+}
+
+/// Bytes the GPU still takes before it has to move something out, or null.
+fn memory_available(c: Ctx, _a: &[Value]) -> NativeResult {
+    Ok(crate::memory::available().map_or(c.null(), |n| c.num(n as f64)))
 }
 
 /// The host target's format when it is a valid canvas format, else bgra8unorm.

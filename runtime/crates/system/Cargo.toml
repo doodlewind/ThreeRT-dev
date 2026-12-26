@@ -1,6 +1,6 @@
 [package]
 name = "threert-system"
-description = "What a page learns from the system it runs on: random bytes, digests, the user's languages and the memory in use"
+description = "What a page learns from the system it runs on: random bytes, digests, the user's languages, the memory in use and the memory left"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -14,7 +14,7 @@ sha2 = "0.10"
 sys-locale = "0.3"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 [dev-dependencies]
 jsc = { package = "threert-jsc", path = "../jsc", features = ["jsc"] }

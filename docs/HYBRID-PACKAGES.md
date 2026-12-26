@@ -37,8 +37,8 @@ to compile the publishing format.
    occlusion. A missing preset leaves the choice with the device.
 2. Put original options in `hybrid`. Never serialize a preset name. Give an
    older reader a complete, usable setup even if it discards every new key.
-3. Keep `targetFps`, `maxRenderPixels`, per-effect ray scales and temporal
-   upscaling in `hybridV2`. Temporal upscaling carries `auto` in the base.
+3. Keep `targetFps`, `maxRenderPixels`, `nearLights`, per-effect ray scales and
+   temporal upscaling in `hybridV2`. Temporal upscaling carries `auto` in the base.
    Omit the extension when empty. This is still package format 1.
 
 For example, the source setting `{"quality":"high","diffuseBounces":1,
