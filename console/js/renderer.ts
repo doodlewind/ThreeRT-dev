@@ -52,6 +52,7 @@ const FLAG_NORMAL_VIS   = 1 << 9;
 const FLAG_POINT_SPRITE = 1 << 10;
 const FLAG_EARTH        = 1 << 11;
 const FLAG_ATMO         = 1 << 12;
+const FLAG_LINE_LOOP    = 1 << 13;
 
 const PRIM_TRIANGLES  = 0;
 const PRIM_POINTS     = 1;
@@ -137,6 +138,10 @@ export class ConsoleRenderer {
 
   public get isHardwarePICA(): boolean {
     return typeof globalThis.__pica3d !== "undefined";
+  }
+
+  public get isHardwareVC4(): boolean {
+    return typeof globalThis.__v3d3d !== "undefined";
   }
 
   public getRightStick(): [number, number] {
@@ -908,6 +913,7 @@ export class ConsoleRenderer {
       prim = PRIM_LINES;
     } else {
       prim = PRIM_LINE_STRIP;
+      if ((obj as THREE.LineLoop).isLineLoop) flags |= FLAG_LINE_LOOP;
     }
 
     this.unlitBuf.set(obj.matrixWorld.elements, 0);

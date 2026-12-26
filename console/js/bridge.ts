@@ -2,6 +2,7 @@
 // Implemented natively by:
 //   - PlayStation 3 RSX (NV40 + 6x Cell SPU): globalThis.__rsx3d (`console/ps3/engine/rsx3d_js.c`)
 //   - PlayStation Vita GXM (SGX543MP4+ + 3x Cortex-A9): globalThis.__gxm3d (`console/vita/runtime/src/gxm3d_js.rs`)
+//   - VideoCore IV V3D (12 QPUs + 4x Cortex-A53): globalThis.__v3d3d (threert-vc4 `src/three/js.rs`)
 import type * as THREE from "three";
 
 export interface ConsoleNativeStats {
@@ -172,8 +173,10 @@ declare global {
   var __gxm3d: ThreeNativeBridge | undefined;
   // eslint-disable-next-line no-var
   var __pica3d: ThreeNativeBridge | undefined;
+  // eslint-disable-next-line no-var
+  var __v3d3d: ThreeNativeBridge | undefined;
 }
 
 export function getNativeBridge(): ThreeNativeBridge | null {
-  return globalThis.__rsx3d ?? globalThis.__gxm3d ?? globalThis.__pica3d ?? null;
+  return globalThis.__rsx3d ?? globalThis.__gxm3d ?? globalThis.__pica3d ?? globalThis.__v3d3d ?? null;
 }

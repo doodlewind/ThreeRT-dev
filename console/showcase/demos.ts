@@ -8,6 +8,7 @@ import type {
   RSXSkyConfig,
 } from "../js/renderer.ts";
 import {
+  createCloudTexture,
   createMarbleTileTexture,
   createOutdoorStudioEnvMap,
   createPlanetTexture,
@@ -643,22 +644,7 @@ function createSpuGalaxyDemo(renderer: RSXRenderer): ShowcaseDemo {
     // Elevated drifting NASA satellite cloud deck + synced soft ground drop-shadow shell
     const brcBytes = pakGet("earth:brc");
     const [cw, ch] = inferRgbDimensions(brcBytes.length, 1024, 512);
-    const cloudRgba = new Uint8Array(cw * ch * 4);
-    for (let i = 0; i < cw * ch; i++) {
-      const c = brcBytes[i * 3 + 2]! / 255;
-      const t = Math.max(0, Math.min(1, (c - 0.12) / (0.72 - 0.12)));
-      const alpha = t * t * (3 - 2 * t) * 0.94;
-      const o = i * 4;
-      cloudRgba[o + 0] = 255;
-      cloudRgba[o + 1] = 255;
-      cloudRgba[o + 2] = 255;
-      cloudRgba[o + 3] = Math.round(alpha * 255);
-    }
-    const cloudTex = new THREE.DataTexture(cloudRgba, cw, ch, THREE.RGBAFormat);
-    cloudTex.wrapS = THREE.RepeatWrapping;
-    cloudTex.wrapT = THREE.ClampToEdgeWrapping;
-    cloudTex.magFilter = THREE.LinearFilter;
-    cloudTex.needsUpdate = true;
+    const cloudTex = createCloudTexture(cw, ch, brcBytes);
 
     const cSegU = isPica ? 24 : 48;
     const cSegV = isPica ? 18 : 36;

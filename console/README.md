@@ -1,4 +1,4 @@
-# ThreeRT Console — Native Scene-Graph Renderers (PS3, PS Vita & Nintendo 3DS)
+# ThreeRT Console — Native Scene-Graph Renderers (PS3, PS Vita, Nintendo 3DS & VideoCore IV)
 
 `console/` is ThreeRT's third rendering tier: **native scene-graph renderers** for consoles and legacy GPUs that have neither ray-tracing hardware (`renderer/`) nor WebGPU + a JIT JavaScript engine (`webgpu/`).
 
@@ -9,7 +9,7 @@ Scenes stay vanilla **`three@0.188.0`** (`Scene`, `PerspectiveCamera`, `Mesh`, `
 ```text
 console/
 ├── js/                     Shared TypeScript scene-graph renderer (`ConsoleRenderer`)
-│                           and native bridge contract (`ThreeNativeBridge`: `__rsx3d` / `__gxm3d` / `__pica3d`)
+│                           and native bridge contract (`ThreeNativeBridge`: `__rsx3d` / `__gxm3d` / `__pica3d` / `__v3d3d`)
 ├── showcase/               Shared 6-scene Vanilla Three.js r188 Showcase (one codebase for PS3, Vita & 3DS)
 │   ├── assets/             Damaged Helmet glTF mesh + PBR maps, 3 HDRIs, 2K Blue/Black Marble Earth, Moon
 │   ├── demos.ts            6 demos: Chrome & Gold Showroom, Damaged Helmet, Liquid Metal + Mirror, Living Earth + Cosmos, Instanced Wave, PBR Material Grid (3×6)
@@ -28,6 +28,8 @@ console/
 │   │                       (on-device `libshacccg.suprx` compile + SHA-256 disk cache, persistent 3×A9 compute pool)
 │   ├── app/                PS Vita 2× Retina SolidJS HUD entrypoint + `pak.json`
 │   └── tools/              `build.ts` (`.pkb` + ARMv7 SELF + VPK) & `deploy.ts` (USB hot-deploy & capture)
+├── vc4/                    VideoCore IV backend (4× Cortex-A53 + 12 QPUs, 1280×720): TSL materials compiled to
+│                           QPU code; runtime in the `threert-vc4` repository. See [`vc4/README.md`](vc4/README.md)
 └── 3ds/                    Nintendo 3DS backend (Old/New 3DS ARM11 + DMP PICA200, 400×240 + 320×240 touch)
     ├── engine/             `pica3d.{h,c}` (hardware Fragment Lighting LUTs, 6-stage TEV, stencil mirror,
     │                       Morton RGB565/RGBA4 textures, stereoscopic 3D), `pica3d_compute.c`, `pica3d_js.{h,c}`
@@ -47,6 +49,8 @@ console/
 | **4 · Living Earth + Cosmos** (NASA Day/Night + Clouds + Halo + Moon + Stars) | ~30 fps | **14 fps** (`3×A9 13.0 ms`, 6 draws) | **20 fps** (6 draws, 3.3 MB) |
 | **5 · Instanced Kinetic Wave** (Dynamic PBR Pillars + Ring + Core) | 16 fps (196 pillars) | **20–21 fps** (196 pillars) | **15 fps** (64 pillars, 66 draws, 3.3 MB) |
 | **6 · PBR Material Grid (3×6)** (White, Red, Gold × 6 Roughness + Stencil Mirror + 3×HDRI) | 26 fps | Shared Three.js scene | **19 fps** (14,258 tris, 37 draws, 2.2 MB) |
+
+On VideoCore IV (CardputerZero, 1280×720, 4× MSAA) all six hold 30 fps; [`vc4/README.md`](vc4/README.md) has the times.
 
 PS3 additionally runs ThreeRT's offline-baked **Amazon Lumberyard Bistro Night** and **Beeple Zero-Day** `.p3s` scenes at 29–30 fps (`console/ps3/apps/threert-scenes/`).
 Old 3DS natively supports **stereoscopic 3D** via the hardware 3D depth slider (`Mtx_PerspStereoTilt` into dual `C3D_RenderTarget`s).

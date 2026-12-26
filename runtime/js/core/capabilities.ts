@@ -22,7 +22,7 @@ export type PlatformId =
   | "3ds"
   | "unknown";
 
-export type RendererId = "path" | "raster" | "webgpu" | "rsx" | "gxm" | "pica" | (string & {});
+export type RendererId = "path" | "raster" | "webgpu" | "rsx" | "gxm" | "pica" | "vc4" | (string & {});
 
 export type RenderParadigm = "path-tracing" | "raster";
 

@@ -289,3 +289,24 @@ export function createOutdoorStudioEnvMap(width = 256, height = 128): THREE.Data
   tex.needsUpdate = true;
   return tex;
 }
+
+/** White clouds whose opacity is the third channel of `brc`, an rgb map of bathymetry, roughness and clouds. */
+export function createCloudTexture(width: number, height: number, brc: Uint8Array): THREE.DataTexture {
+  const data = new Uint8Array(width * height * 4);
+  for (let i = 0; i < width * height; i++) {
+    const c = brc[i * 3 + 2]! / 255;
+    const t = Math.max(0, Math.min(1, (c - 0.12) / (0.72 - 0.12)));
+    const alpha = t * t * (3 - 2 * t) * 0.94;
+    const o = i * 4;
+    data[o + 0] = 255;
+    data[o + 1] = 255;
+    data[o + 2] = 255;
+    data[o + 3] = Math.round(alpha * 255);
+  }
+  const tex = new THREE.DataTexture(data, width, height, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
