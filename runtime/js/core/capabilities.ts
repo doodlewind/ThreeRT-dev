@@ -222,6 +222,11 @@ export interface MemoryAPI {
    */
   availableGpu(): number | null;
   /**
+   * Has the engine collect what the page has dropped, which may take a tenth of a second. For the end of a loading
+   * screen: what loading leaves behind would be collected some seconds into the game. Does nothing in a browser.
+   */
+  collect(): void;
+  /**
    * Bytes the page may plan with in all, scripts and GPU together. Only with `"budget"` in `ThreeRT.capabilities.memory`:
    * in a browser, which tells none of the numbers above. It is an estimate.
    */
@@ -572,6 +577,7 @@ export function createThreeRTRuntime(initialPlatform?: PlatformId): ThreeRTRunti
       footprint: () => memorySource.footprint?.() ?? null,
       available: () => memorySource.available?.() ?? null,
       availableGpu: () => memorySource.availableGpu?.() ?? null,
+      collect: () => { memorySource.collect?.(); },
     }),
     addMemorySource(source) {
       memorySource = { ...memorySource, ...source, features: [...memorySource.features, ...source.features] };

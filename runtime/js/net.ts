@@ -920,9 +920,11 @@ async function packagedResponse(req: Request, url: URL): Promise<Response> {
   const local = sys.files?.[decodeURIComponent(url.pathname)];
   const blob = blobs.get(url.href);
   if (!blob && !local) return new Response(null, { status: 404 });
+  /** `bytes` belong to the answer from here on: a page may read a gigabyte a minute, and is not to wait for a copy of it. */
   const answer = (bytes: Uint8Array, init: { status: number; statusText: string; headers: Record<string, string> }) => {
     if (req.signal.aborted) throw req.signal.reason;
-    const result = new Response(req.method === "GET" ? bytes : null, init);
+    const result = new Response(null, init);
+    if (req.method === "GET") { result._src = bytes; result._hasBody = true; }
     result._url = url.href;
     result._type = "basic";
     result.headers._guard = "immutable";
@@ -938,7 +940,7 @@ async function packagedResponse(req: Request, url: URL): Promise<Response> {
       part = sys.takeAssetRange!(ticket);
     }
     if (!part.byteLength) return new Response(null, { status: 416 });
-    return answer(part, { status: 206, statusText: "Partial Content", headers: {
+    return answer(new Uint8Array(part), { status: 206, statusText: "Partial Content", headers: {
       "content-type": local![1], "content-length": String(part.byteLength), "content-range": `bytes ${start}-${start + part.byteLength - 1}/*`,
     } });
   }

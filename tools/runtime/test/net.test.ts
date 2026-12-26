@@ -50,7 +50,7 @@ test("a range of a page's own file is read off its thread", async () => {
   const { g } = page(false), sys = g.__native.sys, asked: number[][] = [];
   let polls = 0;
   sys.readAssetRange = (_: string, offset: number, bytes: number) => asked.push([offset, bytes]);
-  sys.takeAssetRange = (ticket: number) => ++polls < 3 ? null : new Uint8Array([1, 2, 3, 4, 5, 6]).slice(...[asked[ticket - 1][0], asked[ticket - 1][0] + asked[ticket - 1][1]]);
+  sys.takeAssetRange = (ticket: number) => ++polls < 3 ? null : new Uint8Array([1, 2, 3, 4, 5, 6]).slice(...[asked[ticket - 1][0], asked[ticket - 1][0] + asked[ticket - 1][1]]).buffer;
   g.setTimeout = (done: () => void) => queueMicrotask(done);
   const ranged = (range: string) => g.fetch("data/level.json", { headers: { range } });
   const part = await ranged("bytes=2-4");

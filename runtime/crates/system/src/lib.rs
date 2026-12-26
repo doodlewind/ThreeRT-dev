@@ -26,6 +26,14 @@ pub fn install(c: Ctx, sys: Value) {
         let bytes = |c: Ctx, n: Option<u64>| Ok(n.map_or(c.null(), |n| c.num(n as f64)));
         o.set(c, "footprint", c.function(move |c, _, _| bytes(c, memory::footprint())));
         o.set(c, "available", c.function(move |c, _, _| bytes(c, memory::available())));
+        o.set(
+            c,
+            "collect",
+            c.function(|c, _, _| {
+                jsc::collect(c);
+                Ok(c.undefined())
+            }),
+        );
         sys.set(c, "memory", o);
     }
     sys.set(
@@ -137,6 +145,8 @@ mod tests {
         if cfg!(any(target_os = "macos", target_os = "windows", target_os = "linux")) {
             assert_eq!(read("sys.memory.features[0] + (sys.memory.footprint() > 1e6)"), "footprinttrue");
             assert_eq!(read("sys.memory.features.at(-1) + (sys.memory.available() > 1e6)"), "availabletrue");
+            // What is still in use is there afterwards.
+            assert_eq!(read("var kept = new Uint8Array(1e6).fill(7); sys.memory.collect(); kept[999999]"), "7");
         }
         for bad in ["sys.digest('MD5', new Uint8Array(), () => {})", "sys.digest('SHA-1', 'abc', () => {})", "sys.randomBytes('abc')"] {
             assert!(c.eval(bad, "bad.js").is_err(), "{bad}");
