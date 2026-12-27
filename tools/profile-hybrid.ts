@@ -5,6 +5,7 @@ import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { rayPasses } from "./ray-passes.ts";
 
 if (process.argv.includes("--app")) {
   const { applicationTimings } = await import("./three/app-timings.ts");
@@ -68,7 +69,7 @@ for (let trial = 0; trial < (paths ? 2 : 1); trial++) {
       assert.ok(!passes.some(p => p.kind === "blas+tlas"), "unexpected geometry rebuild");
       const dynamic = passes.some(p => p.kind === "tlas");
       if (scene === "gallery") assert.ok(!dynamic, "the gallery only animates the view and lights");
-      return { queue: ns / 1e6, tlas: dynamic ? pass("tlas") : 0, trace: pass("ThreeRT shadows", "ThreeRT occlusion", "ThreeRT indirect light"),
+      return { queue: ns / 1e6, tlas: dynamic ? pass("tlas") : 0, trace: pass(...rayPasses.map(name => "ThreeRT " + name)),
         resolve: pass("ThreeRT resolve"), temporal: pass("ThreeRT reproject") };
     });
     const keys = Object.keys(raw[0]) as (keyof typeof raw[number])[];

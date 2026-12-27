@@ -103,6 +103,8 @@ export interface Signal {
   blend: string;
   /** WGSL for the most frames that can have added up. */
   age?: string;
+  /** Every other pixel has a ray. */
+  half?: boolean;
   /** The signal is light from all around, which belongs to a whole pixel. */
   light?: boolean;
   /** Alpha keeps the errors of this signal and of the reflections, where the sampling adapts to them. */
@@ -110,7 +112,7 @@ export interface Signal {
 }
 
 /** The pass that blends a signal with its history. */
-export function historyWGSL(view: ViewProgram, { entry, format, blend, age, light, errors }: Signal) {
+export function historyWGSL(view: ViewProgram, { entry, format, blend, age, half, light, errors }: Signal) {
   return /* wgsl */ `
 ${pixelsWGSL(view)}
 ${light ? lightPastWGSL : historyCoordinates}
@@ -132,6 +134,10 @@ fn ${entry}(@builtin(global_invocation_id) id: vec3u) {
   let q = mainPixel(p,past);
   let last = pastLight(signalBefore,past);` : `let q = historyPixel(p,size,motion.xy);
   let last = textureLoad(signalBefore,q,0);`}
+  ${half ? `if (staysAsItWas(motion.z)${age ? ` && ${age} >= 2.0` : ""}) {
+    textureStore(signalOut,p,last);
+    return;
+  }` : ""}
   ${age ? `motion.z = min(motion.z,${age});` : ""}
   ${errors ? `let value = blend(p,q,size,motion,last);
   let error = nextError(u32(textureLoad(signalBefore,q,0).w) & 31u,textureLoad(signalIn,p,0).rgb,last.rgb,motion.z,0.0);

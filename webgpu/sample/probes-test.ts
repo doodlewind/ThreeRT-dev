@@ -116,12 +116,15 @@ async function main() {
 
   for (const [name, options] of Object.entries<HybridOptions>({
     sorted: { materialBinning: true },
-    half: { rayScale: 0.5, coverageRepair: true },
+    divided: { materialBinning: true, materialBinBudgetMiB: 0.5 },
+    half: { rayScale: 0.5 },
     adaptive: { raySampling: "adaptive" },
   })) {
     const variant = setup(scene, options);
     await variant.draw(camera, 90);
     check(variant.pass.stats.screenProbes, name + " without probes " + variant.pass.stats.screenProbesReason);
+    // In one tile the probes alone need twice as much.
+    if (name === "divided") check(variant.pass.stats.materialBinBytes <= 512 * 1024, "one tile of " + variant.pass.stats.materialBinBytes);
     near(name, await read(box), lit, 0.1);
     variant.pass.dispose();
   }

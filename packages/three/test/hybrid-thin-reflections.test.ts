@@ -14,20 +14,25 @@ import { flow, type Builder } from "../src/three-compat.ts";
 import { cameraShader } from "./camera-shader.ts";
 import { shadersOf } from "./view-program.ts";
 
-test("the rays of the receivers trace panes too and share one material program with them",()=>{
+test("the rays of the receivers trace panes too, in one loop or with a queue in a run of their own",()=>{
   const base={paths:()=>"// test",motion:true,grid:planRayGrid({rayScale:0.5}),guide:true};
   for(const code of Object.values(shadersOf(base))) assert.ok(!code.includes("thinGuide"));
   const {"receiver rays":rays,"pane filter":filter,...others}=shadersOf({...base,thinReflections:true});
   const main=rays.slice(rays.indexOf("fn indirectLight("));
   assert.equal(main.split("indirect(").length-1,1);
   assert.equal(main.split("textureStore(thinOutput").length-1,1);
-  assert.ok(main.includes("paneZ>=textureLoad(depth,spot,0)") && main.includes("query = EyeRay("));
-  assert.ok(main.includes("n,n,0.0,0.0,0u,1u)"),"one ray in the mirror direction, whatever the sample count");
+  assert.ok(main.includes("!paneRay(vec2i(reflectionCell),size,&query)") && main.includes("query = EyeRay("));
+  assert.ok(rays.includes("if (z>=textureLoad(depth,spot,0)) { return false; }"),"nothing solid in front");
+  assert.ok(rays.includes("n,n,0.0,0.0,0u,1u)"),"one ray in the mirror direction, whatever the sample count");
   assert.ok(main.includes("query.specular,layer==0u)"));
   assert.ok(filter.includes("fn thinHorizontal(") && filter.includes("fn thinVertical("));
   for(const code of Object.values(others)) assert.ok(!code.includes("thinGuide"));
-  const repair=shadersOf({...base,thinReflections:true,coverageRepair:true})["receiver rays"];
-  assert.ok(repair.includes("query.specular,layer==0u && !repair)"));
+
+  const queued=shadersOf({...base,thinReflections:true,materialBinning:true})["receiver rays"]!;
+  const entry=(name:string)=>queued.slice(queued.indexOf(`fn ${name}(@builtin`)).split("@compute")[0]!;
+  for(const name of ["traceHits","indirectLight"]) assert.ok(!/paneRay|thinOutput/.test(entry(name)),name);
+  assert.ok(entry("tracePanes").includes("traceDirections(") && entry("lightPanes").includes("textureStore(thinOutput"));
+  for(const name of ["tracePanes","lightPanes"]) assert.equal(entry(name).split("paneRay(").length-1,1,name);
 });
 
 test("a pane reflects the rays in place of the sky, with its own BRDF",()=>{

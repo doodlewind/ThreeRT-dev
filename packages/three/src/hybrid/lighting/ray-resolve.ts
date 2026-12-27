@@ -1,6 +1,5 @@
-import { coverageWGSL } from "../tracing/coverage.ts";
 import { occlusionTaps, sparseTapsWGSL } from "./occlusion.ts";
-import { pixelsWGSL } from "../view/pixels.ts";
+import { pixelsWGSL, sameSurfaceWGSL } from "../view/pixels.ts";
 import { probeLookupWGSL } from "./probes.ts";
 import { lightRangeWGSL } from "./reflection-filter.ts";
 import { slotsWGSL } from "../view/shadow-channels.ts";
@@ -10,7 +9,7 @@ import { filteredHere } from "../view/signals.ts";
 /** Expands the rays of a grid to the pixels, along the surfaces they were traced on. */
 export function resolveWGSL(view: ViewProgram) {
   const { grid, colored, lightSlots, filterIrradiance, guide, screenProbes: probes, interleavedAO, interleavedGI } = view;
-  const { reflectionDenoising: filterReflections, coverageRepair: recovery } = view, bounce = !!view.paths;
+  const { reflectionDenoising: filterReflections } = view, bounce = !!view.paths;
   // Adds the shadows in a ray cell to those of the pixel. Nearly all cells have the same lights.
   const addShadows = (cell: string, weight: string) => `for (var i = 0u; i < LAYERS; i++) {
         let part = select(0.0, ${weight}, there[i] == lights[i]);
@@ -42,8 +41,11 @@ export function resolveWGSL(view: ViewProgram) {
     const gi = bounce && !probes && grid.diffuse === step;
     const spec = bounce && grid.reflection === step;
     if (!mask && !gi && !spec) return "";
-    return /* wgsl */ `
-  var total${step} = 0.0;${mask && lightSlots ? `
+    // At full rate every pixel has a ray of its own.
+    const besides = (away: string) => step === 2 ? ` + otherSurface(${away})` : "";
+    const sums = gi && !filterIrradiance;
+    return /* wgsl */ `${sums ? `
+  var total = 0.0;` : ""}${mask && lightSlots ? `
   var others = 0u;` : ""}
   const radius${step} = ${step === 1 && !filteredHere(view.denoiser) ? 0 : interleavedAO ? 1 : 2}i;
   for (var y = -radius${step}; y <= radius${step}; y++) {
@@ -55,18 +57,13 @@ export function resolveWGSL(view: ViewProgram) {
       let d = textureLoad(depth, q, 0);
       let neighbour = receiver(q);
       if (d >= 1.0 || neighbour.w < 0.0) { continue; }
-      let delta = unproject(q, size, d).xyz - surface.xyz;
-      ${mask && step === 2 ? `let separation = dot(delta,delta);
-      if (separation < nearest2) {
-        nearest = q;
-        nearest2 = separation;
-      }` : ""}
-      let similarity = max(dot(n, neighbour.xyz), 0.0);
+      let plane = dot(unproject(q, size, d).xyz - surface.xyz, n) * slope;
+      let similarity = dot(n, neighbour.xyz);
       let deltaPixel = vec2f(q-p)/${step}.0;
       let r2 = dot(deltaPixel,deltaPixel);
-      let area = tapArea(r2, dot(delta, n) * slope);
-      let w = area * pow(similarity, 32.0);
-      total${step} += w;
+      let area = exp2(-0.25 * r2);
+      let w = area * sameSurface(plane, similarity)${besides("deltaPixel")};${sums ? `
+      total += w;` : ""}
       ${mask ? `let there = lightsNow(q);
       ${addShadows("cell", "w")}${lightSlots ? `
       others |= u32(any(there != lights)) << u32((y + radius${step}) * (2 * radius${step} + 1) + x + radius${step});` : ""}` : ""}
@@ -83,9 +80,8 @@ export function resolveWGSL(view: ViewProgram) {
       let nextLobe = ${guide ? "reflectionLobe(q,neighbour)" : "neighbour"};
       let gap = rough - nextLobe.w;
       ${guide ? `// Limit cross-edge reuse by either normal, without counting a smooth geometric normal twice.
-      let alignment = min(similarity, saturate(dot(centerLobe.xyz, nextLobe.xyz)));
-      let planeWeight = area * pow(alignment, 32.0);` : ""}
-      let ws = ${guide ? "planeWeight" : "w"} * indirectLight.a * exp2(-sharp * r2 - 32.0 * gap * gap);
+      let alignment = min(similarity, dot(centerLobe.xyz, nextLobe.xyz));` : ""}
+      let ws = indirectLight.a * (area * sameSurface(plane, ${guide ? "alignment" : "similarity"}) * exp2(-sharp * r2 - 32.0 * gap * gap)${besides("deltaPixel")});
 ${filterReflections ? "      specular += vec4f(compressLight(sample.rgb,compression),sample.w) * ws;" : "      specular += sample * ws;"}
       specWeight += ws;
       hitWeight += select(0.0,ws,sample.w > 0.0);` : ""}
@@ -97,8 +93,8 @@ ${filterReflections ? "      specular += vec4f(compressLight(sample.rgb,compress
     let side = 2 * radius${step} + 1;
     let q = gridPixel(clamp(p / ${step}i + vec2i(i % side, i / side) - radius${step}, vec2i(0), (vec2i(size) - 1) / ${step}i), size, ${step}i);
     let away = vec2f(q - p) / ${step}.0;
-    let w = tapArea(dot(away, away), dot(unproject(q, size, textureLoad(depth, q, 0)).xyz - surface.xyz, n) * slope)
-      * pow(max(dot(n, receiver(q).xyz), 0.0), 32.0);
+    let plane = dot(unproject(q, size, textureLoad(depth, q, 0)).xyz - surface.xyz, n) * slope;
+    let w = exp2(-0.25 * dot(away, away)) * sameSurface(plane, dot(n, receiver(q).xyz))${besides("away")};
     let there = lightsNow(q);
     let cell = q / stride;
     ${addOthers("cell", "w")}
@@ -116,14 +112,15 @@ ${bounce || interleavedGI ? `@group(0) var diffuseIn: texture_2d<f32>;
 ${bounce ? `@group(0) var specularIn: texture_2d<f32>;
 @group(0) var specularOut: texture_storage_2d<rgba16float, write>;` : ""}
 ${slotsWGSL(lightSlots)}
-${recovery ? coverageWGSL : ""}
 ${probes ? probeLookupWGSL : ""}
 ${filterReflections ? lightRangeWGSL : ""}
 ${interleavedAO ? sparseTapsWGSL(interleavedGI) : ""}
-fn tapArea(r2: f32, plane: f32) -> f32 { return exp2(-0.25 * r2 - 4.0 * plane * plane); }
-// Cross-bilateral resolve. Test distance to the local tangent plane rather
-// than raw depth so a grazing floor can filter across several pixels without
-// bleeding a foreground silhouette into the shadows behind it.
+${sameSurfaceWGSL}
+// What the four nearest cells count for whatever their surface is, so that no pixel is without light.
+fn otherSurface(away: vec2f) -> f32 {
+  let near = max(vec2f(0), 1.0 - abs(away));
+  return OTHER_SURFACE * near.x * near.y;
+}
 @compute @workgroup_size(8, 8)
 fn resolve(@builtin(global_invocation_id) id: vec3u) {
   let size = textureDimensions(depth);
@@ -144,13 +141,6 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
   let lights = lightsNow(p);
   var sums: array<vec4f, LAYERS>;
   var support: array<vec4f, LAYERS>;
-  ${grid.shadow === 2 ? `// A narrow bevel can miss the ray grid and reject every normal.
-  // Look for the nearest surface in the same 5×5 footprint. The
-  // inverse projection maps two ray cells (four pixels) to a world
-  // distance at this depth. Reject distant background samples.
-  let reach = params.worldFromClip[1].xyz * (8.0 * surface.w / f32(size.y));
-  var nearest = vec2i(-1);
-  var nearest2 = dot(reach,reach);` : ""}
   ${colored ? `var colors: array<vec4f, SLOTS>;
   var used = 0u;
   while (used < SLOTS && lightIn(lights, slotChannel(used)) < params.lightCount) { used++; }` : ""}
@@ -170,21 +160,6 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
   let compression = 0.1 * params.exposure * smoothstep(MIRROR_WIDTH,0.16,rough);` : ""}
   let sharp = (1.0 - smoothstep(MIRROR_WIDTH, 0.29, rough)) * select(1.45, select(0.70,1.22,params.accumulates != 0u), reflectionStride == 2);` : ""}
   ${taps(1)}${taps(2)}
-  ${recovery ? `// An invalid support weight is distinct from a legitimate black
-  // return. Never brighten a tested ray based on its colour.
-  if (total2 < 0.0025) { requestCoverage(p,size); }` : ""}
-  ${grid.shadow === 2 ? `// Only repair unsupported shadows. Leave AO and both indirect
-  // lobes alone, including their original normalization.
-  if (total2 <= 1e-4 && nearest.x >= 0) {
-    sums = array<vec4f, LAYERS>();
-    support = array<vec4f, LAYERS>();
-    ${colored ? "colors = array<vec4f, SLOTS>();" : ""}
-    let there = lightsNow(nearest);
-    let cell = nearest / stride;
-    ${addShadows("cell", "1.0")}
-    ${lightSlots ? addOthers("cell", "1.0") : ""}
-    sums[0].w = 1.0;
-  }` : ""}
   ${colored ? `for (var slot = 0u; slot < SLOTS; slot++) {
     let channel = slotChannel(slot);
     let weight = support[channel >> 2u][channel & 3u];
@@ -210,9 +185,9 @@ fn resolve(@builtin(global_invocation_id) id: vec3u) {
   let around = probesAround(p, at, size);
   let irradiance = probeIrradiance(around, n);
   // A negative value is no light at all, which is not darkness.
-  textureStore(diffuseOut, p, vec4f(select(vec3f(-1), irradiance, any(around.weights > vec4f(0))), rough));` : `textureStore(diffuseOut, p, vec4f(incident / max(${filterIrradiance ? "diffuse.w" : "total" + grid.diffuse}, 1e-6), rough));`}
+  textureStore(diffuseOut, p, vec4f(select(vec3f(-1), irradiance, any(around.weights > vec4f(0))), rough));` : `textureStore(diffuseOut, p, vec4f(incident / max(${filterIrradiance ? "diffuse.w" : "total"}, 1e-6), rough));`}
   // Misses still contribute to radiance normalization, never to hit depth.
-  let reflected = specular / max(vec4f(vec3f(specWeight),hitWeight),vec4f(1e-5));${probes ? `
+  let reflected = specular / max(vec4f(vec3f(specWeight),hitWeight),vec4f(1e-6));${probes ? `
   let share = glossHere(rough, specWeight > 0.0);
   if (share > 0.0) {
     let rays = ${filterReflections ? "expandLight(reflected.rgb,compression)" : "reflected.rgb"};

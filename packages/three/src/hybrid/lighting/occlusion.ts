@@ -1,10 +1,9 @@
 /// <reference types="@webgpu/types" />
 import { raysWGSL, traceQuery } from "../materials/alpha.ts";
 import { counterWGSL } from "../view/counters.ts";
-import { cellTraces, cellWGSL, coverageWGSL } from "../tracing/coverage.ts";
 import { skyMapWGSL } from "../lights/environment.ts";
 import { historyWGSL } from "./history-filter.ts";
-import { pixelsWGSL } from "../view/pixels.ts";
+import { cellTraces, cellWGSL, pixelsWGSL } from "../view/pixels.ts";
 import { rayBudget, tally } from "../view/sampling.ts";
 import { leavesProxy, rayOriginWGSL } from "./shadows.ts";
 import { probeSpacing } from "./probes.ts";
@@ -43,13 +42,12 @@ const ambientQuery = (candidates: boolean, start?: string) =>
 /** Ambient occlusion with rays in every shadow cell. The shadow pass takes the result along, so that both are filtered
  * together. */
 export function occlusionWGSL(view: ViewProgram) {
-  const { coverage, counters, coverageRepair, origins, sampling, grid } = view;
+  const { coverage, counters, origins, sampling, grid } = view;
   const counted = !!counters?.sampling;
   return /* wgsl */ `
 ${raysWGSL(coverage, "")}
 ${pixelsWGSL(view)}
 ${counters ? counterWGSL : ""}
-${coverageRepair ? coverageWGSL : ""}
 ${rayOriginWGSL(origins, view.proxyTolerance)}
 ${reachWGSL(view)}
 ${ambientWGSL(ambientQuery(!!coverage, leavesProxy(view) ? "min(rayStart, radius)" : undefined))}

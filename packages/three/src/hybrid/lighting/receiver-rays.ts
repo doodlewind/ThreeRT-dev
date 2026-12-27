@@ -1,11 +1,10 @@
 import { raysWGSL, shadowQuery } from "../materials/alpha.ts";
 import { counterWGSL } from "../view/counters.ts";
-import { cellTraces, cellWGSL, coverageWGSL } from "../tracing/coverage.ts";
 import { emitterFeedbackWGSL } from "../lights/emitter-feedback.ts";
 import { emitterSampling } from "../lights/emitter-sampling.ts";
 import { hitQueueWGSL } from "../tracing/hit-queue-wgsl.ts";
 import { historyWGSL, lightBlendWGSL } from "./history-filter.ts";
-import { pixelsWGSL } from "../view/pixels.ts";
+import { cellTraces, cellWGSL, pixelsWGSL } from "../view/pixels.ts";
 import { probeLookupWGSL } from "./probes.ts";
 import { radianceWGSL } from "./radiance.ts";
 import { rayBudget, reflectionLimitWGSL, tally, tallyReceiver } from "../view/sampling.ts";
@@ -18,6 +17,17 @@ import type { ViewProgram } from "../view/program.ts";
 
 const sampleArguments = "position: vec3f, bias: f32, n: vec3f, mapped: vec3f, width: f32, metalness: f32, cell: vec2u, samples: u32, mirrors: u32, sharedWeight: bool";
 const continues = (view: ViewProgram) => view.radianceCache || view.bounces > 1;
+const glossWeightWGSL = /* wgsl */ `
+// The visible-normal PDF is D*G1/(4*N.V). Cancel D and use
+// the path tracer's Smith visibility. Normalize Schlick at the
+// macro normal so a metal does not dominate nearby dielectric taps.
+fn glossWeight(gloss: vec3f, view: vec3f, d: vec3f, nv: f32, gv: f32, a: f32, guideF0: f32) -> f32 {
+  let nl = saturate(dot(gloss,d));
+  let grazing = pow(1.0-saturate(dot(view,normalize(view+d))), 5.0);
+  let smith = 2.0*(nv+gv)*nl*vis_smith_joint_approx(a*a,nv,nl);
+  return smith * mix(guideF0,1.0,grazing) / mix(guideF0, 1.0, pow(1.0-nv, 5.0));
+}
+`;
 // Either traces a ray and queues its hit, or adds the light that it brought.
 const sampleDirections = (view: ViewProgram, queues: boolean) => /* wgsl */ `  let frame = basis(n);
   // What is smoother than three.js draws counts as a mirror wherever light
@@ -28,7 +38,7 @@ const sampleDirections = (view: ViewProgram, queues: boolean) => /* wgsl */ `  l
   // both use the true surface-to-eye vector, including at close range.
   let origin = position + n * bias;
   let diffuseCell = cell / u32(diffuseStride / stride);
-  ${queues ? "rayValues[cellAddress(cell)] = vec4f(origin,0);" : ""}
+  ${queues ? "keepLight(cellAddress(cell), vec4f(origin,0));" : ""}
   let view = normalize(params.eye - position * params.perspective);
   // A steep perturbation can point behind the eye at grazing angles.
   // Keep the geometric frame for diffuse light, ray bias and sidedness.
@@ -37,15 +47,13 @@ const sampleDirections = (view: ViewProgram, queues: boolean) => /* wgsl */ `  l
   let reflectionCell = cell / u32(reflectionStride / stride);
   let cones = reflectionCones(origin, gloss, view, a, mirrors, sharedWeight);
   let guided = cones.mass.x > 0.0;
-${!queues ? `
   let nv = clamp(dot(gloss,view), 1e-4, 1.0);
   let gv = sqrt(mix(nv*nv, 1.0, a*a));
-  var specWeight = 0.0;
   // Estimate the angular shape only. Use the standard dielectric F0,
   // and keep the mean of the F0=0 and F0=1 curves for colored metals
   // sharing one RGB lobe. Three applies the actual colored BRDF later.
   let guideF0 = mix(0.04, 0.5, saturate(metalness));
-  let referenceF = mix(guideF0, 1.0, pow(1.0-nv, 5.0));` : ""}
+  ${queues ? "" : "var specWeight = 0.0;"}
   // Keep a single call site for the full path and material switch. Drivers
   // may inline the entire scene into each caller. Preserve both sequences
   // and their independent sample counts (including zero).
@@ -102,13 +110,7 @@ ${!queues ? `
       let h = normalize(view+d);
       let nh = saturate(dot(gloss,h));
       if (guided) { pdfRatio = reflectionPdfRatio(cones, d, chosen, mirrors, a*a, nh, nv+gv); }
-      // The visible-normal PDF is D*G1/(4*N.V). Cancel D and use
-      // the path tracer's Smith visibility. Normalize Schlick at the
-      // macro normal so a metal does not dominate nearby dielectric taps.
-      let nl = saturate(dot(gloss,d));
-      let grazing = pow(1.0-saturate(dot(view,h)), 5.0);
-      let smith = 2.0*(nv+gv)*nl*vis_smith_joint_approx(a*a,nv,nl);
-      weight = smith * mix(guideF0,1.0,grazing) / referenceF;
+      weight = glossWeight(gloss, view, d, nv, gv, a, guideF0);
       lobe = d_ggx(a*a,nh) / (2.0*(nv+gv));
     } else { weight = 0.0; }
     let glossy = f32(mirrors) * lobe / pdfRatio;
@@ -125,7 +127,7 @@ fn indirect(${sampleArguments}) -> mat2x4f {
   var hits = 0.0;
 ${sampleDirections(view, false)}
     ${view.materialBinning ? "" : "primaryEmitter = 0u; primaryEmission = 0.0;"}
-    ${view.materialBinning ? `let hit = rayValues[sampleAddress(cell, ${continues(view) ? "sampleSlot" : "ray"})];` :
+    ${view.materialBinning ? `let hit = rayLight(sampleAddress(cell, ${continues(view) ? "sampleSlot" : "ray"}));` :
       `${view.radianceCache ? "beginPath(cell, sampleSlot, mirror, select(1.0, a, mirror), ray == 0u || ray == samples);" : ""}
     let hit = incoming(origin, d, select(${view.bounces}u,params.reflectionBounces,mirror), mirror);`}
     if (diffuseShare > 0.0) {
@@ -156,23 +158,25 @@ ${sampleDirections(view, false)}
 
 /** One dispatch for all of it, or with a queue one that traces, those of the queue, and one that adds the light up. */
 export function receiverRaysWGSL(view: ViewProgram) {
-  const { grid, coverageRepair: repairs, thinReflections: thin, materialBinning: queued, emitterFeedback, radianceCache, screenProbes: probes, coverage } = view;
+  const { grid, thinReflections: thin, materialBinning: queued, emitterFeedback, radianceCache, screenProbes: probes, coverage } = view;
   const counted = !!view.counters?.sampling, adaptive = view.sampling === "adaptive", leaves = leavesProxy(view);
-  const entry = (queues: boolean) => /* wgsl */ `
+  // The panes need an origin and a direction of their own in each cell. With a queue they have a run of its passes.
+  const together = thin && !queued;
+  const begin = (name: string) => /* wgsl */ `
 @compute @workgroup_size(8, 8)
-fn ${queues ? "traceHits" : "indirectLight"}(@builtin(global_invocation_id) ${queued ? "local" : "thread"}: vec3u) {
+fn ${name}(@builtin(global_invocation_id) ${queued ? "local" : "thread"}: vec3u) {
   let size = textureDimensions(depth);
   ${queued ? `if (any(local.xy >= rayTile.zw)) { return; }
   let thread = local + vec3u(rayTile.xy,0u);` : ""}
-  ${cellWGSL("diffuseOut", view, queued)}
+  ${cellWGSL(queued ? undefined : "diffuseOut", view)}`;
+  const entry = (queues: boolean) => /* wgsl */ `${begin(queues ? "traceHits" : "indirectLight")}
   let traceDiffuse = ${cellTraces(view, grid.diffuse)};
   let traceReflection = ${cellTraces(view, grid.reflection)};
-  ${emitterFeedback ? "emitterPosition = (vec2f(pixel) + 0.5) * vec2f(emitterTiles) / vec2f(size);" : ""}
-  ${radianceCache && repairs ? "gridRays = !repair;" : ""}
+  ${emitterFeedback ? "placeEmitters(pixel, size);" : ""}
   let z = textureLoad(depth, pixel, 0);
   let material = receiver(pixel);
   ${queues ? "" : "var radiance: mat2x4f;"}
-  ${thin ? "let reflectionCell = vec2u(pixel / reflectionStride);\n  var query: EyeRay;" : ""}
+  ${together ? "let reflectionCell = vec2u(pixel / reflectionStride);\n  var query: EyeRay;" : ""}
   if (z < 1.0 && material.w >= 0.0) {
     let world = unproject(pixel, size, z);
     let normal = normalize(material.xyz);
@@ -195,39 +199,31 @@ fn ${queues ? "traceHits" : "indirectLight"}(@builtin(global_invocation_id) ${qu
     ${tally(counted, "singleReflection", "select(0u,1u,mirrors == 1u)")}
     ${tally(counted, "fullReflection", "select(0u,1u,mirrors > 0u && mirrors == mostMirrors)")}
     ${queues ? "traceDirections(pos, bias, normal, lobe.xyz, lobe.w, metalness, id.xy, samples, mirrors, true);"
-      : thin ? "query = EyeRay(pos, bias, normal, lobe.xyz, lobe.w, metalness, samples, mirrors);"
-      // Repair writes resolved RGB and roughness, discarding tap support.
-      : `radiance = indirect(pos, bias, normal, lobe.xyz, lobe.w, metalness, id.xy, samples, mirrors, ${repairs ? "!repair" : "true"});`}
+      : together ? "query = EyeRay(pos, bias, normal, lobe.xyz, lobe.w, metalness, samples, mirrors);"
+      : "radiance = indirect(pos, bias, normal, lobe.xyz, lobe.w, metalness, id.xy, samples, mirrors, true);"}
   }
-  ${thin ? thinTrace(repairs) : ""}
-  ${queues ? "" : `${repairs ? `if (repair) {
-    // Store resolved irradiance and roughness rather than raw tap support.
-    let value = ${view.filterIrradiance ? "limitLight(radiance[0].rgb,onScreen(6.0*PI))" : "radiance[0].rgb"};
-    let lobe = lobeAt(pixel,material);
-    ${probes ? "let traced = radiance[0].w > 0.0;" : ""}
-    radiance[0] = vec4f(value,lobe.w);
-    ${probes ? `let at = probeOnPixel(pixel, size);
-    if (at.depth > 0.0) {
-      let around = probesAround(pixel, at, size);
-      let irradiance = probeIrradiance(around, at.normal);
-      radiance[0] = vec4f(select(vec3f(-1), irradiance, any(around.weights > vec4f(0))), lobe.w);
-      let share = glossHere(lobe.w, traced);
-      if (share > 0.0) { radiance[1] = vec4f(mix(radiance[1].rgb, probeGloss(pixel, around, at, lobe, irradiance), share), radiance[1].w); }
-    }` : ""}
-  }` : ""}
-  // The unfiltered diffuse alpha also carries the reflection sample weight.
-  if (traceDiffuse || (traceReflection${repairs ? " && !repair" : ""})) {
-    textureStore(diffuseOut, id.xy, radiance[0]);
-  }
+  ${together ? thinTrace : ""}
+  ${queues ? "" : `// The unfiltered diffuse alpha also carries the reflection sample weight.
+  if (traceDiffuse || traceReflection) { textureStore(diffuseOut, id.xy, radiance[0]); }
   if (traceReflection) { textureStore(specularOut, id.xy, radiance[1]); }`}
 }
 `;
+  const paneEntry = (queues: boolean) => /* wgsl */ `${begin(queues ? "tracePanes" : "lightPanes")}
+  if (!${cellTraces(view, grid.reflection)}) { return; }
+  let cell = pixel / reflectionStride;
+  var ray: EyeRay;
+  let found = paneRay(cell, size, &ray);
+  ${queues ? `if (found) { traceDirections(ray.position, ray.bias, ray.normal, ray.gloss, ray.rough, ray.metal, id.xy, 0u, 1u, false); }`
+    : `var reflected = vec4f(0);
+  if (found) { reflected = paneLight(indirect(ray.position, ray.bias, ray.normal, ray.gloss, ray.rough, ray.metal, id.xy, 0u, 1u, false)[1]); }
+  textureStore(thinOutput, cell, reflected);`}
+}
+`;
   return /* wgsl */ `
-${raysWGSL(view.paths!(queued ? "queue" : "receivers"), shadowQuery(!!coverage, view.tinted))}
+${raysWGSL(view.paths!("receivers", queued), shadowQuery(!!coverage, view.tinted))}
 ${pixelsWGSL(view)}
 ${leaves ? rayOriginWGSL(true, view.proxyTolerance) : ""}
 ${view.counters ? counterWGSL : ""}
-${repairs ? coverageWGSL : ""}
 ${radianceCache ? radianceWGSL(view) : ""}
 ${probes ? probeLookupWGSL : ""}
 ${thin ? thinDeclarations : ""}
@@ -238,17 +234,36 @@ fn emitterPoint(cell: vec2u) -> vec2f {
 }
 ${emitterFeedbackWGSL(emitterFeedback)}
 ${emitterSampling}
-${queued ? `${hitQueueWGSL(!!coverage, view.bounces, radianceCache)}
+${glossWeightWGSL}
+${queued ? `${hitQueueWGSL("shadeHits", !!coverage, radianceCache)}
+fn cellStride() -> u32 { return 1u + params.diffuseRays + params.reflectionRays; }
+// Sorting must not change the sample sequence, so it comes from the place of the ray.
+fn startPath(address: u32, mirror: bool, spread: f32, leads: bool) {
+  ${continues(view) ? `let cell = cellOf(address);
+  let sampleIndex = address % cellStride() - 1u;
+  diffuseSeed = pathSeed(cell, sampleIndex, mirror);` : ""}
+  ${radianceCache ? "beginPath(cell, sampleIndex, mirror, spread, leads);" : ""}
+}
+fn missLight(d: vec3f) -> vec4f { return vec4f(distantRadiance(d,0u),0); }
+fn pathSegments(mirror: bool) -> u32 { return select(${view.bounces}u,params.reflectionBounces,mirror); }
+fn finishPath(address: u32, origin: vec3f, light: vec3f, spread: f32, vote: f32) {
+  ${emitterFeedback ? `if (vote <= 0.0 || primaryEmitter == 0u) { return; }
+  let size = textureDimensions(depth);
+  placeEmitters(sourcePixel(vec2i(cellOf(address)), size), size);
+  learnEmitter(origin, limitLight(light, onScreen(BRIGHTEST_RAY)), vote, sqrt(spread));` : ""}
+}
 fn traceDirections(${sampleArguments}) {
 ${sampleDirections(view, true)}
-    classifyHit(origin, d, sampleAddress(cell, ${continues(view) ? "sampleSlot" : "ray"}), mirror, select(1.0, a, mirror), ray == 0u || ray == samples);
+    ${emitterFeedback ? `// Only the ordinary sequence trains the distribution.
+    let vote = select(0.0, glossWeight(gloss, view, d, nv, gv, a, guideF0), mirror && !fromCone && rough > MIRROR_WIDTH);` : "let vote = 0.0;"}
+    _ = traceHit(origin, d, sampleAddress(cell, ${continues(view) ? "sampleSlot" : "ray"}), mirror, select(1.0, a, mirror), ray == 0u || ray == samples, saturate(vote));
   }
 }
-${entry(true)}` : ""}
+${entry(true)}${thin ? paneEntry(true) : ""}` : ""}
 @group(0) var diffuseOut: texture_storage_2d<rgba16float, write>;
 @group(0) var specularOut: texture_storage_2d<rgba16float, write>;
 ${indirectWGSL(view)}
-${entry(false)}
+${entry(false)}${thin && queued ? paneEntry(false) : ""}
 `;
 }
 
@@ -256,6 +271,7 @@ ${entry(false)}
 export const diffuseHistoryWGSL = (view: ViewProgram) => historyWGSL(view, {
   entry: "accumulateDiffuse",
   age: "params.diffuseAge",
+  half: view.grid.diffuse === 2,
   format: "rgba16float",
   blend: lightBlendWGSL(view.grid.diffuse, view.filterIrradiance),
   errors: view.sampling === "adaptive",

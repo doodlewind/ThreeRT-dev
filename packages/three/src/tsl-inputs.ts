@@ -1,7 +1,7 @@
 // Map Three's built-in nodes onto the inputs available at a hit, a vertex
 // or a particle. These maps are per compilation, never shared between runs.
 import * as THREE from "three/webgpu";
-import { T, type Node } from "./tsl-compat.ts";
+import { OverrideContext, T, type Node } from "./tsl-compat.ts";
 import type { HitBuilder } from "./tsl-builder.ts";
 
 type Input = keyof HitBuilder["inputs"];
@@ -94,8 +94,22 @@ export function vertexNormal(builder: HitBuilder): Node {
     .normalize();
 }
 
+/** What the vertex stage of three.js has of a vertex whose `positionLocal` is `local`. */
+export const placeInputs = (local: () => Node): [Node, () => Node][] => [
+  [T.positionLocal, local],
+  [T.positionWorld, () => T.modelWorldMatrix.mul(T.vec4(local(), 1)).xyz],
+  [T.positionWorldDirection, () => T.modelWorldMatrix.mul(T.vec4(local(), 0)).xyz.normalize()],
+  [T.modelViewMatrix, () => T.cameraViewMatrix.mul(T.modelWorldMatrix)],
+  [T.positionView, () => T.cameraViewMatrix.mul(T.vec4(T.positionWorld, 1)).xyz],
+  [T.positionViewDirection, () => T.positionView.negate().normalize()],
+];
+
 /** `positionLocal` as the vertex stage leaves it: where the hit is, by the matrix of the object itself. */
 function vertexPosition(builder: HitBuilder): Node {
+  // A `vertexNode` moves the vertices on the screen only. Its values are what they were before.
+  const { vertexNode, positionNode } = builder.material as THREE.NodeMaterial;
+  const before = vertexNode && !builder.has("instances") && !builder.has("pose") && builder.original("position");
+  if (before) return positionNode ? new OverrideContext(positionInputs(builder), positionNode) : before;
   if (!builder.has("instances")) return T.expression("object_local_position(hit)", "vec3");
   return T.modelWorldMatrixInverse.mul(T.vec4(T.expression("hit.wp", "vec3"), 1)).xyz;
 }
@@ -109,6 +123,18 @@ export function positionInputs(builder: HitBuilder): Map<Node, () => Node> {
   ]);
 }
 
+/** What a `vertexNode` finds at a hit. View space has the axes of the world there, and there is no screen. */
+export function screenInputs(builder: HitBuilder): Map<Node, () => Node> {
+  const axes = [T.vec4(1, 0, 0, 0), T.vec4(0, 1, 0, 0), T.vec4(0, 0, 1, 0)];
+  return new Map([
+    ...positionInputs(builder),
+    ...placeInputs(() => vertexPosition(builder)),
+    [T.cameraViewMatrix, () => T.mat4(...axes, T.vec4(T.cameraPosition.negate(), 1))],
+    [T.cameraProjectionMatrix, () => T.mat4(...axes, T.vec4(0, 0, 0, 1))],
+    [T.modelViewProjection, () => T.vec4(T.positionView, 1).toVar()],
+  ]);
+}
+
 /** three.js's standard surface inputs -> what the path tracer knows at a hit. */
 export function hitInputs(builder: HitBuilder, afterLighting = false): [Node, () => Node][] {
   // The matrix at a hit is that of the instance and the object. three.js keeps the object's own.
@@ -116,7 +142,12 @@ export function hitInputs(builder: HitBuilder, afterLighting = false): [Node, ()
   const list: [string, () => Node][] = [
     // (A point of a `THREE.Points` is one vertex: what three.js has of it is the same all over its quad, and its
     // place the particle's centre, which the engine gives a hit on a particle as the object's pivot.)
-    ["positionWorld", e(builder.vertices === true ? "hit.op" : "hit.wp", "vec3")],
+    [
+      "positionWorld",
+      builder.hybrid && !builder.carries && (builder.material as THREE.NodeMaterial).vertexNode
+        ? () => T.modelWorldMatrix.mul(T.vec4(vertexPosition(builder), 1)).xyz
+        : e(builder.vertices === true ? "hit.op" : "hit.wp", "vec3"),
+    ],
     ["normalWorld", e("hit.n", "vec3", "normal")],
     ...(builder.hybrid
       ? ([
@@ -249,7 +280,6 @@ export const VERTEX_ATTRIBUTES: Record<string, Expression> = {
  * current transform is available to the hybrid dispatch before placement.
  */
 export function vertexInputs(builder: HitBuilder, material: THREE.Material): [Node, () => Node][] {
-  let transform: Node, inverse: Node;
   // Hybrid geometry arrives with current skin/morph already evaluated.
   // Attribute nodes still read the original, undeformed mesh. A built-in
   // displacement modifies positionLocal before a custom positionNode runs.
@@ -271,31 +301,15 @@ export function vertexInputs(builder: HitBuilder, material: THREE.Material): [No
     }
     return local;
   };
-  const world = (name: string, type: string, zero: string): [string, () => Node] => [
+  const world = (name: string, type = "vec3", zero = "vec3<f32>(0.0)"): [string, () => Node] => [
     name,
     () => {
-      if (builder.hybrid) {
-        // Object uniforms use the same frame and version logic as user
-        // parameters. Only allocate the columns an expression actually uses.
-        const matrix = () =>
-          (transform ??= T.uniform(new THREE.Matrix4()).onObjectUpdate(
-            ({ object }: { object: THREE.Object3D }) => object.matrixWorld
-          ));
-        if (name === "modelWorldMatrix") return matrix();
-        if (name === "modelWorldMatrixInverse") {
-          const inv = new THREE.Matrix4();
-          return (inverse ??= T.uniform(inv).onObjectUpdate(({ object }: { object: THREE.Object3D }) =>
-            inv.copy(object.matrixWorld).invert()
-          ));
-        }
-        if (name === "positionWorld") return matrix().mul(T.vec4(current(), 1)).xyz;
-        if (name === "modelPosition") return matrix().element(3).xyz;
-        if (name === "modelScale") return T.vec3(...[0, 1, 2].map(i => matrix().element(i).xyz.length()));
-      }
       builder.missing(`${name} (a vertex function is given the mesh's own space, not its place in the world)`);
       return T.expression(zero, type);
     },
   ];
+  const inWorld = () => T.modelNormalMatrix.mul(expression("vert.n", "vec3", "normal")).normalize();
+  const inView = () => T.cameraViewMatrix.mul(T.vec4(inWorld(), 0)).xyz.normalize();
   const list: [string, () => Node][] = [
     ["time", e("vert.time", "float", "time")],
     // The hybrid compute dispatch has the original vertex number. The
@@ -304,7 +318,6 @@ export function vertexInputs(builder: HitBuilder, material: THREE.Material): [No
       ? ([
           ["vertexIndex", () => T.expression("vert.id", "uint")],
           ["instanceIndex", () => T.expression("vert.copy", "uint")],
-          ["positionLocal", current],
           ["normalLocal", e("vert.n", "vec3", "normal")],
         ] as [string, () => Node][])
       : []),
@@ -317,30 +330,43 @@ export function vertexInputs(builder: HitBuilder, material: THREE.Material): [No
         },
       ]
     ),
-    ...[
-      "positionWorld",
-      "normalWorld",
-      "normalWorldGeometry",
-      "normalView",
-      "normalViewGeometry",
-      "positionView",
-      "positionViewDirection",
-      "positionWorldDirection",
-      "tangentWorld",
-      "bitangentWorld",
-      "tangentView",
-      "bitangentView",
-      "modelPosition",
-      "modelScale",
-      "modelDirection",
-      "modelViewPosition",
-    ].map(name => world(name, "vec3", "vec3<f32>(0.0)")),
-    ...["modelWorldMatrix", "modelWorldMatrixInverse", "modelViewMatrix"].map(name =>
-      world(name, "mat4", "mat4x4<f32>()")
-    ),
-    world("modelNormalMatrix", "mat3", "mat3x3<f32>()"),
+    ...["tangentWorld", "bitangentWorld", "tangentView", "bitangentView"].map(name => world(name)),
+    // The hybrid dispatch has the matrices of the object and of the camera.
+    ...(builder.hybrid
+      ? ([
+          ["modelWorldMatrix", () => objectMatrix],
+          ["modelPosition", () => objectMatrix.element(3).xyz],
+          ["modelScale", () => T.vec3(...[0, 1, 2].map(i => objectMatrix.element(i).xyz.length()))],
+          ["modelDirection", () => objectMatrix.element(2).xyz.normalize()],
+          ["modelViewPosition", () => T.cameraViewMatrix.mul(objectMatrix.element(3)).xyz],
+          ["normalWorld", inWorld],
+          ["normalWorldGeometry", inWorld],
+          // (A normal that the program itself gives stays in the space of the object.)
+          ...["normalView", "normalViewGeometry"].map(name => (builder.normalSpace ? world(name) : [name, inView])),
+        ] as [string, () => Node][])
+      : [
+          ...[
+            "positionWorld",
+            "normalWorld",
+            "normalWorldGeometry",
+            "normalView",
+            "normalViewGeometry",
+            "positionView",
+            "positionViewDirection",
+            "positionWorldDirection",
+            "modelPosition",
+            "modelScale",
+            "modelDirection",
+            "modelViewPosition",
+          ].map(name => world(name)),
+          ...["modelWorldMatrix", "modelWorldMatrixInverse", "modelViewMatrix"].map(name =>
+            world(name, "mat4", "mat4x4<f32>()")
+          ),
+          world("modelNormalMatrix", "mat3", "mat3x3<f32>()"),
+        ]),
   ];
-  return list.filter(([name]) => T[name] !== undefined && T[name] !== null).map(([name, f]) => [T[name], f]);
+  const known = list.filter(([name]) => T[name] !== undefined && T[name] !== null);
+  return [...known.map(([name, f]): [Node, () => Node] => [T[name], f]), ...(builder.hybrid ? placeInputs(current) : [])];
 }
 
 /** A particle function's input and parameters as the compiled code names them (three.js names a loop's counter `i`). */

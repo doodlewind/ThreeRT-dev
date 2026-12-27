@@ -26,6 +26,20 @@ struct EyeRay {
   position: vec3f, bias: f32, normal: vec3f, gloss: vec3f,
   rough: f32, metal: f32, diffuse: u32, specular: u32
 }
+// The pane of a cell and the ray in its mirror direction, if nothing solid is in front of it.
+fn paneRay(cell: vec2i, size: vec2u, ray: ptr<function,EyeRay>) -> bool {
+  let spot = thinPixel(cell);
+  let z = textureLoad(thinDepth,spot,0);
+  if (z>=textureLoad(depth,spot,0)) { return false; }
+  let n = decodeOct(textureLoad(thinGuide,spot,0).xy);
+  let p = unproject(spot,size,z);
+  // A bump can face away from the eye.
+  if (dot(n,thinEye(spot,size)-p.xyz)<=0.0) { return false; }
+  *ray = EyeRay(p.xyz,receiverBias(p,n,size),n,n,0.0,0.0,0u,1u);
+  return true;
+}
+// The light, and how far away it is.
+fn paneLight(light: vec4f) -> vec4f { return vec4f(light.rgb,select(MISSED,min(light.w,0.99*MISSED),light.w>0.0)); }
 `;
 
 /** Cells the filter reaches to each side. */
@@ -134,31 +148,21 @@ fn thinVertical(@builtin(global_invocation_id) id: vec3u) { filterThin(vec2i(id.
 // Share the indirect call site with opaque receivers. A second call can
 // double the complete inlined secondary material program on real devices.
 // Sky behind a pane is valid, even when no opaque guide was generated.
-export const thinTrace = (recover = false) => /* wgsl */ `
-  // The light, and how far away it is.
+export const thinTrace = /* wgsl */ `
   var reflected = vec4f(0);
-  for (var layer=0u; layer<${recover ? "select(2u,1u,repair)" : "2u"}; layer++) {
+  for (var layer=0u; layer<2u; layer++) {
     if (layer==0u) {
       if (query.specular+query.diffuse==0u) { continue; }
     } else {
-      if (!traceReflection) { break; }
-      let spot = thinPixel(vec2i(reflectionCell));
-      let paneZ = textureLoad(thinDepth,spot,0);
-      if (paneZ>=textureLoad(depth,spot,0)) { break; }
-      let guide = textureLoad(thinGuide,spot,0);
-      let n = decodeOct(guide.xy);
-      let p = unproject(spot,size,paneZ);
-      // A bump can face away from the eye.
-      if (dot(n,thinEye(spot,size)-p.xyz)<=0.0) { break; }
-      query = EyeRay(p.xyz,receiverBias(p,n,size),n,n,0.0,0.0,0u,1u);
+      if (!traceReflection || !paneRay(vec2i(reflectionCell),size,&query)) { break; }
     }
     // Only opaque taps share the PDF weight.
     let light = indirect(query.position,query.bias,query.normal,query.gloss,query.rough,query.metal,
-                         id.xy,query.diffuse,query.specular,layer==0u${recover ? " && !repair" : ""});
+                         id.xy,query.diffuse,query.specular,layer==0u);
     if (layer==0u) { radiance=light; }
-    else { reflected=vec4f(light[1].rgb,select(MISSED,min(light[1].w,0.99*MISSED),light[1].w>0.0)); }
+    else { reflected=paneLight(light[1]); }
   }
-  ${recover ? "if (!repair && traceReflection) { textureStore(thinOutput,reflectionCell,reflected); }" : "if (traceReflection) { textureStore(thinOutput,reflectionCell,reflected); }"}`;
+  if (traceReflection) { textureStore(thinOutput,reflectionCell,reflected); }`;
 
 // Only the front pane owns the sample. Depth-gate each tap and retain
 // Three's radiance on deeper layers, at silhouettes or when no ray fits.

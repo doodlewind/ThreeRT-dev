@@ -260,8 +260,6 @@ export function hasNodeSlots(material: THREE.Material): boolean {
 export interface TSLMaterial extends CompiledNodeMaterial {
   /** The emitted surface can be evaluated by the hybrid secondary pass. */
   readonly hybridSurface: boolean;
-  /** Static count of emitted 2D sample sites, independent of texture bindings. */
-  readonly textureSamples?: number;
   readonly inputs: {
     readonly uv: boolean;
     readonly tangentFrame: boolean;
@@ -698,7 +696,7 @@ function compileSurface(
     }
   }
   for (const slot of NO_SLOT) {
-    if (on.hybrid && on.particles && slot === "vertexNode" && billboardAxes(material)) continue;
+    if (on.hybrid && slot === "vertexNode" && (!on.particles || billboardAxes(material))) continue;
     if (on.hybrid && (slot === "lightsNode" || slots.some(([name]) => name === slot))) continue;
     if (source[slot] !== null && source[slot] !== undefined)
       dropped.push({ slot, needs: ["a slot a material function does not have"] });
@@ -706,13 +704,15 @@ function compileSurface(
   const tints = pointColors(builder, on, tinted, final, named, lines, dropped);
   // positionNode: the mesh's vertices moved in its own space, by a vertex function of the engine's skinning pass.
   // (Of quads that face the view it is where each quad is: the particle function's, below.)
+  // For a hybrid view a vertexNode says it, which runs after the positionNode.
+  const placing = on.hybrid && has("vertexNode") ? "vertexNode" : "positionNode";
   let vertex: TSLVertex | null = null;
-  if (has("positionNode") && on.particles === undefined) {
+  if (has(placing) && on.particles === undefined) {
     const needs: string[] = [];
     // A normal that no hit can evaluate, such as one of data by the number of the vertex, comes with the vertices.
     const normal = dropped.findIndex(d => d.slot === "normalNode");
-    vertex = compileVertex(material, source.positionNode, needs, on.hybrid, normal >= 0);
-    if (vertex === null) dropped.push({ slot: "positionNode", needs, alternative: true });
+    vertex = compileVertex(material, source[placing], needs, on.hybrid, normal >= 0);
+    if (vertex === null) dropped.push({ slot: placing, needs, alternative: true });
     else if (vertex.normal && normal >= 0) {
       dropped.splice(normal, 1);
       used.push("normalNode");
@@ -723,14 +723,14 @@ function compileSurface(
   if (on.hybrid && has("castShadowPositionNode")) {
     const needs: string[] = [];
     shadowVertex =
-      (source.castShadowPositionNode === source.positionNode
+      (source.castShadowPositionNode === source.positionNode && placing === "positionNode"
         ? vertex
         : compileVertex(material, source.castShadowPositionNode, needs, on.hybrid)) ?? undefined;
     if (!shadowVertex) dropped.push({ slot: "castShadowPositionNode", needs, alternative: true });
   }
   if (builder.retryInline) return partial ?? compileSurface(material, on, false, true);
   const surface = used.length > 0 || tints;
-  if (vertex !== null) used.push("positionNode");
+  if (vertex !== null) used.push(...["positionNode", "vertexNode"].filter(slot => slot === placing || (on.hybrid && has(slot))));
   // The placement of quads that face the view, with what the surface reads of each instance and of the object.
   const particle =
     on.particles === undefined
@@ -807,7 +807,6 @@ function compileSurface(
   return {
     name,
     hybridSurface,
-    ...(on.hybrid && hit.samples && { textureSamples: hit.samples }),
     inputs: { uv, tangentFrame, normal, instanceIndex, time, particleDepth },
     ...(builder.bindingsUsed && { bindings: builder.bindingsUsed }),
     code,

@@ -9,6 +9,11 @@ fn historyPixel(p: vec2i, size: vec2u, motion: vec2f) -> vec2i {
   let delta = floor(motion + params.jitter - params.previousJitter + 0.5);
   return clamp(p + vec2i(delta), vec2i(0), vec2i(size)-1);
 }
+
+// The age of a surface is the number of frames that had a ray on it. One without does not count and is marked by another
+// half, since the past of the surface says more than the rays beside it: the light stays as it was.
+fn markedAge(frames: u32, ray: bool) -> f32 { return f32(frames) + select(0.5, 0.0, ray); }
+fn staysAsItWas(age: f32) -> bool { return age >= 1.0 && fract(age) > 0.0; }
 `;
 
 // A shadow and a sharp reflection belong to the very surface that a frame samples. The light that arrives from all around

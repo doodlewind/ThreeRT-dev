@@ -129,7 +129,6 @@ export interface RayScene extends ReconstructionAPI {
   readonly blasCount?: number;
   readonly blasRefits?: number;
   readonly blasQualityRebuilds?: number;
-  readonly tlasRefit?: boolean;
   readonly supportsSections?: boolean;
   /** An instance can keep to one side for rays that cull. Above the eight bits of its mask, one says so, and the next
    * one that it is the back. */

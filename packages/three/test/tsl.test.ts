@@ -239,7 +239,7 @@ test("positionNode is a vertex function: the mesh's corners moved in the mesh's 
   const v = wave.vertex!;
   assert.match(v.name, /^tslv_[0-9a-f]{8}$/);
   const body = flat(v.code);
-  assert.match(body, /^ let vert = i;/);
+  assert.match(body, /^ var vert = i;/);
   assert.match(body, /normalLocal = vert\.n; p = \( vert\.p \+ \( normalLocal \* vec3<f32>\( \( sin\( \( \( vert\.p\.x \* 4\.0 \) \+ vert\.time \) \) \* mp\[0\]\.x \) \) \) \);/);
   assert.equal(v.params(frame)[0], 0.25);
   height.value = 0.5;

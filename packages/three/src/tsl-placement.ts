@@ -4,12 +4,13 @@ import * as THREE from "three/webgpu";
 import { pointLens, pointSize, pointsDrawn } from "./points.ts";
 import { spriteQuad } from "./sprites.ts";
 import type { CompiledNodeMaterial, CompiledParticleFunction, NodeMaterialContext } from "./types.ts";
-import { T, buildFailure, type Flow, type Node } from "./tsl-compat.ts";
+import { OverrideContext, T, buildFailure, type Flow, type Node } from "./tsl-compat.ts";
 import { HitBuilder, fnv1a, block } from "./tsl-builder.ts";
 import { ownNames } from "./tsl-names.ts";
 import {
   VERTEX_ATTRIBUTES,
   expression,
+  placeInputs,
   vertexInputs,
   PART_PARAMS,
   particleInputs,
@@ -32,7 +33,7 @@ export type TSLVertex = NonNullable<CompiledNodeMaterial["vertex"]> & {
 
 export type TSLParticle = CompiledParticleFunction & { readonly inputs: { readonly time: boolean } };
 
-type MeshNodes = THREE.Material & { normalNode?: Node };
+type MeshNodes = THREE.Material & { normalNode?: Node; positionNode?: Node; vertexNode?: Node };
 
 /** The material's normalNode, which the graph of the position can set as it is set up. So this has to come after it. */
 class VertexNormal extends THREE.Node {
@@ -49,6 +50,50 @@ class VertexNormal extends THREE.Node {
 /** A normal in view space is taken from the mesh's own space by this. Without it the normal stays in the latter. */
 const ownSpace = expression("mat4x4f(1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1)", "mat4", "viewNormal");
 
+type Frame = { object: THREE.Object3D; camera: THREE.Camera };
+type MatrixUniform = { value: THREE.Matrix4 };
+
+/** The projection of the camera without the jitter of its pixels, so that vertices rest while the camera does. */
+const centred = ({ camera }: Frame, { value }: MatrixUniform) => {
+  value.copy(camera.projectionMatrix).elements.fill(0, 8, 10);
+  return value;
+};
+const projection = T.uniform(new THREE.Matrix4()).onRenderUpdate(centred);
+const projectionInverse = T.uniform(new THREE.Matrix4()).onRenderUpdate((frame: Frame, self: MatrixUniform) =>
+  centred(frame, self).invert()
+);
+/** Not zero for a perspective, which has the distance in the fourth component. */
+const perspective = T.uniform(0).onRenderUpdate(({ camera }: Frame) => camera.projectionMatrix.elements[11]);
+const world = new THREE.Matrix4();
+/** From x, y and distance on the screen to the space of the object. */
+const fromScreen = T.uniform(new THREE.Matrix4()).onObjectUpdate(({ object, camera }: Frame, { value }: MatrixUniform) => {
+  const p = camera.projectionMatrix.elements;
+  value.makeScale(1 / p[0]!, 1 / p[5]!, 1 / (p[11] || p[10]!));
+  if (!p[11]) value.setPosition(-p[12]! / p[0]!, -p[13]! / p[5]!, -p[14]! / p[10]!);
+  value.premultiply(camera.matrixWorld).premultiply(world.copy(object.matrixWorld).invert());
+});
+
+/**
+ * Where a vertexNode shows a vertex, in the object's own space. It runs after the positionNode. The third component of
+ * its result only orders what is drawn, and far away it is not exact. So the distance is taken from the fourth.
+ */
+const placedOnScreen = ({ positionNode, vertexNode }: MeshNodes): Node =>
+  T.Fn(() => {
+    let local = T.positionLocal;
+    if (positionNode) {
+      local = T.property("vec3");
+      local.assign(positionNode);
+    }
+    const inputs = new Map([
+      ...(positionNode ? placeInputs(() => local) : []),
+      [T.cameraProjectionMatrix, () => projection],
+      [T.cameraProjectionMatrixInverse, () => projectionInverse],
+      [T.modelViewProjection, () => projection.mul(T.vec4(T.positionView, 1)).toVar()],
+    ]);
+    const clip = T.vec4(new OverrideContext(inputs, vertexNode)).toVar();
+    return fromScreen.mul(T.vec4(clip.xy, T.select(perspective.notEqual(0), clip.w, clip.z), 1)).xyz;
+  })();
+
 /**
  * A node material's positionNode as a vertex function (skin.wgsl `vf_<name>`): the body that sets `p`, the corner's
  * new position in the mesh's own space, from `i: VertIn` and the function's parameters `mp`. Null, with what it
@@ -56,6 +101,8 @@ const ownSpace = expression("mat4x4f(1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1)", "mat4
  *
  * `normals`: with the material's normalNode, which then has to be one that the vertex stage can compute. A
  * positionNode that sets the normalNode itself has it in any case, if it can.
+ *
+ * Its vertexNode too, for the hybrid pass. The camera draws with the vertexNode itself.
  */
 export function compileVertex(
   material: THREE.Material,
@@ -82,6 +129,8 @@ function vertexFunction(
   normals = false
 ): TSLVertex | null {
   const builder = new HitBuilder(material, "vertex", hybrid);
+  const onScreen = !!hybrid && node === (material as MeshNodes).vertexNode;
+  if (onScreen) node = placedOnScreen(material);
   if (normals) {
     builder.normalSpace = ownSpace;
     const position = node;
@@ -114,13 +163,15 @@ function vertexFunction(
   } catch (err) {
     builder.missing(buildFailure(err));
   }
+  if (onScreen && !builder.hit.params.some(p => p.uniform.node === projection))
+    builder.missing("a place in the world (the program does not use the projection of the camera)");
   if (builder.hit.missing.length > 0 || flow === null) {
     needs.push(...builder.hit.missing);
     return null;
   }
   let helpers: string = builder.helpers();
-  // (`vert`, not `i`: three.js names a loop's counter `i`.)
-  let body = `    let vert = i;\n${(flow.vars ?? "").replace(/^\t*/gm, "    ")}\n${flow.code.replace(/^\t+/gm, "    ")}    p = ${flow.result};\n`;
+  // (`vert`, not `i`: three.js names a loop's counter `i`. A program can write to its `positionLocal`.)
+  let body = `    var vert = i;\n${(flow.vars ?? "").replace(/^\t*/gm, "    ")}\n${flow.code.replace(/^\t+/gm, "    ")}    p = ${flow.result};\n`;
   const types = builder.gpuReads.map(r => r.name + r.space + r.type).join();
   const name = `tslv_${fnv1a(body + helpers + types)}`;
   const own = ownNames(helpers, name);

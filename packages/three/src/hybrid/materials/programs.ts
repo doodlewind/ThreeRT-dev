@@ -3,7 +3,7 @@ import { tellRefused } from "../graph/shader.ts";
 
 type Kernel = Pick<
   TSLMaterial,
-  "name" | "code" | "helpers" | "afterLighting" | "directLighting" | "coverageCode" | "bindings" | "textureSamples"
+  "name" | "code" | "helpers" | "afterLighting" | "directLighting" | "coverageCode" | "bindings"
 >;
 type Program = Kernel & { slot: number; decal: boolean };
 
@@ -43,7 +43,6 @@ export class SurfacePrograms {
   private readonly occupied = new Set<number>();
   private next = 1;
   private changed = false;
-  private heavy = false;
   private key = "";
   /** Programs that do not compile, by their names, with the error. Materials do without them. */
   readonly refused: Map<string, string>;
@@ -55,7 +54,6 @@ export class SurfacePrograms {
     if (previous) {
       this.resident = new Map(previous.resident);
       this.key = previous.key;
-      this.heavy = previous.heavy;
       for (const id of previous.occupied) this.occupied.add(id);
     }
   }
@@ -68,7 +66,6 @@ export class SurfacePrograms {
 
   get count() { return this.active.size; }
   get size() { return this.resident.size; }
-  get textureHeavy() { return this.heavy; }
   get programs() { return this.resident.values(); }
   get used() { return this.active.values(); }
 
@@ -89,7 +86,6 @@ export class SurfacePrograms {
         ...(directLighting && { directLighting }),
         ...(coverageCode && { coverageCode }),
         ...(bindings && { bindings }),
-        ...(fn.textureSamples && { textureSamples: fn.textureSamples }),
         slot: row?.slot ?? this.next++,
         decal,
       };
@@ -104,19 +100,7 @@ export class SurfacePrograms {
       const sorted = [...this.active.values()].sort((a,b)=>a.slot-b.slot);
       this.hold(sorted);
       this.occupied.clear();
-      // Sorting incurs traffic even on misses. Restrict automatic use to
-      // diverse, texture-heavy switches. Count sample sites rather than
-      // bound images and cap each case so a lone complex graph cannot
-      // dominate. Keep the decision stable for subsets of the same switch.
-      let textured = 0, sites = 0;
-      for (const item of sorted) {
-        this.occupied.add(item.slot);
-        if (item.textureSamples) {
-          textured++;
-          sites += Math.min(item.textureSamples, 8);
-        }
-      }
-      this.heavy = textured >= 16 && sites >= 96;
+      for (const item of sorted) this.occupied.add(item.slot);
     }
     return this.key;
   }

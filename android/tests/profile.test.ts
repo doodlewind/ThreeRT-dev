@@ -8,7 +8,7 @@ test('mobile hybrid launches default to low and keep Sobol when indirect effects
   const mobile = {effects:'world', quality:'low', raySampling:'sobol'};
   assert.deepEqual(hybridLaunchOptions(), mobile);
   assert.deepEqual(hybridLaunchOptions({game:{}}), mobile);
-  const hybrid = {reflections:true, globalIllumination:true, coverageRepair:false};
+  const hybrid = {reflections:true, globalIllumination:true, prewarm:false};
   assert.deepEqual(hybridLaunchOptions({game:{hybrid}}), {...mobile, ...hybrid});
 });
 

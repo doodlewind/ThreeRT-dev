@@ -45,7 +45,6 @@ Options
   --out <dir>        destination for the build
   --ray-sampling <name>     sobol, adaptive
   --diffuse-bounces <n>     Diffuse path length (1 to 4) including traced sky
-  --coverage-repair         Trace unsupported half-rate receivers at full resolution
   --reflection-samples <n>  Maximum samples per ray cell (0 to 64)
   --shadow-lights <n>       Lights with a traced shadow at one pixel (1 to 11, default 7)
   --bounces <n>             Specular segments (1 to 4)

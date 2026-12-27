@@ -210,12 +210,12 @@ export interface PathLayout {
 }
 
 /** Follows a ray through the scene and brings back its light, for every effect that traces for light. */
-export function pathsWGSL(layout: PathLayout, use: PathUse) {
+export function pathsWGSL(layout: PathLayout, use: PathUse, queued = false) {
   const {
     surfaces, decalSurfaces, volumes, lights: lightCases, directs: directCases, outputs: outputCases, candidates, solidCandidates,
     decals, layers, soft, fades, physicalFlags, sceneFog, localMedia, finiteLightSpecular, sharesRadiance, bounces, reflected,
   } = layout;
-  const queued = use === "queue", receivers = queued || use === "receivers";
+  const receivers = use === "receivers";
   // Neither the shortcuts of the reflections nor their counters are for any other ray.
   const reflection = receivers ? layout.reflection : reflectionWGSL("hardware", false);
   const continued = sharesRadiance || bounces > 1;
@@ -419,6 +419,30 @@ fn pathSeed(cell: vec2u, sampleSlot: u32, mirror: bool) -> u32 {
   let logical = cell / u32(spacing / stride);
   return hash_hp(logical.x ^ (logical.y << 16u) ^ (sampleSlot * 0x9e3779b9u));
 }` : ""}
+${sharesRadiance ? `// Opaque lit surfaces share their light between rays. A narrow lobe or a nearby hit needs more detail than a cell holds.
+fn shares(row: MaterialRow) -> bool {
+  return row.geometry.w <= 0.5 && (u32(row.inputs.w) & 2u) == 0u${layers ? " && row.optics.z < 2.0" : ""};
+}
+// The light that leaves a surface towards the ray, and one in w if its cell knows it.
+fn sharedLight(row: MaterialRow, p: vec3f, ng: vec3f, d: vec3f) -> vec4f {
+  let light = hitLight(p, ng, d, false);
+  if (pathTrains || light.w == 0.0) {
+    markCell(findCell(p, ng, d, true, false), pathMarks | ASKS_LEAVING, p, ng, u32(row.inputs.w) >> 10u);
+  }
+  countLookup(light.w > 0.0);
+  return light;
+}` : ""}
+${queued && sharesRadiance ? `// The same for the first hit of a ray, with the air in front of it.
+fn sharedAtHit(resolved: ResolvedHit, bary: vec2f, t: f32, origin: vec3f, d: vec3f) -> vec4f {
+  let p = origin + d * t;
+  if (!shares(resolved.row) || t * pathSpread <= cellWidth(p)) { return vec4f(0); }
+  let ng = readSurface(resolved, bary, p, d, 1u).input.ng;
+  let light = sharedLight(resolved.row, p, ng, d);
+  ${sceneFog && !localMedia ? `let optics = resolved.row.optics;
+  let props = properties[u32(select(optics.y, -1.0-optics.y, optics.y < 0.0))];
+  let air = mediumSegment(origin + d * rayStart, p, 0.0, (u32(props.bump.w) & 1u) == 0u);
+  return vec4f(air.rgb + air.w * light.rgb, light.w);` : "return light;"}
+}` : ""}
 fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, band: f32) -> vec4f {${reflection.before}
   var result = vec3f(0);
   var throughput = vec3f(1);
@@ -441,7 +465,7 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, band
   ${sceneFog || localMedia ? "var travelled = 0.0;" : ""}
   for (var ix = 0u; ix < segments + crossingBudget${layers ? " + layerBudget" : ""}; ix++) {
     ${layers ? "let passed = max(begin, lastSheet);" : ""}
-    ${queued ? "var hit = firstIntersection; if (ix > 0u) {" : ""}
+    ${queued ? "var hit = firstIntersection; if (ix > 0u || !resumes) {" : ""}
     var q: ray_query;
     ${reflection.event("pathQueries")}
     ${layers ? `let pathMask = select(select(4u,16u,crossings>=crossingBudget),
@@ -499,16 +523,10 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, band
     result += throughput * air.rgb;
     throughput *= air.w;` : ""}
     ${sceneFog ? (layers ? "travelled += hit.t - passed;" : "travelled += hit.t - begin;") : ""}
-    ${sharesRadiance ? `// Opaque lit surfaces share their light between rays. A narrow lobe or
-    // a nearby hit needs more detail than a cell holds. It only shares the
-    // indirect light that arrives.
-    let cacheable = row.geometry.w <= 0.5 && (u32(row.inputs.w) & 2u) == 0u${layers ? " && row.optics.z < 2.0" : ""};
-    if (cacheable && !pathShades && hit.t * pathSpread > cellWidth(p)) {
-      let light = hitLight(p, ng, d, false);
-      if (gridRays && (pathTrains || light.w == 0.0)) {
-        markCell(findCell(p, ng, d, true, false), pathMarks | ASKS_LEAVING, p, ng, u32(row.inputs.w) >> 10u);
-      }
-      countLookup(light.w > 0.0);
+    ${sharesRadiance ? `// One that has to be shaded only shares the indirect light that arrives.${queued ? " One that resumes has asked already." : ""}
+    let cacheable = shares(row);
+    if (cacheable && !pathShades${queued ? " && (ix > 0u || !resumes)" : ""} && hit.t * pathSpread > cellWidth(p)) {
+      let light = sharedLight(row, p, ng, d);
       if (light.w > 0.0) {
         result += throughput * light.rgb;
         break;
@@ -537,7 +555,7 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, band
     }
     // Continue through primary transmission and sheets, stopping at
     // the first scattering event. A window can hide a bright source.
-    ${use !== "receivers" ? "" : "if (step == 0u && specularRay) { noteEmitter(hit.instance_custom_data, hit.primitive_index, p, throughput * coverage * baseWeight * m.emissive); }"}
+    ${!receivers ? "" : "if (step == 0u && specularRay) { noteEmitter(hit.instance_custom_data, hit.primitive_index, p, throughput * coverage * baseWeight * m.emissive); }"}
     // Share lighting and its shadow queries across opaque and layered hits
     // so drivers only inline the secondary material program once.
     ${sharesRadiance ? "var" : "let"} f0 = specularBase(m,fx);

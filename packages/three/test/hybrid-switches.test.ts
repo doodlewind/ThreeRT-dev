@@ -188,7 +188,7 @@ function values(params: ViewParams) {
 const near = { aoSamples: 2, aoRadius: 1, targetFps: 60 };
 const profiles: Record<string, HybridOptions> = {
   "light from probes": { ...near, diffuseSamples: 1, reflectionSamples: 1, volumetricFog: true },
-  "rays on half of the grid": { ...near, diffuseSamples: 1, reflectionSamples: 2, screenProbes: false, rayScale: 0.5, coverageRepair: true, materialBinning: true },
+  "rays on half of the grid": { ...near, diffuseSamples: 1, reflectionSamples: 2, screenProbes: false, rayScale: 0.5, materialBinning: true },
   "sparse rays": { ...near, interleavedAO: true, interleavedGI: true },
   // Only the denoiser sets the two ways of this one apart.
   "shadows alone": { ...near, raySampling: "sobol" },

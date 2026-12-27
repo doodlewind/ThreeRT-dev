@@ -100,7 +100,7 @@ async function main() {
     if(!shots || (events ? mark.includes(i) : i<2 || i===frames-1)) {
       samples.push({i,full:s.blasRebuilds,refits:s.blasRefits,reused:s.blasReused,
         quality:s.blasQualityRebuilds,
-        top:s.tlasRefit?"update":s.tlasBuilt?"build":"skip",changed:s.instanceUpdates,
+        top:s.tlasBuilt?"build":"skip",changed:s.instanceUpdates,
         triangles:s.triangles,vertices:s.deformedVertices,poseBytes:s.deformationUploadBytes,
         history:s.historyFrames});
       if(shots)__native.sys.shot(shots+"/"+i+".png");

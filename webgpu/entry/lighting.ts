@@ -5,7 +5,7 @@ import { rayTracingOptions, type HybridOptions, type RayTracingOptions } from "@
 const controls = [
   "quality", "rayScale", "shadowRayScale", "diffuseRayScale", "reflectionRayScale",
   "maxShadowLights", "diffuseBounces", "reflectionSamples", "reflectionBounces",
-  "maxTransparentLayers", "maxTransmissionCrossings", "coverageRepair",
+  "maxTransparentLayers", "maxTransmissionCrossings",
   "upscaler", "denoiser", "raySampling", "reflectionMode", "renderScale", "targetFps", "maxRenderPixels",
 ] as const;
 type NativeFlags = Pick<RayTracingOptions, typeof controls[number]> & {

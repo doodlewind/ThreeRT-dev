@@ -124,14 +124,16 @@ async function main(){
     // Test it on the same lights without the intermittent distractor.
     blocker.visible = false;
     scene.remove(single);
-    for (const rayScale of [0.5, 1] as const) {
-      const one = createHybridPass(r, { ...options, rayScale, reflectionSamples: 1, denoiser: "temporal" });
+    // Hits that wait for their light have to report the lamps just as well.
+    for (const [name, rayScale, materialBinning] of [["one-ray", 0.5, false], ["one-ray-queue", 0.5, true], ["one-ray-full", 1, false]] as const) {
+      const one = createHybridPass(r, { ...options, rayScale, materialBinning, reflectionSamples: 1, denoiser: "temporal" });
       for (let frame = 0; frame < 32; frame++) {
         await next();
         one.render(scene, camera);
       }
       if (!one.stats.active || !one.stats.reflectionEmitterBytes) throw Error("lost single-ray feedback");
-      capture(rayScale === 1 ? "one-ray-full" : "one-ray");
+      if (one.stats.materialBinning !== materialBinning) throw Error("no queue: " + one.stats.materialBinningReason);
+      capture(name);
       await next();
       one.dispose();
     }

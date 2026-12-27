@@ -253,7 +253,6 @@ test("deforming is an instance hint, preserves masks and commits only after succ
   add(true, 2);
   assert.equal(u.build(() => [1, 1, 1, true]), 1);
   assert.equal(u.refits, 1);
-  assert.equal(u.topRefit, true);
   assert.equal(u.qualityRebuilds, 0);
   assert.equal(u.version, 1);
   u.begin();
@@ -266,7 +265,6 @@ test("deforming is an instance hint, preserves masks and commits only after succ
   assert.equal(u.live, 1);
   assert.equal(u.refits, 0);
   assert.equal(u.qualityRebuilds, 0);
-  assert.equal(u.topRefit, false);
   u.begin();
   add(false, 3);
   u.build((data) => { assert.equal(data[0], 0); return 1; });

@@ -15,7 +15,7 @@ export type Frame = {
 
 export function verifyRefit(scenario:string,samples:Frame[],mode:string,n:number) {
   const frame=(i:number)=>samples.find(s=>s.i===i)!;
-  const update=mode!=="build",top=mode==="all"?"update":"build";
+  const update=mode!=="build";
   assert.equal(samples[0].refits,0);
   assert.equal(samples[0].top,"build");
   for(const f of samples) {
@@ -27,7 +27,7 @@ export function verifyRefit(scenario:string,samples:Frame[],mode:string,n:number
       assert.equal(f.full+f.refits,n);
       assert.equal(f.changed,n);
       assert.equal(f.refits,update?n-f.quality:0);
-      assert.equal(f.top,top);
+      assert.equal(f.top,"build");
       assert.ok(f.poseBytes && f.vertices);
     }
     return;
@@ -46,7 +46,7 @@ export function verifyRefit(scenario:string,samples:Frame[],mode:string,n:number
     const f=frame(i);
     assert.equal(f.full+f.refits+f.poseBytes+f.vertices,0);
     assert.equal(f.changed,1);
-    assert.equal(f.top,top);
+    assert.equal(f.top,"build");
   }
   for(const i of [30,37]) {
     const f=frame(i);
@@ -55,7 +55,7 @@ export function verifyRefit(scenario:string,samples:Frame[],mode:string,n:number
   }
   for(const i of [38,46,53,59,63,67,70,75]) {
     assert.equal(refits(i),update?n:0);
-    assert.equal(frame(i).top,top);
+    assert.equal(frame(i).top,"build");
   }
   for(const i of [54,55,56,60,62,64,66])assert.equal(frame(i).top,"build");
   for(const i of [58,60,62])assert.equal(full(i),n);

@@ -77,7 +77,8 @@ function readStream({ name, size }: Stream) {
 export function deformationIssue(o: T.Mesh, m: T.Material, vertex: Vertex | null | undefined) {
   // In Three r187 positionNode runs after skinning, morphs and instancing.
   // positionLocal and positionGeometry can then be different inputs.
-  if (!vertex) return (m as Surface).displacementMap ? "displacementMap" : "positionNode";
+  const { vertexNode, positionNode } = m as Surface;
+  if (!vertex) return vertexNode ? "vertexNode" : positionNode ? "positionNode" : "displacementMap";
   if (o instanceof T.SkinnedMesh && !o.skeleton) return "position-stack";
   const instances = drawInstances(o);
   if (!Number.isSafeInteger(instances) || instances<1) return "position-instance";
@@ -539,9 +540,10 @@ function vertexLayout(o:T.Mesh, vertex:Vertex, pose:boolean, track:boolean) {
     skin,words,relative,resultWidth,track,slots,streams,ownNormals,normals};
 }
 
+/** Whether the camera's draw takes the computed positions. A `vertexNode` places the vertices of its draw itself. */
 function replacesPosition(o: T.Object3D, source: T.Material) {
   const m = source as Surface;
-  return !!(m.positionNode || m.displacementMap || (o instanceof T.InstancedMesh && o.morphTexture));
+  return !m.vertexNode && !!(m.positionNode || m.displacementMap || (o instanceof T.InstancedMesh && o.morphTexture));
 }
 
 // A runtime-sized storage array and per-draw offsets let meshes share a

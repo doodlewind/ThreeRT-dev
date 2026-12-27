@@ -1,10 +1,9 @@
 import { raysWGSL, shadowQuery } from "../materials/alpha.ts";
 import { counterWGSL } from "../view/counters.ts";
-import { cellTraces, cellWGSL, coverageWGSL } from "../tracing/coverage.ts";
-import { cutoutStartWGSL, findCutoutsWGSL, requestCutoutsWGSL } from "../tracing/cutouts.ts";
+import { cutoutCellsWGSL, cutoutStartWGSL, findCutoutsWGSL, requestCutoutsWGSL } from "../tracing/cutouts.ts";
 import { historyCoordinates } from "./history.ts";
 import { neighbourhoodWGSL, separateBlendWGSL } from "./history-filter.ts";
-import { pixelsWGSL } from "../view/pixels.ts";
+import { cellTraces, cellWGSL, pixelsWGSL } from "../view/pixels.ts";
 import { lightUse } from "../view/receiver.ts";
 import { tally, tallyReceiver } from "../view/sampling.ts";
 import { slotsWGSL } from "../view/shadow-channels.ts";
@@ -70,14 +69,14 @@ fn rayOrigin(pixel: vec2i, size: vec2u, z: f32, pos: vec3f, normal: vec3f, bias:
 
 /** With a pass for cut-outs, the first one finds the cells behind them and the second one tests those again. */
 export function shadowsWGSL(view: ViewProgram, cutouts?: "find" | "test") {
-  const { colored, lightSlots, origins, occlusion, coverageRepair, counters, tinted } = view;
+  const { colored, lightSlots, origins, occlusion, counters, tinted } = view;
   const adaptive = view.sampling === "adaptive", counted = !!counters?.sampling;
   const coverage = cutouts === "find" ? "" : view.coverage;
   return /* wgsl */ `
 ${raysWGSL(coverage, cutouts === "find" ? findCutoutsWGSL : shadowQuery(!!coverage, tinted))}
 ${pixelsWGSL(view)}
 ${counters ? counterWGSL : ""}
-${cutouts === "test" || coverageRepair ? coverageWGSL : ""}
+${cutouts === "test" ? cutoutCellsWGSL : ""}
 ${rayOriginWGSL(origins, view.proxyTolerance)}
 ${shadowRegionWGSL}
 @group(0) var visibility: texture_storage_2d_array<rgba8unorm, write>;
@@ -168,7 +167,9 @@ fn ${cutouts === "test" ? "testCutouts" : "traceShadows"}(@builtin(global_invoca
 }
 
 /** The history of all shadows, and of the occlusion with them. Each belongs to a light, whatever channel it has had. */
-export const shadowHistoryWGSL = (view: ViewProgram) => /* wgsl */ `
+export function shadowHistoryWGSL(view: ViewProgram) {
+  const half = view.grid.shadow === 2;
+  return /* wgsl */ `
 ${pixelsWGSL(view)}
 ${historyCoordinates}
 ${neighbourhoodWGSL}
@@ -207,7 +208,9 @@ fn accumulateShadows(@builtin(global_invocation_id) id: vec3u) {
     let now = textureLoad(signalIn, p, i, 0);
     let last = shadowsOf(lights[i], i, lastLights, signalBefore, q);
     var value = now;
-    // Most lights reach a small part of the picture. Outside there is nothing to blend.
+    ${half ? `if (staysAsItWas(motion.z)) {
+      value = select(now, last.value, last.known * keptShare(lights[i], i) > vec4f(0));
+    } else ` : ""}// Most lights reach a small part of the picture. Outside there is nothing to blend.
     if (weight > 0.0 && !(all(now == vec4f(1)) && all(last.value == vec4f(1)))) {
       let difference = now - last.value;
       let reactive = lightMoves() && (dot(difference.rgb, difference.rgb) > 1e-5 || difference.a != 0.0);
@@ -236,3 +239,4 @@ fn accumulateShadows(@builtin(global_invocation_id) id: vec3u) {
   }
 }
 `;
+}

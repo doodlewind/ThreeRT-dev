@@ -30,6 +30,10 @@ type Culling = {
   addGeometry(clusters: Clusters, triangleBase: number): number;
   getGeometry(clusters: Clusters): number;
   resize(capacity: Capacity): void;
+  /** The rows of the meshes, one after the other. The sixth word of a row is the first triangle of its mesh. */
+  geometryArray: Float32Array;
+  geometryBits: Uint32Array;
+  chunkAttribute: THREE.BufferAttribute;
   recordArray: Uint32Array;
   recordAttribute: THREE.BufferAttribute;
   attributes: THREE.BufferAttribute[];
@@ -171,7 +175,8 @@ export class VirtualGeometryPipeline extends Meshlets {
     const capacity = super._getCullingCapacity(entries, capacities.map((c, i) => this.room(entries[i], c)), occlusion, shadow, budget);
     if (virtual) {
       if (occlusion && !capacity.visibilityFits && !this.warned) { this.warned = true; console.warn(`Virtual geometry: the draws have room for more clusters (${(capacity.visibility / 2 ** 20 * 4).toFixed(0)} MB for what was seen of them) than one buffer holds. Nothing hidden is culled. See userData.threeRTRoom.`); }
-      capacity.chunks += this.store.clusters.size;
+      // A quarter more than there are clusters: meshes come and go, and what is free lies in pieces. New tables cost a long frame.
+      capacity.chunks += Math.ceil(this.store.clusters.size * 1.25);
       capacity.geometries = Math.min(capacity.geometries + this.meshes, 65535);
       // The draws have their own room to grow in. The addon would add half of everything on top.
       capacity.visibility = Math.ceil(capacity.visibility * SPARE);
@@ -256,6 +261,17 @@ export class VirtualGeometryPipeline extends Meshlets {
     culling.resize = capacity => { resizeKeeping(culling, capacity, c => resize.call(culling, c)); this.tables.set(culling, fresh()); };
   }
 
+  /** Tells the tables that the triangles of a mesh lie at another place of the pool. */
+  moved(resident: Resident) {
+    for (const ref of this._records) {
+      const culling = ref.deref()?.culling, row = culling?.geometryIndices.get(resident);
+      if (!culling || row === undefined) continue;
+      const { geometryArray, geometryBits, chunkAttribute } = culling, at = row * geometryArray.length / culling.capacity.geometries + 5;
+      geometryBits[at] = resident.triangleBase;
+      chunkAttribute.addUpdateRange(geometryArray.byteOffset / 4 + at, 1);
+      chunkAttribute.needsUpdate = true;
+    }
+  }
   /** Forgets clusters that are not drawn any more. Their ranges are free for the next mesh. */
   release(resident: Resident) {
     for (const ref of this._records) {

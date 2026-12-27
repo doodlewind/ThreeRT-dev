@@ -47,16 +47,16 @@ test("screen fractions and GPU feedback never select a different lighting profil
 test("explicit fields survive a profile change and only matching host flags replace them", () => {
   const build: RayTracingOptions = {
     quality: "ultra", targetFps: 60, upscaler: "fsr", renderScale: 0.6,
-    shadowRayScale: 1, reflectionSamples: 0, coverageRepair: true, globalIllumination: false,
+    shadowRayScale: 1, reflectionSamples: 0, prewarm: true, globalIllumination: false,
   };
-  const runtime = { quality: "high", renderScale: 0.5, coverageRepair: false, raySampling: "sobol" } as const;
+  const runtime = { quality: "high", renderScale: 0.5, maxShadowLights: 3, raySampling: "sobol" } as const;
   const settings = resolveLighting({ ...host, ...runtime }, build);
   assert.deepEqual(settings, rayTracingOptions({ ...build, ...runtime }));
   assert.equal(settings.diffuseSamples, 0);
   assert.equal(settings.reflectionSamples, 0);
   assert.equal(settings.upscaler, "fsr");
   assert.equal(settings.raySampling, "sobol");
-  assert.equal(settings.coverageRepair, false);
+  assert.equal(settings.maxShadowLights, 3);
   assert.equal(planRayGrid(settings).shadow, 1);
   assert.deepEqual(rayTracingOptions({ renderScale: undefined, rayScale: undefined, denoiser: undefined }),
     rayTracingOptions());

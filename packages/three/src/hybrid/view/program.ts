@@ -32,7 +32,6 @@ export interface VisibilityVariant extends FeatureSwitches {
   /** Reflections have a history of their own. */
   reflectionDenoising: boolean;
   emitterFeedback: boolean;
-  coverageRepair: boolean;
   /** The hits wait in a queue and are shaded by material. */
   materialBinning: boolean;
   /** Reflections follow the normal map and the roughness of each pixel. */
@@ -55,8 +54,8 @@ export interface VisibilityVariant extends FeatureSwitches {
   cutoutPass: boolean;
 }
 
-/** Whose light a path brings, which decides what it asks of the radiance cache. The receivers can also queue their hits. */
-export type PathUse = "receivers" | "queue" | "cells" | "probes";
+/** Whose light a path brings, which decides what it asks of the radiance cache. */
+export type PathUse = "receivers" | "cells" | "probes";
 
 /** What the shaders of a view are written from. Each of them is a program of its own, for one effect. */
 export interface ViewProgram extends VisibilityVariant {
@@ -75,7 +74,7 @@ export interface ViewProgram extends VisibilityVariant {
   /** The test of cut-outs and layers in the way of a ray, or nothing where all is solid. */
   coverage: string;
   /** The same test and the shading of what a ray hits, where there is indirect light. */
-  paths?: (use: PathUse) => string;
+  paths?: (use: PathUse, queued?: boolean) => string;
   counters?: Pick<RayProbe, "sampling">;
 }
 
@@ -100,16 +99,19 @@ export const passLabels = {
   accumulateGloss: "gloss history",
   mixReflections: "reflection mix",
   traceHits: "trace hits",
+  tracePanes: "trace glass hits",
   hitOffsets: "hit offsets",
   groupHits: "group hits",
   shadeHits: "shade hits",
   indirectLight: "indirect light",
+  lightPanes: "glass light",
   testCutouts: "cutouts",
 } as const;
 export type Entry = keyof typeof passLabels;
-export const hitEntries = ["traceHits", "hitOffsets", "groupHits", "shadeHits"] as const;
-type HitEntry = typeof hitEntries[number];
+export const paneEntries = ["tracePanes", "lightPanes"] as const;
 
-export type HitBatch = Record<HitEntry | "indirectLight", Kernel>;
-export type Batch = Partial<Record<Exclude<Entry, HitEntry>, Kernel>> & { traceShadows: Kernel } &
+/** The passes that put waiting hits in order, for everyone who has a queue. */
+export type SortKernels = Record<"hitOffsets" | "groupHits", Kernel>;
+type HitBatch = SortKernels & Record<"traceHits" | "shadeHits" | "indirectLight", Kernel>;
+export type Batch = Partial<Record<Exclude<Entry, keyof HitBatch>, Kernel>> & { indirectLight?: Kernel; traceShadows: Kernel } &
   (HitBatch | { traceHits?: undefined });

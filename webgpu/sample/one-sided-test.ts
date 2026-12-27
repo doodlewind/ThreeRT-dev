@@ -86,7 +86,7 @@ async function main() {
       for (let i = 0; i < 24; i++) { await next(); pass.render(scene, camera); }
       const { active, screenProbes, materialBinning, interleavedAO, instances } = pass.stats;
       check(active && instances === (row ? 11 : 2) && screenProbes === (name === "probes") &&
-        materialBinning === (name === "queue") && interleavedAO === (name === "coarse"),
+        materialBinning === (name === "queue" || name === "probes") && interleavedAO === (name === "coarse"),
         `${name} ${state} ${JSON.stringify({ active, screenProbes, materialBinning, interleavedAO, instances })}`);
       __native.sys.shot(`${__THREERT_SHOT_DIR__}/sides-${name}-${state}.png`);
       await next();

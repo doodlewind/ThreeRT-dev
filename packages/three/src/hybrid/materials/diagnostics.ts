@@ -65,6 +65,7 @@ function action(reason: string) {
   if (reason === "custom-blend") return "混合依赖目标缓冲区、特殊排序或未启用世界特效。保留主视图，二次光线跳过该绘制。";
   if (reason === "blend-rgb") return "光线按距离合成自定义 RGB 混合因子。独立 Alpha 方程和屏幕排序仅在主视图生效。";
   if (reason === "overlay" || reason === "camera-layers") return "保留独立合成。若需要被光线命中，请提供主视图中的世界空间表面。";
+  if (reason === "outline") return "这是另一个网格的描边外壳，只由主相机绘制，否则会挡住该网格的环境光。需要让光线命中时，将 userData.threeRTTraced 设为 true。";
   if (reason === "transparent" || reason === "depthWrite") return "保留透明排序。镂空面片可用不透明材质加 alphaTest，贴花可显式标记 threeRTDecal。";
   if (reason === "volume") return "体积沿有界光线分段采样，最多 64 步。二次光使用点光、聚光及自发光，屏幕深度只在主视图生效。";
   if (reason === "volume-input") return "体积需要可逆的球或盒体边界和可重算的世界空间散射。检查体积数、贴图、灯光与自定义输出。";
@@ -161,6 +162,12 @@ export class HybridInspector {
     if (!list) this.lookup.set(o, list = new Map());
     list.set(m, row);
     return row;
+  }
+
+  /** Only the camera draws this, as it should be. */
+  keep(row: HybridDraw, reason: string) {
+    this.reject(row, reason);
+    row.coverage = "raster";
   }
 
   reject(row: HybridDraw, reason: string) {

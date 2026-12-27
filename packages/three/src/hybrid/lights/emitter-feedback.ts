@@ -307,9 +307,9 @@ var<private> primaryPosition: vec3f;
 ${enabled ? feedbackTable + /* wgsl */ `
 @group(0) var<storage, read_write> sources: EmitterTable;
 const emitterTiles = vec2u(${columns}, ${rows});
-// The regular grid and sparse repairs use different dispatch coordinates.
-// Both select and train the tile at the actual receiver pixel.
+// Select and train the tile at the pixel of the receiver, not at its cell.
 var<private> emitterPosition: vec2f;
+fn placeEmitters(pixel: vec2i, size: vec2u) { emitterPosition = (vec2f(pixel) + 0.5) * vec2f(emitterTiles) / vec2f(size); }
 fn emitterOffset() -> u32 {
   let tile = min(vec2u(emitterPosition), emitterTiles - 1u);
   return (tile.y * emitterTiles.x + tile.x) * ${emitterCapacity}u;

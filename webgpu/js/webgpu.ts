@@ -227,7 +227,6 @@ class GPURayScene extends GPUObjectBase {
   get blasRefits() { return this.updates.refits; }
   get blasQualityRebuilds() { return this.updates.qualityRebuilds; }
   get blasCount() { return N.rayRefit ? this.updates.live : undefined; }
-  get tlasRefit() { return this.updates.topRefit; }
 
   constructor() {
     super(N.createRayScene(), "ThreeRT scene", false);

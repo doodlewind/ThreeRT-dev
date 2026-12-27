@@ -11,6 +11,8 @@ import { directionsWGSL } from "./directions.ts";
 import type { Feature, FeatureSetup, FeatureView } from "../view/feature.ts";
 import type { EffectShader, FeatureSwitches, ViewProgram } from "../view/program.ts";
 import type { ViewRecording } from "../view/recording.ts";
+import type { QueueFrame, RayCells } from "../tracing/hit-queue.ts";
+import { hitQueueWGSL } from "../tracing/hit-queue-wgsl.ts";
 import { leavesProxy, rayOriginWGSL } from "./shadows.ts";
 import { surfaceWorld, worldBytes, worldPasses, WorldProbes, worldTraceWGSL, worldWGSL } from "./world-probes.ts";
 
@@ -33,12 +35,18 @@ const steps = [
   ["sumProbes", "probes", "probe irradiance"],
 ] as const;
 const passes = Object.fromEntries(steps.map(([name, , label]) => [name, label])) as Record<typeof steps[number][0], string>;
+/** With a queue, the hits of the rays are shaded in the order of their materials. */
+const queuedPasses = { shadeProbes: "shade probe hits", gatherProbes: "probe light" };
 const headBytes = 48;
 const slotBytes = 2 * 32 + 7 * 16 + 4 * texels * 8 + 4 * (2 + extraSamples + 9 + 2 + 3);
 // A pixel lies between the probes of four tiles, so there are two each way at least.
 const tilesOf = (width: number, height: number) => Math.max(Math.ceil(width / spacing), 2) * Math.max(Math.ceil(height / spacing), 2);
 
-const bytesOf = (width: number, height: number) => headBytes + Math.ceil(tilesOf(width, height) * 1.5) * slotBytes;
+// Half as many again can be added where the even ones miss a surface.
+const mostOf = (width: number, height: number) => Math.ceil(tilesOf(width, height) * 1.5);
+const bytesOf = (width: number, height: number) => headBytes + mostOf(width, height) * slotBytes;
+/** The probes as cells of the queue. */
+export const probeCells = (width: number, height: number): RayCells => ({ width: mostOf(width, height), height: 1, samples: texels });
 
 export class ScreenProbes implements Feature {
   /** This table and the one of the world probes, and the movement of what a ray hits. */
@@ -49,7 +57,8 @@ export class ScreenProbes implements Feature {
   }
 
   static shaders(view: ViewProgram): EffectShader[] {
-    return [{ label: "probes", code: probeRaysWGSL(view), passes: { ...passes, ...worldPasses(surfaceWorld) } }];
+    return [{ label: "probes", code: probeRaysWGSL(view),
+      passes: { ...passes, ...(view.materialBinning && queuedPasses), ...worldPasses(surfaceWorld) } }];
   }
 
   private readonly device: GPUDevice;
@@ -64,8 +73,8 @@ export class ScreenProbes implements Feature {
 
   wanted() { return true; }
 
-  allowed({ buffers, repair, limits, width, height, stats }: FeatureView, { radianceCache }: FeatureSwitches) {
-    const fits = buffers + Number(repair) + RadianceCache.tables + ScreenProbes.tables <= limits.maxStorageBuffersPerShaderStage &&
+  allowed({ buffers, limits, width, height, stats }: FeatureView, { radianceCache }: FeatureSwitches) {
+    const fits = buffers + RadianceCache.tables + ScreenProbes.tables <= limits.maxStorageBuffersPerShaderStage &&
       Math.max(worldBytes, bytesOf(width, height)) <= Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize);
     stats.screenProbesReason = !radianceCache ? "radiance-cache" : fits ? null : "storage-limit";
     return !stats.screenProbesReason;
@@ -73,7 +82,6 @@ export class ScreenProbes implements Feature {
 
   /** The tables, with what the last frame left in them. */
   begin({ graph, width, height }: ViewRecording) {
-    // Half as many again can be added where the even ones miss a surface.
     const size = bytesOf(width, height);
     if (this.buffer?.size !== size) {
       this.buffer?.destroy();
@@ -84,8 +92,8 @@ export class ScreenProbes implements Feature {
     return { probeTable: graph.import("screen probes", this.buffer), worldTable: this.world.table(graph) };
   }
 
-  record(view: ViewRecording, resources: Resources & ReturnType<ScreenProbes["begin"]>) {
-    const { graph } = view, kernels = view.kernels<typeof passes>(), tiles = tilesOf(view.width, view.height), { probeTable } = resources;
+  record(view: ViewRecording, resources: Resources & ReturnType<ScreenProbes["begin"]>, queue?: QueueFrame) {
+    const { graph } = view, kernels = view.kernels<typeof passes & typeof queuedPasses>(), tiles = tilesOf(view.width, view.height), { probeTable } = resources;
     const count = graph.import("probe count", this.indirect!);
     graph.addClear(probeTable, 0, 16);
     for (const [name, size] of steps) {
@@ -93,7 +101,13 @@ export class ScreenProbes implements Feature {
       // Indirect arguments must not alias a writable storage binding.
       if (name === "surveyProbes") graph.addBufferCopy(probeTable, 0, count, 12);
       if (name === "traceProbes") this.world.record(view, resources, visit => graph.addDispatchIndirect(visit, resources, count));
-      if (size === "probes") graph.addDispatchIndirect(kernel, resources, count);
+      if (queue && name === "traceProbes") {
+        // The second grid of the queue.
+        queue.run(1, { trace: kernel, shade: kernels.shadeProbes, light: kernels.gatherProbes }, resources, (pass, inputs, w, _, whole) => {
+          if (whole) graph.addDispatchIndirect(pass, inputs, count);
+          else graph.addDispatch(pass, inputs, w);
+        });
+      } else if (size === "probes") graph.addDispatchIndirect(kernel, resources, count);
       else graph.addDispatch(kernel, resources, size === "tiles" ? Math.ceil(tiles / 64) : size === "samples" ? Math.ceil(tiles * extraSamples / 64) : size);
     }
   }
@@ -546,9 +560,9 @@ const PROBE_LEAST_CHANCE = 0.1;
 var<workgroup> probeMoving: atomic<u32>;
 // How far a point came since the last frame.
 fn stepLength(x: vec4f, y: vec4f, z: vec4f, p: vec3f, pose: vec4f) -> f32 { return distance(p, vec3f(dot(x, pose), dot(y, pose), dot(z, pose))); }
-fn hitSpeed(p: vec3f) -> f32 {
-  if (pathSlot >= arrayLength(&movers)) { return 0.0; }
-  let row = u32(movers[pathSlot]);
+fn hitSpeed(p: vec3f, slot: u32) -> f32 {
+  if (slot >= arrayLength(&movers)) { return 0.0; }
+  let row = u32(movers[slot]);
   if (row == 0u) { return 0.0; }
   let moved = movement[row - 1u];
   return stepLength(moved.x, moved.y, moved.z, p, vec4f(p, 1));
@@ -584,10 +598,9 @@ fn probeBefore(probe: Probe, texel: u32) -> f32 {
   return probeLuminance(light);
 }
 
-@compute @workgroup_size(64)
-fn traceProbes(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
-  let probe = probeTable.slots[group.x].probes[probeNow()];
-  let lit = probe.depth > 0.0;
+// Where a ray goes: to a texel, and to which quarter of it, or with four to anywhere in it.
+struct ProbeAim { texel: u32, part: u32 }
+fn aimProbe(index: u32, probe: Probe, lit: bool, lane: u32) -> ProbeAim {
   if (lit) { probeChance[lane] = probeBefore(probe, lane); }
   workgroupBarrier();
   var total = 0.0;
@@ -597,7 +610,7 @@ fn traceProbes(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_in
   if (lit) {
     var along = probeBasis(probeDirection((vec2f(vec2u(lane % ${resolution}u, lane / ${resolution}u)) + 0.5) / ${resolution}.0));
     var chance = 0.0;
-    for (var i = 0u; i < 9u; i++) { chance += probeTable.slots[group.x].lobe[i] * along[i]; }
+    for (var i = 0u; i < 9u; i++) { chance += probeTable.slots[index].lobe[i] * along[i]; }
     chance = max(chance, 0.0);
     // Darkness alone never removes a ray.
     probeChance[lane] = max(chance * before * 64.0, select(0.0, PROBE_LEAST_CHANCE, chance >= PROBE_LEAST_CHANCE));
@@ -609,69 +622,145 @@ fn traceProbes(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_in
   }
   probeOrder[smaller] = lane;
   workgroupBarrier();
-  if (lit) {
-    // Three directions that do not matter give their rays to the one that matters most.
-    var texel = probeOrder[lane];
-    var part = 4u;
-    let merge = lane / 3u;
-    let split = 63u - lane;
-    if (merge * 3u + 2u < 63u - merge && probeChance[probeOrder[merge * 3u + 2u]] < PROBE_LEAST_CHANCE) {
-      texel = probeOrder[63u - merge];
-      part = lane % 3u + 1u;
-    } else if (split * 3u + 2u < 63u - split && probeChance[probeOrder[min(split * 3u + 2u, 63u)]] < PROBE_LEAST_CHANCE) { part = 0u; }
-    let pixel = probePixel(probe);
-    let tile = probeTile(group.x, probe);
-    let inside = progressivePoint(0u, 1u, tile, 41u);
-    let cell = vec2u(texel % ${resolution}u, texel / ${resolution}u);
-    let whole = part == 4u;
-    let at = select((vec2f(cell * 2u + vec2u(part & 1u, part >> 1u)) + inside) / 2.0, vec2f(cell) + inside, whole);
-    let d = probeDirection(at / ${resolution}.0);
-    let size = textureDimensions(depth);
-    let z = textureLoad(depth, vec2i(pixel), 0);
-    let world = unproject(vec2i(pixel), size, z);
-    let bias = receiverBias(world, probe.normal, size);
-    let origin = ${leaves ? "rayOrigin(vec2i(pixel), size, z, probe.position, probe.normal, bias)" : "probe.position + probe.normal * bias"};
-    beginPath(pixel / u32(stride), lane, false, 1.0, true);
-    pathStart = probe.position;
-    pathLevel = worldLevel(probe.position);
-    pathReach = select(0.0, worldReach(pathLevel), pathLevel < ${surfaceWorld.levels}u);
-    pathSides = DRAWN_SIDES;
-    let hit = incoming(origin, d, 1u, false);
-    if (hit.w > 0.0) {
-      let own = movementAt(textureLoad(normals, pixel, 0));
-      let speed = stepLength(own.x, own.y, own.z, probe.position, previousPose(vec2i(pixel), probe.position));
-      if (abs(hitSpeed(origin + d * hit.w) - speed) > 0.005 * max(probe.depth, 1.0)) { atomicAdd(&probeMoving, select(1u, 4u, whole)); }
-    }
-    let far = select(hit.w, select(pathBeyond, PROBE_FAR, pathBeyond <= 0.0), hit.w <= 0.0);
-    let ceiling = probeCeiling();
-    let light = limitLight(select(vec3f(0), hit.rgb, all(hit.rgb >= vec3f(0))) * select(0.25, 1.0, whole), ceiling);
-    // Spread the ray over the texels around its exact direction.
-    let coordinate = at - 0.5;
-    let chance = progressivePoint(0u, 1u, tile, 43u);
-    let near = vec2i(floor(coordinate)) + select(vec2i(1), vec2i(0), fract(coordinate) < chance);
-    let target_ = probeWrap(near, ${resolution});
-    let fixed = vec3u(light * (67108000.0 / ceiling));
-    atomicAdd(&probeGathered[target_][0], fixed.r);
-    atomicAdd(&probeGathered[target_][1], fixed.g);
-    atomicAdd(&probeGathered[target_][2], fixed.b);
-    atomicAdd(&probeGathered[target_][3], 1u);
-    // Zero is no ray yet, so store how close the hit is.
-    atomicMax(&probeGathered[target_][4], 0xffffffffu - bitcast<u32>(min(far, PROBE_FAR)));
+  // Three directions that do not matter give their rays to the one that matters most.
+  let merge = lane / 3u;
+  let split = 63u - lane;
+  if (merge * 3u + 2u < 63u - merge && probeChance[probeOrder[merge * 3u + 2u]] < PROBE_LEAST_CHANCE) {
+    return ProbeAim(probeOrder[63u - merge], lane % 3u + 1u);
   }
+  if (split * 3u + 2u < 63u - split && probeChance[probeOrder[min(split * 3u + 2u, 63u)]] < PROBE_LEAST_CHANCE) { return ProbeAim(probeOrder[lane], 0u); }
+  return ProbeAim(probeOrder[lane], 4u);
+}
+// In texels.
+fn probeSpot(aim: ProbeAim, tile: vec2u) -> vec2f {
+  let inside = progressivePoint(0u, 1u, tile, 41u);
+  let cell = vec2u(aim.texel % ${resolution}u, aim.texel / ${resolution}u);
+  return select((vec2f(cell * 2u + vec2u(aim.part & 1u, aim.part >> 1u)) + inside) / 2.0, vec2f(cell) + inside, aim.part == 4u);
+}
+fn probeOrigin(probe: Probe) -> vec3f {
+  let pixel = vec2i(probePixel(probe));
+  let size = textureDimensions(depth);
+  let z = textureLoad(depth, pixel, 0);
+  let bias = receiverBias(unproject(pixel, size, z), probe.normal, size);
+  return ${leaves ? "rayOrigin(pixel, size, z, probe.position, probe.normal, bias)" : "probe.position + probe.normal * bias"};
+}
+fn beginProbe(probe: Probe, ray: u32) {
+  beginPath(probePixel(probe) / u32(stride), ray, false, 1.0, true);
+  pathStart = probe.position;
+  pathLevel = worldLevel(probe.position);
+  pathReach = select(0.0, worldReach(pathLevel), pathLevel < ${surfaceWorld.levels}u);
+  pathSides = DRAWN_SIDES;
+}
+// How far a ray went that met nothing.
+fn probeEnd() -> f32 { return select(pathBeyond, PROBE_FAR, pathBeyond <= 0.0); }
+// Whether a hit moves against the probe.
+fn probeMoves(probe: Probe, p: vec3f, slot: u32) -> bool {
+  let pixel = vec2i(probePixel(probe));
+  let own = movementAt(textureLoad(normals, pixel, 0));
+  let speed = stepLength(own.x, own.y, own.z, probe.position, previousPose(pixel, probe.position));
+  return abs(hitSpeed(p, slot) - speed) > 0.005 * max(probe.depth, 1.0);
+}
+// Spreads a ray over the texels around its exact direction.
+fn gatherProbe(aim: ProbeAim, at: vec2f, tile: vec2u, hit: vec4f, moves: bool) {
+  let whole = aim.part == 4u;
+  if (moves) { atomicAdd(&probeMoving, select(1u, 4u, whole)); }
+  let ceiling = probeCeiling();
+  let light = limitLight(select(vec3f(0), hit.rgb, all(hit.rgb >= vec3f(0))) * select(0.25, 1.0, whole), ceiling);
+  let coordinate = at - 0.5;
+  let chance = progressivePoint(0u, 1u, tile, 43u);
+  let near = vec2i(floor(coordinate)) + select(vec2i(1), vec2i(0), fract(coordinate) < chance);
+  let target_ = probeWrap(near, ${resolution});
+  let fixed = vec3u(light * (67108000.0 / ceiling));
+  atomicAdd(&probeGathered[target_][0], fixed.r);
+  atomicAdd(&probeGathered[target_][1], fixed.g);
+  atomicAdd(&probeGathered[target_][2], fixed.b);
+  atomicAdd(&probeGathered[target_][3], 1u);
+  // Zero is no ray yet, so store how close the hit is.
+  atomicMax(&probeGathered[target_][4], 0xffffffffu - bitcast<u32>(min(hit.w, PROBE_FAR)));
+}
+fn keepProbe(index: u32, lane: u32) {
   workgroupBarrier();
   var result = vec4f(0, 0, 0, -1);
   if (atomicLoad(&probeGathered[lane][3]) > 0u) {
     let sum = vec3f(vec3u(atomicLoad(&probeGathered[lane][0]), atomicLoad(&probeGathered[lane][1]), atomicLoad(&probeGathered[lane][2])));
     result = vec4f(sum * (probeCeiling() / 67108000.0), bitcast<f32>(0xffffffffu - atomicLoad(&probeGathered[lane][4])));
   }
-  probeTable.slots[group.x].traced[lane] = pack(result);
-  if (lane == 0u) { probeTable.slots[group.x].moving = f32(atomicLoad(&probeMoving)) / 256.0; }
+  probeTable.slots[index].traced[lane] = pack(result);
+  if (lane == 0u) { probeTable.slots[index].moving = f32(atomicLoad(&probeMoving)) / 256.0; }
+}
+`;
+
+const inlineWGSL = /* wgsl */ `
+@compute @workgroup_size(64)
+fn traceProbes(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
+  let probe = probeTable.slots[group.x].probes[probeNow()];
+  let lit = probe.depth > 0.0;
+  let aim = aimProbe(group.x, probe, lit, lane);
+  if (lit) {
+    let tile = probeTile(group.x, probe);
+    let at = probeSpot(aim, tile);
+    let d = probeDirection(at / ${resolution}.0);
+    let origin = probeOrigin(probe);
+    beginProbe(probe, lane);
+    let hit = incoming(origin, d, 1u, false);
+    let found = hit.w > 0.0;
+    gatherProbe(aim, at, tile, vec4f(hit.rgb, select(probeEnd(), hit.w, found)), found && probeMoves(probe, origin + d * hit.w, pathSlot));
+  }
+  keepProbe(group.x, lane);
+}
+`;
+
+// The same in three passes. Every probe is a cell of the queue. What the first pass knows of a ray waits for the last
+// one in place of its light.
+const queuedWGSL = (view: ViewProgram) => /* wgsl */ `
+${hitQueueWGSL("shadeProbes", !!view.coverage, true)}
+fn cellStride() -> u32 { return ${texels + 1}u; }
+fn startPath(address: u32, mirror: bool, spread: f32, leads: bool) {
+  beginProbe(probeTable.slots[cellOf(address).x].probes[probeNow()], address % cellStride() - 1u);
+}
+fn missLight(d: vec3f) -> vec4f {
+  let light = farLight(d, 0u, pathEnd() < params.secondaryDistance);
+  return vec4f(light, probeEnd());
+}
+fn pathSegments(mirror: bool) -> u32 { return 1u; }
+fn finishPath(address: u32, origin: vec3f, light: vec3f, spread: f32, vote: f32) {}
+fn probeLit(index: u32, probe: Probe) -> bool { return index < probeTable.views[probeNow()].count && probe.depth > 0.0; }
+
+@compute @workgroup_size(64)
+fn traceProbes(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
+  // The last tile can be narrower than the others.
+  if (group.x >= rayTile.z) { return; }
+  let index = rayTile.x + group.x;
+  let probe = probeTable.slots[index].probes[probeNow()];
+  let lit = probeLit(index, probe);
+  let aim = aimProbe(index, probe, lit, lane);
+  if (!lit) { return; }
+  let d = probeDirection(probeSpot(aim, probeTile(index, probe)) / ${resolution}.0);
+  let origin = probeOrigin(probe);
+  let cell = vec2u(index, 0u);
+  if (lane == 0u) { keepLight(cellAddress(cell), vec4f(origin, 0.0)); }
+  let first = traceHit(origin, d, sampleAddress(cell, lane), false, 1.0, true, 0.0);
+  let moves = first.t > 0.0 && probeMoves(probe, origin + d * first.t, first.slot);
+  probeTable.slots[index].traced[lane] = vec2u(aim.texel | (aim.part << 8u), select(0u, 1u, moves));
+}
+@compute @workgroup_size(64)
+fn gatherProbes(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
+  if (group.x >= rayTile.z) { return; }
+  let index = rayTile.x + group.x;
+  let probe = probeTable.slots[index].probes[probeNow()];
+  if (probeLit(index, probe)) {
+    let note = probeTable.slots[index].traced[lane];
+    let aim = ProbeAim(note.x & 0xffu, note.x >> 8u);
+    let tile = probeTile(index, probe);
+    gatherProbe(aim, probeSpot(aim, tile), tile, rayLight(sampleAddress(vec2u(index, 0u), lane)), note.y != 0u);
+  }
+  keepProbe(index, lane);
 }
 `;
 
 /** The probes on the screen and in the world: where they stand, their rays, and what they share of their light. */
 const probeRaysWGSL = (view: ViewProgram) => /* wgsl */ `
-${raysWGSL(view.paths!("probes"), shadowQuery(!!view.coverage, view.tinted))}
+${raysWGSL(view.paths!("probes", view.materialBinning), shadowQuery(!!view.coverage, view.tinted))}
 ${pixelsWGSL(view)}
 ${lightPastWGSL}
 ${previousPoseWGSL(view.deformed)}
@@ -686,6 +775,7 @@ ${worldTraceWGSL(surfaceWorld)}
 ${passesWGSL}
 ${leavesProxy(view) ? rayOriginWGSL(true, view.proxyTolerance) : ""}
 ${traceWGSL(leavesProxy(view))}
+${view.materialBinning ? queuedWGSL(view) : inlineWGSL}
 `;
 
 /** How much this frame counts in the light of the probes. */

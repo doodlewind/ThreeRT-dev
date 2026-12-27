@@ -34,8 +34,8 @@ export interface HybridOptions {
   /** Keep rendering during background compilation. Compatible surfaces
    * can still be traced. Explicit compileAsync waits for the full view. */
   backgroundCompile?: boolean;
-  /** Group secondary hits by material before shading. Automatically selected
-   * for diverse, texture-heavy programs with mixed coverage. */
+  /** Trace the rays in one pass, then shade the hits that need it in another, sorted by material. On by default
+   * with the radiance cache, and without it once a material has a program of its own. */
   materialBinning?: boolean;
   /** Total scratch budget in MiB per pass, including instance transforms.
    * Defaults to 64. Smaller budgets split the work or select inline tracing. */
@@ -127,8 +127,6 @@ export interface HybridOptions {
   shadowRayScale?: 1 | 0.5;
   diffuseRayScale?: 1 | 0.5;
   reflectionRayScale?: 1 | 0.5;
-  /** Re-trace missing half-resolution receivers using a GPU work list. */
-  coverageRepair?: boolean;
   /** Diffuse samples per receiver. Defaults to zero in the low-level pass.
    * Traced light replaces all of the receiver's indirect diffuse light,
    * including the environment, ambient and hemisphere lights. */
@@ -207,7 +205,7 @@ export interface HybridStats {
   /** How the visibility compute pipelines for this draw were obtained. */
   pipelineSource: PipelineSource | null;
   materialBinning: boolean;
-  materialBinningReason: "inline" | "reflection-mode" | "counters" | "media" | "coverage-repair" | "thin-reflections" | "dispersion" | "limits" | "budget" | null;
+  materialBinningReason: "inline" | "reflection-mode" | "counters" | "media" | "dispersion" | "limits" | "budget" | null;
   materialBinTiles: number;
   materialBinBytes: number;
   active: boolean;
@@ -276,8 +274,6 @@ export interface HybridStats {
   /** Chunks standing in for static meshes in the ray scene. */
   rayChunks: number;
   tlasBuilt: boolean;
-  /** True for an in-place TLAS update, false for a full build or no work. */
-  tlasRefit: boolean;
   triangles: number;
   materialGroups: number;
   maskedGroups: number;
@@ -342,8 +338,6 @@ export interface HybridStats {
   historyFrames: number;
   /** Regions around what moved in the latest frame. */
   localMotionRegions: number;
-  /** GPU bytes reserved for sparse ray coverage. Zero when disabled or unavailable. */
-  coverageRepairBytes: number;
   /** GPU storage for emissive geometry and reflection sampling feedback. */
   reflectionEmitterBytes: number;
   movingInstances: number;
@@ -413,7 +407,6 @@ export const emptyStats = (): HybridStats => ({
   denoiser: "off",
   historyFrames: 0,
   localMotionRegions: 0,
-  coverageRepairBytes: 0,
   reflectionEmitterBytes: 0,
   movingInstances: 0,
   motionUploadBytes: 0,
@@ -450,7 +443,6 @@ export const emptyStats = (): HybridStats => ({
   visibleTriangles: false,
   rayChunks: 0,
   tlasBuilt: false,
-  tlasRefit: false,
   triangles: 0,
   materialGroups: 0,
   maskedGroups: 0,

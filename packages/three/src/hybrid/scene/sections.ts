@@ -1,6 +1,6 @@
 import * as THREE from "three/webgpu";
 import { instanceMorphIssue } from "./instance-vertices.ts";
-import { stored } from "./attributes.ts";
+import { drawInstances, stored } from "./attributes.ts";
 import { customBlendCode } from "./blend.ts";
 import { effectSettings } from "./effects.ts";
 import type { Decal } from "./decals.ts";
@@ -155,6 +155,8 @@ export function blendLayer(object: THREE.Object3D, material: THREE.Material, pro
   // A ray has a single coverage sample. Keep the sprite's opacity and
   // alpha test at that sample. MSAA smoothing belongs to the camera pass.
   if (m.alphaToCoverage && !proxy && !(object instanceof THREE.Mesh)) return;
+  // Blended copies that a vertexNode places are particles, a million of them in a cloud of splats.
+  if (m.vertexNode && !proxy && object instanceof THREE.Mesh && drawInstances(object) > 1 && !effectSettings(object,m,world)) return;
   // Three premultiplies the output itself, then switches the source
   // factor to One. Here the hit still contains straight radiance.
   const normal = m.opacityNode || m.colorNode || m.fragmentNode || m.outputNode ? "node" : "normal";
@@ -172,10 +174,11 @@ export function blendLayer(object: THREE.Object3D, material: THREE.Material, pro
 }
 
 export function materialIssue(material: THREE.Material, bounce: boolean, decal?: Decal, preparedPosition = false,
-    layer?: BlendLayer, billboard = false) {
+    layer?: BlendLayer) {
   const m = material as Surface;
   if (m.positionNode && !preparedPosition) return "positionNode";
-  if (m.vertexNode && !billboard) return "vertexNode";
+  // Back faces that a vertexNode places are a sky or the outline around another mesh, whose rays would start inside it.
+  if (m.vertexNode && (!preparedPosition || m.side === THREE.BackSide)) return "vertexNode";
   if (m.geometryNode) return "geometryNode";
   if (m.depthNode) return "depthNode";
   if (m.displacementMap && !preparedPosition) return "displacementMap";

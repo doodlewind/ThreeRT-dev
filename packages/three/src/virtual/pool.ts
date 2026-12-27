@@ -78,6 +78,39 @@ export class Ranges {
     this.free += count;
   }
 
+  /** Which free ranges, one after the other, to join for a piece of `count` units by moving as few as possible of those
+   *  between them. `between` says how many units lie from one place to another, all of which can move, or -1. */
+  cheapest(count: number, between: (from: number, to: number) => number): { first: number; last: number; units: number } | undefined {
+    const { starts, sizes } = this;
+    let best: { first: number; last: number; units: number } | undefined;
+    // Grows at its end until it is long enough, and then lets go of its beginning. It starts anew behind what cannot move.
+    for (let first = 0, last = 0, room = 0, units = 0, k = 0; k < starts.length; k++) {
+      if (k > first) {
+        const n = between(starts[k - 1] + sizes[k - 1], starts[k]);
+        if (n < 0) { first = k; room = units = 0; } else units += n;
+      }
+      room += sizes[k];
+      last = k;
+      while (first < last && room - sizes[first] >= count) {
+        room -= sizes[first];
+        units -= starts[first + 1] - starts[first] - sizes[first];
+        first++;
+      }
+      if (room >= count && (!best || units < best.units)) best = { first, last, units };
+    }
+    return best;
+  }
+  /** Where a free range begins, and where it ends. */
+  start(k: number) { return this.starts[k]; }
+  end(k: number) { return this.starts[k] + this.sizes[k]; }
+  /** Takes the free ranges `first` to `last`, and says how many units they had. */
+  close(first: number, last: number) {
+    this.starts.splice(first, last - first + 1);
+    const units = this.sizes.splice(first, last - first + 1).reduce((a, b) => a + b, 0);
+    this.free -= units;
+    return units;
+  }
+
   /** The longest range that is free. */
   get longest() { return this.sizes.reduce((a, b) => Math.max(a, b), 0); }
 }
@@ -137,11 +170,12 @@ export class VirtualPool {
     this.device.queue.writeBuffer(this.index.buffer, cluster * CLUSTER_TRIANGLES * 12, index as Uint32Array<ArrayBuffer>, from, count);
   }
 
-  /** Copies the triangles of `count` clusters to another place, in the order of the queue. */
-  moveTriangles(from: number, to: number, count: number) {
+  /** Copies the triangles of `count` clusters to another place, in the order of the queue. To a place before their own
+   *  they can move by less than their length. */
+  moveTriangles(...moves: { from: number; to: number; count: number }[]) {
     const per = CLUSTER_TRIANGLES * 12, room = 8192, encoder = this.device.createCommandEncoder({ label: "ThreeRT virtual triangles" });
     this.between ??= this.device.createBuffer({ label: "ThreeRT virtual triangles on their way", size: room * per, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
-    for (let i = 0; i < count; i += room) {
+    for (const { from, to, count } of moves) for (let i = 0; i < count; i += room) {
       const bytes = Math.min(room, count - i) * per;
       encoder.copyBufferToBuffer(this.index.buffer, (from + i) * per, this.between, 0, bytes);
       encoder.copyBufferToBuffer(this.between, 0, this.index.buffer, (to + i) * per, bytes);

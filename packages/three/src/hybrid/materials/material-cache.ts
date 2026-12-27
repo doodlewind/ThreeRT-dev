@@ -85,6 +85,7 @@ function snapshot(material: Surface, footprint: boolean | "rgb") {
     material.setupLightingModel !== proto.setupLightingModel ||
     material.setupLighting !== proto.setupLighting ||
     material.positionNode ||
+    material.vertexNode ||
     material.castShadowPositionNode
   )
     return;

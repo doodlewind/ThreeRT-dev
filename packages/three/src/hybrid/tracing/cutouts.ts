@@ -4,15 +4,38 @@
 // solid surfaces with the fixed-function test alone and note the ray cells where
 // a cut-out is in the way of the light. A second, indirect dispatch with the full
 // test then writes those again.
+/// <reference types="@webgpu/types" />
+import type { Handle, RenderGraph, Resources } from "../graph/graph.ts";
+import type { Kernel } from "../graph/shader.ts";
 import { lampDistanceWGSL } from "../materials/alpha.ts";
-import { coverageWGSL } from "./coverage.ts";
 
 /** An instance with cut-out casters, in a scene traced without indirect light: there the bit is free. */
 export const cutoutMask = 16;
 
+export const cutoutCellsWGSL = /* wgsl */ `
+struct CutoutCells {
+  groupsX: atomic<u32>, groupsY: atomic<u32>, count: atomic<u32>,
+  cells: array<u32>,
+}
+@group(0) var<storage,read_write> cutoutCells: CutoutCells;
+
+fn testAgain(cell: vec2u, width: u32) {
+  let index = atomicAdd(&cutoutCells.count, 1u);
+  if (index >= arrayLength(&cutoutCells.cells)) { return; }
+  cutoutCells.cells[index] = cell.y * width + cell.x;
+  // One 8x8 workgroup per 64 cells. Keep both dimensions below
+  // the WebGPU limit even for more than 4 million cells in a frame.
+  if ((index & 63u) == 0u) {
+    let group = index / 64u;
+    atomicMax(&cutoutCells.groupsX, min(group + 1u, 256u));
+    atomicMax(&cutoutCells.groupsY, group / 256u + 1u);
+  }
+}
+`;
+
 export const findCutoutsWGSL = /* wgsl */ `
 ${lampDistanceWGSL}
-${coverageWGSL}
+${cutoutCellsWGSL}
 var<private> cutoutMet: bool;
 fn lightVisibility(origin: vec3f, direction: vec3f, distance: f32, casterMask: u32) -> vec3f {
   var query: ray_query;
@@ -29,12 +52,54 @@ fn lightVisibility(origin: vec3f, direction: vec3f, distance: f32, casterMask: u
 }
 `;
 
-export const requestCutoutsWGSL = "if (cutoutMet) { requestCoverage(vec2i(id.xy), textureDimensions(visibility)); }";
+export const requestCutoutsWGSL = "if (cutoutMet) { testAgain(id.xy, textureDimensions(visibility).x); }";
 
 export const cutoutStartWGSL = /* wgsl */ `
-  let index = coverageIndex(thread);
-  if (index >= min(atomicLoad(&coverageList.count), arrayLength(&coverageList.pixels))) { return; }
-  let cell = coverageList.pixels[index];
+  let index = (thread.x / 8u + 256u * (thread.y / 8u)) * 64u + thread.x % 8u + (thread.y % 8u) * 8u;
+  if (index >= min(atomicLoad(&cutoutCells.count), arrayLength(&cutoutCells.cells))) { return; }
+  let cell = cutoutCells.cells[index];
   let width = textureDimensions(visibility).x;
   let id = vec3u(cell % width, cell / width, 0u);
   let pixel = sourcePixel(vec2i(id.xy), size);`;
+
+/** The cells that the second dispatch tests again. */
+export class CutoutCells {
+  private readonly device: GPUDevice;
+  private list?: GPUBuffer;
+  private args?: GPUBuffer;
+
+  constructor(device: GPUDevice) {
+    this.device = device;
+  }
+
+  /** The empty list, for the pass that finds them. */
+  begin(graph: RenderGraph, width: number, height: number) {
+    const { device } = this, { limits } = device;
+    const size = Math.min((width * height + 3) * 4, limits.maxStorageBufferBindingSize, limits.maxBufferSize);
+    if (this.list?.size !== size) {
+      this.list?.destroy();
+      this.list = device.createBuffer({ label: "Cells behind cut-outs", size,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+    }
+    if (!this.args) {
+      this.args = device.createBuffer({ label: "Cut-out dispatch", size: 12, usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST });
+      device.queue.writeBuffer(this.args, 0, new Uint32Array([0, 0, 1]));
+    }
+    const list = graph.import("cells behind cut-outs", this.list);
+    graph.addClear(list, 0, 12);
+    return list;
+  }
+
+  trace(graph: RenderGraph, list: Handle<GPUBuffer>, resources: Resources, kernel: Kernel) {
+    // Argument buffers may not alias read/write storage in the same pass.
+    const args = graph.import("cut-out dispatch", this.args!);
+    graph.addBufferCopy(list, 0, args, 8);
+    graph.addDispatchIndirect(kernel, resources, args);
+  }
+
+  dispose() {
+    this.list?.destroy();
+    this.args?.destroy();
+    this.list = this.args = undefined;
+  }
+}

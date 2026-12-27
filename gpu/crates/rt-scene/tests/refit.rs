@@ -217,7 +217,7 @@ fn pose_refits_move_real_hits_and_sparse_tlas_edits_recover() {
     let mut t = RayScene::new(d, 32, Flags::ALLOW_UPDATE | Flags::PREFER_FAST_TRACE);
     t.place(0, m.handle(), WORLD, 7, 1, Faces::Both);
     g.queue
-        .submit([encode(&g, &m, &v, 12, Build, Some((&t, t.top_mode(false))))]);
+        .submit([encode(&g, &m, &v, 12, Build, Some((&t, Build)))]);
     assert_eq!(hits(&g, &t), [7, 0, 0, 0]);
     move_vertices(&g, &v, 1.);
     g.queue
@@ -226,7 +226,7 @@ fn pose_refits_move_real_hits_and_sparse_tlas_edits_recover() {
     let mut x = WORLD;
     x[3] = 1.;
     t.update(0, x, None);
-    g.queue.submit([top_only(&g, &t, t.top_mode(true))]);
+    g.queue.submit([top_only(&g, &t, Update)]);
     assert_eq!(hits(&g, &t), [0, 0, 7, 0]);
     t.update(0, x, Some(0));
     g.queue.submit([top_only(&g, &t, Update)]);

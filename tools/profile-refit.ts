@@ -6,6 +6,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { build } from "esbuild";
 import { verifyRefit, type Frame } from "./refit-checks.ts";
+import { rayPasses } from "./ray-passes.ts";
 
 function option(name:string, fallback:string) {
   const i=process.argv.indexOf("--"+name);
@@ -21,12 +22,12 @@ const counts=option("counts","10,50,100").split(",").map(Number);
 const warm=Number(option("warmup","48")), measure=Number(option("frames","180"));
 const trials=Number(option("trials","3")), frames=scenario==="events"?76:warm+measure+1;
 const kinds=option("profiles","bench,cpu-profile,gpu-profile").split(",");
-const modes=option("modes","build,blas,all").split(",");
+const modes=option("modes","build,blas").split(",");
 assert.ok(["cruise","strain","events"].includes(scenario));
 assert.ok(counts.every(n=>Number.isSafeInteger(n)&&n>=3));
 assert.ok([warm,measure,trials].every(n=>Number.isSafeInteger(n)&&n>=1));
 assert.ok(kinds.every(k=>["bench","cpu-profile","gpu-profile"].includes(k)));
-assert.ok(modes.every(k=>["build","blas","all"].includes(k)));
+assert.ok(modes.every(k=>["build","blas"].includes(k)));
 mkdirSync(dir,{recursive:true});
 type Pass = {kind:string;labels:string[];ns:number};
 type DevicePoint = {frame:number;ns:number|null;batches:number;passes:Pass[]};
@@ -44,8 +45,7 @@ function host(s:HostPoint) {
 }
 function device(s:DevicePoint) {
   const sum=(name:string)=>s.passes.reduce((t,p)=>t+(p.kind===name || p.labels.some(l=>l.startsWith(name))?p.ns:0),0)/1e6;
-  const rays=["ThreeRT shadows","ThreeRT occlusion","ThreeRT indirect light"];
-  const traces=s.passes.filter(p=>rays.some(l=>p.labels.includes(l)));
+  const traces=s.passes.filter(p=>rayPasses.some(l=>p.labels.includes("ThreeRT "+l)));
   assert.ok(traces.length,"Missing ray passes at frame "+s.frame);
   assert.ok(s.ns!=null && s.ns>0,"Incomplete GPU interval at frame "+s.frame+" after "+s.batches+" batches");
   return {queue:s.ns/1e6,skin:sum("tslv_"),faces:sum("ThreeRT deformed faces"),blas:sum("blas"),

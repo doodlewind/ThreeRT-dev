@@ -71,13 +71,6 @@ test("desktop can build the Vulkan FSR runtime and select the SDK upscaler", () 
   assert.deepEqual(desktopArgs(parseArgs(["build", "desktop", ...sdk])), sdk);
 });
 
-test("half-rate coverage repair stays optional and accepts no value", () => {
-  const opts=["build","desktop","--renderer","hybrid"];
-  assert.deepEqual(desktopArgs(parseArgs(opts)),["--renderer","hybrid"]);
-  assert.deepEqual(desktopArgs(parseArgs([...opts,"--coverage-repair"])),["--renderer","hybrid","--coverage-repair"]);
-  assert.throws(()=>desktopArgs(parseArgs([...opts,"--coverage-repair=no"])),/takes no value/);
-});
-
 test("prewarming is opt-in and cannot consume the application path", () => {
   const opts = ["build","game.ts","--renderer","hybrid"];
   assert.ok(!desktopArgs(parseArgs(opts)).includes("--prewarm"));
@@ -259,11 +252,11 @@ test("projects for the desktop clients describe a hybrid renderer, a web page an
   const root = project({ "web/main.ts": "", "web/page.html": "", "web/scene/a.bin": "", "poster.webp": "" });
   const problems = (extra: Record<string, unknown>) => validateManifest({ name: "G", id: "com.example.g", version: "1", build: 1, entry: "web/main.ts", input, ...extra }, root);
   assert.deepEqual(problems({ description: "A street.", root: "web", html: "web/page.html", assets: "web/scene", renderer: "hybrid",
-    hybrid: { quality: "medium", renderScale: 0.75, maxShadowLights: 11, diffuseBounces: 2, coverageRepair: true, prewarm: false }, poster: "poster.webp", web: "https://example.com/play/", package: "https://example.com/threert/" }), []);
+    hybrid: { quality: "medium", renderScale: 0.75, maxShadowLights: 11, diffuseBounces: 2, prewarm: false }, poster: "poster.webp", web: "https://example.com/play/", package: "https://example.com/threert/" }), []);
   assert.match(problems({ renderer: "webgl2" }).join(), /renderer/);
   assert.match(problems({ hybrid: { quality: "medium" } }).join(), /hybrid/);
   assert.match(problems({ renderer: "hybrid", hybrid: { sparkle: 1 } }).join(), /hybrid\.sparkle/);
-  for (const key of ["coverageRepair", "prewarm"]) {
+  for (const key of ["reflections", "prewarm"]) {
     for (const value of [1, "true", null]) {
       assert.ok(problems({ renderer: "hybrid", hybrid: { [key]: value } }).includes(`hybrid.${key} must be a boolean`));
     }

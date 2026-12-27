@@ -57,6 +57,29 @@ test("Ranges never overlap in long use", () => {
   }
 });
 
+test("Free pieces are joined where the fewest units lie between them, and never over what has to stay", () => {
+  const next = dice(23); let found = 0, none = 0;
+  for (let round = 0; round < 400; round++) {
+    const size = 400, r = new Ranges(size), held: { at: number; count: number }[] = [], stays = new Set<number>();
+    for (let n = 1 + Math.floor(next() * 40), at = r.take(n); at >= 0; n = 1 + Math.floor(next() * 40), at = r.take(n)) held.push({ at, count: n });
+    if (r.free) { const count = r.free; held.push({ at: r.take(count), count }); }
+    const holes: { at: number; count: number }[] = [];
+    for (const h of held) if (next() < 0.4) { r.give(h.at, h.count); const last = holes.at(-1); if (last && last.at + last.count === h.at) last.count += h.count; else holes.push({ ...h }); } else if (next() < 0.15) stays.add(h.at);
+    const between = (from: number, to: number) => { for (const at of stays) if (at >= from && at < to) return -1; return to - from; }, need = 1 + Math.floor(next() * 120);
+    let least = Infinity;
+    for (let i = 0; i < holes.length; i++) for (let j = i, room = 0, units = 0; j < holes.length; j++) {
+      if (j > i) { const n = between(holes[j - 1].at + holes[j - 1].count, holes[j].at); if (n < 0) break; units += n; }
+      room += holes[j].count; if (room >= need) { least = Math.min(least, units); break; }
+    }
+    const got = r.cheapest(need, between);
+    if (!got) { assert.equal(least, Infinity); none++; continue; }
+    assert.equal(got.units, least); found++;
+    const free = r.free, units = r.close(got.first, got.last);
+    assert.ok(units >= need); assert.equal(r.free, free - units);
+  }
+  assert.ok(found > 50 && none > 5, `${found} found, ${none} not`);
+});
+
 test("A vertex is found in the range that holds it", () => {
   const ranges = [{ at: 500, count: 10 }, { at: 0, count: 3 }, { at: 90, count: 20 }], place = placer(ranges), all = ranges.flatMap(r => Array.from({ length: r.count }, (_, i) => r.at + i));
   for (const v of [0, 9, 10, 12, 13, 32, 5, 11, 0]) assert.equal(place(v), all[v]);

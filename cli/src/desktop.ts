@@ -9,7 +9,7 @@ import type { Args } from "../threert.ts";
 import { hybridValueFlags } from "./hybrid-flags.ts";
 
 export const desktopValueFlags = ["bundler", ...Object.keys(hybridValueFlags), "analyze-frame", "analyze-frames"];
-const toggles = ["coverage-repair", "prewarm", "with-dlss", "with-fsr", "with-oidn", "debug", "js-only", "analyze"];
+const toggles = ["prewarm", "with-dlss", "with-fsr", "with-oidn", "debug", "js-only", "analyze"];
 
 export function desktopArgs({ flags, _ }: Args) {
   const source = _[1] && /\.(?:[cm]?[jt]sx?|html?)$/i.test(_[1]) ? _[1] : undefined;

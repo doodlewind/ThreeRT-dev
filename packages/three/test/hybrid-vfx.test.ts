@@ -45,7 +45,7 @@ test("coverage and blend mode of a billboard stay independent of ordinary mesh p
   m.opacityNode=shapeCircle();
   assert.equal(blendLayer(o,m),undefined);
   assert.equal(blendLayer(o,m,true),"node");
-  assert.equal(materialIssue(m,true,undefined,true,"node",true),undefined);
+  assert.equal(materialIssue(m,true,undefined,true,"node"),undefined);
   assert.ok(ok(compileParticles(o,m)).program.used.includes("opacityNode"));
   m.alphaToCoverage=false;
   m.blending=T.AdditiveBlending;

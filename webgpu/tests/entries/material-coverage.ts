@@ -1,7 +1,7 @@
 // A plain r188 application for testing the desktop conversion and report.
 // Each band exercises a distinct coverage status without any renderer hooks.
 import * as T from "three/webgpu";
-import { attribute, float, instanceIndex, modelViewPosition, positionGeometry, screenUV, vec3 } from "three/tsl";
+import { attribute, float, instanceIndex, positionGeometry, screenUV, vec2, vec3, vec4 } from "three/tsl";
 
 const renderer = new T.WebGPURenderer();
 await renderer.init();
@@ -14,12 +14,11 @@ camera.position.z = 5;
 const emit = new T.MeshPhysicalNodeMaterial({ clearcoat: 0.3, roughness: 0.5 });
 emit.emissiveNode = vec3(screenUV,0);
 emit.roughnessNode = float(0.3);
-// Per-copy offsets are now supported. Only the camera-space variant
-// must stay on the raster path when no view-independent BLAS is possible.
 const paint = new T.MeshStandardNodeMaterial();
 paint.positionNode = positionGeometry.add(attribute("offset","vec3").mul(float(instanceIndex).add(1)));
 const warp = new T.MeshStandardNodeMaterial();
-warp.positionNode = positionGeometry.add(attribute("offset","vec3").mul(modelViewPosition.z));
+// Straight to the screen, without the projection of the camera. This has no place in the world for a ray to meet.
+warp.vertexNode = vec4(positionGeometry.xy.add(vec2(2,0)).div(vec2(5,2.9)),0.5,1);
 const overlay = new T.MeshBasicMaterial({ transparent: true, depthWrite: false });
 overlay.userData.threeRTComposite = true;
 const materials = [

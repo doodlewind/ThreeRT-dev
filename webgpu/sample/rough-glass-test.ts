@@ -38,7 +38,9 @@ async function main() {
     return (x: number, y: number) => T.DataUtils.fromHalfFloat(pixels[(y * stride + x) * 4 + 1]!);
   };
   const setup = (options: HybridOptions) => createHybridPass(renderer, { shadows: false, aoSamples: 0, diffuseSamples: 1, reflectionSamples: 1, ...options });
-  const plain = setup({ denoiser: "off", upscaler: "off" });
+  const plain = setup({ denoiser: "off", upscaler: "off", materialBinning: false });
+  // Here the hits wait in a queue, in a run of its own for the glass.
+  const queued = setup({ denoiser: "off", upscaler: "off", materialBinning: true });
   // The provider gets the reflection of the pane in the picture, with a ray for every pixel whatever the scale asks for.
   const joint = withCopyingProvider(renderer, target, () => "dlss-rr", () => setup({ rayScale: 0.5, denoiser: "dlss-rr", renderScale: 1 }));
   // A thin bar in front of the glass parts it in two. Only the camera sees it, the glass looks through its back.
@@ -46,7 +48,7 @@ async function main() {
   bar.position.set(0.24, 0, 0.004);
   scene.add(bar);
   // Straight on, and turned so that its edges cross the rows of pixels.
-  for (const [turn, parted, pass] of [[0, false, plain], [0.06, false, plain], [0, true, plain], [0.06, false, joint]] as const) {
+  for (const [turn, parted, pass] of [[0, false, plain], [0.06, false, plain], [0, true, plain], [0, true, queued], [0.06, false, joint]] as const) {
     pane.rotation.z = turn;
     bar.visible = parted;
     for (let i = 0; i < 3; i++) {
@@ -56,6 +58,7 @@ async function main() {
       renderer.setRenderTarget(null);
     }
     if (!pass.stats.active || !pass.stats.thinReflections) throw Error("no traced glass " + pass.stats.rasterReason);
+    if (pass.stats.materialBinning !== (pass !== plain)) throw Error("wrong queue " + pass.stats.materialBinningReason);
     if (pass === joint && pass.stats.denoiser !== "dlss-rr") throw Error("no joint provider " + pass.stats.reconstructionFallback);
     const light = await read();
     let sum = 0, count = 0, worst = 0;

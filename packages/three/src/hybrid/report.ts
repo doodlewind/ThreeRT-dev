@@ -44,7 +44,6 @@ export function reportBuilds(stats: HybridStats, rays: RayScene, builds: number)
   stats.blasQualityRebuilds = rays.blasQualityRebuilds ?? 0;
   stats.blasRebuilds = stats.blasBuilds - stats.blasRefits;
   stats.blasReused = (rays.blasCount ?? stats.blasBuilds) - stats.blasBuilds;
-  stats.tlasRefit = rays.tlasRefit ?? false;
   stats.instanceUpdates = rays.changes;
   stats.tlasBuilt = builds >= 0 && rays.blasCount !== 0;
 }

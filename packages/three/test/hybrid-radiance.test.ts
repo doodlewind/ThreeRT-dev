@@ -22,13 +22,12 @@ test("the cache needs a history, a free binding and space for the whole table", 
   } as GPUSupportedLimits;
   const reason = (view: Partial<FeatureView>) => {
     const stats = emptyStats();
-    const on = cache.allowed({ denoiser: "temporal", buffers: 7, repair: false, limits, stats, ...view } as FeatureView);
+    const on = cache.allowed({ denoiser: "temporal", buffers: 7, limits, stats, ...view } as FeatureView);
     assert.equal(on, !stats.radianceCacheReason);
     return stats.radianceCacheReason;
   };
   assert.equal(reason({}), null);
   assert.equal(reason({ buffers: 8 }), "storage-limit");
-  assert.equal(reason({ repair: true }), "storage-limit");
   for (const key of ["maxStorageBufferBindingSize", "maxBufferSize"] as const) {
     assert.equal(reason({ limits: { ...limits, [key]: radianceBytes - 1 } }), "storage-limit");
   }

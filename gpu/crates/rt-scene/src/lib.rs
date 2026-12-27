@@ -17,14 +17,12 @@ pub enum UpdatePolicy {
     #[default]
     Rebuild,
     Blas,
-    BlasAndTlas,
 }
 
 impl UpdatePolicy {
     pub fn from_env() -> Self {
         match std::env::var("THREERT_RT_UPDATE").as_deref() {
             Ok("build") => Self::Rebuild,
-            Ok("all") => Self::BlasAndTlas,
             _ => Self::Blas,
         }
     }
@@ -34,14 +32,6 @@ impl UpdatePolicy {
             MeshUsage::Dynamic
         } else {
             MeshUsage::Deforming
-        }
-    }
-
-    pub fn top_flags(self) -> Flags {
-        if self == Self::BlasAndTlas {
-            Flags::ALLOW_UPDATE
-        } else {
-            Flags::empty()
         }
     }
 }
@@ -329,16 +319,7 @@ impl RayScene {
         encoder.build_acceleration_structures(builds, [&self.top]);
     }
 
-    /// Update only a previously built TLAS with the same occupied slots.
-    /// The caller tracks membership as part of its sparse transaction.
-    pub fn top_mode(&self, stable: bool) -> BuildMode {
-        if stable && self.flags.contains(Flags::ALLOW_UPDATE) {
-            BuildMode::Update
-        } else {
-            BuildMode::Build
-        }
-    }
-
+    /// An update of the TLAS needs one that was built with the same occupied slots.
     pub fn encode_with_modes<'a>(
         &'a self,
         encoder: &mut wgpu::CommandEncoder,

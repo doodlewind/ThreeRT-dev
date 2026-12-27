@@ -104,6 +104,19 @@ const CLEAR = 1e-4;
 
 const cutoutNodes = ["alphaTestNode", "maskNode", "colorNode", "opacityNode"] as const;
 
+/** A `vertexNode` runs here as it does for the camera's own draw, after the material's displacement and `positionNode`. */
+function syncVertices(normal: Entry["material"], source: Surface, vertexNode: THREE.Node | null) {
+  const { displacementMap = null, displacementScale, displacementBias } = vertexNode ? source : ({} as Partial<Surface>);
+  const nodes = { vertexNode, positionNode: vertexNode && sourceGraph(source, source.positionNode ?? null), displacementMap };
+  const fields = normal as unknown as Record<string, unknown>;
+  for (const [name, value] of Object.entries(nodes)) {
+    if ((fields[name] ?? null) === value) continue;
+    fields[name] = value;
+    normal.needsUpdate = true;
+  }
+  Object.assign(normal, { displacementScale, displacementBias });
+}
+
 // Shared by side and shading for ordinary draws. A group needs the source
 // material's own motion index. For cutouts use Three's normal diffuse/alpha
 // setup, then replace only outputNode. fragmentNode would bypass discard.
@@ -164,12 +177,13 @@ export class NormalMaterials {
     const surface = !!this.surfaces?.has(original) && !updatesMaterial(object);
     const albedo = !!this.albedos?.has(original) && !updatesMaterial(object);
     const shaded = surface || albedo;
+    const placed = pulled ? null : sourceGraph(source, (source as Surface).vertexNode ?? null);
     const cutout = hasCutout(mat) || discards || (this.pane && surface);
     const coat = shaded && hasCoat(source), apart = coat && surface && this.apart;
     // 48 geometry variants per material and shading output combination.
     const base = mat.side + (flat ? 3 : 0) + (grouped ? 6 : 0) + (cutout ? 12 : 0) + (this.attachments ? 24 : 0);
     const flags = Number(surface) + 2 * Number(albedo) + 4 * Number(coat) + 8 * Number(apart);
-    const variant = grouped || cutout || origin || shaded || pulled ? base + 48 * (flags + 16 * (mat.id + 1)) : base;
+    const variant = grouped || cutout || origin || shaded || pulled || placed ? base + 48 * (flags + 16 * (mat.id + 1)) : base;
     const key = pulled ? variant + (this.scalar ? "r" : "s") + (delta ? "m" : "") + (id?.id ?? "") + ":" + (pulled.row?.id ?? "") :
       delta || position ? variant + ":" + (delta?.id ?? "") + ":" + (position?.id ?? "") : variant;
     const entry = this.entries.get(key) ??
@@ -178,13 +192,12 @@ export class NormalMaterials {
     if (this.cachePerFrame && entry.view === this.view) return normal;
     entry.frame = this.frame;
     entry.view = this.view;
-    if (shaded) {
-      if (entry.version !== source.version) {
-        normal.needsUpdate = true;
-        entry.version = source.version;
-      }
-      syncReceiver(normal as THREE.MeshStandardNodeMaterial, source, cutout, albedo);
+    if ((shaded || placed) && entry.version !== source.version) {
+      normal.needsUpdate = true;
+      entry.version = source.version;
     }
+    if (shaded) syncReceiver(normal as THREE.MeshStandardNodeMaterial, source, cutout, albedo);
+    if (placed || normal.vertexNode) syncVertices(normal, source as Surface, placed);
     if (entry.origin !== origin) {
       entry.origin = origin;
       normal.mrtNode =

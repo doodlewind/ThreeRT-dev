@@ -191,7 +191,7 @@ async function main() {
   for (const [name, options] of Object.entries<HybridOptions>({
     sorted: { materialBinning: true, samplingCounters: false },
     adaptive: { raySampling: "adaptive" },
-    half: { rayScale: 0.5, coverageRepair: true },
+    half: { rayScale: 0.5 },
     diffuse: unglossy,
     "hit reuse": { reflectionMode: "hit-reuse" },
     "screen first": { reflectionMode: "screen-first" },
@@ -266,7 +266,7 @@ async function main() {
   const reflected = await reference(hall, visitor, behind);
   check(mean(reflected) > 0.01, "dark reference " + reflected);
   for (const [name, options] of Object.entries<HybridOptions>({
-    mirror: {}, "mirror sorted": { materialBinning: true, samplingCounters: false }, "mirror half": { rayScale: 0.5, coverageRepair: true },
+    mirror: {}, "mirror sorted": { materialBinning: true, samplingCounters: false }, "mirror half": { rayScale: 0.5 },
   })) {
     const variant = setup(hall, options);
     await variant.draw(visitor, 80);

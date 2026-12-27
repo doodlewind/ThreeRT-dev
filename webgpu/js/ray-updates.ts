@@ -6,8 +6,8 @@ const REMOVE = 0x8000_0000;
 const DEFORMING = 1 << 29;
 // Older runtimes return only commands. Newer ones include per-scene counters.
 type BuildResult = number | readonly [
-  commands: number, refits: number, live: number, topRefit: boolean,
-  qualityRebuilds?: number, unused?: number, retainedUpdates?: number,
+  commands: number, refits: number, live: number, unused?: unknown,
+  qualityRebuilds?: number, alsoUnused?: unknown, retainedUpdates?: number,
 ];
 const MAX = 1 << 20;
 
@@ -58,7 +58,6 @@ export class RayUpdates {
   refits = 0;
   qualityRebuilds = 0;
   live = 0;
-  topRefit = false;
 
   abort() {
     // Rewind both allocation sources in reverse order, including slots
@@ -288,7 +287,6 @@ export class RayUpdates {
     const result = typeof report === "number" ? report : report[0];
     this.refits = typeof report === "number" ? 0 : report[1];
     this.qualityRebuilds = typeof report === "number" ? 0 : report[4] ?? 0;
-    this.topRefit = typeof report !== "number" && report[3];
     if (typeof report !== "number") this.live = report[2];
     for (let i = 0; i < this.count; i += RAY_STRIDE) {
       const slot = this.words[i] & (MAX - 1);

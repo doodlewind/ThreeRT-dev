@@ -429,7 +429,6 @@ pub(crate) struct BuildStats {
     pub refits: usize,
     pub quality_rebuilds: usize,
     pub live: usize,
-    pub top_refit: bool,
 }
 
 /// The resource table and pending writes belong to WebGPU. Resolve the
@@ -554,19 +553,17 @@ pub(crate) fn build(
             scene.tlas = Some(RayScene::new(
                 &g.device,
                 capacity,
-                wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE | scene.policy.top_flags(),
+                wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE,
             ));
             true
         }
     };
     let top = scene.tlas.as_mut().unwrap();
     scene.slots.resize(top.capacity(), None);
-    let mut stable = !rebound;
     if !edited.is_empty() {
         for (slot, key) in scene.slots.iter().enumerate() {
             if let Some(key) = key.as_ref().filter(|key| edited.contains(*key)) {
                 top.rebind(slot, scene.geometries[key].blas.handle());
-                stable = false;
             }
         }
     }
@@ -582,12 +579,9 @@ pub(crate) fn build(
         let old = std::mem::replace(&mut scene.slots[slot], geometry.clone());
         if old == geometry {
             top.update(slot, transform, Some(mask));
-            stable &= !top.show(slot, faces);
+            top.show(slot, faces);
             continue;
         }
-        // Even equal population can mean that a different slot became active.
-        // Conservatively rebuild on a changed BLAS binding as well.
-        stable = false;
         if let Some(key) = old {
             let entry = scene.geometries.get_mut(&key).unwrap();
             entry.references -= 1;
@@ -643,9 +637,8 @@ pub(crate) fn build(
             (entry, *mode)
         })
         .collect();
-    let top_mode = top.top_mode(stable);
     let encode = |enc: &mut wgpu::CommandEncoder| {
-        top.encode_with_modes(enc, builds.iter().map(|(entry, mode)| (entry, *mode)), top_mode)
+        top.encode_with_modes(enc, builds.iter().map(|(entry, mode)| (entry, *mode)), BuildMode::Build)
     };
     if let Some(timer) = st.timer.as_mut() {
         // A diagnostic run may separate the timestamps. Production keeps
@@ -668,7 +661,6 @@ pub(crate) fn build(
                 eprintln!("[rt-sizes] {}", serde_json::json!({
                     "blas": bytes, "blasBuildScratch": build, "blasUpdateScratch": update,
                     "tlas": s.acceleration_structure_size, "tlasBuildScratch": s.build_scratch_size,
-                    "tlasUpdateScratch": s.update_scratch_size,
                 }));
                 scene.reported_sizes = true;
             }
@@ -677,7 +669,7 @@ pub(crate) fn build(
                     builds.iter().map(|(entry, mode)| (entry, *mode)), [],
                 );
             });
-            timer.encoder_interval(encoder, "tlas", |enc| top.encode_with_modes(enc, [], top_mode));
+            timer.encoder_interval(encoder, "tlas", |enc| top.encode_with_modes(enc, [], BuildMode::Build));
         } else {
             let kind = if builds.is_empty() { "tlas" } else { "blas+tlas" };
             timer.encoder_interval(encoder, kind, encode);
@@ -691,7 +683,6 @@ pub(crate) fn build(
         refits,
         quality_rebuilds: due.len(),
         live: scene.geometries.len(),
-        top_refit: top_mode == BuildMode::Update,
     })
 }
 

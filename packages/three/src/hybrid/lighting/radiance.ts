@@ -56,9 +56,8 @@ export class RadianceCache implements Feature {
 
   wanted() { return true; }
 
-  /** Repairing holes comes first when there is only one binding left. */
-  allowed({ denoiser, buffers, repair, limits, stats }: FeatureView) {
-    const fits = buffers + Number(repair) + RadianceCache.tables <= limits.maxStorageBuffersPerShaderStage &&
+  allowed({ denoiser, buffers, limits, stats }: FeatureView) {
+    const fits = buffers + RadianceCache.tables <= limits.maxStorageBuffersPerShaderStage &&
       radianceBytes <= Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize);
     stats.radianceCacheReason = !averagesFrames(denoiser) ? "temporal-required" : fits ? null : "storage-limit";
     return !stats.radianceCacheReason;
@@ -164,7 +163,6 @@ const KEEPS_MIRROR = 0x2000u;
 const ASKS_LEAVING = 0x4000u;
 const ASKS_ARRIVING = 0x8000u;
 var<private> pathNoise: u32;
-var<private> gridRays = true; // not the few that repair a hole in the grid
 var<private> pathTrains: bool;
 var<private> pathShades = false; // it ends at the surface of its own cell
 // What such a path found: the light, the part returned of arriving light, and
@@ -186,8 +184,8 @@ fn beginPath(cell: vec2u, ray: u32, mirror: bool, spread: f32, leads: bool) {
   // Tiles take turns to ask again for the cells they use, and the first ray of
   // each kind is enough for a pixel. Any ray asks for a cell that has no light.
   let tile = cell / 8u;
-  pathTrains = gridRays && leads && (pcg(tile.x ^ pcg(tile.y)) + frame) % 8u == 0u;
-  pathMarks = select(0u, select(WANTED, WANTED | MIRRORED, mirror), gridRays);
+  pathTrains = leads && (pcg(tile.x ^ pcg(tile.y)) + frame) % 8u == 0u;
+  pathMarks = select(WANTED, WANTED | MIRRORED, mirror);
   pathSpread = spread;
   pathReach = 0.0;
 }

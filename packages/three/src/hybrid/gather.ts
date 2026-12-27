@@ -37,6 +37,7 @@ import {
 } from "./scene/sections.ts";
 import { compositeOnly, problem, type HybridInspector, type HybridDraw } from "./materials/diagnostics.ts";
 import { RayGeometry } from "./scene/geometry.ts";
+import { setOutlinesApart } from "./scene/outlines.ts";
 import { BatchedObjects, isBatched } from "./scene/batched.ts";
 import {
   CHANGED,
@@ -290,6 +291,8 @@ export class SceneDraws {
   sun?: Light;
   private readonly positionGroups = new PositionGroups();
   private readonly visible: Drawn[] = [];
+  /** Where in `visible` back faces are, which can be the outline of another mesh. */
+  private readonly backs: number[] = [];
   private readonly geometry: RayGeometry;
   private readonly instances = new InstanceTracker();
   /** Meshes that the chunks trace: only their motion is tracked, never a slot. */
@@ -336,7 +339,7 @@ export class SceneDraws {
       this.albedoSurfaces.clear();
       this.panes.draws.clear();
       this.panes.mapped.clear();
-      this.visible.length = 0;
+      this.visible.length = this.backs.length = 0;
       motion?.begin(cut);
       if (cut || motion?.renewed) {
         this.instances.invalidate();
@@ -504,6 +507,10 @@ export class SceneDraws {
     if (!preview) this.sun = sun;
     if (this.input.bounce) hits.finishLights(camera);
     if (proxies) for (const proxy of proxies) if (onlyTraced(proxy) || hits.shadowLayers.caster(proxy)) addMesh(proxy, true);
+    if (this.backs.length && !preview)
+      setOutlinesApart(this.visible, this.backs, ({ parts }) => {
+        for (const { diagnostic } of parts) if (diagnostic) inspector?.keep(diagnostic, "outline");
+      });
     // A light can follow its caster in traversal order. Only count
     // projected shadows that survive the same layer test as submission.
     if (preview && view.projections) {
@@ -538,11 +545,12 @@ export class SceneDraws {
     const layer = decal ? undefined : blendLayer(o, m, !!effect, this.input.worldEffects);
     // A TSL Fn can discard inside an otherwise opaque color. Compile
     // once per layout before choosing opaque versus candidate sections.
+    const placed = m.positionNode || m.vertexNode;
     const surface =
-      !batch && !issue && (m.positionNode || m.colorNode || m.opacityNode || m.fragmentNode || m.alphaTestNode)
+      !batch && !issue && (placed || m.colorNode || m.opacityNode || m.fragmentNode || m.alphaTestNode)
         ? hits.compileMaterial(m, o.geometry, copies, o)
         : undefined;
-    const program = m.positionNode ? surface : undefined;
+    const program = placed ? surface : undefined;
     const discards = !!surface?.fn?.discards;
     const vertex = program
       ? program.result?.vertex
@@ -556,7 +564,7 @@ export class SceneDraws {
         (batched && (vertex || group >= 0) ? "batched-mesh" : undefined) ??
         (vertex && placedVertex(o, vertex) && !rays.supportsSections ? "native-sections" : undefined) ??
         (program || m.displacementMap || animated ? deformationIssue(o, traced, vertex) : undefined) ??
-        materialIssue(traced, this.input.bounce, decal, !!vertex || !!batch, layer, !!batch) ??
+        materialIssue(traced, this.input.bounce, decal, !!vertex || !!batch, layer) ??
         (layer && !this.input.bounce && !(layer !== "additive" && o.castShadow && this.input.shadows)
           ? "transparent"
           : undefined) ??
@@ -599,10 +607,10 @@ export class SceneDraws {
       diagnostic.issues[0].slot = failed?.slot;
       diagnostic.issues[0].needs = failed?.needs ?? [entry.failure ?? "camera-only coverage"];
     }
-    if (diagnostic && program && reason === "positionNode") {
-      diagnostic.issues[0].slot = "positionNode";
-      diagnostic.issues[0].needs = program.result?.dropped.find(d => d.slot === "positionNode")?.needs ?? [
-        program.failure ?? "unknown vertex input",
+    if (diagnostic && program && (reason === "positionNode" || reason === "vertexNode")) {
+      diagnostic.issues[0].slot = reason;
+      diagnostic.issues[0].needs = program.result?.dropped.find(d => d.slot === reason)?.needs ?? [
+        program.failure ?? (vertex ? "a mesh of its own (back faces are the outline of another one or a sky)" : "unknown vertex input"),
       ];
     }
     if (reason) return;
@@ -800,6 +808,7 @@ export class SceneDraws {
       view.stats.reflectionGuide = true;
       this.reflectionSurfaces.add(shown);
     }
+    if (part.side === THREE.BackSide) this.backs.push(this.visible.length);
     this.visible.push(draw);
     return true;
   }
@@ -929,6 +938,7 @@ export class SceneDraws {
       for (const part of parts) {
         if (first.displacementMap) part.diagnostic?.compiled.push("displacementMap");
         if (first.positionNode) part.diagnostic?.compiled.push("positionNode");
+        if (first.vertexNode) part.diagnostic?.compiled.push("vertexNode");
         if (instanceMorph) part.diagnostic?.compiled.push("morphTexture");
         if (pose && o instanceof THREE.SkinnedMesh) part.diagnostic?.compiled.push("skinning");
         if (pose && o.morphTargetInfluences?.length) part.diagnostic?.compiled.push("morphTargetInfluences");
@@ -951,7 +961,7 @@ export class SceneDraws {
       }
     }
     if (mask & 1 && hasCastShadowPos && !batched) {
-      const same = first.castShadowPositionNode && first.castShadowPositionNode === first.positionNode;
+      const same = first.castShadowPositionNode && first.castShadowPositionNode === first.positionNode && !first.vertexNode;
       const compiled = hits.compileMaterial(first, o.geometry, copies, o).result;
       const projection = compiled?.shadowVertex;
       const issue = deformationIssue(o, first, projection);
@@ -1077,6 +1087,7 @@ export class SceneDraws {
     if (batch) stats.particleBatches++;
     const solid = opaque && !(layers || glass || decals || masked || tinted || effect || batch || shadowOnly);
     const faces = mask & 2 && rays.supportsSides ? facesOf(parts, parts.length > 1 || !!deformed?.instances) : 0;
+    if (parts[0].side === THREE.BackSide) this.backs.push(visible.length);
     visible.push({ o, owner, geometry, mask, faces, parts, sections, triangles, deformed, batch, batched, shadowOnly, solid });
     if (
       !inspector &&

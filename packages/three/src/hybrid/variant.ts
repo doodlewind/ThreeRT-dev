@@ -2,6 +2,7 @@ import type { BounceMaterials } from "./tracing/bounce.ts";
 import { featureTables, reportFeatures } from "./features.ts";
 import type { HybridStats, planSampling } from "./settings/options.ts";
 import { supportsEmitterFeedback } from "./lights/emitter-feedback.ts";
+import { queueTables } from "./tracing/hit-queue.ts";
 import type { FeatureSwitches, VisibilityVariant } from "./view/program.ts";
 import type { RayPlan } from "./view/signals.ts";
 
@@ -14,7 +15,6 @@ export interface VariantSetup {
   occlusion: boolean;
   reflectionDenoising: boolean;
   emitterFeedback: boolean;
-  coverageRepair: boolean;
   cutouts: boolean;
 }
 
@@ -42,17 +42,14 @@ export function visibilityVariant(setup: VariantSetup, view: VariantView): Visib
   const { materialBinning, tintedShadows: tinted } = hits;
   const colored = tinted && lights > 0;
   const buffers = view.buffers + featureTables(features);
-  const coverageRepair = setup.coverageRepair && rays.grid.hasHalf && indirect && buffers < limits.maxStorageBuffersPerShaderStage;
   return {
     ...features,
     denoiser: rays.denoiser,
     sampling: rays.sampling,
     filterIrradiance: setup.diffuse && indirect && !features.screenProbes && history,
     reflectionDenoising: setup.reflectionDenoising && indirect && history,
-    // Observing a source needs the first hit and its sampler in the same invocation.
-    emitterFeedback: setup.emitterFeedback && indirect && history && !materialBinning &&
-      supportsEmitterFeedback(limits, buffers + Number(coverageRepair)),
-    coverageRepair,
+    emitterFeedback: setup.emitterFeedback && indirect && history &&
+      supportsEmitterFeedback(limits, buffers + (materialBinning ? queueTables : 0)),
     materialBinning,
     guide: view.guide && indirect,
     colored,

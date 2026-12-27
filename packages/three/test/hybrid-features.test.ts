@@ -17,7 +17,7 @@ const scene = (has: Partial<FeatureScene> = {}): FeatureScene => ({
   scene: new T.Scene(), fog: false, glass: false, air: false, limits, textures: { reserveGuides: () => true }, guides: 0, outputs: 3, ...has,
 });
 const view = (has: Partial<FeatureView> = {}): FeatureView => ({
-  limits, buffers: 7, repair: false, denoiser: "temporal", sky: true, width: 640, height: 360, stats: emptyStats(), ...has,
+  limits, buffers: 7, denoiser: "temporal", sky: true, width: 640, height: 360, stats: emptyStats(), ...has,
 });
 const named = (switches: Partial<Record<FeatureName, unknown>>) => Object.entries(switches).filter(([, on]) => on).map(([name]) => name).sort();
 

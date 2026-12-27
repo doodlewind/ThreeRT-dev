@@ -35,6 +35,7 @@ import {
   normalViewMatrix,
   vertexNormal,
   positionInputs,
+  screenInputs,
   type Carried,
   type Row,
 } from "./tsl-inputs.ts";
@@ -494,7 +495,8 @@ export class HitBuilder extends Builder {
       if ([...overrides.differentialLocals].some(modified)) this.missing("a screen derivative of a modified local");
       return result;
     };
-    const position = this.hybrid && this.kind === "hit" && this.material.positionNode;
+    const { positionNode, vertexNode } = this.material as THREE.NodeMaterial;
+    const position = this.hybrid && this.kind === "hit" && (positionNode || vertexNode);
     const back = position && this.keep();
     let flow = build(node);
     if (back && this.unboundVarying) {
@@ -502,7 +504,10 @@ export class HitBuilder extends Builder {
       // in a vertex attribute need not commute with interpolation.
       back();
       this.hit.missing = [];
-      flow = build(withPositionVaryings(new OverrideContext(positionInputs(this), position), node));
+      let written = node;
+      if (vertexNode) written = withPositionVaryings(new OverrideContext(screenInputs(this), vertexNode), written, "vec4");
+      if (positionNode) written = withPositionVaryings(new OverrideContext(positionInputs(this), positionNode), written);
+      flow = build(written);
       this.approx("varyingProperty is evaluated at the hit using interpolated vertex inputs");
     }
     if (this.hybrid) {
@@ -526,9 +531,9 @@ export class HitBuilder extends Builder {
   /** An attribute as the geometry has it, where the triangles that rays meet have another value of it. */
   original(name: "position" | "normal") {
     if (!this.hybrid || this.kind !== "hit" || this.carries) return;
-    const { positionNode, displacementMap } = this.material as THREE.MeshStandardNodeMaterial;
+    const { positionNode, vertexNode, displacementMap } = this.material as THREE.MeshStandardNodeMaterial;
     // Vertices moved by a program are in the triangles with the matrix of their instance, and so are their normals.
-    const moved = !!(positionNode || displacementMap) && (name === "position" || this.has("instances"));
+    const moved = !!(positionNode || vertexNode || displacementMap) && (name === "position" || this.has("instances"));
     if (moved || this.has("pose")) return this.extra(name);
   }
   // Resolve by the actual geometry rather than guessing a vec4 layout.
@@ -1148,9 +1153,9 @@ export function block(inner: string): string {
 // Run the authored position graph for its writes while retaining the
 // supplied output. Consuming the result prevents Three from pruning a
 // position expression or emitting a bare, invalid WGSL expression.
-export function withPositionVaryings(position: THREE.Node, output: THREE.Node) {
+export function withPositionVaryings(position: THREE.Node, output: THREE.Node, type = "vec3") {
   return T.Fn(() => {
-    T.property("vec3").assign(position);
+    T.property(type).assign(position);
     return output;
   })();
 }

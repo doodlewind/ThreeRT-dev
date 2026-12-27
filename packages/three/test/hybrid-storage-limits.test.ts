@@ -222,8 +222,7 @@ test("emitter proposals require a spare storage binding without changing the ray
     [11, { reflectionSamples: 1, reflectionRayScale: 0.5 }, true],
     [10, { reflectionSamples: 1, reflectionRayScale: 0.5, denoiser: "spatial" }, false],
     [10, { denoiser: "spatial" }, false],
-    [11, { coverageRepair: true, rayScale: 0.5 }, false],
-    [12, { coverageRepair: true, rayScale: 0.5 }, true],
+    [11, { rayScale: 0.5 }, true],
   ];
   for (const [limit, options, active] of cases) {
     const view = fixture(limit, { reflectionSamples: 4, ...options });
@@ -233,7 +232,6 @@ test("emitter proposals require a spare storage binding without changing the ray
       assert.ok(view.modules.length);
       const wgsl = view.shader("receiver rays");
       assert.equal(wgsl.includes("var<storage, read_write> sources: EmitterTable"), active);
-      // Sparse repairs dispatch full-resolution pixel IDs on a coarse grid.
       assert.equal(wgsl.includes("emitterPosition = (vec2f(pixel)"), active);
       assert.equal([...view.layouts.values()].some(entries => entries.has("sources")), active);
       assert.match(wgsl, /fn reflectionPdfRatio/);
@@ -255,9 +253,12 @@ test("reflection feedback leaves the material storage binding range open", async
     assert.equal(view.draw(), "pipeline-compiling");
     await view.compile();
     assert.match(view.shader("receiver rays"), /var<storage,read> rtWords1/);
-    const layout = view.layouts.get("indirectLight")!;
-    assert.ok(layout.has("sources") && layout.has("rtWords1"));
-    assert.equal(new Set([...layout.values()].map(e => e.binding)).size, layout.size);
+    // The hits teach which lamps matter. Both the rays and their sum draw from that.
+    for (const [pass, words] of [["shadeHits", true], ["traceHits", false], ["indirectLight", false]] as const) {
+      const layout = view.layouts.get(pass)!;
+      assert.deepEqual([layout.has("sources"), layout.has("rtWords1")], [true, words], pass);
+      assert.equal(new Set([...layout.values()].map(e => e.binding)).size, layout.size);
+    }
   } finally {
     view.dispose();
   }
@@ -405,8 +406,7 @@ test("world-space cache uses a spare trace binding or keeps the entire uncached 
   for (const [limit, extra, reason] of [
     [11, {}, null],
     [10, {}, "storage-limit"],
-    [11, { coverageRepair: true, rayScale: 0.5 }, "storage-limit"],
-    [12, { coverageRepair: true, rayScale: 0.5 }, null],
+    [11, { rayScale: 0.5 }, null],
     [16, { diffuseSamples: 0, reflectionSamples: 1 }, null],
     [16, { denoiser: "spatial" }, "temporal-required"],
   ] as const) {
@@ -509,7 +509,7 @@ test("hit sorting is optional at the exact trace binding limit", async t => {
     [{ reflectionMode: "hit-reuse" }, 16, "reflection-mode"],
     [{ reflectionCounters: true }, 16, "counters"],
     [{ samplingCounters: true }, 16, "counters"],
-    [{ coverageRepair: true, rayScale: 0.5 }, 16, "coverage-repair"],
+    [{ rayScale: 0.5 }, 14, null],
     [{ reflectionSamples: 0 }, 16, "inline"],
   ] as const) {
     const view = fixture(limit, { ...options, materialBinning: true }, true);
@@ -525,7 +525,7 @@ test("hit sorting is optional at the exact trace binding limit", async t => {
         continue;
       }
       assert.deepEqual(view.pipelines.slice(-5).map(p => p.compute.entryPoint),
-        ["traceHits", "hitOffsets", "groupHits", "shadeHits", "indirectLight"]);
+        ["hitOffsets", "groupHits", "traceHits", "shadeHits", "indirectLight"]);
       for (const entries of view.layouts.values())
         assert.ok([...entries.values()].filter(e => e.buffer?.type?.endsWith("storage")).length <= limit);
     } finally {
@@ -575,29 +575,23 @@ test("preview budgets one transform per ray instance before native slots exist",
   }
 });
 
-test("a mixed, texture-heavy view selects the same strategy in preview and render", async t => {
+test("the radiance cache and material programs separate shading from the rays, in preview and render alike", async t => {
   installUsageFlags(t);
-  for (const [options, sorted, blocker] of [
-    [{}, true, null],
-    [{ materialBinning: false }, false, null],
-    [{ materialBinBudgetMiB: 4 }, false, "budget"],
-    [{ materialBinning: true, materialBinBudgetMiB: 4 }, true, null],
+  for (const [options, programs, sorted, blocker] of [
+    [{}, 0, true, null],
+    [{ radianceCache: false }, 0, false, null],
+    [{ radianceCache: false }, 1, true, null],
+    [{ radianceCache: false, materialBinning: true }, 0, true, null],
+    [{ materialBinning: false }, 1, false, null],
+    [{ materialBinBudgetMiB: 4 }, 1, false, "budget"],
+    [{ materialBinning: true, materialBinBudgetMiB: 4 }, 1, true, null],
   ] as const) {
     const view = fixture(16, options, true);
-    const geometry = new T.PlaneGeometry();
-    const materials: T.MeshBasicNodeMaterial[] = [];
+    const geometry = new T.PlaneGeometry(), surface = new T.MeshStandardNodeMaterial();
     try {
-      for (let i = 0; i < 24; i++) {
-        const surface = new T.MeshBasicNodeMaterial();
-        const image = view.material.map!;
-        const st = uv().mul(1 + 0.01 * i);
-        surface.colorNode = texture(image, st).rgb
-          .add(texture(image, st.mul(2)).rgb)
-          .add(texture(image, st.mul(3)).rgb)
-          .add(texture(image, st.mul(4)).rgb);
-        materials.push(surface);
-        view.scene.add(new T.Mesh(geometry, surface));
-      }
+      // The material of the fixture has a program.
+      if (!programs) view.scene.clear();
+      view.scene.add(new T.Mesh(geometry, surface));
       assert.equal(view.draw(), "pipeline-compiling");
       assert.equal(view.stats.materialBinning, sorted);
       assert.equal(view.stats.materialBinningReason, blocker);
@@ -606,7 +600,7 @@ test("a mixed, texture-heavy view selects the same strategy in preview and rende
       assert.equal(view.shader("receiver rays").includes("fn shadeHits("), sorted);
     } finally {
       geometry.dispose();
-      for (const m of materials) m.dispose();
+      surface.dispose();
       view.dispose();
     }
   }

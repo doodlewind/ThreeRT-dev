@@ -40,8 +40,6 @@ export interface FeatureView {
   limits: GPUSupportedLimits;
   /** Storage buffers of the rays, before any of the optional ones. */
   buffers: number;
-  /** One more is for the repair of holes. */
-  repair: boolean;
   /** Takes out the noise of the rays in this frame. */
   denoiser: Denoiser;
   /** Rays that miss see the environment. */

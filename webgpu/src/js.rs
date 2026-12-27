@@ -343,9 +343,9 @@ pub fn install(c: Ctx, native: Value) {
                         commands,
                         c.num(built.refits as f64),
                         c.num(built.live as f64),
-                        c.bool(built.top_refit),
+                        c.num(0.), // of values that are gone: the page finds the next ones by their place
                         c.num(built.quality_rebuilds as f64),
-                        c.num(0.), // of a counter that is gone: the page finds the next one by its place
+                        c.num(0.),
                         c.num(built.retained_updates as f64),
                     ])
                 } else {

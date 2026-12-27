@@ -100,7 +100,8 @@ async function queues(renderer: T.WebGPURenderer, multi = false, mixed = false) 
       reflectionBounces: 2, diffuseSamples: 2, diffuseBounces: multi ? 2 : 1, rayScale: 1,
       diffuseRayScale: mixed ? 0.5 : 1,
     });
-    const grouped = path === "bins";
+    // The programs of the materials select the queue by themselves.
+    const grouped = path === "bins" || path === "auto";
     gate.value = 0.25;
     panel.position.x = 0;
     await pass.prepareAsync(scene, camera);
@@ -114,7 +115,7 @@ async function queues(renderer: T.WebGPURenderer, multi = false, mixed = false) 
       check(s.active && !s.skippedMeshes && !s.fallbackMaterials && s.materialBinning === grouped &&
         s.materialBinningReason === (path === "limited" ? "budget" : null) &&
         (step !== "start" || s.pipelineSource === "compileAsync"), path + " " + step + " " + JSON.stringify(s));
-      if (grouped) check(s.materialBinTiles > 1 && s.materialBinBytes <= 16 * 1024 * 1024, JSON.stringify(s));
+      if (grouped) check(s.materialBinTiles > 1 && s.materialBinBytes <= (materialBinBudgetMiB ?? 64) * 1024 * 1024, JSON.stringify(s));
       else check(!s.materialBinTiles && !s.materialBinBytes, "unused queue");
       __native.sys.shot(__THREERT_SHOT_DIR__ + "/" + (mixed ? "mixed-" : multi ? "multi-" : "") + path + "-" + step + ".png");
     }

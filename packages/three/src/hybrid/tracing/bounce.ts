@@ -193,7 +193,7 @@ export class BounceMaterials {
   /** What a ray needs to test the cut-outs and layers in its way, or nothing. */
   coverage = "";
   /** The same with the shading of what it hits. Shadows and occlusion alone have none. */
-  paths?: (use: PathUse) => string;
+  paths?: (use: PathUse, queued?: boolean) => string;
   shaderKey = "";
   // Rays read the radiance cache and fill it.
   sharesRadiance = false;
@@ -842,7 +842,8 @@ export class BounceMaterials {
     }
     const current = info.fn ?? cached?.result;
     inspector.shade(row, current, applied, notes);
-    if (cached?.result?.vertex && !row.compiled.includes("positionNode")) row.compiled.push("positionNode");
+    const placing = mat.vertexNode ? "vertexNode" : "positionNode";
+    if (cached?.result?.vertex && !row.compiled.includes(placing)) row.compiled.push(placing);
   }
 
   layout(limit: number) {
@@ -963,12 +964,6 @@ export class BounceMaterials {
     this.lightLists?.updateGrid(graph);
   }
 
-  // Only split a mixed program automatically. A shared material alone,
-  // regular alpha maps or a large instance count don't warrant a new pass.
-  get separateCoverage() {
-    return this.coverageSlots.size > 0 && this.coverageSlots.size < this.functions.size;
-  }
-
   // A resident switch can retain cases for surfaces that have left the
   // view. The active pipeline must cover every case still in use, including
   // global lighting and volume programs that cannot be skipped per mesh.
@@ -1009,7 +1004,9 @@ export class BounceMaterials {
     const reflected = diffuseBounces > 1 && reflectionBounces > 1;
     const programs = this.functions.finish();
     if (chooseBinning && !this.visibilityOnly)
-      this.materialBinning = chooseBinning(this.separateCoverage && this.functions.textureHeavy);
+      // With the radiance cache most rays need no shading, and the others would hold them up. Without it every hit is
+      // shaded, which only pays off apart if the materials have programs.
+      this.materialBinning = chooseBinning(this.sharesRadiance || this.functions.size > 0);
     let layout = `${this.lightWriter.finiteLightSpecular},${this.materialBinning},${diffuseBounces},${reflected},${this.sharesRadiance},${textures.bindings},${!!textures.packed},${textures.cubes},${textures.volumeLevels.join("/")},${!!corners.bytes},${groups},${this.candidates},${this.decals},${this.layers},${this.tintedShadows},${this.physicalFlags},${this.mapFlags},${!!attributes.bytes},${this.channels},${this.particles},${this.soft},${this.soft && this.solidCandidates},${this.media.fog},${mediumLayout},vol`;
     if (this.volumeSlots.size === 1) {
       for (const s of this.volumeSlots) layout += "," + s;
@@ -1059,7 +1056,7 @@ export class BounceMaterials {
       finiteLightSpecular: this.lightWriter.finiteLightSpecular, sharesRadiance: this.sharesRadiance, bounces: diffuseBounces, reflected,
     };
     const surfaces = tables + inputs(Array.from(functions.programs)) + test;
-    this.paths = use => surfaces + pathsWGSL(path, use);
+    this.paths = (use, queued) => surfaces + pathsWGSL(path, use, queued);
   }
 
   /** For a view that does not compile. Finds the programs to blame and assembles it without them. */

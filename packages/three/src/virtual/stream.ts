@@ -67,7 +67,7 @@ type Job = {
   clusterBase: number; inPlace: boolean;
 };
 /** What a mesh was drawn as until now, and what of its memory is free once no frame draws it. */
-type Retired = { resident: Resident; vertices: readonly Range[]; clusterBase: number; clusters: number };
+type Retired = { resident?: Resident; vertices: readonly Range[]; clusterBase: number; clusters: number };
 
 export type VirtualStats = {
   meshes: number; resident: number; triangles: number; clusters: number;
@@ -81,18 +81,24 @@ export type VirtualStats = {
   /** The same for what is not in the picture, on top of `pressure`. */
   beside: number;
   readMiB: number; frameMs: number;
+  /** Clusters that have made room for others by changing their place. */
+  moved: number;
 };
 
 const inverse = new THREE.Matrix4(), point = new THREE.Vector3();
 const eyes = [new THREE.Vector3(), new THREE.Vector3()], local = [new THREE.Vector3(), new THREE.Vector3()];
 const PER_CLUSTER = CLUSTER_TRIANGLES * 12, SPAN = 512;
+/** Bytes that a mesh asks for in one go. */
+const AT_ONCE = 2 ** 19;
+/** Clusters that change their place in one frame, 12 MB of triangles. */
+const MOVES = 2 ** 14;
 /** What `writeBuffer` copies from. */
 const corners = new Uint32Array(SPAN * CLUSTER_TRIANGLES * 3);
 
 export class VirtualStore {
   readonly pool: VirtualPool;
   readonly pipeline: VirtualGeometryPipeline;
-  readonly stats: VirtualStats = { meshes: 0, resident: 0, triangles: 0, clusters: 0, memory: 0, loading: 0, queued: 0, worstPixels: 0, behind: 0, pressure: 1, beside: 1, readMiB: 0, frameMs: 0 };
+  readonly stats: VirtualStats = { meshes: 0, resident: 0, triangles: 0, clusters: 0, memory: 0, loading: 0, queued: 0, worstPixels: 0, behind: 0, pressure: 1, beside: 1, readMiB: 0, frameMs: 0, moved: 0 };
   pixelError: number;
   private readonly lookahead: number;
   private readonly inFlight: number;
@@ -120,9 +126,10 @@ export class VirtualStore {
 
   constructor(renderer: THREE.WebGPURenderer, options: VirtualStoreOptions = {}) {
     const { memoryMiB = 1024, pixelError = 1, lookahead = 1.5, inFlightMiB = 64, budgetMs = 2, uploadMiB = 16, beside = 6, ...pipeline } = options;
-    // Welded facades and props have about 0.8 vertices a triangle: 26 bytes beside the 12 of its corners.
+    // A cluster takes room for all of its triangles, 12 bytes each. Over the levels of a mesh there are 1.1 vertices of 32
+    // bytes to one: a city seen from its streets has 0.8 in its nearest houses, 1.2 in the far ones, and 1.4 in its leaves.
     const bytes = memoryMiB * 2 ** 20;
-    this.pool = new VirtualPool(renderer, { vertices: Math.floor(bytes * 0.66 / VERTEX_BYTES), clusters: Math.floor(bytes * 0.34 / PER_CLUSTER) });
+    this.pool = new VirtualPool(renderer, { vertices: Math.floor(bytes * 0.74 / VERTEX_BYTES), clusters: Math.floor(bytes * 0.26 / PER_CLUSTER) });
     this.pipeline = new VirtualGeometryPipeline(this.pool, { lodThreshold: pixelError, ...pipeline });
     this.pixelError = pixelError;
     this.lookahead = lookahead;
@@ -318,14 +325,25 @@ export class VirtualStore {
     }
     queue.sort((a, b) => b.gain - a.gain);
     this.stats.queued = queue.length;
-    let clusters = 0, vertices = 0;
+    let clusters = 0, vertices = 0, cramped = 0;
     for (const { s } of queue) {
       if (this.flying >= this.inFlight) break;
-      // Not all at once where the mesh is far off its target: a part of it is on screen much sooner.
-      const have = s.geometry.resident?.steps ?? 0, steps = Math.min(s.wanted, have ? have + 2 : 1), last = s.geometry.record.steps[steps - 1];
-      if (!this.fetch(s, have, steps)) { clusters += last.clusters; vertices += last.vertices - (have ? s.geometry.record.steps[have - 1].vertices : 0); }
+      // Not all at once where the mesh is far off its target: a part of it is on screen much sooner. A small one comes whole.
+      const have = s.geometry.resident?.steps ?? 0, { steps: all } = s.geometry.record, begin = all[have].offset;
+      let steps = have + 1;
+      while (steps < s.wanted && all[steps].offset + all[steps].bytes - begin < AT_ONCE) steps++;
+      const last = all[steps - 1];
+      const more = last.vertices - (have ? all[have - 1].vertices : 0), { pool } = this;
+      // Room that something more urgent waits for is not given to what comes after it.
+      const first = !clusters && !cramped, fits = pool.clusters.free - clusters - cramped >= last.clusters && pool.vertices.free - vertices >= more;
+      if ((first || fits) && this.fetch(s, have, steps)) continue;
+      // There is room for it, but in pieces.
+      if (fits && !cramped) { cramped = last.clusters; continue; }
+      clusters += last.clusters;
+      vertices += more;
     }
     if (clusters) this.relieve(vertices, clusters);
+    if (cramped) this.compact(cramped);
     this.stats.loading = this.jobs.length;
   }
 
@@ -362,6 +380,37 @@ export class VirtualStore {
     this.flying -= job.size;
     job.over = true;
     job.state.loading = 0;
+  }
+
+  /** Joins free room for `clusters` clusters to one piece, which is free from the next frame on. The meshes that lie between
+   *  move up: the GPU copies their triangles, and all that is to be told is where they begin. */
+  private compact(clusters: number) {
+    const { pool } = this, placed = new Map<number, Resident>();
+    for (const s of this.states.values()) { const r = s.geometry.resident; if (r && !s.loading) placed.set(r.clusterBase, r); }
+    // What a mesh on its way will take, or has just left, belongs to none of them.
+    const between = (from: number, to: number) => { let at = from; while (at < to) { const r = placed.get(at); if (!r) return -1; at += r.chunkCount; } return to - from; };
+    const found = pool.clusters.cheapest(clusters, between);
+    if (!found) return;
+    const { first } = found, moves: { from: number; to: number; count: number }[] = [];
+    let { last } = found, to = pool.clusters.start(first), units = 0;
+    // As far as one frame goes: the next one has less to move.
+    for (let k = first; k < last; k++) {
+      units += between(pool.clusters.end(k), pool.clusters.start(k + 1));
+      if (units > MOVES && k > first) { last = k; break; }
+    }
+    for (let k = first; k < last; k++) for (let at = pool.clusters.end(k); at < pool.clusters.start(k + 1);) {
+      const r = placed.get(at)!, count = r.chunkCount;
+      moves.push({ from: at, to, count });
+      r.clusterBase = to;
+      r.triangleBase = to * CLUSTER_TRIANGLES;
+      this.pipeline.moved(r);
+      at += count;
+      to += count;
+    }
+    if (!moves.length) return;
+    pool.moveTriangles(...moves);
+    this.retired.push({ vertices: [], clusterBase: to, clusters: pool.clusters.close(first, last) });
+    this.stats.moved += moves.reduce((n, m) => n + m.count, 0);
   }
 
   /** Drops the detail that is furthest beyond what its mesh needs, until there will be room for so many vertices and clusters. */
@@ -457,7 +506,7 @@ export class VirtualStore {
     if (r) {
       chunks.set(r.chunkArray, p.clusters * CHUNK_FLOATS);
       errors.set(r.errors, p.clusters);
-      if (!job.inPlace) this.pool.moveTriangles(r.clusterBase, job.clusterBase + p.clusters, r.chunkCount);
+      if (!job.inPlace) this.pool.moveTriangles({ from: r.clusterBase, to: job.clusterBase + p.clusters, count: r.chunkCount });
       this.retired.push({ resident: r, vertices: [], clusterBase: r.clusterBase, clusters: job.inPlace ? 0 : r.chunkCount });
     }
     g.resident = this.resident(s, job.steps, r ? [...r.vertices, ...job.vertices] : job.vertices, job.clusterBase, chunks, errors);
@@ -486,7 +535,7 @@ export class VirtualStore {
   }
 
   private drop({ resident, vertices, clusterBase, clusters }: Retired) {
-    this.pipeline.release(resident);
+    if (resident) this.pipeline.release(resident);
     for (const v of vertices) this.pool.vertices.give(v.at, v.count);
     this.pool.clusters.give(clusterBase, clusters);
   }

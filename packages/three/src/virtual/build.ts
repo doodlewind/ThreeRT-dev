@@ -56,7 +56,7 @@ export type BuildOptions = {
   error?: number;
   /** Detail below this error (metres) is not stored: what nobody will come close enough to see. */
   finest?: number;
-  /** Errors the file is cut at. By default from the mesh itself: each step about three times the triangles of the last. */
+  /** Errors the file is cut at. By default from the mesh itself: each step has about a third more clusters than the last. */
   steps?: number[];
   /** What a difference in normal, uv, `surf` and `paint` costs, as metres of error at a difference of one. */
   weights?: { normal?: number; uv?: number; surf?: number; paint?: number };
@@ -747,13 +747,13 @@ function chooseSteps(all: Cluster[], base: number): number[] {
   const steps: number[] = [];
   let last = 0;
   for (const e of errors) {
-    // Just below a parent error the group's children are in. Each step has more of the mesh and is finer for it: a mesh that
-    // needs a little more than one step has takes up to twice the memory it should, so they are not far apart.
+    // Just below a parent error the group's children are in. Each step has more of the mesh and is finer for it. What a mesh
+    // needs lies somewhere between two steps, and it gets the larger: with 1.7 between them a city took a fifth more memory.
     const c = count(e);
-    if (!steps.length ? c >= Math.min(8, all.length) || e === errors[errors.length - 1] : c >= last * 1.7 && e <= steps[steps.length - 1] * 0.75) { steps.push(e); last = c; }
+    if (!steps.length ? c >= Math.min(8, all.length) || e === errors[errors.length - 1] : c >= last * 1.3 && e <= steps[steps.length - 1] * 0.88) { steps.push(e); last = c; }
   }
   const whole = count(base);
-  if (last < whole || !steps.length) { if (steps.length && whole < last * 1.3) steps.pop(); steps.push(base); }
+  if (last < whole || !steps.length) { if (steps.length && whole < last * 1.12) steps.pop(); steps.push(base); }
   return steps;
 }
 

@@ -62,9 +62,12 @@ async function main() {
     }
     for (const scale of [1,0.5] as const) {
       const pass = createHybridPass(renderer,{shadows:true,maxShadowLights:4,lightRadius:0,shadowSamples:1,
-        rayScale:scale,denoiser:"off",aoSamples:0});
-      await next();
-      pass.render(scene,camera);
+        rayScale:scale,denoiser:scale < 1 ? "temporal" : "off",upscaler:"off",aoSamples:0});
+      // At half rate a strip has a ray of its own in one frame of four. It keeps that in the others.
+      for (let i=0;i<(scale < 1 ? 14 : 1);i++) {
+        await next();
+        pass.render(scene,camera);
+      }
       if (!pass.stats.active || pass.stats.lights !== lights) throw Error(JSON.stringify(pass.stats));
       __native.sys.shot(__THREERT_SHOT_DIR__+"/thin-"+lights+"-"+scale+".png");
       await next();

@@ -232,7 +232,8 @@ fn accumulateReflections(@builtin(global_invocation_id) id: vec3u) {
   var light = value.rgb;
   var state = ReflectionState(energy,0.0,1.0);
   ${adaptive ? "var last = value.rgb;\n  var confidence = 0.0;" : ""}
-  if (motion.z >= 2.0 && params.reflectionAge >= 2.0 && params.accumulates != 0u) {
+  ${view.grid.reflection === 2 ? "let stays = staysAsItWas(motion.z);" : "const stays = false;"}
+  if ((stays || motion.z >= 2.0) && params.reflectionAge >= 2.0 && params.accumulates != 0u) {
     // There are two pasts: that of the surface, and that of the place where the last frame showed the same image in it.
     let surface = previousReflection(vec2f(p)+motion.xy+params.jitter-params.previousJitter,q,textureLoad(previousSpecular,q,0));
     let old = unpackState(textureLoad(oldState,q,0).x);
@@ -244,7 +245,10 @@ fn accumulateReflections(@builtin(global_invocation_id) id: vec3u) {
       image = previousReflection(mirror.xy,k,textureLoad(previousSpecular,k,0));
       other = unpackState(textureLoad(oldState,k,0).x);
     }
-    if (max(old.frames,other.frames) >= 1.0) {
+    if (stays && old.frames >= 1.0) {
+      light = surface.rgb;
+      state = old;
+    } else if (max(old.frames,other.frames) >= 1.0) {
       let strength = 0.1*params.exposure;
       let unit = 1.0/params.exposure;
       let own = all(p == gridPixel(p/reflectionStride,size,reflectionStride));

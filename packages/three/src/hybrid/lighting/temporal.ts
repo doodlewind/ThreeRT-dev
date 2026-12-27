@@ -10,7 +10,7 @@ import type { Kernel } from "../graph/shader.ts";
 import { LightHistory } from "../lights/light-history.ts";
 import type { FramePlan } from "../view/frame-plan.ts";
 import { motionRegionWGSL, MotionTable } from "../view/motion.ts";
-import { pixelsWGSL } from "../view/pixels.ts";
+import { pixelsWGSL, sameSurfaceWGSL } from "../view/pixels.ts";
 import type { ViewProgram, Batch } from "../view/program.ts";
 import { averagesFrames, type Signal, type SignalPlan } from "../view/signals.ts";
 import { shadowLightCapacity, type ViewParams } from "../view/view.ts";
@@ -20,7 +20,7 @@ import { shadowLightCapacity, type ViewParams } from "../view/view.ts";
 // motion.xy is current-to-previous displacement in render pixels (no jitter).
 /** The motion of every pixel, and whether the last frame saw the surface at it. All signals share the answer. */
 export function reprojectionWGSL(view: ViewProgram) {
-  const { deformed, guide } = view;
+  const { deformed, guide, grid: { hasHalf } } = view;
   const bounce = !!view.paths, adaptive = view.sampling === "adaptive";
   return /* wgsl */ `
 ${pixelsWGSL(view)}
@@ -29,6 +29,7 @@ ${lightPlaces}
 ${skyMotionWGSL}
 ${previousPoseWGSL(deformed)}
 ${motionRegionWGSL}
+${hasHalf ? sameSurfaceWGSL : ""}
 ${adaptive ? `@group(0) var previousMask: texture_2d_array<f32>;
 ${bounce ? "@group(0) var previousDiffuse: texture_2d<f32>;" : ""}
 ${classifyHistory(bounce, view.lightSlots)}` : ""}
@@ -62,7 +63,8 @@ fn reproject(@builtin(global_invocation_id) gid: vec3u) {
   let tag = reflectionTag(surface);` : ""}
   let id = select(0u, u32(row.info.x), z < 1.0);
   ${adaptive ? "var flags = FULL_BUDGET;" : ""}
-  var age = 1u;
+  ${hasHalf ? "let ray = z == 1.0 || rayHere(px,size);" : "const ray = true;"}
+  var age = u32(ray);
   var lightAge = 1u;
   var lightPast = 0u;
   var velocity = vec2f(0);
@@ -103,7 +105,7 @@ fn reproject(@builtin(global_invocation_id) gid: vec3u) {
       if (shownId(prev) == id && dot(normal, decodeOct(attr.xy)) > 0.87 &&
           abs(dot(delta,normal)) < tolerance && length(delta) < tolerance * 10.0) {
         let previousAge = prev.w & 255u;
-        age = min(previousAge + 1u, frameLimit(w.xyz));
+        age = min(previousAge + u32(ray), frameLimit(w.xyz));
         ${adaptive ? `if (all(px == sourcePixel(px/stride,size))) {
           ${guide ? `let lobe = resolvedLobe(surface,vec4f(decodeOct(attr.xy),row.info.y));
           let info = vec4f(row.info.x,lobe.w,row.info.zw);
@@ -122,7 +124,7 @@ fn reproject(@builtin(global_invocation_id) gid: vec3u) {
   if (params.diffuseRays > 0u && (row.skipReflection${guide ? " || (surface.z >= 0.0 && surface.w < 0.0)" : ""})) { flags |= SKIP_REFLECTION; }` : ""}
   textureStore(lightPastOut, px, vec4u(lightPast | (lightAge << 4u)));
   textureStore(newGuide, px, vec4u(bitcast<u32>(z), pack2x16snorm(attr.xy), id | (lightAge << 24u), age${guide ? " | tag" : ""}));
-  textureStore(velocityOut, px, vec4f(velocity, f32(age), ${adaptive ? "f32(flags)" : "z"}));
+  textureStore(velocityOut, px, vec4f(velocity, markedAge(age,ray), ${adaptive ? "f32(flags)" : "z"}));
 }
 `;
 }

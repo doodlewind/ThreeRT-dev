@@ -125,6 +125,31 @@ test("many meshes that come and go in too little memory are always whole, and le
   assert.deepEqual([store.pool.vertices.free, store.pool.clusters.free], free);
 });
 
+test("a large mesh comes in where room for it is free only in pieces", () => {
+  const small = sheet(40), large = sheet(130), { renderer, count } = device(), fine = (b: typeof small) => b.record.steps.at(-1)!;
+  const n = Math.ceil(fine(large).clusters / fine(small).clusters) * 3;
+  const store = new VirtualStore(renderer, { memoryMiB: (n * fine(small).clusters * 1.1) * 768 / 0.26 / 2 ** 20, uploadMiB: 64, budgetMs: 1e9 });
+  const add = (b: typeof small) => { const g = store.geometry(b.record, (at, k) => b.bytes.subarray(at, at + k), proxy()); store.add(new THREE.Mesh(g), () => 0.05); return g; };
+  const some = Array.from({ length: n }, () => add(small)), run = (k: number) => { for (let i = 0; i < k; i++) store.update(camera, 1000, 1 / 60); };
+  run(40);
+  for (const g of some) assert.equal(g.resident!.steps, small.record.steps.length);
+  // Every other one goes, by where they lie.
+  some.sort((a, b) => a.resident!.clusterBase - b.resident!.clusterBase);
+  const stay = some.filter((_, i) => i % 2);
+  some.forEach((g, i) => { if (i % 2 === 0) store.forget(g); });
+  run(2);
+  const { clusters } = store.pool;
+  while (clusters.longest >= fine(large).clusters) clusters.take(clusters.longest);
+  assert.ok(clusters.free > fine(large).clusters);
+  const { written } = count, g = add(large);
+  run(60);
+  assert.equal(g.resident!.steps, large.record.steps.length, "it is there in full");
+  assert.ok(store.stats.moved > 0);
+  same(store, g, large);
+  for (const s of stay) { same(store, s, small); assert.equal(s.resident!.triangleBase, s.resident!.clusterBase * 64); }
+  assert.equal(count.written - written, fine(large).vertices * VERTEX_BYTES + fine(large).clusters * 768, "only the new one was uploaded");
+});
+
 test("errors that count for a quarter ask for the detail of four times the distance, on both sides", () => {
   const built = sheet(150), { renderer } = device(), read = (at: number, n: number) => built.bytes.subarray(at, at + n), seen = new Set<number>();
   for (const near of [1, 6, 30, 200, 1500]) {
