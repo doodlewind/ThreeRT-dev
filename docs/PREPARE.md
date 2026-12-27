@@ -70,6 +70,15 @@ draw(run)  = (run.made === NONE || coarse[run.made]) && !coarse[run.into]
 There is no gap between neighbours, whichever processor decides and in whatever portions. It is a few multiplications a
 group: `runs.ts` for JavaScript, `console/ps3/native/trim.c` for an SPU.
 
+## Joints
+
+Most triangles of a stone wall are the sides that its stones turn to each other, and of a joint one sees a dark line. Once
+that line is thinner than two pixels it is there in one frame and gone in the next. So a surface is not only made simpler,
+its joints close: `gap.ts` measures with rays how far each triangle is from what it faces. Where that is less than twice
+the error, `virtual/joints.ts` takes the sides away and brings the edges of the stones together, half of the way each. A
+joint in the ground closes sooner, by as much as the ground is seen flat from there. What is near one thing and open on
+the other side, as a poster on a wall or a thin board, is no joint and stays.
+
 ## A device's share
 
 A device says what room it has. `fit` leaves out what is finer than its picture can show, from any place a camera can be.
@@ -84,6 +93,10 @@ worth[g] = loss[g] / vertices[g]
 `seen` is how much of the picture the group takes there, from the table of what can be seen. So the paving that is always
 right before the camera stays fine, and a roof that is seldom seen does not. Nobody has to say which is which.
 
+`plan.loss` says how much was given up: how often the error that is seen would have to be halved, on average. Look at it
+first when a device shows broken shapes. The rule for the levels is the same everywhere, so if one device draws worse than
+another at the same `radians`, it has no room for the levels that the rule asks for. Then a smaller vertex helps more than
+any other number.
 
 ```sh
 node packages/three/src/prepare/fit-file.ts out/city app/data/still \
@@ -91,7 +104,9 @@ node packages/three/src/prepare/fit-file.ts out/city app/data/still \
 ```
 
 What follows is the device's own and is tuned by hand, once: how a vertex is packed, how draws are put together, what its
-kernels do. The share has the same form as the whole, so all tools read both.
+kernels do. The share has the same form as the whole, so all tools read both. The PS3 for example has the places of
+the vertices in main memory, where its SPUs and its RSX both read them, and the rest in video memory
+(`console/ps3/native/streams.h`): that made room for half as many again.
 
 ## Drawing it with three.js
 

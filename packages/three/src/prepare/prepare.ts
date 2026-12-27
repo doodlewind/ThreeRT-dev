@@ -90,7 +90,7 @@ export async function prepare(root: Object3D, { log = () => {}, cache }: Options
   surfaces.reduce((at, s, i) => { corner[i] = at; return at + s.soup.length / CORNER; }, 0);
   const reduced: Reduced[] = [], reduceWork: ReduceWork = {
     surfaces: order.map((i) => ({ soup: share(surfaces[i].soup), corner: corner[i], importance: surfaces[i].importance, crowd: surfaces[i].crowd })),
-    ids: share(ids), seen: seenWork.seen, open: work.open, light: share(light), channels: channels.length, weights,
+    ids: share(ids), seen: seenWork.seen, open: work.open, light: share(light), channels: channels.length, weights, tree: whole, world: [...scene.world.elements], eye: (scene.within.eyes[0] + scene.within.eyes[1]) / 2,
   };
   await all<Reduced>("reduce", reduceWork, order.length, (job, r) => {
     reduced[order[job]] = r;

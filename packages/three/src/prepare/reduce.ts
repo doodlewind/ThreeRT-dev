@@ -5,7 +5,9 @@
 // no gap, whichever processor does it and in whatever portions.
 import { buildDag, ready, type DagCluster } from "../virtual/build.ts";
 import { octEncode, ROOT } from "../virtual/format.ts";
+import { gaps } from "./gap.ts";
 import { GROUP, NONE, RUN } from "./runs.ts";
+import type { Tree } from "./trace.ts";
 
 const CORNER = 11;
 export type ReduceWork = {
@@ -17,6 +19,10 @@ export type ReduceWork = {
   /** Channels of each sample as bytes, square roots of a share of the most: so many, and what the first of them count for
    *  in metres where a surface is made simpler. */
   light: SharedArrayBuffer; channels: number; weights: number[];
+  /** All that stands there, and where the surfaces are in it. */
+  tree: Tree; world: number[];
+  /** How high above the ground one looks from, in metres. */
+  eye: number;
 };
 
 export type Reduced = {
@@ -35,7 +41,7 @@ const NORMAL = 0.02, COLOUR = 0.03;
 const PART = 0.3;
 
 export function reduce(work: ReduceWork) {
-  const ids = new Uint32Array(work.ids), seen = new Uint8Array(work.seen), open = new Float32Array(work.open), light = new Uint8Array(work.light), { channels, weights } = work;
+  const ids = new Uint32Array(work.ids), seen = new Uint8Array(work.seen), open = new Float32Array(work.open), light = new Uint8Array(work.light), { channels, weights } = work, away = gaps(work.tree, work.world, work.eye);
   return async (job: number): Promise<Reduced> => {
     await ready;
     const { soup: shared, corner, importance, crowd } = work.surfaces[job], soup = new Float32Array(shared), corners = soup.length / CORNER;
@@ -66,16 +72,16 @@ export function reduce(work: ReduceWork) {
       // Its rays go half a metre at most.
       outer[i] = open[s] / 2;
     });
+    // One that stands for others is seen from behind too if something at each of its corners is.
+    const both = new Uint8Array(n);
+    from.forEach((side, t) => { if (side === 3) for (let k = 0; k < 3; k++) both[index[3 * t + k]] = 1; });
     const dag = buildDag({ position, normal, uv, index: Uint32Array.from(index) }, {
-      name: String(job), joints: 1, outer, detail: importance, weights: { normal: NORMAL }, aggregate: crowd ? PART / importance : undefined,
+      name: String(job), joints: 1, outer, gap: (corners, [a, b, c], error) => (both[a] && both[b] && both[c] ? Infinity : away(corners, error)), detail: importance, weights: { normal: NORMAL }, aggregate: crowd ? PART / importance : undefined,
       extra: { data, size, weights: [COLOUR, COLOUR, COLOUR, ...weights], hue: 3 },
     });
     // The finest clusters have the triangles as they were given, turned at most.
     const sides = new Map<string, number>(), key = (a: number, b: number, c: number) => [a, b, c].sort((x, y) => x - y).join();
     for (let t = 0; t < from.length; t++) { const k = key(index[3 * t], index[3 * t + 1], index[3 * t + 2]); sides.set(k, (sides.get(k) ?? 0) | from[t]); }
-    // One that stands for others: if something at each of its corners is seen from both sides.
-    const both = new Uint8Array(n);
-    from.forEach((side, t) => { if (side === 3) for (let k = 0; k < 3; k++) both[index[3 * t + k]] = 1; });
     return { ...arrange(dag.clusters, dag.position, dag.normal, dag.uv!, dag.source, (v) => pick[v], soup, (v) => ids[corner + v], light, channels, (a, b, c) => sides.get(key(a, b, c)) ?? (both[a] && both[b] && both[c] ? 3 : 1)), before: corners / 3 };
   };
 }

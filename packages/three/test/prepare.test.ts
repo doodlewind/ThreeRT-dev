@@ -8,6 +8,8 @@ import { reduce } from "../src/prepare/reduce.ts";
 import { collect } from "../src/prepare/scene.ts";
 import { decide, GROUP, linksOf, NONE, RUN } from "../src/prepare/runs.ts";
 import { between, StillLight } from "../src/prepare/still-light.ts";
+import { gaps } from "../src/prepare/gap.ts";
+import { tracer, tree } from "../src/prepare/trace.ts";
 
 type Shape = { position: Float32Array; index: ArrayLike<number>; runs: Uint32Array; groups: Float32Array };
 /** The triangles that a renderer draws from an eye, and how many of them. */
@@ -36,11 +38,14 @@ function soup(g: T.BufferGeometry) {
   for (let k = 0; k < i.length; k++) out.set([...[p.getX(i[k]), p.getY(i[k]), p.getZ(i[k])].map((x) => Math.round(x * 2000) / 2000), n.getX(i[k]), n.getY(i[k]), n.getZ(i[k]), 1, 1, 1, uv.getX(i[k]), uv.getY(i[k])], 11 * k);
   return out;
 }
+const joined = (parts: Float32Array[]) => { const all = new Float32Array(parts.reduce((s, p) => s + p.length, 0)); let at = 0; for (const p of parts) { all.set(p, at); at += p.length; } return all; };
+/** A tree of the triangles at `corners`, each called by its number. */
+const standing = (corners: Float32Array) => tree(Float32Array.from({ length: corners.length / 11 * 3 }, (_, i) => corners[11 * Math.floor(i / 3) + (i % 3)]), Uint32Array.from({ length: corners.length / 33 }, (_, i) => i));
 const alone = (corners: Float32Array, side: (triangle: number) => number, crowd = false) => {
   const n = corners.length / 11;
   return reduce({
     surfaces: [{ soup: shared(corners), corner: 0, importance: 1, crowd }], ids: shared(new Uint32Array(n)), seen: shared(Uint8Array.from({ length: n / 3 }, (_, t) => side(t))),
-    open: shared(new Float32Array(1).fill(2)), light: shared(new Uint8Array(1).fill(200)), channels: 1, weights: [0.04],
+    open: shared(new Float32Array(1).fill(2)), light: shared(new Uint8Array(1).fill(200)), channels: 1, weights: [0.04], tree: standing(corners), world: new T.Matrix4().elements, eye: 1.6,
   })(0);
 };
 
@@ -49,19 +54,61 @@ test("runs are decided about by groups alone, and no cut has a gap", async () =>
   let before = Infinity;
   for (const radians of [0, 0.002, 0.01, 0.04, 0.2]) for (const eye of [[0, 0, 3], [1.6, 0.2, 0], [0, 20, 0]]) {
     const index = drawn(shape, eye, radians);
-    assert.equal(open(shape.position, index), 0, `${radians} rad from ${eye}`);
+    // From where two strands are one to the eye they are one, and what they look at each other with is gone.
+    if (radians * Math.hypot(...eye) < 0.05) assert.equal(open(shape.position, index), 0, `${radians} rad from ${eye}`);
+    // Where the error is more than a strand is thick (0.7 m), all of the knot is within two pixels and there is no inside.
+    const thick = radians * Math.hypot(...eye) < 0.7;
+    const trace = tracer(tree(Float32Array.from(index.flatMap((v) => [...shape.position.subarray(3 * v, 3 * v + 3)])), new Uint32Array(index.length / 3)));
+    let inside = 0;  // The second eye is in the middle of a strand.
+    for (let i = 0; i < 5000; i++) { const way = [0, 1, 2].map((a) => 1.6 * Math.sin((i + 1) * [1.7, 2.3, 3.1][a]) - eye[a]), l = Math.hypot(...way), hit = trace(eye[0], eye[1], eye[2], way[0] / l, way[1] / l, way[2] / l); if (hit.part >= 0 && hit.back) inside++; }
+    if (thick && eye[0] !== 1.6) assert(inside < 25, `${inside} of 5000 rays look inside, ${radians} rad from ${eye}`);
     if (eye[1] === 20) { assert(index.length <= before); before = index.length; }
   }
   assert(before < 0.1 * 300 * 40 * 6, `${before / 3} triangles from far away`);
+});
+
+test("a wall of stones loses their sides once a joint is less than two pixels, and nobody looks through it", async () => {
+  // Stones of 40 by 20 cm, each row half a stone further, 12 mm apart, with their edges cut off.
+  const stones: Float32Array[] = [], shape = new T.Shape([[-0.194, -0.094], [0.194, -0.094], [0.194, 0.094], [-0.194, 0.094]].map(([x, y]) => new T.Vector2(x, y)));
+  const stone = new T.ExtrudeGeometry(shape, { depth: 0.13, bevelEnabled: true, bevelSegments: 1, bevelSize: 0.005, bevelOffset: -0.005, bevelThickness: 0.005 }), n = stone.attributes.position.count;
+  stone.setIndex(Array.from({ length: n }, (_, i) => i));
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 12; x++) stones.push(soup(stone.clone().translate(0.4 * x + (y % 2) * 0.2, 0.2 * y, 0)));
+  const all = joined(stones), wall = await alone(all, (t) => (all[33 * t + 5] < -0.5 ? 0 : 1)), many = 12 * 16;
+  const look = (e: number) => {
+    const index = drawn(wall, [2.4, 1.6, 100], e / 99.8), P = (v: number) => wall.position.subarray(3 * v, 3 * v + 3), corners = Float32Array.from(index.flatMap((v) => [...P(v)]));
+    let front = 0, sides = 0, through = 0;
+    for (let t = 0; t < corners.length; t += 9) { const [a, b, c] = [0, 3, 6].map((k) => new T.Vector3().fromArray(corners, t + k)), n = b.sub(a).cross(c.sub(a)), area = n.length() / 2; if (n.z / 2 / area > 0.7) front += area; else sides += area; }
+    const trace = tracer(tree(corners, new Uint32Array(corners.length / 9)));
+    for (let i = 0; i < 4000; i++) if (trace(0.3 + 4.2 * ((i * 0.618034) % 1), 0.1 + 2.9 * ((i * 0.414214) % 1), 5, 0.0001, 0.0001, -1).part < 0) through++;
+    return { triangles: index.length / 3, front, sides, through: through / 4000 };
+  };
+  const near = look(0.001), far = look(0.026);
+  assert(near.sides > near.front && near.through > 0.05, `${JSON.stringify(near)}: the joints are open`);
+  // The ends of the rows are open to the side.
+  assert(far.sides < 0.13 * near.sides, `${far.sides} of ${near.sides} m² of sides`);
+  assert(far.front > near.front && far.front < 4.8 * 3.2 * 1.05, `${far.front} m² of front`);
+  assert(far.through < 0.004, `${far.through} of all rays go through`);
+  assert(far.triangles < 2 * many, `${far.triangles} triangles for ${many} stones`);
+});
+
+test("what lies open between things is no side of a joint", () => {
+  // An alley whose floor ends inside the walls around it, a board of 1 cm in the open, and a box half a centimetre from a wall.
+  const quad = (a: number[], b: number[], c: number[], d: number[]) => [a, b, c, a, c, d].flat(), floor = quad([-1.2, 0, 4], [1.2, 0, 4], [1.2, 0, 0], [-1.2, 0, 0]);
+  const left = quad([-1, -1, 4], [-1, -1, 0], [-1, 3, 0], [-1, 3, 4]), right = quad([1, -1, 0], [1, -1, 4], [1, 3, 4], [1, 3, 0]), front = quad([0, 1, 2], [0.4, 1, 2], [0.4, 2, 2], [0, 2, 2]), back = quad([0.4, 1, 1.99], [0, 1, 1.99], [0, 2, 1.99], [0.4, 2, 1.99]);
+  const side = quad([0.995, 0.2, 1], [0.995, 0.2, 0.5], [0.995, 0.8, 0.5], [0.995, 0.8, 1]);
+  const all = Float32Array.from([...floor, ...left, ...right, ...front, ...back, ...side]), away = gaps(tree(all, new Uint32Array(all.length / 9)), new T.Matrix4().elements, 1.6), at = (list: number[], near: number) => away(list.slice(0, 9), near);
+  assert.equal(at(floor, 0.3), Infinity);
+  for (const board of [front, back]) assert.equal(at(board, 0.05), Infinity);
+  assert(Math.abs(at(side, 0.02) - 0.005) < 1e-4, String(at(side, 0.02)));
+  assert.equal(at(right, 0.02), Infinity);
+  assert(Math.abs(at(left, 2.5) - 2) < 0.02, String(at(left, 2.5)));
 });
 
 test("of a crowd there are fewer and larger parts from afar, as much of them as before", async () => {
   let state = 5;
   const random = () => (state = (state * 48271) % 2147483647) / 2147483647, leaf = new T.PlaneGeometry(0.1, 0.06), leaves: Float32Array[] = [];
   for (let i = 0; i < 3000; i++) leaves.push(soup(leaf.clone().rotateX(6 * random()).rotateY(6 * random()).translate(2 * random(), 2 * random(), 2 * random())));
-  const all = new Float32Array(leaves.length * leaves[0].length);
-  leaves.forEach((l, i) => all.set(l, i * l.length));
-  const shape = await alone(all, () => 3, true), area = (index: number[]) => {
+  const shape = await alone(joined(leaves), () => 3, true), area = (index: number[]) => {
     let sum = 0;
     for (let t = 0; t < index.length; t += 3) { const [a, b, c] = [0, 1, 2].map((k) => new T.Vector3().fromArray(shape.position, 3 * index[t + k])); sum += b.sub(a).cross(c.sub(a)).length() / 2; }
     return sum;

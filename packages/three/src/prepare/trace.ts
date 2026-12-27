@@ -97,17 +97,18 @@ export function tree(corners: Float32Array, part: Uint32Array): Tree {
   return { nodes: kept, triangles, owner };
 }
 
-/** What a ray meets first: how far away, the part, whether its back, and the normal on the side the ray came from. */
+/** What a ray meets first within `limit`: how far away, the part (-1: nothing), whether its back, and the normal on the
+ *  side the ray came from. */
 export type Hit = { distance: number; part: number; back: boolean; x: number; y: number; z: number };
-export type Tracer = (x: number, y: number, z: number, dx: number, dy: number, dz: number) => Hit;
+export type Tracer = (x: number, y: number, z: number, dx: number, dy: number, dz: number, limit?: number) => Hit;
 
 export function tracer({ nodes, triangles, owner }: Tree): Tracer {
   const box = new Float32Array(nodes), info = new Uint32Array(nodes), tri = new Float32Array(triangles), whose = new Uint32Array(owner);
   const stack = new Uint32Array(128), entry = new Float32Array(128);
   const hit: Hit = { distance: Infinity, part: -1, back: false, x: 0, y: 0, z: 0 };
-  return (x, y, z, dx, dy, dz) => {
+  return (x, y, z, dx, dy, dz, limit = Infinity) => {
     const ix = 1 / dx, iy = 1 / dy, iz = 1 / dz;
-    let best = Infinity, found = -1, top = 0, node = 0;
+    let best = limit, found = -1, top = 0, node = 0;
     const enter = (o: number) => {
       const a = (box[o] - x) * ix, b = (box[o + 3] - x) * ix, c = (box[o + 1] - y) * iy, d = (box[o + 4] - y) * iy;
       const e = (box[o + 2] - z) * iz, f = (box[o + 5] - z) * iz;

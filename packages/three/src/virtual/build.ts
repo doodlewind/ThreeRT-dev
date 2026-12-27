@@ -4,6 +4,7 @@
 import { MeshoptClusterizer } from "three/addons/libs/meshopt_clusterizer.module.js";
 import { MeshoptSimplifier } from "three/addons/libs/meshopt_simplifier.module.js";
 import { bucketOf } from "./buckets.ts";
+import { join } from "./joints.ts";
 import { CLUSTER_BYTES, CLUSTER_TRIANGLES, ROOT, UV_RANGE, VERTEX_BYTES, octEncode, type MeshData, type MeshRecord, type Step } from "./format.ts";
 
 export const ready = Promise.all([MeshoptClusterizer.ready, MeshoptSimplifier.ready]);
@@ -35,8 +36,6 @@ const PROTECT = 2;
 const CREEP = 0.3, SHARE = 0.1, TINT = 8;
 /** Steps of a colour from black to white, where faces that meet stay apart by it. */
 const HUES = 6;
-/** What is solid and thinner than this share of the error may close as well. */
-const SOLID = 0.4;
 
 type Sphere = [number, number, number, number];
 type Cluster = {
@@ -84,10 +83,13 @@ export type BuildOptions = {
    *  not touch, so gaps close first that are narrower than so many times the error a level may have. One that is less than
    *  two pixels wide only flickers. */
   joints?: number;
-  /** One number a vertex: how far one gets from there on average, in metres, at most half of one. Where a gap closes, its
-   *  corners meet at the place with the largest. The walls of a joint go where it is narrower than the error: stones do not
-   *  stand corner to corner, and what looks at each other there is not alike. */
+  /** One number a vertex: how far one gets from there on average, in metres. Where a gap closes, its corners meet at the
+   *  place with the largest. */
   outer?: Float32Array;
+  /** How far a triangle is at most from what it faces, or Infinity if a picture with that error shows the gap between them:
+   *  it gets the nine numbers of its corners, and for each a vertex of the input that it is like. Otherwise it goes, and
+   *  what it is the side of grows by half of the gap: stones do not stand corner to corner, and nothing is left open. */
+  gap?: (corners: ArrayLike<number>, like: readonly [number, number, number], error: number) => number;
   user?: unknown;
 };
 
@@ -275,49 +277,6 @@ export function buildVirtualMesh(mesh: MeshData, options: BuildOptions = {}): Bu
   return pack(clusters as Cluster[], mesh, position, normal, source, options, frame);
 }
 
-/** Pairs of triangles that a closed joint has brought together: the walls that looked at each other are gone, and so is
- *  one of two that look the same way. The sides of a thin board look away from each other and stay. */
-function without(triangles: number[], at: (corner: number) => number, position: (corner: number) => ArrayLike<number>) {
-  const known = new Map<string, number[]>(), gone = new Set<number>();
-  for (let t = 0; t < triangles.length; t += 3) {
-    const v = [at(triangles[t]), at(triangles[t + 1]), at(triangles[t + 2])];
-    if (v[0] === v[1] || v[1] === v[2] || v[0] === v[2]) { gone.add(t); continue; }
-    const low = v.indexOf(Math.min(...v)), [a, b, c] = [v[low], v[(low + 1) % 3], v[(low + 2) % 3]], turned = b > c, key = turned ? `${a},${c},${b}` : `${a},${b},${c}`;
-    const others = known.get(key);
-    if (!others) { known.set(key, [t, Number(turned)]); continue; }
-    let stays = true;
-    for (let i = 0; i < others.length; i += 2) {
-      const o = others[i];
-      if (gone.has(o)) continue;
-      if (others[i + 1] === Number(turned)) { stays = false; break; }
-      const p = [0, 1, 2].map(k => position(triangles[t + k])), q = [0, 1, 2].map(k => position(triangles[o + k]));
-      const u = [0, 1, 2].map(k => p[1][k] - p[0][k]), w = [0, 1, 2].map(k => p[2][k] - p[0][k]), to = [0, 1, 2].map(k => q[0][k] + q[1][k] + q[2][k] - p[0][k] - p[1][k] - p[2][k]);
-      if ((u[1] * w[2] - u[2] * w[1]) * to[0] + (u[2] * w[0] - u[0] * w[2]) * to[1] + (u[0] * w[1] - u[1] * w[0]) * to[2] > 0) { gone.add(o); stays = false; break; }
-    }
-    if (stays) others.push(t, Number(turned)); else gone.add(t);
-  }
-  return gone;
-}
-
-/** Triangles of a group that lie in a joint narrower than `near`, with all their corners: a frame may hide the edges of a
- *  window's side, and not the side itself. What closes a joint at its back stays: it faces the way that what is open there
- *  does, and without it one would look through. So does what is wider than the side of any joint: ground often ends inside
- *  the walls around it, with all its corners, and lies open between them. */
-function joint(triangles: ArrayLike<number>, open: (corner: number) => number, position: (corner: number) => ArrayLike<number>, near: number) {
-  const deep = Math.min(near, 0.05), narrow = 0.15, wide = 0.3, inside: [number, number][] = [], faces = [0, 0, 0], out = new Set<number>();
-  for (let t = 0; t < triangles.length; t += 3) {
-    const o = [0, 1, 2].map(k => open(triangles[t + k])), least = Math.min(...o), hidden = least < deep && Math.max(...o) < narrow;
-    if (!hidden && least < narrow) continue;
-    const [p, q, r] = [0, 1, 2].map(k => position(triangles[t + k])), u = [0, 1, 2].map(k => q[k] - p[k]), v = [0, 1, 2].map(k => r[k] - p[k]);
-    const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]].map(Math.abs);
-    const longest = Math.max(Math.hypot(u[0], u[1], u[2]), Math.hypot(v[0], v[1], v[2]), Math.hypot(u[0] - v[0], u[1] - v[1], u[2] - v[2]));
-    if (hidden) { if (Math.hypot(n[0], n[1], n[2]) < wide * longest) inside.push([t, n.indexOf(Math.max(...n))]); } else n.forEach((x, a) => { faces[a] += x; });
-  }
-  const most = Math.max(...faces);
-  for (const [t, axis] of inside) if (faces[axis] < 0.35 * most) out.add(t);
-  return out;
-}
-
 export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
   if (options.aggregate) return crowd(mesh, options, options.aggregate);
   const { remap, source } = weld(mesh, options.extra), n = source.length;
@@ -326,7 +285,7 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
   for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) { position[i * 3 + c] = mesh.position[source[i] * 3 + c] + 0; normal[i * 3 + c] = mesh.normal[source[i] * 3 + c]; }
   const w = { normal: 0.02, uv: 0, surf: 0.05, paint: 0.05, ...options.weights };
   // Attributes of the collapse cost: normal, uv, surf, paint. meshoptimizer scales them by the weights as positions.
-  const { extra, joints, outer } = options;
+  const { extra, joints, outer, gap } = options;
   const width = 3 + (w.uv ? 2 : 0) + (w.surf && mesh.surf ? 4 : 0) + (w.paint && mesh.paint ? 4 : 0) + (extra?.size ?? 0);
   let attributes = new Float32Array(n * width); const weights: number[] = [w.normal, w.normal, w.normal];
   if (w.uv) weights.push(w.uv, w.uv);
@@ -354,8 +313,8 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
     }
   }
   const index: number[] = [];
-  const { id, count: places } = placeIds(position);
-  let place = id, like = source, local = new Int32Array(n).fill(-1), closed = new Uint32Array(n), honest = new Uint8Array(n);
+  const { id, count } = placeIds(position);
+  let places = count, place = id, like = source, local = new Int32Array(n).fill(-1), closed = new Uint32Array(n), honest = new Uint8Array(n);
   // Vertices that differ in their normals alone are one to the simplifier: a crease is no seam.
   const s32 = mesh.surf && new Uint32Array(mesh.surf.slice().buffer), p32 = mesh.paint && new Uint32Array(mesh.paint.slice().buffer), kinds = new Map<number | string, number>();
   const kind = (v: number, at = place[v]) => {
@@ -380,7 +339,7 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
   const base = Math.fround(options.error ?? 0);
   const all: Cluster[] = [];
   let current = clusterize(Uint32Array.from(index), position, 0, base);
-  const owner = new Int32Array(places), locked = new Uint8Array(places);
+  let owner = new Int32Array(places), locked = new Uint8Array(places);
   /** A new vertex at the place of one, in all else like another, with its own normal and texture if they are given. */
   const mixed = (at: number, as: number, facing?: readonly number[], texture?: readonly number[]) => {
     if (size === place.length) {
@@ -392,6 +351,8 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
     if (chart) { if (texture) chart.set(texture, size * 2); else chart.copyWithin(size * 2, as * 2, as * 2 + 2); }
     closed[size] = kind(size); return size++;
   };
+  /** The same vertex at a place of its own. */
+  const moved = (v: number, at: ArrayLike<number>) => { const o = mixed(v, v); position.set(at, o * 3); place[o] = places++; closed[o] = kind(o); return o; };
   /** What the simplifier left, `heads` being one vertex of each closed kind, as triangles that are each of one material.
    *  Where lines between materials were crossed, a corner may have been left with the stuff of its neighbour. */
   const layer = (v: number) => mesh.surf ? mesh.surf[like[v] * 4 + 3] : 0;
@@ -435,8 +396,8 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
       let one = t[i + k], top = -9, its: ReturnType<typeof origin> | undefined;
       for (const w of wedges.get(closed[t[i + k]])!) {
         const d = normal[w * 3] * n[0] + normal[w * 3 + 1] * n[1] + normal[w * 3 + 2] * n[2];
-        if (d + 1 < top) continue;
-        const o = origin(w), score = d + o.way[0] * way[0] + o.way[1] * way[1] + o.way[2] * way[2];
+        if (d + 1.05 < top) continue;
+        const o = origin(w), score = d + o.way[0] * way[0] + o.way[1] * way[1] + o.way[2] * way[2] + (outer ? 0.1 * outer[like[w]] : 0);
         if (score > top) { top = score; one = w; its = o; }
       }
       best.push(one);
@@ -514,6 +475,7 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
   let limit = Math.max(lengths.sort((a, b) => a - b)[lengths.length >> 1] * START, base * 0.5, radius * 1e-6);
   for (let level = 0, most = options.levels ?? 64; level < most && current.length > 1; level++) {
     const sets = groups(current, place);
+    if (places > owner.length) { owner = new Int32Array(places * 2); locked = new Uint8Array(places * 2); }
     owner.fill(-1); locked.fill(0);
     sets.forEach((set, g) => { for (const c of set) for (const v of current[c].triangles) { const p = place[v]; if (owner[p] === -1) owner[p] = g; else if (owner[p] !== g) locked[p] = 1; } });
     const next: Cluster[] = [], made: { triangles: Uint32Array; error: number; sphere: Sphere; truth?: Map<number, number> }[] = [];
@@ -586,53 +548,43 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
         const out = new Uint32Array(got.length + back.length); out.set(got); out.set(back, got.length); return out;
       };
       if (joints) {
-        const near = limit * joints, thin = limit * Math.min(joints, SOLID), cells = new Map<string, number[]>(), cell = (i: number, x = 0, y = 0, z = 0) => `${Math.floor(lp[i * 3] / near) + x},${Math.floor(lp[i * 3 + 1] / near) + y},${Math.floor(lp[i * 3 + 2] / near) + z}`;
-        // Places, not vertices: all that are at one move together. Those that other groups have too stay, and others come to them.
-        const first = new Map<number, number>(), head = heads.map((v, i) => { const o = first.get(place[v]); if (o === undefined) first.set(place[v], i); return o ?? i; }), alone = [...first.values()], to = new Int32Array(heads.length).fill(-1);
-        const rank = (i: number) => (lock[i] & 1 ? 1e9 : 0) + (outer ? outer[like[heads[i]]] : 0);
-        for (const i of alone) { const key = cell(i), l = cells.get(key); if (l) l.push(i); else cells.set(key, [i]); }
-        const deep = outer ? joint(indices, i => outer[like[heads[i]]], i => lp.subarray(i * 3, i * 3 + 3), near) : new Set<number>();
-        // What stands on both sides of a gap looks across it. The two sides of a board look away from each other: to close
-        // that would be to lose the board.
-        const apart = (i: number, j: number, d: number) => {
-          const at = (v: number) => [0, 1, 2].reduce((sum, c) => sum + la[v * width + c] * (lp[(v === i ? j : i) * 3 + c] - lp[v * 3 + c]), 0) / (d || 1);
-          return at(i) < -0.3 && at(j) < -0.3;
-        };
-        let furthest = deep.size ? near : 0;
-        for (const i of alone.sort((a, b) => rank(b) - rank(a) || a - b)) {
-          if (to[i] >= 0) continue;
-          to[i] = i;
-          for (let x = -1; x < 2; x++) for (let y = -1; y < 2; y++) for (let z = -1; z < 2; z++) for (const j of cells.get(cell(i, x, y, z)) ?? []) {
-            if (to[j] >= 0 || lock[j] & 1) continue;
-            const d = Math.hypot(lp[i * 3] - lp[j * 3], lp[i * 3 + 1] - lp[j * 3 + 1], lp[i * 3 + 2] - lp[j * 3 + 2]);
-            if (d < near && (d < thin || !apart(i, j, d))) { to[j] = i; if (d > furthest) furthest = d; }
-          }
-        }
-        if (furthest) {
-          const corners = Array.from(indices), gone = without(corners, i => to[head[i]], i => lp.subarray(i * 3, i * 3 + 3)), kept: number[] = [];
-          for (let t = 0; t < corners.length; t += 3) if (!gone.has(t) && !deep.has(t)) kept.push(corners[t], corners[t + 1], corners[t + 2]);
-          const moved = heads.map((_, i) => to[head[i]]), p2 = lp.slice(), l2 = lock.slice();
-          moved.forEach((o, i) => { if (o !== i) { p2.copyWithin(i * 3, o * 3, o * 3 + 3); l2[i] |= lock[o] & 1; } });
-          // What has met is one surface now: a vertex for each kind at a place, with the middle of what differs. Two at one
-          // place would be a seam, and a seam that ends at an edge holds that edge: a wall of panes would stay panes.
-          const slots = new Map<number, number>(), left: number[] = [], slot = new Int32Array(heads.length).fill(-1);
-          for (const i of kept) { if (slot[i] >= 0) continue; const k = kind(heads[i], place[heads[moved[i]]]); let o = slots.get(k); if (o === undefined) { slots.set(k, o = left.length); left.push(i); } slot[i] = o; }
-          const p1 = new Float32Array(left.length * 3), a1 = new Float32Array(left.length * width), l1 = new Uint8Array(left.length), count = new Uint32Array(left.length);
-          slot.forEach((o, i) => { if (o < 0) return; count[o]++; l1[o] |= l2[i]; for (let c = 0; c < 3; c++) p1[o * 3 + c] = p2[i * 3 + c]; for (let c = 0; c < width; c++) a1[o * width + c] += la[i * width + c]; });
-          for (let o = 0, i = 0; o < left.length; o++, i += width) { const l = Math.hypot(a1[i], a1[i + 1], a1[i + 2]) || 1; for (let c = 0; c < width; c++) a1[i + c] /= c < 3 ? l : count[o]; }
-          if (mesh.surf) outline(left.map(i => heads[i]), l1, o => place[heads[moved[left[o]]]]);
-          let got: Uint32Array = Uint32Array.from(kept, i => slot[i]), e = 0;
-          if (kept.length) {
+        const first = new Map<number, number>(), head = heads.map((v, i) => { const o = first.get(place[v]); if (o === undefined) first.set(place[v], i); return o ?? i; });
+        const joined = join({
+          indices, position: lp, look: la, width, head, lock, rank: i => outer ? outer[like[heads[i]]] : 0, kind: (i, at) => kind(heads[i], place[heads[at]]),
+          gap: gap && ((v, error) => gap(v.flatMap(i => [lp[i * 3], lp[i * 3 + 1], lp[i * 3 + 2]]), [like[heads[v[0]]], like[heads[v[1]]], like[heads[v[2]]]], error)),
+        }, limit, joints);
+        if (joined) {
+          const { triangles, corners, position: q, moved: has } = joined, p1 = new Float32Array(corners.length * 3), a1 = new Float32Array(corners.length * width), l1 = new Uint8Array(corners.length);
+          // A corner has the middle of all that it is like.
+          corners.forEach(({ like: all, at }, o) => {
+            p1.set(q.subarray(at * 3, at * 3 + 3), o * 3); l1[o] = lock[at] & 1;
+            for (const i of all) { l1[o] |= lock[i] & PROTECT; for (let c = 0; c < width; c++) a1[o * width + c] += la[i * width + c] / all.length; }
+            const n = o * width, l = Math.hypot(a1[n], a1[n + 1], a1[n + 2]) || 1; for (let c = 0; c < 3; c++) a1[n + c] /= l;
+          });
+          const looks = corners.map(c => heads[c.like[0]]), at = corners.map(c => heads[c.at]);
+          if (mesh.surf) outline(looks, l1, o => place[at[o]]);
+          let got: Uint32Array = Uint32Array.from(triangles), e = 0;
+          if (triangles.length) {
             const all = got;
             [got, e] = Simplifier.simplifyWithAttributes(all, p1, 3, a1, width, weights, l1, 0, limit, ["ErrorAbsolute", ...WAYS[1].slice(1)]) as [Uint32Array, number];
-            got = rejoin(all, got, left.map(i => heads[moved[i]]), l1).map(o => left[o]);
+            got = rejoin(all, got, at, l1);
           }
           if (got.length <= total * KEEP && (got.length || sets.length > 1)) {
-            // Those that moved are new vertices: the finer clusters still have them where they were.
-            const from = heads.slice();
-            simple = got.slice();
-            for (let i = 0; i < simple.length; i++) { const v = simple[i], o = moved[v]; if (place[heads[o]] === place[heads[v]]) continue; if (from[v] === heads[v]) wedge(from[v] = mixed(heads[o], heads[v])); }
-            used = from; error = Math.max(e, furthest / Math.max(1, joints));
+            // Those that moved are new vertices: the finer clusters still have them where they were. Each comes with all that
+            // it was a corner of, so that a face finds the light of what looked its way.
+            const from: number[] = new Array(corners.length).fill(-1), there = new Map<number, number>();
+            for (const o of got) {
+              if (from[o] >= 0) continue;
+              const { at: a, like: all } = corners[o], stays = !has(a);
+              let one = there.get(a); if (one === undefined) there.set(a, one = stays ? heads[a] : moved(heads[a], q.subarray(a * 3, a * 3 + 3)));
+              const seen = new Set<string>();
+              for (const i of all) for (const v of wedges.get(closed[heads[i]])!.slice(0, 8)) {
+                if (stays && place[v] === place[one]) { if (from[o] < 0) from[o] = v; continue; }
+                const key = [0, 1, 2].map(c => Math.round(normal[v * 3 + c] * 8)).join(); if (seen.has(key)) continue; seen.add(key);
+                const u = mixed(one, v); wedge(u); if (from[o] < 0) from[o] = u;
+              }
+            }
+            simple = got; used = from; error = Math.max(e, joined.error);
           }
         }
       }
