@@ -301,15 +301,17 @@ function without(triangles: number[], at: (corner: number) => number, position: 
 
 /** Triangles of a group that lie in a joint narrower than `near`, with all their corners: a frame may hide the edges of a
  *  window's side, and not the side itself. What closes a joint at its back stays: it faces the way that what is open there
- *  does, and without it one would look through. */
+ *  does, and without it one would look through. So does what is wider than the side of any joint: ground often ends inside
+ *  the walls around it, with all its corners, and lies open between them. */
 function joint(triangles: ArrayLike<number>, open: (corner: number) => number, position: (corner: number) => ArrayLike<number>, near: number) {
-  const deep = Math.min(near, 0.05), narrow = 0.15, inside: [number, number][] = [], faces = [0, 0, 0], out = new Set<number>();
+  const deep = Math.min(near, 0.05), narrow = 0.15, wide = 0.3, inside: [number, number][] = [], faces = [0, 0, 0], out = new Set<number>();
   for (let t = 0; t < triangles.length; t += 3) {
     const o = [0, 1, 2].map(k => open(triangles[t + k])), least = Math.min(...o), hidden = least < deep && Math.max(...o) < narrow;
     if (!hidden && least < narrow) continue;
     const [p, q, r] = [0, 1, 2].map(k => position(triangles[t + k])), u = [0, 1, 2].map(k => q[k] - p[k]), v = [0, 1, 2].map(k => r[k] - p[k]);
     const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]].map(Math.abs);
-    if (hidden) inside.push([t, n.indexOf(Math.max(...n))]); else n.forEach((x, a) => { faces[a] += x; });
+    const longest = Math.max(Math.hypot(u[0], u[1], u[2]), Math.hypot(v[0], v[1], v[2]), Math.hypot(u[0] - v[0], u[1] - v[1], u[2] - v[2]));
+    if (hidden) { if (Math.hypot(n[0], n[1], n[2]) < wide * longest) inside.push([t, n.indexOf(Math.max(...n))]); } else n.forEach((x, a) => { faces[a] += x; });
   }
   const most = Math.max(...faces);
   for (const [t, axis] of inside) if (faces[axis] < 0.35 * most) out.add(t);

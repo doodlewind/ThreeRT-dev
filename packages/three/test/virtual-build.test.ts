@@ -175,6 +175,27 @@ test("a wall of separate panes stays a wall when each pane is smaller than the e
   assert.ok(at(4).triangles < whole.triangles * 0.1, `${at(4).triangles} of ${whole.triangles} triangles`);
 });
 
+test("ground that ends inside the walls around it is no side of a joint", () => {
+  // An alley: the corners of its floor are all inside the walls, where there is no way out, and it lies open between them.
+  const position: number[] = [], normal: number[] = [], data: number[] = [], outer: number[] = [], index: number[] = [];
+  const quad = (at: number[][], n: number[], out: number) => { const o = position.length / 3; for (const p of at) { position.push(...p); normal.push(...n); data.push(0.5, 0.5, 0.5, 0); outer.push(out); } index.push(o, o + 1, o + 2, o, o + 2, o + 3); };
+  for (let z = 0; z < 60; z++) {
+    quad([[-1.2, 0, z + 1], [1.2, 0, z + 1], [1.2, 0, z], [-1.2, 0, z]], [0, 1, 0], 0);
+    for (let y = 0; y < 8; y++) for (const x of [-1, 1]) { const a = 0.02 * ((y * 7 + z * 3) % 5); quad([[x + a * x, y / 2, z], [x + a * x, y / 2 + 0.5, z], [x + a * x, y / 2 + 0.5, z + 1], [x + a * x, y / 2, z + 1]], [-x, 0, 0], 0.5); }
+  }
+  const dag = buildDag({ position: Float32Array.from(position), normal: Float32Array.from(normal), uv: new Float32Array(position.length / 3 * 2), index: Uint32Array.from(index) }, { joints: 1, outer: Float32Array.from(outer), weights: { normal: 0.02 }, extra: { data: Float32Array.from(data), size: 4, weights: [0.05, 0.05, 0.05, 0.02], hue: 3 } });
+  const floor = (error: number) => {
+    let area = 0; const P = dag.position;
+    for (const c of dag.clusters) if (c.error <= error && c.parentError > error) for (let t = 0; t < c.triangles.length; t += 3) {
+      const [a, b, d] = [0, 1, 2].map(k => c.triangles[t + k] * 3), u = [0, 1, 2].map(k => P[b + k] - P[a + k]), v = [0, 1, 2].map(k => P[d + k] - P[a + k]);
+      const up = Math.abs(u[2] * v[0] - u[0] * v[2]); if (up > 0.8 * Math.hypot(u[1] * v[2] - u[2] * v[1], up, u[0] * v[1] - u[1] * v[0])) area += up / 2;
+    }
+    return area;
+  };
+  // Its edges may move by the error, inside the walls.
+  for (const e of [0, 0.03, 0.1, 0.3]) assert.ok(floor(e) > floor(0) * (1 - 2 * Math.max(e, 0.02) / 2.4) && floor(e) < floor(0) * 1.05, `${floor(e)} of ${floor(0)} m² of ground at ${e} m`);
+});
+
 test("detail asks for a finer mesh at the same error", () => {
   const coarse = buildVirtualMesh(knot()), fine = buildVirtualMesh(knot(), { detail: 4 });
   const at = (b: typeof coarse, t: number) => cut(load(b.record, b.bytes), t).index.length;
