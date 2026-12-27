@@ -13,5 +13,5 @@ if (import.meta.main) {
   const [from, to, room] = process.argv.slice(2), began = performance.now(), { plan, data } = load(from), done = fit(plan, data, JSON.parse(room) as Room);
   save(done, to);
   const triangles = done.plan.surfaces.reduce((s, { index }) => s + index.count / 3, 0), vertices = done.plan.surfaces.reduce((s, v) => s + v.vertices, 0);
-  console.log(`${vertices} of ${plan.surfaces.reduce((s, v) => s + v.vertices, 0)} vertices, ${triangles} triangles on all levels, ${done.plan.runs} of ${plan.runs} runs, errors from ${(done.plan.finest * 100).toFixed(1)} cm, ${(done.plan.bytes / 1048576).toFixed(0)} MiB, ${((performance.now() - began) / 1000).toFixed(1)} s`);
+  console.log(`${vertices} of ${plan.surfaces.reduce((s, v) => s + v.vertices, 0)} vertices, ${triangles} triangles on all levels, ${done.plan.runs} of ${plan.runs} runs, loss ${done.plan.loss.toFixed(2)}, ${(done.plan.bytes / 1048576).toFixed(0)} MiB, ${((performance.now() - began) / 1000).toFixed(1)} s`);
 }

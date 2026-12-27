@@ -29,20 +29,9 @@ export function decide(groups: Float32Array, links: Uint32Array, x: number, y: n
   }
   spread(links, coarse);
 }
-function spread(links: Uint32Array, coarse: Uint8Array) {
+/** Nothing is good enough that stands on something that is not. */
+export function spread(links: Uint32Array, coarse: Uint8Array) {
   for (let i = 0; i < links.length; i += 2) coarse[links[i + 1]] &= coarse[links[i]];
-}
-
-/** Which groups are good enough wherever a camera can be: on a device that never allows less than so many radians, and that
- *  has no room for less than an error of `finest` metres at one metre. Further away it can do without more, but not in
- *  proportion: a triangle there stands for a larger piece of the picture's detail than one that is close and seldom
- *  looked at. `nearest` is how close a camera can come to the group. What such a group replaces is never drawn, and it
- *  counts as the finest. */
-export function always(groups: Float32Array, links: Uint32Array, radians: number, finest: number, nearest: (group: number) => number) {
-  const out = new Uint8Array(groups.length / GROUP);
-  for (let g = 0; g < out.length; g++) { const d = nearest(g); out[g] = groups[GROUP * g + 6] <= Math.max(radians * d, finest * Math.cbrt(d * d)) ? 1 : 0; }
-  spread(links, out);
-  return out;
 }
 
 /** The groups in an order in which each comes after all that made what it replaces. `made` and `into` are those of each run.

@@ -72,8 +72,18 @@ group: `runs.ts` for JavaScript, `console/ps3/native/trim.c` for an SPU.
 
 ## A device's share
 
-A device says what room it has. `fit` leaves out what is finer than its picture can show, then the smallest errors
-everywhere until the rest has room:
+A device says what room it has. `fit` leaves out what is finer than its picture can show, from any place a camera can be.
+If that is still too much, it asks of each group what a picture would lose without it, on average over those places, and
+lets go of the groups first that lose the least for each vertex they save:
+
+```
+loss[g]  = mean over the places of  seen[place, g] · log2(error[g] / (radians · distance[place, g]))   where that is > 0
+worth[g] = loss[g] / vertices[g]
+```
+
+`seen` is how much of the picture the group takes there, from the table of what can be seen. So the paving that is always
+right before the camera stays fine, and a roof that is seldom seen does not. Nobody has to say which is which.
+
 
 ```sh
 node packages/three/src/prepare/fit-file.ts out/city app/data/still \

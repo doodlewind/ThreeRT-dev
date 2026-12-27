@@ -1,9 +1,10 @@
 // Cuts a prepared scene down to what one device has room for. The rule is the same for all of them: a device says how
 // many bytes of geometry it holds, what a vertex and an index take there, and how small an error its picture can show.
-// The finest levels go first, where no camera gets close enough to miss them, and then everywhere until it fits. What is
-// left is a prepared scene of the same form.
+// The finest levels go first, where no camera gets close enough to miss them. Then those go that a picture loses the
+// least by for the vertices they take, until it fits. What is left is a prepared scene of the same form.
 import { Bytes, view, type Channel, type Plan, type SurfaceRecord } from "./file.ts";
-import { always, GROUP, linksOf, NONE, RUN } from "./runs.ts";
+import { GROUP, linksOf, NONE, RUN, spread } from "./runs.ts";
+import { SMALLEST } from "./sight.ts";
 
 export type Room = {
   /** Bytes for vertices and indices together, or each where they do not share a memory, and what one takes on this device. */
@@ -13,38 +14,73 @@ export type Room = {
   /** The channels of the light that its materials read, in this order. Of lamps, those of all groups or only of some, by name. */
   light: (Channel["kind"] | { kind: Channel["kind"]; of: string[] })[];
 };
-export type Fitted = { plan: Plan & { radians: number; finest: number }; bytes: Bytes };
+/** `loss`: what is given up for want of room. How often the error that is seen would have to be halved, on average over
+ *  the pictures: 0 where there is room for all that this device can show. */
+export type Fitted = { plan: Plan & { radians: number; loss: number }; bytes: Bytes };
 
-/** How close a camera can come to a box: from the squares of the ground that it can be over, as high as it can be. */
+/** The squares of the ground that a camera can be over, and how far it is at least from a box there. */
 function standing(plan: Plan, data: ArrayBufferLike) {
   const { square, from: [x0, z0], size: [wide], table, ground } = plan.sight, rows = view<Uint32Array>(data, table), floor = view<Float32Array>(data, ground), places: number[] = [], [low, high] = plan.within.eyes;
-  rows.forEach((row, i) => { if (row) places.push(x0 + ((i % wide) + 0.5) * square, floor[row - 1] + (low + high) / 2, z0 + (Math.floor(i / wide) + 0.5) * square); });
-  const e = plan.world, half = [square / 2, (high - low) / 2, square / 2];
-  return (box: ArrayLike<number>) => {
+  rows.forEach((row, i) => { if (row) places.push(x0 + ((i % wide) + 0.5) * square, floor[row - 1] + (low + high) / 2, z0 + (Math.floor(i / wide) + 0.5) * square, row - 1); });
+  const e = plan.world, half = [square / 2, (high - low) / 2, square / 2], away = new Float32Array(places.length / 4);
+  return { row: (i: number) => places[4 * i + 3], from: (box: ArrayLike<number>) => {
     // The box in the world: its middle, and how far it reaches.
     const m = [0, 1, 2].map((a) => (box[a] + box[a + 3]) / 2), h = [0, 1, 2].map((a) => (box[a + 3] - box[a]) / 2);
     const at = [0, 1, 2].map((r) => e[r] * m[0] + e[4 + r] * m[1] + e[8 + r] * m[2] + e[12 + r]), far = [0, 1, 2].map((r) => Math.abs(e[r]) * h[0] + Math.abs(e[4 + r]) * h[1] + Math.abs(e[8 + r]) * h[2] + half[r]);
-    let least = Infinity;
-    for (let i = 0; i < places.length; i += 3) {
-      const x = Math.max(0, Math.abs(places[i] - at[0]) - far[0]), y = Math.max(0, Math.abs(places[i + 1] - at[1]) - far[1]), z = Math.max(0, Math.abs(places[i + 2] - at[2]) - far[2]), d = x * x + y * y + z * z;
-      if (d < least) least = d;
+    for (let i = 0; i < away.length; i++) {
+      const x = Math.max(0, Math.abs(places[4 * i] - at[0]) - far[0]), y = Math.max(0, Math.abs(places[4 * i + 1] - at[1]) - far[1]), z = Math.max(0, Math.abs(places[4 * i + 2] - at[2]) - far[2]);
+      // No camera has a wall or the ground right before its lens.
+      away[i] = Math.max(low, Math.hypot(x, y, z));
     }
-    // No camera has a wall or the ground right before its lens.
-    return Math.max(low, Math.sqrt(least));
+    return away;
+  } };
+}
+
+/** What a picture loses if a group is never drawn any finer, on average over the places a camera can be at: how much of
+ *  the picture is of what the group made, times how often its error would have to be halved there before nobody saw it. */
+function losses(plan: Plan, data: ArrayBufferLike, radians: number) {
+  const stand = standing(plan, data), codes = view<Uint8Array>(data, plan.sight.codes), size = Float32Array.from({ length: 16 }, (_, c) => (c ? (SMALLEST * 2 ** ((c - 1) / 2)) ** 2 : 0));
+  return (s: SurfaceRecord) => {
+    const runs = view<Uint32Array>(data, s.runs), groups = view<Float32Array>(data, s.groups), made: number[][] = Array.from({ length: groups.length / GROUP }, () => []);
+    for (let r = 0; r < runs.length / RUN; r++) if (runs[RUN * r + 2] !== NONE) made[runs[RUN * r + 2]].push(s.first + r);
+    return Float64Array.from(made, (of, g) => {
+      const away = stand.from(groups.subarray(GROUP * g, GROUP * g + 6)), error = groups[GROUP * g + 6] / radians;
+      let sum = 0;
+      for (let i = 0; i < away.length; i++) {
+        if (error <= away[i]) continue;
+        // Rays may have missed the little there is of it.
+        let seen = 1e-9;
+        for (const r of of) seen += size[codes[stand.row(i) * plan.runs + r] & 15];
+        sum += seen * Math.log2(error / away[i]);
+      }
+      return sum / away.length / (4 * Math.PI);
+    });
   };
 }
 
 export function fit(plan: Plan, data: ArrayBufferLike, room: Room): Fitted {
-  const near = standing(plan, data), surfaces = plan.surfaces.map((s) => ({
-    s, runs: view<Uint32Array>(data, s.runs), groups: view<Float32Array>(data, s.groups), index: view<Uint32Array>(data, s.index), good: new Uint8Array(),
-    // Worked out once: the distance does not depend on the size of a pixel.
-    away: new Float32Array(), links: linksOf(view<Uint32Array>(data, s.runs), s.groups.count / GROUP),
-  }));
-  for (const one of surfaces) one.away = Float32Array.from({ length: one.groups.length / GROUP }, (_, g) => near(one.groups.subarray(GROUP * g, GROUP * g + 6)));
-  const mark = surfaces.map(({ s }) => new Uint8Array(s.vertices));
-  const weigh = (finest: number) => surfaces.reduce((sum, one, i) => {
+  const lost = losses(plan, data, room.radians), mark = plan.surfaces.map((s) => new Uint8Array(s.vertices)), surfaces = plan.surfaces.map((s, i) => {
+    const runs = view<Uint32Array>(data, s.runs), index = view<Uint32Array>(data, s.index), links = linksOf(runs, s.groups.count / GROUP), loss = lost(s), into: number[][] = Array.from(loss, () => []), made: number[][] = Array.from(loss, () => []), seen = mark[i];
+    for (let r = 0; r < runs.length; r += RUN) { if (runs[r + 2] !== NONE) made[runs[r + 2]].push(r); if (runs[r + 3] !== NONE) into[runs[r + 3]].push(r); }
+    // For each vertex that is saved where only the coarser triangles stay.
+    const worth = loss.map((all, g) => {
+      let saved = 0;
+      const each = (list: number[], f: (v: number) => void) => { for (const r of list) for (let k = runs[r]; k < runs[r] + runs[r + 1]; k++) f(index[k]); };
+      each(made[g], (v) => { seen[v] = 1; });
+      each(into[g], (v) => { if (!seen[v]) { seen[v] = 1; saved++; } });
+      each(made[g], (v) => { seen[v] = 0; });
+      each(into[g], (v) => { seen[v] = 0; });
+      return all / Math.max(1, saved);
+    });
+    // A group goes after all that it stands on.
+    for (let k = 0; k < links.length; k += 2) worth[links[k + 1]] = Math.max(worth[links[k + 1]], worth[links[k]]);
+    return { runs, index, links, loss, worth, good: new Uint8Array(loss.length) };
+  });
+  const weigh = (least: number) => surfaces.reduce((sum, one, i) => {
     let vertices = 0, indices = 0;
-    const seen = mark[i].fill(0), good = (one.good = always(one.groups, one.links, room.radians, finest, (g) => one.away[g]));
+    const seen = mark[i].fill(0), { good } = one;
+    one.worth.forEach((w, g) => { good[g] = Number(w <= least); });
+    spread(one.links, good);
     for (let r = 0; r < one.runs.length / RUN; r++) if (!good[one.runs[RUN * r + 3]]) {
       const first = one.runs[RUN * r], end = first + one.runs[RUN * r + 1];
       indices += end - first;
@@ -52,14 +88,20 @@ export function fit(plan: Plan, data: ArrayBufferLike, room: Room): Fitted {
     }
     return { vertices: sum.vertices + vertices * room.vertex, indices: sum.indices + indices * room.index };
   }, { vertices: 0, indices: 0 });
-  // Where it is not enough, the smallest errors go everywhere: a triangle spent on one of them is worth the least.
-  const { geometry } = room, fits = (finest: number) => { const { vertices, indices } = weigh(finest); return typeof geometry === "number" ? vertices + indices <= geometry : vertices <= geometry.vertices && indices <= geometry.indices; };
-  let finest = 0;
-  if (!fits(finest)) {
-    let low = 0.001, high = 0.001;
-    while (!fits(high)) { low = high; high *= 1.5; if (high > 100) throw new Error(`fit: ${JSON.stringify(geometry)} bytes are not enough for the coarsest level`); }
-    for (let i = 0; i < 6; i++) { const middle = Math.sqrt(low * high); if (fits(middle)) high = middle; else low = middle; }
-    fits((finest = high));
+  const { geometry } = room, fits = (least: number) => { const { vertices, indices } = weigh(least); return typeof geometry === "number" ? vertices + indices <= geometry : vertices <= geometry.vertices && indices <= geometry.indices; };
+  if (!fits(0)) {
+    const steps = Float64Array.from(surfaces.flatMap(({ worth }) => [...worth])).sort();
+    let low = 0, high = steps.length - 1;
+    if (!steps.length || !fits(steps[high])) throw new Error(`fit: ${JSON.stringify(geometry)} bytes are not enough for the coarsest level`);
+    while (low < high) { const middle = (low + high) >> 1; if (fits(steps[middle])) high = middle; else low = middle + 1; }
+    fits(steps[high]);
+  }
+  // Of groups that are gone one above the other, the last is what is drawn.
+  let loss = 0;
+  for (const { runs, good, loss: each } of surfaces) {
+    const last = Uint8Array.from(good);
+    for (let r = 0; r < runs.length; r += RUN) if (runs[r + 2] !== NONE && good[runs[r + 3]]) last[runs[r + 2]] = 0;
+    last.forEach((is, g) => { if (is) loss += each[g]; });
   }
 
   const bytes = new Bytes(), records: SurfaceRecord[] = [], from: number[] = [];
@@ -67,8 +109,8 @@ export function fit(plan: Plan, data: ArrayBufferLike, room: Room): Fitted {
   // In the order that the device asks for them.
   const picked = room.light.flatMap((l) => (typeof l === "string" ? all.filter((c) => c.kind === l) : l.of.flatMap((name) => all.filter((c) => c.kind === l.kind && plan.groups[c.of] === name)))).map((c) => c.i);
   let total = 0;
-  for (const [i, { s, runs, groups, index, good }] of surfaces.entries()) {
-    const position = view<Float32Array>(data, s.position), normal = view<Int16Array>(data, s.normal), color = view<Uint16Array>(data, s.color), uv = view<Float32Array>(data, s.uv), light = view<Uint8Array>(data, s.light), boxes = view<Float32Array>(data, s.boxes), sizes = view<Uint8Array>(data, s.clusters), sides = view<Uint8Array>(data, s.sides);
+  for (const [i, { runs, index, good }] of surfaces.entries()) {
+    const s = plan.surfaces[i], groups = view<Float32Array>(data, s.groups), position = view<Float32Array>(data, s.position), normal = view<Int16Array>(data, s.normal), color = view<Uint16Array>(data, s.color), uv = view<Float32Array>(data, s.uv), light = view<Uint8Array>(data, s.light), boxes = view<Float32Array>(data, s.boxes), sizes = view<Uint8Array>(data, s.clusters), sides = view<Uint8Array>(data, s.sides);
     const map = new Int32Array(s.vertices).fill(-1), used: number[] = [], out: number[] = [], runs2: number[] = [], boxes2: number[] = [], groups2: number[] = [], sizes2: number[] = [], sides2: number[] = [], names = new Map<number, number>();
     const group = (g: number) => {
       if (g === NONE || good[g]) return NONE;
@@ -105,7 +147,7 @@ export function fit(plan: Plan, data: ArrayBufferLike, room: Room): Fitted {
   for (let q = 0; q < squares; q++) for (let r = 0; r < total; r++) codes2[q * total + r] = codes[q * plan.runs + from[r]];
   const { air } = plan;
   const fitted = {
-    ...plan, radians: room.radians, finest, channels: picked.map((c) => plan.channels[c]), surfaces: records, runs: total,
+    ...plan, radians: room.radians, loss, channels: picked.map((c) => plan.channels[c]), surfaces: records, runs: total,
     sight: { ...plan.sight, table: bytes.add(rows.slice()), codes: bytes.add(codes2), ground: bytes.add(view<Float32Array>(data, plan.sight.ground).slice()) }, air: air && { ...air, data: bytes.add(view<Uint8Array>(data, air.data).slice()) }, bytes: 0,
   };
   fitted.bytes = bytes.size;

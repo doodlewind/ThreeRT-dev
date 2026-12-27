@@ -185,7 +185,8 @@ test("a scene is prepared from its objects and what is said of them", async (t) 
     const small = fit(plan, data, room(least));
     assert(size(small.plan) <= least);
     assert(size(small.plan) > 0.5 * least);
-    assert(small.plan.finest > whole.plan.finest);
+    assert(whole.plan.loss < 1e-6);
+    assert(small.plan.loss > whole.plan.loss);
     assert.equal(small.plan.surfaces.length, plan.surfaces.length);
   });
   await t.test("the table knows a wall", () => {
