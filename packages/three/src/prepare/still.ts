@@ -5,6 +5,8 @@ import * as T from "three/webgpu";
 import { view, type Plan, type SurfaceRecord } from "./file.ts";
 import { decide, GROUP, linksOf, NONE, RUN } from "./runs.ts";
 
+export { film, StillLight, StillMaterial, type Moment, type Surroundings } from "./still-light.ts";
+
 /** How far the camera can move (metres), turn (radians) or zoom (a share) until a choice does not hold any more: it is made for all places
  *  in between. After so much of that the next one begins, a few surfaces in each picture. */
 const STEP = 0.5, TURN = 0.09, ZOOM = 0.06, SOON = 0.65, PICTURES = 4;

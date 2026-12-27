@@ -151,11 +151,12 @@ export function tracer({ nodes, triangles, owner }: Tree): Tracer {
   };
 }
 
-/** Whether anything stands within `limit` metres of a place in some direction. What did for the ray before is tried first. */
-export function blocker({ nodes, triangles }: Tree) {
+/** Whether anything stands within `limit` metres of a place in some direction. What did for the ray before is tried first:
+ *  with rays of `kinds` that differ, as towards several places, for the last one of the same kind. */
+export function blocker({ nodes, triangles }: Tree, kinds = 1) {
   const box = new Float32Array(nodes), info = new Uint32Array(nodes), tri = new Float32Array(triangles), stack = new Uint32Array(128);
-  let last = 0;
-  return (x: number, y: number, z: number, dx: number, dy: number, dz: number, limit: number) => {
+  const last = new Uint32Array(kinds);
+  return (x: number, y: number, z: number, dx: number, dy: number, dz: number, limit: number, kind = 0) => {
     const ix = 1 / dx, iy = 1 / dy, iz = 1 / dz;
     const meets = (i: number) => {
       const t = 9 * i, ax = tri[t + 3], ay = tri[t + 4], az = tri[t + 5], bx = tri[t + 6], by = tri[t + 7], bz = tri[t + 8];
@@ -174,11 +175,11 @@ export function blocker({ nodes, triangles }: Tree) {
       const near = Math.max(a < b ? a : b, c < d ? c : d, e < f ? e : f, 0);
       return near <= Math.min(a < b ? b : a, c < d ? d : c, e < f ? f : e) && near < limit ? near : Infinity;
     };
-    if (meets(last)) return true;
+    if (meets(last[kind])) return true;
     for (let top = 0, node = 0; ; ) {
       const o = 8 * node, many = info[o + 7], first = info[o + 6];
       if (many) {
-        for (let i = first; i < first + many; i++) if (meets(i)) { last = i; return true; }
+        for (let i = first; i < first + many; i++) if (meets(i)) { last[kind] = i; return true; }
       } else {
         // The nearer one first: what hides a place mostly lies close to it.
         const a = enter(8 * first), b = enter(8 * first + 8), swap = b < a;

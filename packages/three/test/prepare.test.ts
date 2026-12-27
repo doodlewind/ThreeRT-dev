@@ -5,7 +5,9 @@ import { view, type Plan, type SurfaceRecord } from "../src/prepare/file.ts";
 import { fit, type Room } from "../src/prepare/fit.ts";
 import { describe, prepare, type Prepared } from "../src/prepare/prepare.ts";
 import { reduce } from "../src/prepare/reduce.ts";
+import { collect } from "../src/prepare/scene.ts";
 import { decide, GROUP, linksOf, NONE, RUN } from "../src/prepare/runs.ts";
+import { between, StillLight } from "../src/prepare/still-light.ts";
 
 type Shape = { position: Float32Array; index: ArrayLike<number>; runs: Uint32Array; groups: Float32Array };
 /** The triangles that a renderer draws from an eye, and how many of them. */
@@ -100,6 +102,29 @@ function lit(plan: Plan, data: ArrayBuffer, key: string, kind: string, where: (x
   return most;
 }
 
+test("copies of one geometry come out as if each were a mesh of its own", () => {
+  const box = new T.BoxGeometry(1, 2, 3), material = new T.MeshStandardMaterial({ name: "box" }), places = [new T.Matrix4().makeTranslation(3, 1, 0), new T.Matrix4().makeRotationY(0.4).setPosition(-2, 1, 1), new T.Matrix4().makeScale(-1, 1, 1).setPosition(0, 1, 5)];
+  const root = (objects: T.Object3D[]) => {
+    const group = Object.assign(new T.Group(), { static: true }), camera = describe(new T.PerspectiveCamera(), { within: { area: [-9, -9, 9, 9], floor: () => 0, eyes: [1.5, 1.8] } });
+    group.position.set(1, 0, 2);
+    return group.add(...objects, camera);
+  };
+  const many = new T.InstancedMesh(box, material, 3), each = places.map((m, i) => {
+    const colour = new T.Color(0.2 * i, 0.5, 1), one = new T.Mesh(box.clone(), material);
+    many.setMatrixAt(i, m);
+    many.setColorAt(i, colour);
+    one.geometry.setAttribute("color", new T.Float32BufferAttribute(Array.from({ length: 24 }, () => colour.toArray()).flat(), 3));
+    one.applyMatrix4(m);
+    return one;
+  });
+  const [a, b] = [collect(root([many])), collect(root(each))].map(({ surfaces: [s] }) => Array.from(s.soup, (x) => Math.round(x * 1000) / 1000 + 0));
+  assert.deepEqual(a, b);
+  // Seen from outside, the mirrored one too.
+  const centre = [0, 0, 0]; let volume = 0;
+  for (let i = 0; i < a.length; i += 33) { const [p, q, r] = [0, 11, 22].map((k) => new T.Vector3(a[i + k] - centre[0], a[i + k + 1], a[i + k + 2])); volume += p.dot(q.cross(r)) / 6; }
+  assert(Math.abs(volume - 18) < 0.05, String(volume));
+});
+
 test("a scene is prepared from its objects and what is said of them", async (t) => {
   const done = await prepare(yard()), { plan } = done, data = dataOf(done);
 
@@ -150,4 +175,16 @@ test("a scene is prepared from its objects and what is said of them", async (t) 
     const box = plan.surfaces.find((s) => s.key === "box")!;
     assert(Array.from({ length: box.runs.count / RUN }, (_, r) => bytes[(row - 1) * plan.runs + box.first + r] & 15).some(Boolean));
   });
+});
+
+test("the light of a moment is what each share is worth then", () => {
+  assert.deepEqual(between([8, 11, 14], 7), [1, 0, 0]);
+  assert.deepEqual(between([8, 11, 14], 12.5), [0, 0.5, 0.5]);
+  assert.deepEqual(between([8, 11, 14], 20), [0, 0, 1]);
+  const channels = ([["sky", 0, 1], ["sky", 1, 0.5], ["lamps", 0, 2], ["lamps", 1, 3], ["sun", 0, 1], ["sun", 1, 1], ["sun-sent", 0, 0.2], ["sun-sent", 1, 0.4]] as const).map(([kind, of, full]) => ({ kind, of, full }));
+  const light = new StillLight({ channels, sky: ["high", "low"], groups: ["street", "signs"], suns: [{ at: 8, towards: [0, 1, 0] }, { at: 12, towards: [0, 1, 0] }] });
+  light.set({ at: 9, sky: { high: new T.Color(1, 2, 3), low: new T.Color(4, 5, 6) }, sun: new T.Color(8, 4, 2), lamps: { signs: new T.Color(1, 0, 0) } });
+  // Red, green and blue of four channels at a time.
+  const worth = (light as unknown as { worth: T.Vector4[] }).worth.map((v) => v.toArray().map((x) => +x.toFixed(4)));
+  assert.deepEqual(worth, [[1, 2, 0, 3], [2, 2.5, 0, 0], [3, 3, 0, 0], [6, 2, 1.2, 0.8], [3, 1, 0.6, 0.4], [1.5, 0.5, 0.3, 0.2]]);
 });

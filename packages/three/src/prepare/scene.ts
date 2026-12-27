@@ -51,31 +51,42 @@ export function collect(root: T.Object3D): Scene {
       const { x, y, z } = new T.Vector3().setFromMatrixPosition(o.matrixWorld);
       lamps.push([x, y, z, o.intensity, o.distance, groupOf(facts.group ?? (o.name || o.uuid))]);
     }
-    if (!is<T.Mesh>(o, "Mesh") || is<T.InstancedMesh>(o, "InstancedMesh") || !still(o)) return;
+    if (!is<T.Mesh>(o, "Mesh") || !still(o)) return;
     const material = o.material as T.MeshStandardMaterial, key = facts.surface ?? (material.name || material.uuid);
     const part = parts.get(key);
     if (part) part.meshes.push(o); else parts.set(key, { meshes: [o], facts, material });
   });
   if (!within) throw new Error("prepare: nothing says where a camera can be. describe(camera, { within })");
   const surfaces = [...parts].map(([key, { meshes, facts, material }]): Surface => {
-    const count = meshes.reduce((s, m) => s + (m.geometry.index?.count ?? m.geometry.getAttribute("position").count), 0), soup = new Float32Array(CORNER * count);
-    const local = new T.Matrix4(), turn = new T.Matrix3(), v = new T.Vector3();
+    const copies = (m: T.Mesh) => (is<T.InstancedMesh>(m, "InstancedMesh") ? m.count : 1);
+    const count = meshes.reduce((s, m) => s + copies(m) * (m.geometry.index?.count ?? m.geometry.getAttribute("position").count), 0), soup = new Float32Array(CORNER * count);
+    const local = new T.Matrix4(), own = new T.Matrix4(), turn = new T.Matrix3(), v = new T.Vector3(), tint = new T.Color();
     let to = 0, textured = false;
     for (const mesh of meshes) {
       const g = mesh.geometry as T.BufferGeometry, [p, n, c, u] = ["position", "normal", "color", "uv"].map((k) => g.getAttribute(k) as T.BufferAttribute | undefined);
-      local.multiplyMatrices(inverse, mesh.matrixWorld);
-      turn.getNormalMatrix(local);
-      const same = local.equals(new T.Matrix4()) || local.elements.every((x, i) => Math.abs(x - (i % 5 ? 0 : 1)) < 1e-9);
       textured ||= !!u;
-      for (let i = 0, end = g.index?.count ?? p!.count; i < end; i++, to += CORNER) {
-        const at = g.index ? g.index.getX(i) : i;
-        v.fromBufferAttribute(p!, at);
-        if (!same) v.applyMatrix4(local);
-        // On a grid of half a millimetre: corners at the very same place count as joined.
-        soup[to] = Math.round(v.x * 2000) / 2000; soup[to + 1] = Math.round(v.y * 2000) / 2000; soup[to + 2] = Math.round(v.z * 2000) / 2000;
-        if (n) { v.fromBufferAttribute(n, at); if (!same) v.applyMatrix3(turn); v.normalize(); soup[to + 3] = v.x; soup[to + 4] = v.y; soup[to + 5] = v.z; }
-        if (c) { soup[to + 6] = c.getX(at); soup[to + 7] = c.getY(at); soup[to + 8] = c.getZ(at); } else soup.fill(1, to + 6, to + 9);
-        if (u) { soup[to + 9] = u.getX(at); soup[to + 10] = u.getY(at); }
+      // Each of many that share a geometry stands for itself: another light falls on it, and others see it.
+      for (let copy = 0; copy < copies(mesh); copy++) {
+        local.multiplyMatrices(inverse, mesh.matrixWorld);
+        tint.setRGB(1, 1, 1);
+        if (is<T.InstancedMesh>(mesh, "InstancedMesh")) {
+          mesh.getMatrixAt(copy, own);
+          local.multiply(own);
+          if (mesh.instanceColor) mesh.getColorAt(copy, tint);
+        }
+        turn.getNormalMatrix(local);
+        const same = local.elements.every((x, i) => Math.abs(x - (i % 5 ? 0 : 1)) < 1e-9), end = g.index?.count ?? p!.count, mirrored = local.determinant() < 0;
+        for (let i = 0; i < end; i++, to += CORNER) {
+          // A mirrored one is seen from the other side: its corners go the other way round.
+          const j = mirrored && i % 3 ? (i % 3 === 1 ? i + 1 : i - 1) : i, at = g.index ? g.index.getX(j) : j;
+          v.fromBufferAttribute(p!, at);
+          if (!same) v.applyMatrix4(local);
+          // On a grid of half a millimetre: corners at the very same place count as joined.
+          soup[to] = Math.round(v.x * 2000) / 2000; soup[to + 1] = Math.round(v.y * 2000) / 2000; soup[to + 2] = Math.round(v.z * 2000) / 2000;
+          if (n) { v.fromBufferAttribute(n, at); if (!same) v.applyMatrix3(turn); v.normalize(); soup[to + 3] = v.x; soup[to + 4] = v.y; soup[to + 5] = v.z; }
+          soup[to + 6] = tint.r * (c ? c.getX(at) : 1); soup[to + 7] = tint.g * (c ? c.getY(at) : 1); soup[to + 8] = tint.b * (c ? c.getZ(at) : 1);
+          if (u) { soup[to + 9] = u.getX(at); soup[to + 10] = u.getY(at); }
+        }
       }
     }
     return { key, soup, pale: new Float32Array(), glow: new Float32Array(), group: facts.glow ? groupOf(facts.group ?? "lamps") : 0, thin: facts.thin ?? material.transparent === true, importance: facts.importance ?? 1, textured, meshes: meshes.map((m) => m.name), look: lookOf(material) };

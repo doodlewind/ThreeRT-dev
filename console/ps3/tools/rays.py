@@ -23,9 +23,10 @@ def sections(path):
     return {tag.decode(): (data[at: at + size], n) for tag, at, size, n in rows}
 
 
-def still(path, level):
+def still(path, level, most=0):
     """Triangles of model 0: for every part that has some, its record, the name of
-    its material, their corners' places [n, 3, 3] and whole vertices [n, 3, stride]."""
+    its material, their corners' places [n, 3, 3] and whole vertices [n, 3, stride].
+    Of a prepared scene the finest that are `most` triangles at most."""
     s = sections(path)
     raw, n = s["MATS"]
     size, raw = len(raw) // n, raw.tobytes()
@@ -36,7 +37,7 @@ def still(path, level):
     strides = [struct.unpack(">I", raw[i * size + 4: i * size + 8])[0] for i in range(n)]
     parts, index = np.frombuffer(s["PART"][0].tobytes(), PART), np.frombuffer(s["INDX"][0].tobytes(), ">u2")
     first, count = struct.unpack(">2I", s["MODL"][0][24:32].tobytes())
-    shown = cut(s, 2 << level, count)
+    shown = cut(s, fitting(s, parts["level"][first: first + count], level, count, most), count)
     for part, show in zip(parts[first: first + count], shown):
         at, n, _ = part["level"][level]
         if not n or not show:
@@ -45,6 +46,18 @@ def still(path, level):
         vertex = s["VERT"][0][part["vertices"]:][: (i.max() + 1) * stride].reshape(-1, stride)[i]
         place = vertex[:, :6].copy().view(">i2") * part["unit"] + part["origin"]
         yield part, names[part["material"]], place.reshape(-1, 3, 3).astype("f4"), vertex.reshape(-1, 3, stride)
+
+
+def fitting(s, levels, level, count, most):
+    """From how far away the scene has so many triangles."""
+    low, high = 1.0, 65536.0
+    if "RUNS" not in s or not most:
+        return 2 << level
+    for _ in range(20):
+        middle = (low * high) ** 0.5
+        few = levels[cut(s, middle, count), level, 1].sum() // 3 <= most
+        low, high = (low, middle) if few else (middle, high)
+    return high
 
 
 def cut(s, distance, count):

@@ -1,0 +1,124 @@
+// The light of a prepared scene, at the moment. Its file has, for each vertex, the shares it gets of what the parts of the
+// sky, the sun at some places of its path and the groups of lamps are worth. Which parts and groups there are is the
+// app's to say (facts.ts); here they are priced for the hour and added up, once for each vertex. And a material for it:
+// everything at once onto the display, for a GPU that has no time for passes over the screen.
+import * as T from "three/webgpu";
+import { attribute, cameraPosition, diffuseColor, dot, float, mat3, mix, normalLocal, modelWorldMatrix, positionWorld, renderGroup, smoothstep, texture, uniform, uniformArray, uv, varying, vec3, vec4, vertexColor } from "three/tsl";
+import type { Channel, Plan } from "./file.ts";
+
+type Scalar = T.Node<"float">;
+type Vector = T.Node<"vec3">;
+type Four = T.Node<"vec4">;
+/** What it is worth now, as the light that a white surface sends back which faces the sun, or has all of the sky before it.
+ *  Lamps: their colour, times how much stronger they are than when they were described. */
+export type Moment = { at: number; sky: Record<string, T.Color>; sun: T.Color; lamps?: Record<string, T.Color> };
+export type LightPlan = Pick<Plan, "channels" | "sky" | "groups" | "suns">;
+
+export class StillLight {
+  /** What falls on a surface from everywhere. To be read at its corners. */
+  readonly irradiance: Vector;
+  /** How much of the sky there is before it. */
+  readonly open: Scalar;
+  private readonly plan: LightPlan;
+  /** For four channels at a time: what each is worth in red, green and blue. */
+  private readonly worth: T.Vector4[];
+
+  constructor(plan: LightPlan, name = "light") {
+    this.plan = plan;
+    const blocks = Math.floor(plan.channels.length / 4), row = (c: number, is: (channel: Channel) => boolean) => new T.Vector4(...[0, 1, 2, 3].map((k) => (is(plan.channels[c + k]) ? plan.channels[c + k].full : 0)));
+    this.worth = Array.from({ length: 3 * blocks }, () => new T.Vector4());
+    const worth = uniformArray(this.worth, "vec4").setGroup(renderGroup) as unknown as { element(i: number): Four };
+    let sum = vec3(0) as unknown as Vector, open = float(0) as unknown as Scalar;
+    for (let b = 0; b < blocks; b++) {
+      const root = attribute(name + b, "vec4") as unknown as Four, share = root.mul(root) as unknown as Four, sky = row(4 * b, ({ kind }) => kind === "sky");
+      sum = sum.add(vec3(dot(share, worth.element(3 * b)), dot(share, worth.element(3 * b + 1)), dot(share, worth.element(3 * b + 2)))) as unknown as Vector;
+      if (sky.length()) open = open.add(dot(share, vec4(sky.x, sky.y, sky.z, sky.w))) as unknown as Scalar;
+    }
+    this.irradiance = sum;
+    this.open = open;
+  }
+
+  set({ at, sky, sun, lamps }: Moment) {
+    const { channels, suns, groups, sky: parts } = this.plan, path = between(suns.map((s) => s.at), at);
+    for (let c = 0; c < (4 * this.worth.length) / 3; c++) {
+      const { kind, of, full } = channels[c], shines = kind === "sun" || kind === "sun-sent";
+      const colour = kind === "sky" ? sky[parts[of]] : shines ? sun : kind === "lamps" || kind === "lamps-sent" ? lamps?.[groups[of]] : undefined, much = shines ? full * path[of] : full;
+      for (const [k, a] of (["r", "g", "b"] as const).entries()) this.worth[3 * (c >> 2) + k].setComponent(c & 3, colour ? colour[a] * much : 0);
+    }
+  }
+}
+/** How much each place of a path counts at a moment between two of them. */
+export function between(places: readonly number[], at: number) {
+  const out = places.map(() => 0);
+  let i = places.findIndex((p) => p > at);
+  if (i < 0) i = places.length;
+  if (i === 0) out[0] = 1;
+  else if (i === places.length) out[i - 1] = 1;
+  else { const t = (at - places[i - 1]) / (places[i] - places[i - 1]); out[i - 1] = 1 - t; out[i] = t; }
+  return out;
+}
+
+/** AgX as three.js has it (agxToneMapping) and the step to sRGB in one, for a phone: a polynomial of its logarithm, two
+ *  powers and four matrices become a fraction and two. On 20 000 colours it is off by 2 of 255 on average, by 7 at most. */
+export const film = (light: Vector): Vector => {
+  const x = mat3(0.5448, 0.3738, 0.0814, 0.1404, 0.7541, 0.1054, 0.0888, 0.1789, 0.7323).mul(light).toVar() as unknown as Vector;
+  const y = x.mul(x.mul(12.7313).add(9.1986)).sub(0.0131).div(x.mul(x.mul(12.3313).add(14.6495)).add(1)).max(0) as unknown as Vector;
+  return mat3(1.9649, -0.8559, -0.1088, -0.2994, 1.3264, -0.027, -0.1644, -0.2382, 1.4025).mul(y).clamp(0, 1) as unknown as Vector;
+};
+
+export type Surroundings = {
+  light: StillLight;
+  /** What a mirror shows of the sky in a direction in the world. Without it nothing shines. */
+  sky?(direction: Vector): Vector;
+  /** The air between: worked out at the corners. How much of what is behind it gets through, and what it adds. */
+  air?(place: Vector): { clear: Scalar; haze: Vector };
+  exposure: Scalar;
+};
+/** What a standard material looks like in the light of a prepared scene: its colour, map, roughness, metalness and what it
+ *  sends out. `renderer` has no tone mapping and no colour space of its own then: this has both. */
+export class StillMaterial extends T.NodeMaterial {
+  private readonly from: T.MeshStandardMaterial;
+  private readonly around: Surroundings;
+  constructor(from: T.MeshStandardMaterial, around: Surroundings) {
+    super();
+    const { name, side, transparent, depthWrite, polygonOffset, polygonOffsetFactor, polygonOffsetUnits, opacity } = from;
+    Object.assign(this, { name, side, transparent, depthWrite, polygonOffset, polygonOffsetFactor, polygonOffsetUnits, opacity });
+    this.lights = this.fog = false;
+    this.from = from;
+    this.around = around;
+  }
+  private get shines() { return !!this.around.sky && (this.from.metalness > 0.1 || this.from.roughness < 0.45); }
+  override customProgramCacheKey() {
+    const { map, emissiveMap, vertexColors, metalness } = this.from;
+    return [super.customProgramCacheKey(), !!map, !!emissiveMap, vertexColors, this.shines, metalness > 0].join();
+  }
+  override setupDiffuseColor() { diffuseColor.assign(vec4(1)); }
+  override setupLighting(builder: T.NodeBuilder) {
+    const { from, around: { light, sky, air, exposure } } = this, place = positionWorld as unknown as Vector, painted = from.vertexColors && builder.geometry!.hasAttribute("color");
+    const own = <V>(get: () => V) => uniform(get() as never).onRenderUpdate(() => get() as never) as unknown;
+    const colour = own(() => from.color) as Vector, tint = (painted ? vertexColor().rgb.mul(colour) : colour) as unknown as Vector;
+    const { clear, haze } = air?.(place) ?? { clear: float(1) as unknown as Scalar, haze: vec3(0) as unknown as Vector };
+    // At the corners, with the eye's opening: a phone has few steps for a pixel.
+    const gain = exposure.mul(clear) as unknown as Scalar, received = varying(vec4(light.irradiance.mul(gain), gain)) as unknown as Four, veil = varying(haze.mul(exposure).mul(clear.oneMinus())) as unknown as Vector;
+    let shade = varying(tint) as unknown as Vector;
+    if (from.map) shade = shade.mul(texture(from.map, varying(uv())).rgb) as unknown as Vector;
+    let seen = shade.mul(received.rgb) as unknown as Vector;
+    if (this.shines) {
+      const eye = cameraPosition.sub(place) as unknown as Vector, normal = modelWorldMatrix.mul(vec4(normalLocal, 0)).xyz as unknown as Vector;
+      const n = varying(normal).normalize().toVar() as unknown as Vector, towards = varying(eye.normalize()) as unknown as Vector, across = n.dot(towards).abs().toVar(), r = n.mul(across.mul(2)).sub(towards).toVar() as unknown as Vector;
+      const rough = own(() => from.roughness) as Scalar, metal = own(() => from.metalness) as Scalar, open = varying(light.open.mul(1.7).clamp(0, 1)) as unknown as Scalar;
+      const slant = across.clamp(0, 1).oneMinus().toVar(), square = slant.mul(slant), least = mix(vec3(0.04), shade, metal) as unknown as Vector;
+      const share = least.add((vec3(rough.oneMinus()) as unknown as Vector).max(least).sub(least).mul(square.mul(square).mul(slant)));
+      // The sky where that is open, and what stands around elsewhere.
+      const mirrored = mix(received.rgb.mul(0.42), sky!(r).mul(received.a), open.mul(smoothstep(0.02, 0.45, r.y))).mul(share);
+      seen = seen.mul(metal.oneMinus()).add(mirrored) as unknown as Vector;
+    }
+    if (from.emissive.getHex() || from.emissiveMap) {
+      let sent = (own(() => glow.copy(from.emissive).multiplyScalar(from.emissiveIntensity)) as Vector).mul(received.a) as unknown as Vector;
+      sent = sent.mul(from.emissiveMap ? texture(from.emissiveMap, varying(uv())).rgb : shade) as unknown as Vector;
+      seen = seen.add(sent) as unknown as Vector;
+    }
+    return film(seen.add(veil) as unknown as Vector) as never;
+  }
+}
+const glow = new T.Color();

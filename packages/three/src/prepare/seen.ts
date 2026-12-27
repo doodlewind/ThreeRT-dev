@@ -26,8 +26,9 @@ export function looked(work: SeenWork) {
 }
 /** then, for what they missed, whether anything stands between it and the places. */
 export function visible(work: SeenWork) {
-  const blocked = blocker(work.tree), solid = new Float32Array(work.solid), eyes = new Float32Array(work.eyes), looks = new Uint32Array(work.looks), seen = new Uint8Array(work.seen);
-  const many = eyes.length / 3, orders = new Map<string, Uint32Array>();
+  const solid = new Float32Array(work.solid), eyes = new Float32Array(work.eyes), looks = new Uint32Array(work.looks), seen = new Uint8Array(work.seen);
+  // From the same place, neighbours are hidden by the same thing.
+  const many = eyes.length / 3, blocked = blocker(work.tree, many), orders = new Map<string, Uint32Array>();
   // The nearest first: what is visible at all mostly is from there.
   const order = (x: number, z: number) => {
     const key = Math.round(x / 8) + "," + Math.round(z / 8);
@@ -56,7 +57,7 @@ export function visible(work: SeenWork) {
       if (Math.abs(ahead) < 0.002 * twice) continue;
       for (const [a, b, c] of places) {
         const d = Math.hypot(x - a, y - b, z - c), dx = (x - a) / d, dy = (y - b) / d, dz = (z - c) / d;
-        if (blocked(a + 0.01 * dx, b + 0.01 * dy, c + 0.01 * dz, dx, dy, dz, d - 0.01)) continue;
+        if (blocked(a + 0.01 * dx, b + 0.01 * dy, c + 0.01 * dz, dx, dy, dz, d - 0.01, e)) continue;
         seen[t] = ahead > 0 ? 1 : 2;
         return;
       }
