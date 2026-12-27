@@ -167,10 +167,10 @@ test("front-to-back blend descriptors preserve RGB factors, alpha representation
           const code=customBlendCode(m)!;
           assert.ok(code>=17 && code%3===2 && !unique.has(code));
           unique.add(code);
-          assert.ok(blendLayer(o,m,false,true));
+          assert.ok(blendLayer(o,m,false,Infinity));
         }
   m.blendDst=T.DstAlphaFactor;
-  assert.equal(blendLayer(o,m,false,true),undefined);
+  assert.equal(blendLayer(o,m,false,Infinity),undefined);
   assert.equal(materialIssue(m,true),"custom-blend");
   m.blendDst=T.OneFactor;
   m.blendEquation=T.MaxEquation;

@@ -129,7 +129,7 @@ ${sampleDirections(view, false)}
     ${view.materialBinning ? "" : "primaryEmitter = 0u; primaryEmission = 0.0;"}
     ${view.materialBinning ? `let hit = rayLight(sampleAddress(cell, ${continues(view) ? "sampleSlot" : "ray"}));` :
       `${view.radianceCache ? "beginPath(cell, sampleSlot, mirror, select(1.0, a, mirror), ray == 0u || ray == samples);" : ""}
-    let hit = incoming(origin, d, select(${view.bounces}u,params.reflectionBounces,mirror), mirror);`}
+    let hit = incoming(origin, d, select(${view.bounces}u,params.reflectionBounces,mirror), mirror, isSharp(mirror, a));`}
     if (diffuseShare > 0.0) {
       // A single ray cannot distinguish a rare outlier from a bright
       // diffuse return. With spatial support, keep the same emergency
@@ -220,7 +220,7 @@ fn ${name}(@builtin(global_invocation_id) ${queued ? "local" : "thread"}: vec3u)
 }
 `;
   return /* wgsl */ `
-${raysWGSL(view.paths!("receivers", queued), shadowQuery(!!coverage, view.tinted))}
+${raysWGSL(view.paths!("receivers", queued), shadowQuery(!!coverage, view.shadowTint))}
 ${pixelsWGSL(view)}
 ${leaves ? rayOriginWGSL(true, view.proxyTolerance) : ""}
 ${view.counters ? counterWGSL : ""}

@@ -179,10 +179,10 @@ test('a recreated HUD receives styles again, preserves badges through patches an
   const messages:any[]=[];
   // The runtime's EventTarget methods operate on DOM nodes. The built-in
   // Node.js implementation requires a branded EventTarget receiver.
-  const {Event,UIEvent,EventTarget,PointerEvent,MouseEvent}=runInNewContext(bundle('../../runtime/js/core/events')+'\napi;',
+  const {Event,UIEvent,EventTarget,PointerEvent,MouseEvent,FocusEvent}=runInNewContext(bundle('../../runtime/js/core/events')+'\napi;',
     {__native:{sys:{now:()=>performance.now()}}});
   const events=new EventTarget();
-  const guest:any={Event,UIEvent,EventTarget,PointerEvent,MouseEvent,performance,atob,btoa,navigator:{},location:{href:'https://example.test/'},
+  const guest:any={Event,UIEvent,EventTarget,PointerEvent,MouseEvent,FocusEvent,performance,atob,btoa,navigator:{},location:{href:'https://example.test/'},
     innerWidth:960,innerHeight:540,addEventListener:events.addEventListener.bind(events),
     dispatchEvent:events.dispatchEvent.bind(events),__androidSurfaces:{},__androidPost:(s:string)=>messages.push(JSON.parse(s))};
   runInNewContext(bundle('dom'),guest);
@@ -351,6 +351,9 @@ test('a recreated HUD receives styles again, preserves badges through patches an
   assert.equal(dom.doc.activeElement,item);
   item.remove();
   assert.equal(dom.doc.activeElement,dom.doc.body);
+  dom.doc.body.appendChild(item);
+  assert.equal(item.matches(':focus'),false);
+  item.remove();
 
   const host=dom.doc.createElement('div');
   host.id='front';

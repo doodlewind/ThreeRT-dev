@@ -19,10 +19,12 @@ paint.positionNode = positionGeometry.add(attribute("offset","vec3").mul(float(i
 const warp = new T.MeshStandardNodeMaterial();
 // Straight to the screen, without the projection of the camera. This has no place in the world for a ray to meet.
 warp.vertexNode = vec4(positionGeometry.xy.add(vec2(2,0)).div(vec2(5,2.9)),0.5,1);
+const left = new T.MeshStandardMaterial({ transparent: true, opacity: 0.5, blending: T.AdditiveBlending });
+left.userData.threeRTEffect = false;
 const overlay = new T.MeshBasicMaterial({ transparent: true, depthWrite: false });
 overlay.userData.threeRTComposite = true;
 const materials = [
-  paint, emit, new T.MeshStandardMaterial({transparent:true,opacity:0.5,blending:T.AdditiveBlending}), warp, overlay,
+  paint, emit, left, warp, overlay,
 ];
 const geometry = new T.BoxGeometry(1.78,3.4,0.5);
 geometry.setAttribute("offset", new T.BufferAttribute(new Float32Array(geometry.getAttribute("position").count*3),3));

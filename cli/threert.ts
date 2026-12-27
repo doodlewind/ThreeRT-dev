@@ -50,7 +50,7 @@ Options
   --bounces <n>             Specular segments (1 to 4)
   --transparent-layers <n>  Ordered surface layers (1 to 16)
   --transmission-crossings <n>  Refraction and internal reflection events (1 to 16)
-  --effects <name>   marked (default), world
+  --effects <name>   rays that meet unmarked particles: reflections (default), marked (none), world (all)
   --reflection-mode <name>  hardware, screen-first, hit-reuse
   --quality <name>   low, medium, high (default), ultra
   --upscaler <name>  auto, off, temporal, fsr, dlss, metalfx

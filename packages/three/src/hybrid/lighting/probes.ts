@@ -702,7 +702,7 @@ fn traceProbes(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_in
     let d = probeDirection(at / ${resolution}.0);
     let origin = probeOrigin(probe);
     beginProbe(probe, lane);
-    let hit = incoming(origin, d, 1u, false);
+    let hit = incoming(origin, d, 1u, false, false);
     let found = hit.w > 0.0;
     gatherProbe(aim, at, tile, vec4f(hit.rgb, select(probeEnd(), hit.w, found)), found && probeMoves(probe, origin + d * hit.w, pathSlot));
   }
@@ -760,7 +760,7 @@ fn gatherProbes(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_i
 
 /** The probes on the screen and in the world: where they stand, their rays, and what they share of their light. */
 const probeRaysWGSL = (view: ViewProgram) => /* wgsl */ `
-${raysWGSL(view.paths!("probes", view.materialBinning), shadowQuery(!!view.coverage, view.tinted))}
+${raysWGSL(view.paths!("probes", view.materialBinning), shadowQuery(!!view.coverage, view.shadowTint))}
 ${pixelsWGSL(view)}
 ${lightPastWGSL}
 ${previousPoseWGSL(view.deformed)}

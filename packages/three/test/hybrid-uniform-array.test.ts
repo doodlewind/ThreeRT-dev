@@ -120,7 +120,7 @@ test("attribute footprints use a per-triangle basis, a constant instance has zer
   assert.match(f.code, /textureDimensions\(depth\)/);
 });
 
-test("nested read-only storage lookups stay on the GPU and writable bindings are rejected", () => {
+test("nested storage lookups stay on the GPU, whether a shader writes the buffers or not", () => {
   const colors = new T.StorageBufferAttribute(new Float32Array(12), 3);
   const indices = new T.StorageBufferAttribute(new Uint32Array([2, 1, 0]), 1);
   const data = storage(colors, "vec3").toReadOnly();
@@ -129,13 +129,9 @@ test("nested read-only storage lookups stay on the GPU and writable bindings are
   m.colorNode = data.element(index.element(instanceIndex));
   m.roughnessNode = storage(colors, "vec3").element(0).x;
   const f = compileNodeMaterial(m, { hybrid: { extraResources: true } });
-  assert.deepEqual(f.storage, [colors, indices]);
-  assert.match(f.code, /rtStorage\(m,0u,rtStorage\(m,1u,hit.inst,1u\).x,3u\)/);
-  assert.deepEqual(
-    f.dropped.map(d => d.slot),
-    ["roughnessNode"]
-  );
-  assert.match(f.dropped[0]!.needs.join(" "), /read-only/);
+  assert.deepEqual(f.dropped, []);
+  assert.deepEqual(f.storage?.map(b => b.node.value), [colors, indices]);
+  assert.match(f.code, /(\w+) = rtStorage\(m,1u,hit.inst,1u,0u,1u\)\.x;\s+let \w+ = bitcast<vec3<f32>>\(rtStorage\(m,0u,\1,4u,0u,3u\)\.xyz\)/);
 });
 
 test("extended array rows preserve uint bits, ordinary uniforms and a ninth texture", () => {

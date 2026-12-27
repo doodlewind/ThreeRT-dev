@@ -1,2 +1,4 @@
 #controls { position: absolute; left: 32px; top: 24px; width: 200px; background: #ffeac2; }
 #controls button { display: block; box-sizing: border-box; width: 160px; height: 40px; }
+@keyframes in { from { opacity: 0; } }
+.in { animation: in 60ms; }

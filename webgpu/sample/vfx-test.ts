@@ -52,7 +52,7 @@ async function main() {
         const s=pass.stats;
         console.log(name,view,s.active,s.instances,s.particleBatches,s.computedParticles,s.particleUploadBytes,s.blasBuilds,s.effectInstances);
         check(s.active && s.effectInstances===instances && s.particleBatches===group.children.length &&
-          s.instances===group.children.length+1 && !s.fallbackMaterials,JSON.stringify(pass.diagnostics));
+          s.instances===2 && !s.fallbackMaterials,JSON.stringify(pass.diagnostics));
       }
       __native.sys.shot(__THREERT_SHOT_DIR__+"/vfx-"+name+"-"+view+".png");
     }

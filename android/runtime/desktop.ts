@@ -48,7 +48,7 @@ export function installDesktopInput(dom:Dom,post:(message:object)=>void){
     return target.dispatchEvent(event);
   }
   function mouse(target:any,type:string,extra:Record<string,unknown>){
-    const init={...mods,...at,bubbles:true,cancelable:true,view:g,pointerId:1,pointerType:'mouse',isPrimary:true,buttons,...extra};
+    const init={...mods,...at,bubbles:true,cancelable:true,composed:true,view:g,pointerId:1,pointerType:'mouse',isPrimary:true,buttons,...extra};
     const allowed=fire(target,type,init);
     if(type.startsWith('pointer')&&allowed)fire(target,type.replace('pointer','mouse'),init);
     return allowed;
@@ -63,7 +63,7 @@ export function installDesktopInput(dom:Dom,post:(message:object)=>void){
         Object.assign(mods,flags(e.mods|0));
         const target=document.activeElement??document;
         const event=new KeyboardEvent(down?'keydown':'keyup',{...mods,code:String(e.code??''),key:String(e.key??''),
-          repeat:!!e.repeat,bubbles:true,cancelable:true});
+          repeat:!!e.repeat,bubbles:true,cancelable:true,composed:true});
         target.dispatchEvent(event);
         dom.keyed(event);
         return true;
@@ -82,7 +82,7 @@ export function installDesktopInput(dom:Dom,post:(message:object)=>void){
         const button=e.button|0,bit=button===0?1:button===1?4:button===2?2:0;
         buttons=e.down?buttons|bit:buttons&~bit;
         mouse(target,e.down?'pointerdown':'pointerup',{button});
-        if(!e.down&&fire(target,button===0?'click':button===2?'contextmenu':'auxclick',{...mods,...at,bubbles:true,cancelable:true,view:g,button,buttons})&&button===0)dom.clicked(target);
+        if(!e.down&&fire(target,button===0?'click':button===2?'contextmenu':'auxclick',{...mods,...at,bubbles:true,cancelable:true,composed:true,view:g,button,buttons})&&button===0)dom.clicked(target);
         return true;
       }
       case 'hover':{
@@ -96,7 +96,7 @@ export function installDesktopInput(dom:Dom,post:(message:object)=>void){
       }
       case 'wheel':{
         const target=locked()??dom.pick(+e.x||0,+e.y||0)??dom.primary()??document.body;
-        fire(target,'wheel',{...mods,...at,bubbles:true,cancelable:true,view:g,deltaX:+e.dx||0,deltaY:+e.dy||0,deltaMode:0});
+        fire(target,'wheel',{...mods,...at,bubbles:true,cancelable:true,composed:true,view:g,deltaX:+e.dx||0,deltaY:+e.dy||0,deltaMode:0});
         return true;
       }
       case 'touch':

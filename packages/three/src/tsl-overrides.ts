@@ -1,6 +1,7 @@
 // Node substitutions and synthetic Three nodes for a material flow.
 import * as THREE from "three/webgpu";
 import { surfaceDifferential } from "./hybrid/materials/footprint.ts";
+import { isStorageElement, isStorageMember } from "./tsl-buffers.ts";
 import { OverrideContext, T, type Node, type Override } from "./tsl-compat.ts";
 import { fromFloats } from "./tsl-inputs.ts";
 import { isFlat } from "./tsl-textures.ts";
@@ -30,7 +31,6 @@ export class UniformRead extends THREE.Node {
 
 // r188 uses the same ArrayElementNode for vectors, uniform arrays and
 // storage buffers. Only intercept a read if its source is a bound resource.
-export const isStorageElement = (n: Node): boolean => n.isArrayElementNode === true && n.node?.isStorageBufferNode === true;
 export const isUniformElement = (n: Node): boolean => n.isArrayElementNode === true && n.node?.isArrayBufferNode === true;
 
 /** Whether a node is that of a buffer attribute (`bufferAttribute`, `instancedBufferAttribute` and their kin). */
@@ -64,39 +64,13 @@ function sceneDepthGap(node: Node, builder: THREE.NodeBuilder) {
   );
 }
 
-export class StorageRead extends THREE.Node {
-  readonly indexNode: Node;
-  private readonly binding: () => number;
-  private readonly width: number;
-  private readonly element: string;
-  constructor(index: Node, binding: () => number, width: number, element: string) {
-    super(element);
-    this.indexNode = index;
-    this.binding = binding;
-    this.width = width;
-    this.element = element;
-  }
-  override generate(builder: THREE.NodeBuilder) {
-    // Setup and analysis also visit inputs an optimized graph never
-    // emits. Allocate only when generating an actual read.
-    const binding = this.binding();
-    const index = this.indexNode.build(builder, "uint");
-    const words = `rtStorage(m,${binding}u,${index},${this.width}u).${"xyzw".slice(0, this.width)}`;
-    const type = this.element.startsWith("u") ? "u32" : this.element.startsWith("i") ? "i32" : "f32";
-    if (type === "u32") return words;
-    return `bitcast<${this.width === 1 ? type : "vec" + this.width + "<" + type + ">"}>(${words})`;
-  }
-}
-
-/** What a pixel covers of the texture coordinates. (That of the other sets is unknown.) */
-const uvPixel = (name: string): [Node, Node] | undefined =>
-  name === "uv" ? [T.expression("uvPixel[0]", "vec2"), T.expression("uvPixel[1]", "vec2")] : undefined;
-
 export class Overrides extends Map<Node, Override> {
   depth?: Override;
   /** Called where the footprint of a hit is used: for a `derivative`, or for the level of a texture read. */
   footprint?: (derivative: boolean) => void;
   delta?: (name: string) => [Node, Node] | undefined;
+  /** What a pixel covers of an attribute, for the levels of textures. */
+  pixel?: (name: string) => [Node, Node] | undefined;
   /** What a varying takes to the fragments is a value like any other here. */
   vertexStage = false;
   /** `normalLocal` as a varying has it. */
@@ -125,11 +99,13 @@ export class Overrides extends Map<Node, Override> {
         return callback;
       }
     }
-    if (known !== undefined || (!isAttributeBuffer(node) && !isStorageElement(node) && !isUniformElement(node)))
-      return known;
+    const stored = isStorageElement(node) || isStorageMember(node);
+    if (known !== undefined || (!isAttributeBuffer(node) && !stored && !isUniformElement(node))) return known;
     let f = this.made.get(node);
     if (!f) {
-      f = () => this.attribute(node);
+      // (One read of a buffer for all uses of a value.)
+      let read: Node;
+      f = stored ? () => (read ??= this.attribute(node)) : () => this.attribute(node);
       this.made.set(node, f);
     }
     return f;
@@ -138,20 +114,20 @@ export class Overrides extends Map<Node, Override> {
   /** What stands for a node that a rasterizer has from the pixels around, or from the vertices. */
   private derived(node: Node): Node | undefined {
     if (this.footprint && node.isMathNode && /^(fwidth|dFdx|dFdy)$/.test(node.method)) {
-      const value = surfaceDifferential(node, this.delta, this.differentialLocals);
+      const value = surfaceDifferential(node, this.builder, this.delta, this.differentialLocals);
       if (value) this.footprint(true);
       return value;
     }
     // The level of a texture is that of the footprint of the pixel. A bias makes the gradients of this footprint longer.
     const chosen = node.levelNode || node.gradNode || node.compareNode || node.gatherNode || node.sampler === false;
-    if (this.footprint && this.uvLocals && node.isTextureNode && !chosen && isFlat(node.value)) {
+    if (this.pixel && this.uvLocals && node.isTextureNode && !chosen && isFlat(node.value)) {
       const own = node.uvNode ?? node.getDefaultUV(),
         uv = node.updateMatrix ? node.getTransformedUV(own) : own;
-      const pixel = node.biasNode ? this.delta : uvPixel;
-      const [dx, dy] = [T.dFdx(uv), T.dFdy(uv)].map(d => surfaceDifferential(d, pixel, this.uvLocals));
+      const pixel = (node.biasNode && this.delta) || this.pixel;
+      const [dx, dy] = [T.dFdx(uv), T.dFdy(uv)].map(d => surfaceDifferential(d, this.builder, pixel, this.uvLocals));
       if (!dx || !dy) return;
       if (!node.biasNode) return node.grad(dx, dy);
-      this.footprint(false);
+      this.footprint?.(false);
       const scale = T.exp2(node.biasNode);
       const value = node.grad(dx.mul(scale), dy.mul(scale));
       value.biasNode = null;

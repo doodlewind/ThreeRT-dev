@@ -81,22 +81,11 @@ export function installRuntime() {
   g.DOMException = events.DOMExceptionImpl;
   Object.assign(g, session.sessionEvents);
 
-  // window is an EventTarget whose methods live on the global object
-  const windowTarget = new events.EventTarget();
+  // window is the global object, and an EventTarget whose methods are called without it too
+  const windowTarget: events.EventTarget = g, { addEventListener, removeEventListener, dispatchEvent, _eventParent } = events.EventTarget.prototype;
+  for (const [name, method] of Object.entries({ addEventListener, removeEventListener, dispatchEvent, _eventParent })) g[name] = (method as Function).bind(g);
   session.installSession(windowTarget);
-  g.addEventListener = windowTarget.addEventListener.bind(windowTarget);
-  g.removeEventListener = windowTarget.removeEventListener.bind(windowTarget);
-  g.dispatchEvent = (e: events.Event) => windowTarget.dispatchEvent(e);
   events.defineHandlers(g, [...events.HANDLER_TYPES, "beforeunload", "unload", "pagehide", "pageshow", "message", "online", "offline", "popstate", "hashchange", "storage", "unhandledrejection"]);
-  for (const type of [...events.HANDLER_TYPES, "beforeunload", "unload", "pagehide", "popstate", "hashchange", "message"]) {
-    const desc = Object.getOwnPropertyDescriptor(g, "on" + type)!;
-    Object.defineProperty(g, "on" + type, {
-      configurable: true, enumerable: true,
-      get: () => desc.get!.call(windowTarget),
-      set: (v) => desc.set!.call(windowTarget, v),
-    });
-  }
-  events.defineHandlers(events.EventTarget.prototype, []);
 
   // timers
   Object.assign(g, {

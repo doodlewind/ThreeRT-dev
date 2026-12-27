@@ -40,16 +40,18 @@ export interface HybridOptions {
   /** Total scratch budget in MiB per pass, including instance transforms.
    * Defaults to 64. Smaller budgets split the work or select inline tracing. */
   materialBinBudgetMiB?: number;
-  /** Include depth-tested world effects or only those marked with threeRTEffect. */
-  effects?: "marked" | "world";
+  /** The rays that meet particles, lines and other effects without a `userData.threeRTEffect`: those for reflections
+   * (the default), none ("marked") or all of them ("world"). `true` lets all rays meet one effect, `false` none. */
+  effects?: "marked" | "reflections" | "world";
   /** Collect a JSON-compatible report for the last main view. Off by default. */
   diagnostics?: boolean;
   /** Replace main-view surface colors with the coverage legend. Implies diagnostics. */
   debugView?: "coverage";
   /** Trace shadows for directional, point and spot lights with castShadow enabled. */
   shadows?: boolean;
-  /** Transparent surfaces dim and tint the traced shadows. False lets the light through them unchanged. Costs less
-   * memory and filtering, and lets cutoutPass work. Default true. */
+  /** Light that passes transparent surfaces gets darker. It takes on their color too while Three's
+   * `renderer.shadowMap.transmitted` is on, which costs more memory and filtering. False lets the light through
+   * unchanged, and cutoutPass work. Default true. */
   tintedShadows?: boolean;
   /** Test cut-out materials (alphaTest, maskNode, discard) in a pass of their own, only where a shadow ray meets one.
    * The shadows are the same, and four to five times as fast on an Adreno 740. Occlusion rays skip cut-outs. Not used

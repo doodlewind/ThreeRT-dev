@@ -38,6 +38,7 @@ test("format 1 can run with only the original hybrid object, without a preset vo
   assert.deepEqual(readPackageHybrid({hybrid: game.hybrid}), game.hybrid);
   assert.deepEqual(readPackageHybrid(game), {...game.hybrid, ...game.hybridV2});
   assert.deepEqual(packageHybrid({effects: "world"}), {hybrid: {effects: "world"}});
+  assert.deepEqual(packageHybrid({effects: "reflections"}), {hybrid: {}, hybridV2: {effects: "reflections"}});
 });
 
 test("the format-1 writer never exposes a new enum to a released reader", () => {

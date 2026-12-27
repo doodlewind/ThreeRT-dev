@@ -39,6 +39,8 @@ export interface FontSheet {
 export interface PageFonts {
   /** counts the changes to what text is drawn with */
   _version: number;
+  /** whether faces are still on their way */
+  readonly status: "loading" | "loaded";
   /** set by the DOM: looks at the page's style sheets again */
   _refresh: (() => void) | null;
   /** set by the DOM: the script's own faces have changed */

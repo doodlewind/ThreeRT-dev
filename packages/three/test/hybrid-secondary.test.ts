@@ -91,7 +91,7 @@ test("storage and 3D texture layouts consider only programs reached by this pass
   m.colorNode = read;
   const shared = compile();
   assert.equal(shared.bindings?.storage, "surface");
-  assert.deepEqual(shared.storage, [values]);
+  assert.deepEqual(shared.storage?.map(b => b.node.value), [values]);
   p.begin();
   p.use(shared);
   assert.throws(() => p.use({ ...shared, bindings: { storage: "lighting" } }), /same program name/);
@@ -275,6 +275,41 @@ test("one layout retains original indices, normalized interleaved attributes and
   instanced.setUsage(T.DynamicDrawUsage);
   assert.equal(gather(),176);
   assert.equal(gather(),176);
+});
+
+test("the vertices of uv1 to uv3 say where they are, for the levels of their textures",()=>{
+  const g = new T.PlaneGeometry(2,6);
+  g.translate(10,0,-3);
+  g.setAttribute("uv1",g.getAttribute("uv"));
+  const table = new HitAttributes();
+  const {device,buffer,bytes,asFloats} = transfer(64);
+  table.buffer = buffer;
+  const gather = () => {
+    table.begin();
+    const slot = table.add(g,undefined,2)!;
+    table.layout(buffer.size);
+    return table.upload(device) && slot.offset*4;
+  };
+  const read = (at: number) => {
+    const rows = at + 4*bytes[at+4]!, scale = asFloats[at+6]!;
+    return Array.from({length:4},(_,k) => {
+      const lo = bytes[rows+4*k+2]!, hi = bytes[rows+4*k+3]!;
+      return [lo & 0x1fffff, lo >>> 21 | (hi & 0x3ff) << 11, hi >>> 10].map(x => x/scale);
+    });
+  };
+  const near = (a: number[][], b: number[][]) => a.flat().forEach((x,i) => assert.ok(Math.abs(x-b.flat()[i]!) < 1e-5, `${a} ${b}`));
+  // From the least corner on. It takes no rows of its own.
+  near(read(gather()),[[0,6,0],[2,6,0],[0,0,0],[2,0,0]]);
+  assert.equal(table.bytes,(1+1+2+4)*16);
+  assert.equal(gather(),0);
+  g.getAttribute("position").setXYZ(0,9,3,2);
+  g.getAttribute("position").needsUpdate = true;
+  near(read(gather()),[[0,6,5],[2,6,0],[0,0,0],[2,0,0]]);
+  // Without an extent or with one that is no number nothing is known.
+  for (const x of [NaN,Infinity,0]) {
+    g.setAttribute("position",new T.Float32BufferAttribute(new Float32Array(12).fill(x),3));
+    assert.equal(asFloats[gather()+6],0);
+  }
 });
 
 test("a named UV already used by a node is not duplicated for a standard texture",()=>{

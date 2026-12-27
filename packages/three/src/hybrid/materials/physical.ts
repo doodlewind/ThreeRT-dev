@@ -119,7 +119,7 @@ fn unitOr(v: vec3f, fallback: vec3f) -> vec3f {
 
 // Derivatives in screen space are unavailable at a secondary hit. Estimate
 // the slope of a height map in its local UV frame, over a texel or what a pixel covers.
-export const physicalSurface = (flags: number, fades = false) => /* wgsl */ `
+export const physicalSurface = (flags: number, fades = false, channels = false) => /* wgsl */ `
   var fx = PhysicalHit(m.model, vec4f(0,0,0,0.1), vec4f(0,0.1,2,10),
     m.spec.rgb, m.spec.w, m.specMaps.w,
     m.sheen.rgb, m.sheen.a, m.grain.xy, m.film.xyw, i.n, 1.0, vec3f(0), vec4f(0), true, m.coverage.y, false, true, false, vec4f(0),
@@ -145,7 +145,8 @@ export const physicalSurface = (flags: number, fades = false) => /* wgsl */ `
     fx.coatNormal = tangent_normal(i, tn * vec3f(m.relief.xy,1.0));
   }
   if (m.relief.w > 0.0) {
-    let delta = max(m.bump.xy, abs(uvPixel[0]) + abs(uvPixel[1]));
+    ${channels ? `let sides = mapPixel(m.relief.w);
+    let delta = max(m.bump.xy, abs(sides[0]) + abs(sides[1]));` : "let delta = max(m.bump.xy, abs(uvPixel[0]) + abs(uvPixel[1]));"}
     let h = mapAt(m.relief.w,coords,true).r;
     let slope = vec2f(mapGrad(m.relief.w,coords,true,uvPixel,vec2f(delta.x,0)).r-h,
                       mapGrad(m.relief.w,coords,true,uvPixel,vec2f(0,delta.y)).r-h) / delta;

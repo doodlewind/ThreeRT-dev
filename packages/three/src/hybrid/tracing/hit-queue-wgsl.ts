@@ -2,7 +2,7 @@
 // there and then. The others wait and are shaded in the order of their materials, with the full path behind them. A
 // material program selects a bin, never a shader or a resource address. Collisions affect coherence only, including
 // slots beyond the fixed histogram.
-import { traceQuery } from "../materials/alpha.ts";
+import { mirrorMask, traceQuery } from "../materials/alpha.ts";
 
 const bins = 256;
 export const headerBytes = 16 + bins * 8;
@@ -126,17 +126,21 @@ fn keepLight(address: u32, light: vec4f) {
 // the octahedron: with 16 it would be off by millimetres at a hundred metres.
 struct Ray { d: vec3f, spread: f32, vote: f32, front: bool, mirror: bool, leads: bool }
 const DIRECTION_STEPS = 1048575.0;
+fn packDirection(d: vec3f) -> vec2u {
+  let flat = d.xy / (abs(d.x) + abs(d.y) + abs(d.z));
+  let folded = (1.0 - abs(flat.yx)) * select(vec2f(-1), vec2f(1), flat >= vec2f(0));
+  return vec2u(round((select(flat, folded, d.z < 0.0) * 0.5 + 0.5) * DIRECTION_STEPS));
+}
+fn unpackDirection(side: vec2u) -> vec3f { return decodeOct(vec2f(side) * (2.0 / DIRECTION_STEPS) - 1.0); }
 fn rayAt(address: u32) -> Ray {
   let value = rayValues[address];
-  let side = vec2f(vec2u(value.x & 0xfffffu, (value.x >> 20u) | ((value.y & 0xffu) << 12u)));
+  let side = vec2u(value.x & 0xfffffu, (value.x >> 20u) | ((value.y & 0xffu) << 12u));
   let rough = f32((value.y >> 8u) & 0x3ffu) / 1023.0;
-  return Ray(decodeOct(side * (2.0 / DIRECTION_STEPS) - 1.0), rough * rough, f32((value.y >> 18u) & 0x7ffu) / 2047.0,
+  return Ray(unpackDirection(side), rough * rough, f32((value.y >> 18u) & 0x7ffu) / 2047.0,
     (value.y & 0x20000000u) != 0u, (value.y & 0x40000000u) != 0u, (value.y & 0x80000000u) != 0u);
 }
 fn keepRay(address: u32, ray: Ray) {
-  let flat = ray.d.xy / (abs(ray.d.x) + abs(ray.d.y) + abs(ray.d.z));
-  let folded = (1.0 - abs(flat.yx)) * select(vec2f(-1), vec2f(1), flat >= vec2f(0));
-  let side = vec2u(round((select(flat, folded, ray.d.z < 0.0) * 0.5 + 0.5) * DIRECTION_STEPS));
+  let side = packDirection(ray.d);
   let flags = u32(ray.front) | (u32(ray.mirror) << 1u) | (u32(ray.leads) << 2u);
   rayValues[address] = vec2u(side.x | (side.y << 20u), (side.y >> 12u) | (u32(round(sqrt(ray.spread) * 1023.0)) << 8u) |
     (u32(round(ray.vote * 2047.0)) << 18u) | (flags << 29u));
@@ -145,12 +149,15 @@ fn keepRay(address: u32, ray: Ray) {
 // How far away the first surface is, or zero, and the instance it belongs to.
 struct FirstHit { t: f32, slot: u32 }
 // The vote is for whoever finishes the path, from zero to one.
-fn traceHit(origin: vec3f, d: vec3f, address: u32, mirror: bool, spread: f32, leads: bool, vote: f32) -> FirstHit {
+fn traceHit(origin: vec3f, direction: vec3f, address: u32, mirror: bool, spread: f32, leads: bool, vote: f32) -> FirstHit {
   startPath(address, mirror, spread, leads);
+  // Both passes follow the ray that is kept: one a little beside it would meet the sheet that it has just passed again.
+  // Packed again for the queue it stays what it is. To hold the packed one through the query takes longer.
+  let d = unpackDirection(packDirection(direction));
   // A new path has its complete crossing and layer budgets. Candidate
   // coverage is identical to the inline query, including alpha discards.
   var q: ray_query;
-  ${traceQuery("q", "4u", sharesRadiance ? "pathEnd()" : "params.secondaryDistance", "d", candidates, false, false, "4u", "rayStart", "pixelFrom(origin,d) * pixelGrowth(distance(params.eye,origin) + c.t)", "DRAWN_SIDES")}
+  ${traceQuery("q", candidates ? `select(4u,${4 | mirrorMask}u,isSharp(mirror,spread))` : "4u", sharesRadiance ? "pathEnd()" : "params.secondaryDistance", "d", candidates, false, false, "4u", "rayStart", "pixelFrom(origin,d) * pixelGrowth(distance(params.eye,origin) + c.t)", "DRAWN_SIDES")}
   let hit = rayQueryGetCommittedIntersection(&q);
   if (hit.kind == 0u) {
     // A path includes the distant light even without a surface to queue.
@@ -195,7 +202,7 @@ fn ${shade}(@builtin(global_invocation_id) id: vec3u) {
   firstIntersection = SurfaceIntersection(1u,r.t,r.slot,r.geometry,r.primitive,r.bary,ray.front,
     transpose(hitFrames[r.slot].model),transpose(hitFrames[r.slot].inverse));
   startPath(r.address, ray.mirror, ray.spread, ray.leads);
-  let light = incoming(origin,ray.d,pathSegments(ray.mirror),ray.mirror);
+  let light = incoming(origin,ray.d,pathSegments(ray.mirror),ray.mirror,isSharp(ray.mirror,ray.spread));
   keepLight(r.address, light);
   finishPath(r.address, origin, light.rgb, ray.spread, ray.vote);
 }

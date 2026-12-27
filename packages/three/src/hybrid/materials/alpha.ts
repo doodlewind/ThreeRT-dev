@@ -1,5 +1,8 @@
 import { customBlendWGSL } from "../scene/blend.ts";
 
+/** An effect that only the rays for reflections meet. It has none of the other bits for paths. */
+export const mirrorMask = 64;
+
 // A fully opaque frame still uses one Proceed with ForceOpaque. Mixed
 // frames visit only the BLAS geometries marked non-opaque at build time.
 // `pixel` is that at the candidate c, for the level of its maps. Without it a cutout keeps its full detail.
@@ -78,9 +81,10 @@ fn spatiallyCovered(row: MaterialRow, triangle: u32, b: vec2f, p: vec3f, d: vec3
 type CoverageLayout = {
   corners: boolean; layers: boolean; custom: boolean; particles: boolean;
   solidCoverage: boolean; spatial: boolean; customBlending: boolean; fades: boolean;
+  channels: boolean;
 };
 
-export function coverageWGSL({corners,layers,custom,particles,solidCoverage,spatial,customBlending,fades}: CoverageLayout) {
+export function coverageWGSL({corners,layers,custom,particles,solidCoverage,spatial,customBlending,fades,channels}: CoverageLayout) {
   return /* wgsl */ `
 ${spatial ? spatialCoverageWGSL(corners) : ""}
 // Specialize all candidate, shadow and continuation tests together. A
@@ -95,8 +99,14 @@ fn sampleCoverage(hit: ResolvedHit, b: vec2f, m: vec4f, inverse: mat4x3f, pixel:
   var opacity = m.x;
   var coords = vec2f(0);
   var tint = vec3f(1);
-  var covers = mat2x2f();
-  ${particles ? "if (row.inputs.x < 0.0 && row.inputs.z == 0.0) { coords = billboardUV(triangle,b); }" + (corners ? " else {" : "") : ""}
+  var covers = mat2x2f();${channels ? `
+  // The size as below, instead of the sides at the surface that was read last.
+  uvSize = length(pixel[1]) * max(length(inverse[0]),max(length(inverse[1]),length(inverse[2])));` : ""}
+  ${particles ? `if (row.inputs.x < 0.0 && row.inputs.z == 0.0) {
+    coords = billboardUV(triangle,b);
+    let size = length(pixel[1]) * particleDensity(row,triangle);
+    covers = mat2x2f(size.x,0,0,size.y);
+  }` + (corners ? " else {" : "") : ""}
   ${corners ? `
   let colored = row.optics.y < 0.0;
   let textured = row.optics.x >= 0.0;
@@ -120,7 +130,8 @@ fn sampleCoverage(hit: ResolvedHit, b: vec2f, m: vec4f, inverse: mat4x3f, pixel:
   ${particles && corners ? "}" : ""}
   // r187 MaterialNode.OPACITY converts alphaMap to float (red channel).
   let color = mapGrad(row.maps.x, coords, true, covers, vec2f(0));
-  opacity *= color.a * mapGrad(m.z, coords, true, covers, vec2f(0)).r;
+  opacity *= color.a * mapGrad(m.z, coords, true, covers, vec2f(0)).r;${channels ? `
+  uvSize = -1.0;` : ""}
   return vec4f(color.rgb * tint, saturate(opacity));
 }
 fn coverageOf(row: MaterialRow) -> vec4f {
@@ -226,9 +237,6 @@ fn nextOpaqueDistance(origin: vec3f, d: vec3f) -> f32 {
 }
 `;
 
-// Thin sheets have no volumetric path length. Multiply the colored
-// transmittance of every accepted candidate. The product is independent of
-// BVH traversal order. Any opaque blocker still terminates the ray early.
 export const lampDistanceWGSL = /* wgsl */ `
 // A lamp is a ball that shines from its surface. A ray towards a point of the disk through its centre ends there,
 // so that nothing within the ball, like the glass of a bulb, stands in the way. At the lamp it keeps the same
@@ -240,12 +248,19 @@ fn lampDistance(distance: f32, radius: f32, offset: vec2f) -> f32 {
 }
 `;
 
-export function shadowQuery(candidates: boolean, tinted: boolean) {
+/** What transparent surfaces do to the light that passes them: nothing, dim it, or dim and color it. */
+export type ShadowTint = "none" | "gray" | "color";
+
+// Thin sheets have no volumetric path length. Multiply the colored
+// transmittance of every accepted candidate. The product is independent of
+// BVH traversal order. Any opaque blocker still terminates the ray early.
+export function shadowQuery(candidates: boolean, tint: ShadowTint) {
+  const through = { none: "vec3f(1)", gray: "vec3f(dot(through, vec3f(0.2126, 0.7152, 0.0722)))", color: "through" }[tint];
   return /* wgsl */ `
 ${lampDistanceWGSL}
 fn lightVisibility(origin: vec3f, direction: vec3f, distance: f32, casterMask: u32) -> vec3f {
   var query: ray_query;
-  ${tinted ? `
+  ${tint !== "none" ? `
   var through = vec3f(1);
   rayQueryInitialize(&query, scene, RayDesc(4u,casterMask,0.0,distance,origin,direction));
   while (rayQueryProceed(&query)) {
@@ -270,7 +285,7 @@ fn lightVisibility(origin: vec3f, direction: vec3f, distance: f32, casterMask: u
       rayQueryConfirmIntersection(&query);
     }
   }` : traceQuery("query", "casterMask", "distance", "direction", candidates, true, false, "1u")}
-  return select(${tinted ? "through" : "vec3f(1)"}, vec3f(0), rayQueryGetCommittedIntersection(&query).kind != 0u);
+  return select(${through}, vec3f(0), rayQueryGetCommittedIntersection(&query).kind != 0u);
 }
 `;
 }

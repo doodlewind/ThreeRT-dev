@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { planRayGrid } from "../src/hybrid/settings/options.ts";
+import { type HybridOptions, planRayGrid } from "../src/hybrid/settings/options.ts";
 import * as THREE from "three/webgpu";
 import { VisibilityPipelines } from "../src/hybrid/pipelines.ts";
 import type { EffectShader, Entry } from "../src/hybrid/view/program.ts";
 import { HitTextures } from "../src/hybrid/scene/surface.ts";
 import { BounceMaterials } from "../src/hybrid/tracing/bounce.ts";
 import { ViewParams } from "../src/hybrid/view/view.ts";
+import type { ShadowTint } from "../src/hybrid/materials/alpha.ts";
 import { shadersOf } from "./view-program.ts";
 
 Object.assign(globalThis, { GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 } });
@@ -100,6 +101,34 @@ test("every effect has its own rays and targets, and counts its rays once", () =
   assert.equal(new Set(all).size, all.length);
   assert.ok(all.length > 8);
   for (const code of Object.values(others)) assert.deepEqual(counted(code), []);
+});
+
+test("transparent surfaces dim the light, and color it where Three's shadows have a color", () => {
+  const renderer = { shadowMap: { transmitted: false } } as THREE.WebGPURenderer;
+  const hits = new BounceMaterials(renderer, { limits: { maxSampledTexturesPerShaderStage: 16, maxTextureArrayLayers: 256 } } as GPUDevice,
+    () => { throw Error("unexpected texture"); }, "hardware", false, true);
+  assert.equal(hits.shadowTint, "none");
+  hits.tintedShadows = true;
+  assert.equal(hits.shadowTint, "gray");
+  renderer.shadowMap.transmitted = true;
+  assert.equal(hits.shadowTint, "color");
+  hits.dispose();
+  const visibility = (shadowTint: ShadowTint) => shadersOf({ shadowTint, colored: shadowTint === "color" }).shadows;
+  assert.doesNotMatch(visibility("none"), /through \*=|chroma/);
+  assert.match(visibility("gray"), /vec3f\(dot\(through, /);
+  assert.doesNotMatch(visibility("gray"), /chroma/);
+  assert.match(visibility("color"), /select\(through, .*chroma/s);
+});
+
+test("the workgroup shares the ray cells of a grid at half the size, and only those", () => {
+  const resolve = (options: HybridOptions) => shadersOf({
+    motion: true, paths: () => "", grid: planRayGrid({ diffuseSamples: 1, reflectionSamples: 1, ...options }),
+  }).resolve;
+  const half = resolve({ rayScale: 0.5 }), full = resolve({}), mixed = resolve({ rayScale: 0.5, shadowRayScale: 1 });
+  assert.match(half, /var<workgroup> cells: array<Cell2, 64>/);
+  assert.doesNotMatch(half, /readCell1/);
+  assert.doesNotMatch(full, /workgroup> cells|workgroupBarrier|readCell2/);
+  for (const name of ["readCell1", "readCell2", "workgroupBarrier"]) assert.ok(mixed.includes(name));
 });
 
 test("the pass that visits every cell counts the receivers, whichever effect has the finest grid", () => {

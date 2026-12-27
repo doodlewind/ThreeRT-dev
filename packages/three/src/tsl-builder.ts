@@ -1,7 +1,7 @@
 // Compile a graph against the resources of one material, vertex or particle
 // function. Keep resource allocation and rollback in the same builder.
 import * as THREE from "three/webgpu";
-import type { HybridAttribute, NodeMaterialContext, VertexResource } from "./types.ts";
+import type { HybridAttribute, NodeMaterialContext, StorageInput, VertexResource } from "./types.ts";
 import {
   Builder,
   OverrideContext,
@@ -21,8 +21,6 @@ import {
   ColorCheck,
   SurfaceOutputs,
   UniformRead,
-  StorageRead,
-  isStorageElement,
   isUniformElement,
 } from "./tsl-overrides.ts";
 import {
@@ -40,6 +38,7 @@ import {
   type Row,
 } from "./tsl-inputs.ts";
 import { ofEachObject, type Param } from "./tsl-bindings.ts";
+import { StorageRead, isStorageElement, isStorageMember, storageValue } from "./tsl-buffers.ts";
 import { TAKEN } from "./tsl-names.ts";
 import { gradientLevel, isFlat, numberedTextures, offsetUV, texture3D } from "./tsl-textures.ts";
 
@@ -101,7 +100,7 @@ export class HitBuilder extends Builder {
   private readsField = false;
   private readsStorage = false;
   readonly attributes: HybridAttribute[] = [];
-  readonly storage: THREE.BufferAttribute[] = [];
+  readonly storage: StorageInput[] = [];
   /** Where `transformNormalToView` takes a normal of a vertex program. */
   normalSpace?: Node;
   /** What a hybrid vertex program reads of the GPU, each under a name of its own. */
@@ -196,7 +195,8 @@ export class HitBuilder extends Builder {
       this.missing(`a node that renders or computes before the draw (${node.type})`);
     const target = node.isAssignNode ? assignmentScope(node.targetNode, this) : undefined;
     this.colorCheck?.visit(node, target);
-    if (this.hybrid?.surfaceFootprint && target) this.assigned.add(target);
+    if (target) this.assigned.add(target);
+    if (target?.isStorageBufferNode && !this.binds) this.missing("a write to a storage buffer");
     if (this.directInputs) {
       // A TSL assignment target is resolved before overrideNodes replaces
       // the corresponding read with an immutable function parameter.
@@ -453,10 +453,7 @@ export class HitBuilder extends Builder {
           if (!attr) return;
           const width = attr.a.size;
           const type = ["float", "vec2", "vec3", "vec4"][width - 1]!;
-          if (attr.a.instanced) {
-            const zero = T.expression(this.generateConst(type), type);
-            return [zero, zero];
-          }
+          if (attr.a.instanced) return this.same(attr.a);
           const p = this.column("position");
           if (!p || p.a.size !== 3 || p.a.instanced) return;
           const at = (axis: number) =>
@@ -468,6 +465,8 @@ export class HitBuilder extends Builder {
           return [at(0), at(1)];
         };
       }
+      if (this.hybrid && this.kind === "hit" && !this.directInputs && (this.carries || mode))
+        overrides.pixel = name => this.pixel(name);
       if (this.hybrid && !this.carries && this.kind === "hit") overrides.vertexNormal = () => vertexNormal(this);
       overrides.vertexStage = this.binds;
       if (this.hybrid && this.carries && this.kind === "hit")
@@ -524,6 +523,21 @@ export class HitBuilder extends Builder {
     }
     return flow;
   }
+  /** What a pixel covers of an attribute that has one value on all of a surface. */
+  private same({ size }: HybridAttribute): [Node, Node] {
+    const type = ["float", "vec2", "vec3", "vec4"][size - 1]!;
+    const zero = T.expression(this.generateConst(type), type);
+    return [zero, zero];
+  }
+  /** What a pixel covers of an attribute, where the hits know that. */
+  private pixel(name: string): [Node, Node] | undefined {
+    const sides = (of: string): [Node, Node] => [T.expression(`${of}[0]`, "vec2"), T.expression(`${of}[1]`, "vec2")];
+    const a = name === "uv" && !this.vertices ? undefined : this.hybrid?.attribute?.(name);
+    if (a && (a.instanced || this.vertices)) return this.same(a);
+    if (name === "uv") return sides("uvPixel");
+    const column = !this.carries && a?.size === 2 && /^uv[1-3]$/.test(name) && this.column(name);
+    if (column) return sides(`attributePixel(hit,${column.index}u)`);
+  }
   /** Whether the hit is on a mesh with a matrix of each instance, or with a pose. */
   has(trait: "instances" | "pose") {
     return this.kind === "hit" && !this.carries && !!this.hybrid?.mesh?.(trait);
@@ -542,7 +556,7 @@ export class HitBuilder extends Builder {
   private column(name: string, source?: HybridAttribute["source"], instanced?: boolean) {
     const a = this.hybrid?.attribute?.(name, source, instanced);
     if (!a || a.size < 1 || a.size > 4) return;
-    if (this.binds && a.storage) return { a, index: -1 };
+    if (a.storage && (this.binds || (a.instanced && this.bindsBuffers))) return { a, index: -1 };
     // (The hits have the attributes of the CPU.)
     if (a.storage instanceof THREE.StorageBufferAttribute || a.storage instanceof THREE.StorageInstancedBufferAttribute) return;
     let index = this.attributes.findIndex(k => k.name === name && k.source === a.source && k.instanced === a.instanced);
@@ -573,10 +587,10 @@ export class HitBuilder extends Builder {
     );
   }
 
-  /** The value that a vertex has of an attribute which is only on the GPU. The geometry has it by `name`, if any. */
-  private stored(a: THREE.BufferAttribute, instanced: boolean, name = ""): Node {
+  /** The value that a vertex or an instance has of an attribute which is only on the GPU. The geometry has it by `name`, if any. */
+  private stored(a: THREE.BufferAttribute, instanced: boolean, name = "", type?: string): Node {
     const kind = a.array instanceof Uint32Array ? "u" : a.array instanceof Int32Array ? "i" : "";
-    const type = a.itemSize > 1 ? `${kind}vec${a.itemSize}` : { u: "uint", i: "int", "": "float" }[kind];
+    type ??= a.itemSize > 1 ? `${kind}vec${a.itemSize}` : { u: "uint", i: "int", "": "float" }[kind];
     const buffer = T.storage(a, type);
     if (name) {
       this.named.set(buffer, name);
@@ -591,6 +605,23 @@ export class HitBuilder extends Builder {
   /** (`onObjectUpdate` gives every object a resource of its own.) */
   private follow(resource: Node) {
     if (resource.updateType === "object" && Object.hasOwn(resource, "update")) this.perObject = true;
+  }
+
+  /** Whether a hit has bindings for buffers, by the number of the instance or any other. */
+  private get bindsBuffers() {
+    return this.kind === "hit" && !this.carries && !!this.hybrid?.extraResources;
+  }
+  /** The number of a buffer that the program reads at a hit. */
+  private buffer(node: Node): number {
+    this.readsStorage = true;
+    const attribute = this.named.get(node);
+    const known = this.storage.findIndex(b => b.node.value === node.value && b.attribute === attribute);
+    if (known >= 0) return known;
+    if (this.storage.length >= 8) {
+      this.missing("more than eight storage buffers per surface");
+      return 0;
+    }
+    return this.storage.push({ node, attribute }) - 1;
   }
 
   /** The name of the array that a vertex program reads. */
@@ -609,7 +640,7 @@ export class HitBuilder extends Builder {
   /** What stands for the node of a buffer attribute (`Overrides`). */
   attributeBuffer(node: Node): Node {
     const type: string = node.getNodeType(this);
-    const zero = () => T.expression(this.generateConst(type), type);
+    const zero = () => T.expression((this as Node).getStructTypeNode(type) ? `${type}()` : this.generateConst(type), type);
     if (isUniformElement(node)) {
       const source = node.node,
         length = source.array.length;
@@ -659,66 +690,47 @@ export class HitBuilder extends Builder {
       );
       return integer || width === 4 ? read : read["xyzw".slice(0, width)];
     }
-    if (isStorageElement(node)) {
-      // Only a direct element is constant over the quad. An arbitrary
-      // gather can address a different particle and needs its own binding.
-      const input = node.node.value;
+    const member = isStorageMember(node);
+    if (member || isStorageElement(node)) {
+      const element = member ? node.structNode : node;
+      const buffer = element.node;
       if (this.binds) {
-        if (!node.node.isAtomic) return node;
+        if (!buffer.isAtomic) return node;
         this.missing("an atomic storage buffer (the vertex stage has none)");
         return zero();
       }
-      if (this.hybrid?.extraResources && this.kind === "hit" && !this.carries) {
-        const width = Number(type.at(-1)) || 1;
-        const component = type.startsWith("u") ? Uint32Array : type.startsWith("i") ? Int32Array : Float32Array;
-        if (
-          node.node.access !== "readOnly" ||
-          node.node.isAtomic ||
-          !/^(float|int|uint|[iu]?vec[234])$/.test(type) ||
-          !(input instanceof THREE.StorageBufferAttribute || input instanceof THREE.StorageInstancedBufferAttribute) ||
-          !(input.array instanceof component) ||
-          input.normalized ||
-          !input.count ||
-          (input.itemSize !== width && !(width === 3 && input.itemSize === 4))
-        ) {
-          this.missing("a read-only 32-bit scalar or vector storage buffer");
-          return zero();
-        }
-        return T.nodeObject(
-          new StorageRead(
-            node.indexNode,
-            () => {
-              this.readsStorage = true;
-              const binding = this.storage.indexOf(input);
-              if (binding >= 0) return binding;
-              if (this.storage.length >= 4) {
-                this.missing("more than four storage buffers per surface");
-                return 0;
-              }
-              return this.storage.push(input) - 1;
-            },
-            width,
-            type
-          )
-        );
-      }
+      // The direct element of a particle comes with it. It can be written
+      // by the particle pass itself, and takes no binding.
+      const input = buffer.value;
       if (
         this.hybrid &&
         this.carries &&
-        node.indexNode === (this.vertices ? T.vertexIndex : T.instanceIndex) &&
+        element.indexNode === (this.vertices ? T.vertexIndex : T.instanceIndex) &&
         input?.isBufferAttribute &&
         /^(float|vec[234])$/.test(type)
       ) {
         const v = this.extra("", input, !this.vertices);
         if (v) return type === "vec3" && input.itemSize === 4 ? v.xyz : v;
       }
-      this.missing("storage indexed directly by this particle");
+      if (!this.hybrid?.extraResources || this.kind !== "hit") {
+        this.missing("storage indexed directly by this particle");
+        return zero();
+      }
+      if (this.hybrid.unavailable?.has(input)) this.missing("more storage buffers than the device binds");
+      const value =
+        !buffer.isAtomic &&
+        storageValue(node, type, (index, stride, offset, part) =>
+          T.nodeObject(new StorageRead(index, () => this.buffer(buffer), stride, offset, part))
+        );
+      if (value) return value;
+      this.missing("a storage buffer of scalars, vectors, matrices or structs of these, without atomics");
       return zero();
     }
     if (this.hybrid?.attribute) {
       if (!node.attribute) node.setup(this);
       const a = node.attribute;
       if (this.binds && onlyOnGPU(a)) return this.stored(a, node.instanced === true);
+      if (this.bindsBuffers && onlyOnGPU(a) && node.instanced === true) return this.stored(a, true, "", type);
       if (a && (FLOATS[type] === a.itemSize || (this.carries && type === "vec3" && a.itemSize === 4))) {
         const v = this.extra("", a, node.instanced === true);
         if (v) return v;

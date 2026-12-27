@@ -7,13 +7,16 @@ import type { VisibleTriangles } from "./raster/visible.ts";
 import type { RayChunks } from "./scene/chunks.ts";
 import type { MeshletView, MeshletVelocity } from "./raster/meshlet.ts";
 import { cutoutMask } from "./tracing/cutouts.ts";
+import { mirrorMask } from "./materials/alpha.ts";
 import { attributeBuffer, geometryManagers, rendererTime, type RayScene } from "../three-compat.ts";
 import type { TemporalFilter } from "./lighting/temporal.ts";
-import type { HybridStats } from "./settings/options.ts";
+import type { HybridOptions, HybridStats } from "./settings/options.ts";
 import type { ReflectionEmitters } from "./lights/emitter-sampling.ts";
 import type { ReflectionPass } from "./tracing/reflections.ts";
 import { type ParticlePass, particleDraw, type ParticleBatch } from "./scene/particles.ts";
-import { effectSettings, type RayEffects } from "./scene/effects.ts";
+import type { ParticleSet } from "./scene/particle-sets.ts";
+import type { TSLMaterial } from "../tsl.ts";
+import { effectSettings, unmarkedParticles, type RayEffects } from "./scene/effects.ts";
 import { meshPose } from "./scene/pose.ts";
 import { type DeformationPass, deformationIssue, placedVertex } from "./scene/deform.ts";
 import type { Shader } from "./graph/shader.ts";
@@ -76,6 +79,9 @@ function onlyTraced(o: THREE.Object3D) {
 /** All that rays need of it is made, and none meets it yet. */
 const parked = (o: THREE.Object3D) => o.userData.threeRTTraced === "soon";
 
+/** How many particles an effect can have in rays that nobody marked. */
+const unmarkedLimit = { marked: 0, reflections: unmarkedParticles, world: Infinity };
+
 /** The bits after an instance's mask: rays that cull meet the front of its triangles only, or their back, for which the
  * instance is turned round. Without them they meet both. */
 const FRONT = 0x100, BACK = 0x300;
@@ -96,6 +102,16 @@ function plainlyDrawn(m: Surface) {
   return m.visible && !m.transparent && m.depthWrite && m.depthTest && m.colorWrite && !m.stencilWrite && !m.polygonOffset &&
     m.blending === THREE.NormalBlending && !m.receivedShadowPositionNode && !m.castShadowNode &&
     !m.userData.threeRTComposite && !m.userData.threeRTDecal && m.onBeforeRender === THREE.Material.prototype.onBeforeRender;
+}
+
+const identity = new THREE.Matrix4();
+const usingObject = new WeakMap<TSLMaterial, boolean>();
+/** Whether a program asks for the space of the object that a ray meets (materials/inputs.ts). */
+function usesObject(fn?: TSLMaterial) {
+  if (!fn) return false;
+  let uses = usingObject.get(fn);
+  if (uses === undefined) usingObject.set(fn, uses = [fn.code, fn.helpers, fn.afterLighting].some(text => /\bobject_|\bray(Model|Inverse)\b/.test(text ?? "")));
+  return uses;
 }
 
 /** One mesh to trace, or the part of it that moves with one material. */
@@ -197,7 +213,8 @@ interface SceneInput {
   shadows: boolean;
   /** So many lights with a shadow need no slots at the pixels. */
   fixedLights: number;
-  worldEffects: boolean;
+  /** The rays that meet effects without a `threeRTEffect`. */
+  effects: NonNullable<HybridOptions["effects"]>;
   bounce: boolean;
   /** False: transparent surfaces leave the light alone. */
   tintedShadows?: boolean;
@@ -276,6 +293,7 @@ export class SceneDraws {
     opaque: false,
     masked: false,
     decals: false,
+    mirrored: false,
     triangles: 0,
   };
   private readonly receivers = new Map<THREE.Object3D, THREE.Material | Set<THREE.Material>>();
@@ -292,6 +310,8 @@ export class SceneDraws {
   sun?: Light;
   private readonly positionGroups = new PositionGroups();
   private readonly visible: Drawn[] = [];
+  /** The effects among them that rays meet, which share structures. */
+  private readonly traced = new Map<ParticleBatch, Drawn>();
   /** Where in `visible` back faces are, which can be the outline of another mesh. */
   private readonly backs: number[] = [];
   private readonly geometry: RayGeometry;
@@ -364,6 +384,8 @@ export class SceneDraws {
     // Defer only those meshes until we know the lights, in either scene order.
     let proxies: THREE.Mesh[] | undefined;
     let sun: Light | undefined;
+    // Without rays that could meet it, an effect that nobody marked is not missing anywhere.
+    const unmarked = this.input.bounce ? unmarkedLimit[this.input.effects] : 0;
     if (!preview && scene.matrixWorldAutoUpdate) scene.updateMatrixWorld();
     if (!preview && !camera.parent && camera.matrixWorldAutoUpdate) camera.updateMatrixWorld();
     const addMesh = (o: THREE.Mesh, shadowOnly = false) => {
@@ -420,17 +442,18 @@ export class SceneDraws {
       if (o instanceof THREE.Mesh && o.material instanceof THREE.VolumeNodeMaterial) {
         const m = o.material;
         if (!m.visible) return;
+        const settings = effectSettings(o, m, unmarked);
         if (
           !this.input.bounce ||
           compositeOnly(o, m) ||
-          !effectSettings(o, m, this.input.worldEffects) ||
+          !settings ||
           o.userData.threeRTVolume
         ) {
           inspector?.other(o, !this.input.bounce ? "effect-visibility" : "overlay");
           return;
         }
         const count = o.geometry.index?.count ?? o.geometry.getAttribute("position")?.count ?? 0;
-        hits.volume(o, m, params, inspector?.record(o, m, -1, 0, count));
+        hits.volume(o, m, params, this.mirrored(o, m), inspector?.record(o, m, -1, 0, count));
         return;
       }
       if (o instanceof THREE.Mesh && (Array.isArray(o.material) || !particleDraw(o, o.material))) {
@@ -448,15 +471,15 @@ export class SceneDraws {
           inspector?.other(o);
           return;
         }
-        const settings = effectSettings(o, m, this.input.worldEffects);
+        const settings = effectSettings(o, m, unmarked);
         if (!settings) {
-          inspector?.other(o);
+          inspector?.other(o, unmarked && effectSettings(o, m, Infinity) ? "effect-count" : undefined);
           return;
         }
         if (
           this.input.bounce &&
           blendLayer(o, m, true) &&
-          (particleDraw(o, m) || (o instanceof THREE.Points && (settings.batch ?? this.input.worldEffects)))
+          (particleDraw(o, m) || (o instanceof THREE.Points && (settings.batch ?? (this.input.effects === "world" || this.mirrored(o, m)))))
         ) {
           const batch = particles.add(o, m, settings);
           if ("reason" in batch) {
@@ -543,7 +566,7 @@ export class SceneDraws {
     const shown = material as Surface;
     const traced = batch || effect ? material : hitMaterial(material);
     const m = traced as Surface;
-    const layer = decal ? undefined : blendLayer(o, m, !!effect, this.input.worldEffects);
+    const layer = decal ? undefined : blendLayer(o, m, !!effect, unmarkedLimit[this.input.effects]);
     // A TSL Fn can discard inside an otherwise opaque color. Compile
     // once per layout before choosing opaque versus candidate sections.
     const placed = m.positionNode || m.vertexNode;
@@ -614,6 +637,7 @@ export class SceneDraws {
       ];
     }
     if (reason) return;
+    if (!layer || !((effect || !blendLayer(o, m)) && this.mirrored(effect ?? o, m))) s.mirrored = false;
     // Transmissive surfaces participate in secondary paths only.
     if (decal) {
       if (diagnostic) diagnostic.role = "decal";
@@ -669,6 +693,11 @@ export class SceneDraws {
     });
   };
 
+  /** Whether only the rays for reflections meet this effect. */
+  private mirrored(o: THREE.Object3D, m: THREE.Material) {
+    return this.input.effects === "reflections" && !effectSettings(o, m);
+  }
+
   // Classify sections first. A failed material must not turn the other
   // sections of the same mesh into opaque occluders.
   private selectSections(
@@ -705,6 +734,7 @@ export class SceneDraws {
     s.colorMorph = colorMorph;
     s.parts = [];
     s.glass = s.layers = s.tinted = s.opaque = s.masked = s.decals = false;
+    s.mirrored = true;
     s.triangles = 0;
     if (split) for (const d of split.draws) this.visitSection(d.material, d.group, d.start, d.count);
     else drawSections(o, this.visitSection);
@@ -865,6 +895,7 @@ export class SceneDraws {
       opaque,
       masked,
       decals,
+      mirrored,
       triangles,
     } = selection;
     if (!preview && opaque && !shadowOnly) {
@@ -889,6 +920,7 @@ export class SceneDraws {
     // still need to reject individual candidate sections.
     if (this.input.bounce && (opaque || layers)) mask |= 16;
     if (this.input.bounce && (opaque || glass)) mask |= 32;
+    if (mirrored) mask = (mask & 1) | (this.input.bounce ? mirrorMask : 0);
     if (masked && mask & 1 && !this.input.bounce) mask |= cutoutMask;
     // On a layer the camera does not draw: a shadow, or all that rays meet of something drawn from other meshes.
     if (shadowOnly) {
@@ -1090,7 +1122,7 @@ export class SceneDraws {
             track && vertex === parts[0].vertex
           );
       }
-      if (mask) preview.groups ||= (parts.length > 1 || placed) && !!parts[0].hit;
+      if (mask) preview.groups ||= (parts.length > 1 || placed || !!batch) && !!parts[0].hit;
       return;
     }
     if (effect) stats.effectInstances += batch?.count ?? (o as THREE.InstancedMesh).count;
@@ -1266,15 +1298,22 @@ export class SceneDraws {
           if (part.diagnostic && part.hit)
             hits.describe(inspector, part.diagnostic, part.traced, geometry, part.hit.info);
         }
+      if (particle) {
+        // Its hits are all there is of it. They share ray structures, which are known after the last one.
+        if (!met) continue;
+        this.traced.set(particle, draw);
+        particles.sets.add(particle, met, particle.moves || usesObject(parts[0].hit!.info.fn));
+        continue;
+      }
       const p = geometry.getAttribute("position") as THREE.BufferAttribute;
       const placed = deformed?.instances;
       // Its vertices are finite, so the triangles stay the same ones. The
       // native side separately checks topology and indices.
       // The shapes that the objects of a batch share are like those of any other geometry.
-      const deforming = !!deformed && !particle && (!batched || !!placed);
-      const idx = particle ? null : (placed?.index ?? geometry.index);
-      if (mask) this.geometry.track(o.geometry, particle || deformed ? undefined : p, idx);
-      const positions = mask ? (particle?.buffer ?? deformed?.buffer ?? attributeBuffer(renderer, p, 1)) : null;
+      const deforming = !!deformed && (!batched || !!placed);
+      const idx = placed?.index ?? geometry.index;
+      if (mask) this.geometry.track(o.geometry, deformed ? undefined : p, idx);
+      const positions = mask ? (deformed?.buffer ?? attributeBuffer(renderer, p, 1)) : null;
       const indices = mask && idx ? attributeBuffer(renderer, idx, 2) : null;
       const instances = o instanceof THREE.InstancedMesh ? o : null;
       const tint = instances?.instanceColor;
@@ -1285,7 +1324,7 @@ export class SceneDraws {
       const first = parts[0];
       const seen = this.input.visible;
       let emitter: ReturnType<ReflectionEmitters["prepare"]>, glow = 0;
-      if (emitters && (met & 4) && parts.length === 1 && !deformed && !particle && first.hit) {
+      if (emitters && (met & 4) && parts.length === 1 && !deformed && first.hit) {
         const { values, info } = first.hit;
         // Spend directional samples on HDR sources. Ordinary surface
         // colours and weak self-lighting keep the same sample pattern
@@ -1308,14 +1347,14 @@ export class SceneDraws {
       const history = first.history;
       // The parts of a mesh move as one.
       const pose: Part["history"] = history ?? tracks?.values().next().value;
-      if (view.velocity && motion && !shadowOnly && !deformed && !particle && !placed && this.receivers.has(o)) {
+      if (view.velocity && motion && !shadowOnly && !deformed && !placed && this.receivers.has(o)) {
         for (const part of parts) if (part.history)
           view.velocity.add(o, count, part.history.offset, view.seedVelocity ? part.history.instances : undefined,
             part.history.prevWorlds);
       }
       // DynamicDrawUsage re-uploads even if the attribute version did not change.
       const latest =
-        particle?.revision ?? deformed?.revision ?? (p.usage === THREE.DynamicDrawUsage ? this.frame : p.version);
+        deformed?.revision ?? (p.usage === THREE.DynamicDrawUsage ? this.frame : p.version);
       const pv = deforming && !placed && this.input.distantRefits
         ? this.pose(o, geometry, latest, camera, this.input.distantRefits) : latest;
       // A camera ray goes through a figure whose traced pose is an old one. It hides other surfaces than the drawn one.
@@ -1353,7 +1392,6 @@ export class SceneDraws {
       const native =
         !moving &&
         (!deformed || (batched && !placed)) &&
-        !particle &&
         instances &&
         owner === o &&
         o.count === count &&
@@ -1465,7 +1503,7 @@ export class SceneDraws {
         continue;
       }
       const batch =
-        !moving && !deformed && !particle && owner === o && o.count === count &&
+        !moving && !deformed && owner === o && o.count === count &&
         (positions ? rays.retain : history && !instances?.morphTexture)
           ? this.instances.begin(o, this.frame, geometry, positions, indices, met, history, sections, tracks)
           : undefined;
@@ -1599,7 +1637,7 @@ export class SceneDraws {
           slot = rays.add(
             base + i,
             positions,
-            particle ? particle.vertices : p.count,
+            p.count,
             deformed ? pv : shape?.positions ?? pv,
             indices,
             idx?.count ?? 0,
@@ -1631,6 +1669,8 @@ export class SceneDraws {
       if (glow && batch) emitters!.placeObjects(batched!, geometry, glow, batch.slots);
       stats.triangles += batched ? batched.triangles : triangles * (stats.instances - start);
     }
+    for (const set of particles.sets.arrange(this.input.device)) this.addParticles(view, set);
+    this.traced.clear();
     stats.rayChunks = chunks?.submit((slot, chunk) => this.input.visible?.chunk(slot, chunk)) ?? 0;
     if (view.velocity && view.rasterPoses) for (const mesh of view.rasterPoses) view.velocity.rigid(mesh);
     emitters?.feedback?.end();
@@ -1641,6 +1681,20 @@ export class SceneDraws {
     particles.end();
     this.geometry.end();
     stats.preparedVertexBytes = this.geometry.preparedBytes;
+  }
+
+  private addParticles({ hits, stats }: View, { key, buffer, vertices, revision, mask, world, sections, members }: ParticleSet) {
+    const { matrixWorld } = members[0].mesh;
+    const slot = this.input.rays.add(key, buffer!, vertices, revision, null, 0, 0, 0, mask, (world ? identity : matrixWorld).elements, sections);
+    // Always a group, so that a second effect needs no other shader.
+    hits.startGroup(slot);
+    for (const batch of members) {
+      const { parts: [part], triangles } = this.traced.get(batch)!;
+      hits.add(hits.surface(part.hit!, 0, undefined, part.side, part.layer), slot, undefined, 0, 0, true);
+      stats.triangles += triangles;
+    }
+    this.input.visible?.occupy(slot, 0);
+    stats.instances++;
   }
 
   /** The objects of a batch that have vertices of their own: one ray structure, with a section and a record for each. */

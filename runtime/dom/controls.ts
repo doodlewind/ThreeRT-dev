@@ -298,7 +298,7 @@ export function installControls(doc: any, classes: Map<string, { prototype: any 
       return (allowed) => {
         if (!allowed) { for (const [one, on] of before) of(one).checked = on; return; }
         tell(el, "control");
-        for (const type of ["input", "change"]) el.dispatchEvent(new Event(type, { bubbles: true }));
+        for (const type of ["input", "change"]) el.dispatchEvent(new Event(type, { bubbles: true, composed: type === "input" }));
       };
     },
     state: (el) => states.get(el),

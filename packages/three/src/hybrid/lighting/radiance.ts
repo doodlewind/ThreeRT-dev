@@ -393,7 +393,7 @@ fn shareColumns(@builtin(global_invocation_id) gid: vec3u) {
 
 /** The rays of the cells, and the passes that choose among them and share their light. */
 const cellRaysWGSL = (view: ViewProgram) => /* wgsl */ `
-${raysWGSL(view.paths!("cells"), shadowQuery(!!view.coverage, view.tinted))}
+${raysWGSL(view.paths!("cells"), shadowQuery(!!view.coverage, view.shadowTint))}
 ${pixelsWGSL(view)}
 ${view.counters ? counterWGSL : ""}
 ${radianceWGSL(view)}
@@ -470,7 +470,7 @@ fn gatherLight(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_in
       pathTrains = true;
       pathMarks = select(marks & PASSED_ON, WANTED, seen);
     }
-    let found = incoming(origin, d, 1u, false);
+    let found = incoming(origin, d, 1u, false, false);
     light = found.rgb;
     if (!gathers) { shadeCell(slot, pathShaded.found && found.w < 2.0 * lift); }
     else if (ray < 4u) { wall = wallBeside(slot, ray); }

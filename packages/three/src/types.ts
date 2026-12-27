@@ -402,6 +402,9 @@ export interface VertexResource {
   attribute?: string;
 }
 
+/** A buffer that a surface reads at a hit. An application can put another attribute into the node at any time. */
+export type StorageInput = Pick<VertexResource, "node" | "attribute">;
+
 /** A node material's surface slots as a material function (`@threert/three/tsl`, docs/MATERIAL_FUNCTIONS.md). */
 export interface CompiledNodeMaterial {
   /** Extra interpolants in declaration order. Geometry names never enter the program hash. */
@@ -417,8 +420,8 @@ export interface CompiledNodeMaterial {
   params(frame: NodeMaterialFrame): number[];
   /** The function's textures, up to eight on the path ABI or sixteen with extended hybrid bindings. */
   textures: import("three").Texture[];
-  /** Read-only storage nodes used by the hybrid surface, in shader order. */
-  storage?: import("three").BufferAttribute[];
+  /** The storage buffers that the hybrid surface reads, by their number in the shader. */
+  storage?: StorageInput[];
   /** The slots compiled. */
   used: string[];
   /**
@@ -517,6 +520,10 @@ export interface CompiledParticleFunction {
   own: boolean;
 }
 
+/** What a hit knows of the pixel: enough for the "levels" of textures, or also to estimate the derivatives of pure
+ * position and attribute expressions. "rgb" confines these to RGB independent of an explicit opacity graph. */
+export type SurfaceFootprint = boolean | "rgb" | "levels";
+
 /** What a compile is told of the object the material is on. */
 export interface NodeMaterialContext {
   /** Hit program for the native WebGPU secondary pass, using its texture
@@ -525,12 +532,10 @@ export interface NodeMaterialContext {
     /** A hit-property table with three direct parameter blocks after the inline
      * block. extraResources also allows indexed access to longer contiguous arrays. */
     extraParameters?: boolean;
-    /** Extended texture table and read-only WebGPU storage bindings for secondary surfaces. */
+    /** Extended texture table and WebGPU storage bindings, only for reading, for secondary surfaces. */
     extraResources?: boolean;
-    /** Estimate derivatives of pure position and attribute expressions.
-     * "rgb" confines this to RGB independent of an explicit opacity graph. */
-    surfaceFootprint?: boolean | "rgb";
-    unavailable?: ReadonlySet<import("three").Texture>;
+    surfaceFootprint?: SurfaceFootprint;
+    unavailable?: ReadonlySet<import("three").Texture | import("three").BufferAttribute>;
     /** Whether the device filters textures of 32-bit floats. */
     float32Filterable?: boolean;
     attribute?: (name: string, source?: HybridAttribute["source"], instanced?: boolean) => HybridAttribute | undefined;

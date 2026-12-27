@@ -10,7 +10,20 @@ import { blank, joined, joinedPhone, launch } from "./three/test/browser/view.ts
 type Scene = [name: string, body: string, ...steps: string[]];
 const form = "<form id=f><input id=i><input id=j><button id=p type=button>p</button><button id=g>go</button><button id=r type=reset>r</button></form>";
 const stay = "for (const f of document.querySelectorAll('form')) f.addEventListener('submit', (e) => e.preventDefault())";
+/** What `h` (whose tree has `b` and `c`, and in it `i` with the closed tree of `x`) and those around it are told of an event. */
+const trees = `const who = (at) => at === null ? null : at === window ? 'window' : at === document ? 'document' : at.host?.id ? 'root of ' + at.host.id : at.id || at.localName;
+  const h = $('h'), root = h.attachShadow({ mode: 'open' }); root.innerHTML = '<b id=b tabindex=0>b</b><b id=c tabindex=0>c</b><span id=i>i</span>'; const [b, c, i] = root.children, inner = i.attachShadow({ mode: 'closed' }); inner.innerHTML = '<b id=x tabindex=0>x</b>'; const x = inner.firstChild;
+  const tell = (e) => say([e.type, who(e.currentTarget), e.eventPhase, who(e.target), e.relatedTarget === undefined ? '' : who(e.relatedTarget), e.composedPath().map(who).join('<')].join('/'));
+  const after = (e) => say(['after', who(e.target), who(e.currentTarget), e.eventPhase, e.composedPath().length, e.relatedTarget === undefined ? '' : who(e.relatedTarget)].join('/'));
+  Object.assign(window, { who, h, root, b, c, i, inner, x, tell, after }); for (const at of [x, inner, i, b, c, root, h, $('o'), document, window]) for (const type of ['it', 'focusin', 'focusout']) at.addEventListener(type, tell, type === 'it' && at !== b)`;
+// (One that is stopped before it goes is heard by nobody, as the standard has it. The browser makes an exception for the window.)
+const events = ["", "bubbles: true", "composed: true", "bubbles: true, composed: true"].flatMap((how) => [
+  ...["x", "b", "h", "document", "window"].map((from) => `const e = new Event('it', { ${how} }); ${from}.dispatchEvent(e); after(e); ${from === "window" ? "" : `e.stopPropagation(); ${from}.dispatchEvent(e); after(e);`} ${from}.dispatchEvent(e); after(e)`),
+  ...[["b", "c"], ["b", "x"], ["x", "b"], ["b", "$('o')"], ["$('o')", "b"], ["h", "b"], ["h", "h"], ["b", "b"], ["b", "h"], ["x", "$('o')"], ["$('o')", "document.body"]].map(([from, to]) => `const e = new FocusEvent('it', { relatedTarget: ${to}, ${how} }); say(${from}.dispatchEvent(e)); after(e)`)]);
 const scenes: Scene[] = [
+  ["events of a shadow tree", "<p id=h>h</p><p id=o tabindex=0>o</p>", trees, ...events],
+  ["the focus in a shadow tree", "<p id=h>h</p><p id=o tabindex=0>o</p>", trees, ...["b", "c", "$('o')", "c"].map((one) => `${one}.focus(); say([document.activeElement, root.activeElement, inner.activeElement].map(who)); say([h, i, b, c].map((at) => [at.matches(':focus'), at.matches(':focus-visible'), at.matches(':focus-within')]).join())`),
+    "key a", "h.blur()", "b.focus()", "b.blur()"],
   ["a modal dialog", "<button id=before>b</button><dialog id=d><p>text</p><button id=x>x</button><input id=i></dialog><button id=after>a</button>",
     "$('before').focus()", "$('d').showModal(); say('now ' + document.activeElement.id)", "key Escape", "$('d').showModal()", "click 3,3", "click #i", "key Escape",
     "$('d').oncancel = (e) => e.preventDefault(); $('d').showModal()", "key Escape", "key Escape", "$('d').oncancel = null; $('d').onkeydown = (e) => e.preventDefault()", "key Escape",
@@ -39,7 +52,7 @@ const scenes: Scene[] = [
     "click #i", "key Enter", "click #k", "type a", "key Enter", "click #n", "type a", "key Enter", "$('o').focus()", "type a", "key Enter", "click #w", "key Enter", "$('m').focus()", "key Space", "key Enter"],
   ["other fields", "<form id=f><input id=i type=number value=3><input id=c type=checkbox><input id=e type=radio name=e><select id=s><option>a<option>b</select><input id=a type=range><input id=g type=submit value=go></form><button id=o form=f>o</button>", stay,
     "click #i", "type 5", "key Enter", "$('c').focus()", "key Space", "key Enter", "$('e').focus()", "key Space", "key Enter", "$('a').focus()", "key ArrowRight", "key Enter", "click #o", "$('g').remove()", "key Enter"],
-  ["what a click in another thing does", `<a id=a href=#one tabindex=0><button id=b type=button>b</button><i id=i>i</i></a><form id=f><a id=c href=#two tabindex=0><button id=d>d</button></a></form>
+  ["what a click in another thing does", `<a id=a href=#one tabindex=0><button id=b type=button>b</button><span id=i>i</span></a><form id=f><a id=c href=#two tabindex=0><button id=d>d</button></a></form>
     <details id=t><summary id=s><a id=e href=#three tabindex=0>e</a><button id=g>g</button> s</summary>x</details><details id=u><p id=p>p</p><summary id=v>v</summary><summary id=w>w</summary></details>`, stay,
     "click #i", "say(location.hash)", "location.hash = ''", "click #b", "say(location.hash)", "click #d", "say(location.hash)", "click #e", "say(location.hash)", "click #g", "click #v", "click #w", "$('a').focus()", "location.hash = ''", "key Enter", "say(location.hash)"],
   ["a button that hides itself", "<div id=w><button id=b>b</button></div>", "$('b').onclick = () => { $('w').style.display = 'none'; }", "click #b", "key Space"],

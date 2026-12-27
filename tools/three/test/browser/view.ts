@@ -4,8 +4,9 @@ import { join } from "node:path";
 import { buildSync } from "esbuild";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { page, phone } from "./page.ts";
+import type { waiting } from "./wait.ts";
 
-export const launch = () => chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome" });
+export const launch = (args: string[] = []) => chromium.launch({ channel: process.platform === "win32" ? "msedge" : "chrome", args });
 /** An empty page at the address a game has. */
 export async function blank(browser: Browser, touch = false): Promise<Page> {
   const view = await browser.newPage(touch ? { hasTouch: true, viewport: { width: 960, height: 540 } } : {});
@@ -55,4 +56,49 @@ export function joined(browser: Browser, html: string, prepare?: (view: Page) =>
 export function joinedPhone(browser: Browser, html: string) {
   const model = phone(html);
   return attach(browser, model, "android/runtime/hud.ts", true, model.receive, model.flush);
+}
+
+/** The desktop's page and view, where a script waits for what the view says. `link` is one of `waiting()` (wait.ts), and
+ * `port` where the browser listens. With a `clock` the page has the time of this, or else each turn takes a tenth of a second. */
+export async function joinedAtOnce(browser: Browser, link: Awaited<ReturnType<typeof waiting>>, port: number, html: string, clock?: () => number) {
+  const view = await browser.newPage(), session = await view.context().newCDPSession(view);
+  const { targetInfo: { targetId: id } } = await session.send("Target.getTargetInfo");
+  await view.goto(link.address);
+  link.join(id, port);
+  const heard: any[] = [];
+  await view.exposeFunction("up", (message: string) => { const event = JSON.parse(message); if (event.type !== "hud-ready") heard.push(event); });
+  // The channel that the system's view has with its host.
+  await view.evaluate(() => {
+    const w = window as any, channel = new EventTarget();
+    let answered: (text: string) => void;
+    w.ipc = { postMessage(message: string) { if (message[0] === "=") answered(message.slice(message.indexOf(" ") + 1)); else w.up(message); } };
+    Object.defineProperty(w, "chrome", { value: { webview: channel }, configurable: true });
+    w.hear = (data: string, wait: boolean) => new Promise<string | void>((done) => {
+      answered = done;
+      channel.dispatchEvent(new MessageEvent("message", { data }));
+      if (!wait) done();
+    });
+  });
+  await view.evaluate(script("webgpu/entry/hud.ts"));
+  let asks = 0, time = 0;
+  const model = page(html, {
+    now: clock ?? (() => time), hudOpen: () => true,
+    hudSend(text: string, turn?: number) { if (turn === undefined) return void link.tell(id, text); asks++; return link.ask(id, text); },
+  });
+  const settle = () => view.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(async () => { await (window as any).up('{"type":"hud-ready"}'); done(); }))));
+  return {
+    ...model, view,
+    /** How often the page has waited. */
+    asks: () => asks,
+    async turn() {
+      if (!clock) await settle();
+      time = clock?.() ?? time + 100;
+      for (const event of heard.splice(0)) model.sys.hudEvent(event);
+      model.g.__rt.timers(time);
+      model.g.__rt.frame(time);
+      await Promise.resolve();
+      const update = model.sys.hudFlush(time, false);
+      if (update) link.tell(id, JSON.stringify(update));
+    },
+  };
 }

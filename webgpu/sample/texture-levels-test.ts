@@ -1,7 +1,7 @@
 // A mirror shows a texture like the camera does: at the level that its distance and its angle ask for, and without a line
 // where it repeats.
 import * as T from "three/webgpu";
-import { texture, uv } from "three/tsl";
+import { float, spritesheetUV, texture, uv, vec2 } from "three/tsl";
 import { createHybridPass } from "@threert/three/hybrid";
 declare const __threertGpuCanvas: HTMLCanvasElement;
 declare const __THREERT_SHOT_DIR__: string;
@@ -65,11 +65,47 @@ function growing() {
   g.setAttribute("position", new T.Float32BufferAttribute([...small.array].map(x => x / 40), 3));
   return g;
 }
+/** The coordinates are in `uv1`, and those in `uv` say nothing. */
+function second(g: T.BufferGeometry = plane()) {
+  g.setAttribute("uv1", g.getAttribute("uv"));
+  return g.setAttribute("uv", new T.Float32BufferAttribute(new Float32Array(2 * g.getAttribute("position").count), 2));
+}
+/** Lies flat until its morph has it stand up. */
+function standing() {
+  const g = second(), upright = g.getAttribute("position").clone();
+  g.rotateX(-1.4);
+  g.morphAttributes.position = [upright];
+  return g;
+}
 
 const basic = (settings: T.MeshBasicMaterialParameters) => new T.MeshBasicMaterial(settings);
 const nodes = new T.MeshBasicNodeMaterial();
 nodes.colorNode = texture(tiles(1), uv().mul(12)).rgb;
-const kinds: Record<string, [material: T.Material, geometry?: () => T.BufferGeometry, tilt?: number]> = {
+const secondNodes = new T.MeshBasicNodeMaterial();
+secondNodes.colorNode = texture(tiles(1), uv(1).mul(12)).rgb;
+/** Cut out or blended by the alpha of its color or by an opacity of its own. */
+const holes = (settings: T.NodeMaterialParameters, own = false) => {
+  const m = new T.MeshBasicNodeMaterial(settings), read = texture(tiles(1), uv().mul(12));
+  m.colorNode = own ? read.rgb : read;
+  if (own) m.opacityNode = read.a;
+  return m;
+};
+const other = { channel: 1 }, dented = tiles(12, other);
+
+/** A particle in place of a panel. */
+const sprite = (node?: T.Node<"vec3">) => () => {
+  const m = node ? new T.SpriteNodeMaterial({ transparent: false }) : new T.SpriteMaterial({ map: tiles(12) });
+  if (node) (m as T.SpriteNodeMaterial).colorNode = node;
+  return new T.Sprite(m as T.SpriteMaterial);
+};
+/** (The camera has points of one pixel, so it sees a panel.) */
+const point = (behind: number) => {
+  if (!behind) return;
+  const g = new T.BufferGeometry().setAttribute("position", new T.Float32BufferAttribute(3, 3));
+  return new T.Points(g, new T.PointsMaterial({ map: tiles(12), transparent: true }));
+};
+type Kind = [material: T.Material, geometry?: () => T.BufferGeometry, tilt?: number, particle?: (behind: number) => T.Object3D | undefined];
+const kinds: Record<string, Kind> = {
   far: [basic({ map: tiles(12) })],
   "far-nearest": [basic({ map: tiles(12, { magFilter: T.NearestFilter, minFilter: T.NearestMipmapNearestFilter }) })],
   seam: [basic({ map: large() })],
@@ -78,8 +114,24 @@ const kinds: Record<string, [material: T.Material, geometry?: () => T.BufferGeom
   cutout: [basic({ map: tiles(12), alphaTest: 0.5 })],
   sheet: [basic({ map: tiles(12), transparent: true })],
   nodes: [nodes],
+  "nodes-cutout": [holes({ alphaTest: 0.5 })],
+  "nodes-cutout-own": [holes({ alphaTest: 0.5 }, true)],
+  "nodes-cutout-leaning": [holes({ alphaTest: 0.5 }), plane, 1.2],
+  "nodes-sheet": [holes({ transparent: true })],
+  "nodes-sheet-own": [holes({ transparent: true }, true)],
   uneven: [basic({ map: tiles(1) }), uneven],
   posed: [basic({ map: tiles(12) }), growing],
+  second: [basic({ map: tiles(12, other) }), second],
+  "second-leaning": [basic({ map: tiles(12, { ...other, anisotropy: 16, rotation: 0.4 }) }), second, 1.2],
+  "second-cutout": [basic({ map: tiles(12, other), alphaTest: 0.5 }), second],
+  "second-nodes": [secondNodes, second],
+  "second-uneven": [basic({ map: tiles(1, other) }), () => second(uneven())],
+  "second-posed": [basic({ map: tiles(12, { ...other, anisotropy: 16 }) }), standing, 1.2],
+  "second-bump": [new T.MeshStandardMaterial({ emissive: 0xffffff, emissiveMap: dented, bumpMap: dented }), second],
+  sprite: [nodes, plane, 0, sprite(texture(tiles(1), uv().mul(12)).rgb)],
+  "sprite-map": [basic({ map: tiles(12), transparent: true }), plane, 0, sprite()],
+  "sprite-sheet": [nodes, plane, 0, sprite(texture(tiles(1), spritesheetUV(vec2(2, 2), uv().mul(24), float(3))).rgb)],
+  points: [basic({ map: tiles(12), transparent: true }), plane, 0, point],
   levels: [basic({ map: levels() })],
   crowd: [basic({ map: image(320, grain) })],
 };
@@ -101,13 +153,20 @@ async function main() {
   for (const camera of [flat, wide]) camera.setViewOffset(6.4 * unit, 4 * unit, 0, 0, innerWidth, innerHeight);
   flat.position.z = wide.position.z = 2;
   // Light comes from the one behind on a longer way. With perspective it is larger by as much, so both look the same.
-  const place = (camera: T.Camera) => {
+  const place = (camera: T.Camera, particles: (T.Object3D | undefined)[]) => {
     const far = camera === wide, ways = far ? [20, 60] : [1, 6];
     mirror.position.z = far ? -23 : 0;
     for (const [i, panel] of panels.entries()) {
       const size = far ? ways[i]! * Math.tan(Math.PI / 6) / 2 : 1;
       panel.scale.setScalar(size);
       panel.position.set((i ? 1.5 : -1.5) * size, 0, i ? 2 * mirror.position.z - 2 + ways[i]! : 2 - ways[i]!);
+      const particle = particles[i];
+      panel.visible = !particle;
+      if (!particle) continue;
+      particle.position.copy(panel.position);
+      particle.scale.setScalar(2.4 * size);
+      particle.userData.threeRTEffect = particle instanceof T.Points ? { batch: true, diameter: 2.4 * size } : true;
+      scene.add(particle);
     }
   };
   const options = { shadows: false, aoSamples: 0, diffuseSamples: 0, reflectionSamples: 1, denoiser: "off", rayScale: 1, diagnostics: true } as const;
@@ -115,7 +174,7 @@ async function main() {
     // (The upscaler takes no such view. Its panels have one color each.)
     if (upscaler !== "off") wide.clearViewOffset();
     const pass = createHybridPass(renderer, { ...options, upscaler, renderScale: upscaler === "off" ? 1 : 0.5 });
-    for (const [name, [material, geometry = plane, tilt = 0]] of Object.entries(kinds)) for (const camera of [flat, wide]) {
+    for (const [name, [material, geometry = plane, tilt = 0, particle]] of Object.entries(kinds)) for (const camera of [flat, wide]) {
       // (With perspective a hole in front of the mirror shows the back of its own panel, and a tilt has another shape.)
       if (upscaler === "off" ? camera === wide && (tilt || material.alphaTest || material.transparent) : name !== "levels" || camera === flat) continue;
       const shot = `levels-${name}${camera === wide ? "-perspective" : ""}${upscaler === "off" ? "" : "-enlarged"}`;
@@ -128,7 +187,8 @@ async function main() {
         panel.morphTargetInfluences?.fill(1);
       }
       crowd.visible = name === "crowd";
-      place(camera);
+      const particles = [particle?.(0), particle?.(1)];
+      place(camera, particles);
       await next();
       pass.resetHistory();
       pass.render(scene, camera);
@@ -137,6 +197,7 @@ async function main() {
       check(!crowd.visible || s.sampledTextures === 21, shot + " has " + s.sampledTextures);
       // Without a table for all of them, the last ones are smaller.
       if (!s.packedTextures) __native.sys.shot(`${__THREERT_SHOT_DIR__}/${shot}.png`);
+      for (const one of particles) one?.removeFromParent();
     }
     await next();
     pass.dispose();

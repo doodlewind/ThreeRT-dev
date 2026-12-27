@@ -11,7 +11,7 @@ import { pathsWGSL, shadeWGSL, tablesWGSL, type PathLayout } from "./paths.ts";
 import type { PathUse } from "../view/program.ts";
 import type { Decal } from "../scene/decals.ts";
 import { customBlendCode } from "../scene/blend.ts";
-import { coverageWGSL } from "../materials/alpha.ts";
+import { coverageWGSL, type ShadowTint } from "../materials/alpha.ts";
 import { transmits, nodeCoverage, cutout as hasCutout, type BlendLayer } from "../scene/sections.ts";
 import { problem, type HybridDraw, type HybridInspector, type HybridIssue } from "../materials/diagnostics.ts";
 import { physicalCoordinates, physicalMaps, physicalProperties, propertyFloats, spectral, storeVec4 } from "../materials/physical.ts";
@@ -98,12 +98,17 @@ function mapChannels(m: Surface) {
 }
 
 // A secondary ray may estimate a surface footprint for shading. The same
-// estimate cannot safely decide whether a ray passes through a cutout.
+// estimate cannot safely decide whether a ray passes through a cutout,
+// which only gets the levels of its textures from it, like in the view.
+/** The buffers that a program reads now. An application can put another one into a node or a geometry. */
+const buffersOf = (fn: TSLMaterial, geometry: THREE.BufferGeometry) => (fn.storage ?? []).map(({ node, attribute }) =>
+  (attribute ? geometry.getAttribute(attribute) : node.value) as THREE.BufferAttribute);
+
 function hitOptions(m:Surface, visibilityOnly:boolean) {
   const opaque = !hasCutout(m) && !m.transparent && !m.maskNode && !m.maskShadowNode &&
     !m.opacityNode && !m.alphaToCoverage && m.blending !== THREE.CustomBlending;
   return {extraParameters:true, extraResources:true,
-    surfaceFootprint:opaque || (!visibilityOnly && m.opacityNode ? "rgb" as const : false)};
+    surfaceFootprint:opaque || (!visibilityOnly && (m.opacityNode ? "rgb" as const : "levels" as const))};
 }
 
 export function missingCoverage(fn?:TSLMaterial) {
@@ -169,6 +174,11 @@ export class BounceMaterials {
   solidCandidates = false;
   layers = false;
   tintedShadows = false;
+  /** Shadows have a color where Three gives them one. */
+  get shadowTint(): ShadowTint {
+    if (!this.tintedShadows) return "none";
+    return (this.frame.renderer as THREE.WebGPURenderer).shadowMap.transmitted ? "color" : "gray";
+  }
   /** The rays read the environment even though they shade nothing (lighting/occlusion.ts). */
   sky = false;
   decals = false;
@@ -184,6 +194,8 @@ export class BounceMaterials {
   private nextRecord = 0;
   private readonly storage: THREE.BufferAttribute[] = [];
   private readonly bindings: GPUBuffer[] = [];
+  /** How many buffers of materials all shaders can have next to at most eight tables here and three of the passes. */
+  private readonly buffers: number;
   private nextProperty = 0;
   private readonly frame: NodeMaterialFrame;
   private readonly reflection: ReturnType<typeof reflectionWGSL>;
@@ -224,6 +236,7 @@ export class BounceMaterials {
     }
     this.renderer = renderer;
     this.float32Filterable = device.features?.has("float32-filterable");
+    this.buffers = Math.max(4, device.limits.maxStorageBuffersPerShaderStage - 11);
     this.functions = new SurfacePrograms(previous?.functions);
     this.visibilityOnly = previous?.visibilityOnly ?? visibilityOnly;
     this.lightWriter = previous?.lightWriter ?? new LightWriter();
@@ -283,7 +296,7 @@ export class BounceMaterials {
     for (let i = 0; i < 12; i++) params.environmentRotation[i] = elements[i];
   }
 
-  volume(o: THREE.Mesh, m: THREE.VolumeNodeMaterial, params: ViewParams, row?: HybridDraw) {
+  volume(o: THREE.Mesh, m: THREE.VolumeNodeMaterial, params: ViewParams, mirrored: boolean, row?: HybridDraw) {
     const bad = (needs: string) => {
       this.media.skipped++;
       if (row) {
@@ -336,7 +349,7 @@ export class BounceMaterials {
     const index = this.nextProperty++;
     this.volumeRows++;
     this.materials.set(index,props);
-    this.media.addProgram(inverse,params,index,slot,Math.min(64,steps)*(shape.sphere ? 1 : -1));
+    this.media.addProgram(inverse,params,index,slot,Math.min(64,steps)*(shape.sphere ? 1 : -1),mirrored);
     this.partial++;
     if (row) {
       row.role = "volume";
@@ -416,6 +429,7 @@ export class BounceMaterials {
       const fn = particles.plan.program;
       if (!fn.hybridSurface || this.functions.refused.has(fn.name)) return "effect-input";
       if (fn.textures.some(t => !this.textures.add(t))) return "alpha-map";
+      if (buffersOf(fn, geometry).some(b => this.words(b) < 0)) return "effect-input";
     } else if (nodeCoverage(m) || discards) {
       const fn = (program ?? this.compileMaterial(m,geometry,count,object)).fn;
       if (!fn) return "custom-alpha";
@@ -424,6 +438,7 @@ export class BounceMaterials {
       if (!this.coveragePrograms.has(fn)) {
         if (missingCoverage(fn)) return "custom-alpha";
         if (fn.textures.some(t => !this.textures.add(t))) return "alpha-map";
+        if (buffersOf(fn, geometry).some(b => this.words(b) < 0)) return "custom-alpha";
         this.coveragePrograms.add(fn);
       }
     }
@@ -505,20 +520,21 @@ export class BounceMaterials {
 
   // The common layout is unchanged. Only a surface with additional
   // textures or storage nodes needs a row of indirect resource IDs.
-  private resources(props:Float32Array, maps:number[], buffers:THREE.BufferAttribute[] = []) {
+  private resources(props:Float32Array, maps:number[], buffers:number[]) {
     if (maps.length<=8 && !buffers.length) return props.set(maps,32);
     props.set(maps.slice(0,8),32);
     const extra=this.overflow;
     extra.fill(0,0,32);
     extra.set(maps.slice(8));
-    for (let k=0;k<buffers.length;k++) {
-      const source=buffers[k]!;
-      let id=this.storage.indexOf(source);
-      if (id<0) id=this.storage.push(source)-1;
-      extra[8+k]=id;
-    }
+    extra.set(buffers,8);
     props[103]=this.nextProperty;
     this.materials.set(this.nextProperty++,extra);
+  }
+
+  /** The number of a buffer in the shaders, or -1 if there is no room for another. */
+  private words(source: THREE.BufferAttribute) {
+    const id=this.storage.indexOf(source);
+    return id>=0 || this.storage.length>=this.buffers ? id : this.storage.push(source)-1;
   }
 
   private allocInfo(entry: Program, uvMask: number) {
@@ -553,20 +569,22 @@ export class BounceMaterials {
     this.frame.material = mat;
     this.frame.object = particles?.plan.object ?? object;
     try {
+      const buffers = buffersOf(fn, geometry), words = buffers.map(b => this.words(b));
       const maps = fn.textures.map(t => this.textures.add(t));
-      const mask = maps.reduce((bits, slot, i) => slot ? bits : bits | (1 << i), 0);
+      const mask = [...maps, ...words.map(id => id + 1)].reduce((bits, slot, i) => slot ? bits : bits | (1 << i), 0);
       if (mask) {
-        // A temporarily missing probe or a full texture table should only
-        // drop slots using that texture. Retry the full program next frame.
+        // A temporarily missing probe, a full texture table or too many
+        // buffers should only drop slots using them. Retry the full program next frame.
         if (entry.reduced?.mask !== mask) {
-          const unavailable = new Set(fn.textures.filter((_, i) => !maps[i]));
-          entry.reduced = { mask, fn: compileNodeMaterial(mat, { hybrid: { unavailable, float32Filterable: this.float32Filterable, ...hitOptions(mat,this.visibilityOnly), attribute: resolver(geometry,drawInstances(object),entry.reads), mesh: trait => hasTrait(object, trait) } }) }
+          const unavailable = new Set([...fn.textures.filter((_, i) => !maps[i]), ...buffers.filter((_, i) => words[i]! < 0)]);
+          const context = particles?.plan.context ?? { hybrid: { float32Filterable: this.float32Filterable, ...hitOptions(mat,this.visibilityOnly), attribute: resolver(geometry,drawInstances(object),entry.reads), mesh: trait => hasTrait(object, trait) } };
+          entry.reduced = { mask, fn: compileNodeMaterial(mat, { ...context, hybrid: { ...context.hybrid, unavailable } }) };
         }
         fn = entry.reduced.fn.hybridSurface && !this.functions.refused.has(entry.reduced.fn.name) ? entry.reduced.fn : undefined;
       }
       if (fn) {
         this.parameters(props,fn.params(this.frame));
-        this.resources(props,mask ? fn.textures.map(t => this.textures.add(t)) : maps,fn.storage);
+        this.resources(props,mask ? fn.textures.map(t => this.textures.add(t)) : maps,mask ? buffersOf(fn, geometry).map(b => this.words(b)) : words);
       }
       return fn;
     } catch (error) {
@@ -1044,9 +1062,12 @@ export class BounceMaterials {
     this.shaderKey = Number(this.visibilityOnly) + "|" + this.reflectionKey + "|" + variant + "|" + coverageKey;
     this.dispatch = new SurfaceDispatch(layout, this.functions, this.coverageSlots);
     const { functions, physicalFlags } = this;
-    const tables = tablesWGSL(textures.bindings, !!textures.packed, textures.cubes, textures.volumeLevels, !!corners.bytes, groups, !!attributes.bytes, this.channels, this.fades);
+    // Programs ask by themselves what a pixel covers of uv1 to uv3. (Some may belong to meshes out of view.)
+    const sides = this.channels || Array.from(functions.programs).some(fn =>
+      [fn.code, fn.helpers, fn.afterLighting].some(text => text?.includes("attributePixel(")));
+    const tables = tablesWGSL(textures.bindings, !!textures.packed, textures.cubes, textures.volumeLevels, !!corners.bytes, groups, !!attributes.bytes, this.channels, sides, this.fades);
     const inputs = (programs: { helpers: string }[]) => storageWGSL(this.storage.length) + inputsWGSL(
-      programs.map(fn => fn.helpers).join("\n"), !!corners.bytes, physicalFlags, !!attributes.bytes, this.particles, this.mapFlags, this.fades);
+      programs.map(fn => fn.helpers).join("\n"), !!corners.bytes, physicalFlags, !!attributes.bytes, this.particles, this.mapFlags, this.fades, this.channels, sides);
     const masked = Array.from(functions.programs).filter(fn => this.coverageSlots.has(fn.slot));
     const custom = this.coverageSlots.size > 0;
     // Tinted shadows consume RGB too. The visibility-only entry has no
@@ -1054,7 +1075,7 @@ export class BounceMaterials {
     const alphaOnly = !this.tintedShadows && !this.visibilityOnly;
     const test = this.candidates ? (custom ? shadeWGSL("candidateSurface",functions.cases(false,this.coverageSlots,alphaOnly)) : "") +
       coverageWGSL({corners:!!corners.bytes, layers:this.layers || this.tintedShadows, custom, particles:this.particles,
-        solidCoverage:this.solidCoverage, spatial:this.spatialCoverage, customBlending:this.customBlending, fades:this.fades}) : "";
+        solidCoverage:this.solidCoverage, spatial:this.spatialCoverage, customBlending:this.customBlending, fades:this.fades, channels:this.channels}) : "";
     this.coverage = test && tables + (custom || this.particles ? inputs(masked) : "") + test;
     if (this.visibilityOnly) return;
     const path: PathLayout = {
@@ -1089,7 +1110,7 @@ export class BounceMaterials {
     return this.hits ? {
       materials: this.rows.buffer,
       properties: this.materials.buffer,
-      ...(!this.visibilityOnly || this.coverageSlots.size) && { triangles: this.normals.buffer },
+      ...(!this.visibilityOnly || this.coverageSlots.size || this.particles) && { triangles: this.normals.buffer },
       ...groups && { groupMaterials: this.groups.buffer },
       ...!!this.corners.bytes && { corners: this.corners.buffer },
       ...!!this.attributes.bytes && { interpolants: this.attributes.buffer },

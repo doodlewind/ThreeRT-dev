@@ -1,4 +1,5 @@
 import * as Three from "three/webgpu";
+import { isStorageElement, isStorageMember } from "../../tsl-buffers.ts";
 import { T, type Node } from "../../tsl-compat.ts";
 
 // Raster derivatives have no neighboring invocation at a secondary hit.
@@ -30,11 +31,21 @@ const math = new Set([
   "dot",
   "distance",
   "negate",
+  "reciprocal",
 ]);
 const operators = new Set(["+", "-", "*", "/", "%"]);
 
+/** Whether a value is the same all over an instance. */
+function steady(v: Node): boolean {
+  if (v.isConstNode || (v.isUniformNode && !v.isTextureNode) || v === T.time || v === T.instanceIndex) return true;
+  if (v instanceof Three.SplitNode || v instanceof Three.ConvertNode) return steady(v.node);
+  if (v.isOperatorNode) return steady(v.aNode) && steady(v.bNode);
+  return isStorageElement(v) ? steady(v.indexNode) : isStorageMember(v) && steady(v.structNode);
+}
+
 export function surfaceDifferential(
   node: Node,
+  builder: Three.NodeBuilder & { carries?: boolean },
   attribute?: (name: string) => [Node, Node] | undefined,
   locals?: Set<Node>
 ) {
@@ -47,6 +58,8 @@ export function surfaceDifferential(
     if (known) return known;
     if (--budget < 0) return;
     const local = v === T.positionLocal || v === T.positionGeometry;
+    // (That of a particle is where it is on its quad.)
+    if (local && builder.carries) return;
     let pair: [Node, Node];
     if (local || v === T.positionWorld || v === T.positionView) {
       const at = (axis: number) => {
@@ -70,7 +83,15 @@ export function surfaceDifferential(
       const inner = shifted(v.node);
       if (!inner) return;
       pair = inner;
-    } else if (v.isConstNode || (v.isUniformNode && !v.isTextureNode) || v === T.time || v === T.cameraPosition) {
+    } else if (v.isShaderCallNodeInternal && !v.shaderNode.layout) {
+      // What a function does before it returns only shows in its variables, and an assigned one is rejected as above.
+      const inner = shifted(v.getOutputNode(builder).outputNode);
+      if (!inner) return;
+      pair = inner;
+    } else if (v.isConstNode || (v.isUniformNode && !v.isTextureNode) || v === T.time || v === T.cameraPosition || v === T.instanceIndex) {
+      pair = [v, v];
+    } else if (isStorageElement(v) || isStorageMember(v)) {
+      if (!steady(v)) return;
       pair = [v, v];
     } else if (v instanceof Three.SplitNode || v instanceof Three.ConvertNode) {
       const a = shifted(v.node);

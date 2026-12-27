@@ -105,7 +105,7 @@ function fixture(gpu?: GPUDevice) {
     traceReflections: true,
     materialGuides: false,
     fixedLights: 3,
-    worldEffects: true,
+    effects: "world" as const,
     bounce: true,
     occlusion: true,
   };
@@ -757,6 +757,40 @@ test("opaque reuse respects live feature toggles and attribute layouts", () => {
   mat.roughnessMap!.dispose();
   mesh.geometry.dispose();
   mat.dispose();
+});
+
+test("only rays for sharp reflections meet an effect that nobody marked", () => {
+  const { scene, frame, submitted, input, draws } = fixture(), options: { effects: "marked" | "reflections" | "world" } = input;
+  const mat = new T.MeshBasicMaterial({ transparent: true, blending: T.AdditiveBlending });
+  const mesh = new T.Mesh(new T.PlaneGeometry(), mat);
+  scene.add(mesh);
+  /** The bits that rays ask for, or nothing if the mesh is not in their scene. */
+  const mask = (effects: typeof options.effects) => {
+    options.effects = effects;
+    // Another matrix, so that the instance is sent again.
+    mesh.position.x++;
+    submitted.length = 0;
+    const { instances, skippedMeshes } = frame();
+    assert.equal(instances + skippedMeshes, 1);
+    return submitted[0]?.[8];
+  };
+  const ALL = 4 | 16, SHARP = 64;
+  assert.deepEqual([mask("reflections"), mask("world"), mask("marked")], [SHARP, ALL, undefined]);
+  mat.userData.threeRTEffect = true;
+  assert.deepEqual([mask("reflections"), mask("world"), mask("marked")], [ALL, ALL, ALL]);
+  mesh.userData.threeRTEffect = false;
+  assert.deepEqual([mask("reflections"), mask("world"), mask("marked")], [undefined, undefined, undefined]);
+  delete mesh.userData.threeRTEffect;
+  delete mat.userData.threeRTEffect;
+  // Ordinary blending is no effect, and one mask is for the whole mesh.
+  mat.blending = T.NormalBlending;
+  assert.deepEqual([mask("reflections"), mask("marked")], [ALL, ALL]);
+  mesh.geometry.addGroup(0, 3, 0);
+  mesh.geometry.addGroup(3, 3, 1);
+  (mesh as T.Mesh).material = [mat, new T.MeshBasicMaterial({ transparent: true, blending: T.AdditiveBlending })];
+  assert.equal(mask("reflections"), ALL);
+  draws.dispose();
+  mesh.geometry.dispose();
 });
 
 test("rays that cull are told which side of a mesh is drawn, whenever it changes", () => {

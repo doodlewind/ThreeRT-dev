@@ -1,6 +1,7 @@
 // Optional world-space representations for secondary rays. The original
 // Sprite or Points object stays in the camera's render list, untouched.
 import * as T from "three/webgpu";
+import { drawInstances } from "./attributes.ts";
 
 export interface HybridEffect {
   /** World-space diameter of a point. Defaults to a native WebGPU pixel. */
@@ -18,9 +19,19 @@ const axisX = new T.Vector3();
 const axisY = new T.Vector3();
 const axisZ = new T.Vector3();
 
-export function effectSettings(o: T.Object3D, m: T.Material, world = false): HybridEffect | undefined {
+/** Without a `threeRTEffect` a larger effect stays out of rays. A cloud of a million splats needs two million triangles. */
+export const unmarkedParticles = 1 << 15;
+
+function particles(o: T.Object3D) {
+  if (!(o instanceof T.Points || o instanceof T.Line)) return drawInstances(o as T.Mesh | T.Sprite);
+  const g = o.geometry;
+  return Math.min(g.drawRange.count, g.index?.count ?? g.getAttribute("position")?.count ?? 0);
+}
+
+/** `unmarked` is the largest number of particles with which an effect needs no `threeRTEffect`. */
+export function effectSettings(o: T.Object3D, m: T.Material, unmarked = 0): HybridEffect | undefined {
   const opt = o.userData.threeRTEffect ?? m.userData.threeRTEffect;
-  if (opt === true || (world && opt === undefined)) return {};
+  if (opt === true || (opt === undefined && unmarked && particles(o) <= unmarked)) return {};
   if (opt && typeof opt === "object" && !Array.isArray(opt)) return opt;
 }
 

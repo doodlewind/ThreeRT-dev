@@ -5,6 +5,7 @@ import { patchKey } from "../../runtime/dom/changes.ts";
 import { pressed } from "../../runtime/dom/actions.ts";
 
 declare const ipc: { postMessage(data: string): void };
+declare const chrome: { webview?: EventTarget } | undefined;
 const send = (message: object) => ipc.postMessage(JSON.stringify(message));
 const target = (e: Event) => {
   const el = e.target as Element;
@@ -64,4 +65,10 @@ for (const event of ["compositionstart", "compositionupdate", "compositionend"] 
   }, true);
 }
 for (const event of ["dragstart", "dragover", "drop"]) document.addEventListener(event, e => e.preventDefault(), true);
+// Where the host can wait for an answer it sends everything this way, so that the order stays.
+if (typeof chrome === "object") chrome.webview?.addEventListener("message", (e) => {
+  const message = JSON.parse((e as MessageEvent<string>).data);
+  try { (window as any).applyHUD(message); }
+  finally { if (message.ask) hud.answer!(message.ask, message.fonts, (answers) => ipc.postMessage(`=${message.turn} ${JSON.stringify(answers)}`)); }
+});
 send({ type: "hud-ready" });

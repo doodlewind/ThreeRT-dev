@@ -101,6 +101,7 @@ async function main() {
     await draw("ink-reference",referenceInk);
     renderer.shadowMap.transmitted = false;
     await draw("stencil",filter);
+    renderer.shadowMap.transmitted = true;
     if (mode !== "camera") {
       const dye = new T.MeshBasicNodeMaterial({side:T.DoubleSide,transparent:true,depthWrite:false});
       dye.colorNode = vec4(0.8,0.12,0.5,0.75);
@@ -111,6 +112,7 @@ async function main() {
       await draw("sheet-baked",reference);
       if (mode === "shadow") check(pass.stats.coloredShadows,"missing translucent shadow");
     }
+    renderer.shadowMap.transmitted = false;
     pass.dispose();
   }
   await next();

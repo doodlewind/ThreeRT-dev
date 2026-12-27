@@ -4,18 +4,17 @@ import { physicalSurface, physicalTypes } from "./physical.ts";
 import { footprintWGSL } from "./footprint.ts";
 
 // Read the actual WebGPU storage bindings, including changes made by
-// renderer.compute(). Three pads vec3 storage attributes to a vec4 stride.
+// renderer.compute(). The program knows the memory layout of an element.
 export function storageWGSL(count:number) {
   const indices=Array.from({length:count},(_,i)=>i);
   return /* wgsl */ `
 ${indices.map(i=>`@group(0) var<storage,read> rtWords${i}: array<u32>;`).join("\n")}
-fn rtStorage(m: Material, k: u32, index: u32, size: u32) -> vec4u {
+fn rtStorage(m: Material, k: u32, index: u32, stride: u32, offset: u32, size: u32) -> vec4u {
   var value = vec4u(0);
-  ${count ? `let stride = select(size,4u,size==3u);
-  switch u32(properties[u32(m.spill.w)].mp[2][k]) {
+  ${count ? `switch u32(properties[u32(m.spill.w)].mp[2u+(k>>2u)][k&3u]) {
     ${indices.map(i=>`case ${i}u: {
       if (index < arrayLength(&rtWords${i}) / stride) {
-        for (var j=0u; j<size; j++) { value[j]=rtWords${i}[index*stride+j]; }
+        for (var j=0u; j<size; j++) { value[j]=rtWords${i}[index*stride+offset+j]; }
       }
     }`).join("\n")}
     default: {}
@@ -37,7 +36,8 @@ export function surfaceMapMask(row: Float32Array, props: Float32Array) {
 }
 
 export const inputsWGSL = (
-  helpers: string, uv: boolean, physicalFlags: number, extra: boolean, particles: boolean, maps: number, fades = false
+  helpers: string, uv: boolean, physicalFlags: number, extra: boolean, particles: boolean, maps: number, fades = false,
+  channels = false, sides = channels
 ) => /* wgsl */ `
 @group(0) var<storage, read> triangles: array<vec4u>;
 
@@ -68,7 +68,7 @@ fn msample_cube(m: Material, slot: u32, direction: vec3f, level: f32) -> vec4f {
   return cubeAt(rtMapId(m,slot), direction, level);
 }
 ${extra ? "fn hitAttribute(i: MatIn, k: u32) -> vec4f { return readAttribute(i.object,i.tri,i.bary,i.inst,k); }" : "fn hitAttribute(i: MatIn, k: u32) -> vec4f { return vec4f(0); }"}
-// Vertex color is independent of explicitly declared attribute columns.
+${sides ? "fn attributePixel(i: MatIn, k: u32) -> mat2x2f { return columnPixel(i.object,i.tri,k); }\n" : ""}// Vertex color is independent of explicitly declared attribute columns.
 fn vertex_color(i: MatIn) -> vec3f { return i.custom.xyz; }
 // Per-invocation, updated at each committed hit. Reuse both transforms
 // already supplied by the hardware instead of uploading another object table.
@@ -78,15 +78,17 @@ var<private> rayInverse: mat4x3f;
 // The mesh's own normal between the vertices, before it is turned to the ray (unpack() has it 511 long).
 var<private> rayNormal: vec3f;
 // Decals and coverage read other surfaces in between.
-struct HitState { model: mat4x3f, inverse: mat4x3f, normal: vec3f, front: bool, pixel: mat2x3f, uv: mat2x2f }
-fn hitState() -> HitState { return HitState(rayModel,rayInverse,rayNormal,rayFront,rayPixel,uvPixel); }
+struct HitState { model: mat4x3f, inverse: mat4x3f, normal: vec3f, front: bool, pixel: mat2x3f, uv: mat2x2f${sides ? ", sides: mat2x3f, face: vec3f" : ""} }
+fn hitState() -> HitState { return HitState(rayModel,rayInverse,rayNormal,rayFront,rayPixel,uvPixel${sides ? ",uvSides,uvNormal" : ""}); }
 fn restoreHit(s: HitState) {
   rayModel = s.model;
   rayInverse = s.inverse;
   rayNormal = s.normal;
   rayFront = s.front;
   rayPixel = s.pixel;
-  uvPixel = s.uv;
+  uvPixel = s.uv;${sides ? `
+  uvSides = s.sides;
+  uvNormal = s.face;` : ""}
 }
 fn object_local_position(i: MatIn) -> vec3f { return rayInverse * vec4f(i.wp,1); }
 fn object_local_normal(i: MatIn) -> vec3f { return rayNormal / 511.0; }
@@ -130,7 +132,7 @@ fn standardSurface(i: MatIn, row: MaterialRow, m: Material) -> HitMaterial {
   }` : ""}
   var base = MatOut(row.albedo.xyz * color.rgb, rough, metal, m.detail.w, false,
     row.emission.xyz * select(emissive.rgb, color.rgb, row.geometry.w > 0.5), normal, color.a);
-  ${physicalSurface(physicalFlags, fades)}
+  ${physicalSurface(physicalFlags, fades, channels)}
   var coat = m.coat.xy;
   ${maps & coatMap ? "if (m.coat.z > 0.0) { coat.x *= mapAt(m.coat.z,coords,true).r; }" : ""}
   ${maps & coatRoughMap ? "if (m.coat.w > 0.0) { coat.y *= mapAt(m.coat.w,coords,true).g; }" : ""}
@@ -180,7 +182,11 @@ fn readSurface(hit: ResolvedHit, b: vec2f, p: vec3f, d: vec3f, depth: u32) -> Sh
     i.tri = primitive;
     i.power = 1e20;
   }` : ""}
-  setChannels(row,primitive,b);
+  setChannels(row,primitive,b);${sides ? `
+  let way = d / min(dot(d,ng),-0.02);
+  uvSides = mat2x3f(rayInverse*vec4f(rayPixel[0] - way*dot(ng,rayPixel[0]),0), rayInverse*vec4f(rayPixel[1] - way*dot(ng,rayPixel[1]),0));
+  uvNormal = normalize(unpack(tri.w));
+  uvSize = -1.0;` : ""}
   i.custom = vec4f(1);
   ${uv ? `
   let textured = row.optics.x >= 0.0;

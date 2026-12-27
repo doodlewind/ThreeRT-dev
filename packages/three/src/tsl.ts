@@ -787,7 +787,7 @@ function compileSurface(
   // A later opacity or shadow graph can read a variable assigned in RGB.
   // Reject the entire approximation if that dependency was discovered.
   if (builder.colorCheck?.footprint && !builder.colorCheck.safe) {
-    return compileSurface(material, { ...on, hybrid: { ...on.hybrid, surfaceFootprint: false } }, false, inline);
+    return compileSurface(material, { ...on, hybrid: { ...on.hybrid, surfaceFootprint: "levels" } }, false, inline);
   }
   const rgbFallback =
     builder.colorCheck?.safe &&
