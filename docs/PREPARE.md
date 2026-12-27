@@ -25,9 +25,9 @@ line about either in this repository:
 | Device | Old street of stone | Modern city block |
 | --- | --- | --- |
 | Android phone, three.js on WebGPU | runs | runs |
-| PlayStation 3 | 30 fps, 1264 pixels wide on average over a guided walk of 150 s; made by hand for this console alone: 1238 | 30 fps, 1440 × 808 |
+| PlayStation 3 | 30 fps, 1297 pixels wide on average over a guided walk of 150 s; made by hand for this console alone: 1238 | 30 fps, 1440 × 808 |
 | PlayStation Vita, 960 × 544 | 59.0 fps on average over a guided walk, 50 at least; made by hand: 51.6 and 40. Fast turns on a wet street: 54.7 and 46; by hand 48.3 and 41 | 60 fps: none of 5160 frames of the walk came late |
-| VideoCore IV (CardputerZero) | in the software model of its GPU | in the software model of its GPU |
+| VideoCore IV (CardputerZero), 1280 × 720 | only in the software model of its GPU so far: 9.2 ms a picture, made by hand 8.7 | the same: 2.8 to 3.3 ms |
 
 The street is a game: people, cars, weather and materials of its own, drawn by the renderers that it had before. The city
 block has nothing of its own but one declaration, and comes with [the app below](#an-app-for-every-console).
@@ -137,20 +137,22 @@ cd console/still/look && cargo run --release -- out/share out/shown views.json
 
 `views.json` has the pictures that the device draws there: how large a pixel is, how many triangles a picture may have, and
 what it leaves out. A list goes by eight triangles at a time, not by groups. Where two levels meet, both are in it, and what
-of them is behind goes again. A long triangle is as near as its nearest end: it may be good enough at 40 metres and stand in
+of them is behind goes again. A long triangle is as near as its nearest place: it may be good enough at 40 metres and stand in
 front of everything at two. The group that made it is not used then.
 
-Where a budget is not enough, the error grows until it is. That is for a few places. A device that has memory for far more
-than it can draw in time should not get it: an error that grows takes from everything alike, and railings and shadows on the
-ground go before anybody would have missed a roof. `fit` knows what is seen least. So `room.ts` looks for the share with
-which pictures keep to their budgets at an error of one pixel:
+Where a budget is not enough, the error grows until it is, and then everything is coarser, whatever it is. A device with
+memory for far more than it can draw in time does better with less: `fit` leaves out what is seen least, and errors have to
+grow less. Both cost the same thing, how often the error that is seen would have to be halved. For what is not there that is
+`plan.loss`, for errors of several pixels their logarithm. `room.ts` looks for the room with the least of both together:
 
 ```sh
-node console/still/room.ts out/city out/share '{ "geometry": 300000000, "vertex": 26, "index": 2.05, "radians": 0.0019, "light": ["sky", "sun"] }' views.json
+node console/still/room.ts out/city out/share \
+  '{ "geometry": 300000000, "vertex": 26, "index": 2.05, "radians": 0.0019, "light": ["sky", "sun", "lamps"] }' views.json
 ```
 
-On the city block for the CardputerZero that is 36 % of the memory it has. With all of it, the same 80,000 triangles meant
-errors of 2.8 pixels at half of the places, and of 8 at the worst.
+The CardputerZero has time for 80,000 triangles of the city block. With all of its memory they have errors of 2.3 pixels,
+with half of it 1.1, and railings, bicycles and the shadows on the ground stay. The street, with 55,000, keeps all of its
+memory: what it would lose there is in sight.
 
 `console/still` is the crate that reads these files on a device, in Rust without dependencies. `Lists` reads the list of
 the next place on a thread of its own, before the camera is there. A device without room for the whole scene has a `Stream`:
