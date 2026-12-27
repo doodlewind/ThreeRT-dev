@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { TorusKnotGeometry } from "three/webgpu";
-import { buildVirtualMesh, ready } from "../src/virtual/build.ts";
+import { buildDag, buildVirtualMesh, ready } from "../src/virtual/build.ts";
 import { ROOT, createDecoded, createPacked, cut, cutMesh, decodeStep, readStep, writeCluster, type Decoded, type MeshData, type MeshRecord } from "../src/virtual/format.ts";
 
 await ready;
@@ -147,6 +147,32 @@ test("a thin material never spreads: it goes once it is thinner than the error, 
   }
   assert.ok(Math.abs((areas(d, 0.004).get(9) ?? 0) - dark) < dark * 0.05, "joints wider than the error stay");
   assert.ok(cut(d, 0.1).index.length / 3 < n * n * 0.2, `${cut(d, 0.1).index.length / 3} triangles`);
+});
+
+test("a wall of separate panes stays a wall when each pane is smaller than the error", () => {
+  // Panes of 1.5 by 4 m with 12 cm between them and 1.4 m from floor to floor, each a little out of true, in a round tower.
+  const position: number[] = [], normal: number[] = [], uv: number[] = [], data: number[] = [], index: number[] = [], across = 160, floors = 24, wide = 1.62;
+  let seed = 11; const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  for (let f = 0; f < floors; f++) for (let i = 0; i < across; i++) {
+    const r = across * wide / 2 / Math.PI, light = random() * 0.2, o = position.length / 3;
+    for (const [x, y] of [[0.06, 0], [1.56, 0], [1.56, 4], [0.06, 4]]) { const a = (i * wide + x) / r, out = r + random() * 0.01; position.push(Math.cos(a) * out, f * 5.4 + y, Math.sin(a) * out); normal.push(Math.cos(a), 0, Math.sin(a)); uv.push(x, y); data.push(0.2, 0.2, 0.2, light); }
+    index.push(o, o + 2, o + 1, o, o + 3, o + 2);
+  }
+  const dag = buildDag({ position: Float32Array.from(position), normal: Float32Array.from(normal), uv: Float32Array.from(uv), index: Uint32Array.from(index) }, { joints: 1, weights: { normal: 0.02 }, extra: { data: Float32Array.from(data), size: 4, weights: [0.05, 0.05, 0.05, 0.02], hue: 3 } });
+  const at = (error: number) => {
+    let area = 0, triangles = 0; const P = dag.position;
+    for (const c of dag.clusters) if (c.error <= error && c.parentError > error) for (let t = 0; t < c.triangles.length; t += 3) {
+      const [a, b, d] = [0, 1, 2].map(k => c.triangles[t + k] * 3), u = [0, 1, 2].map(k => P[b + k] - P[a + k]), v = [0, 1, 2].map(k => P[d + k] - P[a + k]);
+      area += Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2; triangles++;
+    }
+    return { area, triangles };
+  };
+  const whole = at(0);
+  assert.equal(whole.triangles, 2 * across * floors);
+  // Closing the gaps adds to it: the floors are a quarter of the wall.
+  for (const e of [0.2, 0.5, 1, 2, 4, 8]) assert.ok(at(e).area > whole.area * 0.9 && at(e).area < whole.area * 1.45, `${at(e).area} of ${whole.area} m² at ${e} m`);
+  assert.ok(at(0.5).triangles < whole.triangles * 0.4, `${at(0.5).triangles} of ${whole.triangles} triangles`);
+  assert.ok(at(4).triangles < whole.triangles * 0.1, `${at(4).triangles} of ${whole.triangles} triangles`);
 });
 
 test("detail asks for a finer mesh at the same error", () => {

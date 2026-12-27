@@ -356,9 +356,9 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
   let place = id, like = source, local = new Int32Array(n).fill(-1), closed = new Uint32Array(n), honest = new Uint8Array(n);
   // Vertices that differ in their normals alone are one to the simplifier: a crease is no seam.
   const s32 = mesh.surf && new Uint32Array(mesh.surf.slice().buffer), p32 = mesh.paint && new Uint32Array(mesh.paint.slice().buffer), kinds = new Map<number | string, number>();
-  const kind = (v: number) => {
+  const kind = (v: number, at = place[v]) => {
     const s = like[v], surf = s32 ? s32[s] : 0, pictured = mesh.uv && (mesh.uv[s * 2] || mesh.uv[s * 2 + 1]);
-    const key = extra ? `${place[v]},${Array.from(extra.data.subarray(s * extra.size, s * extra.size + extra.hue), c => Math.round(Math.sqrt(Math.max(0, c)) * HUES)).join()}` : pictured ? `${place[v]},${surf},${mesh.uv![s * 2]},${mesh.uv![s * 2 + 1]},${p32?.[s]}` : place[v] < 2 ** 21 ? place[v] * 2 ** 32 + surf : `${place[v]},${surf}`;
+    const key = extra ? `${at},${Array.from(extra.data.subarray(s * extra.size, s * extra.size + extra.hue), c => Math.round(Math.sqrt(Math.max(0, c)) * HUES)).join()}` : pictured ? `${at},${surf},${mesh.uv![s * 2]},${mesh.uv![s * 2 + 1]},${p32?.[s]}` : at < 2 ** 21 ? at * 2 ** 32 + surf : `${at},${surf}`;
     let k = kinds.get(key); if (k === undefined) kinds.set(key, k = kinds.size); return k;
   };
   for (let i = 0; i < n; i++) closed[i] = kind(i);
@@ -533,9 +533,9 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
       for (const v of vertices) { const h = local[v], i = h * width; many[h]++; if (heads[h] !== v) for (let c = 0; c < columns; c++) la[i + c] += attributes[v * width + c]; local[v] = -1; }
       for (let i = 0; i < la.length; i += width) { const l = Math.hypot(la[i], la[i + 1], la[i + 2]) || 1; for (let c = 0; c < 3; c++) la[i + c] /= l; for (let c = 3; c < columns; c++) la[i + c] /= many[i / width]; }
       // Seams of normals and uv may be crossed. A line between two materials is an outline: corners go along it only.
-      const outline = (from: number[], lock: Uint8Array) => {
+      const outline = (from: number[], lock: Uint8Array, at = (i: number) => place[from[i]]) => {
         const first = new Map<number, number>();
-        from.forEach((v, i) => { const o = first.get(place[v]); if (o === undefined) first.set(place[v], i); else if (stuff(from[o]) !== stuff(v)) { lock[o] |= PROTECT; lock[i] |= PROTECT; } });
+        from.forEach((v, i) => { const o = first.get(at(i)); if (o === undefined) first.set(at(i), i); else if (stuff(from[o]) !== stuff(v)) { lock[o] |= PROTECT; lock[i] |= PROTECT; } });
         return lock;
       };
       if (mesh.surf) outline(heads, lock);
@@ -611,11 +611,19 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
           for (let t = 0; t < corners.length; t += 3) if (!gone.has(t) && !deep.has(t)) kept.push(corners[t], corners[t + 1], corners[t + 2]);
           const moved = heads.map((_, i) => to[head[i]]), p2 = lp.slice(), l2 = lock.slice();
           moved.forEach((o, i) => { if (o !== i) { p2.copyWithin(i * 3, o * 3, o * 3 + 3); l2[i] |= lock[o] & 1; } });
-          let got: Uint32Array = Uint32Array.from(kept), e = 0;
+          // What has met is one surface now: a vertex for each kind at a place, with the middle of what differs. Two at one
+          // place would be a seam, and a seam that ends at an edge holds that edge: a wall of panes would stay panes.
+          const slots = new Map<number, number>(), left: number[] = [], slot = new Int32Array(heads.length).fill(-1);
+          for (const i of kept) { if (slot[i] >= 0) continue; const k = kind(heads[i], place[heads[moved[i]]]); let o = slots.get(k); if (o === undefined) { slots.set(k, o = left.length); left.push(i); } slot[i] = o; }
+          const p1 = new Float32Array(left.length * 3), a1 = new Float32Array(left.length * width), l1 = new Uint8Array(left.length), count = new Uint32Array(left.length);
+          slot.forEach((o, i) => { if (o < 0) return; count[o]++; l1[o] |= l2[i]; for (let c = 0; c < 3; c++) p1[o * 3 + c] = p2[i * 3 + c]; for (let c = 0; c < width; c++) a1[o * width + c] += la[i * width + c]; });
+          for (let o = 0, i = 0; o < left.length; o++, i += width) { const l = Math.hypot(a1[i], a1[i + 1], a1[i + 2]) || 1; for (let c = 0; c < width; c++) a1[i + c] /= c < 3 ? l : count[o]; }
+          if (mesh.surf) outline(left.map(i => heads[i]), l1, o => place[heads[moved[left[o]]]]);
+          let got: Uint32Array = Uint32Array.from(kept, i => slot[i]), e = 0;
           if (kept.length) {
             const all = got;
-            [got, e] = Simplifier.simplifyWithAttributes(all, p2, 3, la, width, weights, l2, 0, limit, ["ErrorAbsolute", ...WAYS[1].slice(1)]) as [Uint32Array, number];
-            got = rejoin(all, got, moved.map(o => heads[o]), l2);
+            [got, e] = Simplifier.simplifyWithAttributes(all, p1, 3, a1, width, weights, l1, 0, limit, ["ErrorAbsolute", ...WAYS[1].slice(1)]) as [Uint32Array, number];
+            got = rejoin(all, got, left.map(i => heads[moved[i]]), l1).map(o => left[o]);
           }
           if (got.length <= total * KEEP && (got.length || sets.length > 1)) {
             // Those that moved are new vertices: the finer clusters still have them where they were.
@@ -733,7 +741,7 @@ function crowd(input: MeshData, options: BuildOptions, share: number): Dag {
   const size = area > 0 ? parts.reduce((s, p) => s + p.radius * 2 * p.area, 0) / area : parts.reduce((s, p) => s + p.radius * 2, 0) / parts.length;
   for (const p of parts) p.key = morton((p.center[0] - lo[0]) / extent, (p.center[1] - lo[1]) / extent, (p.center[2] - lo[2]) / extent);
   const center: [number, number, number] = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2];
-  const radius = Math.max(...parts.map(p => Math.hypot(p.center[0] - center[0], p.center[1] - center[1], p.center[2] - center[2]) + p.radius));
+  const radius = parts.reduce((r, p) => Math.max(r, Math.hypot(p.center[0] - center[0], p.center[1] - center[1], p.center[2] - center[2]) + p.radius), 0);
   const largest: Sphere = [...center, radius * 2];
   type Group = Cluster & { parts: Part[] };
   const clusters = (list: Part[], level: number, error: number, sphere?: Sphere): Group[] => {
