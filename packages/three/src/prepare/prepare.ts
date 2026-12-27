@@ -11,7 +11,7 @@ import { GROUP, NONE, RUN, upward } from "./runs.ts";
 import { collect, CORNER, eyes, samples, type Scene } from "./scene.ts";
 import type { SeenWork } from "./seen.ts";
 import { shares, UNDER_EYES, type UnderWork } from "./under.ts";
-import { LEAST_EYES, MOST_EYES, SMALLEST, type SightWork } from "./sight.ts";
+import { LEAST_EYES, MOST_EYES, SMALLEST, STANDS, type SightWork } from "./sight.ts";
 import { all, share } from "./threads.ts";
 import { tree } from "./trace.ts";
 
@@ -236,9 +236,12 @@ async function seenFrom({ within: { area: [x0, z0, x1, z1], floor, eyes: [low, h
   for (const c of codes) { if (c & 15) views++; if (c >> 4) shades++; }
   return {
     under: shares(counts, from, into, order), squares: jobs.length, views: Math.round(views / jobs.length), shades: Math.round(shades / jobs.length),
-    plan: { square: SQUARE, from: [x0, z0] as [number, number], size: [wide, deep] as [number, number], smallest: SMALLEST, table: bytes.add(table), codes: bytes.add(codes), ground: bytes.add(Float32Array.from(ground)) },
+    plan: { square: SQUARE, from: [x0, z0] as [number, number], size: [wide, deep] as [number, number], smallest: SMALLEST, table: bytes.add(table), codes: bytes.add(codes), ground: bytes.add(Float32Array.from(ground)), eyes: bytes.add(stands(jobs)) },
   };
 }
+
+/** The first eyes of each square, over again where there are fewer. */
+const stands = (jobs: Float32Array[]) => Float32Array.from(jobs.flatMap((eyes) => Array.from({ length: 3 * STANDS }, (_, i) => eyes[i % eyes.length])));
 
 /** The light over the ground, for whoever comes there. */
 async function breath({ within: { area: [x0, z0, x1, z1], floor }, lamps }: Scene, work: LightWork, channels: Channel[], bytes: Bytes): Promise<Plan["air"]> {

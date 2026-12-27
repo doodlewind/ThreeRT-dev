@@ -10,11 +10,19 @@
 //! still.choose(&eye, &view, &mut choice);    // for the view, and again for a mirror
 //! for d in &choice.draws { /* block, first index, count */ }
 //! ```
+//!
+//! That finds runs, and most of a run may be hidden. Where `look/` said which
+//! triangles show from each place, a renderer draws nothing else: `Lists` reads
+//! the list of the place it is at, on a thread of its own, and `Still::pick`
+//! gives what of it is in the picture.
 #![forbid(unsafe_code)]
+
+mod lists;
+pub use lists::{Key, List, Lists};
 
 pub type Vec3 = [f32; 3];
 
-const MAGIC: [u8; 4] = *b"STL1";
+const MAGIC: [u8; 4] = *b"STL2";
 /// No group.
 const NONE: u32 = u32::MAX;
 /// A run of which something right over it hides so much, of 255, is `buried`.
@@ -46,6 +54,17 @@ struct Run {
     center: Vec3,
     half: Vec3,
     under: u8,
+    /// Of its triangles, so many can show from somewhere: the first ones.
+    shown: u32,
+}
+/// Where the list of a place is.
+#[derive(Clone, Copy, Debug)]
+struct Entry {
+    file: u32,
+    at: u32,
+    runs: u32,
+    bytes: u32,
+    triangles: u32,
 }
 /// The box around what a group replaces, and its error in metres.
 #[derive(Clone, Debug)]
@@ -79,6 +98,10 @@ pub struct Still {
     table: Vec<u32>,
     /// A bit for each run in each row: it can be seen from there.
     seen: Vec<u32>,
+    /// Names of the views that there are lists for, and the lists: those of all
+    /// views for each row.
+    pub views: Vec<String>,
+    entries: Vec<Entry>,
 }
 
 /// What is known from one place.
@@ -156,9 +179,7 @@ impl Still {
         let count = r.list(1, 1)?;
         let mut materials = Vec::new();
         for _ in 0..count {
-            let n = r.word()? as usize;
-            let text = r.take(n.next_multiple_of(4))?.get(..n).ok_or("short")?;
-            materials.push(String::from_utf8(text.to_vec()).map_err(|e| e.to_string())?);
+            materials.push(r.text()?);
         }
         let count = r.list(4, 1)?;
         let parts = (0..count).map(|_| r.word()).collect::<Result<_, _>>()?;
@@ -167,12 +188,12 @@ impl Still {
         for _ in 0..count {
             blocks.push(Block { origin: r.vec3()?, unit: r.float()?, material: r.word()?, part: r.word()?, vertices: r.word()?, indices: r.word()?, count: r.word()? });
         }
-        let count = r.list(48, 1)?;
+        let count = r.list(52, 1)?;
         let mut runs = Vec::with_capacity(count);
         for _ in 0..count {
             let [made, into, block, first, many] = [r.word()?, r.word()?, r.word()?, r.word()?, r.word()?];
             let material = blocks.get(block as usize).ok_or("a run in no block")?.material;
-            runs.push(Run { made, into, block, material, first, count: many, center: r.vec3()?, half: r.vec3()?, under: r.word()? as u8 });
+            runs.push(Run { made, into, block, material, first, count: many, center: r.vec3()?, half: r.vec3()?, under: r.word()? as u8, shown: r.word()? });
         }
         let count = r.list(28, 0)?;
         let mut groups = Vec::with_capacity(count);
@@ -193,7 +214,14 @@ impl Still {
         let table: Vec<u32> = (0..count).map(|_| r.word()).collect::<Result<_, _>>()?;
         let count = r.list(4, 0)?;
         let seen: Vec<u32> = (0..count).map(|_| r.word()).collect::<Result<_, _>>()?;
-        let still = Self { materials, blocks, stride, parts, radians: f32::from_bits(radians), runs, groups, links, ground, square, from, size, table, seen };
+        let count = r.list(4, 0)?;
+        let views = (0..count).map(|_| r.text()).collect::<Result<_, _>>()?;
+        let count = r.list(20, 0)?;
+        let mut entries = Vec::with_capacity(count);
+        for _ in 0..count {
+            entries.push(Entry { file: r.word()?, at: r.word()?, runs: r.word()?, bytes: r.word()?, triangles: r.word()? });
+        }
+        let still = Self { materials, blocks, stride, parts, radians: f32::from_bits(radians), runs, groups, links, ground, square, from, size, table, seen, views, entries };
         still.check().then_some(still).ok_or_else(|| "a prepared scene with numbers that lead nowhere".into())
     }
     fn check(&self) -> bool {
@@ -213,6 +241,9 @@ impl Still {
             && self.links.iter().flatten().all(|&g| g < groups)
             && self.table.len() == self.size[0] as usize * self.size[1] as usize
             && self.table.iter().all(|&n| n as usize * words <= self.seen.len())
+            && self.runs.iter().all(|r| r.shown <= r.count / 3)
+            && (self.entries.is_empty() || self.entries.len() * words == self.seen.len() * self.views.len())
+            && self.entries.iter().all(|e| e.runs as usize <= self.runs.len() && e.runs <= e.bytes / 4 && e.at.checked_add(e.bytes).is_some())
     }
     /// Whether all indices of a file stay inside their blocks. For a loader that
     /// does not trust its card.
@@ -272,7 +303,8 @@ impl Still {
             eye.error[b as usize] = eye.error[b as usize].max(eye.error[a as usize]);
         }
     }
-    fn row(&self, p: Vec3) -> Option<usize> {
+    /// The number of the square a place is over, if a camera can be there.
+    pub fn row(&self, p: Vec3) -> Option<usize> {
         let [x, y] = self.ground.map(|r| r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3]);
         let [i, j] = [(x - self.from[0]) / self.square, (y - self.from[1]) / self.square].map(f32::floor);
         if i < 0.0 || j < 0.0 || i >= self.size[0] as f32 || j >= self.size[1] as f32 {
@@ -297,14 +329,9 @@ impl Still {
             if high <= least || high <= low {
                 return;
             }
-            for p in view.planes {
-                let far = p[0] * r.center[0] + p[1] * r.center[1] + p[2] * r.center[2] + p[3];
-                if far < -(p[0].abs() * r.half[0] + p[1].abs() * r.half[1] + p[2].abs() * r.half[2]) {
-                    return;
-                }
+            if r.shows(view.planes) {
+                out.found.push((n as u32, low, high, r.away(eye.at)));
             }
-            let d: Vec3 = std::array::from_fn(|k| ((r.center[k] - eye.at[k]).abs() - r.half[k]).max(0.0));
-            out.found.push((n as u32, low, high, d[0] * d[0] + d[1] * d[1] + d[2] * d[2]));
         };
         match eye.row {
             Some(row) => {
@@ -348,21 +375,44 @@ impl Still {
         }
         out.radians = may.sqrt();
         out.triangles = 0;
-        for &(n, low, high, near) in &out.found {
+        let found = std::mem::take(&mut out.found);
+        for &(n, low, high, near) in &found {
             // What nothing replaces is there however large the error.
             if low > may || (may >= high && high.is_finite()) {
                 continue;
             }
-            let (r, block) = (&self.runs[n as usize], self.runs[n as usize].block);
-            let buried = r.under >= BURIED;
-            out.triangles += r.count / 3;
-            match out.draws.last_mut() {
-                Some(d) if d.block == block && d.first + d.count == r.first && d.buried == buried => {
-                    d.count += r.count;
-                    d.near = d.near.min(near);
-                }
-                _ => out.draws.push(Draw { block, first: r.first, count: r.count, near, buried }),
+            let r = &self.runs[n as usize];
+            out.add(r, r.first, r.count, near);
+        }
+        out.found = found;
+    }
+}
+
+impl Run {
+    /// Whether its box is in front of all planes.
+    fn shows(&self, planes: &[[f32; 4]]) -> bool {
+        planes.iter().all(|p| {
+            let far = p[0] * self.center[0] + p[1] * self.center[1] + p[2] * self.center[2] + p[3];
+            far >= -(p[0].abs() * self.half[0] + p[1].abs() * self.half[1] + p[2].abs() * self.half[2])
+        })
+    }
+    /// The square of how far its box is.
+    fn away(&self, at: Vec3) -> f32 {
+        let d: Vec3 = std::array::from_fn(|k| ((self.center[k] - at[k]).abs() - self.half[k]).max(0.0));
+        d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+    }
+}
+impl Choice {
+    /// Draws next to each other are one.
+    fn add(&mut self, r: &Run, first: u32, count: u32, near: f32) {
+        let buried = r.under >= BURIED;
+        self.triangles += count / 3;
+        match self.draws.last_mut() {
+            Some(d) if d.block == r.block && d.first + d.count == first && d.buried == buried => {
+                d.count += count;
+                d.near = d.near.min(near);
             }
+            _ => self.draws.push(Draw { block: r.block, first, count, near, buried }),
         }
     }
 }
@@ -377,6 +427,11 @@ impl<'a> Reader<'a> {
         let (a, b) = self.0.split_at(n);
         self.0 = b;
         Ok(a)
+    }
+    fn text(&mut self) -> Result<String, String> {
+        let n = self.word()? as usize;
+        let text = self.take(n.checked_next_multiple_of(4).ok_or("a name without an end")?)?;
+        String::from_utf8(text[..n].to_vec()).map_err(|e| e.to_string())
     }
     fn word(&mut self) -> Result<u32, String> {
         Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))

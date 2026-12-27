@@ -52,6 +52,47 @@ class Scene:
         return [(i, c["of"]) for i, c in enumerate(self.plan["channels"]) if c["kind"] == kind]
 
 
+class Shown(Scene):
+    """What look/ found out about a share: which triangles show from each place, in each of its views. A run has its triangles
+    in the order of the share, and then again those that are seen from behind too, as `both` has them."""
+
+    def __init__(self, name, scene):
+        super().__init__(name)
+        assert self.plan["source"] == scene.plan["source"], "somebody looked at another share"
+        count = np.concatenate([self.items(scene, s) for s in scene.plan["surfaces"]])
+        self.count, self.bytes = count, (count + 7) // 8
+        # Where the bits of each run are, if those of all are in a row, each from a whole byte on.
+        self.first = np.concatenate([[0], np.cumsum(self.bytes)]) * 8
+        self.views = [v["name"] for v in self.plan["views"]]
+        self.starts, self.runs, self.bits = (self.array(self.plan[k]) for k in ("starts", "runs", "bits"))
+        self.at = np.concatenate([[0], np.cumsum(self.bytes[self.runs])])
+
+    @staticmethod
+    def items(scene, s):
+        twice = np.concatenate([[0], np.cumsum(scene.array(s["sides"]) == 3)])
+        first, many = scene.array(s["runs"], 6)[:, :2].astype("i8").T // 3
+        return many + twice[first + many] - twice[first]
+
+    def __len__(self):
+        return len(self.starts) - 1
+
+    def list(self, n):
+        """The runs of one place and view, and the bytes of all of them in a row."""
+        a, b = self.starts[n], self.starts[n + 1]
+        runs, bits = self.runs[a:b], self.bits[self.at[a]: self.at[b]]
+        size = self.bytes[runs]
+        into = np.repeat(self.first[runs] // 8 - (np.cumsum(size) - size), size) + np.arange(len(bits))
+        return runs, bits, into
+
+    def used(self):
+        """Whether each triangle shows from anywhere."""
+        all = np.zeros(self.first[-1] // 8, "u1")
+        for n in range(len(self)):
+            _, bits, into = self.list(n)
+            all[into] |= bits
+        return np.unpackbits(all, bitorder="little").astype(bool)
+
+
 def directions(v):
     """Out of the octahedron."""
     x, y = v[:, 0] / 32767, v[:, 1] / 32767
@@ -94,14 +135,18 @@ def morton(c):
     return key
 
 
-def pieces(triangles, places, limits):
-    """A run in pieces that one draw can take."""
+def split(triangles, places, limits):
+    """A run in pieces that one draw can take: the rows of each."""
     if len(triangles) <= limits.triangles and len(np.unique(triangles)) <= limits.vertices:
-        return [triangles]
+        return [np.arange(len(triangles))]
     middle = places[triangles].mean(1)
     order = np.argsort(middle[:, np.ptp(middle, axis=0).argmax()], kind="stable")
     half = len(order) // 2
-    return pieces(triangles[order[:half]], places, limits) + pieces(triangles[order[half:]], places, limits)
+    return [part[rows] for part in (order[:half], order[half:]) for rows in split(triangles[part], places, limits)]
+
+
+def pieces(triangles, places, limits):
+    return [triangles[rows] for rows in split(triangles, places, limits)]
 
 
 def blocks(runs, places, limits):
@@ -158,6 +203,15 @@ def order(count, triangles):
     out = np.zeros(triangles.size, "u4")
     mo.optimize_vertex_cache_fifo(out, np.ascontiguousarray(triangles.ravel(), "u4"), vertex_count=count, cache_size=20)
     return out
+
+
+def ordered(count, triangles):
+    """The rows in that order."""
+    out = order(count, triangles).reshape(-1, 3)
+    rows = np.zeros(len(out), "i8")
+    rows[np.lexsort(out.T)] = np.lexsort(triangles.T)
+    assert (triangles[rows] == out).all()
+    return rows
 
 
 def both(v, t, sheet, runs, dress, record):
@@ -227,9 +281,13 @@ def places(p):
     return np.rint((p - origin) / unit).astype("i4"), unit, origin
 
 
+def solid(q, t):
+    """Which triangles are more than a line once their corners are rounded."""
+    return (np.diff(np.sort(q[t] @ [1, 1 << 17, 1 << 34], 1), axis=1) != 0).all(1)
+
+
 def whole(q, t):
-    """The triangles that are more than a line once their corners are rounded."""
-    return t[(np.diff(np.sort(q[t] @ [1, 1 << 17, 1 << 34], 1), axis=1) != 0).all(1)]
+    return t[solid(q, t)]
 
 
 def squares(scene):

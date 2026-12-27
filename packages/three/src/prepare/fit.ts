@@ -149,7 +149,7 @@ export function fit(plan: Plan, data: ArrayBufferLike, room: Room): Fitted {
   const { air } = plan;
   const fitted = {
     ...plan, radians: room.radians, loss, channels: picked.map((c) => plan.channels[c]), surfaces: records, runs: total,
-    sight: { ...plan.sight, table: bytes.add(rows.slice()), codes: bytes.add(codes2), ground: bytes.add(view<Float32Array>(data, plan.sight.ground).slice()) }, air: air && { ...air, data: bytes.add(view<Uint8Array>(data, air.data).slice()) }, bytes: 0,
+    sight: { ...plan.sight, table: bytes.add(rows.slice()), codes: bytes.add(codes2), ground: bytes.add(view<Float32Array>(data, plan.sight.ground).slice()), ...(plan.sight.eyes && { eyes: bytes.add(view<Float32Array>(data, plan.sight.eyes).slice()) }) }, air: air && { ...air, data: bytes.add(view<Uint8Array>(data, air.data).slice()) }, bytes: 0,
   };
   fitted.bytes = bytes.size;
   return { plan: fitted, bytes };

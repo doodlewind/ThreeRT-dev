@@ -5,6 +5,7 @@ import { view, type Plan, type SurfaceRecord } from "../src/prepare/file.ts";
 import { fit, type Room } from "../src/prepare/fit.ts";
 import { describe, prepare, type Prepared } from "../src/prepare/prepare.ts";
 import { reduce } from "../src/prepare/reduce.ts";
+import { STANDS } from "../src/prepare/sight.ts";
 import { collect } from "../src/prepare/scene.ts";
 import { decide, GROUP, linksOf, NONE, RUN } from "../src/prepare/runs.ts";
 import { between, StillLight } from "../src/prepare/still-light.ts";
@@ -237,6 +238,18 @@ test("a scene is prepared from its objects and what is said of them", async (t) 
     assert(small.plan.loss > whole.plan.loss);
     assert.equal(small.plan.surfaces.length, plan.surfaces.length);
     for (const s of small.plan.surfaces) assert.equal(s.under!.count, s.runs.count / RUN);
+  });
+  await t.test("each square keeps places that a camera can be at, and so does a share", () => {
+    const { table, eyes, ground, square, from, size: [wide] } = plan.sight, rows = view<Uint32Array>(data, table), at = view<Float32Array>(data, eyes!), each = at.length / 3 / ground.count, [low, high] = plan.within.eyes, floor = view<Float32Array>(data, ground);
+    assert.equal(each, STANDS);
+    rows.forEach((row, i) => {
+      for (let k = 3 * each * (row - 1); row && k < 3 * each * row; k += 3) {
+        assert(Math.floor((at[k] - from[0]) / square) === i % wide && Math.floor((at[k + 2] - from[1]) / square) === Math.floor(i / wide));
+        assert(at[k + 1] >= floor[row - 1] + low - 1e-3 && at[k + 1] < floor[row - 1] + high + square);
+      }
+    });
+    const share = fit(plan, data, room(1e9));
+    assert.equal(share.plan.sight.eyes!.count, at.length);
   });
   await t.test("the table knows a wall", () => {
     const { table, codes, size: [wide], from, square } = plan.sight, rows = view<Uint32Array>(data, table), bytes = view<Uint8Array>(data, codes), row = rows[Math.floor((0 - from[0]) / square) + Math.floor((6 - from[1]) / square) * wide];

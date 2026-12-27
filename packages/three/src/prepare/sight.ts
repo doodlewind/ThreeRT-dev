@@ -7,6 +7,8 @@ import { tracer, type Tree } from "./trace.ts";
 
 const RAYS = 20_000;
 export const LEAST_EYES = 6, MOST_EYES = 28;
+/** So many eyes of each square are kept in the file, for tools that look closer on behalf of one device. */
+export const STANDS = 16;
 /** Four bits for a size in the picture, the side of a square in radians: 0 for nothing, then steps of √2 from this. */
 export const SMALLEST = 0.004;
 const coded = (steradians: number) => (steradians ? Math.max(1, Math.min(15, Math.round(1 + 2 * Math.log2(Math.sqrt(steradians) / SMALLEST)))) : 0);

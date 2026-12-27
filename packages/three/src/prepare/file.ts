@@ -58,8 +58,9 @@ export type Plan = {
   within: { area: [number, number, number, number]; eyes: [number, number] };
   /** Squares of the ground in the world: a row for each that a camera can be in, counted from 1 (0: none), and in each row a
    *  byte for each run: how large it is at most in the picture (low four bits), and how large what its shadow falls on.
-   *  `ground`: how high the ground is in each row's square, in the world. */
-  sight: { square: number; from: [number, number]; size: [number, number]; smallest: number; table: ArrayRef; codes: ArrayRef; ground: ArrayRef };
+   *  `ground`: how high the ground is in each row's square, in the world. `eyes`: places a camera can be at in each, as many
+   *  for all (STANDS in sight.ts). Files from before have none. */
+  sight: { square: number; from: [number, number]; size: [number, number]; smallest: number; table: ArrayRef; codes: ArrayRef; ground: ArrayRef; eyes?: ArrayRef };
   /** The light over the ground, at breast height: for each square, facing up and facing down, all channels but the sun
    *  itself and single lamps; then the lamps that can be seen. */
   air?: { square: number; from: [number, number]; size: [number, number]; height: number; channels: Channel[]; data: ArrayRef };
