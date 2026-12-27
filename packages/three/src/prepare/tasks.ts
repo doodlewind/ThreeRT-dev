@@ -4,6 +4,7 @@ import { air, onward, straight, type AirWork, type LightWork } from "./light.ts"
 import { reduce, type ReduceWork } from "./reduce.ts";
 import { looked, visible, type SeenWork } from "./seen.ts";
 import { look, type SightWork } from "./sight.ts";
+import { under, type UnderWork } from "./under.ts";
 
 const nothing = <A extends unknown[]>(f: (...a: A) => void) => (...a: A) => { f(...a); return undefined; };
 const tasks: Record<string, (work: never) => (job: number) => unknown> = {
@@ -14,6 +15,7 @@ const tasks: Record<string, (work: never) => (job: number) => unknown> = {
   air: (w: AirWork) => air(w),
   reduce: (w: ReduceWork) => reduce(w),
   look: (w: SightWork) => look(w),
+  under: (w: UnderWork) => under(w),
 };
 const { task, work } = workerData as { task: string; work: never }, run = tasks[task](work);
 parentPort!.on("message", async ([from, to]: [number, number]) => {

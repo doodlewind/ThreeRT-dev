@@ -21,8 +21,9 @@ drawing in the app (`@threert/three/still`).
 
 - **three.js on WebGPU**: `StillScene` and `StillMaterial`, tried with two scenes that have nothing in common (an old
   street of stone, a modern city block) on an Android phone, without a line about either in this package.
-- **PlayStation 3**: a packer and a renderer for the same file exist but hold a lower resolution than the version made by
-  hand, so they are not here yet.
+- **PlayStation 3**: `console/ps3/tools/prepared.py` packs the same file for the native renderer. The old street of stone
+  runs at 30 fps there and holds a picture 1264 pixels wide on average over a guided walk of 150 seconds. The version that
+  was made by hand for this console alone holds 1238 in the same renderer.
 - **PlayStation Vita, VideoCore IV, Nintendo 3DS**: nothing yet. They need a packer and the rule below in their renderer.
 
 ## What the game says
@@ -62,6 +63,8 @@ Everything any device has a use for, in metres and shares, and nothing about how
   path (straight, and by way of other surfaces) and of each group of lamps. So the hour, the weather and a switch change
   a few numbers and no file.
 - **What can be seen** from each three metres of the ground, how large it is in the picture, and what throws a shadow on it.
+- **What lies right under something else**, as the bed of mortar below paving stones: for each run, how much of it is hidden
+  by what is less than ten centimetres over it.
 - The light in the air, for what moves through the scene.
 
 The same scene, facts and tool give the same bytes (`plan.source`).
@@ -113,6 +116,21 @@ node packages/three/src/prepare/fit-file.ts out/city app/data/still \
 
 What follows is the device's own and is tuned by hand, once: how a vertex is packed, how draws are put together, what its
 kernels do. The share has the same form as the whole, so all tools read both.
+
+## A packer
+
+A renderer that does not run three.js wants the share in a file of its own. `console/still/share.py` has what such a packer
+starts from: the arrays, the runs in blocks that share their vertices, places that round the same way on both sides of a
+border, and the table of what can be seen. The packer adds its limits and its format. The app adds a `Dress`: which of its
+materials draws a surface, and what its vertices hold.
+
+Two things that a packer for the RSX does may serve others:
+
+- **A block has one set of lamps.** Runs that are lit by the same lamps go into the same blocks. Before that, one lit stone
+  made a whole block pay for three lamps in every pixel.
+- **What is mostly hidden comes last and cheap.** The RSX tests depth for whole tiles only. So it shades the mortar behind
+  every joint, although a thread of it shows. Runs that are three quarters under something else are drawn after the others,
+  with the program that far things have. On the street above the two gave the picture a quarter more pixels.
 
 ## Drawing it with three.js
 

@@ -1,5 +1,6 @@
 // host.c: log, clock and pads.
 #include "host.h"
+#include <ppu-lv2.h>
 #include <io/pad.h>
 #include <math.h>
 #include <stdarg.h>
@@ -107,3 +108,8 @@ void host_tune_add(const char *name, float *value) {
   fclose(f);
 }
 host_tune *host_tune_at(int i) { return i < tune_count ? &tunes[i] : NULL; }
+u32 host_memory_left(void) {
+  struct { u32 all, left; } memory = { 0, 0 };
+  lv2syscall1(352, (u64)(uintptr_t)&memory);
+  return memory.left;
+}

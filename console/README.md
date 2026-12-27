@@ -10,6 +10,7 @@ Scenes stay vanilla **`three@0.188.0`** (`Scene`, `PerspectiveCamera`, `Mesh`, `
 console/
 ├── js/                     Shared TypeScript scene-graph renderer (`ConsoleRenderer`)
 │                           and native bridge contract (`ThreeNativeBridge`: `__rsx3d` / `__gxm3d` / `__pica3d` / `__v3d3d`)
+├── still/                  What every packer of a prepared scene starts from (`share.py`, [`docs/PREPARE.md`](../docs/PREPARE.md))
 ├── showcase/               Shared 6-scene Vanilla Three.js r188 Showcase (one codebase for PS3, Vita & 3DS)
 │   ├── assets/             Damaged Helmet glTF mesh + PBR maps, 3 HDRIs, 2K Blue/Black Marble Earth, Moon
 │   ├── demos.ts            6 demos: Chrome & Gold Showroom, Damaged Helmet, Liquid Metal + Mirror, Living Earth + Cosmos, Instanced Wave, PBR Material Grid (3×6)
@@ -26,7 +27,7 @@ console/
 │   ├── aot/                tsn's runtime on the console and the `node:wasi` module apps import
 │   ├── compiler/           Offline Blender Cycles + DXT1/5 `.p3s` compiler (`compile_scene.py`, `pack_p3s.c`)
 │   └── tools/              `build.ts` (apps + `EBOOT.BIN` & `threert-ps3.pkg` via `hldtux/ps3dev`);
-│                           for `native/`: `native.py`, `shaders.py`, `scenepack.py`, `rays.py`, `device.py`
+│                           for `native/`: `native.py`, `shaders.py`, `scenepack.py`, `prepared.py`, `rays.py`, `device.py`
 ├── vita/                   PlayStation Vita backend (4× Cortex-A9 + SGX543MP4+ GXM, 960×544)
 │   ├── runtime/            Standalone Rust Vita SELF crate (`threert-vita-console`) + 12 Cg shaders
 │   │                       (on-device `libshacccg.suprx` compile + SHA-256 disk cache, persistent 3×A9 compute pool)
@@ -108,7 +109,7 @@ For one large scene at a steady 30 fps, `native/` replaces QuickJS and the scene
 
 The host holds no game code. An app brings three things:
 
-* **A scene file.** A Python script fills a `Pack` from `tools/scenepack.py` with textures, materials, models, eight levels of detail and visibility cells. A material names its shaders for each pass, and models may have bones. A second file for ray tracing is optional (below).
+* **A scene file.** A Python script fills a `Pack` from `tools/scenepack.py` with textures, materials, models, eight levels of detail and visibility cells. A material names its shaders for each pass, and models may have bones. A second file for ray tracing is optional (below). A scene that [ThreeRT prepared](../docs/PREPARE.md) brings its levels, light and visibility along: `tools/prepared.py` turns its runs into parts, and the app says only which material draws a surface and how a vertex is written.
 * **Shaders.** Cg sources for its materials. They read `e_*` parameters from the renderer, `p_*` parameters from the app and `o[]` for the current draw (`native/shaders/engine.cg`). Up to 64 names of `p_*` parameters are the app's to choose. `mirror.cg` and `around.cg` beside it hold what a shader needs to draw into the mirror, to read it and to show its surroundings.
 * **TypeScript.** It imports `node:wasi`, which `aot/host.ts` implements. `frame(fn)` runs once a picture with the pad's state, `submit(channel, data, count)` fills a channel of `native/scene.h` (view, parameters, lights, nodes, poses, screen quads), and `receive` returns a 32 × 18 copy of the last picture to set the exposure by.
 

@@ -42,12 +42,9 @@ typedef struct trim_job {
 #include "gpu.h"
 #include "pack.h"
 #include "work.h"
-// Parts `first` to `first + still` of `count` stand where the pack has them and
-// can be trimmed. Their places are kept as `bytes` of vertex data go by, `at`
-// bytes in.
-bool trim_open(const pack_part *parts, u32 count, u32 first, u32 still, const pack_material *materials, const pack_layout *layouts, u32 vertex_bytes);
-void trim_vertices(const u8 *data, u32 at, u32 bytes);
-void trim_ready(const u8 *indices, const pack_cluster *clusters);
+// Parts `first` to `first + still` stand where the pack has them and can be
+// trimmed. After their vertices are there (streams.h).
+void trim_open(const pack_part *parts, u32 first, u32 still, const u8 *indices, const pack_cluster *clusters);
 bool trim_running(void);
 // The next pass of the frame, and its number; draws from here on are seen from it.
 int trim_begin(const trim_view *v);

@@ -512,17 +512,19 @@ void gpu_index_buffer(u32 offset, u8 location) {
   p[2] = GCM_INDEX_TYPE_16B << 4 | location;
   gpu.list->current = p + 3;
 }
-void gpu_attribute(int index, u32 offset, u8 stride, u8 size, u8 type, u8 location) {
+void gpu_attribute_format(int index, u8 stride, u8 size, u8 type) {
   u32 *p = gpu.list->current;
-  p[0] = GPU_METHOD(0x1740 + index * 4, 1);
+  p[0] = GPU_METHOD(NV_VERTEX_FORMAT + index * 4, 1);
   p[1] = (u32)stride << 8 | (u32)size << 4 | type;
-  p[2] = GPU_METHOD(0x1680 + index * 4, 1);
-  p[3] = (u32)location << 31 | offset;
-  gpu.list->current = p + 4;
+  gpu.list->current = p + 2;
+}
+void gpu_attribute(int index, u32 offset, u8 stride, u8 size, u8 type, u8 location) {
+  gpu_attribute_format(index, stride, size, type);
+  gpu.list->current = gpu_emit_attribute(gpu.list->current, index, offset, location);
 }
 void gpu_attributes_off(u32 mask) {
   u32 *p = gpu.list->current;
-  for (int i = 0; i < 16; i++) if (mask >> i & 1) { *p++ = GPU_METHOD(0x1740 + i * 4, 1); *p++ = VTX_F32; }
+  for (int i = 0; i < 16; i++) if (mask >> i & 1) { *p++ = GPU_METHOD(NV_VERTEX_FORMAT + i * 4, 1); *p++ = VTX_F32; }
   *p++ = GPU_METHOD(NV_VERTEX_BASE_OFFSET, 1);
   *p++ = 0;
   gpu.list->current = p;

@@ -110,8 +110,8 @@ export function fit(plan: Plan, data: ArrayBufferLike, room: Room): Fitted {
   const picked = room.light.flatMap((l) => (typeof l === "string" ? all.filter((c) => c.kind === l) : l.of.flatMap((name) => all.filter((c) => c.kind === l.kind && plan.groups[c.of] === name)))).map((c) => c.i);
   let total = 0;
   for (const [i, { runs, index, good }] of surfaces.entries()) {
-    const s = plan.surfaces[i], groups = view<Float32Array>(data, s.groups), position = view<Float32Array>(data, s.position), normal = view<Int16Array>(data, s.normal), color = view<Uint16Array>(data, s.color), uv = view<Float32Array>(data, s.uv), light = view<Uint8Array>(data, s.light), boxes = view<Float32Array>(data, s.boxes), sizes = view<Uint8Array>(data, s.clusters), sides = view<Uint8Array>(data, s.sides);
-    const map = new Int32Array(s.vertices).fill(-1), used: number[] = [], out: number[] = [], runs2: number[] = [], boxes2: number[] = [], groups2: number[] = [], sizes2: number[] = [], sides2: number[] = [], names = new Map<number, number>();
+    const s = plan.surfaces[i], groups = view<Float32Array>(data, s.groups), position = view<Float32Array>(data, s.position), normal = view<Int16Array>(data, s.normal), color = view<Uint16Array>(data, s.color), uv = view<Float32Array>(data, s.uv), light = view<Uint8Array>(data, s.light), boxes = view<Float32Array>(data, s.boxes), sizes = view<Uint8Array>(data, s.clusters), sides = view<Uint8Array>(data, s.sides), under = s.under && view<Uint8Array>(data, s.under);
+    const map = new Int32Array(s.vertices).fill(-1), used: number[] = [], out: number[] = [], runs2: number[] = [], boxes2: number[] = [], groups2: number[] = [], sizes2: number[] = [], sides2: number[] = [], under2: number[] = [], names = new Map<number, number>();
     const group = (g: number) => {
       if (g === NONE || good[g]) return NONE;
       let n = names.get(g);
@@ -125,6 +125,7 @@ export function fit(plan: Plan, data: ArrayBufferLike, room: Room): Fitted {
       for (let k = first / 3; k < (first + many) / 3; k++) sides2.push(sides[k]);
       for (let k = 0; k < 6; k++) boxes2.push(boxes[6 * r + k]);
       for (let k = cluster; k < cluster + clusters; k++) sizes2.push(sizes[k]);
+      if (under) under2.push(under[r]);
       from.push(s.first + r);
     }
     const n = used.length, p = new Float32Array(3 * n), nn = new Int16Array(2 * n), c = new Uint16Array(4 * n), u = new Float32Array(2 * n), l = new Uint8Array(picked.length * n);
@@ -137,7 +138,7 @@ export function fit(plan: Plan, data: ArrayBufferLike, room: Room): Fitted {
     });
     records.push({
       ...plan.surfaces[i], vertices: n, first: total, position: bytes.add(p), normal: bytes.add(nn), color: bytes.add(c), uv: bytes.add(u), light: bytes.add(l),
-      index: bytes.add(n < 65536 ? Uint16Array.from(out) : Uint32Array.from(out)), runs: bytes.add(Uint32Array.from(runs2)), boxes: bytes.add(Float32Array.from(boxes2)), groups: bytes.add(Float32Array.from(groups2)), clusters: bytes.add(Uint8Array.from(sizes2)), sides: bytes.add(Uint8Array.from(sides2)),
+      index: bytes.add(n < 65536 ? Uint16Array.from(out) : Uint32Array.from(out)), runs: bytes.add(Uint32Array.from(runs2)), boxes: bytes.add(Float32Array.from(boxes2)), groups: bytes.add(Float32Array.from(groups2)), clusters: bytes.add(Uint8Array.from(sizes2)), sides: bytes.add(Uint8Array.from(sides2)), ...(under && { under: bytes.add(Uint8Array.from(under2)) }),
     });
     total += runs2.length / RUN;
   }

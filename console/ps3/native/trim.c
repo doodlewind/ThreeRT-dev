@@ -1,6 +1,6 @@
-// trim.c: the PPU's side of trim.h. Keeps a copy of the places of the still
-// parts in main memory, where the SPUs reach them, and hands out jobs.
+// trim.c: the PPU's side of trim.h: hands out jobs.
 #include "trim.h"
+#include "streams.h"
 #include <malloc.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,13 +11,10 @@ _Static_assert(sizeof(trim_job) == 64 && sizeof(trim_view) == 160, "as the SPUs 
 #define ADDRESS WORK_ADDRESS
 
 typedef struct extent { u16 reach, clusters; } extent;
-typedef struct range { u32 from, to, stride, still; s16 (*place)[4]; } range;
 
 static trim_view views[TRIM_VIEWS] __attribute__((aligned(128)));
 static const pack_part *parts;
-static u32 part_count, range_count, view_count, pass;
-static range *ranges;
-static s16 (**places)[4];                // of each part
+static u32 part_first, part_count, view_count, pass;
 static extent (*extents)[PACK_LEVELS];
 static const u8 *source;                 // the indices, and
 static const pack_cluster *clusters;     // what they come in
@@ -25,91 +22,20 @@ static u8 *lists;
 static u32 lists_offset, lists_used, kept_before[TRIM_PASSES], kept[TRIM_PASSES];
 static bool ready;
 
-static int by_start(const void *a, const void *b) {
-  u32 x = ((const range *)a)->from, y = ((const range *)b)->from;
-  return x < y ? -1 : x > y;
-}
-
-bool trim_open(const pack_part *all, u32 count, u32 first, u32 still, const pack_material *materials, const pack_layout *layouts, u32 vertex_bytes) {
+void trim_open(const pack_part *all, u32 first, u32 still, const u8 *indices, const pack_cluster *every) {
   parts = all + first;
+  part_first = first;
   part_count = still;
-  ranges = calloc(count, sizeof *ranges);
-  places = calloc(still, sizeof *places);
-  extents = calloc(still, sizeof *extents);
-  if (!ranges || !places || !extents) return false;
-  for (u32 i = 0; i < count; i++) {
-    const pack_layout *l = &layouts[materials[all[i].material].layout];
-    ranges[i] = (range){ all[i].vertices, vertex_bytes, l->stride, i - first < still, NULL };
-  }
-  qsort(ranges, count, sizeof *ranges, by_start);
-  range_count = 0;
-  for (u32 i = 0; i < count; i++) {      // parts may share their vertices
-    if (range_count && ranges[i].from == ranges[range_count - 1].from) { ranges[range_count - 1].still |= ranges[i].still; continue; }
-    if (range_count) ranges[range_count - 1].to = ranges[i].from;
-    ranges[range_count++] = ranges[i];
-  }
-  u32 bytes = 0, n = 0;
-  for (u32 i = 0; i < range_count; i++) if (ranges[i].still) ranges[n++] = ranges[i];
-  range_count = n;
-  for (u32 i = 0; i < range_count; i++) bytes += ((ranges[i].to - ranges[i].from) / ranges[i].stride * 8 + 15) & ~15u;
-  u8 *memory = memalign(128, bytes);
-  lists = gpu_main(ROOM * GPU_SLOTS, &lists_offset);
-  if (!memory || !lists) {
-    host_log("trim: no room for %u KiB of places", bytes >> 10);
-    range_count = part_count = 0;
-    return false;
-  }
-  for (u32 i = 0; i < range_count; i++) {
-    ranges[i].place = (void *)memory;
-    memory += ((ranges[i].to - ranges[i].from) / ranges[i].stride * 8 + 15) & ~15u;
-  }
-  for (u32 i = 0; i < still; i++) {
-    u32 lo = 0, hi = range_count;
-    while (hi - lo > 1) { u32 mid = (lo + hi) / 2; if (ranges[mid].from <= parts[i].vertices) lo = mid; else hi = mid; }
-    places[i] = ranges[lo].place;
-  }
-  host_log("trim: %u KiB of places", bytes >> 10);
-  return true;
-}
-
-// The place comes first in a vertex. A block may end inside one.
-void trim_vertices(const u8 *data, u32 at, u32 bytes) {
-  static u8 rest[8];
-  static u32 rest_bytes, next;           // of the vertex the last block cut; the range to go on with
-  static s16 *rest_to;
-  if (!at) next = rest_bytes = 0;
-  if (rest_bytes) {
-    memcpy(rest + rest_bytes, data, 8 - rest_bytes);
-    memcpy(rest_to, rest, 8);
-    rest_bytes = 0;
-  }
-  for (u32 i = next; i < range_count && ranges[i].from < at + bytes; i++) {
-    const range *r = &ranges[i];
-    if (r->to <= at) { next = i + 1; continue; }
-    u32 n = (r->to - r->from) / r->stride, k = at > r->from ? (at - r->from + r->stride - 1) / r->stride : 0;
-    for (; k < n; k++) {
-      u32 from = r->from + k * r->stride;
-      if (from + 8 > at + bytes) {
-        if (from < at + bytes) {
-          rest_bytes = at + bytes - from;
-          rest_to = r->place[k];
-          memcpy(rest, data + from - at, rest_bytes);
-        }
-        break;
-      }
-      memcpy(r->place[k], data + from - at, 8);
-    }
-  }
-}
-
-void trim_ready(const u8 *indices, const pack_cluster *all) {
   source = indices;
-  clusters = all;
-  if (!range_count || !indices || !all) return;
+  clusters = every;
+  if (!still || !indices || !every) return;
+  extents = calloc(still, sizeof *extents);
+  lists = gpu_main(ROOM * GPU_SLOTS, &lists_offset);
+  if (!extents || !lists) { host_log("trim: no room"); return; }
   for (u32 i = 0; i < part_count; i++)
     for (int l = 0; l < PACK_LEVELS; l++) {
       u32 count = parts[i].level[l].count, reach = 0, n = 0;
-      if (!count || parts[i].level[l].clusters == ~0u || count > TRIM_INDICES) continue;
+      if (!count || !streams[first + i].places || parts[i].level[l].clusters == ~0u || count > TRIM_INDICES) continue;
       if (l && parts[i].level[l].first == parts[i].level[l - 1].first) { extents[i][l] = extents[i][l - 1]; continue; }
       const u16 *index = (const u16 *)indices + parts[i].level[l].first;
       for (u32 k = 0; k < count; k++) if (index[k] >= reach) reach = index[k] + 1u;
@@ -139,9 +65,9 @@ u32 *trim_draw(u32 *p, u32 part, int level, bool two_sided) {
   u32 words = (5 + ((count + 255) >> 8) + 3) & ~3u;
   for (u32 i = 0; i < words; i += 4) { p[i] = 0; p[i + 1] = 0; p[i + 2] = 0; p[i + 3] = 0; }
   const pack_part *q = &parts[part];
-  for (int i = 0; i < 3; i++) j->center[i] = q->center[i];
+  for (int i = 0; i < 3; i++) j->center[i] = q->origin[i];
   j->unit = q->unit;
-  j->places = ADDRESS(places[part]);
+  j->places = ADDRESS(streams[part_first + part].places);
   j->indices = ADDRESS(source + q->level[level].first * 2);
   j->clusters = ADDRESS(clusters + q->level[level].clusters);
   j->out = ADDRESS(lists + gpu.slot * ROOM + lists_used);

@@ -8,6 +8,7 @@
 #include "gpu.h"
 #include "pack.h"
 #include "trace.h"
+#include "streams.h"
 #include "trim.h"
 #include <altivec.h>
 #include <malloc.h>
@@ -46,9 +47,12 @@ static pack_model *models;
 static pack_part *parts;
 static pack_cells *cells;
 static const pack_cluster *clusters;
+static const pack_group4 *groups;
+static const pack_run *runs, *links;
+static vector bool int *coarse;                  // of each group, for the view that is gathered
 static const u8 *index_data;
-static u32 texture_count, material_count, layout_count, model_count, part_count;
-static u32 vertices, indices;
+static u32 texture_count, material_count, layout_count, model_count, part_count, group_count, run_count, link_count;
+static u32 indices;
 static trace_scene ray_scene;
 static program programs[PROGRAMS];
 static int program_count;
@@ -68,8 +72,9 @@ static gpu_param *app_param[SCENE_MOST_PARAMS];
 static int app_rows[SCENE_MOST_PARAMS], app_params;
 static u32 model_ids[SCENE_MOST_MODELS];
 // For finding what the GPU trips over: which passes run, and which parts.
-static float tune_passes = 63, tune_scale, tune_detail = 1, tune_trim = 1, tune_rays = 1;
+static float tune_passes = 63, tune_scale, tune_detail = 1, tune_still = 1, tune_trim = 1, tune_rays = 1;
 static u32 wide = WIDTH, high = HEIGHT;           // of this frame
+static float fine = 1;                            // how much of the packed detail so many lines show
 
 static gpu_target shadow, main_target, mirror, half, bloom[3], glance, sky_side;
 static u8 *glances[GPU_SLOTS];
@@ -161,6 +166,12 @@ static void progress(float done) {
   gpu_end();
 }
 
+static u32 load_total, load_done;
+static void loaded(u32 bytes) {
+  u32 before = load_done;
+  load_done += bytes;
+  if (before >> 23 != load_done >> 23) progress((float)load_done / (float)load_total);
+}
 static bool load_pack(const char *name, u32 *texels_offset) {
   char path[192];
   snprintf(path, sizeof path, "%s/%s", root, name);
@@ -170,26 +181,32 @@ static bool load_pack(const char *name, u32 *texels_offset) {
   if (fread(&h, sizeof h, 1, f) != 1 || h.magic != PACK_MAGIC) { host_log("scene: not a scene file"); fclose(f); return false; }
   const u32 block = 1u << 20;
   void *buffer = memalign(128, block);
-  u32 total = 0, done = 0, texels = 0;
-  for (u32 i = 0; i < h.sections; i++) total += h.section[i].bytes;
+  u32 texels = 0;
+  load_total = load_done = 0;
+  for (u32 i = 0; i < h.sections; i++) load_total += h.section[i].bytes;
   u64 t0 = host_ticks();
   for (u32 i = 0; i < h.sections; i++) {
     const pack_section *s = &h.section[i];
-    bool video = s->tag == PACK_TEXELS || s->tag == PACK_VERTICES;
+    fseek(f, (long)s->offset, SEEK_SET);
+    if (s->tag == PACK_VERTICES) {
+      const pack_model *still = model_count ? &models[0] : &(pack_model){ .count = 0 };
+      if (!streams_read(f, s->bytes, parts, part_count, still->first, still->count, materials, layouts, loaded)) {
+        host_log("scene: no room for %u KiB of vertices", s->bytes >> 10);
+        return false;
+      }
+      continue;
+    }
+    bool video = s->tag == PACK_TEXELS;
     u32 offset = 0;
     // The RSX reads indices from main memory, which has the room.
     u8 *to = video ? gpu_vram(s->bytes + 128, 128, &offset) : s->tag == PACK_INDICES ? gpu_main(s->bytes, &offset) : memalign(256, s->bytes + 16);
     if (!to) { host_log("scene: no room for section %u, %u KiB", i, s->bytes >> 10); return false; }
-    if (s->tag == PACK_VERTICES && model_count) trim_open(parts, part_count, models[0].first, models[0].count, materials, layouts, s->bytes);
-    fseek(f, (long)s->offset, SEEK_SET);
     for (u32 at = 0; at < s->bytes;) {
       u32 n = s->bytes - at < block ? s->bytes - at : block;
       if (fread(video ? buffer : to + at, 1, n, f) != n) { host_log("scene: short read in section %u", i); return false; }
       if (video) memcpy(to + at, buffer, n);
-      if (s->tag == PACK_VERTICES) trim_vertices(buffer, at, n);
       at += n;
-      done += n;
-      if (at % (8u << 20) == 0) progress((float)done / (float)total);
+      loaded(n);
     }
     switch (s->tag) {
       case PACK_TEXTURES: texture_info = (void *)to; texture_count = s->count; break;
@@ -198,10 +215,12 @@ static bool load_pack(const char *name, u32 *texels_offset) {
       case PACK_LAYOUTS: layouts = (void *)to; layout_count = s->count; break;
       case PACK_MODELS: models = (void *)to; model_count = s->count; break;
       case PACK_PARTS: parts = (void *)to; part_count = s->count; break;
-      case PACK_VERTICES: vertices = offset; break;
       case PACK_INDICES: indices = offset; index_data = to; break;
       case PACK_CLUSTERS: clusters = (void *)to; break;
       case PACK_CELLS: cells = (void *)to; break;
+      case PACK_GROUPS: groups = (void *)to; group_count = s->count; coarse = memalign(128, s->count * 16); break;
+      case PACK_RUNS: runs = (void *)to; run_count = s->count; break;
+      case PACK_LINKS: links = (void *)to; link_count = s->count; break;
       case PACK_POSES: pose_rows = (void *)to; break;
       case PACK_RAYS: memcpy(ray_scene.centre, to, 16); break;
       case PACK_NODES: ray_scene.nodes = WORK_ADDRESS(to); break;
@@ -212,7 +231,7 @@ static bool load_pack(const char *name, u32 *texels_offset) {
   fclose(f);
   free(buffer);
   host_sync();
-  host_log("scene: %s, %u MiB in %.1f s", name, total >> 20, host_seconds(host_ticks() - t0));
+  host_log("scene: %s, %u MiB in %.1f s", name, load_total >> 20, host_seconds(host_ticks() - t0));
   if (texels_offset) *texels_offset = texels;
   return true;
 }
@@ -273,7 +292,7 @@ bool scene_open(const char *directory) {
   shadow.depth.compare = GCM_TEXTURE_ZFUNC_GEQUAL; // the unit compares stored with given, not given with stored
   u32 texels = 0;
   if (!load_pack("scene.pak", &texels)) return false;
-  trim_ready(index_data, clusters);
+  if (model_count) trim_open(parts, models[0].first, models[0].count, index_data, clusters);
   make_textures(texels);
   if (!link_materials()) return false;
   host_log("scene: %u textures, %u materials, %u models, %u parts", texture_count, material_count, model_count, part_count);
@@ -304,13 +323,14 @@ bool scene_open(const char *directory) {
   host_tune_add("trim", &tune_trim);
   host_tune_add("rays", &tune_rays);
   host_tune_add("detail", &tune_detail);
+  host_tune_add("still", &tune_still);   // of a prepared scene alone
   camera_list.d = malloc(MOST_DRAWS * sizeof(draw));
   mirror_list.d = malloc(MOST_DRAWS * sizeof(draw));
   near_list.d = malloc(MOST_DRAWS * sizeof(draw));
   far_list.d = malloc(MOST_DRAWS * sizeof(draw));
   side_list.d = malloc(MOST_DRAWS / 64 * sizeof(draw));
   sort_space = malloc(MOST_DRAWS * sizeof(draw));
-  host_log("scene: %d programs, %u MiB of video memory left", program_count, gpu.vram_free >> 20);
+  host_log("scene: %d programs, %u MiB of video memory left, %u of main memory", program_count, gpu.vram_free >> 20, host_memory_left() >> 20);
   return true;
 }
 
@@ -382,7 +402,7 @@ static void side(camera *c, int a, float sign) {
   float n = 1 / sqrtf(dot3(p, p) + 1e-20f);
   for (int i = 0; i < 4; i++) p[i] *= n;
 }
-static void perspective(camera *c, const float *right, const float *up, const float *forward, const float *eye, float lines) {
+static void perspective(camera *c, const float *right, const float *up, const float *forward, const float *eye, float shows) {
   const float aspect = (float)WIDTH / HEIGHT;
   float t = 1 / tanf(view.fov * (float)M_PI / 360), n = view.near, f = view.far;
   const float *axis[3] = { right, up, forward };
@@ -398,8 +418,8 @@ static void perspective(camera *c, const float *right, const float *up, const fl
   c->planes = 0;
   side(c, 0, 1); side(c, 0, -1); side(c, 1, 1); side(c, 1, -1); side(c, 2, -1);
   c->parallel = false;
-  // Detail is packed for 720 lines and 49 degrees. Fewer lines show less of it.
-  c->scale = view.detail * tune_detail * t / 2.1943f * fminf(lines / 720, 1);
+  // Detail is packed for 720 lines and 49 degrees.
+  c->scale = view.detail * tune_detail * t / 2.1943f * shows;
 }
 // Orthographic, along the sun, held to whole texels so edges stay still.
 static void sunlight(camera *c, float reach) {
@@ -452,7 +472,8 @@ static draw *add(list *l, u32 pass, float distance, u32 part, u32 node, u32 ligh
   // Near to far in steps of half an octave, by material inside a step.
   v.f = distance + 1;
   u32 step = pass == 1 ? (v.u >> 22) - 254 : 0;
-  if (step > 15) step = 15;
+  if (step > 14) step = 14;
+  if (pass == 1 && parts[part].under >= PACK_BURIED) step = 15;
   if (pass == 3) far = 0x7fff - far;              // blended parts from the back
   draw *d = &l->d[l->count++];
   d->key = pass << 30 | step << 26 | m << 20 | light << 18 | far;
@@ -534,11 +555,30 @@ static float sun_order(const float *at) {
   float e[3] = { view.eye[0] - at[0], view.eye[1] - at[1], view.eye[2] - at[2] };
   return fmaxf(view.shadow_depth + dot3(e, view.sun), 0);
 }
+// Which groups are good enough for a view: their error is under a pixel there.
+static void decide(const camera *c) {
+  vector float eye[3] = { splat(c->eye[0]), splat(c->eye[1]), splat(c->eye[2]) }, scale = splat(c->scale * tune_still), zero = splat(0);
+  for (u32 i = 0; i < group_count; i++) {
+    const pack_group4 *g = &groups[i];
+    __asm__ volatile("dcbt 0,%0" : : "r"((const char *)g + 512));
+    vector float d = zero, away = vec_madd(vec_ld(0, g->reach), scale, zero);
+    for (int a = 0; a < 3; a++) {
+      vector float out = vec_max(vec_max(vec_sub(vec_ld(0, g->low[a]), eye[a]), vec_sub(eye[a], vec_ld(0, g->high[a]))), zero);
+      d = vec_madd(out, out, d);
+    }
+    coarse[i] = vec_cmpge(d, vec_madd(away, away, zero));
+  }
+  u32 *good = (u32 *)coarse;
+  for (u32 i = 0; i < link_count; i++) good[links[i].into] &= good[links[i].made];
+}
 static void gather_world(list *l, const camera *c, const u8 *bits, bool sun) {
   const pack_model *m = &models[0];
+  const u32 *good = (const u32 *)coarse;
+  if (group_count && !sun) decide(c);
   for (u32 i = 0; i < m->count; i++) {
     if (bits && !(i & 7) && !bits[i >> 3]) { i += 7; continue; }
     if (bits && !(bits[i >> 3] >> (i & 7) & 1)) continue;
+    if (i < run_count && !sun && ((runs[i].made != PACK_NO_GROUP && !good[runs[i].made]) || (runs[i].into != PACK_NO_GROUP && good[runs[i].into]))) continue;
     const pack_part *p = &parts[m->first + i];
     __asm__ volatile("dcbt 0,%0; dcbt 0,%1" : : "r"(p + 2), "r"((const char *)(p + 3) - 16));
     u32 flags = materials[p->material].flags;
@@ -592,18 +632,29 @@ static void sort_draws(list *l) {
 
 // ---- drawing ----
 
-static struct { const program *v, *f; int material, pose, trimmed, around; u32 mask; } bound;
+static struct { const program *v, *f; int material, pose, trimmed, around, still; u32 mask; } bound;
 
 static void set_rows(const char *name, const float (*rows)[4], int n) {
   memcpy(gpu_param_named(name)->v, rows, (size_t)n * 16);
 }
-static void bind_layout(const pack_layout *l, u32 mask, u32 base) {
+// How the attributes lie, the places of what stands still apart from the rest.
+static void bind_layout(const pack_layout *l, u32 mask, bool still) {
   gpu_attributes_off(0xffffu & ~mask);
   for (u32 i = 0; i < l->count; i++) {
     const pack_attribute *a = &l->attribute[i];
-    if (!(mask >> a->index & 1)) continue;
-    gpu_attribute(a->index, vertices + base + a->offset, (u8)l->stride, a->size, a->type, GCM_LOCATION_RSX);
+    if (mask >> a->index & 1) gpu_attribute_format(a->index, (u8)(!still ? l->stride : a->offset < STREAM_PLACE ? STREAM_PLACE : l->stride - STREAM_PLACE), a->size, a->type);
   }
+}
+// And where those of one part begin.
+static u32 *emit_streams(u32 *p, const pack_layout *l, u32 mask, const stream *s) {
+  for (u32 i = 0; i < l->count; i++) {
+    const pack_attribute *a = &l->attribute[i];
+    if (!(mask >> a->index & 1)) continue;
+    if (!s->places) p = gpu_emit_attribute(p, a->index, s->rest + a->offset, GCM_LOCATION_RSX);
+    else if (a->offset < STREAM_PLACE) p = gpu_emit_attribute(p, a->index, s->place + a->offset, GCM_LOCATION_CELL);
+    else p = gpu_emit_attribute(p, a->index, s->rest + a->offset - STREAM_PLACE, GCM_LOCATION_RSX);
+  }
+  return gpu_emit_invalidate(p);
 }
 // The scene's own indices, or the lists the SPUs make of them.
 static void use_indices(bool trimmed) {
@@ -614,7 +665,7 @@ static void use_indices(bool trimmed) {
 static void draw_list(list *l, const camera *c, int pass, u32 first, u32 last) {
   gcmContextData *g = gpu.list;
   bound.v = bound.f = NULL;
-  bound.material = bound.pose = bound.trimmed = bound.around = -1;
+  bound.material = bound.pose = bound.trimmed = bound.around = bound.still = -1;
   bool trim = tune_trim > 0 && trim_running();
   bool colour = pass != PACK_DEPTH;
   for (u32 i = first; i < last; i++) {
@@ -630,20 +681,20 @@ static void draw_list(list *l, const camera *c, int pass, u32 first, u32 last) {
       which = PACK_FORWARD + lit;
       if (!mirrored && linked[p->material].v[PACK_MATTE + lit]) which = PACK_MATTE + lit;
       int far = d->lights ? PACK_FAR_LIT : PACK_FAR;
-      if (level >= PACK_FAR_LEVEL && linked[p->material].v[far]) which = far;
+      if ((level >= PACK_FAR_LEVEL || p->under >= PACK_BURIED) && linked[p->material].v[far]) which = far;
     }
     if (pass == PACK_MIRROR && d->lights && linked[p->material].v[PACK_MIRROR_LIT]) which = PACK_MIRROR_LIT;
     const program *v = linked[p->material].v[which], *f = linked[p->material].f[which];
     if (!v) continue;
-    bool streams = false;
+    bool fresh = false;
     if (v != bound.v || f != bound.f) {
       gpu_use(&v->v, (gpu_fragment_program *)&f->f);
       bound.v = v; bound.f = f;
       bound.mask = v->v.vp->input_mask;
-      streams = true;
+      fresh = true;
     }
     if (bound.material != (int)p->material) {
-      if (bound.material < 0 || materials[bound.material].layout != m->layout) streams = true;
+      if (bound.material < 0 || materials[bound.material].layout != m->layout) fresh = true;
       bound.material = (int)p->material;
       if (colour || m->flags & PACK_ALPHA_TEST)
         for (int k = 0; k < 8; k++) if (m->texture[k] >= 0 && f->f.samplers >> k & 1) gpu_bind_texture(k, &textures[m->texture[k]]);
@@ -660,10 +711,12 @@ static void draw_list(list *l, const camera *c, int pass, u32 first, u32 last) {
       if (m->flags & PACK_OFFSET) rsxSetPolygonOffset(g, -1.0f, -4.0f);
       if (pass != PACK_DEPTH) rsxSetPolygonOffsetFillEnable(g, m->flags & PACK_OFFSET ? GCM_TRUE : GCM_FALSE);
     }
-    if (streams) bind_layout(&layouts[m->layout], bound.mask, 0);
+    const stream *from = &streams[d->part];
+    if (bound.still != !!from->places) { bound.still = !!from->places; fresh = true; }
+    if (fresh) bind_layout(&layouts[m->layout], bound.mask, bound.still);
 
     float constant[8][4];
-    constant[O_PART][0] = p->center[0]; constant[O_PART][1] = p->center[1]; constant[O_PART][2] = p->center[2]; constant[O_PART][3] = p->unit;
+    constant[O_PART][0] = p->origin[0]; constant[O_PART][1] = p->origin[1]; constant[O_PART][2] = p->origin[2]; constant[O_PART][3] = p->unit;
     if (o) {
       memcpy(constant[O_MATRIX], o->matrix, 48);
       memcpy(constant[O_VALUE], o->value, 64);
@@ -699,7 +752,7 @@ static void draw_list(list *l, const camera *c, int pass, u32 first, u32 last) {
       }
     }
     if (g->current + 400 > g->end) break;
-    g->current = gpu_emit_vertices(g->current, p->vertices);
+    g->current = emit_streams(g->current, &layouts[m->layout], bound.mask, from);
     if (!o && trim) {
       use_indices(true);
       u32 *next = trim_draw(g->current, d->part - models[0].first, level, m->flags & PACK_TWO_SIDED);
@@ -805,7 +858,7 @@ static void see_mirror(camera *c) {
   }
   float k = 2 * (dot3(n, view.eye) + n[3]);
   for (int i = 0; i < 3; i++) eye[i] = view.eye[i] - k * n[i];
-  perspective(c, axis[0], axis[1], axis[2], eye, MIRROR_H);
+  perspective(c, axis[0], axis[1], axis[2], eye, MIRROR_H / 720.0f);
   c->scale *= view.mirror;
   // What stands still can be left to the rays.
   trace_view v = { .near = view.near, .far = view.far };
@@ -1042,6 +1095,10 @@ static void choose_size(void) {
   // In eights: the glow costs twice as much where four pixels do not meet in one.
   wide = ((u32)(WIDTH * s) + 8) & ~15u;
   high = (wide * HEIGHT / WIDTH + 4) & ~7u;
+  // Fewer lines show less of the detail. The size goes up and down with the load: did the levels follow every step, what
+  // is close to where one begins would come and go.
+  float lines = fminf((float)high / 720, 1);
+  if (lines < fine * 0.85f || lines > fine * 1.12f || lines == 1) fine = lines;
   gpu_target_resize(&main_target, (u16)wide, (u16)high);
   gpu_target_resize(&bloom[0], (u16)(wide / 4), (u16)(high / 4));
   for (int i = 1; i < 3; i++) gpu_target_resize(&bloom[i], (u16)(wide / 8), (u16)(high / 8));
@@ -1083,7 +1140,7 @@ void scene_draw(void) {
     if (texture_info[i].name[0] == '@') gpu_bind_texture(atoi(texture_info[i].name + 1), &textures[i]);
 
   camera c;
-  perspective(&c, view.right, view.up, view.forward, view.eye, (float)high);
+  perspective(&c, view.right, view.up, view.forward, view.eye, fine);
   trace_begin(&baked, &view);
   camera behind;
   if (mirrored) see_mirror(&behind);
