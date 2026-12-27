@@ -271,7 +271,6 @@ export type Dag = { clusters: DagCluster[]; position: Float32Array; normal: Floa
 export type DagCluster = Pick<Cluster, "triangles" | "bounds" | "sphere" | "error" | "parentSphere" | "parentError" | "level">;
 
 export function buildVirtualMesh(mesh: MeshData, options: BuildOptions = {}): Built {
-  if (options.aggregate) return buildAggregate(mesh, options, options.aggregate);
   const { clusters, position, normal, source, frame } = buildDag(mesh, options);
   return pack(clusters as Cluster[], mesh, position, normal, source, options, frame);
 }
@@ -318,6 +317,7 @@ function joint(triangles: ArrayLike<number>, open: (corner: number) => number, p
 }
 
 export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
+  if (options.aggregate) return crowd(mesh, options, options.aggregate);
   const { remap, source } = weld(mesh, options.extra), n = source.length;
   // Vertices are added where triangles of one material reach a corner that only others have, or need another normal.
   let position = new Float32Array(n * 3), normal = new Float32Array(n * 3), size = n;
@@ -700,27 +700,29 @@ function triangleArea(p: ArrayLike<number>, a: number, b: number, c: number): nu
   return Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
 }
 
-function buildAggregate(input: MeshData, options: BuildOptions, share: number): Built {
+function crowd(input: MeshData, options: BuildOptions, share: number): Dag {
   const n = input.position.length / 3, parent = Uint32Array.from({ length: n }, (_, i) => i);
   const find = (i: number) => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
   for (let t = 0; t < input.index.length; t += 3) { const a = find(input.index[t]); parent[find(input.index[t + 1])] = a; parent[find(input.index[t + 2])] = a; }
   type Part = { corners: number[]; vertices: number[]; center: [number, number, number]; radius: number; area: number; key: number };
-  const byRoot = new Map<number, Part>();
-  for (const v of input.index) {
-    const r = find(v);
+  const byRoot = new Map<number, Part>(), parts: Part[] = [];
+  for (let t = 0; t < input.index.length; t += 3) {
+    const r = find(input.index[t]);
     let p = byRoot.get(r);
-    if (!p) byRoot.set(r, p = { corners: [], vertices: [], center: [0, 0, 0], radius: 0, area: 0, key: 0 });
-    let k = p.vertices.indexOf(v);
-    if (k < 0) { k = p.vertices.length; p.vertices.push(v); }
-    p.corners.push(k);
+    // A part that has no room in a cluster is cut: then it is several.
+    if (!p || p.corners.length === CLUSTER_TRIANGLES * 3 || p.vertices.length > MAX_VERTICES - 3) { byRoot.set(r, p = { corners: [], vertices: [], center: [0, 0, 0], radius: 0, area: 0, key: 0 }); parts.push(p); }
+    for (let c = 0; c < 3; c++) {
+      const v = input.index[t + c];
+      let k = p.vertices.indexOf(v);
+      if (k < 0) { k = p.vertices.length; p.vertices.push(v); }
+      p.corners.push(k);
+    }
   }
-  const parts = [...byRoot.values()];
   if (!parts.length) throw new Error(`${options.name ?? "mesh"}: no triangles`);
   // Vertices are added for every size a part is drawn at.
   const position: number[] = Array.from(input.position), source: number[] = Array.from({ length: n }, (_, i) => i);
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (const p of parts) {
-    if (p.corners.length > CLUSTER_TRIANGLES * 3 || p.vertices.length > MAX_VERTICES) throw new Error(`${options.name ?? "mesh"}: a part of an aggregate has more than ${CLUSTER_TRIANGLES} triangles`);
     for (const v of p.vertices) for (let c = 0; c < 3; c++) p.center[c] += input.position[v * 3 + c] / p.vertices.length;
     for (const v of p.vertices) p.radius = Math.max(p.radius, Math.hypot(...[0, 1, 2].map(c => input.position[v * 3 + c] - p.center[c])));
     for (let i = 0; i < p.corners.length; i += 3) p.area += triangleArea(input.position, p.vertices[p.corners[i]], p.vertices[p.corners[i + 1]], p.vertices[p.corners[i + 2]]);
@@ -769,11 +771,8 @@ function buildAggregate(input: MeshData, options: BuildOptions, share: number): 
     current = next;
   }
   for (const { parts: _, ...c } of current) all.push(c);
-  const pick = <T extends Float32Array | Uint8Array>(a: T | undefined, k: number) => a && new (a.constructor as Float32ArrayConstructor)(source.length * k) as unknown as T;
-  const wide: MeshData = { position: Float32Array.from(position), normal: pick(input.normal, 3)!, uv: pick(input.uv, 2), surf: pick(input.surf, 4), paint: pick(input.paint, 4), index: input.index };
-  for (const [from, to, k] of [[input.normal, wide.normal, 3], [input.uv, wide.uv, 2], [input.surf, wide.surf, 4], [input.paint, wide.paint, 4]] as const)
-    if (from && to) source.forEach((v, i) => { for (let c = 0; c < k; c++) to[i * k + c] = from[v * k + c]; });
-  return pack(all, wide, wide.position, wide.normal, Uint32Array.from(source, (_, i) => i), options, { lo, hi, center, radius: radius * 1.5, base });
+  const like = (a: Float32Array, k: number) => { const out = new Float32Array(source.length * k); source.forEach((v, i) => { for (let c = 0; c < k; c++) out[i * k + c] = a[v * k + c]; }); return out; };
+  return { clusters: all, position: Float32Array.from(position), normal: like(input.normal, 3), uv: input.uv && like(input.uv, 2), source: Uint32Array.from(source), frame: { lo, hi, center, radius: radius * 1.5, base } };
 }
 
 function chooseSteps(all: Cluster[], base: number): number[] {

@@ -9,8 +9,9 @@ import { GROUP, NONE, RUN } from "./runs.ts";
 
 const CORNER = 11;
 export type ReduceWork = {
-  /** Of each surface: its triangles, the first of its corners and of its triangles among all, and how much its shape counts. */
-  surfaces: { soup: SharedArrayBuffer; corner: number; importance: number }[];
+  /** Of each surface: its triangles, the first of its corners and of its triangles among all, how much its shape counts, and
+   *  whether it is a crowd of small parts. */
+  surfaces: { soup: SharedArrayBuffer; corner: number; importance: number; crowd: boolean }[];
   /** The sample at each corner, from which sides each triangle is seen (seen.ts), and how open each sample is. */
   ids: SharedArrayBuffer; seen: SharedArrayBuffer; open: SharedArrayBuffer;
   /** Channels of each sample as bytes, square roots of a share of the most: so many, and what the first of them count for
@@ -30,12 +31,14 @@ export type Reduced = {
 
 /** What counts as much as a dent, in metres: a normal that turns by a right angle, a colour from black to white. */
 const NORMAL = 0.02, COLOUR = 0.03;
+/** What it counts for when a part of a crowd goes and its neighbour grows, as a share of its size. */
+const PART = 0.3;
 
 export function reduce(work: ReduceWork) {
   const ids = new Uint32Array(work.ids), seen = new Uint8Array(work.seen), open = new Float32Array(work.open), light = new Uint8Array(work.light), { channels, weights } = work;
   return async (job: number): Promise<Reduced> => {
     await ready;
-    const { soup: shared, corner, importance } = work.surfaces[job], soup = new Float32Array(shared), corners = soup.length / CORNER;
+    const { soup: shared, corner, importance, crowd } = work.surfaces[job], soup = new Float32Array(shared), corners = soup.length / CORNER;
     // Corners that agree in everything a picture can show are one.
     const known = new Map<string, number>(), index: number[] = [], pick: number[] = [], turned: number[] = [], from: number[] = [];
     for (let i = 0; i < corners; i++) {
@@ -64,7 +67,7 @@ export function reduce(work: ReduceWork) {
       outer[i] = open[s] / 2;
     });
     const dag = buildDag({ position, normal, uv, index: Uint32Array.from(index) }, {
-      name: String(job), joints: 1, outer, detail: importance, weights: { normal: NORMAL },
+      name: String(job), joints: 1, outer, detail: importance, weights: { normal: NORMAL }, aggregate: crowd ? PART / importance : undefined,
       extra: { data, size, weights: [COLOUR, COLOUR, COLOUR, ...weights], hue: 3 },
     });
     // The finest clusters have the triangles as they were given, turned at most.

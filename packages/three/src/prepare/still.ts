@@ -6,6 +6,7 @@ import { view, type Plan, type SurfaceRecord } from "./file.ts";
 import { decide, GROUP, linksOf, NONE, RUN } from "./runs.ts";
 
 export { film, StillLight, StillMaterial, type Moment, type Surroundings } from "./still-light.ts";
+export { StillSun, type SunOptions } from "./still-sun.ts";
 
 /** How far the camera can move (metres), turn (radians) or zoom (a share) until a choice does not hold any more: it is made for all places
  *  in between. After so much of that the next one begins, a few surfaces in each picture. */

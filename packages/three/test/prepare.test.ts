@@ -36,10 +36,10 @@ function soup(g: T.BufferGeometry) {
   for (let k = 0; k < i.length; k++) out.set([...[p.getX(i[k]), p.getY(i[k]), p.getZ(i[k])].map((x) => Math.round(x * 2000) / 2000), n.getX(i[k]), n.getY(i[k]), n.getZ(i[k]), 1, 1, 1, uv.getX(i[k]), uv.getY(i[k])], 11 * k);
   return out;
 }
-const alone = (corners: Float32Array, side: (triangle: number) => number) => {
+const alone = (corners: Float32Array, side: (triangle: number) => number, crowd = false) => {
   const n = corners.length / 11;
   return reduce({
-    surfaces: [{ soup: shared(corners), corner: 0, importance: 1 }], ids: shared(new Uint32Array(n)), seen: shared(Uint8Array.from({ length: n / 3 }, (_, t) => side(t))),
+    surfaces: [{ soup: shared(corners), corner: 0, importance: 1, crowd }], ids: shared(new Uint32Array(n)), seen: shared(Uint8Array.from({ length: n / 3 }, (_, t) => side(t))),
     open: shared(new Float32Array(1).fill(2)), light: shared(new Uint8Array(1).fill(200)), channels: 1, weights: [0.04],
   })(0);
 };
@@ -53,6 +53,25 @@ test("runs are decided about by groups alone, and no cut has a gap", async () =>
     if (eye[1] === 20) { assert(index.length <= before); before = index.length; }
   }
   assert(before < 0.1 * 300 * 40 * 6, `${before / 3} triangles from far away`);
+});
+
+test("of a crowd there are fewer and larger parts from afar, as much of them as before", async () => {
+  let state = 5;
+  const random = () => (state = (state * 48271) % 2147483647) / 2147483647, leaf = new T.PlaneGeometry(0.1, 0.06), leaves: Float32Array[] = [];
+  for (let i = 0; i < 3000; i++) leaves.push(soup(leaf.clone().rotateX(6 * random()).rotateY(6 * random()).translate(2 * random(), 2 * random(), 2 * random())));
+  const all = new Float32Array(leaves.length * leaves[0].length);
+  leaves.forEach((l, i) => all.set(l, i * l.length));
+  const shape = await alone(all, () => 3, true), area = (index: number[]) => {
+    let sum = 0;
+    for (let t = 0; t < index.length; t += 3) { const [a, b, c] = [0, 1, 2].map((k) => new T.Vector3().fromArray(shape.position, 3 * index[t + k])); sum += b.sub(a).cross(c.sub(a)).length() / 2; }
+    return sum;
+  };
+  const near = drawn(shape, [1, 1, 5], 1e-5), far = drawn(shape, [1, 1, 60], 0.002);
+  assert.equal(near.length / 6, 3000);
+  assert(Math.abs(area(near) - 3000 * 0.006) < 0.1, String(area(near)));
+  assert(far.length < 0.3 * near.length, `${far.length / 6} parts from afar`);
+  assert(Math.abs(area(far) / area(near) - 1) < 0.1, String(area(far) / area(near)));
+  assert(shape.sides.every((s) => s === 3));
 });
 
 test("what is seen from behind alone is turned, and only what is seen from both sides says so", async () => {
@@ -186,5 +205,8 @@ test("the light of a moment is what each share is worth then", () => {
   light.set({ at: 9, sky: { high: new T.Color(1, 2, 3), low: new T.Color(4, 5, 6) }, sun: new T.Color(8, 4, 2), lamps: { signs: new T.Color(1, 0, 0) } });
   // Red, green and blue of four channels at a time.
   const worth = (light as unknown as { worth: T.Vector4[] }).worth.map((v) => v.toArray().map((x) => +x.toFixed(4)));
-  assert.deepEqual(worth, [[1, 2, 0, 3], [2, 2.5, 0, 0], [3, 3, 0, 0], [6, 2, 1.2, 0.8], [3, 1, 0.6, 0.4], [1.5, 0.5, 0.3, 0.2]]);
+  assert.deepEqual(worth, [[1, 2, 0, 3], [2, 2.5, 0, 0], [3, 3, 0, 0], [0, 0, 1.2, 0.8], [0, 0, 0.6, 0.4], [0, 0, 0.3, 0.2]]);
+  // The sun itself apart: a map may know better where it gets to.
+  assert.deepEqual((light as unknown as { path: T.Vector4[] }).path.map((v) => v.toArray()), [[0, 0, 0, 0], [0.75, 0.25, 0, 0]]);
+  assert.deepEqual(light.sun.value.toArray(), [8, 4, 2]);
 });

@@ -23,6 +23,8 @@ export type Facts = {
   surface?: string;
   /** Errors in its shape count this many times over: letters, faces. */
   importance?: number;
+  /** Of a mesh: many small loose parts that are seen as one: leaves, grass, gravel. From afar there are fewer and larger ones. */
+  crowd?: boolean;
   /** Of a camera: where it can be. The area is x and z in the world, `floor` the height it stands over, or nothing where
    *  nobody gets to. `eyes` are the least and the largest height over that. */
   within?: { area: readonly [x0: number, z0: number, x1: number, z1: number]; floor(x: number, z: number): number | undefined; eyes: readonly [number, number] };

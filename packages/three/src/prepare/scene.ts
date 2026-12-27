@@ -12,7 +12,7 @@ export type Surface = {
   soup: Float32Array;
   /** Of each triangle: how much light it sends back, and what it sends of its own. */
   pale: Float32Array; glow: Float32Array; group: number;
-  thin: boolean; importance: number; textured: boolean; meshes: string[]; look: Look;
+  thin: boolean; importance: number; crowd: boolean; textured: boolean; meshes: string[]; look: Look;
 };
 export type Scene = {
   surfaces: Surface[]; lamps: Lamp[]; groups: string[];
@@ -89,7 +89,7 @@ export function collect(root: T.Object3D): Scene {
         }
       }
     }
-    return { key, soup, pale: new Float32Array(), glow: new Float32Array(), group: facts.glow ? groupOf(facts.group ?? "lamps") : 0, thin: facts.thin ?? material.transparent === true, importance: facts.importance ?? 1, textured, meshes: meshes.map((m) => m.name), look: lookOf(material) };
+    return { key, soup, pale: new Float32Array(), glow: new Float32Array(), group: facts.glow ? groupOf(facts.group ?? "lamps") : 0, thin: facts.thin ?? material.transparent === true, importance: facts.importance ?? 1, crowd: !!facts.crowd, textured, meshes: meshes.map((m) => m.name), look: lookOf(material) };
   });
   const scene: Scene = { surfaces, lamps, groups, sky, suns, within, world };
   // Walls get places to keep their light at, and only then each triangle its own brightness.
