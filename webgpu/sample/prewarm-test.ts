@@ -21,7 +21,8 @@ async function main() {
   const panel = new T.PlaneGeometry(2.4,3);
   function emitter(x:number, value:number) {
     const amount = uniform(value);
-    const m = new T.MeshBasicNodeMaterial();
+    // Its back is towards the mirror.
+    const m = new T.MeshBasicNodeMaterial({side:T.DoubleSide});
     m.colorNode = vec3(0.2,0.5,1).mul(amount);
     const mesh = new T.Mesh(panel,m);
     mesh.position.set(x,0,4);

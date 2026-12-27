@@ -490,8 +490,11 @@ function surfaceCode(
 // Raw WGSL can refer to symbols outside the hybrid hit interface. Keep
 // this compatibility check at compilation, separate from the node reads
 // that determine which data to bind.
+const unsupportedCall =
+  /\bobject_(?!(local_position|local_normal|local_point|matrix|matrix_inverse|normal_matrix)\()\w+\(/;
+// Only for the program itself. A helper has no `m` and no `hit` but its own.
 const unsupportedHit =
-  /\bobject_(?!(local_position|local_normal|local_point|matrix|matrix_inverse|normal_matrix)\()\w+\(|\bm\.(?!(mp|mt|spill)\b)|\bhit\.(?!(wp|op|n|ng|view|uv|t|b|uvd|time|bary|depth|power|inst)\b)/;
+  /\bm\.(?!(mp|mt|spill)\b)|\bhit\.(?!(wp|op|n|ng|view|uv|t|b|uvd|time|bary|depth|power|inst)\b)/;
 
 function compileSurface(
   material: THREE.Material,
@@ -706,8 +709,15 @@ function compileSurface(
   let vertex: TSLVertex | null = null;
   if (has("positionNode") && on.particles === undefined) {
     const needs: string[] = [];
-    vertex = compileVertex(material, source.positionNode, needs, on.hybrid);
+    // A normal that no hit can evaluate, such as one of data by the number of the vertex, comes with the vertices.
+    const normal = dropped.findIndex(d => d.slot === "normalNode");
+    vertex = compileVertex(material, source.positionNode, needs, on.hybrid, normal >= 0);
     if (vertex === null) dropped.push({ slot: "positionNode", needs, alternative: true });
+    else if (vertex.normal && normal >= 0) {
+      dropped.splice(normal, 1);
+      used.push("normalNode");
+      builder.approx("normalNode is evaluated at the vertices");
+    }
   }
   let shadowVertex: TSLVertex | undefined;
   if (on.hybrid && has("castShadowPositionNode")) {
@@ -791,7 +801,8 @@ function compileSurface(
     !!on.hybrid &&
     surface &&
     !instanced.length &&
-    !unsupportedHit.test(code + helpers + afterLighting + directLighting);
+    !unsupportedCall.test(code + helpers + afterLighting + directLighting) &&
+    !unsupportedHit.test(code + afterLighting + directLighting);
   const { uv, tangentFrame, normal, instanceIndex, time, particleDepth } = builder.inputs;
   return {
     name,

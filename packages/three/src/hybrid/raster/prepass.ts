@@ -40,12 +40,12 @@ const IDLE_MATERIALS = 64;
 // render a portal recursively, or hand a game's uniforms a normal material.
 // Restore even inherited properties and their exact descriptors on failure.
 export function mutePrepassCallbacks(object: THREE.Object3D) {
-  const proto = THREE.Object3D.prototype;
-  if (object.onBeforeRender !== proto.onBeforeRender || object.onAfterRender !== proto.onAfterRender) return mute(object);
+  // A batch notes in one of its own that the list of its draws changes.
+  const proto = (object as THREE.BatchedMesh).isBatchedMesh ? THREE.BatchedMesh.prototype : THREE.Object3D.prototype;
+  if (object.onBeforeRender !== proto.onBeforeRender || object.onAfterRender !== proto.onAfterRender) return mute(object, proto);
 }
 
-function mute(object: THREE.Object3D) {
-  const proto = THREE.Object3D.prototype;
+function mute(object: THREE.Object3D, proto: THREE.Object3D) {
   const restore: (()=>void)[] = [];
   for (const key of ["onBeforeRender","onAfterRender"] as const) {
     if (object[key] === proto[key]) continue;
@@ -86,10 +86,11 @@ type Pulled = { source?: THREE.Material; row?: THREE.Node<"float">; surface?: TH
 // R32F holds an exact 24-bit instance ID. Split it into three exact
 // integers when custom offsets share the RGBA16F attachment. The sign
 // records the raster face and w distinguishes these IDs from offsets.
-function meshletSurface(surface: THREE.Node<"float">, scalar: boolean) {
+// An instance that only shows its back is turned round for the rays.
+function meshletSurface(surface: THREE.Node<"float">, scalar: boolean, turned: boolean) {
   const id = scalar ? vec3(surface, 0, 0) :
     vec3(surface.mod(2048), surface.div(2048).floor().mod(2048), surface.div(4194304).floor());
-  return vec4(frontFacing.select(id, id.negate()), 1);
+  return vec4(turned ? id : frontFacing.select(id, id.negate()), 1);
 }
 
 // Panes are sorted by depth alone, so only the pixels with a reflection of their own may write.
@@ -192,7 +193,7 @@ export class NormalMaterials {
               ...(origin
                 ? { shadowDelta: vec4(vec3(sourceGraph(source, origin) as THREE.Node<"vec3">).sub(positionWorld), 0) }
                 : {}),
-              ...(id ? { shadowDelta: meshletSurface(id, this.scalar) } : {}),
+              ...(id ? { shadowDelta: meshletSurface(id, this.scalar, mat.side === THREE.BackSide && !grouped) } : {}),
               ...(delta ? { vertexDelta: vec4(delta, 1) } : {}),
               ...(surface ? { reflectionSurface: reflectionSurface(source, apart) } : {}),
               ...(albedo ? { materialAlbedo: materialAlbedo(source) } : {}),

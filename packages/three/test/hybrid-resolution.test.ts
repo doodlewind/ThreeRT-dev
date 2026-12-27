@@ -10,6 +10,7 @@ import { TemporalFilter } from "../src/hybrid/lighting/temporal.ts";
 import type { RenderGraph } from "../src/hybrid/graph/graph.ts";
 import { ViewBudget, ViewTimer, primarySize } from "../src/hybrid/upscaling/resolution.ts";
 import { ViewParams } from "../src/hybrid/view/view.ts";
+import { signalsOf } from "./view-program.ts";
 
 test("screen percentage rounds odd dimensions up and observes an absolute pixel ceiling", () => {
   assert.deepEqual(primarySize(641,401,0.5), [321,201]);
@@ -26,8 +27,8 @@ test("screen percentage rounds odd dimensions up and observes an absolute pixel 
 test("adaptive resolution is opt-in and always requests the reconstruction guides", () => {
   assert.equal(viewUpscaler({}), "off");
   assert.equal(viewUpscaler(rayTracingOptions()), "auto");
-  assert.equal(planSampling({targetFps:60}).requested, "adaptive");
-  assert.equal(planSampling({targetFps:60, raySampling:"sobol"}).requested, "sobol");
+  assert.equal(planSampling({targetFps:60}).rays.own.sampling, "adaptive");
+  assert.equal(planSampling({targetFps:60, raySampling:"sobol"}).rays.own.sampling, "sobol");
   assert.throws(() => rayTracingOptions({upscaler:"invalid" as never}), /upscaler/);
   assert.equal(viewUpscaler({upscaler:"off",targetFps:60}), "off");
   assert.equal(viewUpscaler({upscaler:"dlss",targetFps:60}), "dlss");
@@ -118,8 +119,8 @@ test("missing GPU timestamps preserve both successful reconstruction and real fa
   };
   const gbuffer = normalTarget();
   for (const denoiser of ["off", "oidn"] as const) {
-    const pass = new Reconstruction(renderer, {} as RenderGraph, native, () => ({} as GPUTexture),
-      { targetFps: 60, upscaler: "fsr", renderScale: 0.5, denoiser });
+    const options = { targetFps: 60, upscaler: "fsr", renderScale: 0.5, denoiser } as const;
+    const pass = new Reconstruction(renderer, {} as RenderGraph, native, () => ({} as GPUTexture), options, planSampling(options));
     const stats = emptyStats();
     pass.render(pass.plan(camera, stats), camera, undefined, [], stats, () => gbuffer, false);
     assert.equal(stats.upscaler, "fsr");
@@ -154,8 +155,8 @@ test("a budget step transfers valid history but cuts and output resizes restart 
     },
   };
   const gbuffer = normalTarget();
-  const pass = new Reconstruction(renderer, {} as RenderGraph, native, () => ({} as GPUTexture),
-    {targetFps:60,upscaler:"fsr",renderScale:0.75});
+  const options = {targetFps:60,upscaler:"fsr",renderScale:0.75} as const;
+  const pass = new Reconstruction(renderer, {} as RenderGraph, native, () => ({} as GPUTexture), options, planSampling(options));
   const temporal = new TemporalFilter({} as GPUDevice, 12);
   const stats = emptyStats();
   const scene = new THREE.Scene();
@@ -166,7 +167,7 @@ test("a budget step transfers valid history but cuts and output resizes restart 
     const plan = pass.plan(camera,stats);
     pass.render(plan,camera,temporal,[],stats,previous=>{
       if (plan.resize) assert.equal(previous,undefined,"resized color has no prior contents");
-      stats.historyFrames = temporal.prepare(params,scene,camera,null,[]);
+      stats.historyFrames = temporal.prepare(params,scene,camera,null,signalsOf(),[]);
       return gbuffer;
     },false);
     return [status.input[0],plan.resize,reset];
@@ -276,7 +277,8 @@ test("a joint provider that gives up leaves the view moving but no light to blen
     hasOidn: false, denoiseHdr: () => false, prepareReconstruction: () => status, reconstruct: () => status,
   };
   const gbuffer = normalTarget();
-  const pass = new Reconstruction(renderer, {} as RenderGraph, native, () => ({} as GPUTexture), { denoiser: "dlss-rr" });
+  const options = { denoiser: "dlss-rr" } as const;
+  const pass = new Reconstruction(renderer, {} as RenderGraph, native, () => ({} as GPUTexture), options, planSampling(options));
   // Our own upscale needs a real device.
   Object.assign(pass, { upscale: { resolve() {}, dispose() {} } });
   const temporal = new TemporalFilter({} as GPUDevice, 12);
@@ -284,19 +286,19 @@ test("a joint provider that gives up leaves the view moving but no light to blen
   const params = ViewParams.create();
   const frame = () => {
     const stats = emptyStats();
-    const plan = pass.plan(camera, stats);
+    const plan = pass.plan(camera, stats), { denoiser } = plan.rays;
     pass.render(plan, camera, temporal, [], stats, () => {
-      stats.historyFrames = temporal.prepare(params, scene, camera, null, [], undefined, false, undefined, plan);
+      stats.historyFrames = temporal.prepare(params, scene, camera, null, signalsOf({ denoiser }), []);
       return gbuffer;
     }, false);
-    return [plan.joint, stats.historyFrames, params.hasHistory, stats.upscaler, temporal.hasPreviousView];
+    return [denoiser, stats.historyFrames, params.diffuseAge, params.reflectionAge, stats.upscaler, temporal.hasPreviousView];
   };
   frame();
-  assert.deepEqual(frame(), [true, 2, 1, "dlss-rr", true]);
+  assert.deepEqual(frame(), ["provider", 2, 0, 0, "dlss-rr", true]);
   status = { method: "temporal", reason: "lost", input: [320, 200] };
-  assert.deepEqual(frame(), [true, 3, 1, "temporal", true]);
-  assert.deepEqual(frame(), [false, 1, 0, "temporal", true]);
-  assert.deepEqual(frame(), [false, 2, 1, "temporal", true]);
+  assert.deepEqual(frame(), ["provider", 3, 0, 0, "temporal", true]);
+  assert.deepEqual(frame(), ["temporal", 4, 1, 1, "temporal", true]);
+  assert.deepEqual(frame(), ["temporal", 5, 2, 2, "temporal", true]);
   temporal.dispose();
   gbuffer.dispose();
   pass.dispose();
@@ -323,8 +325,8 @@ test("joint denoisers receive the shading lobe independently of geometry and mot
         return status;
       },
     };
-    const pass = new Reconstruction(renderer, {} as RenderGraph, native, t => t as unknown as GPUTexture,
-      { upscaler: "dlss", denoiser: method === "dlss" ? "dlss-rr" : method });
+    const options = { upscaler: "dlss", denoiser: joint ? method : "dlss-rr" } as const;
+    const pass = new Reconstruction(renderer, {} as RenderGraph, native, t => t as unknown as GPUTexture, options, planSampling(options));
     // The provider may negotiate ordinary upscaling after the scene was collected.
     assert.ok(pass.wantsMaterial);
     for (const [guide, albedo] of [[true, true], [false, true], [true, false], [false, false]]) {
@@ -333,10 +335,10 @@ test("joint denoisers receive the shading lobe independently of geometry and mot
       expected.push(target.texture);
       if (joint) expected.push(target.reflectionSurface, target.materialAlbedo);
       // The first compile sees the same provider as the first frame.
-      assert.equal(pass.plan(camera).joint, joint);
+      assert.equal(pass.plan(camera).rays.denoiser, joint ? "provider" : "temporal");
       const stats = emptyStats();
       const plan = pass.plan(camera, stats);
-      assert.equal(plan.joint, joint);
+      assert.equal(plan.rays.denoiser, joint ? "provider" : "temporal");
       pass.render(plan, camera, temporal, [], stats, () => target, false);
       target.dispose();
     }

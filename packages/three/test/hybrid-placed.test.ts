@@ -26,7 +26,7 @@ function buffers(t: TestContext) {
   return { device, words };
 }
 
-test("rest uploads without refit support leave the input range unknown", t => {
+test("vertices and placements are uploaded as they are", t => {
   const { device, words } = buffers(t);
   const g = new T.PlaneGeometry();
   const inputs = new DeformationInputs();
@@ -35,48 +35,12 @@ test("rest uploads without refit support leave the input range unknown", t => {
   const rest = inputs.rest(device, g, []);
   assert.equal(words[0], g.attributes.position.getX(0));
   assert.equal(inputs.bytes, rest.buffer.size);
-  assert.equal(rest.magnitude, Infinity);
-});
-
-test("instance uploads without refit support leave the input range unknown", t => {
-  const { device, words } = buffers(t);
-  const g = new T.PlaneGeometry();
   const mesh = new T.InstancedMesh(g, new T.MeshBasicMaterial(), 1);
   mesh.setMatrixAt(0, new T.Matrix4().makeTranslation(4, 0, 0));
-  const copies = new InstanceVertices(1, 0);
-  copies.update(device, mesh, g, []);
+  new InstanceVertices(1, 0).update(device, mesh, g, []);
   assert.equal(words[12], 4);
-  assert.equal(copies.magnitude, Infinity);
-  const packed = new InstanceVertices(1, 1);
-  packed.update(device, mesh, g, [new T.InstancedBufferAttribute(new Float32Array([12]), 1)]);
+  new InstanceVertices(1, 1).update(device, mesh, g, [new T.InstancedBufferAttribute(new Float32Array([12]), 1)]);
   assert.equal(words[16], 12);
-  assert.equal(packed.magnitude, Infinity);
-});
-
-test("refit input bounds cover the uploaded prefix and expire with the placement data", t => {
-  const { device } = buffers(t);
-  const g = new T.PlaneGeometry();
-  const mesh = new T.InstancedMesh(g, new T.MeshBasicMaterial(), 3);
-  const copies = new InstanceVertices(3, 0, true);
-  mesh.setMatrixAt(1, new T.Matrix4().makeTranslation(-8, 0, 0));
-  mesh.setMatrixAt(2, new T.Matrix4().makeTranslation(Infinity, 0, 0));
-  copies.update(device, mesh, g, [], 2);
-  assert.equal(copies.magnitude, 8);
-  copies.update(device, mesh, g, [], 3);
-  assert.equal(copies.magnitude, Infinity);
-  mesh.setMatrixAt(2, new T.Matrix4());
-  mesh.instanceMatrix.needsUpdate = true;
-  copies.update(device, mesh, g, [], 3);
-  assert.equal(copies.magnitude, 8);
-
-  const extra = new T.InstancedBufferAttribute(new Float32Array([1, 2, NaN]), 1);
-  const packed = new InstanceVertices(3, 1, true);
-  packed.update(device, mesh, g, [extra], 3);
-  assert.ok(Number.isNaN(packed.magnitude));
-  extra.setX(2, -9);
-  extra.needsUpdate = true;
-  packed.update(device, mesh, g, [extra], 3);
-  assert.equal(packed.magnitude, 9);
 });
 
 test("placed copies concatenate complete triangles and preserve coverage boundaries", t => {

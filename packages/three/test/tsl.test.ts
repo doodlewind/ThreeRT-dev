@@ -127,13 +127,14 @@ test("uniforms the function has no place for: the slot is left to the standard m
   assert.match(flat(r.code), /o\.roughness = m\.mp\[0\]\.x;/, "what the dropped slot took is given back: the next slot's uniform is the first parameter");
   assert.deepEqual(r.params(frame).slice(0, 2), [0.25, 0]);
 
-  const pair = [uniform(new THREE.Vector2(1, 2), "ivec2"), uniform(new THREE.Vector2(3, 4), "ivec2")];
+  const flags = uniform as unknown as (value: THREE.Vector2, type: string) => THREE.Node<"vec2">;
+  const pair = [flags(new THREE.Vector2(1, 2), "bvec2"), flags(new THREE.Vector2(3, 4), "bvec2")];
   const t = compileNodeMaterial(standard((m) => {
-    m.colorNode = vec4(vec2(pair[0]!.add(pair[1]!)), 0, 1);
+    m.colorNode = vec4(vec2(pair[0]!), vec2(pair[1]!));
     m.roughnessNode = float(0.5);
   }));
   assert.deepEqual(t.used, ["roughnessNode"]);
-  assert.deepEqual(t.dropped, [{ slot: "colorNode", needs: ["a uniform of type ivec2"], alternative: true }]);
+  assert.deepEqual(t.dropped, [{ slot: "colorNode", needs: ["a uniform of type bvec2"], alternative: true }]);
 });
 
 test("a slot that needs what a hit does not have is left to the standard material, and says what it needed", () => {

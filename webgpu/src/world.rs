@@ -642,7 +642,8 @@ pub struct PrimitiveDesc {
     pub object_id: u64,
     pub flags: PrimFlags,
     pub layers: u32,
-    pub rt_mask: u8,
+    /// The visibility mask in the low byte, then the faces, as in a row of `buildRayScene`.
+    pub rt_mask: u16,
     pub mesh: MeshId,
     pub material: MaterialId,
     pub group_order: f64,
@@ -729,7 +730,7 @@ struct PrimitiveSoA {
     object_id: Vec<u64>,
     flags: Vec<PrimFlags>,
     layers: Vec<u32>,
-    rt_mask: Vec<u8>,
+    rt_mask: Vec<u16>,
     mesh: Vec<MeshId>,
     material: Vec<MaterialId>,
     group_order: Vec<f64>,
@@ -899,7 +900,7 @@ impl RayChanges {
 #[cfg(feature = "ray-query")]
 pub(crate) struct RayBatch<'a> {
     pub mesh: &'a MeshRecord,
-    pub mask: u8,
+    pub mask: u16,
     pub slots: &'a [u32],
     pub records: &'a [GpuInstance],
     pub moved: &'a [u32],

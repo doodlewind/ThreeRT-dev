@@ -2,7 +2,7 @@
 // and two exact base-2048 digits to one RGBA16F attachment. The sign of
 // the high digit distinguishes packed copies from individual rows.
 import * as THREE from "three/webgpu";
-import { instanceIndex, uniform, vec4 } from "three/tsl";
+import { Fn, batchIndirectIndex, instanceIndex, uniform, vec4 } from "three/tsl";
 import { packNormal, packReceiver, unpackReceiver, zeroReflection } from "./receiver.ts";
 import { Rows } from "../graph/rows.ts";
 import type { NativeWorld } from "../../three-compat.ts";
@@ -20,6 +20,13 @@ fn frameLimit(pos: vec3f) -> u32 {
   return params.historyLimit;
 }
 `;
+
+type Bounded = Pick<THREE.BufferGeometry, "boundingSphere"> & { computeBoundingSphere?(): void };
+/** A copy with a shape of its own in the geometry it shares with others (`BatchedObjects`). */
+export interface OwnShape extends Bounded {
+  /** Of what stands in the place of this copy. Another one starts its history over. */
+  revision: number;
+}
 
 // Tight world bounds for rigid motion. Fold nearby parts of a rigid
 // assembly together before using a slot. Unbounded geometry only raises
@@ -49,9 +56,9 @@ class MotionRegions {
     (this.items[this.count++] ??= new THREE.Sphere()).copy(s);
   }
 
-  moved(g: THREE.BufferGeometry, from: THREE.Matrix4, to: THREE.Matrix4) {
+  moved(g: Bounded, from: THREE.Matrix4, to: THREE.Matrix4) {
     if (this.incomplete) return;
-    if (!g.boundingSphere) g.computeBoundingSphere();
+    if (!g.boundingSphere) g.computeBoundingSphere?.();
     const bounds = g.boundingSphere;
     if (!bounds) { this.incomplete = true; return; }
     const old = this.first.copy(bounds).applyMatrix4(from);
@@ -65,8 +72,8 @@ class MotionRegions {
   }
 
   /** Transform bounding sphere directly by affine row-major 3×4 matrices. */
-  moved3x4(g: THREE.BufferGeometry, from: Float32Array, fromOff: number, to: Float32Array, toOff: number) {
-    if (!g.boundingSphere) g.computeBoundingSphere();
+  moved3x4(g: Bounded, from: Float32Array, fromOff: number, to: Float32Array, toOff: number) {
+    if (!g.boundingSphere) g.computeBoundingSphere?.();
     const bounds = g.boundingSphere;
     if (!bounds) { this.incomplete = true; return; }
     const cx = bounds.center.x, cy = bounds.center.y, cz = bounds.center.z, r = bounds.radius * 1.5;
@@ -258,6 +265,10 @@ class Appearance extends HistoryInputs {
   }
 }
 
+/** The number of the copy a pixel is on. The draws of a BatchedMesh are in another order for every camera. */
+const copyIndex = Fn((_: [], { object }: THREE.NodeBuilder) =>
+  ((object as THREE.BatchedMesh).isBatchedMesh ? batchIndirectIndex : instanceIndex).toFloat());
+
 const byte = (x: number) => Math.round(Math.max(0, Math.min(1, x)) * 255);
 
 function colorMorphs(mesh: THREE.InstancedMesh, material: THREE.Material) {
@@ -381,6 +392,9 @@ export class MotionTable {
     return batch;
   }
 
+  /** The camera draws the rows of `batch` with this object. */
+  drawnBy(object: THREE.Object3D, batch: MotionBatch) { this.objects.set(object, batch); }
+
   retain(batch: MotionBatch, instance: number) {
     const { flat } = batch;
     if (flat) {
@@ -486,11 +500,11 @@ export class MotionTable {
   /** Its copies are records again. None of them knows where it was. */
   private unpack(batch: MotionBatch) { batch.flat = undefined; }
 
-  add(mesh: THREE.Mesh, batch: MotionBatch, instance: number, world: THREE.Matrix4, g = mesh.geometry, material?: THREE.Material, positionVersion?: number) {
+  add(mesh: THREE.Mesh, batch: MotionBatch, instance: number, world: THREE.Matrix4, g = mesh.geometry, material?: THREE.Material, positionVersion?: number, own?: OwnShape) {
     const m = (material ?? mesh.material) as THREE.MeshStandardMaterial;
     const p = g.getAttribute("position") as THREE.BufferAttribute;
-    const idx = g.index?.version ?? 0;
-    const revision = positionVersion ?? p.version;
+    const idx = own ? 0 : g.index?.version ?? 0;
+    const revision = own?.revision ?? positionVersion ?? p.version;
     if (batch.flat) this.unpack(batch);
     let old = batch.instances[instance];
     const previous = old ? Math.abs(batch.frames ? batch.frames[instance] : batch.frame) : -1;
@@ -540,7 +554,7 @@ export class MotionTable {
     old.moved = !!valid && !matrix.equals(world);
     if (old.moved) {
       this.moving += batch.copies;
-      if (batch.copies === 1) this.bounds.moved(g, matrix, world);
+      if (batch.copies === 1) this.bounds.moved(own ?? g, matrix, world);
       else this.bounds.incomplete = true;
       this.transform.copy(world).invert().premultiply(matrix);
     } else this.transform.identity();
@@ -584,12 +598,12 @@ export class MotionTable {
     colorChanged: boolean,
     g = mesh.geometry,
     material?: THREE.Material,
-    positionVersion?: number
+    own?: OwnShape
   ) {
     const m = (material ?? mesh.material) as THREE.MeshStandardMaterial;
     const p = g.getAttribute("position") as THREE.BufferAttribute;
-    const idx = g.index?.version ?? 0;
-    const revision = positionVersion ?? p.version;
+    const idx = own ? 0 : g.index?.version ?? 0;
+    const revision = own?.revision ?? p.version;
     if (batch.flat) this.unpack(batch);
     let old = batch.instances[instance];
     const previous = old ? Math.abs(batch.frames ? batch.frames[instance] : batch.frame) : -1;
@@ -619,7 +633,7 @@ export class MotionTable {
     old.moved = valid && movedHint;
     if (old.moved) {
       this.moving += batch.copies;
-      if (batch.copies === 1) this.bounds.moved3x4(g, prevWorlds, prevOff, world3x4, worldOff);
+      if (batch.copies === 1) this.bounds.moved3x4(own ?? g, prevWorlds, prevOff, world3x4, worldOff);
       else this.bounds.incomplete = true;
     }
     if (!valid && previous !== this.frame) {
@@ -708,7 +722,7 @@ export class MotionTable {
 
   pack(n: THREE.Node<"vec3">, material?: THREE.Material, row?: THREE.Node<"float">) {
     const index = row ?? uniform(0).onObjectUpdate(({ object }) =>
-      this.prepassOffset(object!, material)).add(instanceIndex.toFloat());
+      this.prepassOffset(object!, material)).add(copyIndex());
     const oct = packNormal(n);
     // Binary16 represents every integer from -2048 through 2048 exactly.
     const high = index.div(2048).floor();

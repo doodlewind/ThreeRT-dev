@@ -24,6 +24,7 @@ import { volumeCapacity, type ViewParams } from "../view/view.ts";
 import type { RenderGraph, Resources } from "../graph/graph.ts";
 import { compileVolume, volumeShape } from "../materials/volumes.ts";
 import { inputsWGSL, storageWGSL, surfaceMapMask } from "../materials/inputs.ts";
+import type { ObjectColors } from "../scene/batched.ts";
 import type { ParticleBatch } from "../scene/particles.ts";
 import { ownsEnvironment, skyRatio, tracedSky } from "../view/receiver.ts";
 import { HitNormals } from "../scene/normals.ts";
@@ -143,6 +144,8 @@ export class BounceMaterials {
   private solidCoverage = false;
   private spatialCoverage = false;
   private customBlending = false;
+  /** The colours of a batch count as opacity too. Without one, the shaders are as if there were none. */
+  fades = false;
   private readonly seen = new Map<object,MaterialInfo>();
   /** For rays that shade what they hit. */
   private readonly lightLists?: LightLists;
@@ -203,6 +206,7 @@ export class BounceMaterials {
   private sceneLit = 0;
 
   private readonly renderer: THREE.WebGPURenderer;
+  private readonly float32Filterable: boolean;
 
   constructor(renderer: THREE.WebGPURenderer, device: GPUDevice, get: (t: THREE.Texture) => GPUTexture,
       mode: ReflectionMode = "hardware", counters = false, visibilityOnly = false, previous?: BounceMaterials) {
@@ -219,6 +223,7 @@ export class BounceMaterials {
       this.shaderKey = previous.shaderKey;
     }
     this.renderer = renderer;
+    this.float32Filterable = device.features?.has("float32-filterable");
     this.functions = new SurfacePrograms(previous?.functions);
     this.visibilityOnly = previous?.visibilityOnly ?? visibilityOnly;
     this.lightWriter = previous?.lightWriter ?? new LightWriter();
@@ -257,7 +262,7 @@ export class BounceMaterials {
     this.coverageSlots.clear();
     this.coveragePrograms.clear();
     this.discards.clear();
-    this.solidCoverage = this.spatialCoverage = this.customBlending = false;
+    this.solidCoverage = this.spatialCoverage = this.customBlending = this.fades = false;
     this.volumeSlots.clear();
     this.volumeRows = 0;
     this.seen.clear();
@@ -462,7 +467,7 @@ export class BounceMaterials {
       try {
         const attribute = resolver(geometry,count,entry.reads);
         const mesh = (trait: MeshTrait) => entry.mesh[trait] ??= hasTrait(object, trait);
-        const result = entry.result = compileNodeMaterial(mat, { hybrid: { attribute, mesh, ...hitOptions(mat,this.visibilityOnly) } });
+        const result = entry.result = compileNodeMaterial(mat, { hybrid: { attribute, mesh, float32Filterable: this.float32Filterable, ...hitOptions(mat,this.visibilityOnly) } });
         if (result.perObject) entry.objectKeys = new WeakMap();
         if (result.hybridSurface) entry.fn = result;
         else if ((!result.vertex && !result.shadowVertex) || result.surface || result.dropped.length) entry.failure = result.surface ? "unsupported hit attributes" : "no supported surface slot";
@@ -555,7 +560,7 @@ export class BounceMaterials {
         // drop slots using that texture. Retry the full program next frame.
         if (entry.reduced?.mask !== mask) {
           const unavailable = new Set(fn.textures.filter((_, i) => !maps[i]));
-          entry.reduced = { mask, fn: compileNodeMaterial(mat, { hybrid: { unavailable, ...hitOptions(mat,this.visibilityOnly), attribute: resolver(geometry,drawInstances(object),entry.reads), mesh: trait => hasTrait(object, trait) } }) }
+          entry.reduced = { mask, fn: compileNodeMaterial(mat, { hybrid: { unavailable, float32Filterable: this.float32Filterable, ...hitOptions(mat,this.visibilityOnly), attribute: resolver(geometry,drawInstances(object),entry.reads), mesh: trait => hasTrait(object, trait) } }) }
         }
         fn = entry.reduced.fn.hybridSurface && !this.functions.refused.has(entry.reduced.fn.name) ? entry.reduced.fn : undefined;
       }
@@ -898,9 +903,11 @@ export class BounceMaterials {
       row[rgb] *= tint.getX(index);
       row[rgb + 1] *= tint.getY(index);
       row[rgb + 2] *= tint.getZ(index);
-      // Unlit point quads have no dielectric IOR. Preserve vertex alpha
-      // beside the per-instance RGB without duplicating their material.
-      if (tint.itemSize === 4 && rgb === 4 && row[18] >= 2) row[19] = -1-tint.getW(index);
+      // How opaque a point or an object of a batch is stands with the index of refraction (`instanceOpacity`), so
+      // the material needs no copy. A point is unlit and has no such index.
+      const alpha = tint.itemSize === 4 && rgb === 4 && row[18] >= 2 ? tint.getW(index) : (tint as ObjectColors).alphas?.[index] ?? 1;
+      if (alpha !== 1 && row[18] >= 0)
+        row[19] = rgb ? -1 - alpha : -4 * Math.round(1023 * THREE.MathUtils.clamp(alpha, 0, 1)) - THREE.MathUtils.clamp(row[19], 1, 3.9);
     }
     if (group) this.groups.set(this.parts++, row);
     else this.rows.set(slot, row);
@@ -1010,7 +1017,7 @@ export class BounceMaterials {
       const sorted = Array.from(this.volumeSlots).sort((a,b)=>a-b);
       for (let i = 0; i < sorted.length; i++) layout += "," + sorted[i];
     }
-    layout += `,mask,${this.customBlending},${this.spatialCoverage},${this.solidCoverage},${!!this.coverageSlots.size},${this.coverageSlots.has(0)},light`;
+    layout += `,mask,${this.fades},${this.customBlending},${this.spatialCoverage},${this.solidCoverage},${!!this.coverageSlots.size},${this.coverageSlots.has(0)},light`;
     if (this.lightSlots.size === 1) {
       for (const s of this.lightSlots) layout += "," + s;
     } else if (this.lightSlots.size > 1) {
@@ -1031,9 +1038,9 @@ export class BounceMaterials {
     this.shaderKey = Number(this.visibilityOnly) + "|" + this.reflectionKey + "|" + variant + "|" + coverageKey;
     this.dispatch = new SurfaceDispatch(layout, this.functions, this.coverageSlots);
     const { functions, physicalFlags } = this;
-    const tables = tablesWGSL(textures.bindings, !!textures.packed, textures.cubes, textures.volumeLevels, !!corners.bytes, groups, !!attributes.bytes, this.channels);
+    const tables = tablesWGSL(textures.bindings, !!textures.packed, textures.cubes, textures.volumeLevels, !!corners.bytes, groups, !!attributes.bytes, this.channels, this.fades);
     const inputs = (programs: { helpers: string }[]) => storageWGSL(this.storage.length) + inputsWGSL(
-      programs.map(fn => fn.helpers).join("\n"), !!corners.bytes, physicalFlags, !!attributes.bytes, this.particles, this.mapFlags);
+      programs.map(fn => fn.helpers).join("\n"), !!corners.bytes, physicalFlags, !!attributes.bytes, this.particles, this.mapFlags, this.fades);
     const masked = Array.from(functions.programs).filter(fn => this.coverageSlots.has(fn.slot));
     const custom = this.coverageSlots.size > 0;
     // Tinted shadows consume RGB too. The visibility-only entry has no
@@ -1041,14 +1048,14 @@ export class BounceMaterials {
     const alphaOnly = !this.tintedShadows && !this.visibilityOnly;
     const test = this.candidates ? (custom ? shadeWGSL("candidateSurface",functions.cases(false,this.coverageSlots,alphaOnly)) : "") +
       coverageWGSL({corners:!!corners.bytes, layers:this.layers || this.tintedShadows, custom, particles:this.particles,
-        solidCoverage:this.solidCoverage, spatial:this.spatialCoverage, customBlending:this.customBlending}) : "";
+        solidCoverage:this.solidCoverage, spatial:this.spatialCoverage, customBlending:this.customBlending, fades:this.fades}) : "";
     this.coverage = test && tables + (custom || this.particles ? inputs(masked) : "") + test;
     if (this.visibilityOnly) return;
     const path: PathLayout = {
       surfaces: functions.cases(false), decalSurfaces: functions.cases(true), volumes: functions.cases(false,this.volumeSlots),
       lights: functions.cases(false,this.lightSlots), directs: physicalFlags & directLighting ? functions.directCases() : "", outputs: functions.outputCases(),
       reflection: this.reflection, candidates: this.candidates, solidCandidates: this.solidCandidates,
-      decals: this.decals, layers: this.layers, soft: this.soft, physicalFlags, sceneFog: this.media.fog, localMedia: mediumLayout,
+      decals: this.decals, layers: this.layers, soft: this.soft, fades: this.fades, physicalFlags, sceneFog: this.media.fog, localMedia: mediumLayout,
       finiteLightSpecular: this.lightWriter.finiteLightSpecular, sharesRadiance: this.sharesRadiance, bounces: diffuseBounces, reflected,
     };
     const surfaces = tables + inputs(Array.from(functions.programs)) + test;

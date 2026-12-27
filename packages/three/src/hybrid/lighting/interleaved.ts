@@ -37,7 +37,8 @@ export class InterleavedRays implements Feature {
   }
 
   wanted() { return true; }
-  allowed({ history, sky }: FeatureView) { return history && (this.alone || (!!this.sky && sky)); }
+  /** Every frame needs the other pixels from the history. */
+  allowed({ denoiser, sky }: FeatureView) { return denoiser === "temporal" && (this.alone || (!!this.sky && sky)); }
 
   /** The passes, and what the resolve reads of them. */
   record(view: ViewRecording, resources: Resources): Resources {

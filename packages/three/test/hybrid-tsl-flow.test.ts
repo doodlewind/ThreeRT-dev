@@ -204,12 +204,12 @@ test("vertex texture reads distinguish texel loads, filtered reads and built-in 
   };
   m.positionNode = positionLocal.add(texel);
   const load = compile();
-  assert.deepEqual(load.textures, [a]);
+  assert.deepEqual(load.resources!.map(r => r.node.value), [a, a]);
   assert.doesNotMatch(load.code, /vertexSampler/);
   assert.equal(load.inputs.uv, false);
   m.positionNode = positionLocal.add(texel).add(texture(b, uv()).rgb);
   const mixed = compile();
-  assert.deepEqual(mixed.textures, [a, b]);
+  assert.deepEqual(mixed.resources!.map(r => r.node.value), [a, a, b, b]);
   assert.match(mixed.code, /vertexSampler1/);
   assert.doesNotMatch(mixed.code, /vertexSampler0/);
   assert.equal(mixed.inputs.uv, true);

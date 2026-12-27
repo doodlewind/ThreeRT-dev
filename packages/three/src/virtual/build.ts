@@ -182,10 +182,11 @@ function morton(x: number, y: number, z: number) {
 }
 
 /**
- * About GROUP clusters each: those that share the most vertices, and among loose pieces those next to each other. A group
- * is decided about as one, by its nearest point, so it has to be compact: one that reaches down a street is always near.
+ * About GROUP clusters each: those that share the most vertices, then the nearest for parts that touch nothing. Of `loose`
+ * pieces, as the stones of a street, those next to each other count as well, and a group stays compact: it is decided
+ * about as one, by its nearest point, and one that reaches down the street is always near.
  */
-function groups(clusters: Cluster[], place: Uint32Array): number[][] {
+function groups(clusters: Cluster[], place: Uint32Array, loose: boolean): number[][] {
   const n = clusters.length;
   if (n <= GROUP) return [clusters.map((_, i) => i)];
   const lists = new Map<number, number[]>();
@@ -208,7 +209,7 @@ function groups(clusters: Cluster[], place: Uint32Array): number[][] {
   // Those around a cluster, whether they touch it or not.
   const usual = clusters.map(({ bounds }) => bounds.radius).sort((a, b) => a - b)[n >> 1] || 1, side = 3 * usual, cells = new Map<number, number[]>();
   const wide = [0, 1, 2].map(k => Math.floor((hi[k] - lo[k]) / side) + 3), cell = (c: number, x: number, y: number, z: number) => Math.floor((at[4 * c] - lo[0]) / side) + 1 + x + wide[0] * (Math.floor((at[4 * c + 1] - lo[1]) / side) + 1 + y + wide[1] * (Math.floor((at[4 * c + 2] - lo[2]) / side) + 1 + z));
-  for (let c = 0; c < n; c++) { const key = cell(c, 0, 0, 0), l = cells.get(key); if (l) l.push(c); else cells.set(key, [c]); }
+  if (loose) for (let c = 0; c < n; c++) { const key = cell(c, 0, 0, 0), l = cells.get(key); if (l) l.push(c); else cells.set(key, [c]); }
   const around = (c: number) => {
     const out: number[] = [];
     for (let x = -1; x < 2; x++) for (let y = -1; y < 2; y++) for (let z = -1; z < 2; z++) for (const o of cells.get(cell(c, x, y, z)) ?? []) if (o !== c) out.push(o);
@@ -227,14 +228,14 @@ function groups(clusters: Cluster[], place: Uint32Array): number[][] {
     const add = (c: number) => {
       for (const [k, w] of near[c]) if (owner[k] < 0) weight.set(k, (weight.get(k) ?? 0) + w);
       // As much as one vertex in common where they are at the same place.
-      for (const k of around(c)) if (owner[k] < 0) { const d = between(c, k), r = at[4 * c + 3] + at[4 * k + 3]; if (d < r) weight.set(k, (weight.get(k) ?? 0) + 1 - d / r); }
+      if (loose) for (const k of around(c)) if (owner[k] < 0) { const d = between(c, k), r = at[4 * c + 3] + at[4 * k + 3]; if (d < r) weight.set(k, (weight.get(k) ?? 0) + 1 - d / r); }
     };
     add(seed);
     while (group.length < GROUP) {
       let best = -1, top = 0;
-      // Compact: a neighbour counts for less the further it is from the middle of what the group will cover.
+      // A neighbour counts for less the further it is from the middle of what the group will cover.
       for (const [k, w] of weight) if (owner[k] < 0) {
-        const d = Math.hypot(at[4 * k] - middle[0], at[4 * k + 1] - middle[1], at[4 * k + 2] - middle[2]) / (2 * size || 1), score = w / (1 + d * d);
+        const d = Math.hypot(at[4 * k] - middle[0], at[4 * k + 1] - middle[1], at[4 * k + 2] - middle[2]) / (2 * size || 1), score = loose ? w / (1 + d * d) : w;
         if (score > top) { best = k; top = score; }
       }
       if (best < 0) {
@@ -248,7 +249,7 @@ function groups(clusters: Cluster[], place: Uint32Array): number[][] {
           if (q < d) { d = q; best = c; }
         }
         // What is left lies elsewhere. A few that stand alone have to go together all the same, or nothing gets fewer.
-        if (best < 0 || (group.length >= GROUP / 4 && d > 8 * size)) break;
+        if (best < 0 || (loose && group.length >= GROUP / 4 && d > 8 * size)) break;
       }
       owner[best] = out.length; weight.delete(best); group.push(best); add(best);
       for (let k = 0; k < 3; k++) middle[k] += (at[4 * best + k] - middle[k]) / group.length;
@@ -256,7 +257,8 @@ function groups(clusters: Cluster[], place: Uint32Array): number[][] {
     }
     out.push(group);
   }
-  // One or two clusters have nothing to halve. The nearest group takes them.
+  // A last group of one or two clusters has nothing to halve. The one before takes them, or of loose pieces the nearest.
+  if (!loose) { if (out.length > 1 && out[out.length - 1].length < GROUP / 4) out[out.length - 2].push(...out.pop()!); return out; }
   for (let g = 0; g < out.length; g++) if (out[g].length < GROUP / 4) for (const c of out[g].splice(0)) {
     let best = -1, d = Infinity;
     for (const k of [...near[c].keys(), ...around(c)]) if (owner[k] !== g && out[owner[k]].length && out[owner[k]].length < GROUP * 1.5) { const q = between(c, k); if (q < d) { d = q; best = owner[k]; } }
@@ -474,7 +476,7 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
   const lengths: number[] = []; for (let t = 0; t < index.length; t += 3 * Math.max(1, Math.floor(index.length / 30000))) { const a = index[t] * 3, b = index[t + 1] * 3; lengths.push(Math.hypot(position[a] - position[b], position[a + 1] - position[b + 1], position[a + 2] - position[b + 2])); }
   let limit = Math.max(lengths.sort((a, b) => a - b)[lengths.length >> 1] * START, base * 0.5, radius * 1e-6);
   for (let level = 0, most = options.levels ?? 64; level < most && current.length > 1; level++) {
-    const sets = groups(current, place);
+    const sets = groups(current, place, joints !== undefined);
     if (places > owner.length) { owner = new Int32Array(places * 2); locked = new Uint8Array(places * 2); }
     owner.fill(-1); locked.fill(0);
     sets.forEach((set, g) => { for (const c of set) for (const v of current[c].triangles) { const p = place[v]; if (owner[p] === -1) owner[p] = g; else if (owner[p] !== g) locked[p] = 1; } });
@@ -653,7 +655,7 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
     if (!progress && limit > radius * 8) break;
     limit *= GROWTH;
   }
-  all.push(...current);
+  for (const c of current) all.push(c);
   return { clusters: all, position, normal, uv: chart, source: like, frame: { lo, hi, center, radius, base } };
 }
 
@@ -695,7 +697,9 @@ function crowd(input: MeshData, options: BuildOptions, share: number): Dag {
   const size = area > 0 ? parts.reduce((s, p) => s + p.radius * 2 * p.area, 0) / area : parts.reduce((s, p) => s + p.radius * 2, 0) / parts.length;
   for (const p of parts) p.key = morton((p.center[0] - lo[0]) / extent, (p.center[1] - lo[1]) / extent, (p.center[2] - lo[2]) / extent);
   const center: [number, number, number] = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2];
-  const radius = parts.reduce((r, p) => Math.max(r, Math.hypot(p.center[0] - center[0], p.center[1] - center[1], p.center[2] - center[2]) + p.radius), 0);
+  // One by one: an engine takes no more than some 125,000 arguments in a call.
+  let radius = 0;
+  for (const p of parts) radius = Math.max(radius, Math.hypot(p.center[0] - center[0], p.center[1] - center[1], p.center[2] - center[2]) + p.radius);
   const largest: Sphere = [...center, radius * 2];
   type Group = Cluster & { parts: Part[] };
   const clusters = (list: Part[], level: number, error: number, sphere?: Sphere): Group[] => {

@@ -48,3 +48,24 @@ for(const frame of [10,11]){
   }
 }
 console.log("Verified metering, adaptation, isolated highlights, local limits and a reversing edge in",app);
+
+// A grey wall in bluish light, alone and beside a red shop front, on the way
+// back to neutral light, and with a cast beyond the limit: the gains of red
+// and blue, in stops between them.
+const second=mkdtempSync(join(dir,"balance-"));
+run(process.execPath,["tools/build.ts","--renderer","hybrid","--js-only","--entry",
+  "webgpu/tests/entries/white-balance.ts","--out",second],root);
+writeFileSync(join(second,"test.js"),"globalThis.whiteBalanceTest="+JSON.stringify(second.replaceAll("\\","/"))+";\n"+
+  readFileSync(join(second,"sample.js"),"utf8"));
+run(host,["--live","--runtime","runtime.js","--script","test.js","--frames","5","--size","128x72","--timeout","150"],second);
+const casts=Array.from({length:5},(_,i)=>{
+  const picture=PNG.sync.read(readFileSync(join(second,i+".png")));
+  const at=4*(36*picture.width+64),[red,green,blue]=[0,1,2].map(c=>decode(picture.data[at+c])*4);
+  assert.ok(Math.abs(green-1)<.02,"Green keeps its exposure at frame "+i+": "+green);
+  assert.ok(Math.abs(Math.log2(red*blue))<.05,"Red and blue share the correction at frame "+i);
+  return Math.log2(red/blue);
+});
+console.log("White balance in stops",casts.map(c=>c.toFixed(3)).join(" "));
+for(const [i,wanted] of [.375,.375,.375,.1875,.5].entries())
+  assert.ok(Math.abs(casts[i]-wanted)<.04,"Correction at frame "+i+" was "+casts[i]);
+console.log("Verified the cast, a sign that does not count, adaptation and the limit in",second);

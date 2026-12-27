@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import * as TSL from 'three/tsl';
 import { installDrawingPipeline } from '../../webgpu/js/admission.ts';
-import { createExposureMeter, createMotionResolve, enableHybridRayTracing, type RayTracingOptions } from '../../packages/three/src/hybrid.ts';
+import { createExposureMeter, createMotionResolve, createWhiteBalance, enableHybridRayTracing, type RayTracingOptions } from '../../packages/three/src/hybrid.ts';
 import {hybridLaunchOptions} from './policy.ts';
 import {readPackageHybrid} from '../catalog/hybrid-package.ts';
 import {simplifyCharacters} from './characters.ts';
@@ -63,6 +63,7 @@ class WebGPURenderer extends THREE.WebGPURenderer {
   rayTracing:ReturnType<typeof enableHybridRayTracing>|undefined;
   readonly createExposureMeter=createExposureMeter;
   readonly createMotionResolve=createMotionResolve;
+  readonly createWhiteBalance=createWhiteBalance;
   get rayTracingEnabled(){return this.rayTracing?.enabled??false;}
   getHybridStats(){return this.rayTracing?.stats??null;}
   reserveGpuTime(milliseconds:number){this.rayTracing?.reserveGpuTime(milliseconds);}

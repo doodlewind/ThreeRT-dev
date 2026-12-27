@@ -37,8 +37,10 @@ export const ViewParams = struct("ViewParams", {
   phase: u32,
   /** In frames. Zero without any motion. */
   historyLimit: u32,
-  /** Whether light adds up here. A reconstruction can do it in its own place. */
+  /** Whether the light of the rays adds up here. A reconstruction can do it in its own place. */
   accumulates: u32,
+  /** The same for the light of the probes, which adds up here in any case. */
+  probesAccumulate: u32,
   hasPreviousView: u32,
   /** Whether light of the last frame is still valid. */
   hasHistory: u32,

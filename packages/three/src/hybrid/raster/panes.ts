@@ -49,9 +49,9 @@ export class PaneReflections implements Feature {
   wanted({ glass }: FeatureScene) { return glass; }
   allowed() { return true; }
 
-  /** A joint provider knows only the solid surfaces. The two textures are those that the materials always leave free. */
-  reserve({ joint, limits, outputs, textures, guides }: FeatureScene) {
-    return !joint && limits.maxStorageTexturesPerShaderStage > outputs && textures.reserveGuides(guides);
+  /** The two textures are those that the materials always leave free. */
+  reserve({ limits, outputs, textures, guides }: FeatureScene) {
+    return limits.maxStorageTexturesPerShaderStage > outputs && textures.reserveGuides(guides);
   }
 
   /** Changes the target and the outputs of the renderer, which the caller puts back. */

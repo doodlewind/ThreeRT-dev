@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
 import { lights } from "three/tsl";
-import { directPlan } from "../src/hybrid/view/frame-plan.ts";
 import { LightLists } from "../src/hybrid/lights/light-lists.ts";
 import { LightWriter } from "../src/hybrid/lights/lights.ts";
 import { TemporalFilter } from "../src/hybrid/lighting/temporal.ts";
-import type { SignalSources } from "../src/hybrid/view/program.ts";
+import type { SignalPlan } from "../src/hybrid/view/signals.ts";
 import { ViewParams } from "../src/hybrid/view/view.ts";
+import { signalsOf } from "./view-program.ts";
 
 test("a light that changes takes no history from the others", () => {
   const filter = new TemporalFilter({} as GPUDevice, 3);
@@ -16,7 +16,7 @@ test("a light that changes takes no history from the others", () => {
   const panel = new T.RectAreaLight(0xffffff, 5, 2, 1), post = new T.Group().add(bulb);
   const shown = [sun, spot, bulb], all: T.Light[] = [...shown, panel];
   // How many frames of light there are, whether the filter looks for a change, and the history of the three shadows.
-  const frame = () => [filter.prepare(p, scene, camera, null, shown, all), p.lightChanged, ...p.shadowHistory.subarray(0, 3)];
+  const frame = () => [filter.prepare(p, scene, camera, null, signalsOf(), shown, all), p.lightChanged, ...p.shadowHistory.subarray(0, 3)];
   const after = (edit: () => void) => {
     edit();
     const row = frame();
@@ -52,7 +52,7 @@ test("a light that changes takes no history from the others", () => {
 test("a lamp that keeps moving gathers its shadow anew, and goes on when it stands", () => {
   const filter = new TemporalFilter({} as GPUDevice, 12);
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(), p = ViewParams.create(), lamps = [new T.PointLight(), new T.PointLight()];
-  const frame = () => { filter.prepare(p, scene, camera, null, lamps); return [...p.shadowHistory.subarray(0, 2)]; };
+  const frame = () => { filter.prepare(p, scene, camera, null, signalsOf(), lamps); return [...p.shadowHistory.subarray(0, 2)]; };
   frame();
   for (let i = 0; i < 5; i++) {
     lamps[0].position.x += 0.01;
@@ -65,7 +65,7 @@ test("a lamp that keeps moving gathers its shadow anew, and goes on when it stan
 test("the shadow of a lamp that only a material has starts over when it moves", () => {
   const filter = new TemporalFilter({} as GPUDevice, 12);
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(), p = ViewParams.create(), shared = new T.PointLight(), own = new T.PointLight();
-  const frame = () => { filter.prepare(p, scene, camera, null, [shared, own], [shared]); return [...p.shadowHistory.subarray(0, 2)]; };
+  const frame = () => { filter.prepare(p, scene, camera, null, signalsOf(), [shared, own], [shared]); return [...p.shadowHistory.subarray(0, 2)]; };
   for (let i = 0; i < 4; i++) frame();
   own.position.x = 1;
   assert.deepEqual(frame(), [1, 0]);
@@ -127,7 +127,7 @@ test("a new lamp takes only the history of its own place, a camera cut takes the
     selected.forEach((light,i) => {
       writer.write(light,p.lights[i]);
     });
-    return [filter.prepare(p,scene,camera,null,selected,all), ...p.shadowHistory.subarray(0, 3), p.hasPreviousView];
+    return [filter.prepare(p,scene,camera,null,signalsOf(),selected,all), ...p.shadowHistory.subarray(0, 3), p.hasPreviousView];
   }
   assert.deepEqual(frame(sun,spot,bulb), [1,0,0,0,0]);
   assert.deepEqual(frame(sun,spot,bulb), [2,1,1,1,1]);
@@ -146,9 +146,9 @@ test("the shadow of every light has a history of its own", () => {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera();
   const lamps = [1,2,3,4,5,6].map(() => new T.PointLight()), other = new T.PointLight();
   const p = ViewParams.create(), writer = filter.lighting.writer = new LightWriter();
-  const frame = (lights: T.PointLight[], slots = 7) => {
+  const frame = (lights: T.PointLight[], lightSlots = 7) => {
     for (const [i, light] of lights.entries()) writer.write(light, p.lights[i]);
-    filter.prepare(p, scene, camera, null, lights, [...lamps, other], false, undefined, directPlan, { occlusion: "rays" }, slots);
+    filter.prepare(p, scene, camera, null, signalsOf({ occlusion: true, lightSlots }, false), lights, [...lamps, other]);
     return [p.occlusionHistory, ...p.shadowHistory.subarray(0, 7)];
   };
   assert.deepEqual(frame(lamps), [0, 0,0,0,0,0,0,0]);
@@ -166,36 +166,42 @@ test("a signal that is made in another way starts over alone", () => {
   const filter = new TemporalFilter({} as GPUDevice, 3);
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(), sun = new T.DirectionalLight();
   const p = ViewParams.create();
-  const frame = (sources: SignalSources, plan = directPlan) => {
-    const frames = filter.prepare(p, scene, camera, null, [sun], undefined, false, undefined, plan, sources);
+  const frame = (signals: SignalPlan) => {
+    const frames = filter.prepare(p, scene, camera, null, signals, [sun]);
     return [frames, p.shadowHistory[0], p.occlusionHistory, p.diffuseAge, p.reflectionAge];
   };
-  const rays = { occlusion: "rays", diffuse: "rays", reflections: "rays" }, probes = { ...rays, diffuse: "probes" };
+  const occlusion = true, sparse = { occlusion: false, interleavedAO: true }, denoiser = "provider";
+  const rays = signalsOf({ occlusion }), probes = signalsOf({ occlusion, screenProbes: true });
   assert.deepEqual(frame(rays), [1, 0, 0, 1, 1]);
   // Every surface is as new as its light. Nothing else has to hold the history back.
   assert.deepEqual(frame(rays), [2, 1, 1, 4, 4]);
-  assert.deepEqual(frame(probes), [3, 1, 1, 1, 4]);
-  assert.deepEqual(frame(probes), [3, 1, 1, 2, 4]);
-  assert.deepEqual(frame({ ...probes, occlusion: "sparse rays" }), [3, 1, 0, 3, 4]);
-  assert.deepEqual(frame({ occlusion: "sparse rays" }), [3, 1, 0.5, 0, 0]);
-  assert.deepEqual(frame({ ...rays, occlusion: "sparse rays" }), [3, 1, Math.fround(2 / 3), 1, 1]);
-  // A provider takes all of the light away, and nothing is left when it returns.
-  assert.deepEqual(frame(rays, { ...directPlan, joint: true }).slice(3), [0, 0]);
-  assert.equal(p.accumulates, 0);
-  assert.deepEqual(frame(rays), [1, 0, 0, 1, 1]);
+  assert.deepEqual(frame(probes), [3, 1, 1, 1, 1]);
+  assert.deepEqual(frame(probes), [3, 1, 1, 2, 2]);
+  assert.deepEqual(frame(signalsOf({ ...sparse, screenProbes: true })), [3, 1, 0, 3, 3]);
+  assert.deepEqual(frame(signalsOf(sparse, false)), [3, 1, 0.5, 0, 0]);
+  assert.deepEqual(frame(signalsOf(sparse)), [3, 1, Math.fround(2 / 3), 1, 1]);
+  // A provider takes the light of the rays away, and nothing of it is left when the provider gives up.
+  assert.deepEqual(frame(signalsOf({ occlusion, denoiser })).slice(3), [0, 0]);
+  assert.deepEqual([p.accumulates, p.probesAccumulate], [0, 0]);
+  assert.deepEqual(frame(rays), [3, 0, 0, 1, 1]);
+  assert.deepEqual(frame(rays), [3, 0.5, 0.5, 2, 2]);
+  // That of the probes stays here and goes on, whoever denoises the rays.
+  assert.deepEqual(frame(probes), [3, Math.fround(2 / 3), Math.fround(2 / 3), 1, 1]);
+  assert.deepEqual(frame(signalsOf({ occlusion, screenProbes: true, denoiser })).slice(3), [2, 0]);
+  assert.deepEqual([p.accumulates, p.probesAccumulate], [0, 1]);
+  assert.deepEqual(frame(probes), [3, 0, 0, 3, 1]);
+  assert.deepEqual([p.accumulates, p.probesAccumulate], [1, 1]);
   filter.dispose();
 });
 
 test("a provider of the light still gets motion guides", () => {
-  for (const joint of [false, true]) {
-    const filter = new TemporalFilter({} as GPUDevice, 12, joint);
-    const plan = { ...directPlan, joint };
-    assert.equal(filter.keepsLight(plan), false);
+  for (const denoiser of ["spatial", "provider"] as const) {
+    const filter = new TemporalFilter({} as GPUDevice, 12), signals = signalsOf({ denoiser });
     const scene = new T.Scene();
     const camera = new T.PerspectiveCamera();
     const lamp = new T.SpotLight(0xffffff, 0, 5);
     const p = ViewParams.create();
-    const tick = (changed = false) => filter.prepare(p, scene, camera, null, [], [lamp], changed, undefined, plan);
+    const tick = (changed = false) => filter.prepare(p, scene, camera, null, signals, [], [lamp], changed);
     assert.equal(tick(), 1);
     assert.equal(p.hasPreviousView, 0);
     assert.equal(tick(), 2);

@@ -4,7 +4,7 @@ mod common;
 
 use BuildMode::{Build, Update};
 use threert_gpu::GpuContext;
-use threert_rt_scene::{BuildMode, MeshUsage, RayScene, TriangleBuffers, TriangleMesh};
+use threert_rt_scene::{BuildMode, Faces, MeshUsage, RayScene, TriangleBuffers, TriangleMesh};
 use wgpu::AccelerationStructureFlags as Flags;
 
 const WORLD: [f32; 12] = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.];
@@ -75,20 +75,30 @@ fn hits(gpu: &GpuContext, tlas: &RayScene) -> [u32; 4] {
 
 /// Submit four rays, `rounds` times over. An instance they do not hit in every round counts as none.
 fn trace(gpu: &GpuContext, tlas: &RayScene, rounds: u32) -> wgpu::Buffer {
+    rays(gpu, tlas, rounds, 1., 1)
+}
+
+/// What rays that cull triangles facing away hit from the front and from behind, 1000 more where `front_face` is true.
+fn sides(gpu: &GpuContext, tlas: &RayScene) -> [[u32; 4]; 2] {
+    [-1., 1.].map(|z| read(gpu, &rays(gpu, tlas, 1, z, 0x11)))
+}
+
+fn rays(gpu: &GpuContext, tlas: &RayScene, rounds: u32, z: f32, flags: u32) -> wgpu::Buffer {
     let d = &gpu.device;
     let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: None,
-        source: wgpu::ShaderSource::Wgsl((format!("enable wgpu_ray_query;\nconst ROUNDS = {rounds}u;\n") + r#"
+        source: wgpu::ShaderSource::Wgsl((format!("enable wgpu_ray_query;\nconst ROUNDS = {rounds}u;\nconst Z = {z:?};\nconst FLAGS = {flags}u;\n") + r#"
         @group(0) @binding(0) var scene: acceleration_structure;
         @group(0) @binding(1) var<storage, read_write> hits: array<u32,4>;
         @compute @workgroup_size(4) fn probe(@builtin(local_invocation_index) i:u32) {
             var seen = ~0u;
             for (var n = 0u; n < ROUNDS; n++) {
                 var q: ray_query;
-                rayQueryInitialize(&q, scene, RayDesc(1u, 1u, 0., 10., vec3f(f32(i) + f32(n) * 1e-9,0.,0.), vec3f(0.,0.,1.)));
+                rayQueryInitialize(&q, scene, RayDesc(FLAGS, 1u, 0., 10., vec3f(f32(i) + f32(n) * 1e-9,0.,2. - 2. * Z), vec3f(0.,0.,Z)));
                 rayQueryProceed(&q);
                 let hit = rayQueryGetCommittedIntersection(&q);
-                seen &= select(0u, hit.instance_custom_data, hit.kind != 0u);
+                let front = select(0u, 1000u, FLAGS != 1u && hit.front_face);
+                seen &= select(0u, hit.instance_custom_data + front, hit.kind != 0u);
             }
             hits[i] = seen;
         }"#).into()),
@@ -163,11 +173,11 @@ fn rebuilding_with_one_pose_keeps_the_other_meshes_visible() {
     let a = vertices(&g, 0.);
     let b = vertices(&g, 1.);
     let mut scene = RayScene::new(&g.device, 32, Flags::PREFER_FAST_TRACE);
-    scene.place(0, wall.handle(), WORLD, 41, 1);
-    scene.place(1, pose.handle(), WORLD, 42, 1);
+    scene.place(0, wall.handle(), WORLD, 41, 1, Faces::Both);
+    scene.place(1, pose.handle(), WORLD, 42, 1, Faces::Both);
     let mut far = WORLD;
     far[3] = 3.;
-    scene.place(9, wall.handle(), far, 43, 1);
+    scene.place(9, wall.handle(), far, 43, 1, Faces::Both);
     let input = |vertices| TriangleBuffers {
         vertices,
         first_vertex: 0,
@@ -205,7 +215,7 @@ fn pose_refits_move_real_hits_and_sparse_tlas_edits_recover() {
     assert_eq!(m.plan(Some([1, 9]), [1, 10]), Some(Build));
     assert_eq!(m.plan(Some([1, 9]), [2, 10]), Some(Build));
     let mut t = RayScene::new(d, 32, Flags::ALLOW_UPDATE | Flags::PREFER_FAST_TRACE);
-    t.place(0, m.handle(), WORLD, 7, 1);
+    t.place(0, m.handle(), WORLD, 7, 1, Faces::Both);
     g.queue
         .submit([encode(&g, &m, &v, 12, Build, Some((&t, t.top_mode(false))))]);
     assert_eq!(hits(&g, &t), [7, 0, 0, 0]);
@@ -229,7 +239,7 @@ fn pose_refits_move_real_hits_and_sparse_tlas_edits_recover() {
     // Same population, different occupied slots. Rejection consumes both
     // ranges. Retrying a full build must restore them without another edit.
     t.remove(0);
-    t.place(31, m.handle(), WORLD, 99, 1);
+    t.place(31, m.handle(), WORLD, 99, 1, Faces::Both);
     rejected(&g, "last build had different inputs", || {
         g.queue.submit([top_only(&g, &t, Update)]);
     });
@@ -262,7 +272,7 @@ fn build_only_tlas_restores_the_right_table_after_cloning_or_dropping_a_frame() 
     let m = mesh(&g.device, MeshUsage::Static);
     let v = vertices(&g, 0.);
     let mut scene = RayScene::new(&g.device, 32, Flags::PREFER_FAST_TRACE);
-    scene.place(5, m.handle(), WORLD, 41, 1);
+    scene.place(5, m.handle(), WORLD, 41, 1, Faces::Both);
     g.queue
         .submit([encode(&g, &m, &v, 12, Build, Some((&scene, Build)))]);
     assert_eq!(hits(&g, &scene), [41, 0, 0, 0]);
@@ -302,7 +312,7 @@ fn updates_validate_at_submission_and_failed_writes_are_not_reused() {
         let _ = encode(&g, &ordinary, &v, 12, Update, None);
     });
     let mut fixed = RayScene::new(d, 1, Flags::PREFER_FAST_TRACE);
-    fixed.place(0, m.handle(), WORLD, 1, 1);
+    fixed.place(0, m.handle(), WORLD, 1, 1, Faces::Both);
     rejected(&g, "ALLOW_UPDATE", || {
         let _ = top_only(&g, &fixed, Update);
     });
@@ -318,7 +328,7 @@ fn updates_validate_at_submission_and_failed_writes_are_not_reused() {
     });
 
     let mut t = RayScene::new(d, 2, Flags::ALLOW_UPDATE);
-    t.place(1, m.handle(), WORLD, 5, 1);
+    t.place(1, m.handle(), WORLD, 5, 1, Faces::Both);
     let full = |t: &RayScene| encode(&g, &m, &v, 12, Build, Some((t, Build)));
     g.queue.submit([full(&t)]);
     let mut x = WORLD;
@@ -354,8 +364,8 @@ fn rays_still_under_way_keep_a_mesh_that_a_later_build_removed() {
     let (wall, gone) = (mesh(&g.device, MeshUsage::Static), mesh(&g.device, MeshUsage::Static));
     let (a, b) = (vertices(&g, 0.), vertices(&g, 1.));
     let mut scene = RayScene::new(&g.device, 32, Flags::PREFER_FAST_TRACE);
-    scene.place(0, wall.handle(), WORLD, 41, 1);
-    scene.place(1, gone.handle(), WORLD, 42, 1);
+    scene.place(0, wall.handle(), WORLD, 41, 1, Faces::Both);
+    scene.place(1, gone.handle(), WORLD, 42, 1, Faces::Both);
     g.queue.submit([encode(&g, &wall, &a, 12, Build, None)]);
     g.queue
         .submit([encode(&g, &gone, &b, 12, Build, Some((&scene, Build)))]);
@@ -371,4 +381,32 @@ fn rays_still_under_way_keep_a_mesh_that_a_later_build_removed() {
     g.queue.submit([]);
     assert_eq!(read(&g, &slow), [41, 42, 0, 0]);
     assert_eq!(hits(&g, &scene), [41, 0, 0, 0]);
+}
+
+#[test]
+fn culling_rays_meet_the_chosen_side_of_an_instance() {
+    let Some(g) = common::gpu() else { return };
+    let m = mesh(&g.device, MeshUsage::Static);
+    let v = vertices(&g, 0.);
+    let mut scene = RayScene::new(&g.device, 32, Flags::PREFER_FAST_TRACE);
+    let at = |x: f32, mirror: f32| [mirror, 0., 0., x, 0., 1., 0., 0., 0., 0., 1., 0.];
+    scene.place(0, m.handle(), at(0., 1.), 1, 1, Faces::Both);
+    scene.place(1, m.handle(), at(1., 1.), 2, 1, Faces::Front);
+    scene.place(2, m.handle(), at(2., 1.), 3, 1, Faces::Back);
+    // A mirrored one is the other way round in the world and keeps the side it had in its own space.
+    scene.place(3, m.handle(), at(3., -1.), 4, 1, Faces::Front);
+    g.queue
+        .submit([encode(&g, &m, &v, 12, Build, Some((&scene, Build)))]);
+    assert_eq!(hits(&g, &scene), [1, 2, 3, 4]);
+    assert_eq!(sides(&g, &scene), [[1001, 1002, 0, 1004], [1, 0, 1003, 0]]);
+
+    assert!(!scene.show(0, Faces::Both));
+    assert!(!scene.show(9, Faces::Front));
+    assert!(scene.show(0, Faces::Back));
+    assert!(scene.show(1, Faces::Both));
+    // Neither a new mesh nor a larger scene forgets the side.
+    scene.rebind(2, m.handle());
+    assert!(scene.grow(&g.device, 64));
+    g.queue.submit([top_only(&g, &scene, Build)]);
+    assert_eq!(sides(&g, &scene), [[0, 1002, 0, 1004], [1001, 2, 1003, 0]]);
 }

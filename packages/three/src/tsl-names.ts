@@ -1,7 +1,7 @@
 // The names of a program in a module that it shares with the programs of other materials.
 
 /** What the code of a program reads of the shader around it. A name of the program must not stand in front of these. */
-export const TAKEN = "i m o p mp fx hit vert base motion source placement properties".split(" ");
+export const TAKEN = "i m o p mp fx hit vert base motion source placement properties normalOut".split(" ");
 
 /**
  * Whatever `helpers` declares for the whole module gets the name of its program in front. Gives the helpers with these

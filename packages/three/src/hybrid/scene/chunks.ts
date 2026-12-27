@@ -21,6 +21,8 @@ export interface Traced {
   o: THREE.Mesh;
   geometry: THREE.BufferGeometry;
   mask: number;
+  /** What belongs above the mask, see facesOf in gather.ts. */
+  faces?: number;
   /** One opaque material over all of the mesh, in the page's own static buffers. */
   solid?: boolean;
   parts: { hit?: unknown; vertex?: unknown }[];

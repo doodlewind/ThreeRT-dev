@@ -9,7 +9,7 @@ import { VirtualGeometry, type Resident } from "./geometry.ts";
 import { BUCKETS, bucketOf, sizeOf } from "./buckets.ts";
 import { VirtualGeometryPipeline, type VirtualPipelineOptions } from "./pipeline.ts";
 import { VirtualPool, virtualLayout, type Range } from "./pool.ts";
-import { share, ViewCone } from "./view.ts";
+import { share, shortage, ViewCone } from "./view.ts";
 
 /** Reads part of a pack. */
 export type ReadRange = (offset: number, bytes: number) => Promise<Uint8Array> | Uint8Array;
@@ -260,8 +260,7 @@ export class VirtualStore {
     // One factor for the whole scene, so that memory running short is a slightly softer picture and not a missing house. What
     // nobody looks at goes without first.
     const full = Math.max(vertices / this.pool.vertices.size, clusters / this.pool.clusters.size);
-    if (full > 0.85) this.short *= Math.min(1.15, 1 + (full - 0.85));
-    else if (full < 0.75 && this.short > 1) this.short = Math.max(1, this.short * 0.99);
+    this.short = shortage(this.short, full);
     const { beside, picture } = share(this.short, this.mostBeside);
     this.aside = beside;
     this.pressure = picture;

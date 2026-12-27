@@ -271,7 +271,7 @@ fn accumulateReflections(@builtin(global_invocation_id) id: vec3u) {
   textureStore(newState,p,vec4u(packState(state)));
   ${adaptive ? `// Newly disoccluded or unstable highlights should not have to wait for the average of the errors to catch up.
   let before = u32(textureLoad(previousDiffuse,q,0).a) >> 5u;
-  let error = nextError(before,value.rgb,last,min(motion.z,params.diffuseAge),reflectionRisk(state,confidence));
+  let error = nextError(before,value.rgb,last,min(motion.z,min(params.diffuseAge,params.reflectionAge)),reflectionRisk(state,confidence));
   textureStore(reflectionErrorOut,p,vec4u(error,0,0,0));` : ""}
   // Reprojection needs the current hit distance, never a trail of old depths.
   textureStore(specularOut,p,vec4f(light,value.w));

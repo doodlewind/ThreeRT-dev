@@ -32,18 +32,66 @@ export type TSLVertex = NonNullable<CompiledNodeMaterial["vertex"]> & {
 
 export type TSLParticle = CompiledParticleFunction & { readonly inputs: { readonly time: boolean } };
 
+type MeshNodes = THREE.Material & { normalNode?: Node };
+
+/** The material's normalNode, which the graph of the position can set as it is set up. So this has to come after it. */
+class VertexNormal extends THREE.Node {
+  private readonly material: MeshNodes;
+  constructor(material: MeshNodes) {
+    super("vec3");
+    this.material = material;
+  }
+  override setup(): Node {
+    return this.material.normalNode ?? T.expression("vert.n", "vec3");
+  }
+}
+
+/** A normal in view space is taken from the mesh's own space by this. Without it the normal stays in the latter. */
+const ownSpace = expression("mat4x4f(1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1)", "mat4", "viewNormal");
+
 /**
  * A node material's positionNode as a vertex function (skin.wgsl `vf_<name>`): the body that sets `p`, the corner's
  * new position in the mesh's own space, from `i: VertIn` and the function's parameters `mp`. Null, with what it
  * needed in `needs`, where it reads what a vertex function is not given.
+ *
+ * `normals`: with the material's normalNode, which then has to be one that the vertex stage can compute. A
+ * positionNode that sets the normalNode itself has it in any case, if it can.
  */
 export function compileVertex(
   material: THREE.Material,
   node: Node,
   needs: string[],
-  hybrid?: NodeMaterialContext["hybrid"]
+  hybrid?: NodeMaterialContext["hybrid"],
+  normals = false
+): TSLVertex | null {
+  const fields: MeshNodes = material, before = fields.normalNode;
+  const withNormal = () => vertexFunction(material, node, [], hybrid, true);
+  let made = normals ? withNormal() : null;
+  if (!made?.normal) made = vertexFunction(material, node, needs, hybrid);
+  if (!made || fields.normalNode === before) return made;
+  // The camera still needs a graph that writes to the material, and rays the normal that it has written.
+  const lit = made.normal ? made : withNormal();
+  return { ...(lit?.normal ? lit : made), writesVaryings: true };
+}
+
+function vertexFunction(
+  material: THREE.Material,
+  node: Node,
+  needs: string[],
+  hybrid?: NodeMaterialContext["hybrid"],
+  normals = false
 ): TSLVertex | null {
   const builder = new HitBuilder(material, "vertex", hybrid);
+  if (normals) {
+    builder.normalSpace = ownSpace;
+    const position = node;
+    node = T.Fn(() => {
+      const moved = T.property("vec3");
+      moved.assign(position);
+      T.expression("normalOut", "vec3").assign(new VertexNormal(material));
+      return moved;
+    })();
+  }
   builder.mp = hybrid ? "motion.params" : "mp";
   const getAttribute = (name: string): Node => {
     if (hybrid && (name === "position" || name === "normal")) {
@@ -73,21 +121,23 @@ export function compileVertex(
   let helpers: string = builder.helpers();
   // (`vert`, not `i`: three.js names a loop's counter `i`.)
   let body = `    let vert = i;\n${(flow.vars ?? "").replace(/^\t*/gm, "    ")}\n${flow.code.replace(/^\t+/gm, "    ")}    p = ${flow.result};\n`;
-  const name = `tslv_${fnv1a(body + helpers)}`;
+  const types = builder.gpuReads.map(r => r.name + r.space + r.type).join();
+  const name = `tslv_${fnv1a(body + helpers + types)}`;
   const own = ownNames(helpers, name);
   helpers = own.helpers;
   body = own.rename(body);
-  const { uv, normal, restPosition, restNormal, time } = builder.inputs;
+  const { uv, normal: normalInput, restPosition, restNormal, time } = builder.inputs;
   return {
     name,
-    inputs: { uv, normal, restPosition, restNormal, time },
+    inputs: { uv, normal: normalInput, restPosition, restNormal, time },
     code: body,
     helpers,
     params: paramsOf(builder),
     ...(hybrid && builder.writesVaryings && { writesVaryings: true }),
+    ...(normals && builder.inputs.viewNormal && { normal: true }),
     ...(hybrid && {
       parameterSlots: Math.max(8, builder.hit.slots.length),
-      textures: builder.hit.textures,
+      resources: builder.gpuReads.map(r => ({ ...r, type: own.rename(r.type) })),
       perObject: builder.perObject,
       attributes: builder.attributes,
     }),

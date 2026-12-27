@@ -274,7 +274,8 @@ class Batch {
     outU32: Uint32Array,
     history?: object,
     sections?: Uint32Array,
-    groups?: ReadonlyMap<THREE.Material, object>
+    groups?: ReadonlyMap<THREE.Material, object>,
+    reshaped = false
   ): number {
     const p = geometry.getAttribute("position") as THREE.BufferAttribute;
     const idx = geometry.index;
@@ -354,7 +355,8 @@ class Batch {
     const colAttr = mesh.instanceColor;
     if (colAttr) syncFlags |= SYNC_HAS_COLORS;
     this.rayHighest = undefined;
-    if (reuse && h.committed && !h.pendingSlots && world.retainBatch) syncFlags |= SYNC_RAY_BATCH;
+    // Copies that only move go to the native scene without their geometry.
+    if (reuse && h.committed && !h.pendingSlots && !reshaped && world.retainBatch) syncFlags |= SYNC_RAY_BATCH;
     const dirty = world.syncInstanced(
       h.primId,
       syncFlags,
@@ -456,7 +458,8 @@ export class InstanceTracker {
     world: NativeWorld,
     history?: object,
     sections?: Uint32Array,
-    groups?: ReadonlyMap<THREE.Material, object>
+    groups?: ReadonlyMap<THREE.Material, object>,
+    reshaped = false
   ): NativeSyncResult | undefined {
     if (world.parentMatrixBytes !== this.worldMatF64.byteLength) return;
     if (!comparable(mesh) || mesh.morphTexture) return;
@@ -488,7 +491,8 @@ export class InstanceTracker {
       this.outU32,
       history,
       sections,
-      groups
+      groups,
+      reshaped
     );
     if (dirty === 0xffff_ffff) return;
     batch.frame = frame;

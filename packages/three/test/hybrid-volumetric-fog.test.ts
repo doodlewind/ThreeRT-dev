@@ -34,12 +34,12 @@ test("only a view that lights its fog has the passes for it", () => {
 });
 
 const setup = (lit: VolumetricFog) => ({ mask: { first: vec4(1) }, outputs: [new T.Texture(), new T.Texture()], fog: lit,
-  media: { cameraCount: 0, camera: (color: unknown) => color }, writer: {}, loops: { of: () => undefined }, grid: { reflection: 1 },
+  media: { cameraCount: 0, camera: (color: unknown) => color }, writer: {}, loops: { of: () => undefined },
   specularVisibility: uniform(1), receives: () => false }) as unknown as CameraLightingSetup;
 /** The fragment shader of a material in the fog as three.js makes it, with the light of the cells or without. */
 function shader(material: T.NodeMaterial, own: T.Fog | T.FogExp2, volumetricFog: boolean) {
   const lit = new VolumetricFog({} as GPUDevice), lighting = new CameraLighting(setup(lit));
-  const frame = { original: context({}), lights: [], candidates: [], variant: { volumetricFog } } as unknown as CameraLightingFrame;
+  const frame = { original: context({}), lights: [], candidates: [], variant: { volumetricFog }, grid: { reflection: 1 } } as unknown as CameraLightingFrame;
   const { overrideNodes } = flow(lighting.update(frame, false));
   const of = (name: string) => reference(name, "float", own) as unknown as T.Node<"float">;
   const factor = (own as T.Fog).isFog ? rangeFogFactor(of("near"), of("far")) : densityFogFactor(of("density"));

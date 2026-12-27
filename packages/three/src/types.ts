@@ -385,7 +385,22 @@ export type HybridAttribute = {
   instanced: boolean;
   /** Explicit bufferAttribute(...) input. Named inputs resolve on the current geometry. */
   source?: import("three").BufferAttribute | import("three").InterleavedBufferAttribute;
+  /** The attribute itself where compute shaders write it, so that only the GPU has its values. */
+  storage?: import("three").BufferAttribute;
 };
+
+/** What a hybrid vertex program reads of the GPU. */
+export interface VertexResource {
+  /** The variable of the program. */
+  name: string;
+  type: string;
+  /** For a buffer. */
+  space?: "storage,read" | "uniform";
+  /** Its `value` is the attribute, array or texture. An application can put in another one at any time. */
+  node: { value: any };
+  /** The attribute of the geometry with this name, instead of the value of the node. */
+  attribute?: string;
+}
 
 /** A node material's surface slots as a material function (`@threert/three/tsl`, docs/MATERIAL_FUNCTIONS.md). */
 export interface CompiledNodeMaterial {
@@ -442,8 +457,10 @@ export interface CompiledNodeMaterial {
    */
   vertex: {
     name: string; code: string; helpers: string; params(frame: NodeMaterialFrame): number[];
-    /** Hybrid compute bindings. Path vertex programs receive no sampled images. */
-    textures?: import("three").Texture[];
+    /** Hybrid compute bindings. Path vertex programs receive none. */
+    resources?: VertexResource[];
+    /** The program also gives the normal of the vertex, in the mesh's own space. */
+    normal?: boolean;
     /** Width of the hybrid vertex uniform block, in vec4 rows. */
     parameterSlots?: number;
     /** The camera still needs the authored position graph's varyingProperty writes. */
@@ -514,6 +531,8 @@ export interface NodeMaterialContext {
      * "rgb" confines this to RGB independent of an explicit opacity graph. */
     surfaceFootprint?: boolean | "rgb";
     unavailable?: ReadonlySet<import("three").Texture>;
+    /** Whether the device filters textures of 32-bit floats. */
+    float32Filterable?: boolean;
     attribute?: (name: string, source?: HybridAttribute["source"], instanced?: boolean) => HybridAttribute | undefined;
     /** Whether the mesh has a pose of its skin or morph targets, or a matrix of each instance. */
     mesh?: (has: "pose" | "instances") => boolean;

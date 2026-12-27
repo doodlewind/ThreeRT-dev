@@ -3329,6 +3329,11 @@ pub struct AccelerationStructureTriangleTransform<'a, B: DynBuffer + ?Sized> {
 pub use wgt::AccelerationStructureFlags as AccelerationStructureBuildFlags;
 pub use wgt::AccelerationStructureGeometryFlags;
 
+/// Rays that cull one side of the triangles meet both sides of this instance.
+/// wgpu-types has no name for the bit.
+pub const INSTANCE_BOTH_SIDES: wgt::AccelerationStructureInstanceFlags =
+    wgt::AccelerationStructureInstanceFlags::from_bits_retain(1 << 3);
+
 bitflags::bitflags! {
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     pub struct AccelerationStructureUses: u8 {

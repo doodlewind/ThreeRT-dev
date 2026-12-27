@@ -211,7 +211,6 @@ class GPURayScene extends GPUObjectBase {
     }
     return error && error[1];
   }
-  readonly vertexInputLimit = N.rayVertexInputLimit;
   prepareReconstruction(mode: string, iw: number, ih: number, w: number, h: number) {
     return JSON.parse(N.prepareReconstruction(this._id, mode, iw, ih, w, h));
   }
@@ -227,7 +226,6 @@ class GPURayScene extends GPUObjectBase {
   get changes() { return this.updates.changes; }
   get blasRefits() { return this.updates.refits; }
   get blasQualityRebuilds() { return this.updates.qualityRebuilds; }
-  get blasSampled() { return this.updates.sampled; }
   get blasCount() { return N.rayRefit ? this.updates.live : undefined; }
   get tlasRefit() { return this.updates.topRefit; }
 
@@ -247,6 +245,7 @@ class GPURayScene extends GPUObjectBase {
   }
 
   get supportsSections(): boolean { return !!N.raySections; }
+  get supportsSides(): boolean { return !!N.raySides; }
   retain(slot: number) { this.updates.retain(slot); }
   retainRange(slots: Int32Array, start: number, end: number) {
     return this.updates.retainRange(slots, start, end);

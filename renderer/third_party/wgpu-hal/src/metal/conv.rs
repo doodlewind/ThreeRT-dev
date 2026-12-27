@@ -538,5 +538,9 @@ pub fn map_acceleration_structure_instance_flags(
         base |= MTLAccelerationStructureInstanceOptions::NonOpaque;
     }
 
+    if flags.contains(crate::INSTANCE_BOTH_SIDES) {
+        base |= MTLAccelerationStructureInstanceOptions::DisableTriangleCulling;
+    }
+
     base
 }

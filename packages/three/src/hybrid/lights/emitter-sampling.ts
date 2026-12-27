@@ -1,5 +1,6 @@
 import * as T from "three/webgpu";
 import type { EmitterFeedback, EmitterShape } from "./emitter-feedback.ts";
+import type { BatchedObjects, Shape as OwnShape } from "../scene/batched.ts";
 import { emitterCapacity } from "../view/view.ts";
 import type { ViewParams } from "../view/view.ts";
 
@@ -69,7 +70,7 @@ function fit(position: T.BufferAttribute, index: T.BufferAttribute | null, start
 
 export class ReflectionEmitters {
   readonly feedback?: EmitterFeedback;
-  private readonly shapes = new WeakMap<T.BufferGeometry,Shape>();
+  private readonly shapes = new WeakMap<object,Shape>();
   private readonly sphere = new T.Sphere();
   private readonly local = new T.Matrix4();
   private readonly world = new T.Matrix4();
@@ -88,20 +89,20 @@ export class ReflectionEmitters {
     this.weakest = 0;
   }
 
-  // Fit the local geometry once, independently of instance count.
-  prepare(geometry: T.BufferGeometry, power: number, count: number, start: number, length: number) {
+  // Fit the local geometry once, independently of instance count. Shapes that share a geometry are fitted one by one.
+  prepare(geometry: T.BufferGeometry, power: number, count: number, start: number, length: number, own?: OwnShape) {
     if (!(power > 0) || !Number.isFinite(Math.fround(power)) || !Number.isInteger(count) ||
         count < 1 || length < 3 || length > 3*4096 || length % 3 !== 0 ||
         start < 0 || !Number.isInteger(start)) return;
     const position = geometry.getAttribute("position"), index = geometry.index;
     if (!(position instanceof T.BufferAttribute) || position.usage !== T.StaticDrawUsage ||
         (index && index.usage !== T.StaticDrawUsage) || start + length > (index ?? position).count) return;
-    const pv = position.version, iv = index?.version ?? 0;
-    let shape = this.shapes.get(geometry);
+    const pv = own?.positions ?? position.version, iv = own?.indices ?? index?.version ?? 0;
+    let shape = this.shapes.get(own ?? geometry);
     if (!shape || shape.position !== position || shape.index !== index ||
         shape.pv !== pv || shape.iv !== iv || shape.start !== start || shape.count !== length) {
       shape = { position, index, pv, iv, start, count: length, ...fit(position, index, start, length) };
-      this.shapes.set(geometry,shape);
+      this.shapes.set(own ?? geometry,shape);
     }
     // Keep the compact uniform available even when feedback is full.
     const limit = Math.min(count, Math.max(emitterCapacity, this.feedback?.available(shape) ?? 0));
@@ -112,6 +113,18 @@ export class ReflectionEmitters {
     const limit = Math.min(end, light.limit);
     for (let i = start; i < limit; i++)
       this.place(light, object, i, slots[i], this.feedback?.retained(slots[i], object.id, i));
+  }
+
+  /** The objects of a batch, each with the light of its own shape. */
+  placeObjects(objects: BatchedObjects, geometry: T.BufferGeometry, power: number, slots: Int32Array) {
+    const { mesh, shapes } = objects, lights = new Map<OwnShape, Light | undefined>();
+    for (let i = 0; i < mesh.count; i++) {
+      const own = shapes[i];
+      if (!own || slots[i] < 0) continue;
+      if (!lights.has(own)) lights.set(own, this.prepare(geometry, power, mesh.count, own.start, own.count, own));
+      const light = lights.get(own);
+      if (light) this.place(light, mesh, i, slots[i]);
+    }
   }
 
   // Consume exactly the transform already resolved for the native ray scene.

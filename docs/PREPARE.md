@@ -10,12 +10,20 @@ game.
 
 ```text
 three.js scene + facts ──► prepare ──► prepared scene ──► fit(room) ──► a device's share ──► its own packer and kernels
-      the game's           one tool     one file, any      one rule      so many bytes,        three.js on a phone,
-                                        device                           such a vertex          RSX + SPU on a PS3, …
+      the game's           one tool     one file, any      one rule      so many bytes,        three.js on a phone, …
+                                        device                           such a vertex
 ```
 
 All of it is in `packages/three/src/prepare`. The tool runs where the app is built (`@threert/three/prepare`), the
 drawing in the app (`@threert/three/still`).
+
+## Where it runs today
+
+- **three.js on WebGPU**: `StillScene` and `StillMaterial`, tried with two scenes that have nothing in common (an old
+  street of stone, a modern city block) on an Android phone, without a line about either in this package.
+- **PlayStation 3**: a packer and a renderer for the same file exist but hold a lower resolution than the version made by
+  hand, so they are not here yet.
+- **PlayStation Vita, VideoCore IV, Nintendo 3DS**: nothing yet. They need a packer and the rule below in their renderer.
 
 ## What the game says
 
@@ -68,7 +76,7 @@ draw(run)  = (run.made === NONE || coarse[run.made]) && !coarse[run.into]
 ```
 
 There is no gap between neighbours, whichever processor decides and in whatever portions. It is a few multiplications a
-group: `runs.ts` for JavaScript, `console/ps3/native/trim.c` for an SPU.
+group: `runs.ts` has it for JavaScript.
 
 ## Joints
 
@@ -104,9 +112,7 @@ node packages/three/src/prepare/fit-file.ts out/city app/data/still \
 ```
 
 What follows is the device's own and is tuned by hand, once: how a vertex is packed, how draws are put together, what its
-kernels do. The share has the same form as the whole, so all tools read both. The PS3 for example has the places of
-the vertices in main memory, where its SPUs and its RSX both read them, and the rest in video memory
-(`console/ps3/native/streams.h`): that made room for half as many again.
+kernels do. The share has the same form as the whole, so all tools read both.
 
 ## Drawing it with three.js
 

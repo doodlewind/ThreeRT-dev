@@ -40,7 +40,7 @@ export class LightVolume implements Feature {
   static readonly stays = "resting";
 
   static create({ device, options, plan, diffuse }: FeatureSetup) {
-    return diffuse && options.lightVolume !== false ? new LightVolume(device, 32 * plan.grid.diffuse) : undefined;
+    return diffuse && options.lightVolume !== false ? new LightVolume(device, 32 * plan.rays.own.grid.diffuse) : undefined;
   }
 
   static shaders(view: ViewProgram): EffectShader[] {

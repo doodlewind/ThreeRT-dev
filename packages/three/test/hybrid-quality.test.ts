@@ -37,7 +37,7 @@ test("screen fractions and GPU feedback never select a different lighting profil
   }
   const budget = rayTracingOptions({ quality: "medium", targetFps: 60, maxRenderPixels: 2073600 });
   assert.equal(budget.renderScale, 2/3);
-  assert.equal(planSampling(budget).requested, "adaptive");
+  assert.equal(planSampling(budget).rays.own.sampling, "adaptive");
   assert.equal(planSampling(rayTracingOptions({ targetFps: 60, upscaler: "off" })).reconstruct, false);
   for (const invalid of ["balanced", "performance", "quality", "constructor", null, 0]) {
     assert.throws(() => rayTracingOptions({ quality: invalid as never }), /quality/);

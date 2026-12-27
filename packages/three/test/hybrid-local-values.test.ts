@@ -76,6 +76,7 @@ test("the matrix of the object is a value of each instanced mesh", () => {
 });
 
 const image = new T.DataTexture(new Uint8Array(16 * 16 * 4), 16, 16);
+image.minFilter = image.magFilter = T.LinearFilter;
 const compile = (slots: Record<string, unknown>) => {
   const surface = compileNodeMaterial(Object.assign(new T.MeshBasicNodeMaterial(), slots), {
     hybrid: {
@@ -93,7 +94,7 @@ test("a read has its offset in texels of the level that it reads", () => {
     positionNode: positionLocal.mul(texture(image, uv()).level(0).offset(ivec2(2, 1)).x),
   });
   assert.match(code, /\+ vec2f\(vec2<i32>\( 3, 1 \)\) \/ vec2f\(mapSize\(m\.mt\[0\]\.x, u32\(f32\(2\.0\)\)\)\)/);
-  assert.match(vertex!.code, /textureSampleLevel\(vertexMap0, vertexSampler0, [^;]*, vec2<i32>\( 2, 1 \)\)/);
+  assert.match(vertex!.code, /textureSampleLevel\( vertexMap0, vertexSampler0, [^;]*, vec2<i32>\( 2, 1 \) \)/);
   const field = compile({ colorNode: texture3D(new T.Data3DTexture(new Uint8Array(32), 2, 2, 2), vec3(uv(), 0)).offset(ivec3(1, 0, 0)).rgb });
   assert.match(field.code, /sampleField\([^;]*vec3f\(vec3<i32>\( 1, 0, 0 \)\) \/ vec3f\(fieldSize\(/);
 });

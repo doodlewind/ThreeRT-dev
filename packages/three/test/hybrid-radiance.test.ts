@@ -9,7 +9,7 @@ import { emptyStats } from "../src/hybrid/settings/options.ts";
 import type { FeatureView } from "../src/hybrid/view/feature.ts";
 import { MotionTable } from "../src/hybrid/view/motion.ts";
 import { ViewParams } from "../src/hybrid/view/view.ts";
-import { shadersOf } from "./view-program.ts";
+import { shadersOf, signalsOf } from "./view-program.ts";
 
 Object.assign(globalThis, { GPUBufferUsage: { STORAGE: 128, INDIRECT: 256, COPY_DST: 8, COPY_SRC: 4 } });
 
@@ -22,7 +22,7 @@ test("the cache needs a history, a free binding and space for the whole table", 
   } as GPUSupportedLimits;
   const reason = (view: Partial<FeatureView>) => {
     const stats = emptyStats();
-    const on = cache.allowed({ temporal: true, buffers: 7, repair: false, limits, stats, ...view } as FeatureView);
+    const on = cache.allowed({ denoiser: "temporal", buffers: 7, repair: false, limits, stats, ...view } as FeatureView);
     assert.equal(on, !stats.radianceCacheReason);
     return stats.radianceCacheReason;
   };
@@ -32,7 +32,8 @@ test("the cache needs a history, a free binding and space for the whole table", 
   for (const key of ["maxStorageBufferBindingSize", "maxBufferSize"] as const) {
     assert.equal(reason({ limits: { ...limits, [key]: radianceBytes - 1 } }), "storage-limit");
   }
-  assert.equal(reason({ temporal: false }), "temporal-required");
+  assert.equal(reason({ denoiser: "provider" }), null);
+  for (const denoiser of ["spatial", "off"] as const) assert.equal(reason({ denoiser }), "temporal-required");
 });
 
 test("cells are cleared for a new scene and once after each reset", () => {
@@ -53,7 +54,7 @@ test("a light that flickers keeps the history while all four subpixels keep rota
   const filter = new TemporalFilter({} as GPUDevice, 12);
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(), lamp = new T.PointLight();
   const params = ViewParams.create();
-  const prepare = () => filter.prepare(params, scene, camera, null, [lamp]);
+  const prepare = () => filter.prepare(params, scene, camera, null, signalsOf(), [lamp]);
   const phases = new Set<number>();
   for (let i = 0; i < 4; i++) {
     lamp.intensity = i % 2 ? 0 : 50;

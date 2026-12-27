@@ -1,14 +1,14 @@
 // Identical rays and animation under the two build policies. The animated
 // copies are behind the camera, so only a ray hit can put them in the image.
 import * as T from "three/webgpu";
-import { attribute, float, instanceIndex, positionLocal, uniform, vec3 } from "three/tsl";
+import { attribute, float, instanceIndex, positionLocal, select, uniform, vec3 } from "three/tsl";
 import { createHybridPass } from "@threert/three/hybrid";
 
 declare const __threertGpuCanvas: HTMLCanvasElement;
 declare const __THREERT_SHOT_DIR__: string;
+declare const __THREERT_POLICY__: "build" | "update";
 declare const __native: {
   sys: { shot(path: string): void; exit(code: number): void };
-  gpu: { rayVertexInputLimit?: (shader: string) => number };
 };
 const next = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
 
@@ -39,7 +39,7 @@ async function main() {
   for (let i = 0; i < 3; i++) copies.setMatrixAt(i, new T.Matrix4().makeTranslation((i - 1) * 2.6, 0, 4));
   scene.add(copies);
 
-  const policy = __native.gpu.rayVertexInputLimit ? "update" : "build";
+  const policy = __THREERT_POLICY__;
   async function draw(name: string, expect: "build" | "update" | "reuse", shot = false) {
     await next();
     pass.render(scene, camera);
@@ -61,14 +61,11 @@ async function main() {
   flex.setX(3, 0.2);
   flex.needsUpdate = true;
   await draw("attribute", "update");
-  // A finite JS number can exceed the allowed input range. Both changes
-  // of eligibility require a new build before updates can resume.
+  // Whatever the program makes of its inputs, the triangles stay the same.
   phase.value = 2 ** 31;
-  await draw("outside", "build");
-  phase.value = 0.6;
-  await draw("back", "build");
+  await draw("far", "update");
   phase.value = 0.9;
-  await draw("resumed", "update");
+  await draw("back", "update");
   const index = shape.index!;
   const first = index.getX(0);
   index.setX(0, index.getX(3));
@@ -85,11 +82,10 @@ async function main() {
   phase.value = 2.5;
   await draw("partial", "update", true);
   // Leave topology unchanged but separate the middle copy from its
-  // neighbours. A delayed quality measurement may request one fresh tree.
+  // neighbours. A mesh alone gets a fresh tree in place of every 16th update.
   copies.count = 3;
   shape.setDrawRange(0, index.count);
   await draw("restored", "build");
-  let refreshes = 0, samples = 0;
   for (let k = 0; k < 96; k++) {
     if (k === 24) {
       copies.setMatrixAt(1, new T.Matrix4().makeTranslation(0, 24, 4));
@@ -101,21 +97,28 @@ async function main() {
     const s = pass.stats;
     if (!s.active || s.skippedMeshes || s.blasRefits + s.blasRebuilds !== 1)
       throw Error("missed pose " + k + " " + JSON.stringify(s));
-    samples += s.blasSampled;
-    refreshes += s.blasQualityRebuilds;
-    if (policy === "update" && s.blasRebuilds) {
-      if (k < 64 || s.blasQualityRebuilds !== 1) throw Error("unexpected full build at " + k);
-    }
+    const turn = policy === "update" && k % 16 === 15 ? 1 : 0;
+    if (s.blasQualityRebuilds !== turn || (policy === "update" && s.blasRebuilds !== turn))
+      throw Error("unexpected build at " + k + " " + JSON.stringify(s));
   }
-  if (policy === "update" ? !samples || refreshes !== 1 : samples || refreshes)
-    throw Error("unexpected quality counters " + JSON.stringify({ samples, refreshes }));
   __native.sys.shot(__THREERT_SHOT_DIR__ + "/vertex-" + policy + "-spread.png");
-  // The denominator is nonzero here but arbitrary division is not bounded.
-  material.positionNode = positionLocal.add(vec3(wave.sin().div(phase), 0, 0));
-  material.needsUpdate = true;
-  await draw("division", "build");
-  phase.value = 2.8;
-  await draw("unknown", "build");
+  // The root of a negative number is none. Vertices that a program sends
+  // nowhere stay where they were, and others move on.
+  const depth = attribute("flex", "float").sub(phase);
+  const lifted = (height: T.Node<"float">) => positionLocal.add(vec3(0, height.sqrt(), 0));
+  for (const [name, node, first] of [
+    ["none", lifted(depth), "build"], // It reads other attributes than the wave, from buffers of its own.
+    ["kept", select(depth.lessThan(0), positionLocal, lifted(depth.abs())), "update"],
+  ] as const) {
+    material.positionNode = node;
+    material.needsUpdate = true;
+    phase.value = -1;
+    await draw(name + "-whole", first);
+    phase.value = 0;
+    await draw(name, "update", true);
+    phase.value = 1;
+    await draw(name + "-all", "update", true);
+  }
   await next();
   pass.dispose();
   renderer.dispose();

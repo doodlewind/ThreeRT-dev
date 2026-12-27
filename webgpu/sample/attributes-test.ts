@@ -20,6 +20,8 @@ async function main() {
   const mirror = new THREE.Mesh(new THREE.PlaneGeometry(6,4),
     new THREE.MeshStandardMaterial({ metalness: 1, roughness: 0.035, color: 0xffffff }));
   const source = new THREE.Group(), baked = new THREE.Group();
+  // The back of every source is towards the mirror.
+  const side = THREE.DoubleSide;
   scene.add(mirror,source,baked);
   const pass = createHybridPass(renderer, { shadows: false, aoSamples: 0, denoiser: "off",
     reflectionSamples: 1, diagnostics: true });
@@ -40,7 +42,7 @@ async function main() {
   p.setAttribute("ramp",new THREE.InterleavedBufferAttribute(ramp,2,0,true));
   const hues = new THREE.InstancedBufferAttribute(new Float32Array([1,0.12,0.08,0.8,0.02,0.42,0.1,0.34,1,0.18,0.78,1]),3,false,1);
   p.setAttribute("hue",hues);
-  const coat = new THREE.MeshBasicNodeMaterial();
+  const coat = new THREE.MeshBasicNodeMaterial({ side });
   coat.colorNode = attribute("hue","vec3").mul(attribute("ramp","vec2").x).mul(float(instanceIndex).mul(0.22).add(0.23));
   const copies = new THREE.InstancedMesh(p,coat,4);
   const x = (k: number) => (k-1.5)*1.7;
@@ -57,7 +59,7 @@ async function main() {
         values.push(...Array.from(hues.array.slice(first,first+3),v=>v*factor));
       }
       g.setAttribute("hue",new THREE.Float32BufferAttribute(values,3));
-      const m = new THREE.MeshBasicNodeMaterial();
+      const m = new THREE.MeshBasicNodeMaterial({ side });
       m.colorNode = attribute("hue","vec3");
       const mesh = new THREE.Mesh(g,m);
       mesh.position.set(x(k),0.93,4);
@@ -69,7 +71,7 @@ async function main() {
   const shape = new THREE.PlaneGeometry(1.4,1.3);
   const bend = new THREE.Float32BufferAttribute([0.15,0.25,-0.23,0.17],1);
   shape.setAttribute("height",bend);
-  const pool = new THREE.MeshBasicNodeMaterial();
+  const pool = new THREE.MeshBasicNodeMaterial({ side });
   pool.positionNode = positionLocal.add(vec3(0,attribute("height","float"),0));
   pool.colorNode = (userData("tint","vec3") as unknown as THREE.Node<"vec3">).mul(bufferAttribute<"float">(bend,"float").add(0.7));
   for (let k=0;k<2;k++) {
@@ -80,7 +82,7 @@ async function main() {
     const g = shape.clone();
     const pos = g.getAttribute("position");
     for (let i=0;i<pos.count;i++) pos.setY(i,pos.getY(i)+bend.getX(i));
-    const m = new THREE.MeshBasicNodeMaterial();
+    const m = new THREE.MeshBasicNodeMaterial({ side });
     m.colorNode = vec3(o.userData.tint as THREE.Vector3).mul(attribute("height","float").add(0.7));
     const ref = new THREE.Mesh(g,m);
     ref.position.copy(o.position);
@@ -98,15 +100,15 @@ async function main() {
     const g = new THREE.PlaneGeometry(1.45,1.4);
     g.setAttribute("uv2",new THREE.Float32BufferAttribute([1,0,0,0,1,1,0,1],2));
     g.clearGroups(); g.addGroup(0,3,0); g.addGroup(3,3,1);
-    const m = new THREE.MeshBasicNodeMaterial();
+    const m = new THREE.MeshBasicNodeMaterial({ side });
     m.colorNode = texture(map,uv(2)).rgb;
-    const a = k === 2 ? new THREE.MeshBasicMaterial({map}) : m;
+    const a = k === 2 ? new THREE.MeshBasicMaterial({map,side}) : m;
     const panel = new THREE.Mesh(g,[a,a]);
     panel.position.set(x(k),-0.92,4);
     source.add(panel);
     const b = g.clone();
     b.setAttribute("uv",g.getAttribute("uv2"));
-    const ref = new THREE.Mesh(b,new THREE.MeshBasicMaterial({map:reference}));
+    const ref = new THREE.Mesh(b,new THREE.MeshBasicMaterial({map:reference,side}));
     ref.position.copy(panel.position);
     baked.add(ref);
   }

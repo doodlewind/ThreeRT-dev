@@ -21,8 +21,9 @@ test("inactive lobes cannot enlarge the dispatch or enable an extra resolve", ()
   assert.equal(planRayGrid(off).dispatch, 2);
   assert.equal(planRayGrid(off).mixed, false);
   const onlyMirror = { ...off, shadows: false, aoRadius: 0, reflectionSamples: 1 };
-  assert.equal(planSampling(onlyMirror).resolve, false);
-  assert.equal(planSampling({ ...onlyMirror, aoRadius: 1, aoSamples: 1 }).resolve, true);
+  const resolves = (options: typeof onlyMirror) => !!shadersOf({ grid: planRayGrid(options), denoiser: "off" }).resolve;
+  assert.equal(resolves(onlyMirror), false);
+  assert.equal(resolves({ ...onlyMirror, aoRadius: 1, aoSamples: 1 }), true);
   assert.equal(planRayGrid({ ...onlyMirror, aoSamples: 0, shadowRayScale: 0.5 }).mixed, false);
 });
 

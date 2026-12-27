@@ -1,7 +1,7 @@
 //! Native smoke test. CI machines with no ray-query adapter still run the
 //! protocol and capability tests in the bridge and GPU crates.
 mod common;
-use threert_rt_scene::{MeshUsage, RayScene, TriangleBuffers, TriangleMesh};
+use threert_rt_scene::{Faces, MeshUsage, RayScene, TriangleBuffers, TriangleMesh};
 use wgpu::util::DeviceExt;
 
 #[test]
@@ -44,7 +44,7 @@ fn sparse_scene_survives_a_real_build_growth_move_and_removal() {
     assert_eq!(scene.capacity(), 1);
     let mut world = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.];
     assert!(!scene.update(0, world, None));
-    scene.place(0, mesh.handle(), world, 0x00ff_1234, 7);
+    scene.place(0, mesh.handle(), world, 0x00ff_1234, 7, Faces::Both);
     let submit = |scene: &RayScene, builds: &[wgpu::BlasBuildEntry<'_>]| {
         let mut encoder = device.create_command_encoder(&Default::default());
         scene.encode(&mut encoder, builds);
@@ -59,7 +59,7 @@ fn sparse_scene_survives_a_real_build_growth_move_and_removal() {
     assert_eq!(first.custom_data, 0x00ff_1234);
     assert_eq!(first.mask, 7);
     assert!(!scene.update(0, world, None));
-    scene.place(63, mesh.handle(), world, 2, 4);
+    scene.place(63, mesh.handle(), world, 2, 4, Faces::Both);
     world[3] = 1.25;
     assert!(scene.update(63, world, None));
     assert_eq!(scene.get()[63].as_ref().unwrap().mask, 4);

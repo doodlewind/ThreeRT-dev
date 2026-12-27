@@ -93,14 +93,16 @@ export interface HybridOptions {
   aoSamples?: number;
   aoStrength?: number;
   /** Trace the occlusion of a quarter of the ray grid in each frame, and leave the rest to the filters. A quarter of
-   * the cost of the same aoSamples. Needs the built-in temporal filter. Default false. */
+   * the cost of the same aoSamples. Needs the built-in temporal filter, so it rests while a joint denoiser runs. Default
+   * false. */
   interleavedAO?: boolean;
   /** One bounce of diffuse light at the cost of the ambient occlusion: a ray for one pixel of every 4×4 block, light
    * from the environment map, from what the last frame showed where the ray lands, and an estimate for surfaces out of
    * the picture. It takes the place of the occlusion in the diffuse light. Needs the built-in temporal filter and an
    * equirectangular scene.environment. Ignored with globalIllumination, which is exact. Default false. */
   interleavedGI?: boolean;
-  /** Temporal adds per-instance motion, disocclusion rejection and history clamping. */
+  /** Temporal adds per-instance motion, disocclusion rejection and history clamping. A joint denoiser takes shadows and
+   * reflections as they were traced, and the light of the probes with its history. */
   denoiser?: "off" | "spatial" | "temporal" | "auto" | "oidn" | JointDenoiser;
   /** Reconstruct the HDR frame before post processing. Explicit OIDN is offline only. */
   upscaler?: Upscaler;
@@ -118,7 +120,8 @@ export interface HybridOptions {
   /** Cap for temporal accumulation, 2 to 32 frames. */
   historyLength?: number;
   /** Trace at full or half the primary view dimensions.
-   * Half resolution always uses the depth/normal-aware resolve. */
+   * Half resolution always uses the depth/normal-aware resolve. While a joint denoiser runs there is a ray for every
+   * pixel, and the samples of a cell are spread over its pixels. */
   rayScale?: 1 | 0.5;
   /** Overrides relative to the primary view. Shadows and AO share one visibility mask. */
   shadowRayScale?: 1 | 0.5;
@@ -224,7 +227,7 @@ export interface HybridStats {
   /** Probes on the visible surfaces trace the diffuse light. */
   screenProbes: boolean;
   screenProbeBytes: number;
-  screenProbesReason: "joint-denoiser" | "radiance-cache" | "storage-limit" | null;
+  screenProbesReason: "radiance-cache" | "storage-limit" | null;
   reflectionMode: ReflectionMode | null;
   /** Per-pixel camera material inputs in the existing normal prepass. */
   reflectionGuide: boolean;
@@ -256,10 +259,8 @@ export interface HybridStats {
   blasRebuilds: number;
   /** In-place updates of existing hierarchies. */
   blasRefits: number;
-  /** Subset of full builds scheduled after a large change of shape. */
+  /** Subset of full builds: hierarchies that had been updated in place often enough. */
   blasQualityRebuilds: number;
-  /** Meshes sampled asynchronously for deformation this frame. */
-  blasSampled: number;
   /** Live geometries with no BLAS command, when reported by the runtime. */
   blasReused: number;
   /** Stable TLAS slots sent to the native backend this frame, including removals. */
@@ -441,7 +442,6 @@ export const emptyStats = (): HybridStats => ({
   blasRebuilds: 0,
   blasRefits: 0,
   blasQualityRebuilds: 0,
-  blasSampled: 0,
   blasReused: 0,
   instanceUpdates: 0,
   reusedInstances: 0,
@@ -544,8 +544,6 @@ export function viewUpscaler(options: HybridOptions) {
   return options.upscaler ?? (options.targetFps || options.maxRenderPixels ? "temporal" : "off");
 }
 
-// A joint provider can fall back per view. Keep the fallback resources
-// available even when the provider handles the current frame.
 function defaultSampling(options: HybridOptions): RaySampling {
   return options.targetFps ? "adaptive" : "sobol";
 }
@@ -561,31 +559,40 @@ export function planSampling(options: HybridOptions) {
   const joint = denoiser === "dlss-rr" || denoiser === "metalfx-denoised";
   const accumulate = denoiser === "temporal" || denoiser === "auto" || joint;
   const upscale = viewUpscaler(options);
-  const grid = planRayGrid(options);
   const adaptive = requested === "adaptive" && accumulate;
+  const grid = planRayGrid(options);
+  // A provider removes the noise of single pixels, and light that was spread from every fourth one is none.
+  const full = planRayGrid({ ...options, rayScale: 1, shadowRayScale: 1, diffuseRayScale: 1, reflectionRayScale: 1 });
   return {
-    grid,
-    filter: accumulate ? "temporal" : denoiser === "off" ? "off" : "spatial",
-    resolve: grid.hasHalf || denoiser !== "off",
+    rays: {
+      own: {
+        denoiser: accumulate ? "temporal" : denoiser === "off" ? "off" : "spatial",
+        grid,
+        // Feedback comes from the last frames.
+        sampling: adaptive ? "adaptive" : "sobol",
+        spread: { shadow: 1, diffuse: 1, reflection: 1 },
+      },
+      /** For a frame that a joint provider denoises. It can give up at any time, so a view has what both need. */
+      provided: {
+        denoiser: "provider",
+        grid: full,
+        sampling: "sobol",
+        spread: { shadow: grid.shadow ** -2, diffuse: grid.diffuse ** -2, reflection: grid.reflection ** -2 },
+      },
+    },
     reconstruct: reuse || upscale !== "off" || denoiser === "oidn" || joint,
     motion: reuse || accumulate || upscale !== "off",
     validateColor: reuse || adaptive,
     bounces,
-    // Every frame needs the other three quarters from history.
-    interleavedAO: !!options.interleavedAO && accumulate && !joint,
-    interleavedGI: !!options.interleavedGI && !diffuse && !reflections && accumulate && !joint,
+    interleavedAO: !!options.interleavedAO && accumulate,
+    interleavedGI: !!options.interleavedGI && !diffuse && !reflections && accumulate,
     classifyReflections: adaptive && reflections,
     // Velocity and previous HDR use two sampled slots together. Adaptive
     // feedback needs just the velocity slot.
     historyTextures: reuse ? 2 : Number(adaptive),
     reuseMode,
     accumulate,
-    requested,
   } as const;
-}
-
-export function effectiveSampling(requested: RaySampling, lightingHistory: boolean): RaySampling {
-  return requested === "adaptive" && !lightingHistory ? "sobol" : requested;
 }
 
 /** Resolve the same controls for an installed renderer, a standalone pass

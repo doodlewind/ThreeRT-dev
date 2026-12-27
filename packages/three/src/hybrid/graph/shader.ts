@@ -34,12 +34,17 @@ function describe(space: string, type: string): Omit<Binding, "name" | "group" |
     : { access: read, layout: { buffer: { type: "read-only-storage" } } };
   if (type === "acceleration_structure") return { access: read, layout: { accelerationStructure: {} } };
   if (type === "sampler") return { access: read, layout: { sampler: {} } };
-  if (type === "texture_depth_2d") return { access: read, layout: { texture: { sampleType: "depth" } }, view: { aspect: "depth-only" } };
+  const depth = /^texture_depth_(\w+)$/.exec(type)?.[1];
+  if (depth && depth in dimensions) {
+    const viewDimension = dimensions[depth];
+    return { access: read, layout: { texture: { sampleType: "depth", ...viewDimension && { viewDimension } } },
+      view: { aspect: "depth-only", ...viewDimension && { dimension: viewDimension } } };
+  }
   const [, storage, shape, format] = /^texture_(storage_)?(\w+?)<\s*(\w+)/.exec(type) ?? [];
   if (!shape || !(shape in dimensions)) throw new Error(`"${type}" is not a type of a resource here`);
   const viewDimension = dimensions[shape], dimension = viewDimension && { viewDimension };
   return storage ? { access: write, layout: { storageTexture: { format: format as GPUTextureFormat, ...dimension } }, view: dimension && { dimension: viewDimension } }
-    : { access: read, layout: { texture: { sampleType: format === "u32" ? "uint" : "float", ...dimension } }, view: dimension && { dimension: viewDimension } };
+    : { access: read, layout: { texture: { sampleType: format === "u32" ? "uint" : format === "i32" ? "sint" : "float", ...dimension } }, view: dimension && { dimension: viewDimension } };
 }
 
 /** Runs `make` and says at once what is wrong with what it creates, or null. */
@@ -51,11 +56,12 @@ export function tellRefused(error: string) {
   console.error("ThreeRT: rays do without a program that does not compile.\n" + error);
 }
 
-interface Reach { calls: Set<string>; resources: Set<string>; filtered: Set<string> }
+/** `filtered`: the resources that are not only loaded, each with the functions that take it. */
+interface Reach { calls: Set<string>; resources: Set<string>; filtered: Map<string, Set<string>> }
 
 // Which functions and resources a function names. Its parameters and variables can hide them.
 function reach(text: string, functions: ReadonlyMap<string, unknown>, resources: ReadonlyMap<string, unknown>): Reach {
-  const found: Reach = { calls: new Set(), resources: new Set(), filtered: new Set() };
+  const found: Reach = { calls: new Set(), resources: new Set(), filtered: new Map() };
   const body = text.indexOf("{"), scopes = [new Set([...text.slice(0, body).matchAll(/(\w+)\s*:/g)].map(match => match[1]))];
   const declared: string[] = [];
   let last = "";
@@ -70,7 +76,11 @@ function reach(text: string, functions: ReadonlyMap<string, unknown>, resources:
         if (functions.has(token)) found.calls.add(token);
         if (resources.has(token)) {
           found.resources.add(token);
-          if (!/^texture(Load|Dimensions|NumLevels|NumLayers)$/.test(last)) found.filtered.add(token);
+          if (!/^texture(Load|Dimensions|NumLevels|NumLayers)$/.test(last)) {
+            const takers = found.filtered.get(token);
+            if (takers) takers.add(last);
+            else found.filtered.set(token, new Set([last]));
+          }
         }
       }
       last = token;
@@ -142,15 +152,31 @@ export class Shader {
     return blit;
   }
 
+  private reach(name: string) {
+    let found = this.reached.get(name);
+    if (!found) this.reached.set(name, found = reach(this.functions.get(name)!, this.functions, this.bindings));
+    return found;
+  }
+
+  /** A function and all those that it calls. */
+  private called(name: string) {
+    const seen = new Set([name]);
+    for (const one of seen) for (const call of this.reach(one).calls) seen.add(call);
+    return seen;
+  }
+
+  /** Whether what takes a texture may sample it. One of the shader's own functions can do nothing but load. */
+  private samples(name: string) {
+    return !this.functions.has(name) || [...this.called(name)].some(one => /\btexture(Sample|Gather)/.test(this.functions.get(one)!));
+  }
+
   private resources(entryPoint: string) {
     if (!this.functions.has(entryPoint)) throw new Error(`"${this.label}" has no entry point "${entryPoint}"`);
-    const seen = new Set([entryPoint]), used = new Set<string>(), filtered = new Set<string>();
-    for (const name of seen) {
-      let found = this.reached.get(name);
-      if (!found) this.reached.set(name, found = reach(this.functions.get(name)!, this.functions, this.bindings));
-      for (const call of found.calls) seen.add(call);
+    const used = new Set<string>(), filtered = new Set<string>();
+    for (const name of this.called(entryPoint)) {
+      const found = this.reach(name);
       for (const resource of found.resources) used.add(resource);
-      for (const resource of found.filtered) filtered.add(resource);
+      for (const [resource, takers] of found.filtered) for (const taker of takers) if (this.samples(taker)) filtered.add(resource);
     }
     return [...this.bindings.values()].filter(({ name }) => used.has(name)).map(binding => {
       const { texture } = binding.layout;

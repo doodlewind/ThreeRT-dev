@@ -42,3 +42,12 @@ export class ViewCone {
 export function share(short: number, most: number): { beside: number; picture: number } {
   return { beside: Math.min(short, most), picture: Math.max(1, short / most) };
 }
+
+/** How short memory is, a frame later, when what is wanted would fill it to `full` (1 is all of it). It rises within a few
+ *  frames and falls slowly near the mark, so that the picture does not swing. The more room there is, the faster it falls:
+ *  what one place needed says nothing about the next. */
+export function shortage(short: number, full: number): number {
+  if (full > 0.85) return short * Math.min(1.15, 1 + (full - 0.85));
+  if (full < 0.75 && short > 1) return Math.max(1, short * (1 - Math.min(0.12, 0.01 + (0.75 - full) * 0.2)));
+  return short;
+}

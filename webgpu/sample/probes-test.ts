@@ -3,6 +3,7 @@
 // they cannot run, the rays of each receiver do their work.
 import * as T from "three/webgpu";
 import { createHybridPass, type HybridOptions } from "@threert/three/hybrid";
+import { withCopyingProvider } from "./copying-provider.ts";
 
 declare const __threertGpuCanvas: HTMLCanvasElement;
 declare const __native: { sys: { exit(code: number): void } };
@@ -19,18 +20,20 @@ async function main() {
   renderer.setSize(innerWidth, innerHeight, false);
   await renderer.init();
   const target = new T.RenderTarget(256, 256, { type: T.HalfFloatType, depthTexture: new T.DepthTexture(256, 256) });
-  const read = async ([left, top, right, bottom]: Box) => {
+  const readPixels = async ([left, top, right, bottom]: Box) => {
     const { width, height } = target;
     const pixels = await renderer.readRenderTargetPixelsAsync(target, 0, 0, width, height) as Uint16Array;
-    const stride = pixels.length / height / 4, sum = [0, 0, 0];
-    let count = 0;
+    const stride = pixels.length / height / 4, colors: number[][] = [];
     for (let y = Math.round(top * height); y < bottom * height; y++) for (let x = Math.round(left * width); x < right * width; x++) {
-      for (let c = 0; c < 3; c++) sum[c]! += T.DataUtils.fromHalfFloat(pixels[(y * stride + x) * 4 + c]!);
-      count++;
+      colors.push([0, 1, 2].map(c => T.DataUtils.fromHalfFloat(pixels[(y * stride + x) * 4 + c]!)));
     }
-    return sum.map(v => v / count);
+    return colors;
   };
-  const mean = (rgb: number[]) => rgb.reduce((a, b) => a + b) / 3;
+  const read = async (box: Box) => {
+    const colors = await readPixels(box);
+    return [0, 1, 2].map(c => colors.reduce((sum, rgb) => sum + rgb[c]!, 0) / colors.length);
+  };
+  const mean = (rgb: number[]) => rgb.reduce((a, b) => a + b) / rgb.length;
   function setup(scene: T.Scene, settings: HybridOptions = {}) {
     const pass = createHybridPass(renderer, {
       shadows: true, shadowSamples: 1, aoSamples: 0, diffuseSamples: 1, reflectionSamples: 1, rayScale: 1,
@@ -123,34 +126,25 @@ async function main() {
     variant.pass.dispose();
   }
 
-  // A provider that denoises takes the rays of each receiver at full rate, and
-  // the probes at half rate. The light has to be there either way, also when the
+  // A provider that denoises gets a ray for every pixel, whatever the scale
+  // asks for, and the light of the probes. That has to be there, also when the
   // provider gives up later. This one only copies the picture.
-  const { device } = renderer.backend as unknown as { device: GPUDevice & { createRayScene(): object } };
-  const create = device.createRayScene;
   for (const rayScale of [1, 0.5] as const) {
     let method = "dlss-rr";
-    const status = () => ({ method, reason: null, input: [target.width, target.height] });
-    device.createRayScene = () => Object.assign(create.call(device), {
-      prepareReconstruction: status,
-      reconstruct(color: GPUTexture, output: GPUTexture) {
-        const encoder = device.createCommandEncoder();
-        encoder.copyTextureToTexture({ texture: color }, { texture: output }, [target.width, target.height]);
-        device.queue.submit([encoder.finish()]);
-        return status();
-      },
-    });
-    const joint = setup(scene, { rayScale, denoiser: "dlss-rr", renderScale: 1 });
-    device.createRayScene = create;
+    const joint = withCopyingProvider(renderer, target, () => method, () => setup(scene, { rayScale, denoiser: "dlss-rr", renderScale: 1 }));
     await joint.draw(camera, 90);
     const { stats } = joint.pass;
-    check(stats.denoiser === "dlss-rr" && stats.screenProbes === (rayScale < 1), "no joint provider " + stats.reconstructionFallback);
+    check(stats.denoiser === "dlss-rr" && stats.screenProbes && stats.rayWidth === stats.renderWidth, "no joint provider " + stats.reconstructionFallback);
     near("joint " + rayScale, await read(box), lit, 0.1);
+    // It gives up in one frame, and the next is our own. The light of the probes goes on without a step.
+    const before = await readPixels(box);
     method = "temporal";
-    await joint.draw(camera, 3);
+    await joint.draw(camera, 2);
     check(joint.pass.stats.denoiser === "temporal", "the provider is still in use");
-    // The probes begin again here, so three frames of them are still noisy.
-    near("joint " + rayScale + " after the provider", await read(box), lit, 0.25);
+    const after = await readPixels(box);
+    const step = mean(after.map((rgb, i) => mean(rgb.map((v, c) => Math.abs(v - before[i]![c]!))))) / mean(lit);
+    console.log("probes joint", rayScale, "step", (100 * step).toFixed(1) + "%");
+    check(step < 0.025, "the light starts over after the provider, by " + (100 * step).toFixed(1) + "%");
     await joint.draw(camera, 40);
     near("joint " + rayScale + " on its own", await read(box), lit, 0.1);
     joint.pass.dispose();

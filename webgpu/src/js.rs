@@ -223,6 +223,7 @@ pub fn install(c: Ctx, native: Value) {
         o.set(c, "rayLibrary", c.str(crate::ray::SHADER_LIBRARY));
         o.set(c, "rayRadianceLibrary", c.str(crate::ray::RADIANCE_LIBRARY));
         o.set(c, "raySections", c.num(1.0));
+        o.set(c, "raySides", c.num(1.0));
         // Triangles of static meshes regrouped in space (ray/chunks.rs): add each mesh, sort, take every chunk, sort 0.
         o.set(c, "rayChunkAdd", c.function(|c, _, a| {
             use crate::ray::chunks::{Indices, with};
@@ -260,13 +261,6 @@ pub fn install(c: Ctx, native: Value) {
         }));
         o.set(c, "rayRefit", c.num(1.0));
         o.set(c, "rayWorldBatches", c.num(1.0));
-        if threert_rt_scene::UpdatePolicy::for_device(&g.device)
-            != threert_rt_scene::UpdatePolicy::Rebuild
-        {
-            o.set(c, "rayVertexInputLimit", c.function(|c, _, a| {
-                Ok(c.num(crate::ray::vertex::input_limit(&string(c, a, 0))))
-            }));
-        }
         install_reconstruction(c, o);
         install_hit_records(c, o);
         o.set(
@@ -351,7 +345,7 @@ pub fn install(c: Ctx, native: Value) {
                         c.num(built.live as f64),
                         c.bool(built.top_refit),
                         c.num(built.quality_rebuilds as f64),
-                        c.num(built.sampled as f64),
+                        c.num(0.), // of a counter that is gone: the page finds the next one by its place
                         c.num(built.retained_updates as f64),
                     ])
                 } else {
@@ -633,7 +627,11 @@ fn info(c: Ctx, _a: &[Value]) -> NativeResult {
         "maxSampledTexturesPerShaderStage": l.max_sampled_textures_per_shader_stage,
         "maxSamplersPerShaderStage": l.max_samplers_per_shader_stage,
         "maxStorageBuffersPerShaderStage": l.max_storage_buffers_per_shader_stage,
+        "maxStorageBuffersInVertexStage": l.max_storage_buffers_in_vertex_stage,
+        "maxStorageBuffersInFragmentStage": l.max_storage_buffers_in_fragment_stage,
         "maxStorageTexturesPerShaderStage": l.max_storage_textures_per_shader_stage,
+        "maxStorageTexturesInVertexStage": l.max_storage_textures_in_vertex_stage,
+        "maxStorageTexturesInFragmentStage": l.max_storage_textures_in_fragment_stage,
         "maxUniformBuffersPerShaderStage": l.max_uniform_buffers_per_shader_stage,
         "maxUniformBufferBindingSize": l.max_uniform_buffer_binding_size,
         "maxStorageBufferBindingSize": l.max_storage_buffer_binding_size,
@@ -2626,7 +2624,7 @@ fn world_upsert_primitive(c: Ctx, a: &[Value]) -> NativeResult {
         object_id: u64a(c, a, 1),
         flags: crate::world::PrimFlags(u(c, a, 2)),
         layers: u(c, a, 3),
-        rt_mask: u(c, a, 4).min(u8::MAX as u32) as u8,
+        rt_mask: u(c, a, 4).min(u16::MAX as u32) as u16,
         mesh: crate::world::MeshId(u(c, a, 5)),
         material: crate::world::MaterialId(u(c, a, 6)),
         group_order: 0.0,

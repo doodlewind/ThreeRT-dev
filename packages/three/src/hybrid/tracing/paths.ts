@@ -123,8 +123,8 @@ fn mapGrad(slot: f32, uv: vec2f, transform: bool, pixel: mat2x2f, offset: vec2f)
 }
 
 /** The tables of the materials, for whatever a ray hits. */
-export const tablesWGSL = (textures: number | "table", packed: boolean, cubes: number, fieldLevels: readonly number[], uv: boolean, groups: boolean, extra: boolean, channels: boolean) => /* wgsl */ `
-${hitRowsWGSL(groups)}
+export const tablesWGSL = (textures: number | "table", packed: boolean, cubes: number, fieldLevels: readonly number[], uv: boolean, groups: boolean, extra: boolean, channels: boolean, fades: boolean) => /* wgsl */ `
+${hitRowsWGSL(groups, fades)}
 struct Material { mp: array<vec4f,8>, mt: array<vec4f,2>, detail: vec4f, attenuation: vec4f, coverage: vec4f, coat: vec4f, ${physicalFields}, spill: vec4f }
 ${uv ? "@group(0) var<storage, read> corners: array<vec4u>;" : ""}
 @group(0) var<storage, read> properties: array<Material>;
@@ -197,6 +197,8 @@ export interface PathLayout {
   decals: boolean;
   layers: boolean;
   soft: boolean;
+  /** An object of a batch can be less opaque than its material. */
+  fades: boolean;
   physicalFlags: number;
   sceneFog: boolean;
   localMedia: number;
@@ -211,7 +213,7 @@ export interface PathLayout {
 export function pathsWGSL(layout: PathLayout, use: PathUse) {
   const {
     surfaces, decalSurfaces, volumes, lights: lightCases, directs: directCases, outputs: outputCases, candidates, solidCandidates,
-    decals, layers, soft, physicalFlags, sceneFog, localMedia, finiteLightSpecular, sharesRadiance, bounces, reflected,
+    decals, layers, soft, fades, physicalFlags, sceneFog, localMedia, finiteLightSpecular, sharesRadiance, bounces, reflected,
   } = layout;
   const queued = use === "queue", receivers = queued || use === "receivers";
   // Neither the shortcuts of the reflections nor their counters are for any other ray.
@@ -451,7 +453,8 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, band
     let advance = max(max(1e-5,params.normalBias*0.05),passed*2.3841858e-7);
     let lower = select(begin,min(passed + advance,reach),lastSheet>=0.0);
     lastSheet = -1.0;` : ""}
-    ${traceQuery("q", "pathMask", "reach", "d", candidates, false, layers, "pathMask", layers ? "lower" : "begin", "pixelFrom(start,d) * pixelGrowth(walked + c.t)")}
+    ${traceQuery("q", "pathMask", "reach", "d", candidates, false, layers, "pathMask", layers ? "lower" : "begin", "pixelFrom(start,d) * pixelGrowth(walked + c.t)",
+      receivers ? "DRAWN_SIDES" : use === "probes" ? "pathSides" : "")}
     ${queued ? `let next = rayQueryGetCommittedIntersection(&q);
     hit = SurfaceIntersection(next.kind,next.t,next.instance_custom_data,next.geometry_index,next.primitive_index,
       next.barycentrics,next.front_face,next.object_to_world,next.world_to_object);
@@ -483,7 +486,10 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, band
     ${soft ? "if (row.inputs.x < 0.0 && (u32(row.inputs.y) & 4u) != 0u) { h.input.power = nextOpaqueDistance(p,d); }" : ""}
     let ng = h.input.ng;
     let props = properties[u32(select(row.optics.y, -1.0-row.optics.y, row.optics.y < 0.0))];
-    ${sharesRadiance ? `if (stops && row.optics.z <= 0.0 && (u32(props.bump.w) >> 1u) == select(1u,2u,hit.front_face)) {
+    ${sharesRadiance ? `// A mesh that only shows its back is turned round for the rays, unless its rows are a group's (gather.ts).
+    let hides = u32(props.bump.w) >> 1u;
+    let kept = hides == 2u && (DRAWN_SIDES == 0u || materials[hit.instance_custom_data].geometry.x < 0.0);
+    if (stops && row.optics.z <= 0.0 && hides != 0u && hit.front_face == kept) {
       pathBehind = true;
       break;
     }` : ""}
@@ -522,7 +528,7 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, band
     var coverage = 1.0;
     if (sheet || (u32(row.inputs.w) & 2u) != 0u) {
       setChannels(row,resolved.triangle,hit.barycentrics);
-      let vertexAlpha = select(1.0,-1.0-row.optics.w,sheet && row.optics.w < 0.0);
+      let vertexAlpha = ${fades ? "instanceOpacity(row)" : "select(1.0,-1.0-row.optics.w,sheet && row.optics.w < 0.0)"};
       coverage = saturate(vertexAlpha * m.opacity * h.input.custom.a * props.coverage.x * mapAt(props.coverage.z,h.uv,true).r);
       ${layers ? `if (sheet) {
         lastSheet = hit.t;
@@ -567,8 +573,9 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, band
       ${sharesRadiance ? `// The cache knows how much of it gets here, and what other surfaces add.
       if (cacheable && !(onward && standard)) {
         ${receivers && reflection.lightsHits ? "if (specularRay) { arriving = screenLight(p, d); }" : ""}
-        // Next to the surface the ray left, a cell can reach behind it.
-        if (arriving.w == 0.0 && (stores || hit.t > gatherWidth(p))) {
+        // A cell reaches behind the surface that the ray left if that is
+        // nearer than about half of it.
+        if (arriving.w == 0.0 && (stores || hit.t > 0.5 * cellWidth(p))) {
           arriving = hitLight(p, ng, d, true);
           if (pathMarks != 0u && (pathTrains || arriving.w == 0.0)) { markCell(findCell(p, ng, d, true, true), pathMarks | ASKS_ARRIVING, p, ng, u32(row.inputs.w) >> 10u); }
         }

@@ -3,14 +3,15 @@
 //! A host may bind pooled geometry with offsets or individual draw buffers.
 
 use wgpu::{
-    AccelerationStructureFlags as Flags, AccelerationStructureUpdateMode as Mode, Blas,
-    BlasTriangleGeometrySizeDescriptor as Size, Buffer, Device, Tlas,
+    AccelerationStructureFlags as Flags, AccelerationStructureInstanceFlags as InstanceFlags,
+    AccelerationStructureUpdateMode as Mode, Blas, BlasTriangleGeometrySizeDescriptor as Size,
+    Buffer, Device, Tlas,
 };
 
 pub use wgpu::AccelerationStructureBuildMode as BuildMode;
 
-/// Chosen once when a host creates a scene. Only the Vulkan path is enabled
-/// by default. A full build is always valid, including the first frame.
+/// Chosen once when a host creates a scene. A full build is always valid,
+/// including the first frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum UpdatePolicy {
     #[default]
@@ -20,10 +21,7 @@ pub enum UpdatePolicy {
 }
 
 impl UpdatePolicy {
-    pub fn for_device(device: &Device) -> Self {
-        if device.adapter_info().backend != wgpu::Backend::Vulkan {
-            return Self::Rebuild;
-        }
+    pub fn from_env() -> Self {
         match std::env::var("THREERT_RT_UPDATE").as_deref() {
             Ok("build") => Self::Rebuild,
             Ok("all") => Self::BlasAndTlas,
@@ -44,6 +42,33 @@ impl UpdatePolicy {
             Flags::ALLOW_UPDATE
         } else {
             Flags::empty()
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const BOTH_SIDES: InstanceFlags = wgpu::hal::INSTANCE_BOTH_SIDES;
+/// A browser has no ray queries, and its build of wgpu no `hal`.
+#[cfg(target_arch = "wasm32")]
+const BOTH_SIDES: InstanceFlags = InstanceFlags::empty();
+
+/// The sides of an instance's triangles that a ray meets when it culls those facing away.
+/// Which side is the front follows from the mesh alone: a transform that mirrors it changes nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Faces {
+    #[default]
+    Both,
+    Front,
+    /// The triangles are turned round, so their back counts as the front, for `front_face` too.
+    Back,
+}
+
+impl Faces {
+    fn flags(self) -> InstanceFlags {
+        match self {
+            Self::Both => BOTH_SIDES,
+            Self::Front => InstanceFlags::empty(),
+            Self::Back => InstanceFlags::FRONT_FACE_CCW,
         }
     }
 }
@@ -236,22 +261,39 @@ impl RayScene {
         true
     }
 
-    pub fn place(&mut self, slot: usize, blas: &Blas, transform: [f32; 12], record: u32, mask: u8) {
+    pub fn place(
+        &mut self,
+        slot: usize,
+        blas: &Blas,
+        transform: [f32; 12],
+        record: u32,
+        mask: u8,
+        faces: Faces,
+    ) {
         self.top[slot] = Some(wgpu::TlasInstance::new(
             blas,
             transform,
             record,
             mask,
             0,
-            wgpu::AccelerationStructureInstanceFlags::empty(),
+            faces.flags(),
         ));
+    }
+
+    /// Returns true if they changed. The next build of the scene must then be a full one.
+    pub fn show(&mut self, slot: usize, faces: Faces) -> bool {
+        let flags = faces.flags();
+        if self.top[slot].as_ref().is_none_or(|i| i.flags == flags) {
+            return false;
+        }
+        self.top[slot].as_mut().unwrap().flags = flags;
+        true
     }
 
     /// The instance in `slot`, if any, now refers to `blas`: its mesh was compacted or replaced.
     pub fn rebind(&mut self, slot: usize, blas: &Blas) {
-        if let Some(i) = self.top[slot].as_ref() {
-            let (transform, record, mask) = (i.transform, i.custom_data, i.mask);
-            self.place(slot, blas, transform, record, mask);
+        if self.top[slot].is_some() {
+            self.top[slot].as_mut().unwrap().set_blas(blas);
         }
     }
 

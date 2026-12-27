@@ -22,7 +22,7 @@ fn receiverUse(p: vec2i) -> u32 { return lightUse(textureLoad(normals, p, 0).w);
 
 /** What every pass of a view starts from: the pixels of the picture, the surfaces on them, and the grids on which the
  * rays leave them. */
-export function pixelsWGSL({ library, grid, motion, guide, sampling, paths }: ViewProgram) {
+export function pixelsWGSL({ library, oneSided, grid, motion, guide, sampling, paths }: ViewProgram) {
   const interleave = grid.hasHalf && motion && !!paths;
   return /* wgsl */ `
 const PI: f32 = 3.14159265358979;
@@ -32,6 +32,9 @@ ${ViewParams.wgsl}${lightWGSL}@group(0) var<uniform> params: ViewParams;
 @group(0) var depth: texture_depth_2d;
 @group(0) var normals: texture_2d<f32>;
 ${library}
+// The ray flag that culls the triangles facing away. The instances say which side is which (facesOf in gather.ts), and
+// those with both sides are never culled. Light is blocked from both sides of any surface: shadow rays go without it.
+const DRAWN_SIDES = ${oneSided ? "0x10u" : "0u"};
 // Metres that the first ray of a path passes before it meets anything, see threeRTRayStart.
 var<private> rayStart: f32;
 ${samplingWGSL(sampling)}

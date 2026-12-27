@@ -95,11 +95,11 @@ async function main() {
     const s=pass.stats;
     if(!s.active || s.reflectionMode!=="hardware" || s.skippedMeshes)
       throw Error("Unexpected fallback in frame "+i+" "+JSON.stringify(s));
-    // Profiling needs every frame. An occasional quality rebuild can fall
+    // Profiling needs every frame. The builds that take turns can fall
     // between image checkpoints, even during steady animation.
     if(!shots || (events ? mark.includes(i) : i<2 || i===frames-1)) {
       samples.push({i,full:s.blasRebuilds,refits:s.blasRefits,reused:s.blasReused,
-        quality:s.blasQualityRebuilds,sampled:s.blasSampled,
+        quality:s.blasQualityRebuilds,
         top:s.tlasRefit?"update":s.tlasBuilt?"build":"skip",changed:s.instanceUpdates,
         triangles:s.triangles,vertices:s.deformedVertices,poseBytes:s.deformationUploadBytes,
         history:s.historyFrames});

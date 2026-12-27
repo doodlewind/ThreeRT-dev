@@ -103,6 +103,19 @@ async function main() {
   check((await view.draw(other)).hits > 0.7, "a camera cut emptied the cache");
   view.pass.resetHistory();
   check(!(await view.draw(camera)).hits, "a reset kept old light");
+  // Rays land around the camera whatever its lens. If a long one made the cells finer, they would fill the table.
+  {
+    const box = new T.Mesh(new T.BoxGeometry(60, 20, 60), new T.MeshStandardMaterial({ color: 0x909090, side: T.BackSide }));
+    const counted = [];
+    for (const angle of [60, 6]) {
+      const lens = new T.PerspectiveCamera(angle, 1, 0.1, 200), inside = setup(new T.Scene().add(box));
+      lens.position.set(0, 0, 25);
+      counted.push((await inside.draw(lens, 20)).counts!.cacheCells);
+      inside.pass.dispose();
+    }
+    console.log("radiance cells through a wide and a long lens", ...counted);
+    check(counted[0]! > 1000 && counted[1]! < 1.5 * counted[0]!, "a long lens makes finer cells " + counted);
+  }
   await view.draw(camera, 40);
 
   // Nothing announces a new colour on a surface off screen.
@@ -195,7 +208,8 @@ async function main() {
   // One room is lit. A thin wall keeps the next one dark, floor and all. It
   // cuts through cells, which are large in such a small view.
   const rooms = new T.Scene();
-  const white = new T.MeshStandardMaterial({ color: 0xffffff, roughness: 1, side: T.DoubleSide });
+  // Walls that take nothing away would add up the least leak for ever.
+  const white = new T.MeshStandardMaterial({ color: new T.Color(0.8, 0.8, 0.8), roughness: 1, side: T.DoubleSide });
   const block = (w: number, h: number, d: number, x: number, y: number, z: number) => {
     const mesh = new T.Mesh(new T.BoxGeometry(w, h, d), white);
     mesh.position.set(x, y, z);
@@ -229,7 +243,7 @@ async function main() {
   await leak.draw(inside, 60);
   const foot = mean(await read(all));
   console.log("radiance rooms", bright.toFixed(4), dark.toFixed(6), foot.toFixed(6));
-  check(bright > 0.1 && dark < 0.015 * bright && foot < 0.015 * bright, "light passed through a wall");
+  check(bright > 0.1 && dark < 0.006 * bright && foot < 0.006 * bright, "light passed through a wall");
   leak.pass.dispose();
 
   // A mirror needs more detail than a cell holds. It still finds the bounced

@@ -338,24 +338,24 @@ test("the draw and compile preview enforce the same per-stage storage binding bu
 
 test("the first compile and the first frame know that the display provider denoises", async t => {
   installUsageFlags(t);
-  // Rays at full rate reach the provider as they are. At half rate the probes stay.
-  for (const diffuseRayScale of [1, 0.5] as const) {
-    const options = { denoiser: "dlss-rr", raySampling: "adaptive", diffuseSamples: 1, diffuseRayScale } as const;
+  // Whatever the options say, it gets a ray for every pixel, and the light of the probes with its history.
+  for (const rayScale of [1, 0.5] as const) {
+    const options = { denoiser: "dlss-rr", raySampling: "adaptive", diffuseSamples: 1, reflectionSamples: 1, rayScale } as const;
     const view = fixture(16, options, false, 8, 32);
     const preview = fixture(16, options, false, 8, 32);
     for (const { limits } of [view, preview]) limits.maxStorageBufferBindingSize = limits.maxBufferSize = worldBytes;
-    const half = diffuseRayScale < 1;
     try {
       assert.equal(view.draw(), "pipeline-compiling");
       assert.partialDeepStrictEqual(view.stats, { raySampling: "sobol", radianceCache: true,
-        screenProbes: half, screenProbesReason: half ? null : "joint-denoiser" });
+        screenProbes: true, screenProbesReason: null });
       await view.compile();
       await preview.compile();
       assert.ok(view.modules.length);
       assert.deepEqual(preview.modules, view.modules);
       assert.deepEqual(preview.layouts, view.layouts);
-      assert.equal(/let around = probesAround\(/.test(view.shader("resolve")), half);
-      if (half) assert.match(view.shader("resolve"), /const radius1 = 0i;/);
+      assert.match(view.shader("resolve"), /let around = probesAround\(/);
+      assert.match(view.shader("resolve"), /const radius1 = 0i;/);
+      assert.doesNotMatch(view.shader("resolve"), /const radius2/);
     } finally {
       view.dispose();
       preview.dispose();

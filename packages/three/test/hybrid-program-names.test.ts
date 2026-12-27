@@ -84,3 +84,15 @@ test("equal names of a material's functions, and names of the hit, do not meet",
   assert.deepEqual([...helpers.matchAll(/fn (\w+)/g)].map(x => x[1]), [`${name}_same`, `${name}_same_1`]);
   assert.deepEqual([...code.matchAll(/var (\w+)/g)].map(x => x[1]), ["m_1", "hit_1"]);
 });
+
+test("a function's own names can be those of the hit, of the material and of a vertex", () => {
+  for (const name of ["hit", "vert", "m", "i"]) {
+    const written = wgslFn(`fn bend(${name}: vec3f) -> vec3f { return ${name} + vec3f(0.0, ${name}.x, 0.0); }`);
+    const local = wgslFn(`fn bend(p: vec3f) -> vec3f { let ${name} = p * 2.0; return ${name}.zyx; }`);
+    const laid = Fn(([v]: any[]) => v.yxz.add(v.x)).setLayout({ name: "bend", type: "vec3", inputs: [{ name, type: "vec3" }] });
+    for (const bend of [written, local, laid]) {
+      const { hybridSurface, vertex } = compile({ colorNode: bend(positionLocal), positionNode: bend(positionLocal) });
+      assert.ok(hybridSurface && vertex, name);
+    }
+  }
+});

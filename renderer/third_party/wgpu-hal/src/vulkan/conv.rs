@@ -1207,6 +1207,10 @@ pub fn map_acceleration_structure_instance_flags(
         conv_flags |= vk::GeometryInstanceFlagsKHR::FORCE_NO_OPAQUE;
     }
 
+    if flags.contains(crate::INSTANCE_BOTH_SIDES) {
+        conv_flags |= vk::GeometryInstanceFlagsKHR::TRIANGLE_FACING_CULL_DISABLE;
+    }
+
     conv_flags
 }
 

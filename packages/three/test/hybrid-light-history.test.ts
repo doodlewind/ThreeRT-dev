@@ -6,6 +6,7 @@ import { EmissionHistory, writeEnvironmentTint } from "../src/hybrid/lights/ligh
 import { TemporalFilter } from "../src/hybrid/lighting/temporal.ts";
 import { Light } from "../src/hybrid/view/light.ts";
 import { ViewParams } from "../src/hybrid/view/view.ts";
+import { signalsOf } from "./view-program.ts";
 
 function view(tracedSky = false) {
   const filter = new TemporalFilter({} as GPUDevice, 12);
@@ -22,7 +23,7 @@ function view(tracedSky = false) {
     });
     params.environment = scene.environment ? 1 : 0;
     writeEnvironmentTint(params, scene, tracedSky);
-    const age = filter.prepare(params, scene, camera, null, selected, lights);
+    const age = filter.prepare(params, scene, camera, null, signalsOf(), selected, lights);
     assert.equal(params.hasHistory, Number(age > 1));
     assert.equal(params.frame, sequence);
     assert.equal(params.phase, [0, 3, 1, 2][sequence % 4]);

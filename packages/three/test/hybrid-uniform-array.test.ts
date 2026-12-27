@@ -66,8 +66,8 @@ test("literal reads take one value and over-budget dynamic reads preserve indepe
   m.positionNode = positionLocal.add(a.element(instanceIndex));
   m.metalnessNode = uniform(0.2);
   const many = compileNodeMaterial(m, options);
-  assert.equal(many.vertex, null);
-  assert.equal(many.dropped.filter(d => d.needs.join().includes("uniformArray")).length, 2);
+  assert.deepEqual(many.vertex!.resources!.map(({ name, space }) => [name, space]), [["vertexBuffer0", "uniform"]]);
+  assert.equal(many.dropped.filter(d => d.needs.join().includes("uniformArray")).length, 1);
   assert.equal(many.params(frame)[0], 0.2);
 });
 

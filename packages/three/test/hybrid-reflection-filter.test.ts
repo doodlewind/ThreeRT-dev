@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
-import { directPlan } from "../src/hybrid/view/frame-plan.ts";
 import { checkHybridOptions } from "../src/hybrid/settings/options.ts";
 import { Access, RenderGraph } from "../src/hybrid/graph/graph.ts";
 import type { Batch } from "../src/hybrid/view/program.ts";
 import { Shader } from "../src/hybrid/graph/shader.ts";
 import { TemporalFilter } from "../src/hybrid/lighting/temporal.ts";
 import { ViewParams } from "../src/hybrid/view/view.ts";
+import { signalsOf } from "./view-program.ts";
 
 test("independent reflection history requires a boolean override", () => {
   checkHybridOptions({ reflectionDenoising: true });
@@ -95,15 +95,16 @@ test("reflection history uses the current parity across display filtering, regri
   const camera = new T.PerspectiveCamera();
   const scene = new T.Scene();
   let frame = 0, ages: number[] = [];
-  function draw(w: number, h: number, source = "rays") {
+  function draw(w: number, h: number, screenProbes = false) {
     const outputs = [texture(w,h,"rgba8unorm"),texture(w,h,"rgba16float"),texture(w,h,"rgba16float")];
     const params = ViewParams.create();
-    filter.prepare(params,scene,camera,null,[],undefined,false,undefined,directPlan,{ diffuse: source, reflections: source });
+    const signals = signalsOf({ screenProbes });
+    filter.prepare(params,scene,camera,null,signals,[]);
     ages = [params.hasHistory, Math.min(params.diffuseAge, 2), Math.min(params.reflectionAge, 2)];
     graph.beginRecording(++frame);
     const handles = outputs.map((output, i) => graph.import("output " + i, output));
     const motion = filter.reproject(graph, reproject, {}, handles);
-    const targets = filter.targets(graph, handles, true);
+    const targets = filter.targets(graph, handles, signals, true);
     // The rays write all three.
     for (const target of targets) graph.addComputePass("rays").useTexture(target, Access.writeAll).setRenderFunc(() => {});
     filter.accumulate(graph, batch, {}, motion, targets, handles);
@@ -140,14 +141,14 @@ test("reflection history uses the current parity across display filtering, regri
   assert.equal(draw(39,25).oldState,states.entries[1]);
   assert.deepEqual(ages,[1,2,2]);
   // Light from probes is no history for light from rays. The surfaces and the shadows go on.
-  const kept = draw(39,25), switched = draw(39,25,"probes");
+  const kept = draw(39,25), switched = draw(39,25,true);
   assert.deepEqual(ages,[1,1,1]);
   assert.equal(switched.shadowsBefore,kept.shadowsBefore);
   assert.equal(filter.hasPreviousView,true);
   assert.notEqual(switched.previousSpecular,kept.previousSpecular);
   assert.equal(switched.velocity,kept.velocity);
   assert.notEqual(switched.oldState,kept.newState);
-  draw(39,25,"probes");
+  draw(39,25,true);
   assert.deepEqual(ages,[1,2,2]);
   filter.reset();
   filter.resize(27,17,true);
@@ -160,10 +161,10 @@ test("reflection history uses the current parity across display filtering, regri
 
   // A temporal upscaler with no separate lighting accumulator still needs
   // the old visibility guide and jitter in the new pixel units.
-  const motion = new TemporalFilter(device, 12, false);
+  const motion = new TemporalFilter(device, 12), unfiltered = signalsOf({ denoiser: "spatial" });
   const params = ViewParams.create();
   const input = texture(64,32,"rgba16float");
-  motion.prepare(params,scene,camera,null,[],undefined,false,undefined,{ ...directPlan, jitter: [0.25, -0.25] });
+  motion.prepare(params,scene,camera,null,unfiltered,[],undefined,false,undefined,[0.25, -0.25]);
   graph.beginRecording(++frame);
   motion.reproject(graph, reproject, {}, [graph.import("input", input)]);
   graph.endRecordingAndExecute(encoder);
@@ -172,7 +173,7 @@ test("reflection history uses the current parity across display filtering, regri
   const [transfer] = commands.splice(0);
   assert.equal(transfer.entries.length,2);
   assert.equal(transfer.entries[0],geometry.newGuide);
-  assert.equal(motion.prepare(params,scene,camera,null,[]),2);
+  assert.equal(motion.prepare(params,scene,camera,null,unfiltered,[]),2);
   assert.equal(motion.hasPreviousView,true);
   assert.deepEqual([...params.previousJitter],[0.125,-0.125]);
   motion.dispose();

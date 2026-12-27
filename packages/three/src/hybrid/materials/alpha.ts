@@ -3,9 +3,10 @@ import { customBlendWGSL } from "../scene/blend.ts";
 // A fully opaque frame still uses one Proceed with ForceOpaque. Mixed
 // frames visit only the BLAS geometries marked non-opaque at build time.
 // `pixel` is that at the candidate c, for the level of its maps. Without it a cutout keeps its full detail.
-export function traceQuery(query: string, mask: string, distance: string, direction: string, candidates: boolean, any = false, skipLayers = false, coverageMask = mask, minimum = "0.0", pixel = "mat2x3f()") {
+// `sides` is DRAWN_SIDES (view/pixels.ts) for a ray that sees of a surface what the camera would.
+export function traceQuery(query: string, mask: string, distance: string, direction: string, candidates: boolean, any = false, skipLayers = false, coverageMask = mask, minimum = "0.0", pixel = "mat2x3f()", sides = "") {
   const flags = (any ? 4 : 0) | Number(!candidates);
-  const init = `rayQueryInitialize(&${query}, scene, RayDesc(${flags}u, ${mask}, ${minimum}, ${distance}, origin, ${direction}));`;
+  const init = `rayQueryInitialize(&${query}, scene, RayDesc(${flags}u${sides && ` | ${sides}`}, ${mask}, ${minimum}, ${distance}, origin, ${direction}));`;
   if (!candidates) return init + `\n    rayQueryProceed(&${query});`;
   return /* wgsl */ `${init}
     while (rayQueryProceed(&${query})) {
@@ -76,10 +77,10 @@ fn spatiallyCovered(row: MaterialRow, triangle: u32, b: vec2f, p: vec3f, d: vec3
 
 type CoverageLayout = {
   corners: boolean; layers: boolean; custom: boolean; particles: boolean;
-  solidCoverage: boolean; spatial: boolean; customBlending: boolean;
+  solidCoverage: boolean; spatial: boolean; customBlending: boolean; fades: boolean;
 };
 
-export function coverageWGSL({corners,layers,custom,particles,solidCoverage,spatial,customBlending}: CoverageLayout) {
+export function coverageWGSL({corners,layers,custom,particles,solidCoverage,spatial,customBlending,fades}: CoverageLayout) {
   return /* wgsl */ `
 ${spatial ? spatialCoverageWGSL(corners) : ""}
 // Specialize all candidate, shadow and continuation tests together. A
@@ -124,7 +125,8 @@ fn sampleCoverage(hit: ResolvedHit, b: vec2f, m: vec4f, inverse: mat4x3f, pixel:
 }
 fn coverageOf(row: MaterialRow) -> vec4f {
   let colored = row.optics.y < 0.0;
-  return properties[u32(select(row.optics.y, -1.0-row.optics.y, colored))].coverage;
+  ${fades ? "let m =" : "return"} properties[u32(select(row.optics.y, -1.0-row.optics.y, colored))].coverage;
+  ${fades ? "return vec4f(m.x * instanceOpacity(row), m.yzw);" : ""}
 }
 ${layers ? `
 ${customBlendWGSL}
@@ -152,7 +154,7 @@ fn candidateSample(hit: ResolvedHit, b: vec2f, front: bool, p: vec3f, d: vec3f,
     let props = properties[u32(select(row.optics.y,-1.0-row.optics.y,row.optics.y<0.0))];
     let finish = candidateSurface(h.input,h.row,props);
     let m = finish.value;
-    var opacity = m.opacity * h.input.custom.a * props.coverage.x * mapAt(props.coverage.z,h.uv,true).r;
+    var opacity = m.opacity * h.input.custom.a * ${fades ? "instanceOpacity(row) * " : ""}props.coverage.x * mapAt(props.coverage.z,h.uv,true).r;
     if (shadow && row.maps.x < 0.0) { opacity *= mapAt(-row.maps.x,h.uv,true).a; }
     let a = saturate(opacity);
     restoreHit(prior);
@@ -218,7 +220,7 @@ fn covered(hit: ResolvedHit, b: vec2f, front: bool, mask: u32, p: vec3f, d: vec3
 export const softParticleGap = (candidates:boolean) => /* wgsl */ `
 fn nextOpaqueDistance(origin: vec3f, d: vec3f) -> f32 {
   var q: ray_query;
-  ${traceQuery("q","2u","params.secondaryDistance","d",candidates)}
+  ${traceQuery("q","2u","params.secondaryDistance","d",candidates,false,false,"2u","0.0","mat2x3f()","DRAWN_SIDES")}
   let h = rayQueryGetCommittedIntersection(&q);
   return select(1e20,h.t,h.kind != 0u);
 }

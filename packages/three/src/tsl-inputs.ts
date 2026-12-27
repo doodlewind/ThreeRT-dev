@@ -173,6 +173,8 @@ export function hitInputs(builder: HitBuilder, afterLighting = false): [Node, ()
     ["time", e("hit.time", "float", "time")],
     // Which copy of an instanced mesh the hit is on is the engine's to say (three.js would carry it from the vertices).
     ["instanceIndex", () => expression(builder.getInstanceIndex(), "uint", "instanceIndex")],
+    // To rays the objects of a batch are copies.
+    ["batchIndirectIndex", () => expression(builder.getInstanceIndex(), "uint", "instanceIndex")],
     ...["vertexIndex", "drawIndex"].map((name): [string, () => Node] => [
       name,
       () => {

@@ -4,7 +4,7 @@ const reflections = ["rays", "screenHits", "hardwareHits", "reusedHits", "pathQu
   "transmissionCrossings", "reflectedSegments", "spectralRays", "attenuatedStops"] as const;
 const samples = ["receivers", "cold", "shadowRays", "shadowLimit", "aoRays", "aoLimit", "diffuseRays",
   "diffuseLimit", "reflectionSamples", "reflectionLimit", "singleReflection", "fullReflection",
-  "cacheHits", "cacheUpdates", "cacheMisses", "reflectionBypasses"] as const;
+  "cacheHits", "cacheUpdates", "cacheMisses", "cacheCells", "reflectionBypasses"] as const;
 const fields = [...reflections, ...samples] as const;
 type Field = typeof fields[number];
 

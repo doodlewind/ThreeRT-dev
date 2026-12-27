@@ -467,6 +467,10 @@ pub(crate) fn map_acceleration_structure_instance_flags(
         conv_flags |= Direct3D12::D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE;
     }
 
+    if flags.contains(crate::INSTANCE_BOTH_SIDES) {
+        conv_flags |= Direct3D12::D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_CULL_DISABLE;
+    }
+
     conv_flags
 }
 

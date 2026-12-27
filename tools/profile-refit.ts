@@ -49,7 +49,7 @@ function device(s:DevicePoint) {
   assert.ok(traces.length,"Missing ray passes at frame "+s.frame);
   assert.ok(s.ns!=null && s.ns>0,"Incomplete GPU interval at frame "+s.frame+" after "+s.batches+" batches");
   return {queue:s.ns/1e6,skin:sum("tslv_"),faces:sum("ThreeRT deformed faces"),blas:sum("blas"),
-    blasSamples:sum("blas-samples"),tlas:sum("tlas"),raster:sum("render"),trace:traces.reduce((t,p)=>t+p.ns,0)/1e6,
+    tlas:sum("tlas"),raster:sum("render"),trace:traces.reduce((t,p)=>t+p.ns,0)/1e6,
     resolve:sum("ThreeRT resolve"),temporal:sum("ThreeRT reproject")};
 }
 function summary(rows:Ms[]) {
@@ -84,7 +84,8 @@ for(const count of counts) {
         assert.equal(result.status,0,log.slice(-2000));
         assert.doesNotMatch(log,/uncaptured|device lost|validation error|\[error\]/i);
         const match=log.match(/\[hybrid\] (.+), hardware ray queries: true/);
-        assert.ok(match && match[1].includes("Vulkan"),"A Vulkan ray query adapter is required");
+        assert.ok(match,"A ray query adapter is required");
+        assert.ok(kind!=="gpu-profile" || match[1].includes("Vulkan"),"Only Vulkan times the levels apart: --profiles bench,cpu-profile");
         adapter ||= match[1];
         assert.equal(adapter,match[1]);
         const samples:Frame[]=JSON.parse(log.match(/\[log\] refit (\[.*\])/)![1]);
@@ -112,7 +113,7 @@ for(const count of counts) {
           const sample=samples[i];
           assert.equal(sample.i,i);
           rows.push({i,ms:elapsed[start+i]/1000,...point,blasRebuilds:sample.full,blasRefits:sample.refits,
-            blasQualityRebuilds:sample.quality,blasSampled:sample.sampled});
+            blasQualityRebuilds:sample.quality});
         }
         const first=elapsed[start]/1000;
         const sizes=log.match(/\[rt-sizes\] (\{.*\})/);

@@ -38,7 +38,7 @@ fn occlusionReach(world: vec4f, size: vec2u) -> f32 {
 }
 `;
 const ambientQuery = (candidates: boolean, start?: string) =>
-  traceQuery("query", "2u", "radius", "d", candidates, false, false, "2u", start);
+  traceQuery("query", "2u", "radius", "d", candidates, false, false, "2u", start, undefined, "DRAWN_SIDES");
 
 /** Ambient occlusion with rays in every shadow cell. The shadow pass takes the result along, so that both are filtered
  * together. */
@@ -125,7 +125,7 @@ fn unpackRay(w: f32) -> vec4f {
 export function sparseOcclusionWGSL(view: ViewProgram) {
   const light = view.interleavedGI;
   // With a pass for cut-outs their test stays out of this one. Their share of the occlusion is not worth it.
-  const ambient = view.cutoutPass ? `rayQueryInitialize(&query, scene, RayDesc(0x80u, 2u, 0.0, radius, origin, d));
+  const ambient = view.cutoutPass ? `rayQueryInitialize(&query, scene, RayDesc(0x80u | DRAWN_SIDES, 2u, 0.0, radius, origin, d));
     rayQueryProceed(&query);` : ambientQuery(!!view.coverage);
   return /* wgsl */ `
 ${raysWGSL(light || view.cutoutPass ? "" : view.coverage, "")}
@@ -199,7 +199,7 @@ fn occlude(@builtin(global_invocation_id) id: vec3u) {
     cosine = sqrt(max(0.01, 1.0 - dot(xy, xy)));
     let d = normalize(basis(normal) * vec3f(xy, cosine));
     var query: ray_query;
-    rayQueryInitialize(&query, scene, RayDesc(0x80u, 2u, 0.0, params.secondaryDistance, origin, d));
+    rayQueryInitialize(&query, scene, RayDesc(0x80u | DRAWN_SIDES, 2u, 0.0, params.secondaryDistance, origin, d));
     rayQueryProceed(&query);
     let hit = rayQueryGetCommittedIntersection(&query);
     if (hit.kind == 0u) { incoming = skyAt(d); }

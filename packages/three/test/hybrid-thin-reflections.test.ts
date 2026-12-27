@@ -61,11 +61,11 @@ test("a pane reflects the rays in place of the sky, with its own BRDF",()=>{
 test("a pane is changed once when its lights move into a loop",()=>{
   const lamp=new T.PointLight(), loop=new LightLoop([lamp]);
   const setup={mask:{first:vec4(1)},outputs:[new T.Texture(),new T.Texture()],panes:new PaneReflections(),skyTint:new SkyTint(),
-    media:{cameraCount:0},writer:{finiteLightSpecular:true,lampRadius:0.1},loops:{of:()=>loop},grid:{reflection:1},
+    media:{cameraCount:0},writer:{finiteLightSpecular:true,lampRadius:0.1},loops:{of:()=>loop},
     specularVisibility:uniform(1),receives:()=>false} as unknown as CameraLightingSetup;
   let filtered=0;
   const specularAA={filterMaterial:()=>{ filtered++; }};
-  const frame={original:context({}),lights:[],candidates:[],variant:{},glass:true,environment:true,directSpecular:true,specularAA} as unknown as CameraLightingFrame;
+  const frame={original:context({}),lights:[],candidates:[],variant:{},grid:{reflection:1},glass:true,environment:true,directSpecular:true,specularAA} as unknown as CameraLightingFrame;
   const lighting=new CameraLighting(setup);
   const {overrideNodes}=flow(lighting.update(frame,false));
   const pane=new T.MeshStandardNodeMaterial({transparent:true});
@@ -74,6 +74,10 @@ test("a pane is changed once when its lights move into a loop",()=>{
   assert.equal(filtered,1,"one filter");
   assert.equal(code.match(/\bradiance = mix\( nodeVar\d+, radiance, /g)?.length,1,"one tint");
   assert.equal(code.match(/\bradiance = \( mix\( radiance, /g)?.length,1,"one exchange");
+  // A display provider that denoises gets a ray for every pixel. The picture then finds one there, and not four around it.
+  const loads=(reflection:1|2)=>cameraShader(new T.MeshStandardNodeMaterial({transparent:true}),[],
+    ()=>flow(lighting.update({...frame,grid:{...frame.grid,reflection}},false)).overrideNodes!,false,{environmentNode:vec3(0.2,0.3,0.4)}).match(/textureLoad\(/g)?.length ?? 0;
+  assert.equal(loads(2)-loads(1),3);
   setup.panes?.dispose();
   lighting.dispose();
 });

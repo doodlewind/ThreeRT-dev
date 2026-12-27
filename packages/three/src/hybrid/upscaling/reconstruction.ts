@@ -2,7 +2,7 @@ import * as THREE from "three/webgpu";
 import { ivec2, screenCoordinate, textureLoad } from "three/tsl";
 import type { NormalTarget } from "../view/gbuffer.ts";
 import type { TemporalFilter } from "../lighting/temporal.ts";
-import { viewUpscaler, type HybridOptions, type HybridStats, type JointDenoiser, type Upscaler } from "../settings/options.ts";
+import { type planSampling, viewUpscaler, type HybridOptions, type HybridStats, type JointDenoiser, type Upscaler } from "../settings/options.ts";
 import { ViewBudget, ViewTimer } from "./resolution.ts";
 import type { RenderGraph } from "../graph/graph.ts";
 import { TemporalUpscale } from "./upscale.ts";
@@ -74,6 +74,8 @@ export class Reconstruction {
   private readonly renderer: THREE.WebGPURenderer;
   private readonly native: ReconstructionAPI;
   private readonly get: (t: THREE.Texture) => GPUTexture;
+  private readonly rays: ReturnType<typeof planSampling>["rays"];
+  private readonly directPlan: FramePlan;
   private readonly material = new THREE.MeshBasicNodeMaterial({ depthTest: false, depthWrite: false, fog: false });
   private readonly quad = new THREE.QuadMesh(this.material);
   private readonly mode: Upscaler | JointDenoiser;
@@ -84,7 +86,10 @@ export class Reconstruction {
   private requested?: readonly [number, number];
   private frame = 0;
 
-  constructor(renderer: THREE.WebGPURenderer, graph: RenderGraph, native: ReconstructionAPI, get: (t: THREE.Texture) => GPUTexture, options: HybridOptions) {
+  constructor(renderer: THREE.WebGPURenderer, graph: RenderGraph, native: ReconstructionAPI, get: (t: THREE.Texture) => GPUTexture, options: HybridOptions,
+      { rays }: Pick<ReturnType<typeof planSampling>, "rays">) {
+    this.rays = rays;
+    this.directPlan = directPlan(rays.own);
     this.renderer = renderer;
     this.native = native;
     this.get = get;
@@ -119,7 +124,7 @@ export class Reconstruction {
     // Do not consume an application's depth attachment, viewport or prior draw.
     const moved = this.target !== target;
     if (stats && moved) this.budget.reset();
-    const direct = (fallback: string) => ({ ...directPlan, target, restart: moved, fallback });
+    const direct = (fallback: string) => ({ ...this.directPlan, target, restart: moved, fallback });
     const mrt = !!renderer.getMRT();
     const preserve = this.mode === "off" && !this.offline && target ? historyAttachment(target,mrt) : undefined;
     const redirect = this.mode !== "off" && !!target && (mrt || !!target.depthTexture)
@@ -161,7 +166,7 @@ export class Reconstruction {
     const resize = renew && same && this.dynamic && last > 0 && !!this.prepared && this.prepared.method === provider?.method;
     return {
       jitter: this.offset(provider,w,h,renew ? 0 : last,request?.jitter),
-      joint: isJoint(provider?.method),
+      rays: isJoint(provider?.method) ? this.rays.provided : this.rays.own,
       textureBias: provider ? displayBias(provider,w,h) : 0,
       resize, target, fallback,
       restart: cut || (renew && !resize),
@@ -182,7 +187,7 @@ export class Reconstruction {
   render(plan: DisplayPlan, camera: THREE.Camera, temporal: TemporalFilter | undefined,
       outputs: GPUTexture[], stats: HybridStats, draw: (previousColor?: GPUTexture) => NormalTarget, medium: boolean) {
     const { renderer, output, params, get, native } = this;
-    const { target, view, joint, resize, jitter: [dx, dy] } = plan;
+    const { target, view, resize, jitter: [dx, dy] } = plan, joint = plan.rays.denoiser === "provider";
     this.target = target;
     if (plan.restart || !view || view.renew) this.reset();
     if (plan.restart) temporal?.reset();

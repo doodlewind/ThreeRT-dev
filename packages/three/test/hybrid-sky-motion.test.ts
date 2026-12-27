@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
 import { vec4 } from "three/tsl";
-import { directPlan } from "../src/hybrid/view/frame-plan.ts";
 import { directionalSky, skyOccluder } from "../src/hybrid/lighting/sky-motion.ts";
 import { TemporalFilter } from "../src/hybrid/lighting/temporal.ts";
 import { ViewParams } from "../src/hybrid/view/view.ts";
+import { signalsOf } from "./view-program.ts";
 
 function view() {
   const scene = new T.Scene();
@@ -62,19 +62,19 @@ test("a sky vector needs a rotating view and the same covered background in both
   const image = scene.background = new T.CubeTexture();
   const filter = new TemporalFilter({} as GPUDevice, 12);
   const params = ViewParams.create();
-  let plan = directPlan;
+  let jitter: [number, number] = [0, 0];
   function draw(turn = 0.02, covered = true, bundle = false) {
     filter.motion.begin();
     if (bundle) filter.motion.hasBundle = true;
     camera.rotation.y += turn;
     camera.updateMatrixWorld();
-    filter.prepare(params, scene, camera, null, [], [], false, covered ? directionalSky(scene, camera) : undefined, plan);
+    filter.prepare(params, scene, camera, null, signalsOf(), [], [], false, covered ? directionalSky(scene, camera) : undefined, jitter);
     return params.skyMoves;
   }
   assert.equal(draw(), 0);
   assert.equal(draw(), 1);
   camera.position.set(1, 0.5, 0);
-  plan = { ...directPlan, jitter: [0.25, -0.25] };
+  jitter = [0.25, -0.25];
   assert.equal(draw(0), 0);
   assert.equal(params.hasPreviousView, 1);
   assert.equal(draw(), 1);

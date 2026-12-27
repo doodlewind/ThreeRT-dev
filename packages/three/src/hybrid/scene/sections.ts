@@ -1,5 +1,6 @@
 import * as THREE from "three/webgpu";
 import { instanceMorphIssue } from "./instance-vertices.ts";
+import { stored } from "./attributes.ts";
 import { customBlendCode } from "./blend.ts";
 import { effectSettings } from "./effects.ts";
 import type { Decal } from "./decals.ts";
@@ -92,8 +93,10 @@ export function geometryIssue(mesh: THREE.Mesh) {
   if (mesh instanceof THREE.InstancedMesh && instanceMorphIssue(mesh)) return "instanced-morph";
   if (mesh instanceof THREE.SkinnedMesh && (!mesh.skeleton || !g.hasAttribute("skinIndex") ||
       !g.hasAttribute("skinWeight"))) return "skin-attributes";
-  if (!(p instanceof THREE.BufferAttribute || p instanceof THREE.InterleavedBufferAttribute) || p.itemSize !== 3 ||
-      p instanceof THREE.StorageBufferAttribute || p instanceof THREE.InstancedBufferAttribute ||
+  // (three.js makes four components of the three in a storage buffer.)
+  const width = stored(p) && !(mesh instanceof THREE.SkinnedMesh) && !mesh.morphTargetInfluences?.length ? 4 : 3;
+  if (!(p instanceof THREE.BufferAttribute || p instanceof THREE.InterleavedBufferAttribute) || p.itemSize < 3 || p.itemSize > width ||
+      (p instanceof THREE.StorageBufferAttribute && width < 4) || p instanceof THREE.InstancedBufferAttribute ||
       p.count < 3 || !Number.isInteger(p.count)) return "position-attribute";
   if (!index) return;
   if (index.itemSize !== 1 || index instanceof THREE.StorageBufferAttribute ||
@@ -195,6 +198,10 @@ export function needsSections(g: THREE.BufferGeometry, start: number, count: num
 
 // The lower bits of the TLAS mask are common to the whole object. Glass in a
 // mixed BLAS is a candidate so that shadow/AO rays can pass through that group.
+export function sectionFlags({ material, decal, layer, discards }: DrawSection, mixed: boolean, mixedGlass: boolean) {
+  return Number(!!layer || discards || (decal && mixed) || rayCutout(material) || (mixedGlass && transmits(material)));
+}
+
 export function sectionPacket(g: THREE.BufferGeometry, parts: DrawSection[], mixedGlass: boolean, previous?: Uint32Array) {
   if (parts.length === 1 && !parts[0].layer && !parts[0].discards && !needsSections(g, parts[0].start, parts[0].count, parts[0].traced ?? parts[0].material)) return;
   // Published packets are immutable. Their identity can safely participate in
@@ -203,8 +210,7 @@ export function sectionPacket(g: THREE.BufferGeometry, parts: DrawSection[], mix
   let packet = previous?.length === size ? previous : new Uint32Array(size);
   const mixed = parts.some(part => !part.decal);
   for (let i = 0; i < parts.length; i++) {
-    const { material, start, count, decal, layer } = parts[i];
-    const flags = Number(!!layer || parts[i].discards || (decal && mixed) || rayCutout(material) || (mixedGlass && transmits(material)));
+    const { start, count } = parts[i], flags = sectionFlags(parts[i], mixed, mixedGlass);
     if (packet === previous) {
       if (packet[i*3] === start && packet[i*3+1] === count && packet[i*3+2] === flags) continue;
       packet = previous.slice();

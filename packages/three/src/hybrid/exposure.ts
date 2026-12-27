@@ -183,6 +183,124 @@ class ExposurePass extends T.Node<"vec4"> {
   }
 }
 
+export interface WhiteBalanceOptions {
+  /** Fraction of the measured cast that is taken away, in [0,1]. */
+  strength?: number;
+  /** Largest correction between blue and red, in stops. */
+  limit?: number;
+  /** Time to remove half the error. */
+  settle?: number;
+  /** Blue over red of what counts as white in the input, for a light
+   * whose own color is corrected elsewhere. */
+  reference?: number | T.Node<"float">;
+}
+
+export function whiteBalanceSettings(options: WhiteBalanceOptions = {}) {
+  const {strength=.6,limit=.6,settle=.6,reference=1}=options;
+  if (![strength,limit,settle].every(Number.isFinite)||strength<0||strength>1||limit<0||limit>4||settle<=0||
+      (typeof reference==="number"&&!(Number.isFinite(reference)&&reference>0)))
+    throw new RangeError("Invalid white balance strength, limit, half-life or reference");
+  return {strength,limit,settle,reference};
+}
+
+const columns=24, rows=14;
+/** The mean cast between blue and red of what a camera sees, as a robust
+ * grey-world estimate: a point counts less the stronger its color and the
+ * darker it is, so that a red shop front or a black corner is not taken
+ * for the color of the light. One pass of one pixel. */
+class WhiteBalancePass extends T.Node<"vec4"> {
+  private readonly output=target(1,1);
+  private readonly history=target(1,1);
+  private readonly material=new T.NodeMaterial();
+  private readonly quad=new T.QuadMesh(this.material);
+  private readonly share=uniform(1);
+  private initialized=false;
+  private state?: T.RendererUtils.RendererState;
+  private readonly input: T.TextureNode;
+  private readonly settings: Required<WhiteBalanceOptions>;
+  readonly result=passTexture(this as unknown as T.PassNode,this.output.texture);
+
+  constructor(input:T.TextureNode,settings:Required<WhiteBalanceOptions>) {
+    super("vec4");
+    this.input=input;
+    this.settings=settings;
+    this.updateBeforeType=T.NodeUpdateType.FRAME;
+    this.material.name="White balance";
+    this.output.texture.name="White balance";
+  }
+
+  advance(dt:number) {
+    if(!Number.isFinite(dt)||dt<0) throw new RangeError("Expected a finite nonnegative time step");
+    this.share.value=1-2**(-dt/this.settings.settle);
+  }
+
+  reset() { this.initialized=false; }
+
+  override setup(builder:T.NodeBuilder) {
+    this.material.contextNode=context((builder as T.NodeBuilder & { getSharedContext():Record<string,unknown> }).getSharedContext());
+    const {strength,limit,reference}=this.settings;
+    this.material.fragmentNode=Fn(()=>{
+      const sum=vec2(0).toVar();
+      const white=float(reference as number).max(1e-4).log2();
+      Loop(columns*rows,({i})=>{
+        const y=i.div(int(columns));
+        const at=vec2(float(i.sub(y.mul(int(columns)))),float(y)).add(.5).div(vec2(columns,rows));
+        const rgb=this.input.sample(at).level(int(0)).rgb.clamp(1e-5,64).toVar();
+        const cast=rgb.b.div(rgb.r).log2().sub(white).toVar();
+        // Green against magenta says how much is leaves, and not light.
+        const leaf=rgb.g.mul(rgb.g).div(rgb.r.mul(rgb.b)).log2().toVar();
+        const weight=cast.mul(cast).mul(-.9).exp2().mul(leaf.mul(leaf).mul(-2).exp2()).mul(luminance(rgb).max(1e-5).pow(.35)).toVar();
+        sum.addAssign(vec2(cast.mul(weight),weight));
+      });
+      const goal=sum.x.div(sum.y.max(1e-4)).mul(strength).clamp(-limit,limit);
+      const last=texture(this.history.texture,vec2(.5)).a;
+      const now=mix(last,goal,this.share).toVar();
+      // Half of it goes to either end, so green keeps its exposure.
+      return vec4(now.mul(.5).exp2(),1,now.mul(-.5).exp2(),now);
+    })();
+    this.material.needsUpdate=true;
+    return this.result;
+  }
+
+  override updateBefore(frame:T.NodeFrame) {
+    const renderer=frame.renderer!;
+    this.state=T.RendererUtils.resetRendererState(renderer,this.state??T.RendererUtils.saveRendererState(renderer));
+    const share=this.share.value;
+    try {
+      if (!this.initialized) this.share.value=1;
+      renderer.setRenderTarget(this.output);
+      this.quad.render(renderer);
+      renderer.setRenderTarget(null);
+      renderer.copyTextureToTexture(this.output.texture,this.history.texture);
+      this.initialized=true;
+    } finally {
+      this.share.value=share;
+      T.RendererUtils.restoreRendererState(renderer,this.state);
+    }
+    return undefined;
+  }
+
+  override dispose() {
+    this.material.dispose();
+    this.output.dispose();
+    this.history.dispose();
+    super.dispose();
+  }
+}
+
+/** What a camera does to the color of the light on its own. Compose
+ * `input.rgb.mul(balance.gain)` in a TSL pipeline and pass elapsed seconds
+ * to advance() before rendering. */
+export function createWhiteBalance(input:T.TextureNode, options:WhiteBalanceOptions={}) {
+  const pass=new WhiteBalancePass(input,whiteBalanceSettings(options));
+  return {
+    gain:pass.result.rgb,
+    advance:(seconds:number)=>pass.advance(seconds),
+    reset:()=>pass.reset(),
+    dispose:()=>pass.dispose(),
+  };
+}
+
 /** Compose `input.rgb.mul(meter.gain)` in a TSL pipeline. Pass elapsed
  * seconds to advance() before rendering. One meter owns one view history. */
 export function createExposureMeter(input:T.TextureNode, options:ExposureOptions={}) {

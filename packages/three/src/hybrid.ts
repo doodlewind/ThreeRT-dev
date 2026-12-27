@@ -24,7 +24,7 @@ import {
 
 export { HybridViews, isRayTracingView } from "./hybrid/views.ts";
 export { renderScales } from "./hybrid/settings/quality.ts";
-export { createExposureMeter, type ExposureOptions, type LocalExposureOptions } from "./hybrid/exposure.ts";
+export { createExposureMeter, createWhiteBalance, type ExposureOptions, type LocalExposureOptions, type WhiteBalanceOptions } from "./hybrid/exposure.ts";
 export { createMotionResolve, type ResolveOptions, type MotionResolve } from "./hybrid/upscaling/resolve.ts";
 export type { HybridEffect } from "./hybrid/scene/effects.ts";
 export type { HybridVolume } from "./hybrid/materials/media.ts";

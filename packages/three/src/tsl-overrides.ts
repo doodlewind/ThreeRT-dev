@@ -97,6 +97,8 @@ export class Overrides extends Map<Node, Override> {
   /** Called where the footprint of a hit is used: for a `derivative`, or for the level of a texture read. */
   footprint?: (derivative: boolean) => void;
   delta?: (name: string) => [Node, Node] | undefined;
+  /** What a varying takes to the fragments is a value like any other here. */
+  vertexStage = false;
   /** `normalLocal` as a varying has it. */
   vertexNormal?: () => Node;
   readonly differentialLocals = new Set<Node>();
@@ -155,6 +157,7 @@ export class Overrides extends Map<Node, Override> {
       value.biasNode = null;
       return value;
     }
+    if (this.vertexStage && node.isVaryingNode) return node.node;
     // The vertex stage leaves the normal with the pose, and with the matrix of the instance.
     if (this.vertexNormal && node.isVaryingNode) {
       return new OverrideContext(new Map([[T.normalLocal, this.vertexNormal]]), node.node);

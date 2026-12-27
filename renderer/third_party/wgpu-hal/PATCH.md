@@ -52,6 +52,18 @@ drawing. Other results of pipeline creation still map as upstream.
 (`src/lib.rs`, `src/dynamic/device.rs`, `src/vulkan/device.rs`) asks for it on the host. wgpu-core calls it when the
 buffer holds a zero. Backends without such a query answer `None`.
 
+## One side of the triangles in a ray query
+
+The ray flags that cull triangles facing away or facing the ray (`0x10`, `0x20`) work on Vulkan and DirectX 12. naga's
+MSL writer passes over them. `cull_triangles` (`src/metal/device.rs`) adds `set_triangle_cull_mode` to the generated text,
+after the last of the other parameters that naga sets from the flags. If a new version of naga writes that line in another
+way, nothing is added, and `culling_rays_meet_the_chosen_side_of_an_instance` in `gpu/crates/rt-scene/tests/refit.rs`
+fails on Metal.
+
+`INSTANCE_BOTH_SIDES` (`src/lib.rs`) exempts an instance from both flags. All three APIs have such a bit, and
+`wgpu_types::AccelerationStructureInstanceFlags` does not. It is bit 3 of that type here, which the three
+`map_acceleration_structure_instance_flags` pass on.
+
 ## Bounded image acquisition on Windows
 
 The Vulkan window host opts into `Surface::set_acquire_budget` after each configuration.

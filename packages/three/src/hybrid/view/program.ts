@@ -2,6 +2,7 @@
 import type { RayProbe } from "./counters.ts";
 import type { RayGrid, RaySampling } from "../settings/options.ts";
 import type { Kernel } from "../graph/shader.ts";
+import type { Denoiser, SignalPlan } from "./signals.ts";
 
 /** The switch of every feature (feature.ts). Its class decides it. */
 export interface FeatureSwitches {
@@ -23,6 +24,8 @@ export type FeatureName = keyof FeatureSwitches;
 /** The switches of the visibility shaders. Together they are the key of a view's program, the options that its text
  * is written with, and what decides its passes. What never changes within a renderer is not a switch. */
 export interface VisibilityVariant extends FeatureSwitches {
+  /** Takes out the noise of the rays. */
+  denoiser: Denoiser;
   sampling: RaySampling;
   /** Without probes, the history blurs the new diffuse light over its neighbours. */
   filterIrradiance: boolean;
@@ -30,8 +33,6 @@ export interface VisibilityVariant extends FeatureSwitches {
   reflectionDenoising: boolean;
   emitterFeedback: boolean;
   coverageRepair: boolean;
-  /** Signals with a ray for each pixel also go through the spatial filter. */
-  filterFull: boolean;
   /** The hits wait in a queue and are shaded by material. */
   materialBinning: boolean;
   /** Reflections follow the normal map and the roughness of each pixel. */
@@ -61,8 +62,11 @@ export type PathUse = "receivers" | "queue" | "cells" | "probes";
 export interface ViewProgram extends VisibilityVariant {
   /** The functions that the path tracer has too, and those of its radiance cache. */
   library: string;
+  /** Rays can cull the side of a surface that is not drawn. */
+  oneSided: boolean;
   radianceLibrary: string;
   grid: RayGrid;
+  signals: SignalPlan;
   bounces: number;
   /** The motion of every pixel is known. */
   motion: boolean;
@@ -74,9 +78,6 @@ export interface ViewProgram extends VisibilityVariant {
   paths?: (use: PathUse) => string;
   counters?: Pick<RayProbe, "sampling">;
 }
-
-/** How a view makes each signal, or nothing where it has none. One that was made in another way is no history for it. */
-export interface SignalSources { occlusion?: string; diffuse?: string; reflections?: string }
 
 /** The shader of one effect. Its passes have labels, by the names of their functions. */
 export interface EffectShader {

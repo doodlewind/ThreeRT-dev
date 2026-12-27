@@ -228,3 +228,14 @@ test("detail below `finest` is left out, and what stays is still whole", () => {
   assert.ok(last.clusters < all.steps.at(-1)!.clusters / 2 && last.triangles > 0);
   assert.equal(openEdges(load(less.record, less.bytes), last.error), 0);
 });
+
+test("an aggregate of more parts than a call takes arguments is built", () => {
+  const n = 150_000, position = new Float32Array(n * 9), normal = new Float32Array(n * 9), surf = new Uint8Array(n * 12);
+  for (let i = 0; i < n; i++) {
+    const x = i % 50 * 0.08, y = Math.floor(i / 50) % 50 * 0.08, z = Math.floor(i / 2500) * 0.08;
+    position.set([x, y, z, x + 0.05, y, z, x, y + 0.05, z], i * 9);
+    for (let k = 0; k < 3; k++) normal[i * 9 + k * 3 + 2] = 1;
+  }
+  const { record } = buildVirtualMesh({ position, normal, surf, index: Uint32Array.from({ length: n * 3 }, (_, i) => i) }, { aggregate: 0.3 });
+  assert.ok(record.steps.length > 1);
+});

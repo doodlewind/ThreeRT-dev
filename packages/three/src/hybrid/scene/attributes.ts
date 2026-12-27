@@ -32,16 +32,27 @@ export function drawInstances(o: T.Mesh | T.Sprite | T.Line | T.Points) {
   return Number.isFinite(count) ? Math.max(0,Math.floor(count)) : 0;
 }
 
+/** Whether compute shaders can write an attribute. What the CPU has of it is then only its first content. (`storage`
+ * says so of an ordinary attribute as well.) */
+export function stored(a: Attribute | undefined): a is T.StorageBufferAttribute {
+  const s = a as T.StorageBufferAttribute & T.StorageInstancedBufferAttribute | undefined;
+  return !!(s?.isStorageBufferAttribute || s?.isStorageInstancedBufferAttribute) && s!.array.BYTES_PER_ELEMENT === 4;
+}
+/** Whether only the GPU has where the vertices of a mesh are, or how they face. */
+export const storedVertices = (g: T.BufferGeometry) => stored(g.getAttribute("position")) || stored(g.getAttribute("normal"));
+const own = (a: Attribute) => a instanceof T.StorageBufferAttribute || a instanceof T.StorageInstancedBufferAttribute;
+
 export type Dependency = { name: string; source?: Attribute; instanced?: boolean; signature: number };
+/** The number of components, below zero for a value of each instance. A storage attribute has four more. */
 export function inputShape(g: T.BufferGeometry, instances: number, name: string, source?: Attribute, instanced?: boolean) {
   const a = source ?? g.getAttribute(name);
   if (!a || a.itemSize < 1 || a.itemSize > 4 || !Number.isInteger(a.itemSize) ||
-      a instanceof T.StorageBufferAttribute || a instanceof T.StorageInstancedBufferAttribute ||
-      !(a instanceof T.BufferAttribute || a instanceof T.InterleavedBufferAttribute)) return 0;
+      (own(a) && !stored(a)) || !(a instanceof T.BufferAttribute || a instanceof T.InterleavedBufferAttribute)) return 0;
   const d = divisor(a,instanced);
   if (!Number.isSafeInteger(d) || d < 0 || !Number.isSafeInteger(a.count) ||
       a.count < (d ? Math.ceil(instances/d) : g.getAttribute("position").count)) return 0;
-  return d ? -a.itemSize : a.itemSize;
+  const size = own(a) ? a.itemSize+4 : a.itemSize;
+  return d ? -size : size;
 }
 
 /** What a program asks of the mesh that it is on, and the answers. */
@@ -59,7 +70,9 @@ export function resolver(g: T.BufferGeometry, instances: number, reads: Dependen
     if (!reads.some(d => d.name === name && d.source === source && d.instanced === instanced)) {
       reads.push({ name,source,instanced,signature });
     }
-    if (signature) return { name, size: Math.abs(signature), instanced: signature < 0, source };
+    if (!signature) return;
+    const a = source ?? g.getAttribute(name), size = Math.abs(signature);
+    return { name, size: size > 4 ? size-4 : size, instanced: signature < 0, source, ...(stored(a) && { storage: a }) };
   };
 }
 

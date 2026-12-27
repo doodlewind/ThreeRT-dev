@@ -37,7 +37,7 @@ export function surfaceMapMask(row: Float32Array, props: Float32Array) {
 }
 
 export const inputsWGSL = (
-  helpers: string, uv: boolean, physicalFlags: number, extra: boolean, particles: boolean, maps: number
+  helpers: string, uv: boolean, physicalFlags: number, extra: boolean, particles: boolean, maps: number, fades = false
 ) => /* wgsl */ `
 @group(0) var<storage, read> triangles: array<vec4u>;
 
@@ -130,7 +130,7 @@ fn standardSurface(i: MatIn, row: MaterialRow, m: Material) -> HitMaterial {
   }` : ""}
   var base = MatOut(row.albedo.xyz * color.rgb, rough, metal, m.detail.w, false,
     row.emission.xyz * select(emissive.rgb, color.rgb, row.geometry.w > 0.5), normal, color.a);
-  ${physicalSurface(physicalFlags)}
+  ${physicalSurface(physicalFlags, fades)}
   var coat = m.coat.xy;
   ${maps & coatMap ? "if (m.coat.z > 0.0) { coat.x *= mapAt(m.coat.z,coords,true).r; }" : ""}
   ${maps & coatRoughMap ? "if (m.coat.w > 0.0) { coat.y *= mapAt(m.coat.w,coords,true).g; }" : ""}

@@ -1,4 +1,4 @@
-use alloc::{borrow::ToOwned as _, sync::Arc, vec::Vec};
+use alloc::{borrow::ToOwned as _, string::String, sync::Arc, vec::Vec};
 use core::{mem::align_of, ptr::NonNull, sync::atomic};
 
 use bytemuck::TransparentWrapper;
@@ -54,6 +54,19 @@ struct CompiledShader {
     sized_bindings: Vec<(naga::ResourceBinding, u32)>,
 
     immutable_buffer_mask: usize,
+}
+
+/// naga's MSL writer passes over the two ray flags that cull triangles by the side they show.
+/// It reads the other flags of a ray query in one place, and these are read after them.
+fn cull_triangles(source: String) -> String {
+    const OTHERS: &str = "params.accept_any_intersection((desc.flags & 4) != 0);";
+    const SIDES: &str = "params.accept_any_intersection((desc.flags & 4) != 0);
+        params.set_triangle_cull_mode(
+            (desc.flags & 16) != 0 ? metal::raytracing::triangle_cull_mode::back : (
+                (desc.flags & 32) != 0 ? metal::raytracing::triangle_cull_mode::front : metal::raytracing::triangle_cull_mode::none
+            )
+        );";
+    source.replace(OTHERS, SIDES)
 }
 
 fn create_stencil_desc(
@@ -285,6 +298,7 @@ impl super::Device {
                     &pipeline_options,
                 )
                 .map_err(|e| crate::PipelineError::Linkage(stage_bit, format!("MSL: {e:?}")))?;
+                let source = cull_triangles(source);
 
                 log::debug!(
                     "Naga generated shader for entry point '{ep}' and stage {naga_stage:?}\n{source}",

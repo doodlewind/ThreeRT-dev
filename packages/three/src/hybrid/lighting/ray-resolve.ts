@@ -5,10 +5,11 @@ import { probeLookupWGSL } from "./probes.ts";
 import { lightRangeWGSL } from "./reflection-filter.ts";
 import { slotsWGSL } from "../view/shadow-channels.ts";
 import type { ViewProgram } from "../view/program.ts";
+import { filteredHere } from "../view/signals.ts";
 
 /** Expands the rays of a grid to the pixels, along the surfaces they were traced on. */
 export function resolveWGSL(view: ViewProgram) {
-  const { grid, colored, lightSlots, filterIrradiance, guide, screenProbes: probes, interleavedAO, interleavedGI, filterFull } = view;
+  const { grid, colored, lightSlots, filterIrradiance, guide, screenProbes: probes, interleavedAO, interleavedGI } = view;
   const { reflectionDenoising: filterReflections, coverageRepair: recovery } = view, bounce = !!view.paths;
   // Adds the shadows in a ray cell to those of the pixel. Nearly all cells have the same lights.
   const addShadows = (cell: string, weight: string) => `for (var i = 0u; i < LAYERS; i++) {
@@ -44,7 +45,7 @@ export function resolveWGSL(view: ViewProgram) {
     return /* wgsl */ `
   var total${step} = 0.0;${mask && lightSlots ? `
   var others = 0u;` : ""}
-  const radius${step} = ${step === 1 && !filterFull ? 0 : interleavedAO ? 1 : 2}i;
+  const radius${step} = ${step === 1 && !filteredHere(view.denoiser) ? 0 : interleavedAO ? 1 : 2}i;
   for (var y = -radius${step}; y <= radius${step}; y++) {
     for (var x = -radius${step}; x <= radius${step}; x++) {
       let logical = p / ${step}i + vec2i(x,y);

@@ -1,35 +1,48 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { directPlan } from "../src/hybrid/view/frame-plan.ts";
-import { planSampling, effectiveSampling } from "../src/hybrid/settings/options.ts";
-import { TemporalFilter } from "../src/hybrid/lighting/temporal.ts";
+import { planSampling } from "../src/hybrid/settings/options.ts";
+import { shadersOf, signalsOf } from "./view-program.ts";
 
 test("adaptive sampling only reads feedback with a built-in temporal filter", () => {
   const plain = planSampling({});
-  assert.equal(plain.requested, "sobol");
-  assert.equal(plain.filter, "spatial");
+  assert.equal(plain.rays.own.sampling, "sobol");
+  assert.equal(plain.rays.own.denoiser, "spatial");
   assert.equal(plain.motion, false);
   assert.equal(plain.historyTextures, 0);
 
   for (const denoiser of ["off", "spatial", "oidn"] as const) {
     const plan = planSampling({ raySampling: "adaptive", denoiser, rayScale: 0.5, reflectionSamples: 2 });
-    assert.equal(plan.resolve, true, "half-rate samples must expand even without denoising");
+    assert.ok(shadersOf(plan.rays.own).resolve, "half-rate samples must expand even without denoising");
     assert.equal(plan.historyTextures, 0);
     assert.equal(plan.classifyReflections, false);
-    assert.equal(effectiveSampling(plan.requested, plan.accumulate), "sobol");
+    assert.equal(plan.rays.own.sampling, "sobol");
   }
-  assert.equal(planSampling({ denoiser: "off", rayScale: 1 }).resolve, false);
+  assert.ok(!shadersOf(planSampling({ denoiser: "off", rayScale: 1 }).rays.own).resolve);
 });
 
 test("a joint provider can release ownership without rebuilding the pass", () => {
-  const plan = planSampling({ denoiser: "dlss-rr", raySampling: "adaptive", reflectionSamples: 2 });
+  const plan = planSampling({ denoiser: "dlss-rr", raySampling: "adaptive", rayScale: 0.5, reflectionSamples: 2 }), { own, provided } = plan.rays;
   assert.ok(plan.reconstruct && plan.motion && plan.validateColor && plan.classifyReflections);
-  const filter = new TemporalFilter({} as GPUDevice, 12, plan.accumulate, plan.validateColor);
-  for (const joint of [true, false, true]) {
-    const history = filter.keepsLight({ ...directPlan, joint });
-    assert.equal(effectiveSampling(plan.requested, history), joint ? "sobol" : "adaptive");
-    assert.equal(effectiveSampling("sobol", history), "sobol");
-  }
+  assert.deepEqual([own.denoiser, own.sampling, own.grid.reflection, own.spread.reflection], ["temporal", "adaptive", 2, 1]);
+  // The provider gets a ray for every pixel, and four pixels share those of the cell.
+  assert.deepEqual([provided.denoiser, provided.sampling, provided.grid.hasHalf, provided.spread.reflection], ["provider", "sobol", false, 0.25]);
+});
+
+test("a view has shaders for the signals that it keeps and mixes itself", () => {
+  const past = ["shadow history", "diffuse history", "reflection history", "gloss history"];
+  const shaders = (options: Parameters<typeof signalsOf>[0]) => {
+    const all = shadersOf({ motion: true, paths: () => "", ...options });
+    return ["resolve", ...past].filter(name => all[name]);
+  };
+  const [shadows, diffuse, reflections, gloss] = past;
+  assert.deepEqual(shaders({ denoiser: "temporal" }), ["resolve", shadows, diffuse, reflections]);
+  assert.deepEqual(shaders({ denoiser: "temporal", screenProbes: true }), ["resolve", ...past]);
+  assert.deepEqual(shaders({ denoiser: "spatial" }), ["resolve"]);
+  assert.deepEqual(shaders({ denoiser: "provider" }), []);
+  // Those of the probes stay here, and the reflections take their light along.
+  assert.deepEqual(shaders({ denoiser: "provider", screenProbes: true }), ["resolve", diffuse, reflections, gloss]);
+  const { shadows: mask, ...light } = signalsOf({ denoiser: "provider", screenProbes: true });
+  assert.deepEqual([mask, light.diffuse, light.gloss, light.reflections].map(signal => signal!.denoiser), ["provider", "temporal", "temporal", "provider"]);
 });
 
 test("velocity is shared and HDR history is reserved only for active reflections", () => {

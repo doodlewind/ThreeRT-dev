@@ -61,7 +61,7 @@ test("a hit hands over the slot of a texture, and a vertex program its binding",
     assert.match(surface.code, new RegExp(`_read\\(.*, m\\.mt\\[0\\]\\.${"xy"[surface.textures.indexOf(t)]}, 0\\.0 \\)`));
   }
   assert.match(surface.helpers, /_read \( p: vec2f, map: f32, s: f32 \)/);
-  assert.deepEqual(vertex.textures, [second]);
+  assert.deepEqual(vertex.resources!.map(r => r.node.value), [second, second]);
   assert.match(vertex.code, /_read\(.*, vertexMap0, vertexSampler0 \)/);
   assert.match(vertex.helpers, /map: texture_2d<f32>, s: sampler/);
   for (const code of [surface.code, surface.helpers, vertex.code, vertex.helpers]) assert.doesNotMatch(code, /nodeUniform|rtTexture/);

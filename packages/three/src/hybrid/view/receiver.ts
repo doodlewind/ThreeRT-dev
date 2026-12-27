@@ -96,7 +96,9 @@ fn lightUse(packed: f32) -> u32 { return u32(0.5 * max(packed, 0.0)); }
 `;
 
 export function updatesMaterial(object?: T.Object3D) {
-  return !!object && object.onBeforeRender !== T.Object3D.prototype.onBeforeRender;
+  const before = object?.onBeforeRender;
+  // A batch has one of its own, which only notes that the list of its draws changes.
+  return !!before && before !== T.Object3D.prototype.onBeforeRender && before !== T.BatchedMesh.prototype.onBeforeRender;
 }
 
 function standardVariants(m: Surface, object?: T.Object3D) {

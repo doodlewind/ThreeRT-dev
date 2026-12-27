@@ -1,9 +1,8 @@
 //! Opt-in Vulkan ray queries for a WebGPU page. A scene owns the BLASes of its
 //! current geometries and one TLAS. Both are built on the same queue, from the
-//! same buffers, as the page's draws. Optional maintenance reads back only
-//! a bounded sample of positions from deforming meshes.
+//! same buffers, as the page's draws.
 use std::collections::{BTreeMap, HashMap, HashSet};
-use threert_rt_scene::{BuildMode, MeshUsage, RayScene, TriangleBuffers, TriangleMesh, UpdatePolicy};
+use threert_rt_scene::{BuildMode, Faces, MeshUsage, RayScene, TriangleBuffers, TriangleMesh, UpdatePolicy};
 
 use crate::res::{MapState, Res, Slab};
 use crate::{Gpu, State, encode_writes, frame_encoder};
@@ -24,8 +23,7 @@ pub(crate) fn texture_tables(have: wgpu::Features, limits: &wgpu::Limits) -> boo
 
 pub(crate) mod chunks;
 pub(crate) mod pack;
-mod quality;
-pub(crate) mod vertex;
+mod refresh;
 
 // This text is linked only by the native ray-query feature. Its source is
 // also included directly by the path tracer's WESL compiler.
@@ -70,13 +68,13 @@ struct GeometryEntry {
     blas: TriangleMesh,
     revisions: Option<[u32; 2]>,
     references: usize,
-    history: quality::History,
+    /// In place, since its last build.
+    updates: u32,
 }
 
 #[derive(Default)]
 pub struct Scene {
     policy: UpdatePolicy,
-    monitor: Option<quality::Monitor>,
     split_timings: bool,
     reported_sizes: bool,
     // The scene handle is the ownership boundary for both transforms and TLAS slots.
@@ -92,12 +90,9 @@ pub struct Scene {
 
 impl Scene {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
-        let policy = UpdatePolicy::for_device(device);
+        let policy = UpdatePolicy::from_env();
         Self {
             policy,
-            monitor: (policy != UpdatePolicy::Rebuild
-                && std::env::var("THREERT_RT_REFRESH").as_deref() != Ok("0"))
-                .then(quality::Monitor::default),
             split_timings: std::env::var("THREERT_RT_PROFILE_SPLIT").as_deref() == Ok("1")
                 && device.adapter_info().backend == wgpu::Backend::Vulkan,
             ..Self::default()
@@ -137,6 +132,12 @@ struct Mesh {
     parts: Vec<(u32, wgpu::BlasTriangleGeometrySizeDescriptor)>,
     positions: wgpu::Buffer,
     indices: Option<wgpu::Buffer>,
+}
+
+impl Mesh {
+    fn triangles(&self) -> u64 {
+        self.parts.iter().map(|(_, s)| u64::from(s.index_count.unwrap_or(s.vertex_count) / 3)).sum()
+    }
 }
 
 fn buffer(
@@ -278,7 +279,20 @@ struct Update {
     slot: usize,
     geometry: Option<Geometry>,
     mask: u8,
+    faces: Faces,
     transform: [f32; 12],
+}
+
+/// The low byte says which rays see an instance. Above it: rays that cull meet one side of its
+/// triangles only, and that side is their back.
+fn visibility(mask: u32) -> Option<(u8, Faces)> {
+    let faces = match mask >> 8 {
+        0 => Faces::Both,
+        1 => Faces::Front,
+        3 => Faces::Back,
+        _ => return None,
+    };
+    Some((mask as u8, faces))
 }
 
 fn decode_rows(
@@ -324,14 +338,15 @@ fn decode_rows(
                 sections: sections.remove(&slot),
             });
             let transform: [f32; 12] = std::array::from_fn(|i| f32::from_bits(row[9 + i]));
-            if row[8] > 255 || !transform.iter().all(|v| v.is_finite()) {
+            let Some((mask, faces)) = visibility(row[8]).filter(|_| transform.iter().all(|v| v.is_finite())) else {
                 return Err("buildRayScene: invalid mask or transform".into());
-            }
+            };
             Ok(Update {
                 slot,
                 geometry,
                 transform,
-                mask: row[8] as u8,
+                mask,
+                faces,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -375,6 +390,7 @@ fn transaction(
             m.idx_width as u32,
             0,
         ];
+        let (mask, faces) = visibility(batch.mask.into()).ok_or("buildRayScene: invalid retained mask")?;
         seen.reserve(batch.moved.len());
         updates.reserve(batch.moved.len());
         for &local in batch.moved {
@@ -390,12 +406,14 @@ fn transaction(
                 .filter(|key| !key.deforming && key.buffers == buffers)
                 .ok_or("buildRayScene: retained geometry mismatch")?
                 .clone();
-            key.buffers[2] = m.pos_rev;
-            key.buffers[6] = m.idx_rev;
+            // These copies have only moved. The parts of one geometry can differ in the versions they were built from.
+            let built = scene.geometries.get(&key).and_then(|entry| entry.revisions);
+            [key.buffers[2], key.buffers[6]] = built.unwrap_or([m.pos_rev, m.idx_rev]);
             updates.push(Update {
                 slot,
                 geometry: Some(key),
-                mask: batch.mask,
+                mask,
+                faces,
                 transform,
             });
         }
@@ -410,7 +428,6 @@ pub(crate) struct BuildStats {
     pub commands: u32,
     pub refits: usize,
     pub quality_rebuilds: usize,
-    pub sampled: usize,
     pub live: usize,
     pub top_refit: bool,
 }
@@ -478,8 +495,7 @@ pub(crate) fn build(
         let added: u64 = inputs
             .iter()
             .filter(|(key, _)| !scene.geometries.contains_key(*key))
-            .flat_map(|(_, (m, _))| m.as_ref().into_iter().flat_map(|m| &m.parts))
-            .map(|(_, s)| u64::from(s.index_count.unwrap_or(s.vertex_count) / 3))
+            .filter_map(|(_, (m, _))| m.as_ref().map(Mesh::triangles))
             .sum();
         added > BATCH_TRIANGLES
     };
@@ -513,7 +529,7 @@ pub(crate) fn build(
                 blas: TriangleMesh::new(&g.device, input.parts.clone(), usage),
                 revisions: None,
                 references: 0,
-                history: quality::History::default(),
+                updates: 0,
             }
         });
         if let Some(mut mode) = entry.blas.plan(entry.revisions.replace(revisions), revisions) {
@@ -559,12 +575,14 @@ pub(crate) fn build(
         slot,
         geometry,
         mask,
+        faces,
         transform,
     } in updates
     {
         let old = std::mem::replace(&mut scene.slots[slot], geometry.clone());
         if old == geometry {
             top.update(slot, transform, Some(mask));
+            stable &= !top.show(slot, faces);
             continue;
         }
         // Even equal population can mean that a different slot became active.
@@ -580,7 +598,7 @@ pub(crate) fn build(
         if let Some(key) = geometry {
             let entry = scene.geometries.get_mut(&key).unwrap();
             entry.references += 1;
-            top.place(slot, entry.blas.handle(), transform, slot as u32, mask);
+            top.place(slot, entry.blas.handle(), transform, slot as u32, mask, faces);
         } else {
             top.remove(slot);
         }
@@ -591,27 +609,26 @@ pub(crate) fn build(
             scene.geometries.remove(&key);
         }
     }
-    quality::collect(&mut scene.monitor, &mut scene.geometries);
     if scene.geometries.is_empty() {
         scene.tlas = None;
         scene.slots.clear();
         return Ok(BuildStats { commands: REBOUND, ..BuildStats::default() });
     }
-    let encoder = frame_encoder(&mut st.frame, g);
-    let (mut refreshed, mut sampled) = (false, 0);
-    if let Some(monitor) = &mut scene.monitor {
-        (refreshed, sampled) = monitor.plan(&mut scene.geometries, &mut pending);
-        if sampled != 0 {
-            let mut sample = |enc: &mut wgpu::CommandEncoder| {
-                monitor.encode(&g.device, enc, &mut scene.geometries, &pending);
-            };
-            if let Some(timer) = st.timer.as_mut() {
-                timer.encoder_interval(encoder, "blas-samples", sample);
-            } else {
-                sample(encoder);
-            }
-        }
+    let ages: Vec<_> = pending
+        .iter()
+        .map(|(key, m, mode)| {
+            let entry = scene.geometries.get_mut(key).unwrap();
+            entry.updates = if *mode == BuildMode::Update { entry.updates + 1 } else { 0 };
+            (entry.updates, m.triangles())
+        })
+        .collect();
+    let due = refresh::due(&ages);
+    for &i in &due {
+        let (key, _, mode) = &mut pending[i];
+        *mode = BuildMode::Build;
+        scene.geometries.get_mut(key).unwrap().updates = 0;
     }
+    let encoder = frame_encoder(&mut st.frame, g);
     let builds: Vec<_> = pending
         .iter()
         .map(|(key, m, mode)| {
@@ -672,8 +689,7 @@ pub(crate) fn build(
         retained_updates,
         commands: (prebuilt + builds.len()) as u32 | if rebound { REBOUND } else { 0 },
         refits,
-        quality_rebuilds: usize::from(refreshed),
-        sampled,
+        quality_rebuilds: due.len(),
         live: scene.geometries.len(),
         top_refit: top_mode == BuildMode::Update,
     })
@@ -693,7 +709,7 @@ type Build = (Geometry, Mesh, BuildMode);
 /// Build static meshes of `pending` in scratch-bounded batches, each in a submission of its own
 /// and waited for so its scratch is freed before the next is allocated. Those which allow it are then
 /// copied into structures of the size they turned out to need, about half of what a build must reserve.
-/// Deforming meshes (sampled by the quality monitor) and the TLAS stay in the frame's encoder. Returns
+/// Deforming meshes and the TLAS stay in the frame's encoder. Returns
 /// the number of BLASes built here and how many of them were refits.
 fn prebuild(g: &Gpu, geometries: &mut HashMap<Geometry, GeometryEntry>, pending: &mut Vec<Build>, budget: u64) -> (usize, usize) {
     let (mut built, mut refits, mut packed) = (0, 0, false);
@@ -792,7 +808,7 @@ mod tests {
                 object_id: 1,
                 flags: world::PrimFlags::VISIBLE,
                 layers: 1,
-                rt_mask: 0x81,
+                rt_mask: 0x181,
                 mesh,
                 material,
                 group_order: 0.0,
@@ -850,7 +866,7 @@ mod tests {
         assert_eq!(direct.len(), 1);
         for update in [&direct[0], &mixed[1]] {
             assert_eq!(update.slot, 1);
-            assert_eq!(update.mask, 0x81);
+            assert_eq!((update.mask, update.faces), (0x81, Faces::Front));
             assert_eq!(update.transform[3], 4.);
             let geometry = update.geometry.as_ref().unwrap();
             assert_eq!(geometry.buffers[2], 1);
@@ -925,6 +941,12 @@ mod tests {
         assert_eq!(edits[0].transform, transform);
         assert_eq!(edits[1].slot, 4);
         assert_eq!(edits[1].geometry, None);
+        assert_eq!(edits[0].faces, Faces::Both);
+        for (word, faces) in [(0x181, Some(Faces::Front)), (0x381, Some(Faces::Back)), (0x281, None), (0x481, None)] {
+            words[8] = word;
+            let edit = decode(&words, &[], 46).ok().map(|edits| (edits[0].mask, edits[0].faces));
+            assert_eq!(edit, faces.map(|f| (0x81, f)));
+        }
     }
 
     #[test]
@@ -936,7 +958,7 @@ mod tests {
             assert!(decode(&words, &[], 10).is_err());
         }
         words[STRIDE] = 9;
-        words[STRIDE + 8] = 256;
+        words[STRIDE + 8] = 0x200;
         assert!(decode(&words, &[], 10).is_err());
         words[STRIDE + 8] = 255;
         for bad in [f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {

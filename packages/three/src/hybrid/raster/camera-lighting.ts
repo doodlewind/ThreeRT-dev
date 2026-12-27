@@ -84,7 +84,6 @@ export interface CameraLightingSetup {
   loops?: LightLoops;
   /** Where the picture can be enlarged. */
   textures?: TextureBias;
-  grid: RayGrid;
   shadows: boolean;
   occlusion: boolean;
   diffuse: boolean;
@@ -108,6 +107,7 @@ export interface CameraLightingFrame {
   lights: readonly DirectLight[];
   candidates: readonly DirectLight[];
   variant: VisibilityVariant;
+  grid: RayGrid;
   /** The rays of a surface with a clear coat are for the coat, and the probes light a rougher base. */
   coatsApart: boolean;
   /** Rays that miss see the environment. */
@@ -167,7 +167,7 @@ export class CameraLighting {
     const lights = routed ? candidates : frame.lights;
     const poses = frame.velocity?.finish();
     const key = [
-      original.version, frame.environment, this.setup.media.cameraCount, variant.volumetricFog, frame.glass, frame.air, variant.colored, variant.lightSlots,
+      original.version, frame.environment, this.setup.media.cameraCount, variant.volumetricFog, frame.glass, frame.grid.reflection, frame.air, variant.colored, variant.lightSlots,
       variant.interleavedGI, variant.screenProbes, frame.coatsApart, routed, poses?.id, frame.meshlets, frame.mixed, !!frame.specularAA, frame.directSpecular, ...lights.map(light => light.id),
     ].join();
     if (!this.contexts || original !== this.previous || this.key !== key) {
@@ -223,8 +223,8 @@ export class CameraLighting {
   /** Puts the traced shadows in place of Three's, finds its lights a loop or a highlight of their own size, and gives
    * a pane its reflections. */
   private shadowOverrides(frame: CameraLightingFrame, lights: readonly DirectLight[], { accepts, traced, receiver }: Receivers) {
-    const { mask, writer, loops, panes, air, fog, grid, skyTint, diffuseVisibility, specularVisibility } = this.setup, { slots, skipsMap } = this;
-    const { variant, specularAA: aa, directSpecular } = frame, sparse = variant.interleavedGI;
+    const { mask, writer, loops, panes, air, fog, skyTint, diffuseVisibility, specularVisibility } = this.setup, { slots, skipsMap } = this;
+    const { variant, grid, specularAA: aa, directSpecular } = frame, sparse = variant.interleavedGI;
     const received = (b: Builder, factor: THREE.Node<"vec3">) => {
       const m = b.material as THREE.Material & { receivedShadowNode?: (v: THREE.Node<"vec3">) => THREE.Node<"vec3"> };
       return typeof m.receivedShadowNode === "function" ? vec3(m.receivedShadowNode(factor)) : factor;

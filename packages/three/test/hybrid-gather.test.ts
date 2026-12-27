@@ -12,7 +12,8 @@ import { RayEffects } from "../src/hybrid/scene/effects.ts";
 import { SceneDraws } from "../src/hybrid/gather.ts";
 import { emptyStats } from "../src/hybrid/settings/options.ts";
 import { ParticlePass } from "../src/hybrid/scene/particles.ts";
-import { NormalMaterials } from "../src/hybrid/raster/prepass.ts";
+import { mutePrepassCallbacks, NormalMaterials } from "../src/hybrid/raster/prepass.ts";
+import { updatesMaterial } from "../src/hybrid/view/receiver.ts";
 import { MotionTable } from "../src/hybrid/view/motion.ts";
 import type { NativeWorld, RayScene } from "../src/three-compat.ts";
 import {
@@ -66,6 +67,7 @@ function fixture() {
   const ranges: number[][] = [];
   const rays = {
     supportsSections: true,
+    supportsSides: true,
     build() { return updates.build(() => 0); },
     abort() { updates.abort(); },
     begin() {
@@ -718,7 +720,8 @@ test("opaque reuse respects live feature toggles and attribute layouts", () => {
   input.traceReflections = false;
   input.bounce = false;
   assert.equal(frame().instances, 1);
-  assert.equal(submitted[0][8], 2);
+  // The front only, see the next test.
+  assert.equal(submitted[0][8], 0x102);
   assert.ok(!draws.reflectionSurfaces.has(mat));
   input.occlusion = false;
   assert.equal(frame().instances, 0);
@@ -742,6 +745,57 @@ test("opaque reuse respects live feature toggles and attribute layouts", () => {
   mat.roughnessMap!.dispose();
   mesh.geometry.dispose();
   mat.dispose();
+});
+
+test("rays that cull are told which side of a mesh is drawn, whenever it changes", () => {
+  const { scene, frame, draws, submitted } = fixture();
+  const mat = new T.MeshStandardMaterial(), other = new T.MeshStandardMaterial(), mesh = new T.Mesh(new T.BoxGeometry(), mat);
+  scene.add(mesh);
+  /** What is sent of the mesh after an edit: the bits of the sides, or nothing if it stays as it was. */
+  const sides = () => { submitted.length = 0; assert.equal(frame().instances, 1); return submitted.length ? submitted[0][8] >> 8 : undefined; };
+  const FRONT = 1, BACK = 3, BOTH = 0;
+  assert.equal(sides(), FRONT);
+  assert.equal(sides(), undefined);
+  mat.side = T.BackSide;
+  assert.equal(sides(), BACK);
+  assert.equal(sides(), undefined);
+  mat.side = T.DoubleSide;
+  assert.equal(sides(), BOTH);
+  // Light goes through glass from both sides, and a sheet compares its side at each hit.
+  mat.side = T.FrontSide;
+  assert.equal(sides(), FRONT);
+  mat.transparent = true;
+  mat.opacity = 0.5;
+  assert.equal(sides(), BOTH);
+  mat.transparent = false;
+  assert.equal(sides(), FRONT);
+  const glass = new T.MeshPhysicalMaterial({ transmission: 1 });
+  mesh.material = glass;
+  assert.equal(sides(), BOTH);
+  // The side of the drawn material counts if that of its hits was left at the default.
+  mat.userData.threeRTHitMaterial = other;
+  mesh.material = mat;
+  assert.equal(sides(), FRONT);
+  mat.side = T.DoubleSide;
+  assert.equal(sides(), BOTH);
+  other.side = T.BackSide;
+  assert.equal(sides(), BACK);
+  // Several materials: one side if they agree. An instance with rows of its own for each part is never turned.
+  const several = (...list: T.Side[]) => { (mesh as T.Mesh).material = list.map(side => new T.MeshStandardMaterial({ side })); };
+  several(...Array<T.Side>(6).fill(T.FrontSide));
+  assert.equal(sides(), FRONT);
+  several(T.FrontSide, T.FrontSide, T.DoubleSide, T.FrontSide, T.FrontSide, T.FrontSide);
+  assert.equal(sides(), BOTH);
+  several(...Array<T.Side>(6).fill(T.BackSide));
+  assert.equal(sides(), BOTH);
+  // Out of the way of every ray there is no side either.
+  mesh.material = other;
+  mesh.userData.threeRTTraced = "soon";
+  submitted.length = 0;
+  frame();
+  assert.equal(submitted[0][8], 0);
+  draws.dispose();
+  mesh.geometry.dispose();
 });
 
 test("what only rays meet, and nodes of a hit material, are classified once until an edit", () => {
@@ -1616,4 +1670,172 @@ test("copies that only the camera sees keep their motion history while they stan
   mesh.visible = true;
   assert.equal(next(), 40);
   assert.equal(motion.moving, 0);
+});
+
+/** Two shapes and four objects, the last one behind the camera. */
+function batchOf(f: ReturnType<typeof fixture>) {
+  const box = new T.BoxGeometry(), ball = new T.SphereGeometry(0.5, 8, 6);
+  const batch = new T.BatchedMesh(8, 400, 1200, new T.MeshStandardMaterial());
+  const shapes = [batch.addGeometry(box), batch.addGeometry(ball)];
+  const put = (id: number, x: number, z = -5) => batch.setMatrixAt(id, new T.Matrix4().makeTranslation(x, 0, z));
+  for (let i = 0; i < 4; i++) put(batch.addInstance(shapes[i % 2]), i, i === 3 ? 50 : -5);
+  batch.castShadow = batch.receiveShadow = true;
+  f.scene.add(batch);
+  const parts = [[0, box.index!.count, 0], [box.index!.count, ball.index!.count, 0]];
+  // The script writes every place into the same matrix.
+  const add = f.rays.add.bind(f.rays);
+  f.rays.add = (...args) => { args[9] = Array.from(args[9]); return add(...args); };
+  /** The object, its part of the geometry and its place. */
+  const sent = () => f.submitted.map(args => {
+    const world = args[9], x = world.length === 16 ? world[12] : world[3];
+    return [args[0] - f.submitted[0][0], [...args[10]!], x];
+  });
+  /** An upload takes the ranges that were written. */
+  const upload = () => {
+    for (const a of [batch.geometry.index!, ...Object.values(batch.geometry.attributes)]) (a as T.BufferAttribute).clearUpdateRanges();
+  };
+  return { batch, shapes, parts, put, sent, upload, box, ball };
+}
+
+for (const [way, make] of [["native", nativeFixture], ["script", fixture]] as const)
+  test(`every object of a batch is in the rays' scene with the shape it has (${way})`, () => {
+    const f = make(), { batch, parts, sent, box, ball, put } = batchOf(f);
+    const starts: number[] = [], { surface } = f.hits;
+    f.hits.surface = (...args) => { starts.push(args[1]!); return surface.apply(f.hits, args); };
+    const first = f.frame();
+    assert.equal(first.instances, 4);
+    assert.equal(first.skippedMeshes, 0);
+    assert.equal(first.triangles, 2 * (box.index!.count + ball.index!.count) / 3);
+    assert.deepEqual(sent(), [[0, parts[0], 0], [1, parts[1], 1], [2, parts[0], 2], [3, parts[1], 3]]);
+    // A hit looks its triangle up from where the shape begins.
+    assert.deepEqual(starts.slice(-4), [0, parts[1][0] / 3, 0, parts[1][0] / 3]);
+    assert.equal(f.draws.receives(batch, batch.material as T.Material), true);
+    assert.equal(f.frame().reusedInstances, 4);
+
+    put(2, 7);
+    assert.equal(f.frame().reusedInstances, 3);
+    assert.deepEqual(sent().map(row => row.slice(1)), [[parts[0], 7]]);
+    assert.equal(f.motion.moving, 1);
+
+    batch.setVisibleAt(1, false);
+    const hidden = f.frame();
+    assert.equal(hidden.instances, 3);
+    assert.equal(hidden.triangles, (2 * box.index!.count + ball.index!.count) / 3);
+    batch.setVisibleAt(1, true);
+    assert.equal(f.frame().instances, 4);
+    assert.equal(f.motion.moving, 0);
+    f.scene.remove(batch);
+    assert.equal(f.frame().instances, 0);
+  });
+
+for (const [way, make] of [["native", nativeFixture], ["script", fixture]] as const)
+  test(`an object that becomes another one where it stands has no past (${way})`, () => {
+    const f = make(), { batch, shapes, parts, sent, put } = batchOf(f);
+    const histories: number[] = [], { motion } = f;
+    for (const name of ["add", "addPrecomputed"] as const) {
+      const add = motion[name].bind(motion) as (...args: unknown[]) => void;
+      (motion as unknown as Record<string, unknown>)[name] = (...args: unknown[]) => {
+        add(...args);
+        histories.push((args.at(-1) as { revision: number }).revision);
+      };
+    }
+    f.frame();
+    const before = [...histories];
+    histories.length = 0;
+    batch.setGeometryIdAt(0, shapes[1]);
+    assert.equal(f.frame().reusedInstances, 3);
+    assert.deepEqual(sent(), [[0, parts[1], 0]]);
+    assert.notEqual(histories[0], before[0]);
+
+    // Another object takes the number of one that is deleted.
+    batch.deleteInstance(2);
+    assert.equal(batch.addInstance(shapes[0]), 2);
+    put(2, 2);
+    histories.length = 0;
+    assert.equal(f.frame().reusedInstances, 3);
+    assert.deepEqual(sent().map(row => row.slice(1)), [[parts[0], 2]]);
+    assert.notEqual(histories[0], before[2]);
+    assert.equal(motion.moving, 0);
+    assert.equal(f.frame().reusedInstances, 4);
+  });
+
+test("only the shapes of a batch that are written get other versions", () => {
+  const f = fixture(), { batch, shapes, upload } = batchOf(f);
+  /** For each shape, the versions of its vertices and of its indices. */
+  const versions = () => { f.frame(); return [0, 1].map(i => [f.submitted[i][3], f.submitted[i][7]]); };
+  const first = versions();
+  assert.deepEqual(first[0], first[1]);
+  for (const kept of [true, false]) {
+    // The first upload of an attribute leaves the ranges, the later ones do not.
+    if (!kept) upload();
+    const last = f.submitted.length ? [f.submitted[0], f.submitted[1]].map(row => [row[3], row[7]]) : first;
+    batch.setGeometryAt(shapes[1], new T.SphereGeometry(0.4, 8, 6));
+    const now = versions();
+    assert.deepEqual(now[0], last[0]);
+    assert.ok(now[1][0] > last[1][0] && now[1][1] > last[1][1]);
+    assert.equal(f.frame().reusedInstances, 4);
+    batch.setMatrixAt(0, new T.Matrix4().makeTranslation(kept ? 1 : 2, 0, 0));
+    batch.setMatrixAt(1, new T.Matrix4().makeTranslation(kept ? 1 : 2, 0, 0));
+    assert.deepEqual(versions(), now);
+  }
+  // Written by hand, with and without a word about where.
+  const position = batch.geometry.getAttribute("position") as T.BufferAttribute;
+  upload();
+  position.setX(0, 3);
+  position.addUpdateRange(0, 3);
+  position.needsUpdate = true;
+  let now = versions();
+  assert.equal(now[0][0], position.version);
+  assert.notEqual(now[1][0], position.version);
+  upload();
+  position.needsUpdate = true;
+  now = versions();
+  assert.deepEqual([now[0][0], now[1][0]], [position.version, position.version]);
+  // Other buffers have versions of their own.
+  batch.setGeometrySize(500, 1500);
+  const other = batch.geometry.getAttribute("position") as T.BufferAttribute;
+  now = versions();
+  assert.deepEqual([now[0][0], now[1][0]], [other.version, other.version]);
+});
+
+test("a batch sends moves without their geometry, unless an object has another shape", () => {
+  const f = nativeFixture(), { batch, shapes, put } = batchOf(f), flags: number[] = [];
+  const sync = f.world.syncInstanced;
+  f.world.syncInstanced = (...args) => { flags.push(args[1]); return sync(...args); };
+  f.world.bindSlots = (id, slots, count) => f.updates.bindBatch(id, slots, count);
+  f.world.retainBatch = () => undefined;
+  const direct = () => { flags.length = 0; f.frame(); return !!(flags[0] & SYNC_RAY_BATCH); };
+  f.frame();
+  put(0, 9);
+  assert.equal(direct(), true);
+  batch.setGeometryIdAt(0, shapes[1]);
+  assert.equal(direct(), false);
+  put(0, 8);
+  assert.equal(direct(), true);
+});
+
+test("a batch with a material for each group or with a vertex program is left to the camera", () => {
+  const f = fixture(), { batch } = batchOf(f);
+  assert.equal(f.frame().instances, 4);
+  const plain = batch.material, moved = new T.MeshStandardNodeMaterial();
+  moved.positionNode = positionLocal.mul(2);
+  batch.material = moved;
+  let stats = f.frame();
+  assert.equal(stats.instances, 0);
+  assert.equal(stats.skippedMeshes, 1);
+  batch.material = plain;
+  assert.equal(f.frame().instances, 4);
+});
+
+test("a batch keeps its own callback in the prepass, and not one of the application", () => {
+  const batch = new T.BatchedMesh(1, 3, 3), own = T.BatchedMesh.prototype.onBeforeRender;
+  assert.equal(mutePrepassCallbacks(batch), undefined);
+  assert.equal(updatesMaterial(batch), false);
+  const calls = () => {};
+  batch.onBeforeRender = calls;
+  assert.equal(updatesMaterial(batch), true);
+  const restore = mutePrepassCallbacks(batch)!;
+  assert.equal(batch.onBeforeRender, own);
+  restore();
+  assert.equal(batch.onBeforeRender, calls);
 });

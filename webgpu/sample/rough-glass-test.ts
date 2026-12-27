@@ -1,7 +1,8 @@
 // A rough pane blurs one mirror image over many pixels. The blur has to stay
 // even up to the edges of the pane, and where near and distant things meet.
 import * as T from "three/webgpu";
-import { createHybridPass } from "@threert/three/hybrid";
+import { createHybridPass, type HybridOptions } from "@threert/three/hybrid";
+import { withCopyingProvider } from "./copying-provider.ts";
 
 declare const __threertGpuCanvas: HTMLCanvasElement;
 declare const __native: { sys: { exit(code: number): void } };
@@ -36,13 +37,16 @@ async function main() {
     const pixels = await renderer.readRenderTargetPixelsAsync(target, 0, 0, size, size) as Uint16Array, stride = pixels.length / size / 4;
     return (x: number, y: number) => T.DataUtils.fromHalfFloat(pixels[(y * stride + x) * 4 + 1]!);
   };
-  const pass = createHybridPass(renderer, { shadows: false, aoSamples: 0, diffuseSamples: 1, reflectionSamples: 1, denoiser: "off", upscaler: "off" });
+  const setup = (options: HybridOptions) => createHybridPass(renderer, { shadows: false, aoSamples: 0, diffuseSamples: 1, reflectionSamples: 1, ...options });
+  const plain = setup({ denoiser: "off", upscaler: "off" });
+  // The provider gets the reflection of the pane in the picture, with a ray for every pixel whatever the scale asks for.
+  const joint = withCopyingProvider(renderer, target, () => "dlss-rr", () => setup({ rayScale: 0.5, denoiser: "dlss-rr", renderScale: 1 }));
   // A thin bar in front of the glass parts it in two. Only the camera sees it, the glass looks through its back.
   const bar = new T.Mesh(new T.PlaneGeometry(0.02, 3), new T.MeshBasicMaterial({ color: 0x333333 }));
   bar.position.set(0.24, 0, 0.004);
   scene.add(bar);
   // Straight on, and turned so that its edges cross the rows of pixels.
-  for (const [turn, parted] of [[0, false], [0.06, false], [0, true]] as const) {
+  for (const [turn, parted, pass] of [[0, false, plain], [0.06, false, plain], [0, true, plain], [0.06, false, joint]] as const) {
     pane.rotation.z = turn;
     bar.visible = parted;
     for (let i = 0; i < 3; i++) {
@@ -52,6 +56,7 @@ async function main() {
       renderer.setRenderTarget(null);
     }
     if (!pass.stats.active || !pass.stats.thinReflections) throw Error("no traced glass " + pass.stats.rasterReason);
+    if (pass === joint && pass.stats.denoiser !== "dlss-rr") throw Error("no joint provider " + pass.stats.reconstructionFallback);
     const light = await read();
     let sum = 0, count = 0, worst = 0;
     // How far a pixel is from the middle between those some way to each side.
@@ -65,7 +70,7 @@ async function main() {
         worst = Math.max(worst, Math.abs(light(x - dx, y - dy) + light(x + dx, y + dy) - 2 * v) / (2 * v));
       }
     }
-    console.log("rough glass", turn, parted ? "parted" : "whole", "mean", (sum / count).toFixed(4), "unevenness", (100 * worst).toFixed(2) + "%");
+    console.log("rough glass", turn, parted ? "parted" : "whole", pass.stats.denoiser, "mean", (sum / count).toFixed(4), "unevenness", (100 * worst).toFixed(2) + "%");
     if (sum / count < 0.1 || worst > 0.03) throw Error("stripes on rough glass");
   }
   console.log("rough glass checks passed");

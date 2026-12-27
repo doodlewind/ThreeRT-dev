@@ -62,8 +62,8 @@ export function fitsSurface(layout: SurfaceLayout, limits: Limits) {
 
 // Ray tracing chooses the mandatory layout before the display provider
 // negotiates its mode. The display may only append an optional signal.
-export function displaySurface(layout: SurfaceLayout, limits: Limits, joint: boolean, hasMaterials: boolean) {
-  if (!joint || !hasMaterials) return layout;
+export function displaySurface(layout: SurfaceLayout, limits: Limits, provided: boolean, hasMaterials: boolean) {
+  if (!provided || !hasMaterials) return layout;
   const { origins, vertexMotion, guide, scalar } = layout;
   const extended = surfaceLayout({ origins, vertexMotion, guide, scalar, albedo: true });
   return fitsSurface(extended, limits) ? extended : layout;

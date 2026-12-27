@@ -44,8 +44,8 @@ export class ScreenProbes implements Feature {
   /** This table and the one of the world probes, and the movement of what a ray hits. */
   static readonly tables = 3;
 
-  static create({ device, options, plan, diffuse }: FeatureSetup) {
-    return diffuse && options.screenProbes !== false ? new ScreenProbes(device, plan.grid.diffuse === 1) : undefined;
+  static create({ device, options, diffuse }: FeatureSetup) {
+    return diffuse && options.screenProbes !== false ? new ScreenProbes(device) : undefined;
   }
 
   static shaders(view: ViewProgram): EffectShader[] {
@@ -53,26 +53,21 @@ export class ScreenProbes implements Feature {
   }
 
   private readonly device: GPUDevice;
-  /** Every pixel would have rays without them. */
-  private readonly full: boolean;
   private readonly world: WorldProbes;
   private buffer?: GPUBuffer;
   private indirect?: GPUBuffer;
 
-  constructor(device: GPUDevice, full: boolean) {
+  constructor(device: GPUDevice) {
     this.device = device;
-    this.full = full;
     this.world = new WorldProbes(device, surfaceWorld);
   }
 
   wanted() { return true; }
 
-  /** They are a denoiser too. A joint provider does better with the rays of each receiver, unless they need our own
-   * expansion first. */
-  allowed({ joint, buffers, repair, limits, width, height, stats }: FeatureView, { radianceCache }: FeatureSwitches) {
+  allowed({ buffers, repair, limits, width, height, stats }: FeatureView, { radianceCache }: FeatureSwitches) {
     const fits = buffers + Number(repair) + RadianceCache.tables + ScreenProbes.tables <= limits.maxStorageBuffersPerShaderStage &&
       Math.max(worldBytes, bytesOf(width, height)) <= Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize);
-    stats.screenProbesReason = joint && this.full ? "joint-denoiser" : !radianceCache ? "radiance-cache" : fits ? null : "storage-limit";
+    stats.screenProbesReason = !radianceCache ? "radiance-cache" : fits ? null : "storage-limit";
     return !stats.screenProbesReason;
   }
 
@@ -289,7 +284,7 @@ ${probeShareWGSL}
 // meet in the picture, so there the probes only stand in for rays that a pixel has none of.
 fn glossHere(rough: f32, traced: bool) -> f32 {
   let share = probeShare(rough);
-  if (params.accumulates != 0u) { return select(1.0, 0.0, traced || share >= 1.0); }
+  if (params.probesAccumulate != 0u) { return select(1.0, 0.0, traced || share >= 1.0); }
   return select(1.0, share, traced);
 }
 fn probeGloss(p: vec2i, probes: ProbeSet, at: Probe, lobe: vec4f, irradiance: vec3f) -> vec3f {
@@ -435,9 +430,8 @@ fn surveyProbes(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_i
       let gap = dot(probe.position - at.position, at.normal) / probe.depth;
       if (center || exp2(PROBE_DEPTH_WEIGHT * gap * gap) > 0.01) {
         surveyed[lane] = probeLobe(at.normal);
-        // Without a history here, somebody else has one.
         var frames = lightAge(p) - 1.0;
-        if (params.accumulates != 0u) { frames = probeCountBefore(lastGloss, p, textureLoad(velocity, p, 0).xy).frames; }
+        if (params.probesAccumulate != 0u) { frames = probeCountBefore(lastGloss, p, textureLoad(velocity, p, 0).xy).frames; }
         surveyedPixels[lane] = vec2u(1u, select(0u, 1u, frames < 4.0));
       }
     }
@@ -641,6 +635,7 @@ fn traceProbes(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_in
     pathStart = probe.position;
     pathLevel = worldLevel(probe.position);
     pathReach = select(0.0, worldReach(pathLevel), pathLevel < ${surfaceWorld.levels}u);
+    pathSides = DRAWN_SIDES;
     let hit = incoming(origin, d, 1u, false);
     if (hit.w > 0.0) {
       let own = movementAt(textureLoad(normals, pixel, 0));
@@ -744,7 +739,7 @@ fn blend(p: vec2i, q: vec2i, size: vec2u, motion: vec4f, last: vec4f) -> vec4f {
   // It begins with two rays in a hundred and is complete with ten. Light is also out of date where the thing was a frame ago.
   let haste = clamp((moving/0.1-0.2)/0.8,0.0,0.9);
   let before = probeCountBefore(signalBefore,p,motion.xy);
-  let frames = select(0.0,min(before.frames,(1.0-max(haste,min(before.haste,0.9)))*PROBE_FRAMES),params.accumulates != 0u);
+  let frames = select(0.0,min(before.frames,(1.0-max(haste,min(before.haste,0.9)))*PROBE_FRAMES),params.probesAccumulate != 0u);
   return vec4f(mix(last.rgb,gloss,probeBlend(light,frames)),probeCountPack(ProbeCount(frames,haste)));
 }
 `,

@@ -85,7 +85,10 @@ export function paramsOf(builder: HitBuilder): (frame: NodeMaterialFrame) => num
   }));
   return frame => {
     const out = new Array<number>(Math.max(32, hit.slots.length * 4)).fill(0);
-    for (const t of hit.textures) if (t.matrixAutoUpdate === true) t.updateMatrix();
+    for (const [k, compiled] of hit.textures.entries()) {
+      const t = builder.fields[k]?.value ?? compiled;
+      if (t.matrixAutoUpdate === true) t.updateMatrix();
+    }
     // What three.js updates itself (the camera's position, a reference to the material or the object) is updated
     // the way its renderer would: the node told what it follows, then updated. (A value of each object has no
     // object to follow in a material's parameters: such a value is not among them, `HitBuilder.param`.)
@@ -111,10 +114,19 @@ export function paramsOf(builder: HitBuilder): (frame: NodeMaterialFrame) => num
       }
       const n = p.uniform.node;
       const v = n.value;
-      const whole = p.uniform.type === "int" || p.uniform.type === "uint";
-      const a: number[] = whole
-        ? [(Number(v) >>> 0) & 0xffff, (Number(v) >>> 0) >>> 16]
-        : typeof v === "number"
+      const integers = /^(?:int|uint|[iu]vec([234]))$/.exec(p.uniform.type);
+      if (integers) {
+        // The lower halves come first, then the upper ones: in the same row, or for more than two in the next.
+        const n = Number(integers[1] ?? 1), all: number[] = n > 1 ? v.toArray() : [Number(v)];
+        for (let c = 0; c < n; c++) {
+          const at = p.slot * 4 + p.at + c;
+          out[at] = all[c]! & 0xffff;
+          out[at + (p.columns ? 4 : n)] = all[c]! >>> 16;
+        }
+        continue;
+      }
+      const a: number[] =
+        typeof v === "number"
           ? [v]
           : typeof v === "boolean"
             ? [v ? 1 : 0]
@@ -122,7 +134,7 @@ export function paramsOf(builder: HitBuilder): (frame: NodeMaterialFrame) => num
               ? []
               : v.isColor
                 ? [v.r, v.g, v.b]
-                : v.toArray();
+                : (v.elements ?? v.toArray());
       if (p.columns) {
         for (let c = 0; c < p.columns; c++)
           for (let r = 0; r < p.columns; r++) out[(p.slot + c) * 4 + r] = a[c * p.columns + r] ?? 0;

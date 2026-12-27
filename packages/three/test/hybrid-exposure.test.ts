@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Texture } from "three/webgpu";
 import { texture } from "three/tsl";
-import { createExposureMeter, exposureSettings } from "../src/hybrid/exposure.ts";
+import { createExposureMeter, createWhiteBalance, exposureSettings, whiteBalanceSettings } from "../src/hybrid/exposure.ts";
 
 test("exposure validates gain, elapsed time and half-lives",()=>{
   assert.deepEqual(exposureSettings({minimum:1}),{middleGrey:.18,minimum:1,maximum:8,brighten:.48,dim:.16});
@@ -24,4 +24,15 @@ test("exposure validates gain, elapsed time and half-lives",()=>{
   b.reset();
   a.dispose();
   b.dispose();
+});
+
+test("white balance validates strength, limit, half-life and reference",()=>{
+  assert.deepEqual(whiteBalanceSettings({limit:.4}),{strength:.6,limit:.4,settle:.6,reference:1});
+  for(const o of [{strength:-.1},{strength:1.1},{strength:NaN},{limit:-1},{limit:5},{settle:0},{settle:Infinity},{reference:0},{reference:NaN}])
+    assert.throws(()=>whiteBalanceSettings(o),RangeError);
+  const balance=createWhiteBalance(texture(new Texture()));
+  balance.advance(0);
+  assert.throws(()=>balance.advance(-1),RangeError);
+  balance.reset();
+  balance.dispose();
 });

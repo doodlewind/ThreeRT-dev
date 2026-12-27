@@ -1,8 +1,9 @@
 import type { BounceMaterials } from "./tracing/bounce.ts";
 import { featureTables, reportFeatures } from "./features.ts";
-import { effectiveSampling, type HybridStats, type planSampling } from "./settings/options.ts";
+import type { HybridStats, planSampling } from "./settings/options.ts";
 import { supportsEmitterFeedback } from "./lights/emitter-feedback.ts";
-import type { FeatureSwitches, SignalSources, VisibilityVariant } from "./view/program.ts";
+import type { FeatureSwitches, VisibilityVariant } from "./view/program.ts";
+import type { RayPlan } from "./view/signals.ts";
 
 /** What a renderer has been set up with. */
 export interface VariantSetup {
@@ -24,10 +25,7 @@ export interface VariantView {
   features: FeatureSwitches;
   /** Storage buffers of the rays, before any of the optional ones. */
   buffers: number;
-  /** A display provider denoises. */
-  joint: boolean;
-  /** The light of the last frame is kept here. */
-  history: boolean;
+  rays: RayPlan;
   /** Rays that miss see the environment. */
   sky: boolean;
   lights: number;
@@ -39,23 +37,22 @@ export interface VariantView {
 
 /** Each switch with all that it needs. One that would make no difference stays off, so that equal programs share a key. */
 export function visibilityVariant(setup: VariantSetup, view: VariantView): VisibilityVariant {
-  const { limits, plan } = setup, { hits, history, lights, lightSlots, features } = view;
-  const indirect = !!hits.paths;
+  const { limits, plan } = setup, { hits, rays, lights, lightSlots, features } = view;
+  const indirect = !!hits.paths, history = rays.denoiser === "temporal";
   const { materialBinning, tintedShadows: tinted } = hits;
   const colored = tinted && lights > 0;
   const buffers = view.buffers + featureTables(features);
-  const coverageRepair = setup.coverageRepair && indirect && buffers < limits.maxStorageBuffersPerShaderStage;
+  const coverageRepair = setup.coverageRepair && rays.grid.hasHalf && indirect && buffers < limits.maxStorageBuffersPerShaderStage;
   return {
     ...features,
-    sampling: effectiveSampling(plan.requested, history),
+    denoiser: rays.denoiser,
+    sampling: rays.sampling,
     filterIrradiance: setup.diffuse && indirect && !features.screenProbes && history,
     reflectionDenoising: setup.reflectionDenoising && indirect && history,
     // Observing a source needs the first hit and its sampler in the same invocation.
     emitterFeedback: setup.emitterFeedback && indirect && history && !materialBinning &&
       supportsEmitterFeedback(limits, buffers + Number(coverageRepair)),
     coverageRepair,
-    // Whatever has full detail goes to a joint provider as it was traced.
-    filterFull: plan.filter !== "off" && !(view.joint && plan.grid.mixed),
     materialBinning,
     guide: view.guide && indirect,
     colored,
@@ -71,16 +68,6 @@ export function visibilityVariant(setup: VariantSetup, view: VariantView): Visib
 
 export function variantKey(variant: VisibilityVariant) {
   return Object.values(variant).map(value => typeof value === "boolean" ? Number(value) : value).join("");
-}
-
-export function signalSources(variant: VisibilityVariant, indirect: boolean): SignalSources {
-  const { screenProbes, occlusion, interleavedAO, interleavedGI } = variant, rays = screenProbes ? "probes" : "rays";
-  return {
-    // With the light, these rays see how open the sky is, and not only what is near.
-    occlusion: interleavedGI ? "sky" : interleavedAO ? "sparse rays" : occlusion ? "rays" : undefined,
-    diffuse: interleavedGI ? "sparse rays" : indirect ? rays : undefined,
-    reflections: indirect ? rays : undefined,
-  };
 }
 
 /** Tells the application what became of the options that it has set. */
