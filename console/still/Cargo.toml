@@ -1,0 +1,11 @@
+[package]
+name = "threert-still"
+version = "0.1.0"
+edition = "2021"
+description = "Chooses what to draw of a scene that ThreeRT prepared"
+license = "MIT"
+publish = false
+
+[dependencies]
+
+[workspace]
