@@ -39,6 +39,7 @@ import { compositeOnly, problem, type HybridInspector, type HybridDraw } from ".
 import { RayGeometry } from "./scene/geometry.ts";
 import { setOutlinesApart } from "./scene/outlines.ts";
 import { BatchedObjects, isBatched } from "./scene/batched.ts";
+import { ObjectVertices } from "./scene/instance-vertices.ts";
 import {
   CHANGED,
   DIRTY_COLOR,
@@ -560,8 +561,7 @@ export class SceneDraws {
     const reason = compositeOnly(o, material)
       ? "overlay"
       : (issue ??
-        // A vertex program has the geometry of a copy, and here every copy has another part of it.
-        (batched && (vertex || group >= 0) ? "batched-mesh" : undefined) ??
+        (batched && group >= 0 ? "batched-mesh" : undefined) ??
         (vertex && placedVertex(o, vertex) && !rays.supportsSections ? "native-sections" : undefined) ??
         (program || m.displacementMap || animated ? deformationIssue(o, traced, vertex) : undefined) ??
         materialIssue(traced, this.input.bounce, decal, !!vertex || !!batch, layer) ??
@@ -897,9 +897,13 @@ export class SceneDraws {
     }
     // Drawn, but met by no ray: small parts whose shape another mesh's geometry already has.
     if (o.userData.threeRTTraced === false) mask = 0;
+    // The camera places the vertices of a batch itself.
+    if (batched && !mask) parts[0].vertex = undefined;
+    /** Its objects have vertices of their own. */
+    const apart = !!batched && !!parts[0].vertex && placedVertex(o, parts[0].vertex);
     // A receiver-only mesh still needs its deformed positions in the prepass.
     if (!mask && !motion && !parts[0].vertex) return;
-    const track = !shadowOnly && !!motion && opaque && !!parts[0].vertex;
+    const track = !shadowOnly && !!motion && opaque && !!parts[0].vertex && (!batched || apart);
     const ranges = batched && !preview ? batched.ranges() : parts;
     if (!ranges.length) return;
     const source =
@@ -910,7 +914,11 @@ export class SceneDraws {
     const sections = preview || batched ? undefined : sectionPacket(source, parts, mixedGlass, previous);
     if (sections && sections !== previous) this.sections.set(owner, sections);
     const fades = !!batched?.tinted && (layers || glass || masked);
-    if (batched && !preview) batched.place(parts[0], mixedGlass, fades);
+    if (batched && !preview) {
+      batched.place(parts[0], mixedGlass, fades);
+      if (apart || (parts[0].traced as Surface).castShadowPositionNode) batched.arrange();
+      if (apart && !batched.mesh.layout.vertices) return;
+    }
     let geometry = source;
     let deformed: ReturnType<DeformationPass["add"]>;
     const first = parts[0].traced as Surface;
@@ -960,7 +968,7 @@ export class SceneDraws {
         if ((parts[i].traced as Surface).castShadowPositionNode) { hasCastShadowPos = true; break; }
       }
     }
-    if (mask & 1 && hasCastShadowPos && !batched) {
+    if (mask & 1 && hasCastShadowPos) {
       const same = first.castShadowPositionNode && first.castShadowPositionNode === first.positionNode && !first.vertexNode;
       const compiled = hits.compileMaterial(first, o.geometry, copies, o).result;
       const projection = compiled?.shadowVertex;
@@ -996,8 +1004,9 @@ export class SceneDraws {
             o,
             part,
             undefined,
-            caster.instances?.count,
-            colorMorph
+            batched ? undefined : caster.instances?.count,
+            colorMorph,
+            source
           );
           caster.register(hit);
           projected.push({ ...part, diagnostic: undefined, hit });
@@ -1011,6 +1020,7 @@ export class SceneDraws {
           sections,
           triangles,
           deformed: caster,
+          batched,
           shadowOnly: true,
         });
         mask &= ~1;
@@ -1030,7 +1040,7 @@ export class SceneDraws {
           o,
           part,
           batch,
-          deformed?.instances?.count,
+          batched ? undefined : deformed?.instances?.count,
           colorMorph,
           source
         );
@@ -1222,21 +1232,22 @@ export class SceneDraws {
       const met = parked(o) ? 0 : mask & 1 ? (mask & ~1) | hits.shadowLayers.caster(o) : mask;
       return met && met | faces;
     });
-    for (const {
-      o,
-      owner,
-      geometry,
-      mask: categories,
-      faces = 0,
-      parts,
-      sections,
-      triangles,
-      deformed,
-      shadowOnly,
-      solid,
-      batch: particle,
-      batched,
-    } of visible) {
+    for (const draw of visible) {
+      const {
+        o,
+        owner,
+        geometry,
+        mask: categories,
+        faces = 0,
+        parts,
+        sections,
+        triangles,
+        deformed,
+        shadowOnly,
+        solid,
+        batch: particle,
+        batched,
+      } = draw;
       // Filter just the shadow bit. A camera-visible mesh can still be hit
       // by AO and reflection rays when a light excludes its layer.
       let mask = categories & 1 ? (categories & ~1) | hits.shadowLayers.caster(o) : categories;
@@ -1259,7 +1270,8 @@ export class SceneDraws {
       const placed = deformed?.instances;
       // Its vertices are finite, so the triangles stay the same ones. The
       // native side separately checks topology and indices.
-      const deforming = !!deformed && !particle;
+      // The shapes that the objects of a batch share are like those of any other geometry.
+      const deforming = !!deformed && !particle && (!batched || !!placed);
       const idx = particle ? null : (placed?.index ?? geometry.index);
       if (mask) this.geometry.track(o.geometry, particle || deformed ? undefined : p, idx);
       const positions = mask ? (particle?.buffer ?? deformed?.buffer ?? attributeBuffer(renderer, p, 1)) : null;
@@ -1289,7 +1301,7 @@ export class SceneDraws {
       if (motion && !shadowOnly)
         for (const part of parts) {
           if (part.decal || part.layer || transmits(part.traced)) continue;
-          part.history = tracks?.get(part.material) ?? motion.register(o, count, array ? part.material : undefined, !!placed);
+          part.history = tracks?.get(part.material) ?? motion.register(o, count, array ? part.material : undefined, !!placed && !batched);
           tracks?.set(part.material, part.history);
           if (batched) motion.drawnBy(batched.source, part.history);
         }
@@ -1340,7 +1352,7 @@ export class SceneDraws {
       // transform + motion pass streams only dirty instances back to JS.
       const native =
         !moving &&
-        !deformed &&
+        (!deformed || (batched && !placed)) &&
         !particle &&
         instances &&
         owner === o &&
@@ -1403,7 +1415,7 @@ export class SceneDraws {
             } else if (history) {
               motion!.addPrecomputed(
                 o, history, i, native.world, outF32, off + 2, outF32, off + 14, moved, colorChanged, geometry,
-                undefined, batched?.motion(i)
+                undefined, batched?.motion(i, deformed?.historyRevision)
               );
             }
           } else if (tracks) {
@@ -1415,7 +1427,7 @@ export class SceneDraws {
               base + i,
               positions!,
               p.count,
-              shape?.positions ?? pv,
+              deformed ? pv : shape?.positions ?? pv,
               indices,
               idx?.count ?? 0,
               idx?.array.BYTES_PER_ELEMENT ?? 0,
@@ -1463,6 +1475,11 @@ export class SceneDraws {
         continue;
       }
       if (batch && instances && history && !positions && !tracks && !batched && motion!.addCopies(instances, history, batch.slots, count, geometry)) continue;
+      if (placed instanceof ObjectVertices) {
+        const slot = this.addObjects(view, draw, placed, positions, indices, met, base, iv);
+        if (slot >= 0) seen?.occupy(slot, kind);
+        continue;
+      }
       if (placed) {
         // The compute pass already applied the instance matrices. A shared
         // BLAS can use a single section for consecutive complete copies.
@@ -1573,7 +1590,7 @@ export class SceneDraws {
           if (tracks) {
             for (const [material, track] of tracks)
               motion!.add(o, track, i, world, geometry, material, deformed?.historyRevision);
-          } else if (history) motion!.add(o, history, i, world, geometry, undefined, deformed?.historyRevision, batched?.motion(i));
+          } else if (history) motion!.add(o, history, i, world, geometry, undefined, deformed?.historyRevision, batched?.motion(i, deformed?.historyRevision));
           if (!positions) {
             if (batch) batch.slots[i] = 0;
             continue;
@@ -1583,7 +1600,7 @@ export class SceneDraws {
             base + i,
             positions,
             particle ? particle.vertices : p.count,
-            shape?.positions ?? pv,
+            deformed ? pv : shape?.positions ?? pv,
             indices,
             idx?.count ?? 0,
             idx?.array.BYTES_PER_ELEMENT ?? 0,
@@ -1624,6 +1641,50 @@ export class SceneDraws {
     particles.end();
     this.geometry.end();
     stats.preparedVertexBytes = this.geometry.preparedBytes;
+  }
+
+  /** The objects of a batch that have vertices of their own: one ray structure, with a section and a record for each. */
+  private addObjects(view: View, { o, geometry, parts: [part], deformed, batched }: Drawn, placed: ObjectVertices,
+      positions: GPUBuffer | null, indices: GPUBuffer | null, mask: number, key: number, indexVersion: number) {
+    const { rays, motion, reflections } = this.input, { frame } = this, { hits, stats } = view;
+    const { shapes, edits, mesh: { layout, instanceColor: tint } } = batched!, { matrixWorld: world } = o;
+    const { hit, history, decal, side, layer } = part, material = o.material as THREE.Material;
+    const det = world.determinant(), follows = this.instances.follows(frame), moved = deformed!.historyRevision;
+    if (!Number.isFinite(det) || det === 0) return -1;
+    let kept = true;
+    if (history) {
+      kept = placed.motion.same(frame, [history, geometry, material, material.version, edits, tint, tint?.version, moved, ...world.elements]) && follows;
+      for (let i = 0; i < shapes.length; i++) {
+        if (!shapes[i]) continue;
+        const from = i;
+        if (!kept) motion!.add(o, history, i, world, geometry, undefined, moved, batched!.motion(i, moved));
+        else {
+          while (shapes[i + 1]) i++;
+          motion!.retainRange(history, from, i + 1);
+        }
+      }
+    }
+    if (!positions) return -1;
+    const sections = placed.packets(shapes), count = sections.length / 3;
+    if (!count) return -1;
+    const slot = rays.add(key, positions, deformed!.total, deformed!.revision, indices, placed.indexCount,
+      Uint32Array.BYTES_PER_ELEMENT, indexVersion, mask, world.elements, sections, true);
+    if (hit) {
+      const ids = reflections?.mode === "hit-reuse", row = hits.groupRow;
+      hits.startGroup(slot);
+      const state = [row, edits, layout.version, tint, tint?.version, ...hits.surface(hit, 0, decal, side, layer)];
+      if (placed.records.same(frame, state) && follows && !(ids && (!kept || history?.recolored))) hits.retainGroup(count);
+      else for (let i = 0; i < shapes.length; i++) {
+        const shape = shapes[i];
+        if (!shape) continue;
+        const first = shape.start / 3, data = hits.surface(hit, first, decal, side, layer, layout.starts[i] / 3 - first);
+        hits.add(data, slot, tint as THREE.InstancedBufferAttribute ?? undefined, i, ids ? history?.instances[i]?.id : undefined, true);
+      }
+    }
+    if (history) motion!.place(history, 0, slot);
+    stats.instances++;
+    stats.triangles += batched!.triangles;
+    return slot;
   }
 
   // Copies that stay as they are, in as few calls as their slots allow.

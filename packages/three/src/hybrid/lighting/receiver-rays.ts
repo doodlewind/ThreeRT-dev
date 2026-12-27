@@ -38,7 +38,7 @@ const sampleDirections = (view: ViewProgram, queues: boolean) => /* wgsl */ `  l
   // both use the true surface-to-eye vector, including at close range.
   let origin = position + n * bias;
   let diffuseCell = cell / u32(diffuseStride / stride);
-  ${queues ? "keepLight(cellAddress(cell), vec4f(origin,0));" : ""}
+  ${queues ? "keepOrigin(cell, origin);" : ""}
   let view = normalize(params.eye - position * params.perspective);
   // A steep perturbation can point behind the eye at grazing angles.
   // Keep the geometric frame for diffuse light, ray bias and sidedness.
@@ -236,11 +236,11 @@ ${emitterFeedbackWGSL(emitterFeedback)}
 ${emitterSampling}
 ${glossWeightWGSL}
 ${queued ? `${hitQueueWGSL("shadeHits", !!coverage, radianceCache)}
-fn cellStride() -> u32 { return 1u + params.diffuseRays + params.reflectionRays; }
+fn cellRays() -> u32 { return params.diffuseRays + params.reflectionRays; }
 // Sorting must not change the sample sequence, so it comes from the place of the ray.
 fn startPath(address: u32, mirror: bool, spread: f32, leads: bool) {
   ${continues(view) ? `let cell = cellOf(address);
-  let sampleIndex = address % cellStride() - 1u;
+  let sampleIndex = sampleOf(address);
   diffuseSeed = pathSeed(cell, sampleIndex, mirror);` : ""}
   ${radianceCache ? "beginPath(cell, sampleIndex, mirror, spread, leads);" : ""}
 }

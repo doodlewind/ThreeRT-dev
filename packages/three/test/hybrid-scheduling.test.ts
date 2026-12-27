@@ -6,7 +6,7 @@ import { positionLocal, texture, uv, vec3 } from "three/tsl";
 import { DeformationWarmup } from "../src/hybrid/deformation-warmup.ts";
 import { RenderGraph } from "../src/hybrid/graph/graph.ts";
 import { HitQueue, planTiles, rayCapacity, type RayCells } from "../src/hybrid/tracing/hit-queue.ts";
-import { frameBytes, headerBytes, maxBinHits, rayBytes, shadeWidth } from "../src/hybrid/tracing/hit-queue-wgsl.ts";
+import { frameBytes, headerBytes, maxBinHits, originValues, rayBytes, shadeWidth, valueBytes } from "../src/hybrid/tracing/hit-queue-wgsl.ts";
 import { inputsWGSL, surfaceMapMask } from "../src/hybrid/materials/inputs.ts";
 import { checkHybridOptions, emptyStats } from "../src/hybrid/settings/options.ts";
 import { SurfacePrograms } from "../src/hybrid/materials/programs.ts";
@@ -175,13 +175,13 @@ test("the tile budget covers all rays, rank bits, last workgroup, and all six bu
       assert.equal(count, Math.ceil(width / w) * Math.ceil(height / h));
       assert.ok(Math.ceil(capacity / shadeWidth) <= limits.maxComputeWorkgroupsPerDimension);
       const bytes = headerBytes + 12 + 2048 * frameBytes + count * 256 +
-        (rayBytes + 4) * capacity + 16 * (capacity + w * h);
+        (rayBytes + 4) * capacity + valueBytes * (capacity + originValues * w * h);
       assert.ok(bytes <= budget * MiB);
     }
   }
   // A full grid fits just below the next power-of-two tier. Include the
   // transform table, histogram, dispatch arguments and dynamic alignment.
-  const bytes = 480 * 270 * (7 * 52 + 16) + 2048 * frameBytes + headerBytes + 12 + 256;
+  const bytes = 480 * 270 * (7 * 44 + 16) + 2048 * frameBytes + headerBytes + 12 + 256;
   const tiles = (budget: number) => planTiles(480, 270, 7, rayCapacity(limits, budget, 2048, 480, 270, 7)).count;
   assert.equal(tiles(bytes), 1);
   assert.equal(tiles(bytes - 1), 2);

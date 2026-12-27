@@ -2,7 +2,7 @@ import { surfaceLayout } from "../src/hybrid/view/gbuffer.ts";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import * as T from "three/webgpu";
-import { float, positionLocal, uniform } from "three/tsl";
+import { batchIndirectIndex, float, positionLocal, uniform } from "three/tsl";
 import { RayUpdates } from "../../../webgpu/js/ray-updates.ts";
 import { BounceMaterials } from "../src/hybrid/tracing/bounce.ts";
 import { DeformationPass } from "../src/hybrid/scene/deform.ts";
@@ -35,14 +35,15 @@ import { ViewParams } from "../src/hybrid/view/view.ts";
 
 // Exercise collection, slot allocation, material rows and motion history.
 // Only GPU buffers and the native build are stand-ins.
-function fixture() {
+function fixture(gpu?: GPUDevice) {
   const scene = new T.Scene();
   const camera = new T.PerspectiveCamera();
-  const device = { limits: { maxSampledTexturesPerShaderStage: 16 } } as GPUDevice;
+  const device = gpu ?? { limits: { maxSampledTexturesPerShaderStage: 16 } } as GPUDevice;
   const buffers = new WeakMap<object, GPUBuffer>();
   const renderer = {
     getDrawingBufferSize: (v: T.Vector2) => v.set(64, 64),
     getRenderTarget: () => null,
+    initTexture() {},
     shadowMap: { transmitted: false },
     _attributes: { get: () => ({}), update() {}, delete(a: object) { buffers.delete(a); } },
     backend: {
@@ -57,7 +58,10 @@ function fixture() {
   };
   const hits = new BounceMaterials(renderer, device, unused);
   const motion = new MotionTable(true);
-  const deformations = new DeformationPass(device, renderer, unused, unused);
+  const image = { format: "rgba8unorm", dimension: "2d", depthOrArrayLayers: 1, sampleCount: 1, usage: 4, createView: () => ({}) };
+  const deformations = gpu
+    ? new DeformationPass(device, renderer, () => ({}) as GPUBuffer, () => image as unknown as GPUTexture)
+    : new DeformationPass(device, renderer, unused, unused);
   const effects = new RayEffects();
   const particles = new ParticlePass();
   const updates = new RayUpdates();
@@ -331,8 +335,9 @@ test("group changes invalidate the slot and each material retains its own histor
   assert.equal(frame().reusedInstances, 0);
 });
 
-function vertexFixture(t: TestContext) {
-  const constants = { GPUBufferUsage: { STORAGE: 1, COPY_DST: 2, UNIFORM: 4 }, GPUShaderStage: { COMPUTE: 4 } };
+/** Takes what a vertex pass asks of a device. */
+function vertexDevice(t: TestContext) {
+  const constants = { GPUBufferUsage: { STORAGE: 1, COPY_DST: 2, UNIFORM: 4 }, GPUShaderStage: { COMPUTE: 4 }, GPUTextureUsage: { TEXTURE_BINDING: 4 } };
   const missing = Object.entries(constants).filter(([name]) => !(name in globalThis));
   for (const [name, value] of missing) Object.defineProperty(globalThis, name, { value, configurable: true });
   const shaders: string[] = [];
@@ -340,6 +345,7 @@ function vertexFixture(t: TestContext) {
   const uploads: GPUBuffer[] = [];
   const state = { interrupt: false };
   const device = {
+    features: new Set(),
     limits: { maxStorageBufferBindingSize: 1 << 20, maxBufferSize: 1 << 20 },
     queue: {
       writeBuffer(buffer: GPUBuffer) {
@@ -358,6 +364,7 @@ function vertexFixture(t: TestContext) {
       if (usage & GPUBufferUsage.UNIFORM) uniforms.add(buffer);
       return buffer;
     },
+    createSampler: () => ({}),
     createBindGroup: () => ({}),
     createBindGroupLayout: () => ({}),
     createPipelineLayout: () => ({}),
@@ -367,6 +374,14 @@ function vertexFixture(t: TestContext) {
       return {};
     },
   } as unknown as GPUDevice;
+  t.after(() => {
+    for (const [name] of missing) Reflect.deleteProperty(globalThis, name);
+  });
+  return { device, shaders, uniforms, uploads, state };
+}
+
+function vertexFixture(t: TestContext) {
+  const { device, ...rest } = vertexDevice(t);
   const pass = new DeformationPass(
     device,
     {} as T.WebGPURenderer,
@@ -375,11 +390,8 @@ function vertexFixture(t: TestContext) {
       throw Error("no texture expected");
     }
   );
-  t.after(() => {
-    pass.dispose();
-    for (const [name] of missing) Reflect.deleteProperty(globalThis, name);
-  });
-  return { pass, shaders, uniforms, uploads, state };
+  t.after(() => pass.dispose());
+  return { pass, ...rest };
 }
 
 test("vertex bindings refresh per view, retain object callbacks and rebind named inputs", t => {
@@ -919,8 +931,8 @@ test("a cached mesh with zero draws leaves the ray scene and can rejoin", () => 
   }
 });
 
-function nativeFixture() {
-  const base = fixture();
+function nativeFixture(gpu?: GPUDevice) {
+  const base = fixture(gpu);
   const { motion, rays, submitted } = base;
   const rowMajorCalls: { key: number; tx: number; ty: number; tz: number }[] = [];
   let failSync = false;
@@ -1814,17 +1826,114 @@ test("a batch sends moves without their geometry, unless an object has another s
   assert.equal(direct(), true);
 });
 
-test("a batch with a material for each group or with a vertex program is left to the camera", () => {
-  const f = fixture(), { batch } = batchOf(f);
+test("a batch with a material for each group is left to the camera", () => {
+  const f = fixture(), { batch } = batchOf(f), plain = batch.material;
   assert.equal(f.frame().instances, 4);
-  const plain = batch.material, moved = new T.MeshStandardNodeMaterial();
-  moved.positionNode = positionLocal.mul(2);
-  batch.material = moved;
-  let stats = f.frame();
+  batch.material = [new T.MeshStandardMaterial()] as unknown as T.Material;
+  batch.geometry.addGroup(0, 36, 0);
+  const stats = f.frame();
   assert.equal(stats.instances, 0);
   assert.equal(stats.skippedMeshes, 1);
   batch.material = plain;
+  batch.geometry.clearGroups();
   assert.equal(f.frame().instances, 4);
+});
+
+/** A batch with a program, and the objects that the rays have of it. */
+function programOf(t: TestContext, make: (gpu: GPUDevice) => ReturnType<typeof fixture> = fixture) {
+  const gpu = vertexDevice(t), f = make(gpu.device), of = batchOf(f), material = new T.MeshStandardNodeMaterial();
+  material.positionNode = positionLocal.add(batchIndirectIndex.toFloat());
+  of.batch.material = material;
+  const [box, ball] = [of.box, of.ball].map(g => g.index!.count), rows: number[][] = [], { add } = f.hits;
+  f.hits.add = (...args) => { rows.push([args[1] as number, args[3] as number]); return add.apply(f.hits, args); };
+  const frame = () => {
+    rows.length = 0;
+    const stats = f.frame(), { deformations } = f.input;
+    deformations.dispatch();
+    return { ...stats, deformedVertices: deformations.dispatched };
+  };
+  /** Where the triangles of each object begin, and how many corners they have. */
+  const sections = () => {
+    const packet = f.submitted[0][10]!;
+    return Array.from({ length: packet.length / 3 }, (_, i) => [...packet.subarray(3 * i, 3 * i + 2)]);
+  };
+  return { ...f, ...of, ...gpu, material, frame, rows, sections, box, ball };
+}
+
+test("the objects of a batch with a vertex program are sections of one ray structure", t => {
+  const f = programOf(t), { batch, box, ball, frame, rows, sections, motion } = f;
+  const places = [[0, box], [box, ball], [box + ball, box], [2 * box + ball, ball]];
+  const first = frame();
+  assert.equal(first.skippedMeshes, 0);
+  assert.equal(first.triangles, 2 * (box + ball) / 3);
+  assert.equal(f.submitted.length, 1);
+  assert.deepEqual(sections(), places);
+  assert.deepEqual(rows.map(row => row[1]), [0, 1, 2, 3]);
+  // It moves with every change of the program, and may not be taken for the shared geometry.
+  assert.equal(f.submitted[0][11], true);
+  assert.ok(f.shaders.some(code => code.includes("fn objectOf(") && code.includes("vert.copy")));
+
+  // What stays as it is needs no new records.
+  frame();
+  frame();
+  assert.deepEqual(rows, []);
+  assert.deepEqual(sections(), places);
+
+  // A hidden object keeps its place, so that nothing else has to move.
+  const indices = () => [f.submitted[0][4], f.submitted[0][7]], before = indices();
+  batch.setVisibleAt(1, false);
+  assert.equal(frame().triangles, (2 * box + ball) / 3);
+  assert.deepEqual(sections(), places.filter((_, i) => i !== 1));
+  assert.deepEqual(rows.map(row => row[1]), [0, 2, 3]);
+  assert.deepEqual(indices(), before);
+  batch.setVisibleAt(1, true);
+  frame();
+  assert.deepEqual(sections(), places);
+
+  // Another shape moves the ones behind it.
+  batch.setGeometryIdAt(0, f.shapes[1]);
+  frame();
+  assert.deepEqual(sections(), [[0, ball], [ball, ball], [2 * ball, box], [2 * ball + box, ball]]);
+  assert.ok(indices().some((v, i) => v !== before[i]));
+  batch.deleteInstance(0);
+  frame();
+  assert.deepEqual(sections(), [[0, ball], [ball, box], [ball + box, ball]]);
+  assert.equal(motion.moving, 0);
+});
+
+test("a batch with a program computes its vertices only after a change, and none that no ray meets", t => {
+  const f = programOf(t), { batch, put, frame } = f;
+  const count = 2 * (24 + 63);
+  assert.equal(frame().deformedVertices, count);
+  assert.equal(frame().deformedVertices, 0);
+  put(1, 3);
+  assert.equal(frame().deformedVertices, count);
+  batch.setColorAt(1, new T.Color(0xff0000));
+  assert.equal(frame().deformedVertices, 0);
+  batch.userData.threeRTTraced = false;
+  put(1, 4);
+  const stats = frame();
+  assert.equal(stats.deformedVertices, 0);
+  assert.equal(stats.instances, 0);
+  assert.equal(stats.skippedMeshes, 0);
+});
+
+test("a displacement map comes before the matrices of a batch, so its objects share their shapes", t => {
+  const f = programOf(t, nativeFixture), { batch, parts, sent, put, frame } = f;
+  const material = new T.MeshStandardNodeMaterial({ displacementScale: 0.1 });
+  material.displacementMap = new T.DataTexture(new Uint8Array(4), 1, 1);
+  batch.material = material;
+  const first = frame();
+  assert.equal(first.instances, 4);
+  // The whole geometry once, with the room that no shape has taken yet.
+  assert.equal(first.deformedVertices, batch.geometry.getAttribute("position").count);
+  assert.deepEqual(sent(), [[0, parts[0], 0], [1, parts[1], 1], [2, parts[0], 2], [3, parts[1], 3]]);
+  assert.ok(f.submitted.every(args => !args[11]));
+  assert.ok(f.shaders.length && f.shaders.every(code => !code.includes("fn objectOf(")));
+  put(2, 7);
+  const moved = frame();
+  assert.equal(moved.reusedInstances, 3);
+  assert.equal(moved.deformedVertices, 0);
 });
 
 test("a batch keeps its own callback in the prepass, and not one of the application", () => {

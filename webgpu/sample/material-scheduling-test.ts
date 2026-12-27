@@ -115,7 +115,7 @@ async function queues(renderer: T.WebGPURenderer, multi = false, mixed = false) 
       check(s.active && !s.skippedMeshes && !s.fallbackMaterials && s.materialBinning === grouped &&
         s.materialBinningReason === (path === "limited" ? "budget" : null) &&
         (step !== "start" || s.pipelineSource === "compileAsync"), path + " " + step + " " + JSON.stringify(s));
-      if (grouped) check(s.materialBinTiles > 1 && s.materialBinBytes <= (materialBinBudgetMiB ?? 64) * 1024 * 1024, JSON.stringify(s));
+      if (grouped) check(s.materialBinTiles > (path === "bins" ? 1 : 0) && s.materialBinBytes <= (materialBinBudgetMiB ?? 64) * 1024 * 1024, JSON.stringify(s));
       else check(!s.materialBinTiles && !s.materialBinBytes, "unused queue");
       __native.sys.shot(__THREERT_SHOT_DIR__ + "/" + (mixed ? "mixed-" : multi ? "multi-" : "") + path + "-" + step + ".png");
     }

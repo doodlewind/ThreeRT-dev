@@ -773,7 +773,7 @@ export class BounceMaterials {
     // UV tangents, edge metrics and morphed colors are rewritten by compute
     // and need their own hit records.
     const extra = record.extra = this.attributes.add(source, fn?.attributes, uvMask);
-    const corners = copies===1 && !uv && !mat.wireframe && !colorMorph ? source : geometry;
+    const corners = copies===1 && !uv && !mat.wireframe && !colorMorph && geometry.index === source.index ? source : geometry;
     if (uvMask && extra) this.channels = true;
     if (decal && fn) this.functions.use(fn,true);
     const clipped = !!(values[23] & 41) && !decal && (hasCutout(material) || fn?.discards || !transmits(material) || !!(values[23] & 16));
@@ -890,6 +890,15 @@ export class BounceMaterials {
     this.pointer[8] = -1 - this.parts;
     this.pointer[9] = shared ? -trianglesPerCopy : trianglesPerCopy;
     this.rows.set(slot, this.pointer);
+  }
+
+  /** Where the next record of a group goes. */
+  get groupRow() { return this.parts; }
+
+  /** The next records of a group are there from the last frame. */
+  retainGroup(count: number) {
+    this.parts += count;
+    this.groups.retain(this.parts - 1);
   }
 
   add(surface: Float32Array, slot: number, tint?: THREE.InstancedBufferAttribute, index = 0, id = 0, group = false) {

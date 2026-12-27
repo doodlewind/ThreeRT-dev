@@ -2,6 +2,7 @@ import * as T from "three/webgpu";
 import { validMorphTargets } from "./pose.ts";
 import { divisor, writeAttribute } from "./attributes.ts";
 import type { HybridAttribute } from "../../types.ts";
+import type { ObjectLayout, Shape } from "./batched.ts";
 
 type Attribute = NonNullable<HybridAttribute["source"]>;
 const raw = (a: Attribute) => a instanceof T.InterleavedBufferAttribute ? a.data : a;
@@ -131,7 +132,7 @@ export class InstanceVertices {
     return bytes;
   }
 
-  private updateIndex(g: T.BufferGeometry) {
+  protected updateIndex(g: T.BufferGeometry) {
     // Topology is immutable across animation frames. Rebase indices once
     // per topology edit so each section can use the same vertex buffer.
     const index=g.index;
@@ -181,6 +182,94 @@ export class InstanceVertices {
   dispose() {
     this.buffer?.destroy();
     this.index?.dispose();
+  }
+}
+
+/** Tells whether something is still what it was in the last frame. */
+class Settled {
+  private frame = -1;
+  private state: readonly unknown[] = [];
+
+  same(frame: number, state: readonly unknown[]) {
+    const { frame: last, state: old } = this;
+    this.frame = frame;
+    this.state = state;
+    return last === frame-1 && old.length === state.length && old.every((v, i) => v === state[i]);
+  }
+}
+
+/** The corners of all objects of a batch, by their vertices in the batch. The tables of the hits are made from these. */
+export class ObjectCorners extends T.BufferAttribute {
+  /** By the vertices that each object has for itself, and how many of them there are. */
+  readonly own: Uint32Array;
+  vertices = 0;
+
+  constructor(own: Uint32Array) {
+    super(new Uint32Array(own.length),1);
+    this.own = own;
+  }
+}
+
+/** The same for the objects of a batch, which have different numbers of vertices and triangles. */
+export class ObjectVertices extends InstanceVertices {
+  private readonly layout: ObjectLayout;
+  corners = new ObjectCorners(new Uint32Array(0));
+  /** What the objects had in the last frame: their places in the motion table, and their records of a hit. */
+  readonly motion = new Settled();
+  readonly records = new Settled();
+  private sections = new Uint32Array(0);
+  private next = new Uint32Array(0);
+  private version = 0;
+  get indexCount() { return this.corners.count; }
+
+  constructor(capacity: number, width: number, layout: ObjectLayout) {
+    super(capacity,width);
+    this.layout = layout;
+  }
+
+  protected override updateIndex(g: T.BufferGeometry) {
+    const { version, parts, blocks, vertices, corners: count } = this.layout;
+    if (version === this.version) return;
+    this.version = version;
+    if (this.corners.count < count) {
+      const own = new Uint32Array(Math.max(count, 3*Math.ceil(this.corners.count/2)));
+      this.index?.dispose();
+      this.index = new T.BufferAttribute(own,1);
+      this.corners = new ObjectCorners(own);
+    }
+    const from = g.index?.array, { array, own } = this.corners;
+    let k = 0;
+    for (const [i, part] of parts.entries()) {
+      if (!part) continue;
+      const shift = blocks[2*i] - part.first;
+      for (let j=part.start; j<part.start+part.count; j++) {
+        const vertex = from ? from[j] : j;
+        array[k] = vertex;
+        own[k++] = vertex + shift;
+      }
+    }
+    array.fill(0,k);
+    own.fill(0,k);
+    this.corners.vertices = vertices;
+    this.corners.needsUpdate = this.index!.needsUpdate = true;
+  }
+
+  /** One section for each object that rays meet. The list is another one after a change. */
+  packets(shapes: readonly (Shape | undefined)[]) {
+    const { layout: { starts }, sections: old } = this;
+    if (this.next.length < 3*shapes.length) this.next = new Uint32Array(6*shapes.length);
+    const { next } = this;
+    let k = 0, same = true;
+    for (let i=0;i<shapes.length;i++) {
+      const shape = shapes[i];
+      if (!shape) continue;
+      next[k] = starts[i];
+      next[k+1] = shape.count;
+      next[k+2] = shape.sections![2];
+      same &&= next[k] === old[k] && next[k+1] === old[k+1] && next[k+2] === old[k+2];
+      k += 3;
+    }
+    return same && k === old.length ? old : this.sections = next.slice(0,k);
   }
 }
 

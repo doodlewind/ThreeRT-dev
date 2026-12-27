@@ -3,7 +3,8 @@ import { test, type TestContext } from "node:test";
 import * as T from "three/webgpu";
 import { float } from "three/tsl";
 import { DeformationInputs } from "../src/hybrid/scene/deform-inputs.ts";
-import { InstanceVertices, trianglesPerCopy } from "../src/hybrid/scene/instance-vertices.ts";
+import { BatchedObjects } from "../src/hybrid/scene/batched.ts";
+import { InstanceVertices, ObjectVertices, trianglesPerCopy } from "../src/hybrid/scene/instance-vertices.ts";
 import { MotionTable } from "../src/hybrid/view/motion.ts";
 
 function buffers(t: TestContext) {
@@ -101,6 +102,69 @@ test("a changing live prefix reuses rebased indices but never exposes unused tri
   assert.equal(copies.indexCount, 0);
   assert.equal(copies.index, undefined);
   copies.dispose();
+});
+
+test("the objects of a batch have vertices and corners of their own", t => {
+  const { device, words } = buffers(t);
+  const plane = new T.PlaneGeometry(), circle = new T.CircleGeometry(1, 3);
+  const batch = new T.BatchedMesh(6, 24, 48, new T.MeshBasicMaterial());
+  const shapes = [batch.addGeometry(plane, 6, 9), batch.addGeometry(circle, 8, 12)];
+  const objects = new BatchedObjects(batch), { layout } = objects.mesh;
+  for (const [i, shape] of [1, 0, 1].entries()) batch.setMatrixAt(batch.addInstance(shapes[shape]), new T.Matrix4().makeTranslation(i + 1, 0, 0));
+  const section = { material: batch.material as T.Material, group: 0, start: 0, count: Infinity };
+  const vertices = new ObjectVertices(6, 0, layout);
+  t.after(() => vertices.dispose());
+  /** The corners of each object, by the vertices it has for itself. */
+  function look() {
+    const mesh = objects.begin();
+    objects.ranges();
+    objects.place(section, false, false);
+    objects.arrange();
+    vertices.update(device, mesh, batch.geometry, [], mesh.count);
+    const packets = vertices.packets(objects.shapes);
+    const each = Array.from({ length: packets.length / 3 }, (_, i) => {
+      const [start, count] = packets.subarray(3 * i);
+      return { own: [...vertices.corners.own.subarray(start, start + count)], shared: [...(vertices.corners.array as Uint32Array).subarray(start, start + count)] };
+    });
+    return { packets, each, version: layout.version, blocks: [...layout.blocks.subarray(0, 2 * mesh.count)] };
+  }
+  const at = (g: T.BufferGeometry, first: number) => [...g.index!.array].map(i => i + first);
+  const first = look();
+  assert.deepEqual([layout.vertices, layout.corners], [5 + 4 + 5, 9 + 6 + 9]);
+  // Where each object begins, and which vertex of the batch that is.
+  assert.deepEqual(first.blocks, [0, 6, 5, 0, 9, 6]);
+  assert.deepEqual(first.each, [
+    { own: at(circle, 0), shared: at(circle, 6) },
+    { own: at(plane, 5), shared: at(plane, 0) },
+    { own: at(circle, 9), shared: at(circle, 6) },
+  ]);
+  assert.equal(vertices.index!.array, vertices.corners.own);
+  assert.equal(words[16 + 12], 2);
+  assert.equal(look().packets, first.packets);
+
+  // A move and a hidden object leave all of them where they are.
+  batch.setMatrixAt(0, new T.Matrix4());
+  assert.equal(look().packets, first.packets);
+  batch.setVisibleAt(1, false);
+  const hidden = look();
+  assert.equal(hidden.version, first.version);
+  assert.deepEqual(hidden.each, [first.each[0], first.each[2]]);
+  batch.setVisibleAt(1, true);
+  assert.equal(look().version, first.version);
+
+  // Other vertices of the same shape do not change the corners, and other corners do.
+  batch.setGeometryAt(shapes[0], new T.PlaneGeometry(2, 2));
+  assert.equal(look().version, first.version + 1);
+  const position = batch.geometry.getAttribute("position") as T.BufferAttribute;
+  position.addUpdateRange(0, 3);
+  position.needsUpdate = true;
+  assert.equal(look().version, first.version + 1);
+
+  batch.deleteInstance(0);
+  const less = look();
+  assert.deepEqual(less.blocks, [0, 0, 0, 0, 4, 6]);
+  assert.deepEqual(less.each.map(e => e.own), [at(plane, 0), at(circle, 4)]);
+  assert.deepEqual([...vertices.corners.own.subarray(layout.corners)], new Array(vertices.corners.count - layout.corners).fill(0));
 });
 
 test("shared placement keeps one world transform and distinct motion IDs through movement and reordering", t => {

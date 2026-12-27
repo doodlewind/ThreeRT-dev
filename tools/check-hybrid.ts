@@ -328,16 +328,18 @@ if (!log.includes("hardware ray queries: true")) {
     assert.match(log,pass);
     return log;
   }
-  function equivalent(a: string, b: string, mean = 0.01, limit = 2) {
+  /** A few single values, `strays`, may differ by any amount: rays that pass an edge on its other side. */
+  function equivalent(a: string, b: string, mean = 0.01, limit = 2, strays = 0) {
     const x = PNG.sync.read(readFileSync(file(a))), y = PNG.sync.read(readFileSync(file(b)));
     assert.deepEqual([x.width,x.height],[y.width,y.height]);
-    let peak = 0, total = 0;
+    let peak = 0, total = 0, over = 0;
     for (let i=0;i<x.data.length;i++) {
       const d = Math.abs(x.data[i]-y.data[i]);
       peak = Math.max(peak,d);
       total += d;
+      if (d > limit) over++;
     }
-    assert.ok(peak <= limit && total/x.data.length < mean,a+" vs "+b+" peak "+peak+" sum "+total);
+    assert.ok(over <= strays && total/x.data.length < mean,a+" vs "+b+" peak "+peak+" over "+over+" sum "+total);
   }
   /** The noise of a capture: its root mean square difference from a clean one. */
   function noise(a: string, clean: string) {
@@ -1103,8 +1105,9 @@ if (!log.includes("hardware ray queries: true")) {
   equivalent("stage-after", "stage-control");
   for (const step of ["start", "edit", "empty"]) {
     for (const path of ["auto", "bins", "limited"]) equivalent(path + "-" + step, "inline-" + step);
-    equivalent("multi-bins-" + step, "multi-inline-" + step);
-    equivalent("mixed-bins-" + step, "mixed-inline-" + step);
+    // The queue rounds the light of a ray to half floats and its direction to 40 bits.
+    equivalent("multi-bins-" + step, "multi-inline-" + step, 0.05, 2, 50);
+    equivalent("mixed-bins-" + step, "mixed-inline-" + step, 0.05, 2, 50);
   }
   compare("multi-bins-start", "multi-bins-edit");
   compare("multi-bins-edit", "multi-bins-empty");
@@ -1112,7 +1115,8 @@ if (!log.includes("hardware ray queries: true")) {
   compare("bins-edit", "bins-empty");
   await runFixture("physical",/physical checks passed/);
   equivalent("physical-constant","physical-node");
-  equivalent("physical-constant","physical-mapped");
+  // Only the scene with constants has a program, and with it a queue. Its glass ball shows the rounded directions.
+  equivalent("physical-constant","physical-mapped",0.01,2,12);
   equivalent("physical-detail","physical-detail-node");
   equivalent("physical-relief","physical-relief-uv1");
   equivalent("physical-relief","physical-relief-both");
@@ -1202,6 +1206,11 @@ if (!log.includes("hardware ray queries: true")) {
   for (let step = 0; step < 5; step++) equivalent(`batched-fade-meshes-${step}`, `batched-fade-batch-${step}`);
   // Every object has a history of its own, whatever the order of the draws. With that of another it leaves stripes.
   equivalent("batched-moving-meshes", "batched-moving-batch", 0.15, 255);
+  await runFixture("batched-vertices", /batched vertices checks passed/);
+  for (let step = 0; step < 7; step++) equivalent(`batched-vertices-copies-${step}`, `batched-vertices-batch-${step}`, 0.01, 255);
+  equivalent("batched-vertices-plain", "batched-vertices-still", 0.01, 255);
+  // The noise of two runs differs by as much, and a history without the motion of the vertices by four times that.
+  equivalent("batched-vertices-moving-copies", "batched-vertices-moving-batch", 0.25, 255);
   await runFixture("gpu-vertices", /gpu vertices checks passed/);
   // Two of the sheets have rounded normals, so that a few rays go another way.
   for (let step = 0; step < 4; step++) equivalent(`gpu-vertices-cpu-${step}`, `gpu-vertices-gpu-${step}`, 0.03, 255);

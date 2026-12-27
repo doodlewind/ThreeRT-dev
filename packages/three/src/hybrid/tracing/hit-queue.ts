@@ -1,5 +1,5 @@
 /// <reference types="@webgpu/types" />
-import { frameBytes, headerBytes, maxBinHits, rayBytes, shadeWidth } from "./hit-queue-wgsl.ts";
+import { frameBytes, headerBytes, maxBinHits, originValues, rayBytes, shadeWidth, valueBytes } from "./hit-queue-wgsl.ts";
 import type { Handle, RenderGraph, Resources } from "../graph/graph.ts";
 import type { Kernel } from "../graph/shader.ts";
 import type { HybridStats } from "../settings/options.ts";
@@ -7,8 +7,8 @@ import type { SortKernels } from "../view/program.ts";
 
 // Budget all six buffers for the worst case (every sample hits). A smaller
 // queue changes only the tiling. It cannot change the sampling sequence.
-const valueBytes = 16, orderBytes = 4, indirectBytes = 12;
-const sampleBytes = rayBytes + valueBytes + orderBytes;
+const orderBytes = 4, indirectBytes = 12;
+const sampleBytes = rayBytes + valueBytes + orderBytes, originBytes = originValues * valueBytes;
 // Small tiles pay a full scan, five dispatches and an indirect argument
 // copy each. Keep single-tile views and explicit comparisons available.
 const minAutomaticTileRays = 1 << 17;
@@ -28,7 +28,7 @@ export function rayCapacity(
   const fixed = frames + headerBytes + indirectBytes;
   const alignment = Math.max(limits.minUniformBufferOffsetAlignment, 16);
   const limit = Math.min(
-    (budget - fixed) / (sampleBytes + valueBytes / samples),
+    (budget - fixed) / (sampleBytes + originBytes / samples),
     (binding - headerBytes) / rayBytes,
     limits.maxComputeWorkgroupsPerDimension * shadeWidth,
     maxBinHits
@@ -41,13 +41,13 @@ export function rayCapacity(
   const all = width * height * samples;
   // A whole grid can fit between two tiers. It never needs padding or a
   // second uniform record, so avoid splitting it at that boundary.
-  if (all > tier && all <= limit && fixed + all * sampleBytes + width * height * valueBytes + alignment <= budget)
+  if (all > tier && all <= limit && fixed + all * sampleBytes + width * height * originBytes + alignment <= budget)
     return all;
   for (let rays = tier; rays >= samples; rays /= 2) {
     const pixels = Math.floor(rays / samples);
     const rows = Math.floor(pixels / Math.min(width, pixels));
     const tiles = Math.ceil(width / pixels) * Math.ceil(height / rows) * alignment;
-    const bytes = fixed + rays * sampleBytes + pixels * valueBytes + tiles;
+    const bytes = fixed + rays * sampleBytes + pixels * originBytes + tiles;
     if (tiles <= limits.maxBufferSize && bytes <= budget) return rays;
   }
   return 0;
@@ -156,7 +156,7 @@ export class HitQueue {
     const plans = wanted.map(({ width, height, samples }) =>
       planTiles(width, height, samples, rayCapacity(device.limits, this.budget, slots, width, height, samples)));
     const capacity = Math.max(...plans.map(plan => plan.capacity));
-    const values = Math.max(...plans.map(({ capacity, w, h }) => capacity + w * h));
+    const values = Math.max(...plans.map(({ capacity, w, h }) => capacity + originValues * w * h));
     const count = plans.reduce((sum, plan) => sum + plan.count, 0);
     const buffer = (size: number, usage = GPUBufferUsage.STORAGE) => device.createBuffer({
       size, usage: usage | GPUBufferUsage.COPY_DST,

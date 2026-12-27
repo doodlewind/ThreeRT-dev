@@ -33,7 +33,8 @@ export interface Shape {
 }
 
 type Range = { start: number; count: number };
-type Entry = Shape & { from: number; first: number; edited: boolean };
+/** `form`: another number whenever its triangles have other corners or lie elsewhere. */
+type Entry = Shape & { from: number; first: number; size: number; form: number; edited: boolean };
 
 /** The parts of an attribute that were written since the last look. */
 class Writes {
@@ -76,11 +77,64 @@ export class ObjectColors extends THREE.InstancedBufferAttribute {
   }
 }
 
+/** Where each object has vertices and triangles of its own, for a program that can give it another form than the others.
+ * A hidden object keeps its place. */
+export class ObjectLayout {
+  /** For each object its first vertex, and the one that it is in the batch. */
+  blocks = new Uint32Array(0);
+  /** For each object its first corner. */
+  starts = new Uint32Array(0);
+  vertices = 0;
+  corners = 0;
+  /** Another number after every change. */
+  version = 0;
+  readonly parts: (Entry | undefined)[] = [];
+  private readonly forms: number[] = [];
+
+  update(objects: readonly Info[], shapes: readonly (Entry | undefined)[]) {
+    const { parts, forms } = this, n = objects.length;
+    let changed = parts.length !== n;
+    parts.length = forms.length = n;
+    for (let i = 0; i < n; i++) {
+      const { active, geometryIndex } = objects[i], part = active ? shapes[geometryIndex] : undefined, form = part?.form ?? 0;
+      changed ||= forms[i] !== form;
+      parts[i] = part;
+      forms[i] = form;
+    }
+    if (!changed) return;
+    this.version++;
+    if (this.starts.length < n) {
+      this.starts = new Uint32Array(2 * n);
+      this.blocks = new Uint32Array(4 * n);
+    }
+    this.vertices = this.corners = 0;
+    for (let i = 0; i < n; i++) {
+      const part = parts[i];
+      this.blocks[2 * i] = this.vertices;
+      this.blocks[2 * i + 1] = part?.first ?? 0;
+      this.starts[i] = this.corners;
+      this.vertices += part?.size ?? 0;
+      this.corners += part?.count ?? 0;
+    }
+  }
+}
+
+/** The objects of a batch as the copies that they are to rays. */
+export class ObjectCopies extends THREE.InstancedMesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]> {
+  readonly batch: THREE.BatchedMesh;
+  readonly layout = new ObjectLayout();
+
+  constructor(batch: THREE.BatchedMesh) {
+    super(undefined, undefined, 0);
+    this.batch = batch;
+  }
+}
+
 const bounds = new THREE.Sphere();
 
 export class BatchedObjects {
   readonly source: THREE.BatchedMesh;
-  readonly mesh = new THREE.InstancedMesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]>(undefined, undefined, 0);
+  readonly mesh: ObjectCopies;
   /** The shape of each object that is there. */
   readonly shapes: (Shape | undefined)[] = [];
   /** For each object, another number whenever its history ends: a new shape or opacity, or another object in its place. */
@@ -88,6 +142,8 @@ export class BatchedObjects {
   triangles = 0;
   /** An object that rays meet has got another shape or opacity, or another object has come in its place. */
   reshaped = false;
+  /** Another number after every change of the objects but a move or a color. */
+  edits = 0;
   private readonly own: OwnShape = { revision: 0, boundingSphere: null };
 
   private readonly parts: Entry[] = [];
@@ -100,9 +156,11 @@ export class BatchedObjects {
   private colors?: THREE.DataTexture;
   private colorVersion = -1;
   private fades = false;
+  private forms = 0;
 
   constructor(source: THREE.BatchedMesh) {
     this.source = source;
+    this.mesh = new ObjectCopies(source);
   }
 
   /** Whether the objects have a colour, and an opacity with it. */
@@ -128,9 +186,10 @@ export class BatchedObjects {
     return mesh;
   }
 
-  /** What the motion table has to know of an object. Good until the next call. */
-  motion(object: number) {
-    this.own.revision = this.revisions[object];
+  /** What the motion table has to know of an object. Good until the next call. `moved` counts the changes of vertices that
+   * a program computes. */
+  motion(object: number, moved = 0) {
+    this.own.revision = this.revisions[object] + moved;
     this.own.boundingSphere = this.shapes[object]!.sphere;
     return this.own;
   }
@@ -146,16 +205,17 @@ export class BatchedObjects {
     byId.length = infos.length;
     let found = false;
     for (let id = 0; id < infos.length; id++) {
-      const info = infos[id], { active, start, vertexStart: first } = info, count = info.count - info.count % 3;
+      const info = infos[id], { active, start, vertexStart: first, vertexCount: size } = info, count = info.count - info.count % 3;
       if (!active || count < 3) { byId[id] = undefined; continue; }
       let part = byId[id];
       // A geometry that is set has no sphere yet, or one of its own. Packing the buffers moves it.
       if (!part || part.sphere !== info.boundingSphere || part.from !== start || part.first !== first || part.count !== count ||
-          vertices.in(first * 3, (first + info.vertexCount) * 3) || corners.in(start, start + count)) {
+          vertices.in(first * 3, (first + size) * 3) || corners.in(start, start + count)) {
         source.getBoundingSphereAt(id, bounds);
+        const kept = part && part.from === start && part.first === first && part.size === size && part.count === count && !corners.in(start, start + count);
         part = byId[id] = {
-          from: start, first, start, count, edited: true, sections: part?.sections, sphere: info.boundingSphere!,
-          positions: position.version, indices: index?.version ?? 0,
+          from: start, first, size, start, count, edited: true, sections: part?.sections, sphere: info.boundingSphere!,
+          positions: position.version, indices: index?.version ?? 0, form: kept ? part!.form : ++this.forms,
         };
         found = true;
       }
@@ -167,9 +227,13 @@ export class BatchedObjects {
       part.positions = position.version;
       part.indices = index?.version ?? 0;
       part.edited = true;
+      if (corners.changed) part.form = ++this.forms;
     }
     return parts;
   }
+
+  /** After `ranges`. */
+  arrange() { this.mesh.layout.update((this.source as Batched)._instanceInfo, this.byId); }
 
   /** After `ranges`, with the one section of the material. `fades`: its opacity matters. */
   place(section: DrawSection, mixedGlass: boolean, fades: boolean) {
@@ -217,6 +281,7 @@ export class BatchedObjects {
         shapes[i] = part;
         revisions[i] = (revisions[i] ?? 0) + 1;
         this.reshaped ||= !!part;
+        this.edits++;
       } else if (!all) {
         if (part) this.triangles += part.count / 3;
         continue;

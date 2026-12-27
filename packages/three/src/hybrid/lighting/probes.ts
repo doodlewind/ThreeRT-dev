@@ -714,9 +714,9 @@ fn traceProbes(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_in
 // one in place of its light.
 const queuedWGSL = (view: ViewProgram) => /* wgsl */ `
 ${hitQueueWGSL("shadeProbes", !!view.coverage, true)}
-fn cellStride() -> u32 { return ${texels + 1}u; }
+fn cellRays() -> u32 { return ${texels}u; }
 fn startPath(address: u32, mirror: bool, spread: f32, leads: bool) {
-  beginProbe(probeTable.slots[cellOf(address).x].probes[probeNow()], address % cellStride() - 1u);
+  beginProbe(probeTable.slots[cellOf(address).x].probes[probeNow()], sampleOf(address));
 }
 fn missLight(d: vec3f) -> vec4f {
   let light = farLight(d, 0u, pathEnd() < params.secondaryDistance);
@@ -738,7 +738,7 @@ fn traceProbes(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_in
   let d = probeDirection(probeSpot(aim, probeTile(index, probe)) / ${resolution}.0);
   let origin = probeOrigin(probe);
   let cell = vec2u(index, 0u);
-  if (lane == 0u) { keepLight(cellAddress(cell), vec4f(origin, 0.0)); }
+  if (lane == 0u) { keepOrigin(cell, origin); }
   let first = traceHit(origin, d, sampleAddress(cell, lane), false, 1.0, true, 0.0);
   let moves = first.t > 0.0 && probeMoves(probe, origin + d * first.t, first.slot);
   probeTable.slots[index].traced[lane] = vec2u(aim.texel | (aim.part << 8u), select(0u, 1u, moves));

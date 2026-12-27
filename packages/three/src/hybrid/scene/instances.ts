@@ -283,14 +283,14 @@ class Batch {
     const version = Array.isArray(material) ? undefined : material.version;
     const b = this.bindings;
     const meshSame = !!b && b.world === world && b.geometry === geometry && b.positions === positions && b.position === p &&
-      b.pv === p.version && b.vertices === p.count && b.indices === indices && b.index === idx &&
+      b.pv === pv && b.vertices === p.count && b.indices === indices && b.index === idx &&
       b.iv === idx?.version && b.elements === idx?.count && b.width === idx?.array.BYTES_PER_ELEMENT;
     const matSame = !!b && b.world === world && b.material === material && b.version === version;
     const bound = meshSame && matSame && b!.mask === mask && b!.sections === sections &&
       b!.history === history && b!.matrix === mesh.instanceMatrix && b!.color === mesh.instanceColor;
     if (!bound) {
       this.bindings = {
-        world, mask, geometry, sections, positions, position: p, pv: p.version, vertices: p.count,
+        world, mask, geometry, sections, positions, position: p, pv, vertices: p.count,
         indices, index: idx, iv: idx?.version, elements: idx?.count, width: idx?.array.BYTES_PER_ELEMENT,
         material, version, history, matrix: mesh.instanceMatrix, color: mesh.instanceColor,
       };
@@ -532,6 +532,9 @@ export class InstanceTracker {
   }
 
   invalidate() { this.committed = -1; }
+
+  /** Whether the rays and the history of the frame before this one can be carried on. */
+  follows(frame: number) { return this.committed === frame - 1; }
 
   abort() {
     this.invalidate();

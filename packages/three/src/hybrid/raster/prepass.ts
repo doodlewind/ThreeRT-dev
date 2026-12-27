@@ -1,6 +1,7 @@
 import * as THREE from "three/webgpu";
 import { Discard, Fn, context, frontFacing, mrt, negateOnBackSide, normalWorldGeometry, output, positionWorld, uniform, vec3, vec4 } from "three/tsl";
 import { cameFromInWorld } from "../../came-from.ts";
+import { isBatched } from "../scene/batched.ts";
 import { cutout as hasCutout, type Surface } from "../scene/sections.ts";
 import { sourceGraph } from "../view/source.ts";
 import {
@@ -27,6 +28,8 @@ type Entry = {
   version: number;
   material: THREE.MeshBasicNodeMaterial | THREE.MeshStandardNodeMaterial;
   origin?: THREE.Node | null;
+  /** It runs the vertex programs of its source. */
+  placed?: boolean;
   /** A variant for one material goes with it. */
   source?: THREE.Material;
   release?: () => void;
@@ -104,10 +107,15 @@ const CLEAR = 1e-4;
 
 const cutoutNodes = ["alphaTestNode", "maskNode", "colorNode", "opacityNode"] as const;
 
-/** A `vertexNode` runs here as it does for the camera's own draw, after the material's displacement and `positionNode`. */
-function syncVertices(normal: Entry["material"], source: Surface, vertexNode: THREE.Node | null) {
-  const { displacementMap = null, displacementScale, displacementBias } = vertexNode ? source : ({} as Partial<Surface>);
-  const nodes = { vertexNode, positionNode: vertexNode && sourceGraph(source, source.positionNode ?? null), displacementMap };
+/** Whether the camera draws an object with the vertex programs of its material, and not with vertices that are computed. */
+const drawsItself = (m: Surface, object?: THREE.Object3D) =>
+  !!m.vertexNode || (!!object && isBatched(object) && !!(m.positionNode || m.displacementMap));
+
+/** Then they run here as they do for its own draw. */
+function syncVertices(normal: Entry["material"], source: Surface, runs: boolean) {
+  const { displacementMap = null, displacementScale, displacementBias, positionNode = null, vertexNode = null } =
+    runs ? source : ({} as Partial<Surface>);
+  const nodes = { vertexNode: sourceGraph(source, vertexNode), positionNode: sourceGraph(source, positionNode), displacementMap };
   const fields = normal as unknown as Record<string, unknown>;
   for (const [name, value] of Object.entries(nodes)) {
     if ((fields[name] ?? null) === value) continue;
@@ -177,7 +185,7 @@ export class NormalMaterials {
     const surface = !!this.surfaces?.has(original) && !updatesMaterial(object);
     const albedo = !!this.albedos?.has(original) && !updatesMaterial(object);
     const shaded = surface || albedo;
-    const placed = pulled ? null : sourceGraph(source, (source as Surface).vertexNode ?? null);
+    const placed = !pulled && drawsItself(source as Surface, object);
     const cutout = hasCutout(mat) || discards || (this.pane && surface);
     const coat = shaded && hasCoat(source), apart = coat && surface && this.apart;
     // 48 geometry variants per material and shading output combination.
@@ -197,7 +205,8 @@ export class NormalMaterials {
       entry.version = source.version;
     }
     if (shaded) syncReceiver(normal as THREE.MeshStandardNodeMaterial, source, cutout, albedo);
-    if (placed || normal.vertexNode) syncVertices(normal, source as Surface, placed);
+    if (placed || entry.placed) syncVertices(normal, source as Surface, placed);
+    entry.placed = placed;
     if (entry.origin !== origin) {
       entry.origin = origin;
       normal.mrtNode =

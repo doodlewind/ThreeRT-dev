@@ -10,6 +10,9 @@ export const headerBytes = 16 + bins * 8;
 // bits available even when every sample lands in the same bucket.
 export const maxBinHits = 0x100000000 / bins;
 export const rayBytes = 32;
+export const valueBytes = 8;
+/** Values that the origin of a cell takes. */
+export const originValues = 2;
 export const frameBytes = 112;
 export const shadeWidth = 64;
 
@@ -62,7 +65,7 @@ fn groupHits(@builtin(global_invocation_id) id: vec3u) {
 `;
 
 /** For a shader that traces rays and shades their hits in a pass named `shade`. It brings these functions along:
- * - `cellStride()`: the slots of a cell, one for its origin and one for each ray
+ * - `cellRays()`: how many rays a cell has room for
  * - `startPath(address, mirror, spread, leads)`: puts a ray in the state that its path begins with
  * - `missLight(d)`: the light and the distance of a ray that meets nothing
  * - `pathSegments(mirror)`: how far its path goes
@@ -80,7 +83,7 @@ struct SurfaceIntersection {
   object_to_world: mat4x3f, world_to_object: mat4x3f,
 }
 @group(0) var<storage,read_write> hitFrames: array<ObjectFrame>;
-@group(0) var<storage,read_write> rayValues: array<vec4u>;
+@group(0) var<storage,read_write> rayValues: array<vec2u>;
 @group(0) var<uniform> rayTile: vec4u;
 // A path that resumes has met its first surface in an earlier pass.
 var<private> resumes: bool;
@@ -89,6 +92,7 @@ var<private> firstIntersection: SurfaceIntersection;
 // Each cell owns one origin followed by its sample slots in sequence order.
 // A ray leaves its light in its own slot, or its direction if the hit waits.
 // No origin is overwritten, even when workgroups shade neighboring samples.
+fn cellStride() -> u32 { return ${originValues}u + cellRays(); }
 fn cellAddress(cell: vec2u) -> u32 {
   let local = cell - rayTile.xy;
   return (local.y * rayTile.z + local.x) * cellStride();
@@ -97,9 +101,46 @@ fn cellOf(address: u32) -> vec2u {
   let index = address / cellStride();
   return rayTile.xy + vec2u(index % rayTile.z, index / rayTile.z);
 }
-fn sampleAddress(cell: vec2u, ray: u32) -> u32 { return cellAddress(cell) + 1u + ray; }
-fn rayLight(address: u32) -> vec4f { return bitcast<vec4f>(rayValues[address]); }
-fn keepLight(address: u32, light: vec4f) { rayValues[address] = bitcast<vec4u>(light); }
+fn sampleAddress(cell: vec2u, ray: u32) -> u32 { return cellAddress(cell) + ${originValues}u + ray; }
+fn sampleOf(address: u32) -> u32 { return address % cellStride() - ${originValues}u; }
+fn originOf(address: u32) -> vec3f {
+  let at = address - address % cellStride();
+  return bitcast<vec3f>(vec3u(rayValues[at], rayValues[at + 1u].x));
+}
+fn keepOrigin(cell: vec2u, origin: vec3f) {
+  let at = cellAddress(cell);
+  let value = bitcast<vec3u>(origin);
+  rayValues[at] = value.xy;
+  rayValues[at + 1u] = vec2u(value.z, 0u);
+}
+// Half floats, as in the images that the light goes to.
+fn rayLight(address: u32) -> vec4f {
+  let value = rayValues[address];
+  return vec4f(unpack2x16float(value.x), unpack2x16float(value.y));
+}
+fn keepLight(address: u32, light: vec4f) {
+  let value = vec4f(limitLight(light.rgb, 65504.0), min(light.w, 65504.0));
+  rayValues[address] = vec2u(pack2x16float(value.xy), pack2x16float(value.zw));
+}
+// What the second pass has to know of a ray. The hit lies on it, so that the direction gets 20 bits for each side of
+// the octahedron: with 16 it would be off by millimetres at a hundred metres.
+struct Ray { d: vec3f, spread: f32, vote: f32, front: bool, mirror: bool, leads: bool }
+const DIRECTION_STEPS = 1048575.0;
+fn rayAt(address: u32) -> Ray {
+  let value = rayValues[address];
+  let side = vec2f(vec2u(value.x & 0xfffffu, (value.x >> 20u) | ((value.y & 0xffu) << 12u)));
+  let rough = f32((value.y >> 8u) & 0x3ffu) / 1023.0;
+  return Ray(decodeOct(side * (2.0 / DIRECTION_STEPS) - 1.0), rough * rough, f32((value.y >> 18u) & 0x7ffu) / 2047.0,
+    (value.y & 0x20000000u) != 0u, (value.y & 0x40000000u) != 0u, (value.y & 0x80000000u) != 0u);
+}
+fn keepRay(address: u32, ray: Ray) {
+  let flat = ray.d.xy / (abs(ray.d.x) + abs(ray.d.y) + abs(ray.d.z));
+  let folded = (1.0 - abs(flat.yx)) * select(vec2f(-1), vec2f(1), flat >= vec2f(0));
+  let side = vec2u(round((select(flat, folded, ray.d.z < 0.0) * 0.5 + 0.5) * DIRECTION_STEPS));
+  let flags = u32(ray.front) | (u32(ray.mirror) << 1u) | (u32(ray.leads) << 2u);
+  rayValues[address] = vec2u(side.x | (side.y << 20u), (side.y >> 12u) | (u32(round(sqrt(ray.spread) * 1023.0)) << 8u) |
+    (u32(round(ray.vote * 2047.0)) << 18u) | (flags << 29u));
+}
 
 // How far away the first surface is, or zero, and the instance it belongs to.
 struct FirstHit { t: f32, slot: u32 }
@@ -135,9 +176,9 @@ fn traceHit(origin: vec3f, d: vec3f, address: u32, mirror: bool, spread: f32, le
     hitFrames[slot].model = transpose(hit.object_to_world);
     hitFrames[slot].inverse = transpose(hit.world_to_object);
   }
-  let flags = u32(hit.front_face) | (u32(mirror) << 1u) | (u32(leads) << 2u) | (u32(round(vote * 8191.0)) << 3u);
-  rayValues[address] = vec4u(bitcast<vec3u>(d), pack2x16float(vec2f(spread, 0.0)) | (flags << 16u));
+  keepRay(address, Ray(d, spread, vote, hit.front_face, mirror, leads));
   let key = u32(resolved.row.emission.w) % ${bins}u;
+  // Ranked here and not while sorting, so that rays traced together are shaded together.
   let rank = atomicAdd(&hitQueue.bins[key].count,1u);
   let k = atomicAdd(&hitQueue.size,1u);
   hitQueue.entries[k] = RayEntry(hit.barycentrics,hit.t,address,slot,prim,geo,rank * ${bins}u + key);
@@ -148,18 +189,15 @@ fn traceHit(origin: vec3f, d: vec3f, address: u32, mirror: bool, spread: f32, le
 fn ${shade}(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= atomicLoad(&hitQueue.size)) { return; }
   let r = hitQueue.entries[hitOrder[id.x]];
-  let ray = rayValues[r.address];
-  let origin = rayLight(r.address - r.address % cellStride()).xyz;
-  let flags = ray.w >> 16u;
+  let ray = rayAt(r.address);
+  let origin = originOf(r.address);
   resumes = true;
-  firstIntersection = SurfaceIntersection(1u,r.t,r.slot,r.geometry,r.primitive,r.bary,(flags & 1u) != 0u,
+  firstIntersection = SurfaceIntersection(1u,r.t,r.slot,r.geometry,r.primitive,r.bary,ray.front,
     transpose(hitFrames[r.slot].model),transpose(hitFrames[r.slot].inverse));
-  let mirror = (flags & 2u) != 0u;
-  let spread = unpack2x16float(ray.w).x;
-  startPath(r.address, mirror, spread, (flags & 4u) != 0u);
-  let light = incoming(origin,bitcast<vec3f>(ray.xyz),pathSegments(mirror),mirror);
+  startPath(r.address, ray.mirror, ray.spread, ray.leads);
+  let light = incoming(origin,ray.d,pathSegments(ray.mirror),ray.mirror);
   keepLight(r.address, light);
-  finishPath(r.address, origin, light.rgb, spread, f32(flags >> 3u) / 8191.0);
+  finishPath(r.address, origin, light.rgb, ray.spread, ray.vote);
 }
 `;
 }

@@ -318,6 +318,7 @@ export function vertexInputs(builder: HitBuilder, material: THREE.Material): [No
       ? ([
           ["vertexIndex", () => T.expression("vert.id", "uint")],
           ["instanceIndex", () => T.expression("vert.copy", "uint")],
+          ["batchIndirectIndex", () => T.expression("vert.copy", "uint")],
           ["normalLocal", e("vert.n", "vec3", "normal")],
         ] as [string, () => Node][])
       : []),

@@ -2,6 +2,7 @@ import { TriangleTable, type TriangleBlock } from "./triangles.ts";
 import * as THREE from "three/webgpu";
 import type { Resources } from "../graph/graph.ts";
 import { FieldTextures, isField } from "./fields.ts";
+import { ObjectCorners } from "./instance-vertices.ts";
 import { HitTextureArray } from "./textures.ts";
 import { floats, indices, type HitRecords } from "./records.ts";
 import { Rows } from "../graph/rows.ts";
@@ -112,8 +113,9 @@ function openEdges(g:THREE.BufferGeometry) {
   const index = g.index, p = g.getAttribute("position");
   const cached = index && boundaries.get(index);
   if (cached && cached.version === index.version && index.usage !== THREE.DynamicDrawUsage) return cached.mask;
-  let ids:ArrayLike<number>;
-  if (index) ids=index.array;
+  let ids:ArrayLike<number>, vertices = p.count;
+  if (index instanceof ObjectCorners) ({ own: ids, vertices } = index);
+  else if (index) ids=index.array;
   else {
     // A non-indexed triangle list duplicates even its interior vertices.
     const same=new Map<string,number>();
@@ -126,11 +128,11 @@ function openEdges(g:THREE.BufferGeometry) {
     });
   }
   const edges = new Map<number|string,number>();
-  const wide = !Number.isSafeInteger(p.count*p.count);
+  const wide = !Number.isSafeInteger(vertices*vertices);
   for (let i=0;i+2<ids.length;i+=3) for (let j=0;j<3;j++) {
     const a=ids[i+(j+1)%3], b=ids[i+(j+2)%3];
     const low=Math.min(a,b), high=Math.max(a,b);
-    const key=wide ? low+","+high : low*p.count+high;
+    const key=wide ? low+","+high : low*vertices+high;
     if (!edges.delete(key)) edges.set(key,i+j);
   }
   const mask = new Uint8Array(Math.floor(ids.length/3));
