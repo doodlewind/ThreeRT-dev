@@ -1,0 +1,153 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import * as T from "three/webgpu";
+import { view, type Plan, type SurfaceRecord } from "../src/prepare/file.ts";
+import { fit, type Room } from "../src/prepare/fit.ts";
+import { describe, prepare, type Prepared } from "../src/prepare/prepare.ts";
+import { reduce } from "../src/prepare/reduce.ts";
+import { decide, GROUP, linksOf, NONE, RUN } from "../src/prepare/runs.ts";
+
+type Shape = { position: Float32Array; index: ArrayLike<number>; runs: Uint32Array; groups: Float32Array };
+/** The triangles that a renderer draws from an eye, and how many of them. */
+function drawn({ index, runs, groups }: Shape, eye: number[], radians: number, links = linksOf(runs, groups.length / GROUP)) {
+  const coarse = new Uint8Array(groups.length / GROUP), out: number[] = [];
+  decide(groups, links, eye[0], eye[1], eye[2], radians, 0, coarse);
+  for (let r = 0; r < runs.length; r += RUN) {
+    const [first, many, made, into] = runs.subarray(r, r + 4);
+    if ((made === NONE || coarse[made]) && !(into !== NONE && coarse[into])) for (let k = first; k < first + many; k++) out.push(index[k]);
+  }
+  return out;
+}
+/** Edges that an odd number of triangles use, by place: a closed mesh has none. */
+function open(position: Float32Array, index: number[]) {
+  const edges = new Map<string, number>(), key = (v: number) => position.subarray(3 * v, 3 * v + 3).join();
+  for (let i = 0; i < index.length; i += 3) for (let k = 0; k < 3; k++) {
+    const a = key(index[i + k]), b = key(index[i + ((k + 1) % 3)]), e = a < b ? a + "|" + b : b + "|" + a;
+    edges.set(e, (edges.get(e) ?? 0) + 1);
+  }
+  return [...edges.values()].filter((n) => n % 2).length;
+}
+const shared = (a: Float32Array | Uint32Array | Uint8Array) => { const s = new SharedArrayBuffer(a.byteLength); new Uint8Array(s).set(new Uint8Array(a.buffer, a.byteOffset, a.byteLength)); return s; };
+/** A geometry's corners as the tool has them, all white. */
+function soup(g: T.BufferGeometry) {
+  const { position: p, normal: n, uv } = g.attributes, i = g.index!.array, out = new Float32Array(11 * i.length);
+  for (let k = 0; k < i.length; k++) out.set([...[p.getX(i[k]), p.getY(i[k]), p.getZ(i[k])].map((x) => Math.round(x * 2000) / 2000), n.getX(i[k]), n.getY(i[k]), n.getZ(i[k]), 1, 1, 1, uv.getX(i[k]), uv.getY(i[k])], 11 * k);
+  return out;
+}
+const alone = (corners: Float32Array, side: (triangle: number) => number) => {
+  const n = corners.length / 11;
+  return reduce({
+    surfaces: [{ soup: shared(corners), corner: 0, importance: 1 }], ids: shared(new Uint32Array(n)), seen: shared(Uint8Array.from({ length: n / 3 }, (_, t) => side(t))),
+    open: shared(new Float32Array(1).fill(2)), light: shared(new Uint8Array(1).fill(200)), channels: 1, weights: [0.04],
+  })(0);
+};
+
+test("runs are decided about by groups alone, and no cut has a gap", async () => {
+  const shape = await alone(soup(new T.TorusKnotGeometry(1, 0.35, 300, 40)), () => 1);
+  let before = Infinity;
+  for (const radians of [0, 0.002, 0.01, 0.04, 0.2]) for (const eye of [[0, 0, 3], [1.6, 0.2, 0], [0, 20, 0]]) {
+    const index = drawn(shape, eye, radians);
+    assert.equal(open(shape.position, index), 0, `${radians} rad from ${eye}`);
+    if (eye[1] === 20) { assert(index.length <= before); before = index.length; }
+  }
+  assert(before < 0.1 * 300 * 40 * 6, `${before / 3} triangles from far away`);
+});
+
+test("what is seen from behind alone is turned, and only what is seen from both sides says so", async () => {
+  const corners = soup(new T.PlaneGeometry(4, 4, 8, 8)), face = (s: { position: Float32Array; index: Uint32Array }, t: number) => {
+    const [a, b, c] = [0, 1, 2].map((k) => new T.Vector3().fromArray(s.position, 3 * s.index[3 * t + k]));
+    return b.sub(a).cross(c.sub(a)).z;
+  };
+  for (const [side, z, kept] of [[1, 1, 1], [2, -1, 1], [3, 1, 3]] as const) {
+    const s = await alone(corners, () => side);
+    assert.equal(s.sides.length, s.index.length / 3);
+    for (let t = 0; t < s.sides.length; t++) { assert.equal(Math.sign(face(s, t)), z); assert.equal(s.sides[t], kept); }
+  }
+  assert.equal((await alone(corners, () => 0)).index.length, 0);
+});
+
+/** A yard: ground, a wall right through it, a box and a thing full of detail on this side, and one box behind the wall. */
+function yard(more: { wall?: boolean } = {}) {
+  const root = new T.Group(), add = (name: string, g: T.BufferGeometry, x: number, y: number, z: number, m: Partial<T.MeshStandardMaterialParameters> = {}) => {
+    const mesh = new T.Mesh(g, new T.MeshStandardMaterial({ name, color: 0x808080, ...m }));
+    mesh.name = name;
+    mesh.position.set(x, y, z);
+    root.add(mesh);
+    return mesh;
+  };
+  (root as unknown as { static: boolean }).static = true;
+  add("ground", new T.PlaneGeometry(40, 40, 20, 20).rotateX(-Math.PI / 2), 0, 0, 0);
+  if (more.wall !== false) add("wall", new T.BoxGeometry(40, 12, 0.4), 0, 6, -6);
+  add("hidden", new T.BoxGeometry(1, 1, 1), 0, 0.5, -10);
+  add("box", new T.BoxGeometry(2, 2, 2), 4, 1, 0);
+  add("knot", new T.TorusKnotGeometry(0.8, 0.25, 200, 24), -4, 1.6, 0);
+  const sun = new T.DirectionalLight(0xffffff, 3), lamp = new T.PointLight(0xffaa66, 20, 12), camera = new T.PerspectiveCamera();
+  describe(sun, { moves: { at: [12], towards: () => ({ x: 0, y: 1, z: 0 }) }, sky: { all: () => 1 } });
+  describe(lamp, { changes: "power", group: "lamps" });
+  lamp.position.set(4, 3, 3);
+  describe(camera, { within: { area: [-9, -3, 9, 9], floor: () => 0, eyes: [1.5, 1.8] } });
+  root.add(sun, lamp, camera);
+  return root;
+}
+const dataOf = ({ bytes }: Pick<Prepared, "bytes">) => { const out = new Uint8Array(bytes.size); let at = 0; for (const p of bytes.parts) { out.set(p, at); at += p.length; } return out.buffer; };
+const shapeOf = (data: ArrayBuffer, s: SurfaceRecord): Shape => ({ position: view(data, s.position), index: view(data, s.index), runs: view(data, s.runs), groups: view(data, s.groups) });
+/** The largest value of a channel among the vertices that a test picks. */
+function lit(plan: Plan, data: ArrayBuffer, key: string, kind: string, where: (x: number, y: number, z: number) => boolean) {
+  const s = plan.surfaces.find((s) => s.key === key)!, p = view<Float32Array>(data, s.position), light = view<Uint8Array>(data, s.light), C = plan.channels.length, c = plan.channels.findIndex((c) => c.kind === kind);
+  let most = -1;
+  for (let v = 0; v < s.vertices; v++) if (where(p[3 * v], p[3 * v + 1], p[3 * v + 2])) most = Math.max(most, (light[C * v + c] / 255) ** 2 * plan.channels[c].full);
+  assert(most >= 0, `no vertex of ${key} there`);
+  return most;
+}
+
+test("a scene is prepared from its objects and what is said of them", async (t) => {
+  const done = await prepare(yard()), { plan } = done, data = dataOf(done);
+
+  await t.test("the same scene gives the same, another gives something else", async () => {
+    const again = await prepare(yard());
+    assert.equal(again.plan.source, plan.source);
+    assert.deepEqual(new Uint8Array(dataOf(again)), new Uint8Array(data));
+    assert.notEqual((await prepare(yard({ wall: false }))).plan.source, plan.source);
+  });
+  await t.test("what no camera sees is not there", () => {
+    assert(!plan.surfaces.some((s) => s.key === "hidden"));
+    // The far side of the wall, its top, and the ground behind it.
+    for (const key of ["wall", "ground"]) { const s = plan.surfaces.find((s) => s.key === key)!; assert(s.triangles < 0.9 * s.before, `${key}: ${s.triangles} of ${s.before}`); }
+  });
+  await t.test("light is a share of what the sky, the sun and the lamps are worth", () => {
+    const top = (_: number, y: number) => y > 1.99;
+    // The wall takes some of the sky away, and more of it from the side that faces it.
+    const sky = lit(plan, data, "box", "sky", top), side = lit(plan, data, "box", "sky", (_, y, z) => y > 0.5 && y < 1.9 && z < -0.99);
+    assert(sky > 0.7 && sky < 0.95, String(sky));
+    assert(side < 0.6 * sky, String(side));
+    assert(lit(plan, data, "box", "sun", top) > 0.99);
+    assert(lit(plan, data, "box", "lamps", top) > 10 * lit(plan, data, "wall", "lamps", (x) => x < -15));
+  });
+
+  const room = (geometry: number): Room => ({ geometry, vertex: 26, index: 2, radians: 0.0005, light: ["sun", "sky"] });
+  await t.test("a device's share draws what the whole would, from any place and with a pixel no smaller than its own", () => {
+    const some = fit(plan, data, room(1e9)), part = dataOf(some);
+    assert.deepEqual(some.plan.channels.map((c) => c.kind), ["sun", "sky"]);
+    for (const s of plan.surfaces) {
+      const a = shapeOf(data, s), b = shapeOf(part, some.plan.surfaces.find((o) => o.key === s.key)!);
+      for (const eye of [[0, 1.6, 8], [-4, 1.6, 3], [8, 1.7, -2]]) for (const radians of [0.0005, 0.004, 0.03]) {
+        const at = eye.map((x) => x), key = ({ position }: Shape, index: number[]) => index.map((v) => position.subarray(3 * v, 3 * v + 3).join()).sort().join(";");
+        assert.equal(key(b, drawn(b, at, radians)), key(a, drawn(a, at, radians)), `${s.key} from ${eye} at ${radians}`);
+      }
+    }
+  });
+  await t.test("a smaller room is kept to, and gives up the finest detail alone", () => {
+    const whole = fit(plan, data, room(1e9)), size = (p: Plan) => p.surfaces.reduce((n, s) => n + s.vertices * 26 + s.index.count * 2, 0), least = size(plan) * 0.4;
+    const small = fit(plan, data, room(least));
+    assert(size(small.plan) <= least);
+    assert(size(small.plan) > 0.5 * least);
+    assert(small.plan.finest > whole.plan.finest);
+    assert.equal(small.plan.surfaces.length, plan.surfaces.length);
+  });
+  await t.test("the table knows a wall", () => {
+    const { table, codes, size: [wide], from, square } = plan.sight, rows = view<Uint32Array>(data, table), bytes = view<Uint8Array>(data, codes), row = rows[Math.floor((0 - from[0]) / square) + Math.floor((6 - from[1]) / square) * wide];
+    assert(row > 0);
+    const box = plan.surfaces.find((s) => s.key === "box")!;
+    assert(Array.from({ length: box.runs.count / RUN }, (_, r) => bytes[(row - 1) * plan.runs + box.first + r] & 15).some(Boolean));
+  });
+});

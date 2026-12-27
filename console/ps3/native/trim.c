@@ -139,7 +139,7 @@ u32 *trim_draw(u32 *p, u32 part, int level, bool two_sided) {
   u32 words = (5 + ((count + 255) >> 8) + 3) & ~3u;
   for (u32 i = 0; i < words; i += 4) { p[i] = 0; p[i + 1] = 0; p[i + 2] = 0; p[i + 3] = 0; }
   const pack_part *q = &parts[part];
-  for (int i = 0; i < 3; i++) j->center[i] = q->center[i];
+  for (int i = 0; i < 3; i++) j->center[i] = q->origin[i];
   j->unit = q->unit;
   j->places = ADDRESS(places[part]);
   j->indices = ADDRESS(source + q->level[level].first * 2);

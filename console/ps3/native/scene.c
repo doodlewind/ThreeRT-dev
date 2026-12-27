@@ -46,8 +46,11 @@ static pack_model *models;
 static pack_part *parts;
 static pack_cells *cells;
 static const pack_cluster *clusters;
+static const pack_group4 *groups;
+static const pack_run *runs, *links;
+static vector bool int *coarse;                  // of each group, for the view that is gathered
 static const u8 *index_data;
-static u32 texture_count, material_count, layout_count, model_count, part_count;
+static u32 texture_count, material_count, layout_count, model_count, part_count, group_count, run_count, link_count;
 static u32 vertices, indices;
 static trace_scene ray_scene;
 static program programs[PROGRAMS];
@@ -202,6 +205,9 @@ static bool load_pack(const char *name, u32 *texels_offset) {
       case PACK_INDICES: indices = offset; index_data = to; break;
       case PACK_CLUSTERS: clusters = (void *)to; break;
       case PACK_CELLS: cells = (void *)to; break;
+      case PACK_GROUPS: groups = (void *)to; group_count = s->count; coarse = memalign(128, s->count * 16); break;
+      case PACK_RUNS: runs = (void *)to; run_count = s->count; break;
+      case PACK_LINKS: links = (void *)to; link_count = s->count; break;
       case PACK_POSES: pose_rows = (void *)to; break;
       case PACK_RAYS: memcpy(ray_scene.centre, to, 16); break;
       case PACK_NODES: ray_scene.nodes = WORK_ADDRESS(to); break;
@@ -534,11 +540,30 @@ static float sun_order(const float *at) {
   float e[3] = { view.eye[0] - at[0], view.eye[1] - at[1], view.eye[2] - at[2] };
   return fmaxf(view.shadow_depth + dot3(e, view.sun), 0);
 }
+// Which groups are good enough for a view: their error is under a pixel there.
+static void decide(const camera *c) {
+  vector float eye[3] = { splat(c->eye[0]), splat(c->eye[1]), splat(c->eye[2]) }, scale = splat(c->scale), zero = splat(0);
+  for (u32 i = 0; i < group_count; i++) {
+    const pack_group4 *g = &groups[i];
+    __asm__ volatile("dcbt 0,%0" : : "r"((const char *)g + 512));
+    vector float d = zero, away = vec_madd(vec_ld(0, g->reach), scale, zero);
+    for (int a = 0; a < 3; a++) {
+      vector float out = vec_max(vec_max(vec_sub(vec_ld(0, g->low[a]), eye[a]), vec_sub(eye[a], vec_ld(0, g->high[a]))), zero);
+      d = vec_madd(out, out, d);
+    }
+    coarse[i] = vec_cmpge(d, vec_madd(away, away, zero));
+  }
+  u32 *good = (u32 *)coarse;
+  for (u32 i = 0; i < link_count; i++) good[links[i].into] &= good[links[i].made];
+}
 static void gather_world(list *l, const camera *c, const u8 *bits, bool sun) {
   const pack_model *m = &models[0];
+  const u32 *good = (const u32 *)coarse;
+  if (group_count && !sun) decide(c);
   for (u32 i = 0; i < m->count; i++) {
     if (bits && !(i & 7) && !bits[i >> 3]) { i += 7; continue; }
     if (bits && !(bits[i >> 3] >> (i & 7) & 1)) continue;
+    if (i < run_count && !sun && ((runs[i].made != PACK_NO_GROUP && !good[runs[i].made]) || (runs[i].into != PACK_NO_GROUP && good[runs[i].into]))) continue;
     const pack_part *p = &parts[m->first + i];
     __asm__ volatile("dcbt 0,%0; dcbt 0,%1" : : "r"(p + 2), "r"((const char *)(p + 3) - 16));
     u32 flags = materials[p->material].flags;
@@ -663,7 +688,7 @@ static void draw_list(list *l, const camera *c, int pass, u32 first, u32 last) {
     if (streams) bind_layout(&layouts[m->layout], bound.mask, 0);
 
     float constant[8][4];
-    constant[O_PART][0] = p->center[0]; constant[O_PART][1] = p->center[1]; constant[O_PART][2] = p->center[2]; constant[O_PART][3] = p->unit;
+    constant[O_PART][0] = p->origin[0]; constant[O_PART][1] = p->origin[1]; constant[O_PART][2] = p->origin[2]; constant[O_PART][3] = p->unit;
     if (o) {
       memcpy(constant[O_MATRIX], o->matrix, 48);
       memcpy(constant[O_VALUE], o->value, 64);

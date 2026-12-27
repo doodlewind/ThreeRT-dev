@@ -11,7 +11,8 @@ import scenepack as sp
 
 CHANNELS = 7
 PART = np.dtype([("center", ">f4", 3), ("unit", ">f4"), ("half", ">f4", 3), ("value", ">f4", 4), ("material", ">u4"),
-                 ("vertices", ">u4"), ("light", "u1", 4), ("level", ">u4", (sp.LEVELS, 3))])
+                 ("vertices", ">u4"), ("light", "u1", 4), ("level", ">u4", (sp.LEVELS, 3)),
+                 ("origin", ">f4", 3)])
 
 
 def sections(path):
@@ -35,14 +36,27 @@ def still(path, level):
     strides = [struct.unpack(">I", raw[i * size + 4: i * size + 8])[0] for i in range(n)]
     parts, index = np.frombuffer(s["PART"][0].tobytes(), PART), np.frombuffer(s["INDX"][0].tobytes(), ">u2")
     first, count = struct.unpack(">2I", s["MODL"][0][24:32].tobytes())
-    for part in parts[first: first + count]:
+    shown = cut(s, 2 << level, count)
+    for part, show in zip(parts[first: first + count], shown):
         at, n, _ = part["level"][level]
-        if not n:
+        if not n or not show:
             continue
         i, stride = index[at: at + n].astype(int), strides[kinds[part["material"]]]
         vertex = s["VERT"][0][part["vertices"]:][: (i.max() + 1) * stride].reshape(-1, stride)[i]
-        place = vertex[:, :6].copy().view(">i2") * part["unit"] + part["center"]
+        place = vertex[:, :6].copy().view(">i2") * part["unit"] + part["origin"]
         yield part, names[part["material"]], place.reshape(-1, 3, 3).astype("f4"), vertex.reshape(-1, 3, stride)
+
+
+def cut(s, distance, count):
+    """Of a prepared scene, whose parts are runs: which would be drawn if all of it
+    were that far away. Every other part is."""
+    shown = np.ones(count, bool)
+    if "RUNS" in s:
+        reach = np.frombuffer(s["GRPS"][0].tobytes(), ">f4").reshape(-1, 7, 4)[:, 6].ravel()
+        good = np.append(reach <= distance, [True, False])      # what nothing made, what nothing replaces
+        runs = np.frombuffer(s["RUNS"][0].tobytes(), ">u2").reshape(-1, 2).astype(int)
+        shown[: len(runs)] = good[np.where(runs[:, 0] == 0xFFFF, len(reach), runs[:, 0])] & ~good[np.where(runs[:, 1] == 0xFFFF, len(reach) + 1, runs[:, 1])]
+    return shown
 
 
 def write(path, points, albedo, channels):
