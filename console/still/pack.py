@@ -11,7 +11,8 @@ near to each other and about as fine.
 
 A vertex is written after its layout: `{"words": 5, "attributes": {"position": {"word": 0, "format": "i16", "size": 3},
 ...}}`, as the materials of threert-vc4 have it (compiler/src/tsl.ts). What an attribute means is between the material and
-the app's `Dress`, that gives it a column of numbers. So a new material changes nothing here.
+the app's `Dress`, that gives it a column of numbers. So a new material changes nothing here. If the materials have vertices
+of different sizes, there is a layout for each, by name: "mapped:wall" is of the program `mapped`.
 """
 import multiprocessing as mp
 import struct
@@ -27,7 +28,7 @@ FORMATS = {"f32": ("<f4", None), "f16": ("<f2", None), "i16": ("<i2", (1, -32768
 NONE = 0xFFFFFFFF
 
 
-def vertices(layout, columns, count):
+def vertices(layout, columns, count, order="<"):
     """Rows of bytes. Every attribute of the layout has a column."""
     out = np.zeros((count, layout["words"] * 4), "u1")
     for name, a in layout["attributes"].items():
@@ -39,8 +40,13 @@ def vertices(layout, columns, count):
             v = np.rint(v * scale).clip(low, high)
         size = np.dtype(kind).itemsize
         at = a["word"] * 4 + a.get("part", 0) * size
-        out[:, at: at + a["size"] * size] = v.astype(kind).view("u1").reshape(count, -1)
+        out[:, at: at + a["size"] * size] = v.astype(kind.replace("<", order)).view("u1").reshape(count, -1)
     return out
+
+
+def own(layout, material):
+    """Its own, where each has one."""
+    return layout if "words" in layout else layout[material.split(":")[0]]
 
 
 state = {}
@@ -51,7 +57,7 @@ def shape(job):
     triangles that show from somewhere are first in each."""
     surface, lamps, members = job
     g = state["surfaces"][surface]
-    v, dress, layout, shown = g["v"], state["dress"], state["layout"], state["shown"]
+    v, dress, layout, shown = g["v"], state["dress"], own(state["layout"], g["material"]), state["shown"]
     members = sorted(members, key=lambda r: (-state["error"][g["into"][r]] if g["into"][r] >= 0 else -np.inf, r))
     parts = [(r, rows) for r in members for rows in share.split(g["runs"][r], v["position"], state["limits"])]
     ids, back = np.unique(np.concatenate([g["runs"][r][rows].ravel() for r, rows in parts]), return_inverse=True)
@@ -198,7 +204,8 @@ def write(name, scene, dress, layout, limits=share.Limits(vertices=32768), shown
     table[rows] = np.arange(len(rows)) + 1
     m, sight = np.array(scene.plan["world"]).reshape(4, 4).T, scene.plan["sight"]
     with open(f"{name}.bin", "wb") as f:
-        f.write(struct.pack("<4sIfI", b"STL3", layout["words"] * 4, scene.plan.get("radians", share.PIXEL), len(materials)) + b"".join(map(text, materials)))
+        f.write(struct.pack("<4sfI", b"STL4", scene.plan.get("radians", share.PIXEL), len(materials)))
+        f.write(b"".join(text(m) + struct.pack("<I", own(layout, m)["words"] * 4) for m in materials))
         f.write(struct.pack(f"<{len(files) + 2}I", int(portion is not None), len(files), *map(len, files)))
         f.write(struct.pack("<I", len(blocks)) + b"".join(struct.pack("<4f5I", *b) for b in blocks) + struct.pack("<I", len(of)) + runs)
         f.write(struct.pack("<I", len(groups)) + groups.astype("<f4").tobytes() + struct.pack("<I", len(links)) + links.astype("<u4").tobytes())
@@ -216,6 +223,6 @@ def write(name, scene, dress, layout, limits=share.Limits(vertices=32768), shown
     for between, some in (("", files), ("-lists", told if shown else [])):
         for k, data in enumerate(some):
             Path(f"{name}{between}{k}.bin").write_bytes(data)
-    total.update(groups=len(groups), squares=len(rows), stride=layout["words"] * 4, materials=materials)
+    total.update(groups=len(groups), squares=len(rows), materials=materials)
     log(total)
     return total

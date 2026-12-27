@@ -16,18 +16,28 @@
 //! the list of the place it is at, on a thread of its own, and `Still::pick`
 //! gives what of it is in the picture. A device without room for the whole scene
 //! has a `Stream` instead: it reads those lists too, and the vertices they need.
-#![forbid(unsafe_code)]
+//! `Still::around` says which places to ask it for.
+//!
+//! `App` has what a script says of a picture: the camera and what the materials
+//! read. `app/` has a script and materials for any scene.
+#![deny(unsafe_code)]
 
+mod app;
+mod around;
 mod lists;
 mod meter;
+/// The one place that calls C.
+#[allow(unsafe_code)]
+pub mod script;
 mod stream;
+pub use app::{App, Shot};
 pub use lists::{Key, List, Lists};
 pub use meter::{Meter, Metering, GLANCE};
 pub use stream::{Memory, Place, Stream};
 
 pub type Vec3 = [f32; 3];
 
-const MAGIC: [u8; 4] = *b"STL3";
+const MAGIC: [u8; 4] = *b"STL4";
 /// No group.
 const NONE: u32 = u32::MAX;
 /// A run of which something right over it hides so much, of 255, is `buried`.
@@ -41,6 +51,8 @@ pub struct Block {
     pub unit: f32,
     /// A number in `Still::materials`.
     pub material: u32,
+    /// Bytes of a vertex: the same for all blocks of a material.
+    pub stride: u32,
     /// The part it is in, and bytes to its vertices and indices there.
     pub part: u32,
     pub vertices: u32,
@@ -83,8 +95,6 @@ struct Group {
 pub struct Still {
     pub materials: Vec<String>,
     pub blocks: Vec<Block>,
-    /// Bytes of a vertex.
-    pub stride: u32,
     /// Bytes of each part of the vertices and indices.
     pub parts: Vec<u32>,
     /// Whether the parts are small and in one file, each from a multiple of 4096
@@ -183,11 +193,12 @@ impl Still {
         if r.take(4)? != MAGIC {
             return Err("not a prepared scene of this version".into());
         }
-        let [stride, radians] = [r.word()?, r.word()?];
+        let radians = r.float()?;
         let count = r.list(1, 1)?;
-        let mut materials = Vec::new();
+        let (mut materials, mut strides) = (Vec::new(), Vec::new());
         for _ in 0..count {
             materials.push(r.text()?);
+            strides.push(r.word()?);
         }
         let portions = r.word()? != 0;
         let count = r.list(4, 1)?;
@@ -195,7 +206,9 @@ impl Still {
         let count = r.list(36, 1)?;
         let mut blocks = Vec::with_capacity(count);
         for _ in 0..count {
-            blocks.push(Block { origin: r.vec3()?, unit: r.float()?, material: r.word()?, part: r.word()?, vertices: r.word()?, indices: r.word()?, count: r.word()? });
+            let (origin, unit, material) = (r.vec3()?, r.float()?, r.word()?);
+            let stride = *strides.get(material as usize).ok_or("a block of no material")?;
+            blocks.push(Block { origin, unit, material, stride, part: r.word()?, vertices: r.word()?, indices: r.word()?, count: r.word()? });
         }
         let count = r.list(52, 1)?;
         let mut runs = Vec::with_capacity(count);
@@ -230,18 +243,17 @@ impl Still {
         for _ in 0..count {
             entries.push(Entry { file: r.word()?, at: r.word()?, runs: r.word()?, bytes: r.word()?, triangles: r.word()? });
         }
-        let still = Self { materials, blocks, stride, parts, portions, radians: f32::from_bits(radians), runs, groups, links, ground, square, from, size, table, seen, views, entries };
+        let still = Self { materials, blocks, parts, portions, radians, runs, groups, links, ground, square, from, size, table, seen, views, entries };
         still.check().then_some(still).ok_or_else(|| "a prepared scene with numbers that lead nowhere".into())
     }
     fn check(&self) -> bool {
         let groups = self.groups.len() as u32;
         let group = |g: u32| g == NONE || g < groups;
         let words = self.runs.len().div_ceil(32);
-        self.stride > 0
-            && self.square > 0.0
+        self.square > 0.0
             && self.blocks.iter().all(|b| {
-                let end = b.vertices as u64 + b.count as u64 * self.stride as u64;
-                (b.material as usize) < self.materials.len() && b.count > 0 && b.count <= 65536 && self.parts.get(b.part as usize).is_some_and(|&n| end <= n as u64 && b.indices <= n)
+                let end = b.vertices as u64 + b.count as u64 * b.stride as u64;
+                b.stride > 0 && b.count > 0 && b.count <= 65536 && self.parts.get(b.part as usize).is_some_and(|&n| end <= n as u64 && b.indices <= n)
             })
             && self.runs.windows(2).all(|w| w[0].block <= w[1].block)
             && self.runs.iter().all(|r| {

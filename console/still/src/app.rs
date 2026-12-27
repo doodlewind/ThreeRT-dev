@@ -1,0 +1,94 @@
+//! What a script says of a picture, for renderers in Rust: the channels of
+//! `console/ps3/native/scene.h` that a still scene needs. The script is
+//! TypeScript that tsn compiled, such as `app/walk.ts`; it runs without a change on
+//! every console, and this is where its numbers arrive.
+use crate::Vec3;
+
+const NAMES: i32 = 0;
+const VIEW: i32 = 1;
+const PARAMS: i32 = 2;
+/// Numbers of a view.
+const RECORD: usize = 40;
+
+/// A camera, in the coordinates of the scene.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Shot {
+    pub right: Vec3,
+    pub up: Vec3,
+    pub forward: Vec3,
+    pub eye: Vec3,
+    /// Degrees from top to bottom.
+    pub fov: f32,
+    pub near: f32,
+    pub far: f32,
+}
+impl Shot {
+    /// The tangents of the half angles to the side and up, for a picture so much
+    /// wider than high.
+    pub fn tan(&self, aspect: f32) -> [f32; 2] {
+        let up = (self.fov.to_radians() * 0.5).tan();
+        [up * aspect, up]
+    }
+    /// What is in the picture is in front of all of these: `x a + y b + z c + d`
+    /// is at least 0.
+    pub fn planes(&self, [side, up]: [f32; 2]) -> [[f32; 4]; 5] {
+        let edge = |axis: Vec3, tan: f32| -> Vec3 { std::array::from_fn(|k| self.forward[k] * tan + axis[k]) };
+        let away = |v: Vec3| v.map(|v| -v);
+        [self.forward, edge(self.right, side), edge(away(self.right), side), edge(self.up, up), edge(away(self.up), up)]
+            .map(|n| [n[0], n[1], n[2], -(n[0] * self.eye[0] + n[1] * self.eye[1] + n[2] * self.eye[2])])
+    }
+    /// From steps of `unit` around `origin` to the picture, by rows: x and y from -w to w, and z from -w to a little less
+    /// than w, for a sky behind everything. The eye is taken from the origin first, so that small things far from the
+    /// middle of the scene stay where they are.
+    pub fn matrix(&self, [side, up]: [f32; 2], origin: Vec3, unit: f32) -> [f32; 16] {
+        let (near, far) = (self.near, self.far);
+        let (a, b) = (0.998 * (far + near) / (far - near), -0.998 * 2.0 * near * far / (far - near));
+        let away: Vec3 = std::array::from_fn(|k| origin[k] - self.eye[k]);
+        let row = |axis: Vec3, by: f32, more: f32| -> [f32; 4] {
+            std::array::from_fn(|k| if k < 3 { axis[k] * by * unit } else { (axis[0] * away[0] + axis[1] * away[1] + axis[2] * away[2]) * by + more })
+        };
+        let rows = [row(self.right, 1.0 / side, 0.0), row(self.up, 1.0 / up, 0.0), row(self.forward, a, b), row(self.forward, 1.0, 0.0)];
+        std::array::from_fn(|n| rows[n / 4][n % 4])
+    }
+}
+
+/// The last of everything that the script submitted.
+#[derive(Default)]
+pub struct App {
+    pub shot: Shot,
+    names: Vec<String>,
+    values: Vec<[f32; 4]>,
+    /// It wants to end.
+    pub leave: bool,
+}
+impl App {
+    /// `data` as the script has it in memory. Channels that a still scene has no
+    /// use for are left out.
+    pub fn submit(&mut self, channel: i32, data: &[u8]) {
+        let number = |n: usize| data.get(n * 4..n * 4 + 4).map_or(0.0, |b| f32::from_ne_bytes([b[0], b[1], b[2], b[3]]));
+        match channel {
+            NAMES => {
+                // "name\0name:rows\0\0"
+                self.names.clear();
+                for text in data.split(|&b| b == 0).take_while(|t| !t.is_empty()) {
+                    let text = String::from_utf8_lossy(text);
+                    let (name, rows) = text.split_once(':').map_or((&*text, 1), |(name, rows)| (name, rows.parse().unwrap_or(1)));
+                    let name = name.strip_prefix("p_").unwrap_or(name);
+                    self.names.extend((0..rows).map(|row| if row == 0 { name.to_string() } else { format!("{name}:{row}") }));
+                }
+                self.values = vec![[0.0; 4]; self.names.len()];
+            }
+            VIEW if data.len() >= RECORD * 4 => {
+                let three = |n: usize| [number(n), number(n + 1), number(n + 2)];
+                self.shot = Shot { right: three(0), up: three(3), forward: three(6), eye: three(9), fov: number(12), near: number(13), far: number(14) };
+            }
+            PARAMS => self.values.iter_mut().enumerate().for_each(|(n, row)| *row = std::array::from_fn(|k| number(n * 4 + k))),
+            255 => self.leave = true,
+            _ => {}
+        }
+    }
+    /// What the materials read, by the names they have there.
+    pub fn params(&self) -> impl Iterator<Item = (&str, [f32; 4])> {
+        self.names.iter().map(String::as_str).zip(self.values.iter().copied())
+    }
+}

@@ -6,6 +6,19 @@
 #include "tsn2_console_host.h"
 #include "aot.h"
 
+#ifdef __vita__
+#include <errno.h>
+#include <unistd.h>
+ssize_t readlink(const char *path, char *buf, size_t size) {
+  (void)path; (void)buf; (void)size;
+  errno = ENOSYS;
+  return -1;
+}
+void rust_vita_log(const char *line) { if (line) aot_log(line); }
+// The runtime's last section has to end inside the segment that may be written.
+__attribute__((used, section("tsn2_zz_tail,\"aw\",%nobits//"))) uint64_t aot_tail[2];
+#endif
+
 extern int aot_start(int argc, char **argv, void *stack);
 extern bool tsn2_turn_on;
 extern size_t tsn2_turn_slack, tsn2_nursery_max;
@@ -41,7 +54,7 @@ TsnV __tsn2_host_receive(TsnV channel, TsnV into) {
 }
 static FILE *open_asset(TsnV name) {
   char path[256], *n = tsn2_node_cstr(name);
-  snprintf(path, sizeof path, "%s/%s", config.root ? config.root : ".", n);
+  snprintf(path, sizeof path, "%s%s", config.root ? config.root : "", n);
   free(n);
   return fopen(path, "rb");
 }
@@ -77,8 +90,10 @@ __attribute__((noinline)) const char *aot_boot(const aot_config *c) {
   setenv("TSN2_GC_NURSERY", kib, 1);
   setenv("TSN2_GC_OLD_MIN", "4M", 1);
   // Every later call comes from the same stack, below this frame's caller.
-  int rc = aot_start(1, argv, (char *)__builtin_frame_address(1));
+  int rc = aot_start(1, argv, c->stack ? c->stack : (char *)__builtin_frame_address(1));
   tsn2_flush();
+  // The small runtime does not read the variables above, and its own budget grows beyond what it has set aside.
+  if (sizeof(void *) == 4) tsn2_gc.young_budget = tsn2_nursery_max = (size_t)(c->nursery_kib ? c->nursery_kib : 512u) << 10;
   tsn2_turn_on = true;
   tsn2_turn_slack = 128u << 10;
   if (tsn2_pend) return take_error();

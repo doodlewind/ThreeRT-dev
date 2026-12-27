@@ -41,35 +41,38 @@ export function gaps(tree: Tree, world: ArrayLike<number>, eye: number) {
     return gap <= near ? gap : Infinity;
   };
   return (corners: ArrayLike<number>, error: number) => {
-    const plain = 2 * error, near = plain * Math.min(FLAT, Math.max(1, error / PIXEL / eye));
     for (let k = 0; k < 9; k += 3) for (let a = 0; a < 3; a++) P[k + a] = e[a] * corners[k] + e[4 + a] * corners[k + 1] + e[8 + a] * corners[k + 2] + e[12 + a];
     const ux = P[3] - P[0], uy = P[4] - P[1], uz = P[5] - P[2], vx = P[6] - P[0], vy = P[7] - P[1], vz = P[8] - P[2];
     let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
     const twice = Math.hypot(nx, ny, nz);
     if (!(twice > 0)) return Infinity;
     nx /= twice; ny /= twice; nz /= twice;
-    // A place may look out through the joint between two others, if beside it, no farther than `near`, one does not.
     const flat = Math.hypot(ux, uy, uz), ax = ux / flat, ay = uy / flat, az = uz / flat, bx = ny * az - nz * ay, by = nz * ax - nx * az, bz = nx * ay - ny * ax;
-    const place = (s: number, t: number) => {
-      const x = P[0] + ux * s + vx * t, y = P[1] + uy * s + vy * t, z = P[2] + uz * s + vz * t;
-      let gap = across(x, y, z, nx, ny, nz, near, error);
-      for (let k = 0; k < 4 && gap === Infinity; k++) { const i = k < 2 ? (k ? -near : near) : 0, j = k < 2 ? 0 : k === 2 ? near : -near; gap = across(x + ax * i + bx * j, y + ay * i + by * j, z + az * i + bz * j, nx, ny, nz, near, error); }
-      return gap;
+    const longest = Math.max(flat, Math.hypot(vx, vy, vz), Math.hypot(ux - vx, uy - vy, uz - vz));
+    let middle = 0;
+    /** Whether all of it looks into gaps that are no wider than `wide`. */
+    const closed = (wide: number) => {
+      // A place may look out through the joint between two others. That has a side no farther than half of its width. A window
+      // is no joint: what stands behind it is seen from its middle.
+      const beside = wide / 2;
+      const place = (s: number, t: number) => {
+        const x = P[0] + ux * s + vx * t, y = P[1] + uy * s + vy * t, z = P[2] + uz * s + vz * t;
+        let gap = across(x, y, z, nx, ny, nz, wide, error);
+        for (let k = 0; k < 4 && gap === Infinity; k++) { const i = k < 2 ? (k ? -beside : beside) : 0, j = k < 2 ? 0 : k === 2 ? beside : -beside; gap = across(x + ax * i + bx * j, y + ay * i + by * j, z + az * i + bz * j, nx, ny, nz, wide, error); }
+        return gap;
+      };
+      // In the middle, then all over it: so many rows of places, none right on an edge.
+      let most = (middle = place(1 / 3, 1 / 3)), rows = Math.max(2, Math.ceil(longest / APART));
+      while (rows * (rows + 1) / 2 > MOST) rows--;
+      for (let i = 0; most < Infinity && i < rows; i++) for (let j = 0; most < Infinity && i + j < rows; j++) most = Math.max(most, place((i + 0.2) / (rows - 0.4), (j + 0.2) / (rows - 0.4)));
+      return most;
     };
-    // In the middle, then all over it: so many rows of places, none right on an edge.
-    const middle = place(1 / 3, 1 / 3);
-    if (middle === Infinity) return Infinity;
-    const longest = Math.max(Math.hypot(ux, uy, uz), Math.hypot(vx, vy, vz), Math.hypot(ux - vx, uy - vy, uz - vz));
-    let rows = Math.max(2, Math.ceil(longest / APART)), most = middle;
-    while (rows * (rows + 1) / 2 > MOST) rows--;
-    for (let i = 0; i < rows; i++) for (let j = 0; i + j < rows; j++) {
-      const gap = place((i + 0.2) / (rows - 0.4), (j + 0.2) / (rows - 0.4));
-      if (gap === Infinity) return Infinity;
-      if (gap > most) most = gap;
-    }
-    if (most <= plain) return most;
+    const plain = 2 * error, near = plain * Math.min(FLAT, error / PIXEL / eye), most = closed(plain);
+    if (most < Infinity || near <= plain) return most;
+    const wider = closed(near);
+    if (wider === Infinity) return Infinity;
     // From the middle of the gap.
     const s = (ux + vx) / 3 + nx * middle / 2, t = (uy + vy) / 3 + ny * middle / 2, r = (uz + vz) / 3 + nz * middle / 2;
-    return trace(P[0] + s, P[1] + t, P[2] + r, 1e-6, 1, 1e-6, 2).part < 0 ? most : Infinity;
+    return trace(P[0] + s, P[1] + t, P[2] + r, 1e-6, 1, 1e-6, 2).part < 0 ? wider : Infinity;
   };
 }

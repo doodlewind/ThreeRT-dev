@@ -1,0 +1,39 @@
+// Compiles materials.ts for a console, with the compiler of a threert-vc4 checkout (THREERT_VC4, beside this repository by
+// default):
+//
+//   bun console/still/app/programs.ts layouts <moments> <layouts.json>     how the packers write a vertex
+//   bun console/still/app/programs.ts rsx <moments> <folder>               Cg for the PS3's shaders.py, and programs.json
+//   bun console/still/app/programs.ts sgx <moments> <programs.json>        Cg for the Vita's own compiler
+//   bun console/still/app/programs.ts qpu <moments> <programs.qpu>         code for VideoCore IV
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { layouts, materials } from "./materials.ts";
+
+const ROOT = resolve(import.meta.dir, "../../..");
+const VC4 = resolve(process.env.THREERT_VC4 ?? [join(ROOT, "../threert-vc4"), join(ROOT, "../../threert-vc4")].find((d) => existsSync(join(d, "compiler/src/tsl.ts"))) ?? "../threert-vc4");
+const [target, count, out] = process.argv.slice(2), moments = Number(count);
+if (!out) throw new Error("programs.ts <layouts | rsx | sgx | qpu> <moments> <out>");
+
+if (target === "layouts") writeFileSync(out, JSON.stringify(layouts(moments), null, 1));
+else {
+  const { adopt, material } = await import(join(VC4, "compiler/src/tsl.ts"));
+  // These nodes come from this repository's copy of three.
+  adopt(await import("three/tsl"));
+  const made = materials(moments).map((m) => material(m));
+  if (target === "rsx") {
+    const { compileRsx } = await import(join(VC4, "compiler/src/cg.ts"));
+    mkdirSync(out, { recursive: true });
+    const programs = made.map((m) => compileRsx(m, m.name === "sky" ? "sky" : "part"));
+    for (const p of programs) for (const [kind, text] of [["v", p.vertex], ["f", p.fragment]] as const) writeFileSync(join(out, `${p.name}.${kind}.cg`), text);
+    writeFileSync(join(out, "programs.json"), JSON.stringify(programs.map(({ vertex, fragment, ...rest }) => rest), null, 1));
+    for (const p of programs) console.log(`${p.name.padEnd(8)} ${p.stride} bytes a vertex, ${p.cost.vertex} and ${p.cost.fragment} operations, ${p.params.join(" ")}`);
+  } else if (target === "sgx") {
+    const { compileCg } = await import(join(VC4, "compiler/src/cg.ts"));
+    writeFileSync(out, JSON.stringify(made.map((m) => compileCg(m))));
+  } else if (target === "qpu") {
+    const { bundle, compileMaterial } = await import(join(VC4, "compiler/src/material.ts"));
+    const programs = made.map((m) => compileMaterial(m, { trials: Number(process.env.TRIALS ?? 300) }));
+    writeFileSync(out, bundle(programs));
+    for (const p of programs) console.log(`${p.name.padEnd(8)} fragment ${p.fs.length} (${p.fs.estimate} cycles, ${p.fs.threaded ? 2 : 1} threads, ${p.fs.varyings.length} varyings), vertex ${p.vs.length}, coordinate ${p.cs.length}`);
+  } else throw new Error(`no console ${target}`);
+}

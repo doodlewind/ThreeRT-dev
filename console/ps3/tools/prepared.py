@@ -15,6 +15,7 @@ import numpy as np
 import scenepack as sp
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "still"))
+import pack as still  # noqa: E402
 import share  # noqa: E402
 from share import NONE, PIXEL, Scene  # noqa: E402, F401
 
@@ -28,10 +29,39 @@ class Dress(share.Dress):
 
     stride = 28
 
+    def size(self, surface):
+        """Bytes of its vertices, where materials differ."""
+        return self.stride
+
     def write(self, surface, v, lamps):
         """One block of vertices, that share what a part has: returns its four values, the fourth number of each place,
         and all vertices as bytes [n, stride]. The first six are filled in later."""
         raise NotImplementedError
+
+
+class Columns(Dress):
+    """A dress that every console can use, for materials of threert-vc4's compiler (`compileRsx`): it says what the attributes
+    of a vertex are, and `layouts` how they are written, by the first word of a material's name. `materials` are the numbers
+    of the pack's."""
+
+    def __init__(self, dress, layouts, materials):
+        self.dress, self.layouts, self.materials = dress, layouts, materials
+        self.corners, self.lamps = dress.corners, dress.lamps
+
+    def layout(self, surface):
+        return self.layouts[self.dress.material(surface).split(":")[0]]
+
+    def material(self, surface):
+        name = self.dress.material(surface)
+        return None if name is None else self.materials[name]
+
+    def size(self, surface):
+        return self.layout(surface)["words"] * 4
+
+    def write(self, surface, v, lamps):
+        count = len(v["position"])
+        columns = {**self.dress.columns(surface, v, lamps), "position": np.zeros((count, 3))}
+        return (0, 0, 0, 0), np.zeros(count), still.vertices(self.layout(surface), columns, count, ">")
 
 
 state = {}
@@ -81,15 +111,15 @@ def build(pack, scene, dress, workers=10):
     with mp.get_context("fork").Pool(workers) as pool:
         for n, lists, raw, unit, origin, value, lamps in pool.imap(shape, jobs, chunksize=4):
             g = surfaces[n]
-            at = pack.add_vertices(raw)
-            counts += [len(raw) // dress.stride, 0, 0]
+            at, stride = pack.add_vertices(raw), dress.size(g["record"])
+            counts += [len(raw) // stride, 0, 0]
             for r, idx, records, lo, hi in lists:
                 if not len(idx):
                     continue
                 # An even number: the SPUs' copy of the places stays in one piece.
                 low = int(idx.min()) & ~1
                 levels = [(pack.add_indices(idx - low), len(idx), pack.add_clusters(records))]
-                pack.part((lo + hi) / 2, unit, np.maximum((hi - lo) / 2, 1e-3), g["material"], at + low * dress.stride, levels,
+                pack.part((lo + hi) / 2, unit, np.maximum((hi - lo) / 2, 1e-3), g["material"], at + low * stride, levels,
                           lights=lamps, value=value, origin=origin, under=int(g["under"][r]))
                 of.append(g["first"] + r)
                 made.append(g["made"][r])
@@ -102,26 +132,37 @@ def build(pack, scene, dress, workers=10):
     return np.array(of)
 
 
-def visibility(pack, scene, runs, axes, always=()):
+def visibility(pack, scene, runs, axes=None, always=()):
     """What can be seen from each square of the ground: the parts that build() returned, and of the others in the pack
-    those in `always`. axes: [2, 3], from the ground of the world, x and z, to that of the app: x and y of
-    `x * a + z * b + c`, where one of a and b is 0."""
+    those in `always`. axes: [2, 3], from the ground of the world, x and z, to that of an app with coordinates of its own and
+    z up: x and y of `x * a + z * b + c`, where one of a and b is 0. Without them it is where the file has it."""
     sight = scene.plan["sight"]
-    wide, deep = sight["size"]
-    step = sight["square"]
-    seen, known = share.squares(scene)
-    near = np.zeros((deep, wide, len(pack.parts)), bool)
+    step, seen, known = sight["square"], *share.squares(scene)
+    near = np.zeros((*known.shape, len(pack.parts)), bool)
     near[..., : len(runs)] = seen[..., runs]
     near[..., list(always)] = True
     near[~known] = False
-    first = np.array(sight["from"]) + step / 2
-    ax, ay = np.asarray(axes, "f8")
-    assert ax[1] == 0 and ay[0] == 0 and abs(ax[0]) == abs(ay[1]) == 1, "the ground may be mirrored, not turned"
-    x, y = first[0] * ax[0] + ax[2], first[1] * ay[1] + ay[2]
-    if ax[0] < 0:
-        near, x = near[:, ::-1], x - (wide - 1) * step
-    if ay[1] < 0:
-        near, y = near[::-1], y - (deep - 1) * step
+    # Rows of the ground's two axes: which of the pack's each one is, along it or against it, and where it begins.
+    if axes is None:
+        inside = np.linalg.inv(np.array(scene.plan["world"]).reshape(4, 4).T)
+        rows = [(inside[:3, k], inside[:3, 3]) for k in (0, 2)]
+    else:
+        (a, b, c), (d, e, f) = np.asarray(axes, "f8")
+        rows = [(np.array([a, d, 0]), np.array([c, f, 0])), (np.array([b, e, 0]), np.array([c, f, 0]))]
+    first, size = np.zeros(3), np.full(3, 1e6)
+    which = [int(abs(way).argmax()) for way, _ in rows]
+    for n, (way, origin) in enumerate(rows):
+        k = which[n]
+        assert abs(abs(way[k]) - np.linalg.norm(way)) < 1e-6 * abs(way[k]) and which[0] != which[1], "the ground may be mirrored, not turned"
+        scale, count = way[k], known.shape[1 - n]
+        at = (sight["from"][n] + step / 2) * scale + origin[k]
+        if scale < 0:
+            near, at = np.flip(near, 1 - n), at + (count - 1) * step * scale
+        first[k], size[k] = at, step * abs(scale)
     drawn = near[..., : len(runs)].sum(-1)[near.any(-1)]
     print("squares", len(drawn), "parts seen from one", int(drawn.mean()), "most", int(drawn.max()), flush=True)
-    pack.visibility((x, y, 0), (step, step, 1e6), near[None])
+    # [z, y, x] of the pack, from [the world's z, the world's x].
+    up = 3 - which[0] - which[1]
+    near = np.expand_dims(near, 0)
+    from_ = {up: 0, which[1]: 1, which[0]: 2}
+    pack.visibility(tuple(first), tuple(size), near.transpose(from_[2], from_[1], from_[0], 3))

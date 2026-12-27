@@ -28,6 +28,12 @@ def run(command, **options):
         sys.exit("failed: " + " ".join(str(c) for c in command[:3]))
 
 
+def check():
+    version = subprocess.run([TSN, "--version"], capture_output=True, text=True).stdout.strip()
+    if version != f"tsn {VERSION}":
+        sys.exit(f"tsn {VERSION} expected, found {version or 'none'}")
+
+
 def runtime(out):
     """The stock runtime headers with the console port applied."""
     patch = PS3 / f"aot/tsn-{VERSION}.patch"
@@ -44,7 +50,7 @@ def runtime(out):
     return rt
 
 
-def compile_app(out, app):
+def compile_app(out, app, *kind):
     lib = out / "tsn/lib"
     if not lib.exists():
         shutil.copytree(TSN_HOME / "lib", lib)
@@ -53,7 +59,7 @@ def compile_app(out, app):
     env = dict(os.environ, TSN_LIB=str(lib), TSN_OUT=str(raw), TSN_NO_TELEMETRY="1", DO_NOT_TRACK="1", TSN_NO_TYPECHECK="1")
     run([TSN, "build", app], env=env, cwd=out)
     new = out / "app.new.c"
-    run([sys.executable, PS3 / "aot/unit.py", raw, new])
+    run([sys.executable, PS3 / "aot/unit.py", raw, new, *kind])
     target = out / "app.c"
     if not target.exists() or target.read_bytes() != new.read_bytes():
         new.replace(target)
@@ -71,9 +77,7 @@ def main():
     a = p.parse_args()
     out = a.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    version = subprocess.run([TSN, "--version"], capture_output=True, text=True).stdout.strip()
-    if version != f"tsn {VERSION}":
-        sys.exit(f"tsn {VERSION} expected, found {version or 'none'}")
+    check()
     runtime(out)
     compile_app(out, a.app.resolve())
     icon = "$PS3DEV/bin/ICON0.PNG"

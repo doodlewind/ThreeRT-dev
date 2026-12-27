@@ -11,8 +11,9 @@
 //! ```
 //!
 //! `radians` is the least error that shows, `tan` half the picture's width and height at a metre, `budget` the most
-//! triangles one picture may draw, `without` the numbers of surfaces it leaves out. Where a budget is not enough, the
-//! error grows until it is. With `at` the error is given and no budget counts: that says what a picture costs.
+//! triangles one picture may draw, `without` the numbers of surfaces it leaves out. Where a budget is not enough, more
+//! error shows until it is, near the eye first. With `at` the error is given and no budget counts: that says what a
+//! picture costs.
 //!
 //! A renderer that chooses while it draws decides about whole groups, so that levels meet without a gap
 //! (packages/three/src/prepare/runs.ts), and what is far away stays fine because something in its group is near. A list
@@ -39,11 +40,25 @@ pub fn cross(a: Vec3, b: Vec3) -> Vec3 {
     std::array::from_fn(|k| a[(k + 1) % 3] * b[(k + 2) % 3] - a[(k + 2) % 3] * b[(k + 1) % 3])
 }
 
-/// Steps of the error, from the least that shows: each is a quarter of an octave.
-const STEPS: usize = 40;
-fn stretch(step: usize) -> f32 {
-    2f32.powf(step as f32 / 4.0)
+/// The error that a thing may have at a distance.
+#[derive(Clone, Copy)]
+struct Allowed {
+    radians: f32,
+    /// Metres that everything counts as farther away than it is.
+    farther: f32,
 }
+impl Allowed {
+    fn at(&self, distance: f32) -> f32 {
+        (distance + self.farther) * self.radians
+    }
+    /// What a budget costs, in steps of a quarter of an octave: things near the eye get a few centimetres more. Pixels
+    /// that are larger everywhere would save as many triangles, but far walls have an error of a metre then, their panes
+    /// and frames are closer together than that, and they come apart.
+    fn step(radians: f32, step: usize) -> Self {
+        Self { radians, farther: if step > 0 { 0.5 * 2f32.powf(step as f32 / 4.0) } else { 0.0 } }
+    }
+}
+const STEPS: usize = 40;
 const NONE: u32 = u32::MAX;
 /// Eyes that a budget is tried with. More of them see more: the rest of the way is guessed, then measured.
 const FEW: usize = 5;
@@ -120,6 +135,8 @@ struct Run {
     surface: usize,
     /// The error that it has, and that of what replaces it.
     error: [f32; 2],
+    /// The groups that made it and that replaces it, of all surfaces; NOBODY where there is none.
+    group: [usize; 2],
     low: Vec3,
     high: Vec3,
     /// Its triangles, then once more, turned, those that are seen from behind too.
@@ -138,14 +155,18 @@ fn away([low, high]: &Around, eyes: &[Eye]) -> [f32; 2] {
     });
     eyes.iter().map(from).fold([f32::MAX; 2], |a, b| [a[0].min(b[0]), a[1].min(b[1])]).map(f32::sqrt)
 }
+const NOBODY: usize = usize::MAX;
+/// A triangle near the eye may be off by so many times what the picture allows, if the other end of it is far enough away.
+const REACH: f32 = 1.5;
 struct Scene {
     runs: Vec<Run>,
+    groups: usize,
     thin: Vec<bool>,
     parts: Vec<Around>,
 }
 
 fn load(plan: &Plan, data: &[u8]) -> (Scene, Vec<f32>, Vec<u32>) {
-    let (mut positions, mut corners, mut runs) = (Vec::<f32>::new(), Vec::<u32>::new(), Vec::new());
+    let (mut positions, mut corners, mut runs, mut before) = (Vec::<f32>::new(), Vec::<u32>::new(), Vec::new(), 0);
     for (n, s) in plan.surfaces.iter().enumerate() {
         let (first, groups) = (positions.len() as u32 / 3, array::<f32>(data, &s.groups));
         positions.extend(array::<f32>(data, &s.position));
@@ -157,8 +178,10 @@ fn load(plan: &Plan, data: &[u8]) -> (Scene, Vec<f32>, Vec<u32>) {
             own.clone().for_each(|t| corners.extend([0, 1, 2].map(|k| corner(t, k))));
             own.filter(|&t| sides[t] == 3).for_each(|t| corners.extend([2, 1, 0].map(|k| corner(t, k))));
             let error = |g: u32, none: f32| if g == NONE { none } else { groups[g as usize * 7 + 6] };
-            runs.push(Run { surface: n, error: [error(r[2], 0.0), error(r[3], f32::MAX)], low: [b[0], b[1], b[2]], high: [b[3], b[4], b[5]], items: start..corners.len() as u32 / 3, parts: 0 });
+            let group = [r[2], r[3]].map(|g| if g == NONE { NOBODY } else { before + g as usize });
+            runs.push(Run { surface: n, error: [error(r[2], 0.0), error(r[3], f32::MAX)], group, low: [b[0], b[1], b[2]], high: [b[3], b[4], b[5]], items: start..corners.len() as u32 / 3, parts: 0 });
         }
+        before += groups.len() / 7;
     }
     let mut parts = Vec::new();
     for r in &mut runs {
@@ -168,7 +191,7 @@ fn load(plan: &Plan, data: &[u8]) -> (Scene, Vec<f32>, Vec<u32>) {
             [edge(f32::min, f32::MAX), edge(f32::max, f32::MIN)]
         }));
     }
-    (Scene { runs, thin: plan.surfaces.iter().map(|s| s.thin).collect(), parts }, positions, corners)
+    (Scene { runs, groups: before, thin: plan.surfaces.iter().map(|s| s.thin).collect(), parts }, positions, corners)
 }
 
 /// One picture's edges: normals that look inwards, from the eye.
@@ -199,27 +222,58 @@ struct Shown {
 impl Run {
     /// Whether it is drawn with an error, all or some of it: where it is good enough and what replaces it is not. Of a
     /// box that both are true for, somewhere, neither may be missing.
-    fn wanted(&self, [near, far]: [f32; 2], radians: f32) -> bool {
-        far * radians >= self.error[0] && near * radians < self.error[1]
+    fn wanted(&self, [near, far]: [f32; 2], allowed: Allowed) -> bool {
+        allowed.at(far) >= self.error[0] && allowed.at(near) < self.error[1]
+    }
+    /// As it is if some groups are not to be used: what those made is not drawn, and what they replace is.
+    fn within(&self, not: &[bool]) -> Option<Range<f32>> {
+        let [made, into] = self.group.map(|g| g != NOBODY && not[g]);
+        (!made).then(|| self.error[0]..if into { f32::MAX } else { self.error[1] })
     }
 }
 impl Scene {
-    /// What is drawn with an error.
-    fn cut(&self, spot: &Spot, radians: f32, without: &[usize]) -> Vec<Part> {
-        let mut out = Vec::new();
+    fn parts(&self, r: &Run) -> &[Around] {
+        &self.parts[r.parts..][..r.items.len().div_ceil(PART)]
+    }
+    /// Groups with triangles so long that they are good enough at one end and stand in front of everything at the other. All
+    /// that a group made goes together, and with it what was made of that: so no gap opens.
+    fn long(&self, spot: &Spot, allowed: Allowed) -> Vec<bool> {
+        let mut not = vec![false; self.groups];
         for (r, &[near, far]) in self.runs.iter().zip(&spot.away) {
-            if !r.wanted([near, far], radians) || without.contains(&r.surface) {
+            let reaches = |[near, far]: [f32; 2]| allowed.at(far) >= r.error[0] && allowed.at(near) * REACH < r.error[0];
+            if r.group[0] != NOBODY && !not[r.group[0]] && reaches([near, far]) {
+                not[r.group[0]] = self.parts(r).iter().any(|some| reaches(away(some, &spot.eyes)));
+            }
+        }
+        loop {
+            let mut more = false;
+            // The coarsest come first.
+            for r in self.runs.iter().rev().filter(|r| r.group.iter().all(|&g| g != NOBODY)) {
+                if not[r.group[0]] && !not[r.group[1]] {
+                    not[r.group[1]] = true;
+                    more = true;
+                }
+            }
+            if !more { return not }
+        }
+    }
+    /// What is drawn with an error.
+    fn cut(&self, spot: &Spot, allowed: Allowed, without: &[usize]) -> Vec<Part> {
+        let (mut out, not) = (Vec::new(), self.long(spot, allowed));
+        for (r, &[near, far]) in self.runs.iter().zip(&spot.away) {
+            let Some(error) = r.within(&not) else { continue };
+            let r = &Run { error: [error.start, error.end], items: r.items.clone(), ..*r };
+            if !r.wanted([near, far], allowed) || without.contains(&r.surface) {
                 continue;
             }
             let mut put = |items: Range<u32>| out.push(Part { low: r.low, high: r.high, items, thin: self.thin[r.surface] });
             // Everywhere, or here and there.
-            if r.wanted([near; 2], radians) && r.wanted([far; 2], radians) {
+            if r.wanted([near; 2], allowed) && r.wanted([far; 2], allowed) {
                 put(r.items.clone());
                 continue;
             }
-            let boxes = &self.parts[r.parts..][..r.items.len().div_ceil(PART)];
-            for (some, items) in boxes.iter().zip(r.items.clone().step_by(PART)) {
-                if r.wanted(away(some, &spot.eyes), radians) {
+            for (some, items) in self.parts(r).iter().zip(r.items.clone().step_by(PART)) {
+                if r.wanted(away(some, &spot.eyes), allowed) {
                     put(items..(items + PART as u32).min(r.items.end));
                 }
             }
@@ -227,8 +281,8 @@ impl Scene {
         out
     }
     /// `mend`: a hole that shows the sky is seen sooner than a wall behind a wall. Whatever closes one is kept, too.
-    fn look(&self, gpu: &Gpu, spot: &Spot, eyes: usize, radians: f32, view: &View, least: u32, mend: bool) -> Shown {
-        let parts = self.cut(spot, radians, &view.without);
+    fn look(&self, gpu: &Gpu, spot: &Spot, eyes: usize, allowed: Allowed, view: &View, least: u32, mend: bool) -> Shown {
+        let parts = self.cut(spot, allowed, &view.without);
         let counts = gpu.look(&spot.eyes[..eyes], &parts);
         let mut kept = vec![0u32; counts.len().div_ceil(32)];
         counts.iter().enumerate().filter(|(_, &c)| c >= least).for_each(|(t, _)| kept[t / 32] |= 1 << (t % 32));
@@ -237,14 +291,14 @@ impl Scene {
             gpu.holes(&spot.eyes[..eyes], &parts, &kept).iter().enumerate().filter(|(_, &c)| c >= most).for_each(|(t, _)| kept[t / 32] |= 1 << (t % 32));
         }
         let shows = |items: &Range<u32>| items.clone().filter(|&t| kept[t as usize / 32] >> (t % 32) & 1 > 0).collect::<Vec<u32>>();
-        let runs: Vec<(usize, Vec<u32>)> = self.runs.iter().enumerate().filter(|(n, r)| r.wanted(spot.away[*n], radians)).map(|(n, r)| (n, shows(&r.items))).filter(|r| !r.1.is_empty()).collect();
+        let runs: Vec<(usize, Vec<u32>)> = self.runs.iter().enumerate().filter(|(n, r)| allowed.at(spot.away[*n][1]) >= r.error[0]).map(|(n, r)| (n, shows(&r.items))).filter(|r| !r.1.is_empty()).collect();
         let most = spot.frames.iter().map(|f| runs.iter().filter(|(n, _)| f.shows(&self.runs[*n])).map(|r| r.1.len()).sum()).max().unwrap_or(0);
         Shown { most, triangles: runs.iter().map(|r| r.1.len()).sum(), runs }
     }
     /// The least step at which a picture keeps to its budget. `guess` is that of the place before.
     fn search(&self, gpu: &Gpu, spot: &Spot, radians: f32, view: &View, least: u32, guess: usize) -> usize {
         let few = FEW.min(spot.eyes.len());
-        let fits = |step: usize| self.look(gpu, spot, few, radians * stretch(step), view, least, false).most as f32 <= view.budget as f32 * LESS;
+        let fits = |step: usize| self.look(gpu, spot, few, Allowed::step(radians, step), view, least, false).most as f32 <= view.budget as f32 * LESS;
         let (mut low, mut high, mut jump) = (0, STEPS, 1);
         // Out from the guess, then halfway between.
         if fits(guess) {
@@ -310,7 +364,7 @@ fn main() {
         match arg.split_once('=').expect("name=value") {
             ("every", n) => every = n.parse().expect("a number"),
             ("near", list) => near = Some(<[f32; 3]>::try_from(list.split(',').map(|v| v.parse().expect("a number")).collect::<Vec<_>>()).expect("x,z,metres")),
-            ("at", n) => given = Some((n.parse::<f32>().expect("a number").log2() * 4.0).round() as usize),
+            ("at", n) => given = Some(n.parse::<f32>().expect("a number")),
             (name, _) => panic!("no option {name}"),
         }
     }
@@ -362,7 +416,7 @@ fn main() {
     let mut done = 0;
     for (n, &[i, j]) in cells.iter().enumerate().filter(|(n, _)| chosen[*n]) {
         for (k, view) in o.views.iter().enumerate() {
-            last[k] = given.unwrap_or_else(|| scene.search(&gpu, &spot(i, j, view), view.radians.unwrap_or(o.radians), view, least(view), last[k]));
+            last[k] = if given.is_some() { 0 } else { scene.search(&gpu, &spot(i, j, view), view.radians.unwrap_or(o.radians), view, least(view), last[k]) };
             steps[n][k] = last[k];
         }
         done += 1;
@@ -375,17 +429,17 @@ fn main() {
         cells.iter().enumerate().filter(|(m, _)| chosen[*m]).map(|(m, &b)| steps[m][k].saturating_sub(a[0].abs_diff(b[0]).max(a[1].abs_diff(b[1])))).max().unwrap_or(0)
     }).collect()).collect();
 
-    let (mut starts, mut runs, mut bits, mut radians, mut drawn, mut most) = (vec![0u32], Vec::<u32>::new(), Vec::<u8>::new(), Vec::<f32>::new(), Vec::<u32>::new(), Vec::<u32>::new());
+    let (mut starts, mut runs, mut bits, mut farther, mut drawn, mut most) = (vec![0u32], Vec::<u32>::new(), Vec::<u8>::new(), Vec::<f32>::new(), Vec::<u32>::new(), Vec::<u32>::new());
     done = 0;
     for (n, &[i, j]) in cells.iter().enumerate() {
         for (k, view) in o.views.iter().enumerate() {
-            let (mut step, finest) = (smooth[n][k], view.radians.unwrap_or(o.radians));
+            let (mut step, finest) = (smooth[n][k], view.radians.unwrap_or(o.radians) * given.unwrap_or(1.0));
             if chosen[n] {
                 let here = spot(i, j, view);
-                let mut shown = scene.look(&gpu, &here, each, finest * stretch(step), view, least(view), true);
+                let mut shown = scene.look(&gpu, &here, each, Allowed::step(finest, step), view, least(view), true);
                 while given.is_none() && shown.most as f32 > view.budget as f32 * 1.03 && step < STEPS {
                     step += 1;
-                    shown = scene.look(&gpu, &here, each, finest * stretch(step), view, least(view), true);
+                    shown = scene.look(&gpu, &here, each, Allowed::step(finest, step), view, least(view), true);
                 }
                 for (r, items) in &shown.runs {
                     let own = &scene.runs[*r].items;
@@ -400,7 +454,7 @@ fn main() {
                 drawn.push(0);
                 most.push(0);
             }
-            radians.push(finest * stretch(step));
+            farther.push(Allowed::step(finest, step).farther);
             starts.push(runs.len() as u32);
         }
         done += chosen[n] as usize;
@@ -411,10 +465,10 @@ fn main() {
     for (k, view) in o.views.iter().enumerate() {
         let some = |v: &[u32]| -> Vec<u32> { v.iter().skip(k).step_by(kinds).zip(&chosen).filter(|(_, c)| **c).map(|(v, _)| *v).collect() };
         let (all, one) = (some(&drawn), some(&most));
-        let mut off: Vec<f32> = radians.iter().skip(k).step_by(kinds).zip(&chosen).filter(|(_, c)| **c).map(|(r, _)| r / view.radians.unwrap_or(o.radians)).collect();
+        let mut off: Vec<f32> = farther.iter().skip(k).step_by(kinds).zip(&chosen).filter(|(_, c)| **c).map(|(m, _)| *m).collect();
         off.sort_by(f32::total_cmp);
         let mean = |v: &[u32]| v.iter().map(|&v| v as usize).sum::<usize>() / v.len().max(1);
-        println!("{}: {} triangles around a place, {} in a picture, {} at most; error in pixels: {:.1} in the middle, {:.1} at most", view.name, mean(&all), mean(&one), one.iter().max().unwrap_or(&0), off[off.len() / 2], off[off.len() - 1]);
+        println!("{}: {} triangles around a place, {} in a picture, {} at most; all as if {:.1} m farther away in the middle, {:.1} at most", view.name, mean(&all), mean(&one), one.iter().max().unwrap_or(&0), off[off.len() / 2], off[off.len() - 1]);
     }
 
     let mut file = Vec::<u8>::new();
@@ -427,10 +481,40 @@ fn main() {
     let head = serde_json::json!({
         "source": plan.source, "square": sight.square, "from": sight.from, "size": sight.size, "places": cells.len(), "tan": o.tan, "views": o.views,
         "table": put("u32", bytemuck::cast_slice(&ground.table), ground.table.len()), "starts": put("u32", bytemuck::cast_slice(&starts), starts.len()),
-        "runs": put("u32", bytemuck::cast_slice(&runs), runs.len()), "radians": put("f32", bytemuck::cast_slice(&radians), radians.len()),
+        "runs": put("u32", bytemuck::cast_slice(&runs), runs.len()), "farther": put("f32", bytemuck::cast_slice(&farther), farther.len()),
         "triangles": put("u32", bytemuck::cast_slice(&drawn), drawn.len()), "most": put("u32", bytemuck::cast_slice(&most), most.len()), "bits": put("u8", &bits, bits.len()),
     });
     fs::File::create(format!("{out}.bin")).and_then(|mut f| f.write_all(&file)).expect("the file");
     fs::write(format!("{out}.json"), head.to_string()).expect("the file");
     println!("{:.1} MB; {:.0} s", file.len() as f32 / 1e6, start.elapsed().as_secs_f32());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// A floor in three levels, each of one row of triangles away from the eye: 40 of a metre, then 4 of ten, then one.
+    fn floor() -> Scene {
+        let (mut runs, mut parts, mut items) = (Vec::new(), Vec::new(), 0);
+        for (group, error, count) in [([NOBODY, 0], [0.0, 0.05], 40), ([0, 1], [0.05, 0.2], 4), ([1, NOBODY], [0.2, f32::MAX], 1)] {
+            let long = 40.0 / count as f32;
+            runs.push(Run { surface: 0, error, group, low: [0.0; 3], high: [1.0, 0.0, 40.0], items: items..items + count, parts: parts.len() });
+            let each: Vec<Around> = (0..count).map(|n| [[0.0, 0.0, n as f32 * long], [1.0, 0.0, (n + 1) as f32 * long]]).collect();
+            parts.extend(each.chunks(PART).map(|some| [some[0][0], some[some.len() - 1][1]]));
+            items += count;
+        }
+        Scene { runs, groups: 2, thin: vec![false], parts }
+    }
+    fn drawn(eye: Vec3, radians: f32) -> Vec<Range<u32>> {
+        let (scene, eyes) = (floor(), vec![Eye { at: eye, above: None }]);
+        let away = scene.runs.iter().map(|r| away(&[r.low, r.high], &eyes)).collect();
+        scene.cut(&Spot { eyes, frames: Vec::new(), away }, Allowed::step(radians, 0), &[]).into_iter().map(|p| p.items).collect()
+    }
+    #[test]
+    fn a_long_triangle_that_is_too_coarse_where_it_is_near_is_not_drawn() {
+        // The second level is good enough from 25 m on, but its triangles begin under the eye.
+        assert_eq!(drawn([0.5, 1.6, 0.0], 0.002), [0..40]);
+        // From far away the same are fine.
+        assert_eq!(drawn([0.5, 1.6, -30.0], 0.002), [40..44]);
+        assert_eq!(drawn([0.5, 1.6, -200.0], 0.002), [44..45]);
+    }
 }

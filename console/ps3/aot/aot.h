@@ -13,11 +13,12 @@ typedef void (*aot_sink)(void *user, int channel, const void *data, size_t bytes
 typedef size_t (*aot_source)(void *user, int channel, void *into, size_t bytes);
 
 typedef struct aot_config {
-  const char *root;       // directory that `host.load(name)` reads from
+  const char *root;       // what the paths of `host.load(name)` begin with, such as "files/"
   aot_sink submit;
   aot_source receive;
   void *user;
   uint32_t nursery_kib;   // allocation between two minor collections
+  void *stack;            // an address above every later call; NULL: the caller's frame
 } aot_config;
 
 // Runs the module bodies. NULL on success, else the error text.

@@ -124,6 +124,18 @@ test("what lies open between things is no side of a joint", () => {
   assert(Math.abs(at(left, 2.5) - 2) < 0.02, String(at(left, 2.5)));
 });
 
+test("a curtain behind a window is no side of a joint", () => {
+  // A wall from which 0.4 m by 1 m are missing, and a curtain 4 cm behind it that is larger than the window.
+  const quad = (a: number[], b: number[], c: number[], d: number[]) => [a, b, c, a, c, d].flat(), upright = (x0: number, y0: number, x1: number, y1: number, z: number) => quad([x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]);
+  const inner = (x0: number, y0: number, x1: number, y1: number) => quad([x1, y0, 0], [x0, y0, 0], [x0, y1, 0], [x1, y1, 0]), curtain = upright(-0.4, 0.8, 0.4, 2.2, -0.04), behind = upright(-0.9, 0.8, -0.5, 2.2, -0.04);
+  const wall = [[-2, 0, -0.2, 3], [0.2, 0, 2, 3], [-0.2, 0, 0.2, 1], [-0.2, 2, 0.2, 3]].flatMap(([a, b, c, d]) => [...upright(a, b, c, d, 0.1), ...inner(a, b, c, d)]);
+  const all = Float32Array.from([...wall, ...curtain, ...behind]), away = gaps(tree(all, new Uint32Array(all.length / 9)), new T.Matrix4().elements, 1.6);
+  for (const t of [0, 9]) {
+    assert.equal(away(curtain.slice(t, t + 9), 0.05), Infinity);
+    assert(Math.abs(away(behind.slice(t, t + 9), 0.05) - 0.04) < 1e-3);
+  }
+});
+
 test("of a crowd there are fewer and larger parts from afar, as much of them as before", async () => {
   let state = 5;
   const random = () => (state = (state * 48271) % 2147483647) / 2147483647, leaf = new T.PlaneGeometry(0.1, 0.06), leaves: Float32Array[] = [];

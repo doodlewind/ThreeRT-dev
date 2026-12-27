@@ -29,8 +29,7 @@ fn strip() -> Still {
     }
     let still = Still {
         materials: vec!["stone".into()],
-        blocks: vec![Block { origin: [0.0; 3], unit: 1.0, material: 0, part: 0, vertices: 0, indices: 16, count: 1 }],
-        stride: 16,
+        blocks: vec![Block { origin: [0.0; 3], unit: 1.0, material: 0, stride: 16, part: 0, vertices: 0, indices: 16, count: 1 }],
         parts: vec![16 + first * 2],
         portions: false,
         radians: 0.001,
@@ -159,8 +158,8 @@ fn gets_finer_slowly() {
 #[test]
 fn refuses_what_is_cut_off() {
     assert!(Still::read(b"").is_err());
-    assert!(Still::read(b"STL2").is_err());
-    assert!(Still::read(&[b"STL2".as_slice(), &[255; 64]].concat()).is_err());
+    assert!(Still::read(&MAGIC).is_err());
+    assert!(Still::read(&[MAGIC.as_slice(), &[255; 64]].concat()).is_err());
 }
 #[test]
 fn leaves_out_materials_and_counts_what_is_seen() {
@@ -273,7 +272,7 @@ fn row() -> (Still, Vec<u8>, Vec<u8>) {
         file.extend(vec![n as u8 + 1; vertices]);
         file.extend((0..9u16).flat_map(|k| (k % (vertices as u16 / 16)).to_le_bytes()));
         still.parts.push(vertices as u32 + 18);
-        still.blocks.push(Block { origin: [n as f32 * 4.0, 0.0, 0.0], unit: 1.0, material: 0, part: n, vertices: 0, indices: vertices as u32, count: vertices as u32 / 16 });
+        still.blocks.push(Block { origin: [n as f32 * 4.0, 0.0, 0.0], unit: 1.0, material: 0, stride: 16, part: n, vertices: 0, indices: vertices as u32, count: vertices as u32 / 16 });
         still.runs.push(Run { made: NONE, into: NONE, block: n, material: 0, first: 0, count: 9, center: [n as f32 * 4.0 + 2.0, 0.0, 0.0], half: [2.0; 3], under: 0, shown: 3 });
     }
     (still.from, still.size, still.table, still.seen) = ([0.0; 2], [6, 1], (1..7).collect(), vec![63; 6]);
@@ -362,4 +361,37 @@ fn a_picture_adapts_to_its_light() {
     }
     let seen: std::collections::HashSet<_> = (0..200).flat_map(|n| Meter::places([960, 544], n)).collect();
     assert!(seen.iter().all(|p| p[0] < 960 && p[1] < 544) && seen.len() > 50_000);
+}
+
+#[test]
+fn a_scripts_numbers_arrive() {
+    let bytes = |v: &[f32]| v.iter().flat_map(|v| v.to_ne_bytes()).collect::<Vec<_>>();
+    let mut app = App::default();
+    app.submit(0, b"p_haze\0p_rows:2\0air\0\0");
+    app.submit(2, &bytes(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]));
+    let got: Vec<_> = app.params().map(|(name, v)| (name.to_string(), v)).collect();
+    assert_eq!(got, [("haze".into(), [1.0, 2.0, 3.0, 4.0]), ("rows".into(), [5.0, 6.0, 7.0, 8.0]), ("rows:1".into(), [9.0, 0.0, 0.0, 0.0]), ("air".into(), [0.0; 4])]);
+    let mut view = [0.0f32; 40];
+    (view[0], view[4], view[8]) = (1.0, 1.0, -1.0);
+    view[9..15].copy_from_slice(&[10.0, 1.0, 0.0, 90.0, 0.1, 100.0]);
+    // One that is cut short changes nothing.
+    app.submit(1, &bytes(&view[..20]));
+    assert_eq!(app.shot, Shot::default());
+    app.submit(1, &bytes(&view));
+    let tan = app.shot.tan(2.0);
+    assert!((tan[0] - 2.0).abs() < 1e-5 && (tan[1] - 1.0).abs() < 1e-5);
+    let seen = |p: Vec3| app.shot.planes(tan).iter().all(|q| q[0] * p[0] + q[1] * p[1] + q[2] * p[2] + q[3] >= 0.0);
+    assert!(seen([10.0, 1.0, -5.0]) && seen([19.0, 1.0, -5.0]) && seen([10.0, 5.5, -5.0]));
+    assert!(!seen([10.0, 1.0, 5.0]) && !seen([21.0, 1.0, -5.0]) && !seen([10.0, 6.5, -5.0]) && !seen([10.0, -4.5, -5.0]));
+    // The matrix and the edges agree, and the sky's place behind everything stays free.
+    let matrix = app.shot.matrix(tan, [1.0, 2.0, 3.0], 0.5);
+    for p in [[4.0, -7.0, 11.0], [-60.0, 9.0, 31.0], [80.0, 80.0, -80.0], [2.0, 300.0, 40.0]] {
+        let clip: [f32; 4] = std::array::from_fn(|row| (0..3).map(|k| matrix[row * 4 + k] * p[k]).sum::<f32>() + matrix[row * 4 + 3]);
+        let world = std::array::from_fn(|k| [1.0, 2.0, 3.0][k] + 0.5 * p[k]);
+        assert_eq!(seen(world), clip[3] >= 0.0 && clip[0].abs() <= clip[3] && clip[1].abs() <= clip[3], "{p:?} {clip:?}");
+        assert!(clip[2] < 0.9981 * clip[3].abs());
+    }
+    assert!(!app.leave);
+    app.submit(255, &[]);
+    assert!(app.leave);
 }

@@ -1,0 +1,233 @@
+//! A prepared scene with the materials of console/still/app, whichever it is. The lists of what shows from the next places
+//! come before the camera is there (console/still/src/lists.rs).
+use crate::data::{asset, file};
+use crate::maps;
+use crate::paint::{Mesh, Paint, Slot};
+use pocket_vita_gxm::{
+    mem::{Arena, Kind},
+    patcher::Patcher,
+    target::Msaa,
+};
+use std::{ptr, sync::Arc};
+use threert_still::{App, Choice, Eye, Key, List, Lists, Shot, Still, Vec3, View};
+use vita2d_sys as g;
+
+pub const COVERAGE: Msaa = Msaa::X2;
+pub const SCREEN: [f32; 2] = [960., 544.];
+/// Lists in memory at once: those around the camera, and those that the GPU still draws.
+const SLOTS: usize = 12;
+/// Triangles of a picture that has no list.
+const BUDGET: u32 = 60_000;
+
+fn sub(a: Vec3, b: Vec3) -> Vec3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn length(a: Vec3) -> f32 {
+    (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
+}
+unsafe fn put(arena: &mut Arena, bytes: &[u8]) -> Result<*const u8, String> {
+    let at = arena.alloc(bytes.len(), 16)?;
+    ptr::copy_nonoverlapping(bytes.as_ptr(), at, bytes.len());
+    Ok(at)
+}
+
+pub struct Scene {
+    _patcher: Patcher,
+    _vram: Arena,
+    _main: Arena,
+    pub paint: Paint,
+    unit: Slot<1>,
+    offset: Slot<3>,
+    clip: Slot<16>,
+    pub still: Arc<Still>,
+    /// By the scene's materials: the program of each, and its map.
+    materials: Vec<(usize, Option<g::SceGxmTexture>)>,
+    /// The vertices and the indices of each block.
+    blocks: Vec<[*const u8; 2]>,
+    sky: (usize, Mesh),
+    lists: Lists,
+    indices: Vec<*const u8>,
+    /// The list of this place, and where it was right.
+    now: Option<(Arc<List>, Vec3)>,
+    /// Those that the GPU may still draw from.
+    before: [Option<Arc<List>>; 3],
+    eye: Eye,
+    last: Option<Vec3>,
+    /// Metres a second.
+    speed: Vec3,
+    pub choice: Choice,
+    /// Pictures that had to be chosen here, for want of a list.
+    pub missed: u32,
+}
+impl Scene {
+    pub unsafe fn load(mut progress: impl FnMut(&str, f32)) -> Result<Self, String> {
+        progress("programs", 0.02);
+        let patcher = Patcher::new(512 * 1024, 256 * 1024, 256 * 1024)?;
+        let (mut vram, mut main) = (Arena::new(Kind::Cdram, 2 << 20), Arena::new(Kind::Main, 1 << 20));
+        let paint = Paint::load(&patcher, &asset("programs.bin")?, COVERAGE)?;
+        let still = Still::read(&asset("scene.bin")?)?;
+        if still.portions || still.parts.len() > 16 || still.views.is_empty() {
+            return Err("a scene for another console".into());
+        }
+        // "mapped:wall" is the program `mapped` with the map of `wall`.
+        let mut staging = maps::staging(1 << 20)?;
+        let mut materials = Vec::new();
+        for name in &still.materials {
+            let (name, key) = name.split_once(':').map_or((name.as_str(), None), |(name, key)| (name, Some(key)));
+            let map = match key {
+                Some(key) => Some(maps::load(&asset(&format!("{key}.map"))?, &mut vram, &mut staging).map_err(|e| format!("{key}: {e}"))?),
+                None => None,
+            };
+            materials.push((paint.bundle.material(name)?, map));
+        }
+        staging.free();
+        let sky = asset("sky.bin")?;
+        let word = |n: usize| u32::from_le_bytes(sky[n * 4..n * 4 + 4].try_into().unwrap());
+        let (vertices, indices) = sky[12..].split_at((word(0) * word(1)) as usize);
+        let sky = (paint.bundle.material("sky")?, Mesh { vertices: put(&mut vram, vertices)?, indices: put(&mut vram, indices)?, count: word(2) });
+        for (b, stride) in still.blocks.iter().map(|b| (b, paint.bundle.materials[materials[b.material as usize].0].strides[0])) {
+            if b.stride != stride as u32 {
+                return Err("vertices for other programs".into());
+            }
+        }
+
+        // What is seen the most gets the fast memory.
+        let used = still.use_of_parts();
+        let mut order: Vec<usize> = (0..still.parts.len()).collect();
+        order.sort_by_key(|&n| std::cmp::Reverse(used[n]));
+        let mut slots = Vec::new();
+        let mut lists = Vec::new();
+        for _ in 0..SLOTS {
+            let memory = main.alloc(still.longest() * 2, 16)?;
+            lists.push(memory as *const u8);
+            slots.push(std::slice::from_raw_parts_mut(memory.cast::<u16>(), still.longest()));
+        }
+        let mut bases = vec![ptr::null(); still.parts.len()];
+        // The CPU makes lists of the indices, and it reads slowly from what the GPU has.
+        let mut corners = still.corners();
+        for (k, &n) in order.iter().enumerate() {
+            progress(&format!("part {} of {}", k + 1, order.len()), 0.05 + 0.95 * k as f32 / order.len() as f32);
+            let data = asset(&format!("scene{n}.bin"))?;
+            if !still.verify(n, &data) {
+                return Err(format!("part {n}: an index outside its block"));
+            }
+            still.take_corners(n, &data, &mut corners);
+            bases[n] = put(&mut vram, &data).or_else(|_| put(&mut main, &data))?;
+        }
+        let blocks = still.blocks.iter().map(|b| [b.vertices, b.indices].map(|at| bases[b.part as usize].add(at as usize))).collect();
+        let files = (0..still.list_files()).map(|n| file(&format!("scene-lists{n}.bin"))).collect::<Result<_, _>>()?;
+        let still = Arc::new(still);
+        let slot = |name: &str| paint.bundle.name(name);
+        // Without these, every block would be in one place.
+        if slot("clip.00").is_none() {
+            return Err("programs without a camera".into());
+        }
+        Ok(Self {
+            unit: Slot::new(&paint.bundle, "unit"),
+            offset: Slot::new(&paint.bundle, "offset"),
+            clip: Slot::new(&paint.bundle, "clip"),
+            lists: Lists::new(still.clone(), files, corners, slots).map_err(|e| e.to_string())?,
+            eye: still.eye(),
+            still,
+            materials,
+            blocks,
+            sky,
+            indices: lists,
+            now: None,
+            before: Default::default(),
+            last: None,
+            speed: [0.; 3],
+            choice: Choice::default(),
+            missed: 0,
+            paint,
+            _patcher: patcher,
+            _vram: vram,
+            _main: main,
+        })
+    }
+    /// Chooses what the camera of `shot` sees, `dt` seconds after the last one. `wait` for a picture that has to be right.
+    pub fn look(&mut self, shot: &Shot, dt: f32, wait: bool) -> Result<(), String> {
+        let eye = shot.eye;
+        // A jump is no speed.
+        let step = self.last.replace(eye).map(|last| sub(eye, last)).filter(|d| dt > 0. && length(*d) < 3.);
+        self.speed = step.map_or([0.; 3], |d| std::array::from_fn(|k| self.speed[k] + (d[k] / dt - self.speed[k]) * (4. * dt).min(1.)));
+        self.before.rotate_right(1);
+        self.before[0] = self.now.as_ref().map(|(list, _)| list.clone());
+        let around = self.still.around(eye, self.speed);
+        let keys: Vec<Key> = around.iter().take(SLOTS - self.before.len() - 1).map(|(row, _)| (*row, 0)).collect();
+        self.lists.want(&keys)?;
+        let mut fresh = self.lists.get(keys[0]);
+        while wait && fresh.is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            self.lists.want(&keys)?;
+            fresh = self.lists.get(keys[0]);
+        }
+        if let Some(list) = fresh {
+            self.now = Some((list, eye));
+        } else if self.now.as_ref().is_some_and(|(_, at)| length(sub(eye, *at)) > 1.5 * self.still.square()) {
+            self.now = None;
+        }
+        let tan = shot.tan(SCREEN[0] / SCREEN[1]);
+        let planes = shot.planes(tan);
+        if let Some((list, _)) = &self.now {
+            self.still.pick(list, &planes, eye, &mut self.choice);
+        } else {
+            self.missed += 1;
+            self.still.stand(&mut self.eye, eye);
+            self.still.choose(&self.eye, &View { planes: &planes, radians: 2. * tan[1] / SCREEN[1], budget: BUDGET, without: &[] }, &mut self.choice);
+        }
+        Ok(())
+    }
+    /// Draws what `look` chose, inside a scene of the caller's.
+    pub unsafe fn draw(&mut self, app: &App) -> Result<(), String> {
+        let ctx = g::vita2d_get_context();
+        let [w, h] = SCREEN.map(|n| n * 0.5);
+        g::sceGxmSetViewport(ctx, w, w, h, -h, 0.5, 0.5);
+        g::sceGxmSetFrontPolygonMode(ctx, g::SceGxmPolygonMode_SCE_GXM_POLYGON_MODE_TRIANGLE_FILL);
+        // A sheet that is seen from both sides is there twice.
+        g::sceGxmSetCullMode(ctx, g::SceGxmCullMode_SCE_GXM_CULL_CW);
+        let (p, shot) = (&mut self.paint, &app.shot);
+        let tan = shot.tan(SCREEN[0] / SCREEN[1]);
+        p.frame();
+        for (name, value) in app.params() {
+            p.set(name, value);
+        }
+        let list = self.now.as_ref().map(|(list, _)| self.indices[list.slot]);
+        let (mut material, mut block) = (None, None);
+        for d in &self.choice.draws {
+            let (b, [vertices, indices]) = (&self.still.blocks[d.block as usize], self.blocks[d.block as usize]);
+            let mesh = Mesh { vertices, indices: list.unwrap_or(indices).add(d.first as usize * 2), count: d.count };
+            // Runs of one block share all but their indices.
+            if block == Some(d.block) {
+                p.more(&mesh)?;
+                continue;
+            }
+            block = Some(d.block);
+            self.unit.put(&mut p.values, [b.unit]);
+            self.offset.put(&mut p.values, sub(b.origin, shot.eye));
+            self.clip.put(&mut p.values, shot.matrix(tan, b.origin, b.unit));
+            let (program, map) = &self.materials[b.material as usize];
+            if material.replace(b.material) != Some(b.material) {
+                p.begin(*program, map.as_ref())?;
+            }
+            p.draw(*program, &mesh)?;
+        }
+        g::sceGxmSetCullMode(ctx, g::SceGxmCullMode_SCE_GXM_CULL_NONE);
+        // The dome sits before the far plane, by more than rounding.
+        let mut clip = shot.matrix(tan, shot.eye, 1.);
+        for k in 0..4 {
+            clip[8 + k] = clip[12 + k] * 0.999;
+        }
+        self.clip.put(&mut p.values, clip);
+        p.begin(self.sky.0, None)?;
+        p.draw(self.sky.0, &self.sky.1)?;
+        // What libvita2d expects of the depth.
+        g::sceGxmSetFrontDepthFunc(ctx, g::SceGxmDepthFunc_SCE_GXM_DEPTH_FUNC_ALWAYS);
+        g::sceGxmSetFrontDepthWriteEnable(ctx, g::SceGxmDepthWriteMode_SCE_GXM_DEPTH_WRITE_DISABLED);
+        Ok(())
+    }
+    /// Whether this picture is of a list.
+    pub fn listed(&self) -> bool {
+        self.now.is_some()
+    }
+}

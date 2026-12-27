@@ -59,6 +59,8 @@ function losses(plan: Plan, data: ArrayBufferLike, radians: number) {
 }
 
 export function fit(plan: Plan, data: ArrayBufferLike, room: Room): Fitted {
+  // It may come from a file that nobody checked.
+  if (!(room.radians > 0 && room.vertex > 0 && room.index > 0 && room.light?.length)) throw new Error("fit: a room says its geometry, vertex, index, radians and light");
   const lost = losses(plan, data, room.radians), mark = plan.surfaces.map((s) => new Uint8Array(s.vertices)), surfaces = plan.surfaces.map((s, i) => {
     const runs = view<Uint32Array>(data, s.runs), index = view<Uint32Array>(data, s.index), links = linksOf(runs, s.groups.count / GROUP), loss = lost(s), into: number[][] = Array.from(loss, () => []), made: number[][] = Array.from(loss, () => []), seen = mark[i];
     for (let r = 0; r < runs.length; r += RUN) { if (runs[r + 2] !== NONE) made[runs[r + 2]].push(r); if (runs[r + 3] !== NONE) into[runs[r + 3]].push(r); }
