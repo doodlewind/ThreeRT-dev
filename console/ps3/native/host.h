@@ -21,6 +21,7 @@ static inline u64 host_ticks(void) {
   return t;
 }
 extern u64 host_tick_rate;
+u32 host_memory_left(void);               // bytes of main memory that no one has taken yet
 static inline double host_seconds(u64 ticks) { return (double)ticks / (double)host_tick_rate; }
 static inline float host_ms(u64 ticks) { return (float)(ticks * 1000) / (float)host_tick_rate; }
 

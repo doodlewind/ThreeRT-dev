@@ -8,6 +8,7 @@ draw it is the app's: a `Dress`, asked surface by surface.
 
 Fit the scene to the console first (packages/three/src/prepare/fit-file.ts).
 """
+import heapq
 import json
 import multiprocessing as mp
 from pathlib import Path
@@ -17,7 +18,7 @@ import numpy as np
 
 import scenepack as sp
 
-PIXEL = 0.00127                     # one at a metre: 49 degrees over 720 lines
+PIXEL = 0.00127                     # one at a metre: 49 degrees over 720 lines. A share says itself how small an error it is for
 NONE = 0xFFFFFFFF
 KINDS = {"f32": "<f4", "u32": "<u4", "i32": "<i4", "u16": "<u2", "i16": "<i2", "u8": "u1"}
 UNIT = 2.0 ** -11                   # metres a step of a place where 64 of them suffice, twice as much for twice as far
@@ -102,22 +103,53 @@ def pieces(triangles, places):
 
 
 def blocks(runs, places):
-    """Lists of runs that share vertices: neighbours, of all levels. runs: triangles of each."""
+    """Lists of runs that share vertices: neighbours, of all levels. runs: triangles of each. A block grows by the run
+    that has the most of its vertices in there already, and by what is next to it once nothing touches it."""
+    count = len(runs)
+    own = [np.unique(t) for t in runs]
+    size = np.array([len(o) for o in own])
     low = np.array([places[t].min((0, 1)) for t in runs])
     high = np.array([places[t].max((0, 1)) for t in runs])
-    cell = np.floor(((low + high) / 2 - low.min(0)) / CELL).astype("i8").clip(0, 4095)
-    mark, now, have, lo, hi, out = np.full(len(places), -1), [], 0, None, None, []
-    for i in np.lexsort((np.arange(len(runs)), morton(cell))):
-        own = np.unique(runs[i])
-        new = int((mark[own] != len(out)).sum())
-        a, b = (low[i], high[i]) if lo is None else (np.minimum(lo, low[i]), np.maximum(hi, high[i]))
-        if now and (have + new > MOST or (b - a).max() > max(60000 * UNIT, (high[i] - low[i]).max())):
-            out.append(now)
-            now, have, new, a, b = [], 0, len(own), low[i], high[i]
-        mark[own] = len(out)
-        now.append(i)
-        have, lo, hi = have + new, a, b
-    return out + [now] if now else out
+    middle, wide = (low + high) / 2, (high - low).max(1)
+    around = np.lexsort((np.arange(count), morton(np.floor((middle - low.min(0)) / CELL).astype("i8").clip(0, 4095))))
+    # The runs of each vertex.
+    points, of = np.concatenate(own), np.repeat(np.arange(count), size)
+    rank = np.argsort(points, kind="stable")
+    of, first = of[rank], np.searchsorted(points[rank], np.arange(len(places) + 1))
+    left, mark, shared, out, at = np.ones(count, bool), np.full(len(places), -1), np.zeros(count, "i8"), [], 0
+    while True:
+        while at < count and not left[around[at]]:
+            at += 1
+        if at == count:
+            return out
+        now, have, heap, touched, one = [], 0, [], [], around[at]
+        lo, hi = low[one], high[one]
+        fits = lambda r: (have + size[r] - shared[r] <= MOST
+                          and (np.maximum(hi, high[r]) - np.minimum(lo, low[r])).max() <= max(60000 * UNIT, wide[r]))
+        while one is not None:
+            left[one] = False
+            now.append(one)
+            lo, hi = np.minimum(lo, low[one]), np.maximum(hi, high[one])
+            new = own[one][mark[own[one]] != len(out)]
+            mark[new] = len(out)
+            have += len(new)
+            met = np.concatenate([of[first[v]: first[v + 1]] for v in new] or [np.zeros(0, "i8")])
+            met, times = np.unique(met[left[met]], return_counts=True)
+            shared[met] += times
+            touched.append(met)
+            for r in met:
+                heapq.heappush(heap, (-shared[r] / size[r], int(size[r]), int(r)))
+            one = None
+            while heap and one is None:
+                worth, _, r = heapq.heappop(heap)
+                if left[r] and -worth == shared[r] / size[r] and fits(r):
+                    one = r
+            if one is None:
+                near = [r for r in around[at: at + 64] if left[r] and abs(middle[r] - (lo + hi) / 2).max() < 2 * CELL and fits(r)]
+                one = near[0] if near else None
+        for met in touched:
+            shared[met] = 0
+        out.append(now)
 
 
 def order(count, triangles):
@@ -211,7 +243,7 @@ def build(pack, scene, dress, workers=10):
                 made.append(a[r])
                 into.append(b[r])
                 counts += [0, len(idx) // 3, int(idx.max()) + 1 - low]
-    pack.detail(np.concatenate(boxes), np.concatenate(reach) / PIXEL, made, into, np.concatenate(links))
+    pack.detail(np.concatenate(boxes), np.concatenate(reach) / scene.plan.get("radians", PIXEL), made, into, np.concatenate(links))
     print(f"runs: {len(of)} parts in {len(jobs)} blocks, {counts[0]} vertices for {sum(len(g['v']['position']) for g in state['surfaces'])},",
           f"{counts[1]} triangles on all levels, {counts[2] // max(1, len(of))} places for one part, {base} groups", flush=True)
     return np.array(of)

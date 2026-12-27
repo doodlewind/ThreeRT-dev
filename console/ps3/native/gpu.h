@@ -112,15 +112,19 @@ void gpu_read_display(host_shot *shot);
 #define GPU_METHOD(method, count) (((u32)(count) << 18) | (method))
 #define GPU_METHOD_NI(method, count) (GPU_METHOD(method, count) | 0x40000000u)
 enum {
-  NV_VERTEX_CACHE_INVALIDATE = 0x1714, NV_VERTEX_BASE_OFFSET = 0x1738,
+  NV_VERTEX_ADDRESS = 0x1680, NV_VERTEX_FORMAT = 0x1740, NV_VERTEX_CACHE_INVALIDATE = 0x1714, NV_VERTEX_BASE_OFFSET = 0x1738,
   NV_INDEX_ADDRESS = 0x181c, NV_BEGIN_END = 0x1808, NV_DRAW_INDEXED = 0x1824,
 };
 enum { VTX_S16N = 1, VTX_F32 = 2, VTX_F16 = 3, VTX_U8N = 4, VTX_S16 = 5, VTX_CMP = 6, VTX_U8 = 7 };
 
-// `base` is a byte offset added to every vertex array.
-static inline u32 *gpu_emit_vertices(u32 *p, u32 base) {
-  *p++ = GPU_METHOD(NV_VERTEX_BASE_OFFSET, 1);
-  *p++ = base;
+// Where an attribute is read from; gpu_attribute_format says how it lies there.
+static inline u32 *gpu_emit_attribute(u32 *p, int index, u32 offset, u8 location) {
+  *p++ = GPU_METHOD(NV_VERTEX_ADDRESS + index * 4, 1);
+  *p++ = (u32)location << 31 | offset;
+  return p;
+}
+// What was fetched under the same numbers is of other vertices.
+static inline u32 *gpu_emit_invalidate(u32 *p) {
   *p++ = GPU_METHOD(NV_VERTEX_CACHE_INVALIDATE, 1);
   *p++ = 0;
   return p;
@@ -138,6 +142,7 @@ static inline u32 *gpu_emit_indexed(u32 *p, u32 first, u32 count) {
   return p;
 }
 void gpu_index_buffer(u32 offset, u8 location);
+void gpu_attribute_format(int index, u8 stride, u8 size, u8 type);
 void gpu_attribute(int index, u32 offset, u8 stride, u8 size, u8 type, u8 location);
 void gpu_attributes_off(u32 mask);
 #endif
