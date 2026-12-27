@@ -472,7 +472,8 @@ static draw *add(list *l, u32 pass, float distance, u32 part, u32 node, u32 ligh
   // Near to far in steps of half an octave, by material inside a step.
   v.f = distance + 1;
   u32 step = pass == 1 ? (v.u >> 22) - 254 : 0;
-  if (step > 15) step = 15;
+  if (step > 14) step = 14;
+  if (pass == 1 && parts[part].under >= PACK_BURIED) step = 15;
   if (pass == 3) far = 0x7fff - far;              // blended parts from the back
   draw *d = &l->d[l->count++];
   d->key = pass << 30 | step << 26 | m << 20 | light << 18 | far;
@@ -680,7 +681,7 @@ static void draw_list(list *l, const camera *c, int pass, u32 first, u32 last) {
       which = PACK_FORWARD + lit;
       if (!mirrored && linked[p->material].v[PACK_MATTE + lit]) which = PACK_MATTE + lit;
       int far = d->lights ? PACK_FAR_LIT : PACK_FAR;
-      if (level >= PACK_FAR_LEVEL && linked[p->material].v[far]) which = far;
+      if ((level >= PACK_FAR_LEVEL || p->under >= PACK_BURIED) && linked[p->material].v[far]) which = far;
     }
     if (pass == PACK_MIRROR && d->lights && linked[p->material].v[PACK_MIRROR_LIT]) which = PACK_MIRROR_LIT;
     const program *v = linked[p->material].v[which], *f = linked[p->material].f[which];

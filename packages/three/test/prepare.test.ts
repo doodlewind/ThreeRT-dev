@@ -10,6 +10,7 @@ import { decide, GROUP, linksOf, NONE, RUN } from "../src/prepare/runs.ts";
 import { between, StillLight } from "../src/prepare/still-light.ts";
 import { gaps } from "../src/prepare/gap.ts";
 import { tracer, tree } from "../src/prepare/trace.ts";
+import { shares, under } from "../src/prepare/under.ts";
 
 type Shape = { position: Float32Array; index: ArrayLike<number>; runs: Uint32Array; groups: Float32Array };
 /** The triangles that a renderer draws from an eye, and how many of them. */
@@ -235,6 +236,7 @@ test("a scene is prepared from its objects and what is said of them", async (t) 
     assert(whole.plan.loss < 1e-6);
     assert(small.plan.loss > whole.plan.loss);
     assert.equal(small.plan.surfaces.length, plan.surfaces.length);
+    for (const s of small.plan.surfaces) assert.equal(s.under!.count, s.runs.count / RUN);
   });
   await t.test("the table knows a wall", () => {
     const { table, codes, size: [wide], from, square } = plan.sight, rows = view<Uint32Array>(data, table), bytes = view<Uint8Array>(data, codes), row = rows[Math.floor((0 - from[0]) / square) + Math.floor((6 - from[1]) / square) * wide];
@@ -242,6 +244,26 @@ test("a scene is prepared from its objects and what is said of them", async (t) 
     const box = plan.surfaces.find((s) => s.key === "box")!;
     assert(Array.from({ length: box.runs.count / RUN }, (_, r) => bytes[(row - 1) * plan.runs + box.first + r] & 15).some(Boolean));
   });
+});
+
+test("what lies right under something else is told apart from what shows", async () => {
+  // Paving: stones of 0.96 m on a bed 3 cm below their tops, with joints between them. A table a metre high hides nothing for good.
+  const soup: number[] = [], part: number[] = [], quad = (x0: number, z0: number, x1: number, z1: number, y: number, of: number) => {
+    soup.push(x0, y, z0, x1, y, z1, x1, y, z0, x0, y, z0, x0, y, z1, x1, y, z1);
+    part.push(of, of);
+  };
+  quad(-10, -10, 10, 10, 0, 0);
+  for (let i = -10; i < 10; i++) for (let j = -10; j < 10; j++) quad(i + 0.02, j + 0.02, i + 0.98, j + 0.98, 0.03, 1);
+  quad(-4, -4, 4, 4, 1, 2);
+  const look = under({ tree: tree(Float32Array.from(soup), Uint32Array.from(part)), runs: 5, eyes: Float32Array.from([-9, 1.7, 0, 9, 1.7, 1, 0, 1.7, 9]) }), counts = new Float64Array(10);
+  for (let e = 0; e < 3; e++) look(e).forEach((n, i) => { counts[i] += n; });
+  // Run 3 stands for the bed and the stones, 4 for run 3.
+  const [bed, stones, table, both, all] = shares(counts, Int32Array.of(-1, -1, -1, 0, 1), Int32Array.of(0, 0, -1, 1, -1), Uint32Array.of(0, 1));
+  assert(bed > 230, String(bed));
+  assert.equal(stones, 0);
+  assert.equal(table, 0);
+  assert(both > 100 && both < 150, String(both));
+  assert.equal(all, both);
 });
 
 test("the light of a moment is what each share is worth then", () => {

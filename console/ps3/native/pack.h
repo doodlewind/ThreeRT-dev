@@ -4,7 +4,7 @@
 #define THREERT_PACK_H
 #include <stdint.h>
 
-#define PACK_MAGIC 0x52504b37u   // RPK7
+#define PACK_MAGIC 0x52504b38u   // RPK8
 enum {
   PACK_TEXTURES = 0x54455853,   // TEXS pack_texture[]
   PACK_TEXELS = 0x5445584c,     // TEXL, video memory
@@ -46,6 +46,8 @@ typedef struct pack_texture {
 // name cheaper programs for level PACK_FAR_LEVEL on: FAR without local lights,
 // FAR_LIT with up to three. MIRROR_LIT is to MIRROR what FAR_LIT is to FAR.
 // The MATTE ones take the place of the first three in a frame without a mirror.
+// A part that something hides for the most (`under`, PACK_BURIED) comes after the others and is drawn as from afar: the
+// RSX would shade all of it, for the little that shows between what lies on top.
 enum { PACK_FORWARD, PACK_FORWARD_1, PACK_FORWARD_3, PACK_MATTE, PACK_MATTE_1, PACK_MATTE_3, PACK_FAR, PACK_FAR_LIT, PACK_MIRROR, PACK_MIRROR_LIT, PACK_DEPTH, PACK_PASSES };
 enum {
   PACK_TWO_SIDED = 1, PACK_BLEND = 2, PACK_ADD = 4, PACK_NO_DEPTH_WRITE = 8,
@@ -66,13 +68,14 @@ typedef struct pack_material {
 typedef struct pack_attribute { uint8_t index, offset, size, type; } pack_attribute;
 typedef struct pack_layout { uint32_t count, stride; pack_attribute attribute[12]; } pack_layout;
 
-enum { PACK_LEVELS = 8, PACK_FAR_LEVEL = 4 };
+enum { PACK_LEVELS = 8, PACK_FAR_LEVEL = 4, PACK_BURIED = 192 };
 typedef struct pack_part {
   float center[3], unit;               // positions are origin + int16 * unit
   float half[3];                       // the box around it is center +- half
   float value[4];                      // the material's, in o[4]
   uint32_t material, vertices;         // byte offset into VERT
-  uint8_t light[4];                    // up to three local lights, strongest first; 255 for none
+  uint8_t light[3];                    // up to three local lights, strongest first; 255 for none
+  uint8_t under;                       // how much of it something right over it hides, 255 for all
   // Level i serves distances from 2^(i+1), level 0 everything nearer, in a
   // picture of 720 lines or more that is 49 degrees high. With another angle,
   // fewer lines or another `detail` in the view they change over elsewhere.

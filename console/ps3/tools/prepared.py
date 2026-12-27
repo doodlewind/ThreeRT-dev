@@ -75,9 +75,14 @@ class Dress:
         """May give corners vertices of their own: returns the columns and the triangles. As many columns as it likes."""
         return v, triangles
 
-    def write(self, surface, v):
-        """One block of vertices, that share what a part has: returns its four values, its lamps, the fourth number of
-        each place, and all vertices as bytes [n, stride]. The first six are filled in later."""
+    def lamps(self, surface, v, runs):
+        """Which lamps the pixels of each run work out by themselves: a tuple for each. A block has the same for all its
+        runs, so one that no lamp reaches never pays for those of its neighbours. runs: triangles of each."""
+        return [()] * len(runs)
+
+    def write(self, surface, v, lamps):
+        """One block of vertices, that share what a part has: returns its four values, the fourth number of each place,
+        and all vertices as bytes [n, stride]. The first six are filled in later."""
         raise NotImplementedError
 
 
@@ -160,7 +165,7 @@ def order(count, triangles):
 
 def shape(job):
     """One block: its vertices, and the parts that draw from them."""
-    surface, members = job
+    surface, lamps, members = job
     g = state["surfaces"][surface]
     v, record, dress = g["v"], g["record"], state["dress"]
     parts = [(r, piece) for r in members for piece in pieces(g["runs"][r], v["position"])]
@@ -172,7 +177,7 @@ def shape(job):
     origin = np.rint((lo + hi) / 2 / (64 * unit)) * 64 * unit
     q = np.rint((v["position"][ids] - origin) / unit).astype("i4")
     own = {k: a[ids] for k, a in v.items()}
-    value, lamps, w, raw = dress.write(record, own)
+    value, w, raw = dress.write(record, own, lamps)
     lists, at = [], 0
     for r, t in parts:
         t, at = back.reshape(-1, 3)[at: at + len(t)], at + len(t)
@@ -217,18 +222,23 @@ def build(pack, scene, dress, workers=10):
         v, t = both(v, t, sheet, runs, dress, record)
         n = len(state["surfaces"])
         state["surfaces"].append(dict(record=record, v=v, runs=t, material=material))
-        jobs += [(n, b) for b in blocks(t, v["position"])]
+        alike = {}
+        for r, lamps in enumerate(dress.lamps(record, v, t)):
+            alike.setdefault(lamps, []).append(r)
+        for lamps, some in alike.items():
+            jobs += [(n, lamps, [some[r] for r in b]) for b in blocks([t[r] for r in some], v["position"])]
         number = lambda g: np.where(g == NONE, -1, g + base)
-        which.append((n, record["first"], number(runs[:, 2]), number(runs[:, 3])))
+        under = scene.array(record["under"]) if "under" in record else np.zeros(len(runs), "u1")
+        which.append((n, record["first"], number(runs[:, 2]), number(runs[:, 3]), under))
         boxes.append(groups[:, :6])
         reach.append(groups[:, 6])
         links.append(upward(runs[:, 2], runs[:, 3], len(groups)) + base)
         base += len(groups)
     of, counts = [], np.zeros(3, "i8")
-    first = {n: (f, a, b) for n, f, a, b in which}
+    first = {n: rest for n, *rest in which}
     with mp.get_context("fork").Pool(workers) as pool:
         for n, lists, raw, unit, origin, value, lamps in pool.imap(shape, jobs, chunksize=4):
-            g, (run, a, b) = state["surfaces"][n], first[n]
+            g, (run, a, b, under) = state["surfaces"][n], first[n]
             at = pack.add_vertices(raw)
             counts += [len(raw) // dress.stride, 0, 0]
             for r, idx, records, lo, hi in lists:
@@ -238,14 +248,15 @@ def build(pack, scene, dress, workers=10):
                 low = int(idx.min()) & ~1
                 levels = [(pack.add_indices(idx - low), len(idx), pack.add_clusters(records))]
                 pack.part((lo + hi) / 2, unit, np.maximum((hi - lo) / 2, 1e-3), g["material"], at + low * dress.stride, levels,
-                          lights=lamps, value=value, origin=origin)
+                          lights=lamps, value=value, origin=origin, under=int(under[r]))
                 of.append(run + r)
                 made.append(a[r])
                 into.append(b[r])
                 counts += [0, len(idx) // 3, int(idx.max()) + 1 - low]
     pack.detail(np.concatenate(boxes), np.concatenate(reach) / scene.plan.get("radians", PIXEL), made, into, np.concatenate(links))
     print(f"runs: {len(of)} parts in {len(jobs)} blocks, {counts[0]} vertices for {sum(len(g['v']['position']) for g in state['surfaces'])},",
-          f"{counts[1]} triangles on all levels, {counts[2] // max(1, len(of))} places for one part, {base} groups", flush=True)
+          f"{counts[1]} triangles on all levels, {counts[2] // max(1, len(of))} places for one part, {base} groups;",
+          "parts by lamps", np.bincount([len(lamps) for _, lamps, some in jobs for _ in some]).tolist(), flush=True)
     return np.array(of)
 
 

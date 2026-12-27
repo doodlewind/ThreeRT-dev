@@ -33,6 +33,8 @@ export type SurfaceRecord = {
   runs: ArrayRef; boxes: ArrayRef;
   /** Seven numbers a group (GROUP in runs.ts): the box around what it replaces, and its error. */
   groups: ArrayRef;
+  /** Of each run: how much of it something right over it hides, 255 for all (under.ts). Files from before have none. */
+  under?: ArrayRef;
   /** Triangles of each cluster. */
   clusters: ArrayRef;
   /** Of each triangle: 1 if it is seen from its front alone, 3 if from behind too. For renderers that leave out backs. */

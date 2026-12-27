@@ -10,6 +10,7 @@ import type { Reduced, ReduceWork } from "./reduce.ts";
 import { GROUP, NONE, RUN, upward } from "./runs.ts";
 import { collect, CORNER, eyes, samples, type Scene } from "./scene.ts";
 import type { SeenWork } from "./seen.ts";
+import { shares, UNDER_EYES, type UnderWork } from "./under.ts";
 import { LEAST_EYES, MOST_EYES, SMALLEST, type SightWork } from "./sight.ts";
 import { all, share } from "./threads.ts";
 import { tree } from "./trace.ts";
@@ -113,6 +114,7 @@ export async function prepare(root: Object3D, { log = () => {}, cache }: Options
 
   const sight = await seenFrom(scene, surfaces.flatMap((s, i) => (reduced[i].runs.length ? [{ ...reduced[i], thin: s.thin }] : [])), runs, bytes);
   took(`what can be seen from ${sight.squares} squares: ${sight.views} of ${runs} runs from one on average, shadows of ${sight.shades}`);
+  for (const r of records) r.under = bytes.add(sight.under.slice(r.first, r.first + r.runs.count / RUN));
   const over = await breath(scene, work, channels, bytes);
   took("light in the air");
 
@@ -226,10 +228,14 @@ async function seenFrom({ within: { area: [x0, z0, x1, z1], floor, eyes: [low, h
   }
   const codes = new Uint8Array(jobs.length * runs), work: SightWork = { tree: tree(solid, owner), suns: suns.map((s) => s.towards), thin, from, into, order, jobs };
   await all<Uint8Array>("look", work, jobs.length, (job, row) => codes.set(row, job * runs));
+  // Eyes from squares all over the ground.
+  const many = Math.min(jobs.length, UNDER_EYES), eyes = new Float32Array(3 * many), counts = new Float64Array(2 * runs);
+  for (let k = 0; k < many; k++) eyes.set(jobs[Math.floor((k * jobs.length) / many)].subarray(0, 3), 3 * k);
+  await all<Uint32Array>("under", { tree: work.tree, runs, eyes } satisfies UnderWork, many, (_, got) => got.forEach((n, i) => { counts[i] += n; }));
   let views = 0, shades = 0;
   for (const c of codes) { if (c & 15) views++; if (c >> 4) shades++; }
   return {
-    squares: jobs.length, views: Math.round(views / jobs.length), shades: Math.round(shades / jobs.length),
+    under: shares(counts, from, into, order), squares: jobs.length, views: Math.round(views / jobs.length), shades: Math.round(shades / jobs.length),
     plan: { square: SQUARE, from: [x0, z0] as [number, number], size: [wide, deep] as [number, number], smallest: SMALLEST, table: bytes.add(table), codes: bytes.add(codes), ground: bytes.add(Float32Array.from(ground)) },
   };
 }

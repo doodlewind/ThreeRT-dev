@@ -7,7 +7,7 @@ import struct
 
 import numpy as np
 
-MAGIC = 0x52504B37
+MAGIC = 0x52504B38
 PAGE = 65536
 LEVELS = 8
 BONES = 60
@@ -203,11 +203,11 @@ class Pack:
         self.cluster_count += len(records) // 16
         return at
 
-    def part(self, center, unit, half, material, vertices, levels, lights=(), value=(0, 0, 0, 0), origin=None):
+    def part(self, center, unit, half, material, vertices, levels, lights=(), value=(0, 0, 0, 0), origin=None, under=0):
         """levels: (first, count) for distances of 0, 4, 8, 16...; the last one repeats.
         A third number is the first of the clusters its triangles are in. The places
         count from `origin`, or from the middle of the box."""
-        lights = (list(lights) + [255] * 4)[:4]
+        lights = [*(list(lights) + [255] * 3)[:3], under]
         levels = [(*level, 0xFFFFFFFF)[:3] for level in levels]
         levels += [levels[-1]] * (LEVELS - len(levels))
         self.parts.append(struct.pack(">3ff3f4f2I4B24I3f", *center, unit, *half, *value, material,
