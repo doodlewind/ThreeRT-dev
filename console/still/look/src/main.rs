@@ -99,7 +99,9 @@ struct View {
     without: Vec<usize>,
     #[serde(default)]
     mirror: bool,
-    radians: Option<f32>,
+    /// The least error that shows in it: that of all views if it says nothing, from the start of `main` on.
+    #[serde(default)]
+    radians: f32,
 }
 #[derive(Deserialize)]
 struct Views {
@@ -142,17 +144,32 @@ fn away([low, high]: &Around, eyes: &[Eye]) -> [f32; 2] {
     });
     eyes.iter().map(from).fold([f32::MAX; 2], |a, b| [a[0].min(b[0]), a[1].min(b[1])]).map(f32::sqrt)
 }
+/// How far a triangle is from an eye: its nearest place, and its farthest corner.
+fn reach([a, b, c]: [Vec3; 3], eye: Vec3) -> [f32; 2] {
+    let ([a, b, c], length) = ([a, b, c].map(|v| sub(v, eye)), |v: Vec3| dot(v, v).sqrt());
+    let edge = |a: Vec3, b: Vec3| { let d = sub(b, a); length(add(a, scale(d, (-dot(a, d) / dot(d, d).max(1e-12)).clamp(0.0, 1.0)))) };
+    let normal = cross(sub(b, a), sub(c, a));
+    // Right under its middle the plane is nearest, elsewhere an edge is.
+    let inside = [[a, b], [b, c], [c, a]].iter().all(|&[p, q]| dot(cross(p, q), normal) >= 0.0);
+    let near = if inside && dot(normal, normal) > 0.0 { dot(a, normal).abs() / length(normal) } else { edge(a, b).min(edge(b, c)).min(edge(c, a)) };
+    [near, length(a).max(length(b)).max(length(c))]
+}
 const NOBODY: usize = usize::MAX;
 /// A triangle near the eye may be off by so many times what the picture allows, if the other end of it is far enough away.
+/// Where a budget lets errors grow, this grows as much again: ruling out what is coarse asks for larger errors, and they
+/// rule out more.
 const REACH: f32 = 1.5;
 struct Scene {
     runs: Vec<Run>,
     groups: usize,
     thin: Vec<bool>,
     parts: Vec<Around>,
+    positions: Vec<f32>,
+    /// Three for each triangle.
+    corners: Vec<u32>,
 }
 
-fn load(plan: &Plan, data: &[u8]) -> (Scene, Vec<f32>, Vec<u32>) {
+fn load(plan: &Plan, data: &[u8]) -> Scene {
     let (mut positions, mut corners, mut runs, mut before) = (Vec::<f32>::new(), Vec::<u32>::new(), Vec::new(), 0);
     for (n, s) in plan.surfaces.iter().enumerate() {
         let (first, groups) = (positions.len() as u32 / 3, array::<f32>(data, &s.groups));
@@ -178,7 +195,7 @@ fn load(plan: &Plan, data: &[u8]) -> (Scene, Vec<f32>, Vec<u32>) {
             [edge(f32::min, f32::MAX), edge(f32::max, f32::MIN)]
         }));
     }
-    (Scene { runs, groups: before, thin: plan.surfaces.iter().map(|s| s.thin).collect(), parts }, positions, corners)
+    Scene { runs, groups: before, thin: plan.surfaces.iter().map(|s| s.thin).collect(), parts, positions, corners }
 }
 
 /// One picture's edges: normals that look inwards, from the eye.
@@ -222,14 +239,21 @@ impl Scene {
     fn parts(&self, r: &Run) -> &[Around] {
         &self.parts[r.parts..][..r.items.len().div_ceil(PART)]
     }
+    fn triangle(&self, t: u32) -> [Vec3; 3] {
+        [0, 1, 2].map(|k| { let v = self.corners[3 * t as usize + k] as usize * 3; [0, 1, 2].map(|a| self.positions[v + a]) })
+    }
     /// Groups with triangles so long that they are good enough at one end and stand in front of everything at the other. All
     /// that a group made goes together, and with it what was made of that: so no gap opens.
-    fn long(&self, spot: &Spot, radians: f32) -> Vec<bool> {
-        let mut not = vec![false; self.groups];
+    fn long(&self, spot: &Spot, radians: f32, pixel: f32) -> Vec<bool> {
+        let (mut not, more) = (vec![false; self.groups], REACH * radians / pixel);
         for (r, &[near, far]) in self.runs.iter().zip(&spot.away) {
-            let reaches = |[near, far]: [f32; 2]| far * radians >= r.error[0] && near * radians * REACH < r.error[0];
+            let reaches = |[near, far]: [f32; 2]| far * radians >= r.error[0] && near * radians * more < r.error[0];
             if r.group[0] != NOBODY && !not[r.group[0]] && reaches([near, far]) {
-                not[r.group[0]] = self.parts(r).iter().any(|some| reaches(away(some, &spot.eyes)));
+                // The box around triangles that are chosen together may have the eye in it, and none of them near.
+                let long = |some: Range<u32>| spot.eyes.iter().any(|e| {
+                    reaches(some.clone().map(|t| reach(self.triangle(t), e.at)).fold([f32::MAX, 0.0], |a, b| [a[0].min(b[0]), a[1].max(b[1])]))
+                });
+                not[r.group[0]] = self.parts(r).iter().zip(r.items.clone().step_by(PART)).any(|(some, first)| reaches(away(some, &spot.eyes)) && long(first..(first + PART as u32).min(r.items.end)));
             }
         }
         loop {
@@ -245,8 +269,8 @@ impl Scene {
         }
     }
     /// What is drawn with an error.
-    fn cut(&self, spot: &Spot, radians: f32, without: &[usize]) -> Vec<Part> {
-        let (mut out, not) = (Vec::new(), self.long(spot, radians));
+    fn cut(&self, spot: &Spot, radians: f32, pixel: f32, without: &[usize]) -> Vec<Part> {
+        let (mut out, not) = (Vec::new(), self.long(spot, radians, pixel));
         for (r, &[near, far]) in self.runs.iter().zip(&spot.away) {
             let Some(error) = r.within(&not) else { continue };
             let r = &Run { error: [error.start, error.end], items: r.items.clone(), ..*r };
@@ -269,7 +293,7 @@ impl Scene {
     }
     /// `mend`: a hole that shows the sky is seen sooner than a wall behind a wall. Whatever closes one is kept, too.
     fn look(&self, gpu: &Gpu, spot: &Spot, eyes: usize, radians: f32, view: &View, least: u32, mend: bool) -> Shown {
-        let parts = self.cut(spot, radians, &view.without);
+        let parts = self.cut(spot, radians, view.radians, &view.without);
         let counts = gpu.look(&spot.eyes[..eyes], &parts);
         let mut kept = vec![0u32; counts.len().div_ceil(32)];
         counts.iter().enumerate().filter(|(_, &c)| c >= least).for_each(|(t, _)| kept[t / 32] |= 1 << (t % 32));
@@ -283,9 +307,9 @@ impl Scene {
         Shown { most, triangles: runs.iter().map(|r| r.1.len()).sum(), runs }
     }
     /// The least step at which a picture keeps to its budget. `guess` is that of the place before.
-    fn search(&self, gpu: &Gpu, spot: &Spot, radians: f32, view: &View, least: u32, guess: usize) -> usize {
+    fn search(&self, gpu: &Gpu, spot: &Spot, view: &View, least: u32, guess: usize) -> usize {
         let few = FEW.min(spot.eyes.len());
-        let fits = |step: usize| self.look(gpu, spot, few, radians * stretch(step), view, least, false).most as f32 <= view.budget as f32 * LESS;
+        let fits = |step: usize| self.look(gpu, spot, few, view.radians * stretch(step), view, least, false).most as f32 <= view.budget as f32 * LESS;
         let (mut low, mut high, mut jump) = (0, STEPS, 1);
         // Out from the guess, then halfway between.
         if fits(guess) {
@@ -358,8 +382,9 @@ fn main() {
     let start = Instant::now();
     let plan: Plan = serde_json::from_slice(&fs::read(format!("{share}.json")).expect("the share")).expect("a prepared scene");
     let data = fs::read(format!("{share}.bin")).expect("the share");
-    let o: Views = serde_json::from_slice(&fs::read(views).expect("the views")).expect("views");
-    let (scene, positions, corners) = load(&plan, &data);
+    let mut o: Views = serde_json::from_slice(&fs::read(views).expect("the views")).expect("views");
+    o.views.iter_mut().filter(|v| v.radians == 0.0).for_each(|v| v.radians = o.radians);
+    let scene = load(&plan, &data);
     let sight = &plan.sight;
     let eyes: Vec<[f32; 3]> = bytemuck::cast_slice(&array::<f32>(&data, sight.eyes.as_ref().expect("a file that knows where cameras are: prepare the scene again"))).to_vec();
     let ground = Ground { sight, table: array(&data, &sight.table), heights: array(&data, &sight.ground) };
@@ -367,9 +392,8 @@ fn main() {
     let each = eyes.len() / ground.heights.len();
     // A pixel of the cube is no larger than one of the picture, in its middle.
     let side = ((2.0 / o.radians).ceil() as u32).next_multiple_of(256).clamp(256, 4096);
-    let gpu = Gpu::new(&positions, &corners, side, each);
-    println!("{} runs, {} triangles, {} places with {each} eyes, {side} pixels a side; {:.1} s", scene.runs.len(), corners.len() / 3, ground.heights.len(), start.elapsed().as_secs_f32());
-    drop((positions, corners));
+    let gpu = Gpu::new(&scene.positions, &scene.corners, side, each);
+    println!("{} runs, {} triangles, {} places with {each} eyes, {side} pixels a side; {:.1} s", scene.runs.len(), scene.corners.len() / 3, ground.heights.len(), start.elapsed().as_secs_f32());
 
     let spot = |i: usize, j: usize, view: &View| -> Spot {
         let row = ground.table[i + j * sight.size[0]] as usize - 1;
@@ -394,7 +418,7 @@ fn main() {
     let chosen: Vec<bool> = cells.iter().enumerate().map(|(n, &c)| n % every == 0 && near.is_none_or(|[x, z, far]: [f32; 3]| (middle(c)[0] - x).hypot(middle(c)[1] - z) < far)).collect();
 
     // How much of the cube a pixel of a picture is.
-    let least = |view: &View| (o.least * (view.radians.unwrap_or(o.radians) * side as f32 / 2.0).powi(2)).max(1.0) as u32;
+    let least = |view: &View| (o.least * (view.radians * side as f32 / 2.0).powi(2)).max(1.0) as u32;
     // How large an error each place needs for its budgets.
     let kinds = o.views.len();
     let mut steps = vec![[0usize; 1].repeat(kinds); cells.len()];
@@ -403,7 +427,7 @@ fn main() {
     let mut done = 0;
     for (n, &[i, j]) in cells.iter().enumerate().filter(|(n, _)| chosen[*n]) {
         for (k, view) in o.views.iter().enumerate() {
-            last[k] = if given.is_some() { 0 } else { scene.search(&gpu, &spot(i, j, view), view.radians.unwrap_or(o.radians), view, least(view), last[k]) };
+            last[k] = if given.is_some() { 0 } else { scene.search(&gpu, &spot(i, j, view), view, least(view), last[k]) };
             steps[n][k] = last[k];
         }
         done += 1;
@@ -420,7 +444,7 @@ fn main() {
     done = 0;
     for (n, &[i, j]) in cells.iter().enumerate() {
         for (k, view) in o.views.iter().enumerate() {
-            let (mut step, finest) = (smooth[n][k], view.radians.unwrap_or(o.radians) * given.unwrap_or(1.0));
+            let (mut step, finest) = (smooth[n][k], view.radians * given.unwrap_or(1.0));
             if chosen[n] {
                 let here = spot(i, j, view);
                 let mut shown = scene.look(&gpu, &here, each, finest * stretch(step), view, least(view), true);
@@ -452,7 +476,7 @@ fn main() {
     for (k, view) in o.views.iter().enumerate() {
         let some = |v: &[u32]| -> Vec<u32> { v.iter().skip(k).step_by(kinds).zip(&chosen).filter(|(_, c)| **c).map(|(v, _)| *v).collect() };
         let (all, one) = (some(&drawn), some(&most));
-        let mut off: Vec<f32> = radians.iter().skip(k).step_by(kinds).zip(&chosen).filter(|(_, c)| **c).map(|(r, _)| r / view.radians.unwrap_or(o.radians)).collect();
+        let mut off: Vec<f32> = radians.iter().skip(k).step_by(kinds).zip(&chosen).filter(|(_, c)| **c).map(|(r, _)| r / view.radians).collect();
         off.sort_by(f32::total_cmp);
         let mean = |v: &[u32]| v.iter().map(|&v| v as usize).sum::<usize>() / v.len().max(1);
         println!("{}: {} triangles around a place, {} in a picture, {} at most; error in pixels: {:.1} in the middle, {:.1} at most", view.name, mean(&all), mean(&one), one.iter().max().unwrap_or(&0), off[off.len() / 2], off[off.len() - 1]);
@@ -481,27 +505,40 @@ mod tests {
     use super::*;
     /// A floor in three levels, each of one row of triangles away from the eye: 40 of a metre, then 4 of ten, then one.
     fn floor() -> Scene {
-        let (mut runs, mut parts, mut items) = (Vec::new(), Vec::new(), 0);
+        let (mut runs, mut parts, mut items, mut positions) = (Vec::new(), Vec::new(), 0, Vec::new());
         for (group, error, count) in [([NOBODY, 0], [0.0, 0.05], 40), ([0, 1], [0.05, 0.2], 4), ([1, NOBODY], [0.2, f32::MAX], 1)] {
             let long = 40.0 / count as f32;
             runs.push(Run { surface: 0, error, group, low: [0.0; 3], high: [1.0, 0.0, 40.0], items: items..items + count, parts: parts.len() });
             let each: Vec<Around> = (0..count).map(|n| [[0.0, 0.0, n as f32 * long], [1.0, 0.0, (n + 1) as f32 * long]]).collect();
             parts.extend(each.chunks(PART).map(|some| [some[0][0], some[some.len() - 1][1]]));
+            each.iter().for_each(|[low, high]| positions.extend([*low, [1.0, 0.0, low[2]], [0.0, 0.0, high[2]]].concat()));
             items += count;
         }
-        Scene { runs, groups: 2, thin: vec![false], parts }
+        Scene { runs, groups: 2, thin: vec![false], parts, positions, corners: (0..3 * items).collect() }
     }
-    fn drawn(eye: Vec3, radians: f32) -> Vec<Range<u32>> {
+    fn drawn(eye: Vec3, radians: f32, pixel: f32) -> Vec<Range<u32>> {
         let (scene, eyes) = (floor(), vec![Eye { at: eye, above: None }]);
         let away = scene.runs.iter().map(|r| away(&[r.low, r.high], &eyes)).collect();
-        scene.cut(&Spot { eyes, frames: Vec::new(), away }, radians, &[]).into_iter().map(|p| p.items).collect()
+        scene.cut(&Spot { eyes, frames: Vec::new(), away }, radians, pixel, &[]).into_iter().map(|p| p.items).collect()
+    }
+    #[test]
+    fn a_triangle_is_as_near_as_its_nearest_place() {
+        let t = [[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [0.0, 0.0, 4.0]];
+        assert_eq!(reach(t, [1.0, 2.0, 1.0])[0], 2.0);
+        assert_eq!(reach(t, [2.0, 0.0, -3.0]), [3.0, 53f32.sqrt()]);
+        assert_eq!(reach(t, [-3.0, 4.0, 0.0])[0], 5.0);
+        // In the box around it, but not near.
+        assert!((reach(t, [4.0, 0.0, 4.0])[0] - 8f32.sqrt()).abs() < 1e-6);
     }
     #[test]
     fn a_long_triangle_that_is_too_coarse_where_it_is_near_is_not_drawn() {
         // The second level is good enough from 25 m on, but its triangles begin under the eye.
-        assert_eq!(drawn([0.5, 1.6, 0.0], 0.002), [0..40]);
+        assert_eq!(drawn([0.5, 1.6, 0.0], 0.002, 0.002), [0..40]);
         // From far away the same are fine.
-        assert_eq!(drawn([0.5, 1.6, -30.0], 0.002), [40..44]);
-        assert_eq!(drawn([0.5, 1.6, -200.0], 0.002), [44..45]);
+        assert_eq!(drawn([0.5, 1.6, -30.0], 0.002, 0.002), [40..44]);
+        assert_eq!(drawn([0.5, 1.6, -200.0], 0.002, 0.002), [44..45]);
+        // With errors twice as large for a budget's sake it has to be nearer to be ruled out, or nothing coarse would be left.
+        assert_eq!(drawn([0.5, 1.6, -5.0], 0.004, 0.004), [0..40]);
+        assert_eq!(drawn([0.5, 1.6, -5.0], 0.004, 0.002), [0..8, 40..44]);
     }
 }

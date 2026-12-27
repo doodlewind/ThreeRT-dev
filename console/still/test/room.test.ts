@@ -1,27 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { search, taken } from "../room.ts";
+import { larger, search } from "../room.ts";
 
 test("a device with time for all it has room for keeps it", () => {
   let asked = 0;
-  assert.equal(search((part) => (asked++, 0.7 * part)), 1);
+  assert.equal(search(() => (asked++, { loss: 0.3, larger: 0 })), 1);
   assert.equal(asked, 1);
 });
-test("one with less time gets a share that uses it", () => {
-  // Triangles grow more slowly than the bytes, and in steps.
-  for (const most of [1.2, 2.5, 9]) {
-    let last = 0, asked = 0;
-    const cost = (part: number) => (asked++, (last = Math.ceil(40 * most * Math.sqrt(part)) / 40)), part = search(cost);
-    assert.ok(cost(part) <= 1 && last > 0.85, `${most}: ${last} at ${part}`);
-    assert.ok(asked <= 9);
-  }
-  assert.throws(() => search(() => 2), /no share/);
+test("one with less time gets a share that costs least in all", () => {
+  // Little is lost at first, then what one sees. Errors grow with the triangles.
+  const cost = (dear: number) => (part: number) => ({ loss: dear * (1 / part - 1), larger: Math.max(0, 1.6 + Math.log2(part)) });
+  const [cheap, costly] = [0.3, 3].map((dear) => search(cost(dear)));
+  assert.ok(cheap! < 0.5 && cheap! > 0.2, `${cheap}`);
+  assert.equal(costly, 1);
 });
-test("the view that takes most of its budget counts, without the worst places", () => {
-  const most = new Uint32Array(200);
-  for (let place = 0; place < 100; place++) most.set(place < 97 ? [50, 40] : [500, 90], 2 * place);
-  assert.equal(taken(most, [{ budget: 100 }, { budget: 50 }]), 0.8);
-  assert.equal(taken(most, [{ budget: 100 }, { budget: 5, mirror: true }]), 0.5);
-  // A place that nobody looked at says nothing.
-  assert.equal(taken(new Uint32Array([0, 0, 30, 60]), [{ budget: 100 }, { budget: 100 }]), 0.6);
+test("errors are those of the views that the eye has, where anything is seen", () => {
+  const most = new Uint32Array([9, 9, 9, 9, 0, 0]), radians = new Float32Array([0.002, 0.5, 0.008, 0.5, 9, 9]);
+  assert.ok(Math.abs(larger(radians, most, [{ budget: 10 }, { budget: 5, mirror: true }], 0.002) - 1) < 1e-5);
+  assert.ok(Math.abs(larger(radians, most, [{ budget: 10, radians: 0.001 }, { budget: 5, mirror: true }], 0.002) - 2) < 1e-5);
 });
