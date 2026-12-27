@@ -11,6 +11,7 @@ import { decide, GROUP, linksOf, NONE, RUN } from "../src/prepare/runs.ts";
 import { between, StillLight } from "../src/prepare/still-light.ts";
 import { gaps } from "../src/prepare/gap.ts";
 import { tracer, tree } from "../src/prepare/trace.ts";
+import { shown } from "../src/prepare/shown.ts";
 import { shares, under } from "../src/prepare/under.ts";
 
 type Shape = { position: Float32Array; index: ArrayLike<number>; runs: Uint32Array; groups: Float32Array };
@@ -46,7 +47,7 @@ const standing = (corners: Float32Array) => tree(Float32Array.from({ length: cor
 const alone = (corners: Float32Array, side: (triangle: number) => number, crowd = false) => {
   const n = corners.length / 11;
   return reduce({
-    surfaces: [{ soup: shared(corners), corner: 0, importance: 1, crowd }], ids: shared(new Uint32Array(n)), seen: shared(Uint8Array.from({ length: n / 3 }, (_, t) => side(t))),
+    surfaces: [{ soup: shared(corners), corner: 0, importance: 1, crowd, thin: false }], ids: shared(new Uint32Array(n)), seen: shared(Uint8Array.from({ length: n / 3 }, (_, t) => side(t))),
     open: shared(new Float32Array(1).fill(2)), light: shared(new Uint8Array(1).fill(200)), channels: 1, weights: [0.04], tree: standing(corners), world: new T.Matrix4().elements, eye: 1.6,
   })(0);
 };
@@ -91,6 +92,23 @@ test("a wall of stones loses their sides once a joint is less than two pixels, a
   assert(far.front > near.front && far.front < 4.8 * 3.2 * 1.05, `${far.front} m² of front`);
   assert(far.through < 0.004, `${far.through} of all rays go through`);
   assert(far.triangles < 2 * many, `${far.triangles} triangles for ${many} stones`);
+});
+
+test("a level that lies behind what it stands for has the look of that", () => {
+  // Red stones in the light, two of them, and black mortar five centimetres behind them that has none.
+  const face = (x: number, y: number, z: number, w: number, h: number, red: number) => { const s = soup(new T.PlaneGeometry(w, h).translate(x, y, z)); for (let o = 0; o < s.length; o += 11) s.set([red, 0, 0], o + 6); return s; };
+  const wall = joined([face(-0.5, 0, 0.05, 0.96, 1, 1), face(0.5, 0, 0.05, 0.96, 1, 0.25), face(0, 0, 0, 4, 1, 0)]), n = wall.length / 11, light = new Uint8Array(n).fill(200, 0, 12);
+  const front = shown(standing(wall), new T.Matrix4().elements, Uint32Array.from({ length: n }, (_, i) => i), new Uint8Array(n / 3).fill(1), light, 1);
+  const look = (x: number, z: number, error: number, red: number, bright: number) => { const to = { color: [red, 0, 0] as [number, number, number], light: Uint8Array.of(bright) }; front(Float32Array.of(x, 0, z), Float32Array.of(0, 0, 1), 0, error, to, wall, 0); return [to.color[0], to.light[0]]; };
+  assert.deepEqual(look(-0.5, 0, 0.1, 0, 0), [1, 200]);
+  // A finer level knows them apart: there the mortar is not seen, and nobody asks.
+  assert.deepEqual(look(-0.5, 0, 0.02, 0, 0), [0, 0]);
+  // Beside the stones it is what one sees.
+  assert.deepEqual(look(1.5, 0, 0.1, 0, 0), [0, 0]);
+  // A stone's own corner keeps its colour beside the next one, and gets the light of around it: most of that of the stones.
+  const [red, bright] = look(-0.03, 0.05, 0.1, 1, 90);
+  assert.equal(red, 1);
+  assert(bright > 170 && bright < 200, String(bright));
 });
 
 test("what lies open between things is no side of a joint", () => {

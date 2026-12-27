@@ -25,6 +25,7 @@ class Limits(NamedTuple):
 
     vertices: int = 65535           # of a block
     triangles: int = 1 << 30        # of a draw
+    levels: bool = False            # whether a block is of one level or so: what is far then needs nothing of what is near
 
 
 class Scene:
@@ -261,10 +262,15 @@ def gather(scene, dress, limits):
         number = lambda g: np.where(g == NONE, -1, g + base)
         under = scene.array(record["under"]) if "under" in record else np.zeros(len(runs), "u1")
         surfaces.append(dict(record=record, v=v, runs=t, material=material, first=record["first"], made=number(runs[:, 2]), into=number(runs[:, 3]), under=under))
-        alike = {}
+        alike, level = {}, np.zeros(len(runs), int)
+        if limits.levels:
+            # Until it is replaced, each is good for some distance: twice as far, another level.
+            # A row more for those that nothing replaces.
+            until = np.append(own[:, 6], np.inf)[np.where(runs[:, 3] == NONE, len(own), runs[:, 3])]
+            level = np.floor(np.log2(until.clip(1e-3, 1e6))).astype(int)
         for r, lamps in enumerate(dress.lamps(record, v, t)):
-            alike.setdefault(lamps, []).append(r)
-        for lamps, some in alike.items():
+            alike.setdefault((lamps, level[r]), []).append(r)
+        for (lamps, _), some in alike.items():
             jobs += [(n, lamps, [some[r] for r in b]) for b in blocks([t[r] for r in some], v["position"], limits)]
         groups.append(own)
         links.append(upward(runs[:, 2], runs[:, 3], len(own)) + base)

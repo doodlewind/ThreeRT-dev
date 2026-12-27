@@ -20,6 +20,8 @@ const ENOUGH = 0.6;
  *  middle length of an edge. Every group is simplified as far as that error lets it, not to a set count: what is flat
  *  goes at once, and what is fine does not spoil the error of its neighbours. */
 const GROWTH = 2.2, START = 0.04;
+/** Of a triangle whose sides meet at less than the root of this, two directions are too alike to tell how a texture goes on. */
+const SLIVER = 1e-4;
 /** Two ways to simplify a group: keeping the lines between materials, or crossing them at a price. */
 const WAYS: [number, ...string[]][] = [[1, "Prune"], [12, "Permissive", "Prune"]];
 /** Normals of a simpler mesh are taken from its own faces: those of the bevels and grooves that are gone would shade a
@@ -63,6 +65,10 @@ export type BuildOptions = {
   /** Lets groups that edge collapses cannot reduce (many small separate parts) be merged on a grid. It takes no heed of
    *  materials: only for meshes that have one. */
   sloppy?: boolean;
+  /** How much larger the error of each level is than that of the one before, 2.2 if not given. Groups keep their outer edges, so
+   *  a level is not as simple as its error would allow: with smaller steps there are half as many triangles at a large
+   *  error, for a quarter more on all levels and twice the time. */
+  growth?: number;
   /** The mesh is a crowd of small separate parts seen as one volume: leaves, needles, gravel, grass. Edge collapses
    *  would thin it out. Instead half of the parts go at each level and the rest grow by half in area. The number is the
    *  error of a part, as a share of its size; parts thinner than a fifth of the error, as twigs among leaves, are left
@@ -303,7 +309,8 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
     if (w.paint && mesh.paint) for (let c = 0; c < 4; c++) attributes[o++] = mesh.paint[s * 4 + c] / 255;
     if (extra) for (let c = 0; c < extra.size; c++) attributes[o++] = extra.data[s * extra.size + c];
   }
-  // The texture of each vertex, and of the input the largest triangle that each is a corner of.
+  // The texture of each vertex, and of the input the triangle that says most about how it goes on, of those that each is a
+  // corner of: the one that is widest where it is narrow. Along a sliver nobody can tell.
   let chart = extra && mesh.uv ? new Float32Array(n * 2) : undefined;
   const faces = new Int32Array(chart ? mesh.position.length / 3 : 0), sizes = new Float32Array(faces.length);
   if (chart) {
@@ -311,9 +318,43 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
     for (let t = 0; t < mesh.index.length; t += 3) {
       const [a, b, c] = [0, 1, 2].map(k => mesh.index[t + k] * 3), P = mesh.position, u = [0, 1, 2].map(k => P[b + k] - P[a + k]), v = [0, 1, 2].map(k => P[c + k] - P[a + k]);
       const twice = Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]);
-      for (let k = 0; k < 3; k++) { const i = mesh.index[t + k]; for (const j of [i, source[remap[i]]]) if (twice > sizes[j]) { sizes[j] = twice; faces[j] = t; } }
+      const narrow = twice / (Math.max(Math.hypot(u[0], u[1], u[2]), Math.hypot(v[0], v[1], v[2]), Math.hypot(u[0] - v[0], u[1] - v[1], u[2] - v[2])) || 1);
+      for (let k = 0; k < 3; k++) { const i = mesh.index[t + k]; for (const j of [i, source[remap[i]]]) if (narrow > sizes[j]) { sizes[j] = narrow; faces[j] = t; } }
     }
   }
+  /** What the attributes of these triangles cost. A stripe of another colour that goes is no dent, but an error as wide as
+   *  the stripe: where colours meet, they count as much as the smaller patch is wide, times how much they differ. What
+   *  hardly differs, as one stone from the next, keeps the weight it was given. And the borders of patches that count for
+   *  more than the error a level may have are lines, which `held` says of their corners: to move them costs too. */
+  const weigh = (index: Uint32Array, p: Float32Array, a: Float32Array, at: (corner: number) => number, limit: number, held: Uint8Array) => {
+    const out = weights.slice();
+    if (!extra?.hue) return out;
+    const from = width - extra.size, to = from + extra.hue, apart = (i: number, j: number) => { let d = 0; for (let c = from; c < to; c++) d = Math.max(d, Math.abs(a[i * width + c] - a[j * width + c])); return d; };
+    const long = (i: number, j: number) => Math.hypot(p[i * 3] - p[j * 3], p[i * 3 + 1] - p[j * 3 + 1], p[i * 3 + 2] - p[j * 3 + 2]);
+    const hues = new Map<string, number>(), hue = Array.from({ length: a.length / width }, (_, i) => { const key = Array.from(a.subarray(i * width + from, i * width + to), c => Math.round(Math.sqrt(Math.max(0, c)) * HUES)).join(); let h = hues.get(key); if (h === undefined) hues.set(key, h = hues.size); return h; });
+    // The area of each colour and the length of its borders. An edge along which a colour changes is as wide as it is long.
+    const area = new Float64Array(hues.size), line = new Float64Array(hues.size), open = new Map<string, [number, number]>(), borders: [number, number, number, number, number[]][] = [];
+    let sum = 0, all = 0;
+    for (let t = 0; t < index.length; t += 3) {
+      const third = triangleArea(p, index[t], index[t + 1], index[t + 2]) / 3;
+      for (let k = 0; k < 3; k++) {
+        const i = index[t + k], j = index[t + (k + 1) % 3], l = long(i, j), d = apart(i, j);
+        area[hue[i]] += third; sum += l * d * d * l; all += l * d;
+        const x = at(i), y = at(j), key = x < y ? `${x},${y}` : `${y},${x}`, other = open.get(key);
+        if (!other) { open.set(key, x < y ? [i, j] : [j, i]); continue; }
+        const [u, v] = x < y ? [i, j] : [j, i], off = Math.max(apart(u, other[0]), apart(v, other[1]));
+        open.delete(key);
+        if (hue[u] !== hue[other[0]]) { line[hue[u]] += l; line[hue[other[0]]] += l; borders.push([hue[u], hue[other[0]], l, off, [u, v, ...other]]); }
+      }
+    }
+    for (const [u, v, l, d, corners] of borders) {
+      const counts = Math.min(1, 1.5 * d) ** 2 * Math.min(2 * area[u] / line[u], 2 * area[v] / line[v]);
+      sum += l * counts; all += l * d;
+      if (counts > limit) for (const i of corners) held[i] |= PROTECT;
+    }
+    if (all) for (let c = from; c < to; c++) out[c] = Math.max(weights[c], sum / all);
+    return out;
+  };
   const index: number[] = [];
   const { id, count } = placeIds(position);
   let places = count, place = id, like = source, local = new Int32Array(n).fill(-1), closed = new Uint32Array(n), honest = new Uint8Array(n);
@@ -378,12 +419,11 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
     const t = faces[like[v]], P = mesh.position, U = mesh.uv!, [a, b, c] = [mesh.index[t], mesh.index[t + 1], mesh.index[t + 2]];
     const u = [0, 1, 2].map(k => P[b * 3 + k] - P[a * 3 + k]), w = [0, 1, 2].map(k => P[c * 3 + k] - P[a * 3 + k]);
     const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], area = Math.hypot(n[0], n[1], n[2]) || 1;
+    const dot = (x: number[], y: number[]) => x[0] * y[0] + x[1] * y[1] + x[2] * y[2], uu = dot(u, u), uw = dot(u, w), ww = dot(w, w), det = uu * ww - uw * uw;
     return {
-      area, way: n.map(x => x / area),
+      area, way: n.map(x => x / area), sliver: det <= SLIVER * uu * ww,
       at: (p: number) => {
-        const d = [0, 1, 2].map(k => position[p * 3 + k] - P[a * 3 + k]), dot = (x: number[], y: number[]) => x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
-        const uu = dot(u, u), uw = dot(u, w), ww = dot(w, w), du = dot(d, u), dw = dot(d, w), det = uu * ww - uw * uw, ok = det > 1e-3 * uu * ww;
-        const s = ok ? (ww * du - uw * dw) / det : 0, r = ok ? (uu * dw - uw * du) / det : 0;
+        const d = [0, 1, 2].map(k => position[p * 3 + k] - P[a * 3 + k]), du = dot(d, u), dw = dot(d, w), s = (ww * du - uw * dw) / det, r = (uu * dw - uw * du) / det;
         return [0, 1].map(k => U[a * 2 + k] + s * (U[b * 2 + k] - U[a * 2 + k]) + r * (U[c * 2 + k] - U[a * 2 + k]));
       },
     };
@@ -403,11 +443,11 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
         if (score > top) { top = score; one = w; its = o; }
       }
       best.push(one);
-      const along = its!.way[0] * way[0] + its!.way[1] * way[1] + its!.way[2] * way[2] + Math.min(0.02, its!.area);
+      const along = its!.way[0] * way[0] + its!.way[1] * way[1] + its!.way[2] * way[2] + Math.min(0.02, its!.area) - Number(its!.sliver);
       if (along > most) { most = along; from = its; }
     }
     // Where all three have the same map it is kept: on something round it does not go on in a straight line.
-    const on = [0, 1, 2].map(k => from!.at(best[k])), wide = Math.max(...[0, 1, 2].flatMap(k => [0, 1].map(c => Math.abs(on[k][c] - on[(k + 1) % 3][c]))));
+    const on = [0, 1, 2].map(k => from!.sliver ? [chart![best[k] * 2], chart![best[k] * 2 + 1]] : from!.at(best[k])), wide = Math.max(...[0, 1, 2].flatMap(k => [0, 1].map(c => Math.abs(on[k][c] - on[(k + 1) % 3][c]))));
     for (let k = 0; k < 3; k++) {
       const w = best[k], n = facing[k], fits = (v: number) => { const d = normal[v * 3] * n[0] + normal[v * 3 + 1] * n[1] + normal[v * 3 + 2] * n[2]; return d >= (honest[v] ? TRUE : ALIKE); };
       const off = Math.max(Math.abs(chart![w * 2] - on[k][0]), Math.abs(chart![w * 2 + 1] - on[k][1])), uv = off <= 0.02 + 0.25 * wide ? [chart![w * 2], chart![w * 2 + 1]] : on[k];
@@ -568,7 +608,8 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
           let got: Uint32Array = Uint32Array.from(triangles), e = 0;
           if (triangles.length) {
             const all = got;
-            [got, e] = Simplifier.simplifyWithAttributes(all, p1, 3, a1, width, weights, l1, 0, limit, ["ErrorAbsolute", ...WAYS[1].slice(1)]) as [Uint32Array, number];
+            const costs = weigh(all, p1, a1, o => corners[o].at, limit, l1);
+            [got, e] = Simplifier.simplifyWithAttributes(all, p1, 3, a1, width, costs, l1, 0, limit, ["ErrorAbsolute", ...WAYS[1].slice(1)]) as [Uint32Array, number];
             got = rejoin(all, got, at, l1);
           }
           if (got.length <= total * KEEP && (got.length || sets.length > 1)) {
@@ -592,8 +633,9 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
       }
       for (let bound = limit; !simple && bound > limit * 0.2; bound *= 0.5) {
         unfair = false;
+        const held = lock.slice(), costs = weigh(indices, lp, la, i => place[heads[i]], bound, held);
         for (const [strength, ...extra] of WAYS) {
-          const [got, e]: [Uint32Array, number] = Simplifier.simplifyWithAttributes(indices, lp, 3, la, width, weights.map(w => w * strength), lock, 0, bound, ["ErrorAbsolute", ...extra]);
+          const [got, e]: [Uint32Array, number] = Simplifier.simplifyWithAttributes(indices, lp, 3, la, width, costs.map(w => w * strength), held, 0, bound, ["ErrorAbsolute", ...extra]);
           offer(rejoin(indices, got, heads, lock), e);
         }
         if (!unfair) break;
@@ -653,7 +695,7 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
     }
     current = next;
     if (!progress && limit > radius * 8) break;
-    limit *= GROWTH;
+    limit *= options.growth ?? GROWTH;
   }
   for (const c of current) all.push(c);
   return { clusters: all, position, normal, uv: chart, source: like, frame: { lo, hi, center, radius, base } };

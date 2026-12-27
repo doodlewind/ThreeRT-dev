@@ -32,6 +32,7 @@ fn strip() -> Still {
         blocks: vec![Block { origin: [0.0; 3], unit: 1.0, material: 0, part: 0, vertices: 0, indices: 16, count: 1 }],
         stride: 16,
         parts: vec![16 + first * 2],
+        portions: false,
         radians: 0.001,
         seen: vec![u32::MAX, 1],
         runs,
@@ -202,7 +203,8 @@ fn a_list_has_the_triangles_that_show() {
     let (still, file) = listed();
     let (corners, mut out) = (numbered(&still), vec![0; still.longest()]);
     assert_eq!(out.len(), 13 * 3);
-    let list = still.unpack((1, 0), 5, &file[48..72], &corners, &mut out).unwrap();
+    let own = |block: u32| corners.get(block as usize).map(Vec::as_slice);
+    let list = still.unpack((1, 0), 5, &file[48..72], own, &mut out, 0).unwrap();
     assert_eq!((list.key, list.slot, list.triangles), ((1, 0), 5, 12));
     let mut wanted: Vec<u16> = (3 * 192..3 * 192 + 33).collect();
     wanted.extend([6, 7, 8]);
@@ -216,9 +218,9 @@ fn a_list_has_the_triangles_that_show() {
     still.pick(&list, &[[1.0, 0.0, 0.0, -5.0]], [0.0; 3], &mut choice);
     assert!(choice.draws.is_empty());
     // What is cut off or too long says so.
-    assert!(still.unpack((1, 0), 0, &file[48..70], &corners, &mut out).is_err());
-    assert!(still.unpack((1, 0), 0, &file[48..72], &corners, &mut out[..30]).is_err());
-    assert!(still.unpack((2, 0), 0, &file[48..72], &corners, &mut out).is_err());
+    assert!(still.unpack((1, 0), 0, &file[48..70], own, &mut out, 0).is_err());
+    assert!(still.unpack((1, 0), 0, &file[48..72], own, &mut out[..30], 0).is_err());
+    assert!(still.unpack((2, 0), 0, &file[48..72], own, &mut out, 0).is_err());
 }
 #[test]
 fn lists_come_in_the_order_they_are_wanted_and_go_when_nobody_has_them() {
@@ -257,4 +259,107 @@ fn lists_come_in_the_order_they_are_wanted_and_go_when_nobody_has_them() {
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
     panic!("a place that is not there went unnoticed");
+}
+
+/// A row of six blocks, each a portion of its own with three triangles, and a place in the middle of each. A place shows the
+/// block it is in and the next one, and in its mirror the block alone.
+fn row() -> (Still, Vec<u8>, Vec<u8>) {
+    let (mut still, mut file, mut told) = (strip(), Vec::new(), Vec::new());
+    (still.runs, still.groups, still.links, still.blocks, still.parts, still.portions) = Default::default();
+    still.portions = true;
+    for n in 0..6u32 {
+        let vertices = 32 + 16 * (n as usize % 3);
+        file.resize(n as usize * 4096, 0);
+        file.extend(vec![n as u8 + 1; vertices]);
+        file.extend((0..9u16).flat_map(|k| (k % (vertices as u16 / 16)).to_le_bytes()));
+        still.parts.push(vertices as u32 + 18);
+        still.blocks.push(Block { origin: [n as f32 * 4.0, 0.0, 0.0], unit: 1.0, material: 0, part: n, vertices: 0, indices: vertices as u32, count: vertices as u32 / 16 });
+        still.runs.push(Run { made: NONE, into: NONE, block: n, material: 0, first: 0, count: 9, center: [n as f32 * 4.0 + 2.0, 0.0, 0.0], half: [2.0; 3], under: 0, shown: 3 });
+    }
+    (still.from, still.size, still.table, still.seen) = ([0.0; 2], [6, 1], (1..7).collect(), vec![63; 6]);
+    still.views = vec!["view".into(), "mirror".into()];
+    for n in 0..6u32 {
+        let mut list = |runs: &[u32], masks: &[u8], triangles| {
+            still.entries.push(Entry { file: 0, at: told.len() as u32, runs: runs.len() as u32, bytes: runs.len() as u32 * 4 + masks.len() as u32, triangles });
+            told.extend(runs.iter().flat_map(|r| r.to_le_bytes()));
+            told.extend(masks);
+        };
+        if n < 5 { list(&[n, n + 1], &[0b111, 0b100], 4) } else { list(&[n], &[0b111], 3) }
+        list(&[n], &[0b010], 1);
+    }
+    assert!(still.check());
+    (still, file, told)
+}
+#[derive(Clone)]
+struct Room(Arc<std::sync::Mutex<[Vec<Vec<u8>>; 2]>>);
+impl Memory for Room {
+    fn vertices(&mut self, slot: usize, bytes: &[u8]) {
+        self.0.lock().unwrap()[0][slot] = bytes.to_vec();
+    }
+    fn indices(&mut self, slot: usize, indices: &[u16]) {
+        self.0.lock().unwrap()[1][slot] = indices.iter().map(|&i| i as u8).collect();
+    }
+}
+#[test]
+fn a_stream_has_what_shows_from_a_place_and_no_more_than_fits() {
+    let (still, file, told) = row();
+    assert_eq!((still.portion(), still.place(&[&[0, 1]]), still.place(&[&[1]])), (64, 24, 8));
+    assert_eq!((still.nearest([9.0, 0.0, 0.0]), still.nearest([-50.0, 0.0, 9.0]), still.nearest([50.0, 0.0, 0.0])), (2, 0, 5));
+    let (still, room) = (Arc::new(still), Room(Arc::new(std::sync::Mutex::new([vec![Vec::new(); 3], vec![Vec::new(); 2]]))));
+    let source = std::io::Cursor::new;
+    assert!(Stream::new(Arc::new(strip()), source(Vec::new()), vec![], &[&[0]], room.clone(), [1, 1]).is_err());
+    let stream = Stream::new(still.clone(), source(file), vec![source(told)], &[&[0, 1]], room.clone(), [3, 2]).unwrap();
+    let mut choice = Choice::default();
+    for n in [0usize, 1, 3, 5, 4, 0] {
+        let place = stream.place(&[(n, 0), ((n + 1) % 6, 0)], |_| None).unwrap();
+        assert_eq!(place.key, (n, 0));
+        still.pick(&place.lists[0], ALL, [0.0; 3], &mut choice);
+        let memory = room.0.lock().unwrap();
+        for d in &choice.draws {
+            // Its vertices are those of its block, and its indices stay among them.
+            let block = &still.blocks[d.block as usize];
+            let vertices = &memory[0][place.vertices(block.part).unwrap()];
+            assert_eq!(*vertices, vec![d.block as u8 + 1; block.count as usize * 16]);
+            assert!(memory[1][place.lists[0].slot][d.first as usize..][..d.count as usize].iter().all(|&i| (i as u32) < block.count));
+        }
+        assert_eq!(choice.draws.iter().map(|d| (d.block as usize, d.count)).collect::<Vec<_>>(), [(n, 9), (n + 1, 3)][..if n < 5 { 2 } else { 1 }]);
+        still.pick(&place.lists[1], ALL, [0.0; 3], &mut choice);
+        assert_eq!(choice.draws.iter().map(|d| (d.block as usize, d.count)).collect::<Vec<_>>(), [(n, 3)]);
+        // The second view's indices begin behind those of the first.
+        assert!(choice.draws[0].first >= place.lists[0].triangles * 3);
+    }
+    // One that is near will do while the wanted one is on its way.
+    let held = stream.place(&[(0, 0)], |_| None).unwrap();
+    let other = stream.place(&[(3, 0)], |k| Some(k.0 as f32)).unwrap();
+    assert!(other.key.0 == 0 || other.key.0 == 3);
+    drop((held, other));
+    assert!(stream.report().made >= 5);
+    // Two portions for a place that needs two, but somebody has another one that needs one of them.
+    let (still, file, told) = row();
+    let still = Arc::new(still);
+    let stream = Stream::new(still.clone(), source(file), vec![source(told)], &[&[0, 1]], room, [1, 1]).unwrap();
+    assert!(stream.place(&[(0, 0)], |_| None).is_err(), "two portions in the room of one");
+}
+
+/// A grey picture is measured as what it shows, whatever it was exposed with, and the next ones are as bright as wanted.
+#[test]
+fn a_picture_adapts_to_its_light() {
+    let like = Metering { grey: 0.1, least: 0.75, most: 3.0, brighten: 0.4, dim: 0.16 };
+    for late in [1, 2, 4] {
+        for (light, want) in [(0.1f32, 1.0f32), (0.06, 0.1 / 0.06), (0.004, 3.0), (2.0, 0.75)] {
+            let mut meter = Meter::new(like, late, |v| v * v / 0.4);
+            let mut shown = vec![meter.gain(); late];
+            let look = |gain: f32| ((light * gain * 0.4).sqrt().min(1.0) * 255.0).round() as u8;
+            for n in 0..240 {
+                meter.meter(1.0 / 60.0, (0..GLANCE[0] * GLANCE[1]).map(|_| look(shown[0])));
+                shown.rotate_left(1);
+                shown[late - 1] = meter.gain();
+                // It finds a new place at once, and stays.
+                assert!(n <= 3 * late || (meter.gain() / want).log2().abs() < 0.08, "{light} is shown at {} after {n}", meter.gain());
+            }
+            assert!((meter.gain() / want).log2().abs() < 0.08, "{light} is shown at {}, not {want}", meter.gain());
+        }
+    }
+    let seen: std::collections::HashSet<_> = (0..200).flat_map(|n| Meter::places([960, 544], n)).collect();
+    assert!(seen.iter().all(|p| p[0] < 960 && p[1] < 544) && seen.len() > 50_000);
 }

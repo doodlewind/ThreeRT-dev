@@ -5,6 +5,10 @@ that they can go to a GPU as they are. `<name>-lists0.bin` and so on say which t
 asked.
 All of it is little-endian.
 
+A device without room for all of it reads portions as the camera moves: `portion` is how large one may be. They are all in
+`<name>0.bin` then, each from a multiple of 4096 on, with the vertices of all its blocks before the indices, and hold what is
+near to each other and about as fine.
+
 A vertex is written after its layout: `{"words": 5, "attributes": {"position": {"word": 0, "format": "i16", "size": 3},
 ...}}`, as the materials of threert-vc4 have it (compiler/src/tsl.ts). What an attribute means is between the material and
 the app's `Dress`, that gives it a column of numbers. So a new material changes nothing here.
@@ -109,16 +113,40 @@ def listed(n):
     return mine[alive].astype("<u4").tobytes() + masks[np.repeat(alive, wide // 8)].tobytes(), int(alive.sum()), int(out.sum())
 
 
-def write(name, scene, dress, layout, limits=share.Limits(vertices=32768), shown=None, whole=True, workers=10, log=print):
+def around(surfaces, job, error):
+    """Where a block comes among others: with those as fine, and beside its neighbours."""
+    surface, _, members = job
+    g = surfaces[surface]
+    middle = np.mean([g["v"]["position"][g["runs"][r]].mean((0, 1)) for r in members], axis=0)
+    into = max(error[g["into"][r]] if g["into"][r] >= 0 else np.inf for r in members)
+    return min(int(np.floor(np.log2(max(into, 1e-3)))) if np.isfinite(into) else 99, 99), middle
+
+
+def write(name, scene, dress, layout, limits=share.Limits(vertices=32768), shown=None, whole=True, portion=None, workers=10, log=print):
     """Writes the files next to each other. Returns what they hold. `shown` says which triangles show from each place
     (share.Shown): there is a list for each then. Without `whole`, what shows from none is left out: only
-    for devices whose cameras never leave the places."""
+    for devices whose cameras never leave the places. `portion`: bytes to read at once."""
     surfaces, jobs, groups, links = share.gather(scene, dress, limits)
     state.update(surfaces=surfaces, dress=dress, layout=layout, limits=limits, error=groups[:, 6], shown=shown, used=shown and shown.used(), whole=whole)
     materials = sorted({g["material"] for g in surfaces})
     # By material, so that a renderer that goes through the runs in order changes them least.
     jobs.sort(key=lambda j: materials.index(surfaces[j[0]]["material"]))
-    files, blocks, runs, of, orders = [bytearray()], bytearray(), bytearray(), [], []
+    if portion:
+        places = [around(surfaces, j, groups[:, 6]) for j in jobs]
+        middle = np.array([m for _, m in places])
+        near = share.morton(((middle - middle.min(0)) / share.CELL).astype("i8").clip(0, 4095))
+        jobs = [jobs[n] for n in np.lexsort((near, [level for level, _ in places]))]
+    files, blocks, runs, of, orders = [], [], bytearray(), [], []
+    # Of the file or portion that is being filled: its vertices, and its indices with their blocks.
+    now, held = [bytearray(), bytearray()], []
+
+    def close():
+        for block, at in held:
+            blocks[block][-2] = len(now[0]) + at if portion else at
+        files.append(bytes(now[0] + now[1]))
+        now[:], held[:] = [bytearray(), bytearray()], []
+
+    room = min(portion or PART, PART)
     total = dict(vertices=0, triangles=0, blocks=0, runs=0)
     with mp.get_context("fork").Pool(workers) as pool:
         for made in pool.imap(shape, jobs, chunksize=4):
@@ -129,11 +157,16 @@ def write(name, scene, dress, layout, limits=share.Limits(vertices=32768), shown
             raw += bytes(-len(raw) % 16)
             indices += bytes(-len(indices) % 16)
             assert len(raw) + len(indices) <= PART
-            if len(files[-1]) + len(raw) + len(indices) > PART:
-                files.append(bytearray())
-            at = len(files[-1])
-            files[-1] += raw + indices
-            blocks += struct.pack("<4f5I", *origin, unit, materials.index(g["material"]), len(files) - 1, at, at + len(raw), count)
+            if held and len(now[0]) + len(now[1]) + len(raw) + len(indices) > room:
+                close()
+            at = len(now[0])
+            if portion:
+                held.append((len(blocks), len(now[1])))
+                now[1] += indices
+            else:
+                held.append((len(blocks), at + len(raw)))
+            now[0] += raw if portion else raw + indices
+            blocks.append([*origin, unit, materials.index(g["material"]), len(files), at, 0, count])
             for r, first, many, center, half, rows in lists:
                 group = lambda k: g[k][r] if g[k][r] >= 0 else NONE
                 runs += struct.pack("<5I6f2I", group("made"), group("into"), total["blocks"], first, many, *center, *half, int(g["under"][r]), len(rows))
@@ -142,6 +175,7 @@ def write(name, scene, dress, layout, limits=share.Limits(vertices=32768), shown
                 total["triangles"] += many // 3
             total["vertices"] += count
             total["blocks"] += 1
+    close()
     total["runs"] = len(of)
     of = np.array(of, "i8")
     # What shows from each place. A renderer reads the list of the one it is at.
@@ -164,16 +198,24 @@ def write(name, scene, dress, layout, limits=share.Limits(vertices=32768), shown
     table[rows] = np.arange(len(rows)) + 1
     m, sight = np.array(scene.plan["world"]).reshape(4, 4).T, scene.plan["sight"]
     with open(f"{name}.bin", "wb") as f:
-        f.write(struct.pack("<4sIfI", b"STL2", layout["words"] * 4, scene.plan.get("radians", share.PIXEL), len(materials)) + b"".join(map(text, materials)))
-        f.write(struct.pack(f"<{len(files) + 1}I", len(files), *map(len, files)))
-        f.write(struct.pack("<I", total["blocks"]) + blocks + struct.pack("<I", len(of)) + runs)
+        f.write(struct.pack("<4sIfI", b"STL3", layout["words"] * 4, scene.plan.get("radians", share.PIXEL), len(materials)) + b"".join(map(text, materials)))
+        f.write(struct.pack(f"<{len(files) + 2}I", int(portion is not None), len(files), *map(len, files)))
+        f.write(struct.pack("<I", len(blocks)) + b"".join(struct.pack("<4f5I", *b) for b in blocks) + struct.pack("<I", len(of)) + runs)
         f.write(struct.pack("<I", len(groups)) + groups.astype("<f4").tobytes() + struct.pack("<I", len(links)) + links.astype("<u4").tobytes())
         f.write(m[[0, 2]].astype("<f4").tobytes() + struct.pack("<3f2I", sight["square"], *sight["from"], *sight["size"]))
         f.write(struct.pack("<I", table.size) + table.tobytes() + struct.pack("<I", bits.size // 4) + bits.tobytes())
         f.write(struct.pack("<I", len(views)) + b"".join(map(text, views)) + struct.pack("<I", len(lists)) + np.array(lists, "<u4").tobytes())
+    total.update(files=len(files), bytes=sum(map(len, files)))
+    if portion:
+        # What each list needs of them.
+        block, size = np.frombuffer(bytes(runs), "<u4").reshape(-1, 13)[:, 2], np.array([len(f) for f in files])
+        part = np.array([b[5] for b in blocks])[block]
+        read = [np.frombuffer(told[file], "<u4", count, at) for file, at, count, _, _ in lists]
+        total.update(portions=int(size.max()), needs=[int(max((size[np.unique(part[r])].sum() for r in read[k:: len(views)]), default=0)) for k in range(len(views))])
+        files = [b"".join(f + bytes(-len(f) % 4096) for f in files)]
     for between, some in (("", files), ("-lists", told if shown else [])):
         for k, data in enumerate(some):
             Path(f"{name}{between}{k}.bin").write_bytes(data)
-    total.update(groups=len(groups), squares=len(rows), files=len(files), bytes=sum(map(len, files)), stride=layout["words"] * 4, materials=materials)
+    total.update(groups=len(groups), squares=len(rows), stride=layout["words"] * 4, materials=materials)
     log(total)
     return total

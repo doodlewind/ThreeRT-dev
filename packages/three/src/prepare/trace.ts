@@ -97,15 +97,15 @@ export function tree(corners: Float32Array, part: Uint32Array): Tree {
   return { nodes: kept, triangles, owner };
 }
 
-/** What a ray meets first within `limit`: how far away, the part (-1: nothing), whether its back, and the normal on the
- *  side the ray came from. */
-export type Hit = { distance: number; part: number; back: boolean; x: number; y: number; z: number };
+/** What a ray meets first within `limit`: how far away, the part (-1: nothing), whether its back, the normal on the side
+ *  the ray came from, and how much of the triangle's second and third corner there is at that place. */
+export type Hit = { distance: number; part: number; back: boolean; x: number; y: number; z: number; u: number; v: number };
 export type Tracer = (x: number, y: number, z: number, dx: number, dy: number, dz: number, limit?: number) => Hit;
 
 export function tracer({ nodes, triangles, owner }: Tree): Tracer {
   const box = new Float32Array(nodes), info = new Uint32Array(nodes), tri = new Float32Array(triangles), whose = new Uint32Array(owner);
   const stack = new Uint32Array(128), entry = new Float32Array(128);
-  const hit: Hit = { distance: Infinity, part: -1, back: false, x: 0, y: 0, z: 0 };
+  const hit: Hit = { distance: Infinity, part: -1, back: false, x: 0, y: 0, z: 0, u: 0, v: 0 };
   return (x, y, z, dx, dy, dz, limit = Infinity) => {
     const ix = 1 / dx, iy = 1 / dy, iz = 1 / dz;
     let best = limit, found = -1, top = 0, node = 0;
@@ -128,7 +128,7 @@ export function tracer({ nodes, triangles, owner }: Tree): Tracer {
           const qx = sy * az - sz * ay, qy = sz * ax - sx * az, qz = sx * ay - sy * ax, v = (dx * qx + dy * qy + dz * qz) * inv;
           if (v < 0 || u + v > 1) continue;
           const d = (bx * qx + by * qy + bz * qz) * inv;
-          if (d > 0 && d < best) { best = d; found = i; }
+          if (d > 0 && d < best) { best = d; found = i; hit.u = u; hit.v = v; }
         }
       } else {
         const a = enter(8 * first), b = enter(8 * first + 8), swap = b < a;

@@ -1,6 +1,6 @@
-//! `threert-look <share> <out> <views.json> [every=n] [near=x,z,metres]`: stands where a camera can be in a prepared scene,
-//! looks around with the GPU of this machine, and writes which triangles show from there. For devices that cannot leave out
-//! by themselves what is hidden: they draw a list for the place they are at, and nothing in it is in vain.
+//! `threert-look <share> <out> <views.json> [every=n] [near=x,z,metres] [at=pixels]`: stands where a camera can be in a
+//! prepared scene, looks around with the GPU of this machine, and writes which triangles show from there. For devices that
+//! cannot leave out by themselves what is hidden: they draw a list for the place they are at, and nothing in it is in vain.
 //!
 //! `share` is what fit-file.ts made for the device, without its ending. `views.json` says what pictures it draws there:
 //!
@@ -11,8 +11,12 @@
 //! ```
 //!
 //! `radians` is the least error that shows, `tan` half the picture's width and height at a metre, `budget` the most
-//! triangles one picture may draw, `without` the numbers of surfaces it leaves out. The rule for levels is the one of all
-//! devices (packages/three/src/prepare/runs.ts): where a budget is not enough, the error grows until it is.
+//! triangles one picture may draw, `without` the numbers of surfaces it leaves out. Where a budget is not enough, the
+//! error grows until it is. With `at` the error is given and no budget counts: that says what a picture costs.
+//!
+//! A renderer that chooses while it draws decides about whole groups, so that levels meet without a gap
+//! (packages/three/src/prepare/runs.ts), and what is far away stays fine because something in its group is near. A list
+//! goes by each few triangles on their own. Where two levels meet both are in it, and what of them is behind goes again.
 mod gpu;
 use gpu::{Eye, Gpu, Part};
 use serde::{Deserialize, Serialize};
@@ -44,6 +48,8 @@ const NONE: u32 = u32::MAX;
 /// Eyes that a budget is tried with. More of them see more: the rest of the way is guessed, then measured.
 const FEW: usize = 5;
 const LESS: f32 = 0.88;
+/// How much less of a hole counts than of a triangle.
+const HOLE: u32 = 4;
 /// Directions that a picture is taken in, and how far it looks down.
 const TURNS: usize = 16;
 const DOWN: f32 = 0.1;
@@ -112,57 +118,36 @@ fn array<T: bytemuck::Pod>(data: &[u8], r: &Ref) -> Vec<T> {
 
 struct Run {
     surface: usize,
-    made: u32,
-    into: u32,
+    /// The error that it has, and that of what replaces it.
+    error: [f32; 2],
     low: Vec3,
     high: Vec3,
     /// Its triangles, then once more, turned, those that are seen from behind too.
     items: Range<u32>,
+    /// The first of the boxes around each PART of them.
+    parts: usize,
 }
-struct Group {
-    low: Vec3,
-    high: Vec3,
-    error: f32,
+/// Triangles that are chosen together.
+const PART: usize = 8;
+type Around = [Vec3; 2];
+/// How far a box is from the nearest of some eyes: its nearest corner or side, and its farthest corner.
+fn away([low, high]: &Around, eyes: &[Eye]) -> [f32; 2] {
+    let from = |e: &Eye| (0..3).fold([0f32; 2], |[near, far], k| {
+        let (a, b) = (low[k] - e.at[k], e.at[k] - high[k]);
+        [near + a.max(b).max(0.0).powi(2), far + a.abs().max(b.abs()).powi(2)]
+    });
+    eyes.iter().map(from).fold([f32::MAX; 2], |a, b| [a[0].min(b[0]), a[1].min(b[1])]).map(f32::sqrt)
 }
 struct Scene {
     runs: Vec<Run>,
-    groups: Vec<Group>,
-    /// Pairs: the second stands on the first.
-    links: Vec<[u32; 2]>,
     thin: Vec<bool>,
-}
-
-/// Pairs in an order in which nothing is asked about before it is known.
-fn upward(runs: &[Run], count: usize) -> Vec<[u32; 2]> {
-    let mut pairs: Vec<[u32; 2]> = runs.iter().filter(|r| r.made != NONE && r.into != NONE).map(|r| [r.made, r.into]).collect();
-    pairs.sort_unstable();
-    pairs.dedup();
-    let (mut waits, mut next) = (vec![0u32; count], vec![Vec::new(); count]);
-    for &[a, b] in &pairs {
-        waits[b as usize] += 1;
-        next[a as usize].push(b);
-    }
-    let mut order: Vec<u32> = (0..count as u32).filter(|&g| waits[g as usize] == 0).collect();
-    let (mut place, mut at) = (vec![0; count], 0);
-    while at < order.len() {
-        place[order[at] as usize] = at;
-        for &g in &next[order[at] as usize] {
-            waits[g as usize] -= 1;
-            if waits[g as usize] == 0 {
-                order.push(g);
-            }
-        }
-        at += 1;
-    }
-    assert_eq!(at, count, "a group stands for itself");
-    pairs.sort_by_key(|p| place[p[0] as usize]);
-    pairs
+    parts: Vec<Around>,
 }
 
 fn load(plan: &Plan, data: &[u8]) -> (Scene, Vec<f32>, Vec<u32>) {
-    let (mut positions, mut corners, mut runs, mut groups) = (Vec::<f32>::new(), Vec::<u32>::new(), Vec::new(), Vec::new());
+    let (mut positions, mut corners, mut runs) = (Vec::<f32>::new(), Vec::<u32>::new(), Vec::new());
     for (n, s) in plan.surfaces.iter().enumerate() {
-        let (first, base) = (positions.len() as u32 / 3, groups.len() as u32);
+        let (first, groups) = (positions.len() as u32 / 3, array::<f32>(data, &s.groups));
         positions.extend(array::<f32>(data, &s.position));
         let index: Vec<u32> = if s.index.r#type == "u16" { array::<u16>(data, &s.index).into_iter().map(u32::from).collect() } else { array(data, &s.index) };
         let (boxes, sides): (Vec<[f32; 6]>, Vec<u8>) = (bytemuck::cast_slice(&array::<f32>(data, &s.boxes)).to_vec(), array(data, &s.sides));
@@ -171,13 +156,19 @@ fn load(plan: &Plan, data: &[u8]) -> (Scene, Vec<f32>, Vec<u32>) {
             let corner = |t: usize, k: usize| index[3 * t + k] + first;
             own.clone().for_each(|t| corners.extend([0, 1, 2].map(|k| corner(t, k))));
             own.filter(|&t| sides[t] == 3).for_each(|t| corners.extend([2, 1, 0].map(|k| corner(t, k))));
-            let group = |g: u32| if g == NONE { NONE } else { g + base };
-            runs.push(Run { surface: n, made: group(r[2]), into: group(r[3]), low: [b[0], b[1], b[2]], high: [b[3], b[4], b[5]], items: start..corners.len() as u32 / 3 });
+            let error = |g: u32, none: f32| if g == NONE { none } else { groups[g as usize * 7 + 6] };
+            runs.push(Run { surface: n, error: [error(r[2], 0.0), error(r[3], f32::MAX)], low: [b[0], b[1], b[2]], high: [b[3], b[4], b[5]], items: start..corners.len() as u32 / 3, parts: 0 });
         }
-        groups.extend(array::<f32>(data, &s.groups).chunks_exact(7).map(|g| Group { low: [g[0], g[1], g[2]], high: [g[3], g[4], g[5]], error: g[6] }));
     }
-    let links = upward(&runs, groups.len());
-    (Scene { runs, groups, links, thin: plan.surfaces.iter().map(|s| s.thin).collect() }, positions, corners)
+    let mut parts = Vec::new();
+    for r in &mut runs {
+        r.parts = parts.len();
+        parts.extend(corners[r.items.start as usize * 3..r.items.end as usize * 3].chunks(3 * PART).map(|some| {
+            let edge = |by: fn(f32, f32) -> f32, from: f32| [0, 1, 2].map(|k| some.iter().map(|&v| positions[v as usize * 3 + k]).fold(from, by));
+            [edge(f32::min, f32::MAX), edge(f32::max, f32::MIN)]
+        }));
+    }
+    (Scene { runs, thin: plan.surfaces.iter().map(|s| s.thin).collect(), parts }, positions, corners)
 }
 
 /// One picture's edges: normals that look inwards, from the eye.
@@ -194,8 +185,8 @@ impl Frame {
 struct Spot {
     eyes: Vec<Eye>,
     frames: Vec<Frame>,
-    /// How far each group is at least.
-    away: Vec<f32>,
+    /// How far each run is, from its nearest place to its farthest.
+    away: Vec<[f32; 2]>,
 }
 struct Shown {
     /// The most that one picture draws.
@@ -205,28 +196,55 @@ struct Shown {
     runs: Vec<(usize, Vec<u32>)>,
 }
 
-impl Scene {
-    /// The runs of the level that an error allows: as `decide` in runs.ts has it.
-    fn cut(&self, spot: &Spot, radians: f32, without: &[usize]) -> Vec<usize> {
-        let mut good: Vec<bool> = self.groups.iter().zip(&spot.away).map(|(g, &d)| d * radians >= g.error).collect();
-        for &[a, b] in &self.links {
-            good[b as usize] &= good[a as usize];
-        }
-        let is = |g: u32, none: bool| if g == NONE { none } else { good[g as usize] };
-        (0..self.runs.len()).filter(|&n| { let r = &self.runs[n]; is(r.made, true) && !is(r.into, false) && !without.contains(&r.surface) }).collect()
+impl Run {
+    /// Whether it is drawn with an error, all or some of it: where it is good enough and what replaces it is not. Of a
+    /// box that both are true for, somewhere, neither may be missing.
+    fn wanted(&self, [near, far]: [f32; 2], radians: f32) -> bool {
+        far * radians >= self.error[0] && near * radians < self.error[1]
     }
-    fn look(&self, gpu: &Gpu, spot: &Spot, eyes: usize, radians: f32, view: &View, least: u32) -> Shown {
-        let chosen = self.cut(spot, radians, &view.without);
-        let parts: Vec<Part> = chosen.iter().map(|&n| { let r = &self.runs[n]; Part { low: r.low, high: r.high, items: r.items.clone(), thin: self.thin[r.surface] } }).collect();
+}
+impl Scene {
+    /// What is drawn with an error.
+    fn cut(&self, spot: &Spot, radians: f32, without: &[usize]) -> Vec<Part> {
+        let mut out = Vec::new();
+        for (r, &[near, far]) in self.runs.iter().zip(&spot.away) {
+            if !r.wanted([near, far], radians) || without.contains(&r.surface) {
+                continue;
+            }
+            let mut put = |items: Range<u32>| out.push(Part { low: r.low, high: r.high, items, thin: self.thin[r.surface] });
+            // Everywhere, or here and there.
+            if r.wanted([near; 2], radians) && r.wanted([far; 2], radians) {
+                put(r.items.clone());
+                continue;
+            }
+            let boxes = &self.parts[r.parts..][..r.items.len().div_ceil(PART)];
+            for (some, items) in boxes.iter().zip(r.items.clone().step_by(PART)) {
+                if r.wanted(away(some, &spot.eyes), radians) {
+                    put(items..(items + PART as u32).min(r.items.end));
+                }
+            }
+        }
+        out
+    }
+    /// `mend`: a hole that shows the sky is seen sooner than a wall behind a wall. Whatever closes one is kept, too.
+    fn look(&self, gpu: &Gpu, spot: &Spot, eyes: usize, radians: f32, view: &View, least: u32, mend: bool) -> Shown {
+        let parts = self.cut(spot, radians, &view.without);
         let counts = gpu.look(&spot.eyes[..eyes], &parts);
-        let runs: Vec<(usize, Vec<u32>)> = chosen.into_iter().map(|n| (n, self.runs[n].items.clone().filter(|&t| counts[t as usize] >= least).collect::<Vec<u32>>())).filter(|r| !r.1.is_empty()).collect();
+        let mut kept = vec![0u32; counts.len().div_ceil(32)];
+        counts.iter().enumerate().filter(|(_, &c)| c >= least).for_each(|(t, _)| kept[t / 32] |= 1 << (t % 32));
+        if mend {
+            let most = (least / HOLE).max(1);
+            gpu.holes(&spot.eyes[..eyes], &parts, &kept).iter().enumerate().filter(|(_, &c)| c >= most).for_each(|(t, _)| kept[t / 32] |= 1 << (t % 32));
+        }
+        let shows = |items: &Range<u32>| items.clone().filter(|&t| kept[t as usize / 32] >> (t % 32) & 1 > 0).collect::<Vec<u32>>();
+        let runs: Vec<(usize, Vec<u32>)> = self.runs.iter().enumerate().filter(|(n, r)| r.wanted(spot.away[*n], radians)).map(|(n, r)| (n, shows(&r.items))).filter(|r| !r.1.is_empty()).collect();
         let most = spot.frames.iter().map(|f| runs.iter().filter(|(n, _)| f.shows(&self.runs[*n])).map(|r| r.1.len()).sum()).max().unwrap_or(0);
         Shown { most, triangles: runs.iter().map(|r| r.1.len()).sum(), runs }
     }
     /// The least step at which a picture keeps to its budget. `guess` is that of the place before.
     fn search(&self, gpu: &Gpu, spot: &Spot, radians: f32, view: &View, least: u32, guess: usize) -> usize {
         let few = FEW.min(spot.eyes.len());
-        let fits = |step: usize| self.look(gpu, spot, few, radians * stretch(step), view, least).most as f32 <= view.budget as f32 * LESS;
+        let fits = |step: usize| self.look(gpu, spot, few, radians * stretch(step), view, least, false).most as f32 <= view.budget as f32 * LESS;
         let (mut low, mut high, mut jump) = (0, STEPS, 1);
         // Out from the guess, then halfway between.
         if fits(guess) {
@@ -285,13 +303,14 @@ impl Ground<'_> {
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let mut next = |what| args.next().unwrap_or_else(|| panic!("threert-look <share> <out> <views.json> [every=n] [near=x,z,metres]: no {what}"));
+    let mut next = |what| args.next().unwrap_or_else(|| panic!("threert-look <share> <out> <views.json> [every=n] [near=x,z,metres] [at=pixels]: no {what}"));
     let (share, out, views) = (next("share"), next("name for what it writes"), next("views"));
-    let (mut every, mut near) = (1, None);
+    let (mut every, mut near, mut given) = (1, None, None);
     for arg in args {
         match arg.split_once('=').expect("name=value") {
             ("every", n) => every = n.parse().expect("a number"),
             ("near", list) => near = Some(<[f32; 3]>::try_from(list.split(',').map(|v| v.parse().expect("a number")).collect::<Vec<_>>()).expect("x,z,metres")),
+            ("at", n) => given = Some((n.parse::<f32>().expect("a number").log2() * 4.0).round() as usize),
             (name, _) => panic!("no option {name}"),
         }
     }
@@ -319,7 +338,7 @@ fn main() {
         let see = |p: Vec3| if view.mirror { add(mirrored(sub(p, on)), on) } else { p };
         let above = |p: Vec3| { let n = world.turn(normal); [n[0], n[1], n[2], dot(sub(p, on), normal) + SUNK] };
         let seen: Vec<Eye> = own.iter().map(|&p| see(p)).map(|p| Eye { at: world.place(p), above: view.mirror.then(|| above(p)) }).collect();
-        let away = scene.groups.iter().map(|g| seen.iter().map(|e| (0..3).map(|k| (g.low[k] - e.at[k]).max(e.at[k] - g.high[k]).max(0.0).powi(2)).sum::<f32>()).fold(f32::MAX, f32::min).sqrt()).collect();
+        let away = scene.runs.iter().map(|r| away(&[r.low, r.high], &seen)).collect();
         let frames = (0..TURNS).map(|n| {
             let ((sy, cy), (sp, cp)) = ((n as f32 / TURNS as f32 * std::f32::consts::TAU).sin_cos(), (-DOWN).sin_cos());
             let (forward, right) = ([cp * cy, sp, cp * sy], [-sy, 0.0, cy]);
@@ -343,7 +362,7 @@ fn main() {
     let mut done = 0;
     for (n, &[i, j]) in cells.iter().enumerate().filter(|(n, _)| chosen[*n]) {
         for (k, view) in o.views.iter().enumerate() {
-            last[k] = scene.search(&gpu, &spot(i, j, view), view.radians.unwrap_or(o.radians), view, least(view), last[k]);
+            last[k] = given.unwrap_or_else(|| scene.search(&gpu, &spot(i, j, view), view.radians.unwrap_or(o.radians), view, least(view), last[k]));
             steps[n][k] = last[k];
         }
         done += 1;
@@ -363,10 +382,10 @@ fn main() {
             let (mut step, finest) = (smooth[n][k], view.radians.unwrap_or(o.radians));
             if chosen[n] {
                 let here = spot(i, j, view);
-                let mut shown = scene.look(&gpu, &here, each, finest * stretch(step), view, least(view));
-                while shown.most as f32 > view.budget as f32 * 1.03 && step < STEPS {
+                let mut shown = scene.look(&gpu, &here, each, finest * stretch(step), view, least(view), true);
+                while given.is_none() && shown.most as f32 > view.budget as f32 * 1.03 && step < STEPS {
                     step += 1;
-                    shown = scene.look(&gpu, &here, each, finest * stretch(step), view, least(view));
+                    shown = scene.look(&gpu, &here, each, finest * stretch(step), view, least(view), true);
                 }
                 for (r, items) in &shown.runs {
                     let own = &scene.runs[*r].items;

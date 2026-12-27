@@ -45,22 +45,22 @@ impl Still {
     pub fn list_files(&self) -> usize {
         self.entries.iter().map(|e| e.file as usize + 1).max().unwrap_or(0)
     }
-    fn entry(&self, (row, view): Key) -> Option<&crate::Entry> {
+    pub(crate) fn entry(&self, (row, view): Key) -> Option<&crate::Entry> {
         self.entries.get(row * self.views.len() + view).filter(|_| view < self.views.len())
     }
-    /// Writes the triangles of a list to `out`.
-    pub fn unpack(&self, key: Key, slot: usize, bytes: &[u8], corners: &[Vec<u16>], out: &mut [u16]) -> Result<List, String> {
+    /// Writes the triangles of a list to `out`, from index `at` on. `corners` has
+    /// the indices of a block.
+    pub(crate) fn unpack<'a>(&self, key: Key, slot: usize, bytes: &[u8], corners: impl Fn(u32) -> Option<&'a [u16]>, out: &mut [u16], mut at: usize) -> Result<List, String> {
         let bad = || format!("the list of place {key:?} is broken");
         let e = self.entry(key).ok_or_else(bad)?;
         let (numbers, mut masks) = bytes.split_at_checked(e.runs as usize * 4).ok_or_else(bad)?;
         let mut list = List { key, slot, triangles: e.triangles, runs: Vec::with_capacity(e.runs as usize) };
-        let mut at = 0;
         for n in numbers.chunks_exact(4) {
             let n = u32::from_le_bytes(n.try_into().unwrap());
             let r = self.runs.get(n as usize).ok_or_else(bad)?;
             let (mask, rest) = masks.split_at_checked(r.shown.div_ceil(8) as usize).ok_or_else(bad)?;
             masks = rest;
-            let own = corners[r.block as usize].get(r.first as usize..(r.first + r.shown * 3) as usize).ok_or_else(bad)?;
+            let own = corners(r.block).ok_or_else(bad)?.get(r.first as usize..(r.first + r.shown * 3) as usize).ok_or_else(bad)?;
             let first = at;
             for (byte, eight) in mask.iter().zip(own.chunks(24)) {
                 if *byte == 255 && eight.len() == 24 {
@@ -145,7 +145,7 @@ impl Lists {
                     bytes.resize(e.bytes as usize, 0);
                     let file = files.get_mut(e.file as usize).ok_or("a file of lists is missing")?;
                     file.seek(SeekFrom::Start(e.at as u64)).and_then(|_| file.read_exact(&mut bytes)).map_err(|e| e.to_string())?;
-                    still.unpack(key, slot, &bytes, &corners, slots[slot])
+                    still.unpack(key, slot, &bytes, |block| corners.get(block as usize).map(Vec::as_slice), slots[slot], 0)
                 });
                 let mut s = state.lock().unwrap();
                 match made {

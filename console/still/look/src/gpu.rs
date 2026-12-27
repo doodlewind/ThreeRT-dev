@@ -32,11 +32,16 @@ pub struct Gpu {
     /// [everything, what is above the mirror] of [solid, thin] parts.
     draw: [[RenderPipeline; 2]; 2],
     count: ComputePipeline,
+    holes: ComputePipeline,
     mesh: BindGroup,
     eyes: (Buffer, BindGroup),
-    counter: BindGroup,
-    item: TextureView,
+    /// What is counted: all items, and those that something else has a hole for.
+    counters: [BindGroup; 2],
+    /// Pictures of all items, and of those that are kept.
+    pictures: [TextureView; 2],
     depth: TextureView,
+    /// A bit for each item: whether the second picture has it.
+    kept: Buffer,
     counts: Buffer,
     staging: Buffer,
 }
@@ -65,25 +70,28 @@ impl Gpu {
             let texture = TextureDescriptor { label: None, size, mip_level_count: 1, sample_count: 1, dimension: TextureDimension::D2, format, usage: usage | TextureUsages::RENDER_ATTACHMENT, view_formats: &[] };
             device.create_texture(&texture).create_view(&Default::default())
         };
-        let item = target(TextureFormat::R32Uint, TextureUsages::TEXTURE_BINDING);
+        let pictures = [0, 1].map(|_| target(TextureFormat::R32Uint, TextureUsages::TEXTURE_BINDING));
+        let kept = buffer((corners.len() as u64 / 3).div_ceil(32) * 4, BufferUsages::STORAGE | BufferUsages::COPY_DST);
         let depth = target(TextureFormat::Depth32Float, TextureUsages::empty());
         let entry = |binding, visibility, ty| BindGroupLayoutEntry { binding, visibility, ty, count: None };
         let read = |binding| entry(binding, ShaderStages::VERTEX, BindingType::Buffer { ty: BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None });
         let group = |entries: &[BindGroupLayoutEntry]| device.create_bind_group_layout(&BindGroupLayoutDescriptor { label: None, entries });
-        let mesh_layout = group(&[read(0), read(1)]);
+        let mesh_layout = group(&[read(0), read(1), read(2)]);
         let eye_layout = group(&[entry(0, ShaderStages::VERTEX, BindingType::Buffer { ty: BufferBindingType::Uniform, has_dynamic_offset: true, min_binding_size: BufferSize::new(80) })]);
+        let seen = |binding| entry(binding, ShaderStages::COMPUTE, BindingType::Texture { sample_type: TextureSampleType::Uint, view_dimension: TextureViewDimension::D2, multisampled: false });
         let count_layout = group(&[
-            entry(0, ShaderStages::COMPUTE, BindingType::Texture { sample_type: TextureSampleType::Uint, view_dimension: TextureViewDimension::D2, multisampled: false }),
+            seen(0),
             entry(1, ShaderStages::COMPUTE, BindingType::Buffer { ty: BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None }),
+            seen(2),
         ]);
         let bind = |layout: &BindGroupLayout, resources: Vec<BindingResource>| {
             let entries: Vec<BindGroupEntry> = resources.into_iter().enumerate().map(|(n, resource)| BindGroupEntry { binding: n as u32, resource }).collect();
             device.create_bind_group(&BindGroupDescriptor { label: None, layout, entries: &entries })
         };
         let eye_buffer = buffer((most_eyes * FACES * STEP) as u64, BufferUsages::UNIFORM | BufferUsages::COPY_DST);
-        let mesh = bind(&mesh_layout, vec![positions.as_entire_binding(), corner_buffer.as_entire_binding()]);
+        let mesh = bind(&mesh_layout, vec![positions.as_entire_binding(), corner_buffer.as_entire_binding(), kept.as_entire_binding()]);
         let eyes = bind(&eye_layout, vec![BindingResource::Buffer(BufferBinding { buffer: &eye_buffer, offset: 0, size: BufferSize::new(80) })]);
-        let counter = bind(&count_layout, vec![BindingResource::TextureView(&item), counts.as_entire_binding()]);
+        let counters = [0, 1].map(|other| bind(&count_layout, vec![BindingResource::TextureView(&pictures[0]), counts.as_entire_binding(), BindingResource::TextureView(&pictures[other])]));
         let pipeline_layout = |layouts: &[&BindGroupLayout]| device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: layouts, push_constant_ranges: &[] });
         let (shader, layout) = (device.create_shader_module(include_wgsl!("item.wgsl")), pipeline_layout(&[&mesh_layout, &eye_layout]));
         let draw = ["all", "above"].map(|entry| {
@@ -91,7 +99,7 @@ impl Gpu {
                 device.create_render_pipeline(&RenderPipelineDescriptor {
                     label: None,
                     layout: Some(&layout),
-                    vertex: VertexState { module: &shader, entry_point: None, compilation_options: Default::default(), buffers: &[] },
+                    vertex: VertexState { module: &shader, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
                     primitive: PrimitiveState { cull_mode: Some(Face::Back), ..Default::default() },
                     depth_stencil: Some(DepthStencilState { format: TextureFormat::Depth32Float, depth_write_enabled: solid, depth_compare: CompareFunction::Greater, stencil: Default::default(), bias: Default::default() }),
                     multisample: Default::default(),
@@ -102,12 +110,21 @@ impl Gpu {
             })
         });
         let shader = device.create_shader_module(include_wgsl!("count.wgsl"));
-        let count = device.create_compute_pipeline(&ComputePipelineDescriptor { label: None, layout: Some(&pipeline_layout(&[&count_layout])), module: &shader, entry_point: None, compilation_options: Default::default(), cache: None });
-        Self { device, queue, side, draw, count, mesh, eyes: (eye_buffer, eyes), counter, item, depth, counts, staging }
+        let layout = pipeline_layout(&[&count_layout]);
+        let [count, holes] = ["count", "holes"].map(|entry| device.create_compute_pipeline(&ComputePipelineDescriptor { label: None, layout: Some(&layout), module: &shader, entry_point: Some(entry), compilation_options: Default::default(), cache: None }));
+        Self { device, queue, side, draw, count, holes, mesh, eyes: (eye_buffer, eyes), counters, pictures, depth, kept, counts, staging }
     }
 
     /// Pixels of every item, summed over all directions from `eyes`.
     pub fn look(&self, eyes: &[Eye], parts: &[Part]) -> Vec<u32> {
+        self.pictures(eyes, parts, false)
+    }
+    /// Pixels of every item in which nothing at all shows if only those are drawn that `kept` has a bit for.
+    pub fn holes(&self, eyes: &[Eye], parts: &[Part], kept: &[u32]) -> Vec<u32> {
+        self.queue.write_buffer(&self.kept, 0, bytemuck::cast_slice(kept));
+        self.pictures(eyes, parts, true)
+    }
+    fn pictures(&self, eyes: &[Eye], parts: &[Part], holes: bool) -> Vec<u32> {
         let mut rows = vec![0f32; eyes.len() * FACES * STEP / 4];
         for (e, eye) in eyes.iter().enumerate() {
             for (f, &(forward, up)) in AXES.iter().enumerate() {
@@ -130,35 +147,47 @@ impl Gpu {
                     sides.iter().all(|(n, wide)| dot(*n, d) >= -dot(*wide, half))
                 };
                 let list: Vec<&Part> = parts.iter().filter(inside).collect();
-                for thin in [false, true] {
-                    if thin && !list.iter().any(|p| p.thin) {
-                        continue;
-                    }
-                    {
-                        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-                            color_attachments: &[Some(RenderPassColorAttachment { view: &self.item, resolve_target: None, ops: Operations { load: LoadOp::Clear(Color::TRANSPARENT), store: StoreOp::Store } })],
-                            depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
-                                view: &self.depth,
-                                depth_ops: Some(Operations { load: if thin { LoadOp::Load } else { LoadOp::Clear(0.0) }, store: StoreOp::Store }),
-                                stencil_ops: None,
-                            }),
-                            ..Default::default()
-                        });
-                        pass.set_pipeline(&self.draw[eye.above.is_some() as usize][thin as usize]);
-                        pass.set_bind_group(0, &self.mesh, &[]);
-                        pass.set_bind_group(1, &self.eyes.1, &[((e * FACES + f) * STEP) as u32]);
-                        let mut some = list.iter().filter(|p| p.thin == thin).map(|p| p.items.clone()).peekable();
-                        while let Some(mut items) = some.next() {
-                            while let Some(next) = some.next_if(|next| next.start == items.end) {
-                                items.end = next.end;
-                            }
-                            pass.draw(items.start * 3..items.end * 3, 0..1);
+                // What is thin comes over the depth of what is solid.
+                let picture = |encoder: &mut CommandEncoder, into: usize, thin: bool, some: bool| {
+                    let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                        color_attachments: &[Some(RenderPassColorAttachment { view: &self.pictures[into], resolve_target: None, ops: Operations { load: LoadOp::Clear(Color::TRANSPARENT), store: StoreOp::Store } })],
+                        depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                            view: &self.depth,
+                            depth_ops: Some(Operations { load: if thin { LoadOp::Load } else { LoadOp::Clear(0.0) }, store: StoreOp::Store }),
+                            stencil_ops: None,
+                        }),
+                        ..Default::default()
+                    });
+                    pass.set_pipeline(&self.draw[eye.above.is_some() as usize][thin as usize]);
+                    pass.set_bind_group(0, &self.mesh, &[]);
+                    pass.set_bind_group(1, &self.eyes.1, &[((e * FACES + f) * STEP) as u32]);
+                    // The second instance has only what is kept.
+                    let which = if some { 1..2 } else { 0..1 };
+                    let mut some = list.iter().filter(|p| p.thin == thin).map(|p| p.items.clone()).peekable();
+                    while let Some(mut items) = some.next() {
+                        while let Some(next) = some.next_if(|next| next.start == items.end) {
+                            items.end = next.end;
                         }
+                        pass.draw(items.start * 3..items.end * 3, which.clone());
                     }
+                };
+                let count = |encoder: &mut CommandEncoder, pipeline: &ComputePipeline, counter: &BindGroup| {
                     let mut pass = encoder.begin_compute_pass(&Default::default());
-                    pass.set_pipeline(&self.count);
-                    pass.set_bind_group(0, &self.counter, &[]);
+                    pass.set_pipeline(pipeline);
+                    pass.set_bind_group(0, counter, &[]);
                     pass.dispatch_workgroups(self.side.div_ceil(16), self.side.div_ceil(16), 1);
+                };
+                if holes {
+                    picture(&mut encoder, 0, false, false);
+                    picture(&mut encoder, 1, false, true);
+                    count(&mut encoder, &self.holes, &self.counters[1]);
+                    continue;
+                }
+                for thin in [false, true] {
+                    if !thin || list.iter().any(|p| p.thin) {
+                        picture(&mut encoder, 0, thin, false);
+                        count(&mut encoder, &self.count, &self.counters[0]);
+                    }
                 }
             }
             let full = std::mem::replace(&mut encoder, self.device.create_command_encoder(&Default::default()));

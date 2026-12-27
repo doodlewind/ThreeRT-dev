@@ -14,15 +14,20 @@
 //! That finds runs, and most of a run may be hidden. Where `look/` said which
 //! triangles show from each place, a renderer draws nothing else: `Lists` reads
 //! the list of the place it is at, on a thread of its own, and `Still::pick`
-//! gives what of it is in the picture.
+//! gives what of it is in the picture. A device without room for the whole scene
+//! has a `Stream` instead: it reads those lists too, and the vertices they need.
 #![forbid(unsafe_code)]
 
 mod lists;
+mod meter;
+mod stream;
 pub use lists::{Key, List, Lists};
+pub use meter::{Meter, Metering, GLANCE};
+pub use stream::{Memory, Place, Stream};
 
 pub type Vec3 = [f32; 3];
 
-const MAGIC: [u8; 4] = *b"STL2";
+const MAGIC: [u8; 4] = *b"STL3";
 /// No group.
 const NONE: u32 = u32::MAX;
 /// A run of which something right over it hides so much, of 255, is `buried`.
@@ -36,7 +41,7 @@ pub struct Block {
     pub unit: f32,
     /// A number in `Still::materials`.
     pub material: u32,
-    /// The file it is in, and bytes to its vertices and indices there.
+    /// The part it is in, and bytes to its vertices and indices there.
     pub part: u32,
     pub vertices: u32,
     pub indices: u32,
@@ -80,8 +85,11 @@ pub struct Still {
     pub blocks: Vec<Block>,
     /// Bytes of a vertex.
     pub stride: u32,
-    /// Bytes of each file with vertices and indices.
+    /// Bytes of each part of the vertices and indices.
     pub parts: Vec<u32>,
+    /// Whether the parts are small and in one file, each from a multiple of 4096
+    /// on and with all vertices before the indices. If not, each is a file.
+    pub portions: bool,
     /// The error that this share was cut for, in radians.
     pub radians: f32,
     /// By block, those of a block that belong together one after the other.
@@ -181,6 +189,7 @@ impl Still {
         for _ in 0..count {
             materials.push(r.text()?);
         }
+        let portions = r.word()? != 0;
         let count = r.list(4, 1)?;
         let parts = (0..count).map(|_| r.word()).collect::<Result<_, _>>()?;
         let count = r.list(36, 1)?;
@@ -221,7 +230,7 @@ impl Still {
         for _ in 0..count {
             entries.push(Entry { file: r.word()?, at: r.word()?, runs: r.word()?, bytes: r.word()?, triangles: r.word()? });
         }
-        let still = Self { materials, blocks, stride, parts, radians: f32::from_bits(radians), runs, groups, links, ground, square, from, size, table, seen, views, entries };
+        let still = Self { materials, blocks, stride, parts, portions, radians: f32::from_bits(radians), runs, groups, links, ground, square, from, size, table, seen, views, entries };
         still.check().then_some(still).ok_or_else(|| "a prepared scene with numbers that lead nowhere".into())
     }
     fn check(&self) -> bool {
@@ -303,9 +312,28 @@ impl Still {
             eye.error[b as usize] = eye.error[b as usize].max(eye.error[a as usize]);
         }
     }
+    fn ground(&self, p: Vec3) -> [f32; 2] {
+        self.ground.map(|r| r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3])
+    }
+    /// The number of the square whose middle is nearest to a place, for a camera
+    /// that has left them all.
+    pub fn nearest(&self, p: Vec3) -> usize {
+        let at = self.ground(p);
+        let far = |n: usize| {
+            let [i, j] = [n % self.size[0] as usize, n / self.size[0] as usize];
+            let [x, y] = [(i, 0), (j, 1)].map(|(n, k)| (n as f32 + 0.5) * self.square + self.from[k] - at[k]);
+            x * x + y * y
+        };
+        let known = self.table.iter().enumerate().filter(|(_, &row)| row > 0);
+        known.map(|(n, &row)| (far(n), row as usize - 1)).min_by(|a, b| a.0.total_cmp(&b.0)).map_or(0, |(_, row)| row)
+    }
+    /// Metres from one side of a square to the other.
+    pub fn square(&self) -> f32 {
+        self.square
+    }
     /// The number of the square a place is over, if a camera can be there.
     pub fn row(&self, p: Vec3) -> Option<usize> {
-        let [x, y] = self.ground.map(|r| r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3]);
+        let [x, y] = self.ground(p);
         let [i, j] = [(x - self.from[0]) / self.square, (y - self.from[1]) / self.square].map(f32::floor);
         if i < 0.0 || j < 0.0 || i >= self.size[0] as f32 || j >= self.size[1] as f32 {
             return None;

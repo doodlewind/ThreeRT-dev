@@ -7,13 +7,16 @@ import { buildDag, ready, type DagCluster } from "../virtual/build.ts";
 import { octEncode, ROOT } from "../virtual/format.ts";
 import { gaps } from "./gap.ts";
 import { GROUP, NONE, RUN } from "./runs.ts";
+import { shown, type Look } from "./shown.ts";
 import type { Tree } from "./trace.ts";
 
 const CORNER = 11;
+/** The error of a level, of that of the one before. */
+const GROWTH = 1.3;
 export type ReduceWork = {
   /** Of each surface: its triangles, the first of its corners and of its triangles among all, how much its shape counts, and
-   *  whether it is a crowd of small parts. */
-  surfaces: { soup: SharedArrayBuffer; corner: number; importance: number; crowd: boolean }[];
+   *  whether it is a crowd of small parts, or glass. */
+  surfaces: { soup: SharedArrayBuffer; corner: number; importance: number; crowd: boolean; thin: boolean }[];
   /** The sample at each corner, from which sides each triangle is seen (seen.ts), and how open each sample is. */
   ids: SharedArrayBuffer; seen: SharedArrayBuffer; open: SharedArrayBuffer;
   /** Channels of each sample as bytes, square roots of a share of the most: so many, and what the first of them count for
@@ -42,9 +45,10 @@ const PART = 0.3;
 
 export function reduce(work: ReduceWork) {
   const ids = new Uint32Array(work.ids), seen = new Uint8Array(work.seen), open = new Float32Array(work.open), light = new Uint8Array(work.light), { channels, weights } = work, away = gaps(work.tree, work.world, work.eye);
+  const front = shown(work.tree, work.world, ids, seen, light, channels);
   return async (job: number): Promise<Reduced> => {
     await ready;
-    const { soup: shared, corner, importance, crowd } = work.surfaces[job], soup = new Float32Array(shared), corners = soup.length / CORNER;
+    const { soup: shared, corner, importance, crowd, thin } = work.surfaces[job], soup = new Float32Array(shared), corners = soup.length / CORNER;
     // Corners that agree in everything a picture can show are one.
     const known = new Map<string, number>(), index: number[] = [], pick: number[] = [], turned: number[] = [], from: number[] = [];
     for (let i = 0; i < corners; i++) {
@@ -76,19 +80,26 @@ export function reduce(work: ReduceWork) {
     const both = new Uint8Array(n);
     from.forEach((side, t) => { if (side === 3) for (let k = 0; k < 3; k++) both[index[3 * t + k]] = 1; });
     const dag = buildDag({ position, normal, uv, index: Uint32Array.from(index) }, {
-      name: String(job), joints: 1, outer, gap: (corners, [a, b, c], error) => (both[a] && both[b] && both[c] ? Infinity : away(corners, error)), detail: importance, weights: { normal: NORMAL }, aggregate: crowd ? PART / importance : undefined,
+      name: String(job), joints: 1, growth: GROWTH, outer, gap: (corners, [a, b, c], error) => (both[a] && both[b] && both[c] ? Infinity : away(corners, error)), detail: importance, weights: { normal: NORMAL }, aggregate: crowd ? PART / importance : undefined,
       extra: { data, size, weights: [COLOUR, COLOUR, COLOUR, ...weights], hue: 3 },
     });
     // The finest clusters have the triangles as they were given, turned at most.
     const sides = new Map<string, number>(), key = (a: number, b: number, c: number) => [a, b, c].sort((x, y) => x - y).join();
     for (let t = 0; t < from.length; t++) { const k = key(index[3 * t], index[3 * t + 1], index[3 * t + 2]); sides.set(k, (sides.get(k) ?? 0) | from[t]); }
-    return { ...arrange(dag.clusters, dag.position, dag.normal, dag.uv!, dag.source, (v) => pick[v], soup, (v) => ids[corner + v], light, channels, (a, b, c) => sides.get(key(a, b, c)) ?? (both[a] && both[b] && both[c] ? 3 : 1)), before: corners / 3 };
+    // A level that lies behind what it stands for has the look of that, not its own.
+    const look = (v: number, error: number, to: Look) => {
+      const own = pick[dag.source[v]], o = CORNER * own + 6, l = channels * ids[corner + own];
+      for (let a = 0; a < 3; a++) to.color[a] = soup[o + a];
+      for (let c = 0; c < channels; c++) to.light[c] = light[l + c];
+      if (error > 0 && !thin) front(dag.position, dag.normal, 3 * v, error, to, soup, corner / 3);
+    };
+    return { ...arrange(dag.clusters, dag.position, dag.normal, dag.uv!, dag.source, look, channels, (a, b, c) => sides.get(key(a, b, c)) ?? (both[a] && both[b] && both[c] ? 3 : 1)), before: corners / 3 };
   };
 }
 
 const spread = (v: number) => { v = Math.min(1023, Math.max(0, Math.floor(v * 1023))); v = (v | (v << 16)) & 0x030000ff; v = (v | (v << 8)) & 0x0300f00f; v = (v | (v << 4)) & 0x030c30c3; return (v | (v << 2)) & 0x09249249; };
 
-function arrange(clusters: DagCluster[], position: Float32Array, normal: Float32Array, uv: Float32Array, source: Uint32Array, corner: (vertex: number) => number, soup: Float32Array, sample: (corner: number) => number, light: Uint8Array, channels: number, side: (a: number, b: number, c: number) => number): Omit<Reduced, "before"> {
+function arrange(clusters: DagCluster[], position: Float32Array, normal: Float32Array, uv: Float32Array, source: Uint32Array, look: (vertex: number, error: number, to: Look) => void, channels: number, side: (a: number, b: number, c: number) => number): Omit<Reduced, "before"> {
   const groups: number[] = [], numbers = new Map<string, number>();
   const group = (sphere: readonly number[], error: number) => {
     const key = sphere.join() + "," + error;
@@ -109,35 +120,43 @@ function arrange(clusters: DagCluster[], position: Float32Array, normal: Float32
   const step = (e: number) => (e > 0 ? Math.round(Math.log2(e) * 2) : -99), order = [...sets.values()].sort((a, b) => step(b.error) - step(a.error) || a.at - b.at || a.from - b.from);
   // Corners at one place that differ by less than anybody sees at the run's error are one. A vertex of a coarser run serves a
   // finer one if it is close enough for that.
-  const heads = new Map<string, number[]>(), one = (v: number, error: number) => {
-    const key = `${position[3 * v]},${position[3 * v + 1]},${position[3 * v + 2]}`, list = heads.get(key);
-    if (!list) { heads.set(key, [v]); return v; }
-    const bend = Math.min(0.45, 0.02 + 4 * error), hue = Math.min(0.06, 0.004 + error / 2), slide = Math.min(0.02, error / 20), dim = 255 * Math.min(0.1, 0.012 + error), o = CORNER * corner(source[v]) + 6, l = channels * sample(corner(source[v]));
-    for (const w of list) {
-      if (w === v) return v;
-      const p = CORNER * corner(source[w]) + 6, m = channels * sample(corner(source[w]));
-      if (Math.hypot(normal[3 * v] - normal[3 * w], normal[3 * v + 1] - normal[3 * w + 1], normal[3 * v + 2] - normal[3 * w + 2]) > bend) continue;
-      if (Math.abs(uv[2 * v] - uv[2 * w]) > slide || Math.abs(uv[2 * v + 1] - uv[2 * w + 1]) > slide) continue;
+  const heads = new Map<string, number[]>(), used: number[] = [], colors: number[] = [], here: Look = { color: [0, 0, 0], light: new Uint8Array(channels) };
+  let lights = new Uint8Array(channels << 12);
+  const one = (v: number, error: number) => {
+    look(v, error, here);
+    const key = `${position[3 * v]},${position[3 * v + 1]},${position[3 * v + 2]}`, list = heads.get(key) ?? [];
+    const bend = Math.min(0.45, 0.02 + 4 * error), hue = Math.min(0.06, 0.004 + error / 2), slide = Math.min(0.02, error / 20), dim = 255 * Math.min(0.1, 0.012 + error);
+    for (const i of list) {
+      const w = used[i];
+      if (w !== v) {
+        if (Math.hypot(normal[3 * v] - normal[3 * w], normal[3 * v + 1] - normal[3 * w + 1], normal[3 * v + 2] - normal[3 * w + 2]) > bend) continue;
+        if (Math.abs(uv[2 * v] - uv[2 * w]) > slide || Math.abs(uv[2 * v + 1] - uv[2 * w + 1]) > slide) continue;
+      }
       let same = true;
-      for (let a = 0; a < 3; a++) if (Math.abs(Math.sqrt(soup[o + a]) - Math.sqrt(soup[p + a])) > hue) same = false;
-      for (let c = 0; same && c < channels; c++) if (Math.abs(light[l + c] - light[m + c]) > dim) same = false;
-      if (same) return w;
+      for (let a = 0; a < 3; a++) if (Math.abs(Math.sqrt(here.color[a]) - Math.sqrt(colors[3 * i + a])) > hue) same = false;
+      for (let c = 0; same && c < channels; c++) if (Math.abs(here.light[c] - lights[i * channels + c]) > dim) same = false;
+      if (same) return i;
     }
-    list.push(v);
-    return v;
+    const i = used.push(v) - 1;
+    list.push(i);
+    heads.set(key, list);
+    colors.push(...here.color);
+    if ((i + 1) * channels > lights.length) { const more = new Uint8Array(2 * lights.length); more.set(lights); lights = more; }
+    lights.set(here.light, i * channels);
+    return i;
   };
-  const map = new Int32Array(position.length / 3).fill(-1), used: number[] = [], index: number[] = [], runs = new Uint32Array(RUN * order.length), boxes = new Float32Array(6 * order.length), sizes: number[] = [], sides: number[] = [];
+  const index: number[] = [], runs = new Uint32Array(RUN * order.length), boxes = new Float32Array(6 * order.length), sizes: number[] = [], sides: number[] = [];
   order.forEach(({ list, from, into, error }, r) => {
-    const first = index.length, box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    const first = index.length, mine = new Map<number, number>(), box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
     runs.set([first, 0, from, into, sizes.length, list.length], RUN * r);
     for (const c of list) {
       sizes.push(c.triangles.length / 3);
       for (let t = 0; t < c.triangles.length; t += 3) sides.push(side(source[c.triangles[t]], source[c.triangles[t + 1]], source[c.triangles[t + 2]]));
       for (const corner of c.triangles) {
-        const v = one(corner, error);
-        if (map[v] < 0) { map[v] = used.length; used.push(v); }
-        index.push(map[v]);
-        for (let a = 0; a < 3; a++) { const x = position[3 * v + a]; if (x < box[a]) box[a] = x; if (x > box[3 + a]) box[3 + a] = x; }
+        let i = mine.get(corner);
+        if (i === undefined) mine.set(corner, (i = one(corner, error)));
+        index.push(i);
+        for (let a = 0; a < 3; a++) { const x = position[3 * corner + a]; if (x < box[a]) box[a] = x; if (x > box[3 + a]) box[3 + a] = x; }
       }
     }
     runs[RUN * r + 1] = index.length - first;
@@ -148,15 +167,13 @@ function arrange(clusters: DagCluster[], position: Float32Array, normal: Float32
       groups[GROUP * g + 3 + a] = Math.max(groups[GROUP * g + 3 + a], box[3 + a]);
     }
   });
-  const out = { position: new Float32Array(3 * used.length), normal: new Int16Array(2 * used.length), color: new Uint16Array(4 * used.length), uv: new Float32Array(2 * used.length), light: new Uint8Array(channels * used.length) };
+  const out = { position: new Float32Array(3 * used.length), normal: new Int16Array(2 * used.length), color: new Uint16Array(4 * used.length), uv: new Float32Array(2 * used.length), light: lights.slice(0, channels * used.length) };
   used.forEach((v, i) => {
-    const c = corner(source[v]), o = CORNER * c, s = sample(c);
     out.position.set(position.subarray(3 * v, 3 * v + 3), 3 * i);
     octEncode(normal[3 * v], normal[3 * v + 1], normal[3 * v + 2], out.normal, 2 * i);
-    for (let a = 0; a < 3; a++) out.color[4 * i + a] = Math.round(Math.min(1, Math.max(0, soup[o + 6 + a])) * 65535);
+    for (let a = 0; a < 3; a++) out.color[4 * i + a] = Math.round(Math.min(1, Math.max(0, colors[3 * i + a])) * 65535);
     out.color[4 * i + 3] = 65535;
     out.uv.set(uv.subarray(2 * v, 2 * v + 2), 2 * i);
-    out.light.set(light.subarray(s * channels, (s + 1) * channels), channels * i);
   });
   return { ...out, index: Uint32Array.from(index), runs, boxes, groups: Float32Array.from(groups), clusters: Uint8Array.from(sizes), sides: Uint8Array.from(sides) };
 }
