@@ -10,7 +10,12 @@ Scenes stay vanilla **`three@0.188.0`** (`Scene`, `PerspectiveCamera`, `Mesh`, `
 console/
 ├── js/                     Shared TypeScript scene-graph renderer (`ConsoleRenderer`)
 │                           and native bridge contract (`ThreeNativeBridge`: `__rsx3d` / `__gxm3d` / `__pica3d` / `__v3d3d`)
-├── still/                  What every packer of a prepared scene starts from (`share.py`, [`docs/PREPARE.md`](../docs/PREPARE.md))
+├── still/                  Prepared scenes, for every console ([`docs/PREPARE.md`](../docs/PREPARE.md))
+│   ├── src/                Rust crate without dependencies: reads a scene, chooses, streams it, runs a compiled script
+│   ├── look/               Rust tool: which triangles show from each place, found out on this computer's GPU
+│   ├── room.ts             A device's share for so many bytes and so many triangles a picture
+│   ├── share.py, pack.py   What a packer starts from, and one for renderers that draw ranges of an index buffer
+│   └── app/                One declaration, one set of TSL materials and one script that walk through any prepared scene
 ├── showcase/               Shared 6-scene Vanilla Three.js r188 Showcase (one codebase for PS3, Vita & 3DS)
 │   ├── assets/             Damaged Helmet glTF mesh + PBR maps, 3 HDRIs, 2K Blue/Black Marble Earth, Moon
 │   ├── demos.ts            6 demos: Chrome & Gold Showroom, Damaged Helmet, Liquid Metal + Mirror, Living Earth + Cosmos, Instanced Wave, PBR Material Grid (3×6)
@@ -27,12 +32,15 @@ console/
 │   ├── aot/                tsn's runtime on the console and the `node:wasi` module apps import
 │   ├── compiler/           Offline Blender Cycles + DXT1/5 `.p3s` compiler (`compile_scene.py`, `pack_p3s.c`)
 │   └── tools/              `build.ts` (apps + `EBOOT.BIN` & `threert-ps3.pkg` via `hldtux/ps3dev`);
-│                           for `native/`: `native.py`, `shaders.py`, `scenepack.py`, `prepared.py`, `rays.py`, `device.py`
+│                           for `native/`: `native.py`, `shaders.py`, `scenepack.py`, `prepared.py`, `rays.py`, `device.py`,
+│                           `title.py` (any prepared scene with `still/app`)
 ├── vita/                   PlayStation Vita backend (4× Cortex-A9 + SGX543MP4+ GXM, 960×544)
 │   ├── runtime/            Standalone Rust Vita SELF crate (`threert-vita-console`) + 12 Cg shaders
 │   │                       (on-device `libshacccg.suprx` compile + SHA-256 disk cache, persistent 3×A9 compute pool)
 │   ├── app/                PS Vita 2× Retina SolidJS HUD entrypoint + `pak.json`
-│   └── tools/              `build.ts` (`.pkb` + ARMv7 SELF + VPK) & `deploy.ts` (USB hot-deploy & capture)
+│   ├── still/              Player of prepared scenes (Rust, GXM), without a JavaScript engine
+│   └── tools/              `build.ts` (`.pkb` + ARMv7 SELF + VPK) & `deploy.ts` (USB hot-deploy & capture);
+│                           for `still/`: `still.py` (its files) & `still.ts` (build, compile Cg, send, test, capture)
 ├── vc4/                    VideoCore IV backend (4× Cortex-A53 + 12 QPUs, 1280×720): TSL materials compiled to
 │                           QPU code; runtime in the `threert-vc4` repository. See [`vc4/README.md`](vc4/README.md)
 └── 3ds/                    Nintendo 3DS backend (Old/New 3DS ARM11 + DMP PICA200, 400×240 + 320×240 touch)
@@ -90,6 +98,25 @@ bun console/vita/tools/build.ts
 
 # Hot-deploy over USB (Pocket Devkit) and capture all 4 demos -> out/console-vita/captures/
 bun console/vita/tools/deploy.ts all
+```
+
+#### Prepared scenes (`console/vita/still`)
+
+`console/vita/still` plays a scene that [ThreeRT prepared](../docs/PREPARE.md) with the app in `console/still/app`. It knows neither the scene nor the script: those are files, and a C library that [tsn](https://github.com/typenoon/tsn) made from TypeScript.
+
+* It draws the list of the place that the camera is at, near things first. A thread reads the list of the next place before the camera is there. Lists stay on the card, vertices are in memory as a whole: what is seen most goes into video memory, the rest beside it.
+* Pictures are drawn at 960 × 544 with 2× MSAA. A modern city block of 40,000 to 84,000 triangles a picture stays at 60 fps with 1 to 2 ms of the processor for the script and choice, and up to 3.3 ms for recording.
+* The materials' Cg is compiled once, by the Vita's own `libshacccg.suprx`, in a second guest. The player loads the finished programs.
+
+It runs in the container of Pocket Devkit, with the console on USB:
+
+```bash
+python3 console/still/app/library.py --app console/still/app/walk.ts --vita --runtime ../Lockdown/vita/rt --out out/still/lib
+bun console/still/app/programs.ts sgx 4 out/still/sgx.json      # 4 moments of the day in a vertex
+bun console/vita/tools/still.ts compiler out/still/compiler && bun console/vita/tools/still.ts boot out/still/compiler
+bun console/vita/tools/still.ts cg out/still/sgx.json out/still/files/programs.bin
+bun console/vita/tools/still.ts build out/still/lib out/still/player
+bun console/vita/tools/still.ts files out/still/files && bun console/vita/tools/still.ts boot out/still/player
 ```
 
 ### PlayStation 3 (PSL1GHT EBOOT / PKG)

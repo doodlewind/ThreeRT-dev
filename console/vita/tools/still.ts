@@ -10,11 +10,12 @@
 //
 // A Vita with Pocket Devkit's container is on USB, and `bun run vita serve` of that checkout runs. POCKET_DEVKIT_ROOT is the
 // checkout, THREERT_VC4 one of threert-vc4.
+import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-const HERE = import.meta.dir, ROOT = resolve(HERE, "../../..");
+const HERE = import.meta.dirname, ROOT = resolve(HERE, "../../..");
 const beside = (name: string, holds: string) => {
   const found = [process.env[{ "pocket-devkit": "POCKET_DEVKIT_ROOT", "threert-vc4": "THREERT_VC4" }[name]!], join(ROOT, "..", name), join(ROOT, "../..", name)].find((d) => d && existsSync(join(d, holds)));
   if (!found) throw new Error(`no checkout of ${name}`);
@@ -44,7 +45,7 @@ async function build(out: string, app?: string) {
   if (!app) {
     const cc = join(process.env.VITASDK ?? `${process.env.HOME}/vitasdk`, "bin/arm-vita-eabi-");
     writeFileSync(join(scratch, "none.c"), "int none;");
-    for (const c of [["gcc", "-c", "none.c", "-o", "none.o"], ["ar", "rcs", "libapp.a", "none.o"]]) if (!Bun.spawnSync([cc + c[0], ...c.slice(1)], { cwd: scratch, stderr: "inherit" }).success) throw new Error("VitaSDK");
+    for (const c of [["gcc", "-c", "none.c", "-o", "none.o"], ["ar", "rcs", "libapp.a", "none.o"]]) execFileSync(cc + c[0], c.slice(1), { cwd: scratch, stdio: "inherit" });
   }
   try {
     const program = await buildVitaProgram({

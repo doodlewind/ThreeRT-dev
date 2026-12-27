@@ -19,12 +19,18 @@ drawing in the app (`@threert/three/still`).
 
 ## Where it runs today
 
-- **three.js on WebGPU**: `StillScene` and `StillMaterial`, tried with two scenes that have nothing in common (an old
-  street of stone, a modern city block) on an Android phone, without a line about either in this package.
-- **PlayStation 3**: `console/ps3/tools/prepared.py` packs the same file for the native renderer. The old street of stone
-  runs at 30 fps there and holds a picture 1264 pixels wide on average over a guided walk of 150 seconds. The version that
-  was made by hand for this console alone holds 1238 in the same renderer.
-- **PlayStation Vita, VideoCore IV, Nintendo 3DS**: nothing yet. They need a packer and the rule below in their renderer.
+Two scenes that have nothing in common, an old street of stone and a modern city block, from the same tool and without a
+line about either in this repository:
+
+| Device | Old street of stone | Modern city block |
+| --- | --- | --- |
+| Android phone, three.js on WebGPU | runs | runs |
+| PlayStation 3 | 30 fps, 1264 pixels wide on average over a guided walk of 150 s; made by hand for this console alone: 1238 | 30 fps, 1440 × 808 |
+| PlayStation Vita, 960 × 544 | 59.0 fps on average over a guided walk, 50 at least; made by hand: 51.6 and 40. Fast turns on a wet street: 54.7 and 46; by hand 48.3 and 41 | 60 fps: none of 5160 frames of the walk came late |
+| VideoCore IV (CardputerZero) | in the software model of its GPU | in the software model of its GPU |
+
+The street is a game: people, cars, weather and materials of its own, drawn by the renderers that it had before. The city
+block has nothing of its own but one declaration, and comes with [the app below](#an-app-for-every-console).
 
 ## What the game says
 
@@ -88,7 +94,8 @@ that line is thinner than two pixels it is there in one frame and gone in the ne
 its joints close: `gap.ts` measures with rays how far each triangle is from what it faces. Where that is less than twice
 the error, `virtual/joints.ts` takes the sides away and brings the edges of the stones together, half of the way each. A
 joint in the ground closes sooner, by as much as the ground is seen flat from there. What is near one thing and open on
-the other side, as a poster on a wall or a thin board, is no joint and stays.
+the other side, as a poster on a wall or a thin board, is no joint and stays. So does what stands behind an opening that is
+wider than a joint, as a curtain in a window.
 
 ## A device's share
 
@@ -117,12 +124,46 @@ node packages/three/src/prepare/fit-file.ts out/city app/data/still \
 What follows is the device's own and is tuned by hand, once: how a vertex is packed, how draws are put together, what its
 kernels do. The share has the same form as the whole, so all tools read both.
 
+## What shows from a place
+
+The rule above decides about whole groups, and of what it draws a small GPU sees half: the far side of a house, the house
+behind that. A PlayStation 3 has processors to find that out while it draws. A handheld has not, so it is found out before.
+`console/still/look` is a Rust tool that stands in each place of the table on the GPU of the computer, looks around, and
+writes which triangles show. The device draws the list of the place it is at, and nothing in it is in vain.
+
+```sh
+cd console/still/look && cargo run --release -- out/share out/shown views.json
+```
+
+`views.json` has the pictures that the device draws there: how large a pixel is, how many triangles a picture may have, and
+what it leaves out. A list goes by eight triangles at a time, not by groups. Where two levels meet, both are in it, and what
+of them is behind goes again. A long triangle is as near as its nearest end: it may be good enough at 40 metres and stand in
+front of everything at two. The group that made it is not used then.
+
+Where a budget is not enough, the error grows until it is. That is for a few places. A device that has memory for far more
+than it can draw in time should not get it: an error that grows takes from everything alike, and railings and shadows on the
+ground go before anybody would have missed a roof. `fit` knows what is seen least. So `room.ts` looks for the share with
+which pictures keep to their budgets at an error of one pixel:
+
+```sh
+node console/still/room.ts out/city out/share '{ "geometry": 300000000, "vertex": 26, "index": 2.05, "radians": 0.0019, "light": ["sky", "sun"] }' views.json
+```
+
+On the city block for the CardputerZero that is 36 % of the memory it has. With all of it, the same 80,000 triangles meant
+errors of 2.8 pixels at half of the places, and of 8 at the worst.
+
+`console/still` is the crate that reads these files on a device, in Rust without dependencies. `Lists` reads the list of
+the next place on a thread of its own, before the camera is there. A device without room for the whole scene has a `Stream`:
+the scene comes in portions of some hundred kilobytes, and it keeps those that the next places need. `Meter` finds the
+exposure from a few hundred pixels.
+
 ## A packer
 
 A renderer that does not run three.js wants the share in a file of its own. `console/still/share.py` has what such a packer
 starts from: the arrays, the runs in blocks that share their vertices, places that round the same way on both sides of a
-border, and the table of what can be seen. The packer adds its limits and its format. The app adds a `Dress`: which of its
-materials draws a surface, and what its vertices hold.
+border, and the table of what can be seen. `pack.py` beside it writes the file that the crate reads. The packer adds its
+limits and its format. The app adds a `Dress`: which of its materials draws a surface, and what its vertices hold. Each
+material may have a vertex of its own size.
 
 Two things that a packer for the RSX does may serve others:
 
@@ -131,6 +172,30 @@ Two things that a packer for the RSX does may serve others:
 - **What is mostly hidden comes last and cheap.** The RSX tests depth for whole tiles only. So it shades the mortar behind
   every joint, although a thread of it shows. Runs that are three quarters under something else are drawn after the others,
   with the program that far things have. On the street above the two gave the picture a quarter more pixels.
+
+## An app for every console
+
+A scene that wants to be walked through and no more needs no code for a console at all. `console/still/app` has an app
+that takes any prepared scene:
+
+- **One declaration** (`StillApp` in `declare.ts`): the moments of its day with their light, how thick the air is, which
+  surface has which picture, and the route of the camera. The game writes it once, with its own objects.
+- **One set of materials** (`materials.ts`), in three.js's shading language. `programs.ts` has them compiled: to Cg for the
+  RSX and for the Vita's own compiler, and to machine code for the QPUs of VideoCore IV. Light, colour and film of each
+  moment are worked out for every vertex beforehand (`dress.py`), so a pixel costs a few operations.
+- **One script** (`walk.ts`), in TypeScript. [tsn](https://github.com/typenoon/tsn) compiles it to C, and `library.py` or
+  `native.py` that for the console: 64 bits and big-endian, 64 bits, or 32 bits.
+- **A player on each console** that knows none of this: `console/ps3/native`, `console/vita/still`, and `vc4rt still` in the
+  `threert-vc4` repository.
+
+```sh
+node console/still/app/declare.ts my/app.ts out/city out/still          # app.json
+bun console/still/app/programs.ts sgx 4 out/still/sgx.json              # or rsx, qpu
+python console/vita/tools/still.py out/share out/shown out/still/app.json out/still/layouts.json out/still/files
+bun console/vita/tools/still.ts files out/still/files                   # then boot
+```
+
+A game with more than that brings a script and materials of its own and keeps the rest.
 
 ## Drawing it with three.js
 

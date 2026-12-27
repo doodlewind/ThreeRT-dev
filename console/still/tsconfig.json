@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "lib": ["es2023", "dom"],
+    "paths": { "console-host": ["../ps3/aot/host.ts"] }
+  },
+  "include": ["../vc4/threert-vc4.d.ts", "../../packages/three/src/**/*.d.ts", "room.ts", "app", "test", "../vita/tools/still.ts"]
+}
