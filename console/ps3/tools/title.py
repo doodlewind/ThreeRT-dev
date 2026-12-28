@@ -22,7 +22,11 @@ HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE.parent / "still/app"))
 import bodies  # noqa: E402
 import dress  # noqa: E402
+import words  # noqa: E402
 
+# What the buttons of a standard pad are called here.
+BUTTONS = {"A": "Cross", "B": "Circle", "X": "Square", "Y": "Triangle", "LB": "L1", "RB": "R1", "LT": "L2", "RT": "R2", "LS": "Left stick", "RS": "Right stick", "L3": "L3", "R3": "R3", "Start": "Start", "Select": "Select", **words.ARROWS}
+DISPLAY = 1280, 720
 MAP = 1024                          # pixels of a map's side
 MODELS, NODES = 64, 96              # native/scene.h
 MOST = 90000                        # indices of a draw that no SPU has had: the room for its commands in scene.c
@@ -126,6 +130,9 @@ def main():
     nodes = sum(m["count"] for m in app.get("walk", {}).get("movers", [])) + (bodies.BLOCKS**2 if app["rains"] else 0)
     if len(pack.models) > MODELS or nodes > NODES:
         sys.exit(f"{len(models)} models and {nodes} nodes: there is room for {MODELS - 1} and {NODES}")
+    ink = words.cook(out / "app/words.bin", app, BUTTONS, DISPLAY, dress.ground(scene), ">")
+    if ink is not None:
+        pack.texture("hud", sp.swizzle(np.insert(np.full((*ink.shape, 3), 255, "u1"), 0, ink, 2)).tobytes(), len(ink), len(ink), sp.ARGB8, 1, repeat=False)
     sizes = pack.write(out / "app/scene.pak")
     dress.script(out / "app", scene, baked, models, ">")
     if shaders.wait():

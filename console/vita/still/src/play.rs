@@ -86,9 +86,7 @@ fn pad() -> Pad {
     let raw = input::read();
     // Around its middle a stick is never quite still.
     let axis = |n: u8| Some((n as f32 - 127.5) / 127.5).filter(|v| v.abs() > 0.2).unwrap_or(0.);
-    // The one shoulder button on each side counts as the lower one too.
-    let buttons = raw.buttons | (raw.buttons & 0x300) << 2;
-    Pad { buttons, sticks: [axis(raw.lx), axis(raw.ly), axis(raw.rx), axis(raw.ry)] }
+    Pad { buttons: raw.buttons, sticks: [axis(raw.lx), axis(raw.ly), axis(raw.rx), axis(raw.ry)] }
 }
 
 pub unsafe fn run() {

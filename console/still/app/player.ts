@@ -4,7 +4,8 @@
 // renderer (console/ps3/native/scene.h). tsn compiles it to C together with the game's script.
 import * as host from 'node:wasi'
 import { eye as adapting } from './meter.ts'
-import { NOWHERE, type Pad, type Picture, type Play, type Shown, type World } from '../../../packages/three/src/prepare/play.ts'
+import { written } from './words.ts'
+import { BUTTONS, NOWHERE, type Pad, type Picture, type Play, type Shown, type World } from '../../../packages/three/src/prepare/play.ts'
 
 const text = (s: string) => Uint8Array.from([...s].map((c) => c.charCodeAt(0)))
 /** The numbers of a file, a few at a time. */
@@ -415,6 +416,9 @@ function above(yaw: number) {
 
 /** The bits of a console's pad (console/ps3/native/host.h) in the order of BUTTONS. */
 const BITS = [0x4000, 0x2000, 0x8000, 0x1000, 0x400, 0x800, 0x100, 0x200, 1, 8, 2, 4, 0x10, 0x40, 0x80, 0x20]
+/** What there is to read over the picture, for an app that has it. The button that turns the page is no longer the game's. */
+const page = host.size('words.bin') > 4 ? written(reader('words.bin'), (quads) => host.submit(5, quads, quads.length / 12)) : undefined, PAGE = 1 << BUTTONS.select
+let turned = false
 const pad: Pad = { move: { x: 0, y: 0 }, look: { x: 0, y: 0 }, held: 0, pressed: 0 }
 
 export function run(play: Play) {
@@ -424,6 +428,12 @@ export function run(play: Play) {
   host.frame((dt: number, buttons: number, lx: number, ly: number, rx: number, ry: number) => {
     let held = 0
     for (let k = 0; k < BITS.length; k++) if (buttons & BITS[k]!) held |= 1 << k
+    if (page) {
+      const turns = (held & PAGE) !== 0
+      if (turns && !turned) page.turn()
+      turned = turns
+      held &= ~PAGE
+    }
     pad.pressed = held & ~pad.held
     pad.held = held
     pad.move.x = lx
@@ -479,6 +489,7 @@ export function run(play: Play) {
     if (bent) host.submit(7, poses, bent)
     if (wet) fall(nodes, NODE * count, time, rain)
     if (count + wet) host.submit(4, nodes, count + wet)
+    if (page) page.show(picture, dt)
     host.submit(1, view, 1)
     host.submit(2, params, names.length)
   })

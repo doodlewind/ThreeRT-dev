@@ -8,6 +8,7 @@ const NAMES: i32 = 0;
 const VIEW: i32 = 1;
 const PARAMS: i32 = 2;
 const NODES: i32 = 4;
+const QUADS: i32 = 5;
 const MODELS: i32 = 6;
 const POSES: i32 = 7;
 /// What the script can ask for: a glance at a picture that is done, and the number of that picture.
@@ -104,6 +105,10 @@ pub struct Pose {
     pub shares: [f32; 4],
 }
 
+/// A piece of what one reads over the picture: x, y, width and height in a space of 1280 by 720, two corners in the picture of
+/// the letters, then red, green, blue and how much of it.
+pub type Quad = [f32; 12];
+
 /// The last of everything that the script submitted.
 #[derive(Default)]
 pub struct App {
@@ -112,6 +117,7 @@ pub struct App {
     pub models: Vec<String>,
     pub nodes: Vec<Node>,
     pub poses: Vec<Pose>,
+    pub quads: Vec<Quad>,
     names: Vec<String>,
     values: Vec<[f32; 4]>,
     /// By this the script knows the picture again, 1 or more.
@@ -155,6 +161,10 @@ impl App {
             POSES => {
                 self.poses.clear();
                 self.poses.extend((0..data.len() / (POSE * 4)).map(|i| Pose { rows: std::array::from_fn(|k| number(i * POSE + k) as u32), shares: std::array::from_fn(|k| number(i * POSE + 4 + k)) }));
+            }
+            QUADS => {
+                self.quads.clear();
+                self.quads.extend((0..data.len() / size_of::<Quad>()).map(|i| std::array::from_fn(|k| number(i * 12 + k))));
             }
             255 => self.leave = true,
             _ => {}

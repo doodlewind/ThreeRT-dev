@@ -9,7 +9,7 @@ use pocket_vita_gxm::{
     target::{ColorFormat, Depth, Msaa, Target},
 };
 use std::{collections::HashMap, ptr, sync::Arc};
-use threert_still::{Above, App, Bodies, Choice, Eye, Key, List, Lists, Look, Moving, Shot, Still, Vec3, View, ABOVE, VIEWS};
+use threert_still::{corners, letters, Above, App, Bodies, Choice, Eye, Key, List, Lists, Look, Moving, Shot, Still, Vec3, View, ABOVE, FLAT, LETTER, VIEWS, WORDS};
 use vita2d_sys as g;
 
 pub const COVERAGE: Msaa = Msaa::X2;
@@ -56,6 +56,15 @@ enum Pass {
     Near,
     NearDry,
 }
+/// What one reads over the picture.
+struct Words {
+    program: usize,
+    map: g::SceGxmTexture,
+    /// Memory for the letters of so many pictures, as the GPU still draws the last ones.
+    vertices: [*mut u8; LATE + 1],
+    indices: *const u8,
+    bytes: Vec<u8>,
+}
 /// What shows in the view, or in the mirror.
 #[derive(Default)]
 struct Shown {
@@ -87,6 +96,8 @@ pub struct Scene {
     above: Above,
     /// All of that picture, for a program of a body: nothing there clears a picture.
     sheet: (usize, Mesh),
+    /// For an app that has some.
+    words: Option<Words>,
     /// The middle of each block, and half of its size.
     boxes: Vec<[Vec3; 2]>,
     /// What moves: its models, how each mesh is drawn, and where all of it is for the GPU.
@@ -146,6 +157,17 @@ impl Scene {
             let clouds = map("clouds")?;
             paint.share("clouds", clouds);
         }
+        let words = match map("letters") {
+            Ok(map) => {
+                let mut vertices = [ptr::null_mut(); LATE + 1];
+                for some in &mut vertices {
+                    *some = main.alloc(WORDS * 4 * LETTER, 16)?;
+                }
+                let indices: Vec<u8> = corners().iter().flat_map(|n| n.to_le_bytes()).collect();
+                Some(Words { program: paint.bundle.material("letters")?, map, vertices, indices: put(&mut main, &indices)?, bytes: Vec::new() })
+            }
+            Err(_) => None,
+        };
         staging.free();
         let mirror = if let Some(pools) = pools {
             let target = Target::new(&mut vram, &mut main, MIRROR[0], MIRROR[1], ColorFormat::Rgba8, Msaa::None, Depth::Transient)?;
@@ -234,6 +256,7 @@ impl Scene {
             over,
             above: Above::default(),
             sheet,
+            words,
             boxes,
             shown: Default::default(),
             behind: None,
@@ -333,6 +356,14 @@ impl Scene {
     pub unsafe fn draw(&mut self, app: &App) -> Result<(), String> {
         let kind = if self.behind.is_some() { Pass::View } else { Pass::Dry };
         self.picture(app, &app.shot, kind, SCREEN)?;
+        if let Some(words) = self.words.as_mut().filter(|_| !app.quads.is_empty()) {
+            words.vertices.rotate_right(1);
+            letters(&app.quads, &mut words.bytes);
+            ptr::copy_nonoverlapping(words.bytes.as_ptr(), words.vertices[0], words.bytes.len());
+            self.clip.put(&mut self.paint.values, FLAT);
+            self.paint.begin(words.program, Some(&words.map))?;
+            self.paint.draw(words.program, &Mesh { vertices: words.vertices[0], rows: None, indices: words.indices, count: 6 * app.quads.len().min(WORDS) as u32 })?;
+        }
         // What libvita2d expects of the depth.
         let ctx = g::vita2d_get_context();
         g::sceGxmSetFrontDepthFunc(ctx, g::SceGxmDepthFunc_SCE_GXM_DEPTH_FUNC_ALWAYS);

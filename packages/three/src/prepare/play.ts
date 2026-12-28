@@ -78,6 +78,8 @@ export interface Picture {
   /** For an app that has no moments: what its light is worth. */
   light?: Light;
   shown: Shown[];
+  /** A few words on how things are, plain ASCII, for the page of an app that has `words`. */
+  says?: string;
 }
 /** What somebody does. Sticks are -1 to 1, to the right and down. */
 export interface Pad { move: { x: number; y: number }; look: { x: number; y: number }; held: number; pressed: number }

@@ -390,10 +390,14 @@ def cook(out, scene, baked, layout, portion=None, shown=None, squeeze=lambda lev
     bodies.write(beside / "bodies.bin", models)
     script(beside, scene, baked, models)
     for key, image in pictures(baked.app, [*told["materials"], "sky", *(mesh.material for m in models for mesh in m.meshes)]).items():
-        made = levels(image)
-        how, kind = (np.ndarray.tobytes, PLAIN) if key in SMOOTH else (squeeze, 0)
-        (beside / f"{key}.{ending}").write_bytes(struct.pack("<3I", len(image), len(image), len(made) | kind) + b"".join(how(l) for l in made))
+        plain(beside / f"{key}.{ending}", image, *([] if key in SMOOTH else [squeeze, 0]))
     return told
+
+
+def plain(path, image, how=np.ndarray.tobytes, kind=PLAIN):
+    """A picture and its halves as a file: width, height, how many levels, and then those."""
+    made = levels(image)
+    Path(path).write_bytes(struct.pack("<3I", len(image), len(image), len(made) | kind) + b"".join(how(l) for l in made))
 
 
 if __name__ == "__main__":

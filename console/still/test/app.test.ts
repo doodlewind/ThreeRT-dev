@@ -54,6 +54,11 @@ test("weather is said for each moment, and what gets wet for each surface", () =
   assert.deepEqual(told.wets, { sign: 0.8 });
   assert.throws(() => declared({ ...app, moments: app.moments.map((m) => ({ ...m, rain: 3 })) }, plan), /rain of 3 at 8/);
 });
+test("what the buttons do is said in the names of a standard pad", () => {
+  assert.equal("words" in made, false);
+  const controls = [{ keys: ["LS"], label: "walk" }];
+  assert.deepEqual(asked({ ...app, words: { title: "A yard", controls } }).words, { title: "A yard", under: "", controls, more: [] });
+});
 
 /** An app whose lights change apart from each other, for a scene with a sign of its own switch and a car with lamps. */
 const look = (intensity = 0, opacity = 1) => ({ color: [1, 1, 1], emissive: [1, 0.5, 0.25], intensity, roughness: 1, metalness: 0, opacity }) as Look;
@@ -304,6 +309,32 @@ test("a game brings its own script: where the eye is, what stands where, and wha
   assert.deepEqual([world.inside(9, 5, 1), world.inside(10.5, 5, 1), world.inside(10.5, 5, 0.2)], [true, false, true]);
   assert.ok(Math.abs(world.floor(-2, 5) - 48) < 1e-3, "a road has a height");
   assert.deepEqual([world.inside(-2, 5, 0), world.inside(-1.5, 5, 0), world.inside(0, 5, 0)], [false, false, true]);
+});
+test("words come and go over the picture, and the button that turns their page is not the game's", async () => {
+  // One word at first, a page of two quads, and letters as wide as their code: `cook` of words.py.
+  const quad = (x: number, much: number) => [x, 0, 10, 10, 0, 0, 0.5, 0.5, 1, 1, 1, much], letters = Array.from({ length: 95 }, (_, k) => [1, -8, 6, 9, k / 95, 0, (k + 1) / 95, 0.1, 32 + k]).flat();
+  const head = [1, 2, 600, 500, 4, 5, 100, 200, 90, 90, 300, 300], words = Float32Array.from([...head, 0, 0, 0.1, 0.1, 1, 1, 1, 1, 0.5, 0, 0, 0, 0, ...letters, ...quad(7, 0.5), ...quad(8, 1), ...quad(9, 1)]);
+  const picture: Picture = { eye: { x: 10, y: 3, z: 20 }, yaw: 0, pitch: 0, fov: 60, at: 10, shown: [], says: "A 1" }, held: number[] = [];
+  const { sent, frame } = await walk({ ...scene(), "words.bin": words }, () => ({ picture, advance: (_seconds, pad) => { held.push(pad.held); } })), quads = () => sent.get(5) as Float32Array;
+  frame(0.4, 0, 0, 0, 0, 0);
+  assert.deepEqual([quads().length, quads()[11]], [12, 0], "it comes");
+  frame(0.4, 0, 0, 0, 0, 0);
+  near(quads(), quad(7, 0.25), "half of it");
+  frame(0.4, 1 | 0x4000, 0, 0, 0, 0);
+  frame(0.4, 1, 0, 0, 0, 0);
+  assert.deepEqual(held.slice(2), [1 << BUTTONS.south, 0], "a game does not hear of it");
+  // The page, where the eye is on its plan with what it looks towards, and two letters: the one after a space is further on.
+  const all = Array.from({ length: quads().length / 12 }, (_, n) => [...quads().subarray(12 * n, 12 * n + 12)]);
+  assert.equal(all.length, 2 + 8 + 2);
+  near(all[9]!.slice(0, 4), [140 - 6, 300 - 6, 12, 12], "the eye");
+  near(all.slice(10).map((q) => q[0]!), [601, 601 + 65 + 32], "what the game says");
+  assert.ok(all[2]![0]! + all[2]![2]! / 2 > 144, "ahead");
+  frame(0.4, 0, 0, 0, 0, 0);
+  frame(0.4, 1, 0, 0, 0, 0);
+  assert.equal(quads().length, 0, "who has seen the page needs no line");
+  const none = await walk({ ...scene(), "words.bin": new Float32Array(1) }, () => ({ picture, advance: (_seconds, pad) => { held.push(pad.held); } }));
+  none.frame(0.4, 1, 0, 0, 0, 0);
+  assert.deepEqual([none.sent.has(5), held.at(-1)], [false, 1 << BUTTONS.select], "an app without words");
 });
 test("a body goes from one way to move into another, and carries something in its hand", async () => {
   // A walker of six poses: four of a walk, and an arm that rises once. Its hand is a metre up, and in each pose 10 cm further

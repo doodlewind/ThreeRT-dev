@@ -9,7 +9,7 @@
 // <light> is what a vertex knows of it: the app.json that declare.ts wrote, or just how many moments.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { BODIES, bodies, layouts, materials, MIRRORED, SHADOW, type Lit } from "./materials.ts";
+import { BODIES, bodies, layouts, LETTERS, letters, materials, MIRRORED, SHADOW, type Lit } from "./materials.ts";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 const VC4 = resolve(process.env.THREERT_VC4 ?? [join(ROOT, "../threert-vc4"), join(ROOT, "../../threert-vc4")].find((d) => existsSync(join(d, "compiler/src/tsl.ts"))) ?? "../threert-vc4");
@@ -17,13 +17,19 @@ const [target, light = "", out] = process.argv.slice(2);
 if (!out) throw new Error("programs.ts <layouts | rsx | sgx | qpu> <app.json, or how many moments> <out>");
 const lit: Lit = Number(light) ? { moments: Number(light) } : JSON.parse(readFileSync(light, "utf8")).light;
 
-if (target === "layouts") writeFileSync(out, JSON.stringify({ ...layouts(lit), ...BODIES }, null, 1));
+if (target === "layouts") writeFileSync(out, JSON.stringify({ ...layouts(lit), ...BODIES, letters: LETTERS }, null, 1));
 else {
   const { adopt, material } = await import(join(VC4, "compiler/src/tsl.ts"));
   // These nodes come from this repository's copy of three.
   adopt(await import("three/tsl"));
-  // A picture there has one sample for each pixel, and a program writes the depth itself: one that blends leaves it.
-  const made = [...materials(lit), ...bodies(lit)].map((m) => material(target === "qpu" ? { ...m, samples: 1, depth: !m.blend && m.depth !== false } : m));
+  // The PS3's renderer has a program of its own for words, and the Pi has no pad.
+  const all = [...materials(lit), ...bodies(lit), ...(target === "sgx" ? [letters()] : [])];
+  // On the Pi a program writes the depth itself, and one that blends leaves it. That reads what is there: of the picture's four
+  // samples, or as `.one` in a picture that has one.
+  const made = (target === "qpu" ? all.flatMap((m) => {
+    const it = { ...m, depth: !m.blend && m.depth !== false }, one = { ...it, samples: 1 as const };
+    return m.blend && m.perspective ? [it, { ...one, name: `${m.name}.one` }] : [one];
+  }) : all).map((m) => material(m));
   if (target === "rsx") {
     const { compileRsx } = await import(join(VC4, "compiler/src/cg.ts"));
     mkdirSync(out, { recursive: true });

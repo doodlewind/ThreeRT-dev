@@ -364,6 +364,25 @@ fn a_picture_adapts_to_its_light() {
 }
 
 #[test]
+fn words_are_corners_of_quads() {
+    let mut app = App::default();
+    let quad: Quad = [640.0, 360.0, 320.0, 180.0, 0.25, 0.5, 0.75, 1.0, 1.0, 0.5, 0.0, 1.0];
+    app.submit(5, &[quad, quad].concat().iter().flat_map(|v| v.to_ne_bytes()).collect::<Vec<_>>());
+    assert_eq!(app.quads, [quad; 2]);
+    let mut out = Vec::new();
+    letters(&app.quads, &mut out);
+    assert_eq!(out.len(), 2 * 4 * LETTER);
+    let last = &out[3 * LETTER..4 * LETTER];
+    let number = |n: usize| i16::from_le_bytes([last[2 * n], last[2 * n + 1]]) as f32;
+    let place = |row: usize| FLAT[4 * row] * number(0) + FLAT[4 * row + 1] * number(1) + FLAT[4 * row + 3];
+    // Its low right corner, three quarters of the way across and down.
+    assert_eq!(([place(0), place(1)], [number(4), number(5)].map(|v| v / 32000.0), &last[12..]), ([0.5, -0.5], [0.75, 1.0], &[255, 128, 0, 255][..]));
+    assert_eq!(corners()[6..12], [4, 5, 6, 6, 5, 7]);
+    app.submit(5, &[]);
+    assert!(app.quads.is_empty());
+}
+
+#[test]
 fn a_scripts_numbers_arrive() {
     let bytes = |v: &[f32]| v.iter().flat_map(|v| v.to_ne_bytes()).collect::<Vec<_>>();
     let mut app = App::default();

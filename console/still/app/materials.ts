@@ -90,6 +90,13 @@ export const BODIES: Record<"body" | "mappedbody" | "bent" | "mappedbent" | "gla
   rain: { words: 3, attributes: { position: { word: 0, format: "i16", size: 3 }, streak: { word: 2, format: "u8n", size: 4 } } },
 };
 
+/** What one reads over the picture (words.py), in quads: `at` in the picture of the letters, and the ink. */
+export const LETTERS: Layout = { words: 4, attributes: { position: { word: 0, format: "i16", size: 3 }, at: { word: 2, format: "i16", size: 2 }, ink: { word: 3, format: "u8n", size: 4 } } };
+export function letters(): Nodes {
+  const ink: N = varying(attribute("ink"), "seen"), much = texture(map(), varying(attribute("at").mul(1 / 32000), "place")).r.mul(ink.w);
+  return { name: "letters", layout: LETTERS, perspective: false, depth: false, blend: "premultiplied", color: TSL.vec4(ink.xyz.mul(much), much) };
+}
+
 /** AgX and the display's curve, as `film` has it, in dot products. */
 const film = (light: N): N => {
   const [a, b, c, d, less] = FILM.curve, by = (m: readonly number[], v: N): N => vec3(...[0, 3, 6].map((r) => dot(vec3(m[r]!, m[r + 1]!, m[r + 2]!), v)));

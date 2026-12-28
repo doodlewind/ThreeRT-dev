@@ -34,13 +34,15 @@ mod meter;
 #[allow(unsafe_code)]
 pub mod script;
 mod stream;
+mod words;
 pub use above::{Above, ABOVE};
-pub use app::{App, Node, Pose, Shot};
+pub use app::{App, Node, Pose, Quad, Shot};
 pub use bodies::{Bodies, Mesh, Moving};
 pub use lists::{Key, List, Lists};
 pub use look::{Look, COARSER, VIEWS};
 pub use meter::{Meter, Metering, GLANCE};
 pub use stream::{Memory, Place, Stream};
+pub use words::{corners, letters, FLAT, LETTER, WORDS};
 
 pub type Vec3 = [f32; 3];
 

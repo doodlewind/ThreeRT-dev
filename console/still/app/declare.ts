@@ -77,7 +77,20 @@ export interface Game {
   /** The bodies of the scene in the order in which the script counts them. */
   cast?: readonly string[];
 }
+/** What a button does, in the names of a standard pad: LS, RS, L3, R3, A, B, X, Y, LB, RB, LT, RT, Start, Select, and arrows. */
+export interface Control { keys: readonly string[]; label: string }
+/** What somebody with a pad gets to read: a line when the picture is first there, and behind Select a page with all of it. That
+ *  button is the page's own: a game never hears of it. */
+export interface Words {
+  title: string;
+  under?: string;
+  /** Those that the line has too, and those that only the page has. Each has the names that a device has for its buttons, and
+   *  one without such a button does not have it. */
+  controls: readonly Control[];
+  more?: readonly Control[];
+}
 export type StillApp = (ByHours | ByLight) & (Walk | Game) & {
+  words?: Words;
   /** The picture of a surface's `map`, and what its linear colours are multiplied by if not by 1. The surface's own colour times
    *  that is what one sees. Paths count from the app's file. */
   map?(surface: string, look: Look): { file: string; scale?: number } | undefined;
@@ -210,6 +223,8 @@ export function declared(app: StillApp, plan: Asked) {
     speed, ahead, lift, fov, hours, ...path(route, true),
     movers: movers.map(({ body, route, speed, count = 1, open = false }) => ({ body: known(body), speed, count, open, ...path(route, !open) })),
   });
+  const plainly = ({ keys, label }: Control) => ({ keys: [...keys], label });
+  const words = app.words && { title: app.words.title, under: app.words.under ?? "", controls: app.words.controls.map(plainly), more: (app.words.more ?? []).map(plainly) };
   if (!("moments" in app) && !("play" in app)) throw new Error("light that does not go by the hour needs a script that says what it is worth: `play`");
   return {
     film: FILM, ...("moments" in app ? byHours(app, plan, keys) : byLight(app, plan)),
@@ -217,6 +232,7 @@ export function declared(app: StillApp, plan: Asked) {
     wets: Object.fromEntries(plan.surfaces.flatMap(({ key }) => { const share = Math.min(1, app.wets?.(key) ?? 0); return share > 0 ? [[key, share]] : []; })),
     waters: plan.surfaces.map(({ key }) => key).filter((key, i, all) => all.indexOf(key) === i && app.water?.(key)),
     ...("play" in app ? { play: app.play, cast: (app.cast ?? []).map(known) } : { walk: walk(app), cast: names }),
+    ...(words && { words }),
     /** From the world to the coordinates of the file, by columns. */
     inside: new Matrix4().fromArray(plan.world).invert().toArray(),
   };
