@@ -76,6 +76,9 @@ export interface Game {
   play: string;
   /** The bodies of the scene in the order in which the script counts them. */
   cast?: readonly string[];
+  /** Its HUD of components, for whoever has a touch screen and no pad (docs/HUD.md): it moves and looks around by itself, and
+   *  shares the script's modules. A console with a pad has `words` instead. */
+  hud?: string;
 }
 /** What a button does, in the names of a standard pad: LS, RS, L3, R3, A, B, X, Y, LB, RB, LT, RT, Start, Select, and arrows. */
 export interface Control { keys: readonly string[]; label: string }
@@ -89,8 +92,18 @@ export interface Words {
   controls: readonly Control[];
   more?: readonly Control[];
 }
+/** One thing that an app can do with less of: `quality.declare` of docs/STATS.md. */
+interface Axis {
+  name: string; relieves: readonly string[]; steps: readonly string[]; rank?: readonly number[];
+  /** What applies it, if that is not called as it is: whoever draws a prepared scene has `detail` (what moves may be 1, 2, 4...
+   *  times as far from its shape), `samples` (one to a pixel, not four) and `mirror` (wet ground without what is above it). */
+  hand?: string;
+}
 export type StillApp = (ByHours | ByLight) & (Walk | Game) & {
   words?: Words;
+  /** What it can do with less of on a device that is too slow. The script's own `hands` apply some axes. One that nobody has a hand
+   *  for is none. */
+  quality?: { rates?: readonly number[]; rateRank?: readonly number[]; axes: readonly Axis[] };
   /** The picture of a surface's `map`, and what its linear colours are multiplied by if not by 1. The surface's own colour times
    *  that is what one sees. Paths count from the app's file. */
   map?(surface: string, look: Look): { file: string; scale?: number } | undefined;
@@ -231,8 +244,9 @@ export function declared(app: StillApp, plan: Asked) {
     maps: pictured(keys.flatMap((key) => { const look = looks.get(key)!, map = app.map?.(key, look); return map ? [{ key, scale: 1, ...map, flipY: look.flipY ?? true }] : []; })),
     wets: Object.fromEntries(plan.surfaces.flatMap(({ key }) => { const share = Math.min(1, app.wets?.(key) ?? 0); return share > 0 ? [[key, share]] : []; })),
     waters: plan.surfaces.map(({ key }) => key).filter((key, i, all) => all.indexOf(key) === i && app.water?.(key)),
-    ...("play" in app ? { play: app.play, cast: (app.cast ?? []).map(known) } : { walk: walk(app), cast: names }),
+    ...("play" in app ? { play: app.play, ...(app.hud && { hud: app.hud }), cast: (app.cast ?? []).map(known) } : { walk: walk(app), cast: names }),
     ...(words && { words }),
+    ...(app.quality && { quality: { rates: app.quality.rates, rateRank: app.quality.rateRank, axes: app.quality.axes } }),
     /** From the world to the coordinates of the file, by columns. */
     inside: new Matrix4().fromArray(plan.world).invert().toArray(),
   };
@@ -245,7 +259,7 @@ if (import.meta.main) {
   const { clouds, ...made } = { clouds: undefined, ...declared(app, plan) } as ReturnType<typeof declared> & { clouds?: Float32Array }, from = (file: string) => resolve(dirname(resolve(path!)), file);
   mkdirSync(out, { recursive: true });
   if (clouds) writeFileSync(join(out, "clouds.f32"), clouds);
-  writeFileSync(join(out, "app.json"), JSON.stringify({ ...made, ...(clouds && { clouds: { file: resolve(out, "clouds.f32"), size: HEAVEN } }), ...("play" in made && { play: from(made.play!) }), maps: Object.fromEntries(Object.entries(made.maps).map(([key, map]) => [key, { ...map, file: from(map.file) }])) }));
+  writeFileSync(join(out, "app.json"), JSON.stringify({ ...made, ...(clouds && { clouds: { file: resolve(out, "clouds.f32"), size: HEAVEN } }), ...("play" in made && { play: from(made.play!), ...(made.hud && { hud: from(made.hud) }) }), maps: Object.fromEntries(Object.entries(made.maps).map(([key, map]) => [key, { ...map, file: from(map.file) }])) }));
   const light = "moments" in made.light ? `${made.light.moments} moments` : `${made.light.shares} lights`;
   console.log(`${light}, ${Object.keys(made.maps).length} maps, ${"walk" in made && made.walk ? `a walk of ${(made.walk.route.length * made.walk.step).toFixed(0)} m` : "a script of its own"}; the sky fits exp(-${made.band} y)`);
 }

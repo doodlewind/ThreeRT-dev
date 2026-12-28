@@ -14,6 +14,8 @@ const POSES: i32 = 7;
 /// What the script can ask for: a glance at a picture that is done, and the number of that picture.
 const SEEN: i32 = 0;
 const SEEN_OF: i32 = 1;
+/// And what the game says of the picture, if it runs apart from the player (app/apart.ts).
+const FAR: i32 = 2;
 /// Numbers of a view.
 const RECORD: usize = 40;
 /// Numbers of a node.
@@ -123,6 +125,8 @@ pub struct App {
     /// By this the script knows the picture again, 1 or more.
     pub number: f32,
     seen: (Vec<u8>, f32),
+    /// The row of numbers that came last from a game that runs apart.
+    pub far: Vec<u8>,
     /// It wants to end.
     pub leave: bool,
 }
@@ -182,6 +186,7 @@ impl App {
         let from: &[u8] = match channel {
             SEEN => &self.seen.0,
             SEEN_OF => &number,
+            FAR => &self.far,
             _ => &[],
         };
         let n = from.len().min(into.len());

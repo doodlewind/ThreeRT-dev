@@ -368,6 +368,8 @@ def script(out, scene, baked, models, order="<"):
     (out / "light.bin").write_bytes(light(baked, scene, order))
     if "walk" in baked.app:
         (out / "route.bin").write_bytes(route(baked.app, scene, order))
+    if "quality" in baked.app:
+        (out / "quality.json").write_text(json.dumps(baked.app["quality"]))
     bodies.script(out, scene, baked, models, order)
 
 

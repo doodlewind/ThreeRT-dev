@@ -5,7 +5,7 @@
 // Left stick: walk. Right stick: look around. The lower button: back on the route. Left and right: an hour earlier or later.
 // R1: twice as fast.
 import { BUTTONS, NOWHERE, still, type Pad, type Picture, type Play, type Shown } from '../../../packages/three/src/prepare/play.ts'
-import { reader } from './player.ts'
+import { reader } from './files.ts'
 
 // dress.py, `route`.
 const take = reader('route.bin')

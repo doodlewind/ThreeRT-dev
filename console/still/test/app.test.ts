@@ -60,6 +60,12 @@ test("what the buttons do is said in the names of a standard pad", () => {
   assert.deepEqual(asked({ ...app, words: { title: "A yard", controls } }).words, { title: "A yard", under: "", controls, more: [] });
 });
 
+test("what an app can do with less of goes to its devices as it is", () => {
+  assert.equal("quality" in made, false);
+  const quality = { rates: [60, 30], axes: [{ name: "puddles", hand: "mirror", relieves: ["gpu"], steps: ["with", "without"], rank: [3] }] };
+  assert.deepEqual(asked({ ...app, quality }).quality, { ...quality, rateRank: undefined });
+});
+
 /** An app whose lights change apart from each other, for a scene with a sign of its own switch and a car with lamps. */
 const look = (intensity = 0, opacity = 1) => ({ color: [1, 1, 1], emissive: [1, 0.5, 0.25], intensity, roughness: 1, metalness: 0, opacity }) as Look;
 const free: StillApp = {
@@ -85,8 +91,9 @@ test("an app whose lights change apart says what a vertex has a share of", () =>
   assert.deepEqual([2, 6, 8, 10].map((n) => layouts({ shares: n }).plain.words), [4, 4, 5, 5]);
 });
 
-/** Runs the script that all consoles compile, on a host of this test's: the walk, or a game's own. */
-async function walk(files: Record<string, Float32Array | Uint8Array | Uint16Array>, play?: Play, seen: (channel: number, into: Float32Array | Uint8Array) => number = () => 0) {
+/** Runs the script that all consoles compile, on a host of this test's: the walk, or a game's own. That may run `apart`: in the
+ *  engine beside the player, or for the player what comes from there. */
+async function walk(files: Record<string, Float32Array | Uint8Array | Uint16Array>, play?: Play | "far", seen: (channel: number, into: Float32Array | Uint8Array) => number = () => 0, apart = false) {
   const sent = new Map<number, Float32Array | Uint8Array>();
   let step: ((...n: number[]) => void) | undefined;
   Object.assign(globalThis, { host: {
@@ -103,7 +110,9 @@ async function walk(files: Record<string, Float32Array | Uint8Array | Uint16Arra
     },
     load: (url, context, next) => (url === it ? { format: "module", shortCircuit: true, source: `const h = globalThis.host; export const { ${["size", "load", "submit", "frame", "receive", "log"].join(", ")} } = h` } : next(url, context)),
   });
-  if (play) (await import(`../app/player.ts?${it}`) as typeof import("../app/player.ts")).run(play);
+  const beside = async () => await import(`../app/apart.ts?${it}`) as typeof import("../app/apart.ts");
+  if (apart) (await beside()).serve(play as Play);
+  else if (play) (await import(`../app/player.ts?${it}`) as typeof import("../app/player.ts")).run(play === "far" ? (await beside()).far : play);
   else await import(`../app/walk.ts?${it}`);
   hooks.deregister();
   return { sent, frame: (...n: number[]) => step!(...n) };
@@ -427,4 +436,42 @@ test("a game says what its lights are worth", async () => {
   // It looks along x: the lamps are before it. Red has all of them, and blue none.
   near(node.subarray(16, 20), [0, 0.05, 1, 0], "red light", 0.01); near(node.subarray(24, 28), [0, 0.15, 0, 0], "blue light", 0.01);
   near(node.subarray(28, 32), [0, 0.75, 0, 0.5], "three quarters of the sun from above, half of the sky", 0.01);
+});
+test("a game in an engine of its own shows what it shows in the player", async () => {
+  // Everything that a picture has, and all of it changes.
+  const colour = (v: number) => ({ r: v, g: v / 2, b: v / 3 });
+  const game: Play = ({ floor, inside, leave }) => {
+    const light: Light = { exposure: 0.5, towards: { x: 0, y: 1, z: 0 }, sun: colour(8), glare: colour(1), disc: colour(9), sky: [colour(0.2)], lamps: [colour(2), colour(1)], haze: colour(1), reach: 50, wetness: 0.4, rain: 0.1 };
+    const shown = [still(0), { ...still(0), on: 0, x: 0.5, yaw: 1 }], picture: Picture = { eye: { x: 2, y: 3, z: 4 }, yaw: 0, pitch: 0, fov: 60, at: 11, light, shown };
+    return { picture, advance(dt, { move, look, held, pressed }) {
+      picture.eye.x += move.x * dt; picture.eye.y = floor(1, 1) + 2; picture.yaw += look.x * dt; picture.at += dt;
+      if (pressed & (1 << BUTTONS.south)) { light.wetness = 0.9; shown[1]!.hidden = inside(1, 1, 0); }
+      light.lamps[1]!.g = held & (1 << BUTTONS.r2) ? 3 : 0.1; light.sun.r *= 0.9; light.towards = { x: 0.6, y: 0.8, z: 0 };
+      shown[0]!.x += dt; shown[0]!.roll = 0.2;
+      if (pressed & (1 << BUTTONS.start)) leave?.();
+    }, hands: { crowd: (level) => { shown[1]!.hidden = level > 1; }, far: () => assert.fail("nobody changed it") } };
+  };
+  const sun = [[8, 1, 0, 0], [20, 0, 0, 1]], lights = [[0, -1, 2], [2, -1, 3], [3, 0, 1], [3, 1, 1], [4, -1, 5]], airs = [[0, -1, 1, 1, 1], [1, -1, 1, 0.5, 0]];
+  const files = {
+    ...scene(), "light.bin": Float32Array.from([0, 1, 2, 2, lights.length, airs.length, 1, 3, 1, 0, ...sun.flat(), ...airs.flat(), 1, 1 / 4, ...lights.flatMap(([of, at, full]) => [of!, at!, full!, full!, full!]), 8, 0.5, 6]),
+    "cast.bin": Float32Array.from([1, 20, 0, 0, 1, 1, -1, 1, 1, 0, 1, 10, 0, 1, 1, 0, 0, 1, 0]), "models.bin": new TextEncoder().encode("0\0\0"), "air.bin": Uint8Array.from([0, 0.1, 0, 0, 0.5, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0.5].map(root)),
+  };
+  const whole = await walk(files, game), levels = [0, 0], engine = await walk(files, game, (channel, into) => { if (channel !== 9) return 0; into.set(levels); return into.byteLength; }, true), row = () => engine.sent.get(8)!;
+  const player = await walk(files, "far", (channel, into) => { if (channel !== 2) return 0; into.set(row().subarray(0, into.length)); return into.byteLength; });
+  for (let i = 0; i < 40; i++) {
+    const pad = [1 / 30, (i % 9 === 4 ? 0x4000 : 0) | (i > 20 ? 0x200 : 0), 0.5, 0, i / 40, 0] as const;
+    whole.frame(...pad);
+    engine.frame(...pad);
+    player.frame(...pad);
+    for (const channel of [1, 2, 4]) assert.deepEqual(player.sent.get(channel), whole.sent.get(channel), `channel ${channel} of picture ${i}`);
+  }
+  assert.equal(whole.sent.get(4)![32 + 2], 7, "the second one is hidden");
+  // What the game itself can do with less of.
+  assert.equal(new TextDecoder().decode(engine.sent.get(9)!), "crowd\0far");
+  const hidden = () => (engine.sent.get(8) as unknown as Float64Array).at(-14);
+  levels[0] = 1; engine.frame(1 / 30, 0, 0, 0, 0, 0); assert.equal(hidden(), 0);
+  levels[0] = 2; engine.frame(1 / 30, 0, 0, 0, 0, 0); assert.equal(hidden(), 1);
+  assert.equal(engine.sent.has(255), false);
+  engine.frame(1 / 30, 0x8, 0, 0, 0, 0);
+  assert.equal(engine.sent.has(255), true, "it may end the program");
 });

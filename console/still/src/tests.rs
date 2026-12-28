@@ -619,3 +619,12 @@ fn bodies_that_lead_nowhere_are_refused() {
     assert!(Bodies::read(&bad).is_err());
     assert!(Bodies::read(b"BOD2\0\0\0\0\0\0\0\0").unwrap().0.meshes.is_empty());
 }
+#[test]
+fn a_game_that_runs_apart_says_what_the_script_asks_for() {
+    let mut app = App::default();
+    app.far = vec![1, 2, 3, 4, 5];
+    // Its head first, then all of it.
+    let mut into = [0u8; 5];
+    assert_eq!((app.receive(2, &mut into[..2]), into), (2, [1, 2, 0, 0, 0]));
+    assert_eq!((app.receive(2, &mut into), into), (5, [1, 2, 3, 4, 5]));
+}

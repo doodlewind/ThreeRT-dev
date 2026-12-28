@@ -99,7 +99,7 @@ pub unsafe fn run() {
         input::init();
         usb::phase(host, "script");
         let calls = Calls { boot: aot_boot, frame: aot_frame, idle: aot_idle };
-        let script = Script::start(calls, crate::data::FILES, stack).map_err(|e| e.to_string())?;
+        let script = Script::start(calls, crate::data::FILES, stack, Vec::new()).map_err(|e| e.to_string())?;
         let scene = Scene::load(|stage, done| {
             usb::phase(host, stage);
             notice(&format!("{stage}   {:.0} %", done * 100.));

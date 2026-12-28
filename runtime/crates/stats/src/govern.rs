@@ -47,6 +47,8 @@ impl Relief {
 #[derive(Clone, Debug)]
 pub struct Axis {
     pub name: String,
+    /// What applies it, where a player without the game's own hands does: by default what it is called.
+    pub hand: String,
     pub relieves: Relief,
     /// What each level is, from the game as authored (0) down.
     pub steps: Vec<String>,
@@ -76,6 +78,7 @@ impl Axis {
         let n = steps.len().saturating_sub(1);
         Self {
             name: name.into(),
+            hand: name.into(),
             relieves,
             level: level.min(n),
             steps,
@@ -317,6 +320,7 @@ impl Governor {
             let rank: Vec<u8> = a.at("rank").list().iter().map(small).collect();
             let mut axis = Self::known(Axis::new(name, relief, steps, 0).ranked(&rank), a.at("level"), a.at("left"));
             axis.fixed = *a.at("fixed") == Value::Bool(true);
+            axis.hand = a.at("hand").text().unwrap_or(name).into();
             axis.needs = a.at("needs").list().iter().filter_map(Value::num).collect();
             axes.push(axis);
         }

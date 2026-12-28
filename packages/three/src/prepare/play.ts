@@ -13,6 +13,8 @@ export interface World {
   inside(x: number, z: number, room: number): boolean;
   /** How high the ground is, or NOWHERE. */
   floor(x: number, z: number): number;
+  /** Ends the program, on a device that has no other way out. */
+  leave?(): void;
 }
 /** Where nobody can stand. */
 export const NOWHERE = -1e6;
@@ -86,5 +88,8 @@ export interface Pad { move: { x: number; y: number }; look: { x: number; y: num
 /** The buttons of a standard pad, as a browser counts them: `held & (1 << BUTTONS.south)`. */
 export const BUTTONS = { south: 0, east: 1, west: 2, north: 3, l1: 4, r1: 5, l2: 6, r2: 7, select: 8, start: 9, l3: 10, r3: 11, up: 12, down: 13, left: 14, right: 15 } as const;
 
+/** What the script itself can do with less of, by the names of the axes in the app's `quality` (docs/STATS.md): each gets the
+ *  level that it is to be at, 0 for all there is. */
+export type Hands = Record<string, (level: number) => void>;
 /** A game's script: it is made once, and `advance` leaves in `picture` what is to be drawn next. */
-export type Play = (world: World) => { picture: Picture; advance(seconds: number, pad: Pad): void };
+export type Play = (world: World) => { picture: Picture; advance(seconds: number, pad: Pad): void; hands?: Hands };

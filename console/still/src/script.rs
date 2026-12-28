@@ -53,12 +53,14 @@ pub struct Script {
     _files: CString,
 }
 impl Script {
-    /// `files` is what the names of its files begin with. `stack` is an address above every later call to it.
+    /// `files` is what the names of its files begin with. `stack` is an address above every later call to it. `far` is the first
+    /// picture of a game that runs apart from it (`App::far`), and empty without one.
     ///
     /// # Safety
     /// `calls` are those of aot.h, and no other script runs in this process.
-    pub unsafe fn start(calls: Calls, files: &str, stack: *mut c_void) -> io::Result<Self> {
+    pub unsafe fn start(calls: Calls, files: &str, stack: *mut c_void, far: Vec<u8>) -> io::Result<Self> {
         let (app, root) = (Rc::<RefCell<App>>::default(), CString::new(files).map_err(io::Error::other)?);
+        app.borrow_mut().far = far;
         // It keeps the address for as long as the process runs.
         let user = Rc::into_raw(app.clone()).cast_mut().cast();
         told((calls.boot)(&Config { root: root.as_ptr(), submit, receive, user, nursery_kib: 512, stack }))?;

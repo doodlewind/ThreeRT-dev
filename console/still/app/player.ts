@@ -4,25 +4,12 @@
 // renderer (console/ps3/native/scene.h). tsn compiles it to C together with the game's script.
 import * as host from 'node:wasi'
 import { eye as adapting } from './meter.ts'
+import { reader } from './files.ts'
+import { floor, inside, world } from './ground.ts'
+import { buttons as standard, hand } from './pad.ts'
 import { written } from './words.ts'
-import { BUTTONS, NOWHERE, type Pad, type Picture, type Play, type Shown, type World } from '../../../packages/three/src/prepare/play.ts'
+import { BUTTONS, NOWHERE, type Picture, type Play, type Shown } from '../../../packages/three/src/prepare/play.ts'
 
-const text = (s: string) => Uint8Array.from([...s].map((c) => c.charCodeAt(0)))
-/** The numbers of a file, a few at a time. */
-export function reader(name: string) {
-  const all = new Float32Array(Math.max(0, host.size(name)) >> 2)
-  if (all.length) host.load(name, all)
-  let read = 0
-  return (n: number) => all.subarray(read, (read += n))
-}
-
-// The scene (dress.py, `place`).
-const place = reader('place.bin')
-const [square, x0, z0, wide, deep, low, unit] = place(7) as unknown as number[]
-const inside = place(12)
-/** At each place of the ground twice its height over `low`, counted from 1, and one more where somebody can stand. Or 0. */
-const ground = new Uint16Array(wide! * deep!)
-host.load('ground.bin', ground)
 /** Metres from one repeat of the pools on wet ground to the next: materials.ts. */
 const POOL = 12
 
@@ -60,7 +47,7 @@ for (let k = 0; k < words; k++) names.push('p_sunny' + k)
 if (lights) names.push('p_towards', 'p_glare', 'p_disc')
 const OVER = 4 * names.length
 names.push('p_over0', 'p_over1', 'p_over2')
-host.submit(0, text(names.join('\0') + '\0\0'), 0)
+host.submit(0, Uint8Array.from([...names.join('\0') + '\0\0'].map((c) => c.charCodeAt(0))), 0)
 const view = new Float32Array(40), params = new Float32Array(names.length * 4)
 
 /** A direction of the world along the axes of the file. */
@@ -179,24 +166,6 @@ if (some) {
   const names = new Uint8Array(host.size('models.bin'))
   host.load('models.bin', names)
   host.submit(6, names, 0)
-}
-
-/** Between four places of the ground. Those that nobody knows anything of count as high as the others. */
-function floor(x: number, z: number): number {
-  const u = (x - x0!) / square!, v = (z - z0!) / square!, i = Math.floor(u), j = Math.floor(v), s = u - i, t = v - j
-  if (at(Math.floor(u + 0.5), Math.floor(v + 0.5)) === 0) return NOWHERE
-  let sum = 0, all = 0
-  for (let k = 0; k < 4; k++) {
-    const h = at(i + (k & 1), j + (k >> 1)), w = (k & 1 ? s : 1 - s) * (k >> 1 ? t : 1 - t)
-    if (h > 0) { sum += ((h >> 1) - 1) * w; all += w }
-  }
-  return low! + (unit! * sum) / all
-}
-const at = (i: number, j: number) => (i < 0 || j < 0 || i >= wide! || j >= deep! ? 0 : ground[j * wide! + i]!)
-const clear = (x: number, z: number) => (at(Math.floor((x - x0!) / square! + 0.5), Math.floor((z - z0!) / square! + 0.5)) & 1) === 1
-const world: World = {
-  floor,
-  inside: (x, z, r) => clear(x, z) && clear(x - r, z) && clear(x + r, z) && clear(x, z - r) && clear(x, z + r),
 }
 
 /** The light over a place of the ground, into `got`. */
@@ -414,33 +383,24 @@ function above(yaw: number) {
   params[OVER + 11] = eye[1]! - level[2]!
 }
 
-/** The bits of a console's pad (console/ps3/native/host.h) in the order of BUTTONS. */
-const BITS = [0x4000, 0x2000, 0x8000, 0x1000, 0x400, 0x800, 0x100, 0x200, 1, 8, 2, 4, 0x10, 0x40, 0x80, 0x20]
 /** What there is to read over the picture, for an app that has it. The button that turns the page is no longer the game's. */
 const page = host.size('words.bin') > 4 ? written(reader('words.bin'), (quads) => host.submit(5, quads, quads.length / 12)) : undefined, PAGE = 1 << BUTTONS.select
 let turned = false
-const pad: Pad = { move: { x: 0, y: 0 }, look: { x: 0, y: 0 }, held: 0, pressed: 0 }
+const pad = hand()
 
 export function run(play: Play) {
   const { picture, advance } = play(world), { shown } = picture, count = some ? shown.length : 0, nodes = new Float32Array(NODE * (count + wet))
   const frames = new Float32Array(FRAME * count), lights = new Float32Array(20 * count), poses = new Float32Array(POSE * count), pose = new Int32Array(count), gone = new Uint8Array(count)
   let time = 0
   host.frame((dt: number, buttons: number, lx: number, ly: number, rx: number, ry: number) => {
-    let held = 0
-    for (let k = 0; k < BITS.length; k++) if (buttons & BITS[k]!) held |= 1 << k
+    let held = standard(buttons)
     if (page) {
       const turns = (held & PAGE) !== 0
       if (turns && !turned) page.turn()
       turned = turns
       held &= ~PAGE
     }
-    pad.pressed = held & ~pad.held
-    pad.held = held
-    pad.move.x = lx
-    pad.move.y = ly
-    pad.look.x = rx
-    pad.look.y = ry
-    advance(dt, pad)
+    advance(dt, pad(held, lx, ly, rx, ry))
     if (sight) {
       const { x, y, z } = picture.eye, dx = x - eye[0]!, dy = y - eye[1]!, dz = z - eye[2]!
       opened = sight.open(dt, dx * dx + dy * dy + dz * dz > CUT * CUT)

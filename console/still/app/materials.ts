@@ -97,6 +97,14 @@ export function letters(): Nodes {
   return { name: "letters", layout: LETTERS, perspective: false, depth: false, blend: "premultiplied", color: TSL.vec4(ink.xyz.mul(much), much) };
 }
 
+/** A corner of the triangles that an app's HUD of components is drawn as (docs/HUD.md): `Corner` in threert-vc4's src/ui/sheet.rs.
+ *  Everything it shows is in one picture. */
+const corner: Layout = { words: 5, attributes: { position: { word: 0, format: "f32", size: 3 }, corner: { word: 3, format: "i16n", size: 2 }, tint: { word: 4, format: "u8n", size: 4 } } };
+export const hud = (): Nodes => ({
+  name: "hud", layout: corner, perspective: false, depth: false, blend: "alpha", clip: TSL.vec4(attribute("position").xy, 0, 1),
+  color: varying(attribute("tint"), "tint").mul(texture(map("hud"), varying(attribute("corner"), "corner"))),
+});
+
 /** AgX and the display's curve, as `film` has it, in dot products. */
 const film = (light: N): N => {
   const [a, b, c, d, less] = FILM.curve, by = (m: readonly number[], v: N): N => vec3(...[0, 3, 6].map((r) => dot(vec3(m[r]!, m[r + 1]!, m[r + 2]!), v)));
