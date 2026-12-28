@@ -283,7 +283,7 @@ export class VirtualStore {
 
   private measure(pixels: number, jumped: boolean) {
     const { stats } = this;
-    let vertices = 0, clusters = 0;
+    let vertices = 0, clusters = 0, finer = false;
     stats.resident = stats.triangles = stats.clusters = stats.behind = stats.worstPixels = 0;
     // The error, in metres at one metre, that may be seen. What it asks of a mesh changes with it and with the distance.
     const allowed = this.pixelError * this.pressure / pixels, again = allowed !== this.allowed || this.aside !== this.asideWas;
@@ -305,6 +305,7 @@ export class VirtualStore {
       const want = s.wanted;
       vertices += steps[want - 1].vertices;
       clusters += steps[want - 1].clusters;
+      finer ||= want > 1;
       const r = s.geometry.resident;
       if (!r) continue;
       stats.resident++;
@@ -315,7 +316,8 @@ export class VirtualStore {
     // One factor for the whole scene, so that memory running short is a slightly softer picture and not a missing house. What
     // nobody looks at goes without first.
     const full = Math.max(vertices / this.pool.vertices.size, clusters / this.pool.clusters.size);
-    this.short = shortage(this.short, full);
+    // With every mesh at its coarsest there is nothing left to give up, however short memory is.
+    if (finer || full < 0.85) this.short = shortage(this.short, full);
     const { beside, picture } = share(this.short, this.mostBeside);
     this.aside = beside;
     this.pressure = picture;

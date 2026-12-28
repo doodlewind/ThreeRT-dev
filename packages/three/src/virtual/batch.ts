@@ -214,7 +214,7 @@ export class CopyShelf extends Shelf {
     // Taken from the end: in the order in which they lie.
     while (this.gone.length) this.free.push(this.gone.pop()!);
   }
-  protected get holding() { return { copies: this }; }
+  protected get holding(): { copies: CopyShelf } { return { copies: this }; }
 }
 
 /** One mesh at many places of a batch: the lamps of a city, its windows. They share their detail, so the store is told of

@@ -165,3 +165,14 @@ test("errors that count for a quarter ask for the detail of four times the dista
   }
   assert.ok(seen.size > 2, "the distances are of different detail");
 });
+
+test("where not even the coarsest meshes fit, the store asks for those and for no less", () => {
+  const built = sheet(60), { renderer } = device(), { vertices } = built.record.steps[0], n = 20;
+  const store = new VirtualStore(renderer, { memoryMiB: vertices * VERTEX_BYTES * n * 0.5 / 0.74 / 2 ** 20, uploadMiB: 64, budgetMs: 1e9 });
+  for (let k = 0; k < n; k++) store.add(new THREE.Mesh(store.geometry(built.record, (at, size) => built.bytes.subarray(at, at + size), proxy())), () => 5);
+  for (let k = 0; k < 2000; k++) store.update(camera, 1000, 1 / 60);
+  const { pressure } = store.stats;
+  assert.ok(pressure > 1 && pressure < 1e4, `${pressure}`);
+  store.update(camera, 1000, 1 / 60);
+  assert.equal(store.stats.pressure, pressure);
+});
