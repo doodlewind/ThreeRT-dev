@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Build a native PS3 title from a bundled TypeScript app.
+"""Build a native PS3 title from a TypeScript app.
 
-    native.py --out OUT --app app.js --appid RTBL00001 [--title T --icon I --pkg [--data DIR]]
+    native.py --out OUT [--app app.ts | --play game.ts] --appid RTBL00001 [--title T --icon I --pkg [--data DIR]]
 
-tsn compiles the app to C on this machine; the console toolchain runs in its
+The app is a walk through a prepared scene (console/still/app/walk.ts) if there is none. --play has a game's own script in the
+place of that walk. tsn compiles the app to C on this machine; the console toolchain runs in its
 container. OUT/EBOOT.BIN is the executable, OUT/APPID.pkg the installer: with
 the files of DIR beside the program, or without any for a console that gets them
 from device.py.
 """
 import argparse
 import hashlib
+import json
 import os
 import pathlib
 import shutil
@@ -17,6 +19,7 @@ import subprocess
 import sys
 
 PS3 = pathlib.Path(__file__).resolve().parents[1]
+STILL = PS3.parent / "still/app"
 IMAGE = os.environ.get("PS3DEV_IMAGE", "hldtux/ps3dev:latest")
 TSN = pathlib.Path(os.environ.get("TSN_BIN", "~/.local/bin/tsn")).expanduser()
 TSN_HOME = pathlib.Path(os.environ.get("TSN_HOME", "~/.tsn")).expanduser()
@@ -50,6 +53,18 @@ def runtime(out, console=PS3):
     return rt
 
 
+def script(out, app, play):
+    """An app as one script. `play` is a game's own module, for console/still/app/player.ts, in the place of an app."""
+    if play:
+        app = out / "entry.ts"
+        app.write_text(f'import {{ run }} from {json.dumps(str(STILL / "player.ts"))}\nimport play from {json.dumps(str(play.resolve()))}\n\nrun(play)\n')
+    if app.suffix != ".ts":
+        return app
+    one = out / "script.js"
+    run(["node", PS3.parent / "state/bundle.ts", app, one])
+    return one
+
+
 def compile_app(out, app, *kind):
     lib = out / "tsn/lib"
     if not lib.exists():
@@ -68,7 +83,8 @@ def compile_app(out, app, *kind):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--out", type=pathlib.Path, required=True)
-    p.add_argument("--app", type=pathlib.Path, required=True)
+    p.add_argument("--app", type=pathlib.Path, default=STILL / "walk.ts")
+    p.add_argument("--play", type=pathlib.Path)
     p.add_argument("--appid", required=True)
     p.add_argument("--title", default="ThreeRT")
     p.add_argument("--icon", type=pathlib.Path)
@@ -79,7 +95,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     check()
     runtime(out)
-    compile_app(out, a.app.resolve())
+    compile_app(out, script(out, a.app.resolve(), a.play))
     icon = "$PS3DEV/bin/ICON0.PNG"
     if a.icon:
         shutil.copy(a.icon, out / "icon.png")

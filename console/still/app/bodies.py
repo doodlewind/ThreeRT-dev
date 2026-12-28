@@ -5,7 +5,7 @@ A model is one body in one pose: "2.5" is the sixth pose of the third body. Its 
 materials.ts, or by `mappedbody:<surface>` with the map of that, its panes, drawn by `glass`, and what it keeps from the ground,
 drawn by `shade`. The last two blend, and come when everything else is there. A renderer that draws nodes needs nothing more:
 `bodies` for one with vertex and index buffers of its own (console/ps3/tools/title.py), and `write` for those that read a
-file (console/still/src/bodies.rs). `script` has the files of walk.ts.
+file (console/still/src/bodies.rs). `script` has the files of player.ts.
 """
 import struct
 from typing import NamedTuple
@@ -21,7 +21,7 @@ LIFT = 0.02                         # metres that the shade lies over the ground
 FACES = 6                           # packages/three/src/prepare/file.ts
 FALL = (0.09, -1, 0.05)             # materials.ts: which way rain falls
 CELL, HIGH = 5, 8                   # metres of a block of it: from side to side, and from one repeat to the next
-BLOCKS = 4                          # each way around the eye: walk.ts
+BLOCKS = 4                          # each way around the eye: player.ts
 DROPS, STREAK, FAST = 150, 0.4, 9  # how many in that, how long one is, and metres a second
 
 
@@ -275,16 +275,19 @@ def spread(values, known):
     return values
 
 
-def script(out, scene, baked, models, order="<"):
-    """models.bin: the names, as a renderer takes them. movers.bin: numbers of walk.ts, in the machine's order. air.bin: the
-    light over the ground, bytes that are the roots of shares of `most`. They are there for a scene in which nothing moves too:
-    a console may still have those of another."""
+def numbers(order, *parts):
+    return np.concatenate([np.asarray(p, "f4").ravel() for p in parts]).astype(order + "f4").tobytes()
+
+
+def script(out, scene, baked, models, order):
+    """models.bin: the names, as a renderer takes them. cast.bin: numbers of player.ts, in the machine's order. air.bin: the
+    light over the ground, bytes that are the roots of shares of `most`. cast.bin is there for a scene in which nothing moves too:
+    a console may still have that of another."""
     app, plan, names = baked.app, scene.plan, [m.name for m in models]
-    air, moments = plan.get("air"), app["moments"]
-    if not names or not (app.get("movers") or rains(app)):
-        (out / "movers.bin").write_bytes(bytes(48))
+    air, moments, most, squares = plan.get("air"), app["moments"], 0, [1, 0, 0, 0, 0]
+    if not names:
+        (out / "cast.bin").write_bytes(numbers(order, [0, *squares, 0, -1, 1, 1, 0]))
         return
-    most, squares = 0, [1, 0, 0, 0, 0]
     # Where a scene knows nothing of the air there is sky over everything, and only rain could move in that.
     if air:
         got, squares = light(scene, baked), [air["square"], *air["from"], *air["size"]]
@@ -292,20 +295,11 @@ def script(out, scene, baked, models, order="<"):
         share_ = np.concatenate([got[..., :18] / most, got[..., 18:]], -1)
         (out / "air.bin").write_bytes(np.rint(np.sqrt(share_.clip(0, 1)) * 255).astype("u1").tobytes())
     (out / "models.bin").write_bytes(b"\0".join(n.encode() for n in names) + b"\0\0")
-    records, lines = [], []
-    of = {b["name"]: (n, b) for n, b in enumerate(plan.get("bodies", []))}
-    for m in app["movers"]:
-        if m["body"] not in of:
-            raise SystemExit(f"no body {m['body']} in the scene: {', '.join(of) or 'it has none'}")
-        number, body = of[m["body"]]
-        first = names.index(f"{number}.0")
-        records += [first, body["poses"], body["seconds"], m["count"], m["speed"], m["step"], len(m["route"]), m["open"]]
-        lines += m["route"]
-    # Rain is a node like others, but the script says where: around the eye, where the sky is open.
-    head = [len(app["movers"]), *squares, len(moments), most, names.index("rain") if rains(app) else -1, CELL, HIGH, FAST]
+    cast = [[names.index(f"{n}.0"), b["poses"]] for n, b in enumerate(plan.get("bodies", []))]
+    # Rain is a node like others, but the player says where: around the eye, where the sky is open.
+    head = [len(cast), *squares, most, names.index("rain") if rains(app) else -1, CELL, HIGH, FAST]
     suns = [[*(np.array(now["sun"]) * now["exposure"]), *towards(plan["suns"], now["at"])] for now in moments]
-    parts = [head, suns, records, lines]
-    (out / "movers.bin").write_bytes(np.concatenate([np.asarray(p, "f4").ravel() for p in parts]).astype(order + "f4").tobytes())
+    (out / "cast.bin").write_bytes(numbers(order, head, suns, cast))
 
 
 def towards(suns, at):

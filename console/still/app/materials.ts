@@ -3,7 +3,7 @@
 // a program mixes those. programs.ts compiles them: for the RSX, the SGX and the QPUs of VideoCore IV.
 //
 // What they read besides the vertices is the same on all three: `unit` and `offset` of a block from its renderer, and by
-// name what walk.ts submits.
+// name what player.ts submits.
 import * as THREE from "three/webgpu";
 import * as TSL from "three/tsl";
 import type { Layout, Nodes } from "threert-vc4/tsl";
@@ -98,7 +98,7 @@ const soaked = (own: N, way: N, wet: N, clear: N): N => {
 };
 
 /** What moves, with a place and a light of its own. It is drawn as if it stood still at its origin and the camera went round it,
- *  so all that a renderer gives a program is along its axes, as is what the script says of its light (walk.ts):
+ *  so all that a renderer gives a program is along its axes, as is what the script says of its light (player.ts):
  *  `node0` to `node2`: what a white surface sends back in red, green and blue, by where it faces, and all the same;
  *  `node3`: where the sun is, as long as the share of it that gets there, and how much of the sky is open. */
 export function bodies(): Nodes[] {

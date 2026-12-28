@@ -4,7 +4,7 @@ does for each picture: the surface's own colour, the light of the sky, the sun a
 film. materials.ts draws them.
 
     python console/still/app/dress.py pack <share> <app.json> <layouts.json> <out> [bytes of a portion] [what look found]
-        also writes walk.bin for the script, sky.bin, and <surface>.raw for each map: its size, the count of its levels and
+        also writes the files of the script (player.ts), sky.bin, and <surface>.raw for each map: its size, the count of its levels and
         their texels, four bytes each; and what moves, if there is anything (bodies.py)
     python console/still/app/dress.py views <share> <app.json> <views.json> <radians> <half the width at a metre> <height> <triangles> [in the mirror]
 
@@ -207,14 +207,33 @@ def ground(scene):
     return np.where(table > 0, high[table - 1], np.float32(-1e6)).reshape(sight["size"][::-1])
 
 
-def walk(app, scene, order="<"):
-    """walk.bin, for walk.ts: numbers in the machine's order."""
+def place(app, scene, order):
+    """place.bin, for player.ts: numbers in the machine's order."""
     sight, now = scene.plan["sight"], app["moments"]
-    head = [len(now), len(app["route"]), app["step"], app["speed"], app["ahead"], app["lift"], app["fov"], *app["hours"],
-            np.log2(np.e) / app["reach"], app["band"], sight["square"], *sight["from"], *sight["size"]]
+    head = [len(now), np.log2(np.e) / app["reach"], app["band"], sight["square"], *sight["from"], *sight["size"]]
     inside = np.array(app["inside"]).reshape(4, 4)[:, :3]
-    parts = [head, inside, [m["at"] for m in now], *([m[name] for m in now] for name in ("haze", "zenith", "horizon", "wetness", "rain")), app["route"], ground(scene)]
-    return np.concatenate([np.asarray(p, "f4").ravel() for p in parts]).astype(order + "f4").tobytes()
+    return bodies.numbers(order, head, inside, [m["at"] for m in now], *([m[name] for m in now] for name in ("haze", "zenith", "horizon", "wetness", "rain")), ground(scene))
+
+
+def route(app, scene, order):
+    """route.bin, for route.ts: what the app declared of the walk that it has if it brings no script."""
+    of, records, lines = {b["name"]: (n, b) for n, b in enumerate(scene.plan.get("bodies", []))}, [], []
+    for m in app["movers"]:
+        if m["body"] not in of:
+            raise SystemExit(f"no body {m['body']} in the scene: {', '.join(of) or 'it has none'}")
+        number, body = of[m["body"]]
+        records += [number, body["seconds"] if body["poses"] > 1 else 0, m["count"], m["speed"], m["step"], len(m["route"]), m["open"]]
+        lines += m["route"]
+    now = app["moments"]
+    head = [len(app["route"]), app["step"], app["speed"], app["ahead"], app["lift"], app["fov"], *app["hours"], now[0]["at"], now[-1]["at"], len(app["movers"])]
+    return bodies.numbers(order, head, app["route"], records, lines)
+
+
+def script(out, scene, baked, models, order="<"):
+    """All files of player.ts, for a machine with its numbers in this order."""
+    (out / "place.bin").write_bytes(place(baked.app, scene, order))
+    (out / "route.bin").write_bytes(route(baked.app, scene, order))
+    bodies.script(out, scene, baked, models, order)
 
 
 def around(app, layout):
@@ -231,11 +250,10 @@ def cook(out, scene, baked, layout, portion=None, shown=None, squeeze=lambda lev
     limits = share.Limits(vertices=min(32768, (portion or 1 << 20) // 32), levels=portion is not None)
     told = pack.write(out, scene, baked, layout, limits, shown, whole=portion is None, portion=portion)
     beside = Path(out).parent
-    (beside / "walk.bin").write_bytes(walk(baked.app, scene))
     (beside / "sky.bin").write_bytes(around(baked.app, layout["plain"]))
     models = bodies.bodies(scene, baked, layout)
     bodies.write(beside / "bodies.bin", models)
-    bodies.script(beside, scene, baked, models)
+    script(beside, scene, baked, models)
     for key, image in pictures(baked.app, [*told["materials"], *(mesh.material for m in models for mesh in m.meshes)]).items():
         made = levels(image)
         (beside / f"{key}.{ending}").write_bytes(struct.pack("<3I", MAP, MAP, len(made)) + b"".join(squeeze(l) for l in made))

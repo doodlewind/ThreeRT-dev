@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A prepared scene as a title: scene.pak, walk.bin and shaders for native/, from what the app declared of itself.
+"""A prepared scene as a title: scene.pak, shaders and the script's files for native/, from what the app declared of itself.
 
     title.py SHARE APP.json OUT
 
@@ -109,13 +109,12 @@ def main():
     pack.model("world", 0, len(pack.parts), 1e6)
     models = bodies.bodies(scene, baked, layouts, ">")
     moving(pack, app, models, programs, scene.plan.get("radians", prepared.PIXEL))
-    # Rain takes nodes too, those of walk.ts.
+    # Rain takes nodes too, those of player.ts.
     nodes = sum(m["count"] for m in app["movers"]) + (bodies.BLOCKS**2 if bodies.rains(app) else 0)
     if len(pack.models) > MODELS or nodes > NODES:
         sys.exit(f"{len(models)} models and {nodes} nodes: there is room for {MODELS - 1} and {NODES}")
     sizes = pack.write(out / "app/scene.pak")
-    (out / "app/walk.bin").write_bytes(dress.walk(app, scene, ">"))
-    bodies.script(out / "app", scene, baked, models, ">")
+    dress.script(out / "app", scene, baked, models, ">")
     if shaders.wait():
         sys.exit("the shaders do not compile")
     print({k: round(v / 1048576, 2) for k, v in sizes.items()}, "MiB in", round(time.monotonic() - began), "s")

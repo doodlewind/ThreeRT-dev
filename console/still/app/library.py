@@ -2,8 +2,12 @@
 """A compiled app as a library, for a console whose program is linked elsewhere: libapp.a with what is in
 console/ps3/aot/aot.h. The program gives it `aot_log`.
 
-    library.py --app console/still/app/walk.ts --out OUT [--cc "zig cc -target aarch64-linux-gnu" --ar "zig ar"]
-    library.py --app console/still/app/walk.ts --out OUT --vita
+    library.py --out OUT [--cc "zig cc -target aarch64-linux-gnu" --ar "zig ar"]
+    library.py --out OUT --vita
+    library.py --play GAME.ts --out OUT --vita
+
+The app is walk.ts, a walk along the route that a scene's app declared. --play has a game's own script in its place: a module
+with a `Play` as its default export (packages/three/src/prepare/play.ts). --app is for something that is no still scene.
 
 Without --cc it is for this machine. The Vita's pointers have 32 bits: console/vita/aot has the runtime's changes for those.
 """
@@ -32,7 +36,8 @@ unicode_script unicode_sequence_prop unicode_to_utf8
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--app", type=Path, required=True)
+    p.add_argument("--app", type=Path, default=native.STILL / "walk.ts")
+    p.add_argument("--play", type=Path)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--cc", default="cc")
     p.add_argument("--ar", default="ar")
@@ -46,7 +51,7 @@ def main():
     native.check()
     rt = native.runtime(out, native.PS3.parent / "vita") if a.vita else native.runtime(out)
     mac = sys.platform == "darwin" and a.cc == "cc"
-    native.compile_app(out, a.app.resolve(), *(["macho"] if mac else ["ilp32"] if a.vita else []))
+    native.compile_app(out, native.script(out, a.app.resolve(), a.play), *(["macho"] if mac else ["ilp32"] if a.vita else []))
     more = [] if a.vita else ["-O2", "-fPIC"]
     include = [f"-I{d}" for d in (aot, rt, rt / "third_party/libregexp", rt / "third_party/llhttp")]
     sources = [aot / "tsn2_rt_console.c", out / "app.c", aot / "aot.c"]
