@@ -48,12 +48,16 @@ the objects:
 | A mesh | `importance` | Errors in its shape count more: letters, faces |
 | A mesh | `surface` | What it can be drawn with as one. By default its material |
 | A camera | `within: { area, floor, eyes }` | Where it can be |
+| Anything | `body` | It moves as one with all that hangs on it, and where to is not known: a car, a person |
+| A body | `poses: { count, seconds, set }` | It is not stiff. `set(n)` puts it into its nth pose, by bones or anything else |
 
 ```ts
 describe(sun, { moves: { at: [8, 11, 14, 16.8], towards: (hour) => directionOfTheSun(hour) } });
 describe(lamp, { changes: "power", group: "street" });
 describe(leaves, { crowd: true });
 describe(camera, { within: { area: [32, 3296, 160, 3424], floor, eyes: [1.2, 2.2] } });
+describe(car, { body: "car" });
+describe(walker, { body: "walker", poses: { count: 12, seconds: 1.23, set: (n) => pose(walker, n / 12) } });
 save(await prepare(city), "out/city");
 ```
 
@@ -81,7 +85,9 @@ Everything any device has a use for, in metres and shares, and nothing about how
 - **What lies right under something else**, as the bed of mortar below paving stones: for each run, how much of it is hidden
   by what is less than ten centimetres over it.
 - The light in the air, for what moves through the scene: for each metre of the ground what a surface gets there that faces
-  one of the six ways along the axes. A back that is turned to a wall in the sun is warm, and the front cold.
+  one of the six ways along the axes, and how much of the sun gets there at each place of its path. A back that is turned to
+  a wall in the sun is warm, and the front cold.
+- **What moves**, each body by itself ([below](#what-moves)).
 - **Two sides of a sheet.** What is seen from both sides, a flag, is two layers of triangles back to back, each in the light
   of its own side. They are a surface with the same `key` and `sheets: true`, and must be drawn without backs. They
   have one level: a flag is its outline and what is printed on it, and there are few.
@@ -109,6 +115,29 @@ the error, `virtual/joints.ts` takes the sides away and brings the edges of the 
 joint in the ground closes sooner, by as much as the ground is seen flat from there. What is near one thing and open on
 the other side, as a poster on a wall or a thin board, is no joint and stays. So does what stands behind an opening that is
 wider than a joint, as a curtain in a window.
+
+## What moves
+
+A body is prepared once, in its own coordinates, for wherever it gets to (`body.ts`):
+
+- **Levels of the whole.** It is small, and all of it comes near and goes far together. So a level is of all of its
+  materials at once, with one error, and a device begins with the first level that it can show from a metre away, or with the
+  first that has no more triangles than its `Room` says for one body. A scan with 300,000 triangles, or a car with 700,000,
+  needs nothing done to it before.
+- **A face keeps its picture.** Levels keep to the seams of a picture for as long as that takes at most four times the
+  triangles. Each surface gives them up by itself: a number plate stays sharp on a car whose lamps have long let go.
+  From then on the app takes the colours of the picture at the corners (`painted` in `bodies.py`).
+- **What nobody sees is not there**: an engine, the inside of a door. What shows through a pane is.
+- **All poses share one mesh.** Corners are joined where they agree in every pose, so a level has the same triangles in each,
+  and only places and normals are there several times. A renderer that knows models needs no bones.
+- **How open each corner is**: how much of any light gets there past the rest of the body. An armpit and the bottom of a car
+  are dark wherever they are.
+- **What it keeps from the ground**: a small net under it, as dark as what is over it hides of the sky.
+- What a material shows from both sides has a second layer where its back can be seen.
+
+What light it stands in is found where it is: `plan.air` has the light over each metre of the ground. The app below turns that
+into a mean and a direction for each colour, along the axes of the body, and a share of the sun. That is sixteen numbers
+for a car, however many corners it has.
 
 ## A device's share
 
@@ -202,6 +231,9 @@ that takes any prepared scene:
 - **One set of materials** (`materials.ts`), in three.js's shading language. `programs.ts` has them compiled: to Cg for the
   RSX and for the Vita's own compiler, and to machine code for the QPUs of VideoCore IV. Light, colour and film of each
   moment are worked out for every vertex beforehand (`dress.py`), so a pixel costs a few operations.
+- **What moves goes its way**: `movers` says which body goes along which line, how fast and how many of them. The script
+  places them, picks their pose and finds their light. Bodies have programs of their own in `materials.ts`: `body`,
+  `mappedbody` with a picture, `glass` for panes that hide some of what is behind them, and `shade` for the ground.
 - **One script** (`walk.ts`), in TypeScript. [tsn](https://github.com/typenoon/tsn) compiles it to C, and `library.py` or
   `native.py` that for the console: 64 bits and big-endian, 64 bits, or 32 bits.
 - **A player on each console** that knows none of this: `console/ps3/native`, `console/vita/still`, and `vc4rt still` in the
@@ -260,6 +292,9 @@ still.pieces = stats.active && stats.visibleTriangles;
 
 ## What it does not do
 
-- Things that move, and people. They take light from the air (`plan.air`).
+- Bodies throw no shadow of the sun, only the dark right under them, and they are in no wet ground. Between two poses there is
+  nothing: a figure goes from one to the next. What turns on a body, as a wheel, is a body of its own, and the app below does
+  not hang one on the other.
+- Rain, and ground that gets wet.
 - Worlds that do not fit on the device at once. The file is for one area; loading by areas is still to be done.
 - Each lamp has a channel of its own in the whole file. With hundreds of lamps that is most of its size.

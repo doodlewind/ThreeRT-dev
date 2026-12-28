@@ -21,20 +21,79 @@ export type Scene = {
   within: NonNullable<Facts["within"]>;
   /** From the group's coordinates to the world's. */
   world: T.Matrix4;
+  bodies: Body[];
+};
+/** Something that moves as one, in its own coordinates. */
+export type Body = {
+  name: string; seconds: number;
+  /** `soups`: its corners in each pose. They differ in places and normals alone. */
+  surfaces: (Pick<Surface, "key" | "thin" | "importance" | "textured" | "look"> & { both: boolean })[]; soups: Float32Array[][];
 };
 
 const luminance = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 // The app may have a three.js of its own: its classes are not these.
-const is = <O extends T.Object3D>(o: T.Object3D, what: "Mesh" | "InstancedMesh" | "DirectionalLight" | "PointLight"): o is O => (o as unknown as Record<string, unknown>)["is" + what] === true;
-const still = (o: T.Object3D | null): boolean => !!o && ((o as unknown as { static?: boolean }).static === true || still(o.parent));
+const is = <O extends T.Object3D>(o: T.Object3D, what: "Mesh" | "InstancedMesh" | "SkinnedMesh" | "DirectionalLight" | "PointLight"): o is O => (o as unknown as Record<string, unknown>)["is" + what] === true;
+/** The body that something is a part of. */
+const bodyOf = (o: T.Object3D | null): T.Object3D | undefined => (!o ? undefined : factsOf(o).body !== undefined ? o : bodyOf(o.parent));
+const still = (o: T.Object3D | null): boolean => !!o && factsOf(o).body === undefined && ((o as unknown as { static?: boolean }).static === true || still(o.parent));
 
-const lookOf = ({ color, emissive, emissiveIntensity = 1, roughness = 1, metalness = 0, opacity = 1, map }: T.MeshStandardMaterial): Look => ({
+const lookOf = ({ color, emissive, emissiveIntensity = 1, roughness = 1, metalness = 0, opacity = 1, transparent, map, metalnessMap }: T.MeshStandardMaterial): Look => ({
   color: color ? [color.r, color.g, color.b] : [1, 1, 1], emissive: emissive ? [emissive.r, emissive.g, emissive.b] : [0, 0, 0], intensity: emissiveIntensity,
-  roughness, metalness, opacity, ...(map && { map: map.name }),
+  // Where a map says which part of it is metal, most of it is not.
+  roughness, metalness: metalnessMap ? 0 : metalness, opacity: transparent ? opacity : 1, ...(map && { map: map.name, ...(!map.flipY && { flipY: false }) }),
 });
 
+const foot = new T.Vector3(), tip = new T.Vector3();
+/** A normal, as the bones have it now. */
+function turned(mesh: T.SkinnedMesh, at: number, position: T.BufferAttribute, normal: T.Vector3) {
+  foot.fromBufferAttribute(position, at);
+  tip.copy(foot).addScaledVector(normal, 1e-2);
+  mesh.applyBoneTransform(at, foot);
+  mesh.applyBoneTransform(at, tip);
+  normal.subVectors(tip, foot).normalize();
+}
+/** The corners of all triangles of some meshes, in the coordinates that `inverse` leads to from the world. */
+function cornersOf(meshes: readonly T.Mesh[], inverse: T.Matrix4) {
+  const copies = (m: T.Mesh) => (is<T.InstancedMesh>(m, "InstancedMesh") ? m.count : 1);
+  const count = meshes.reduce((s, m) => s + copies(m) * (m.geometry.index?.count ?? m.geometry.getAttribute("position").count), 0), soup = new Float32Array(CORNER * count);
+  const local = new T.Matrix4(), own = new T.Matrix4(), turn = new T.Matrix3(), v = new T.Vector3(), tint = new T.Color();
+  let to = 0, textured = false;
+  for (const mesh of meshes) {
+    const g = mesh.geometry as T.BufferGeometry, bent = is<T.SkinnedMesh>(mesh, "SkinnedMesh") && mesh, [p, n, c, u] = ["position", "normal", "color", "uv"].map((k) => g.getAttribute(k) as T.BufferAttribute | undefined);
+    textured ||= !!u;
+    // Each of many that share a geometry stands for itself: another light falls on it, and others see it.
+    for (let copy = 0; copy < copies(mesh); copy++) {
+      local.multiplyMatrices(inverse, mesh.matrixWorld);
+      tint.setRGB(1, 1, 1);
+      if (is<T.InstancedMesh>(mesh, "InstancedMesh")) {
+        mesh.getMatrixAt(copy, own);
+        local.multiply(own);
+        if (mesh.instanceColor) mesh.getColorAt(copy, tint);
+      }
+      turn.getNormalMatrix(local);
+      const same = local.elements.every((x, i) => Math.abs(x - (i % 5 ? 0 : 1)) < 1e-9), end = g.index?.count ?? p!.count, mirrored = local.determinant() < 0;
+      for (let i = 0; i < end; i++, to += CORNER) {
+        // A mirrored one is seen from the other side: its corners go the other way round.
+        const j = mirrored && i % 3 ? (i % 3 === 1 ? i + 1 : i - 1) : i, at = g.index ? g.index.getX(j) : j;
+        v.fromBufferAttribute(p!, at);
+        if (bent) bent.applyBoneTransform(at, v);
+        if (!same) v.applyMatrix4(local);
+        // On a grid of half a millimetre: corners at the very same place count as joined.
+        soup[to] = Math.round(v.x * 2000) / 2000; soup[to + 1] = Math.round(v.y * 2000) / 2000; soup[to + 2] = Math.round(v.z * 2000) / 2000;
+        if (n) { v.fromBufferAttribute(n, at); if (bent) turned(bent, at, p!, v); if (!same) v.applyMatrix3(turn); v.normalize(); soup[to + 3] = v.x; soup[to + 4] = v.y; soup[to + 5] = v.z; }
+        soup[to + 6] = tint.r * (c ? c.getX(at) : 1); soup[to + 7] = tint.g * (c ? c.getY(at) : 1); soup[to + 8] = tint.b * (c ? c.getZ(at) : 1);
+        if (u) { soup[to + 9] = u.getX(at); soup[to + 10] = u.getY(at); }
+      }
+    }
+  }
+  return { soup, textured };
+}
+
+/** Where everything below it is, and what bends there with it: `updateWorldMatrix` leaves out a skin. */
+function placed(o: T.Object3D) { o.updateWorldMatrix(true, false); o.updateMatrixWorld(true); }
+
 export function collect(root: T.Object3D): Scene {
-  root.updateWorldMatrix(true, true);
+  placed(root);
   const world = root.matrixWorld.clone(), inverse = world.clone().invert(), parts = new Map<string, { meshes: T.Mesh[]; facts: Facts; material: T.MeshStandardMaterial }>();
   const lamps: Lamp[] = [], groups: string[] = [], suns: Scene["suns"] = [];
   let sky: Scene["sky"] = {}, within: Facts["within"];
@@ -47,7 +106,7 @@ export function collect(root: T.Object3D): Scene {
       const { at, towards } = facts.moves;
       for (const t of at) { const { x, y, z } = towards(t), l = Math.hypot(x, y, z); suns.push({ at: t, towards: [x / l, y / l, z / l] }); }
     }
-    if (is<T.PointLight>(o, "PointLight") && facts.changes === "power") {
+    if (is<T.PointLight>(o, "PointLight") && facts.changes === "power" && !bodyOf(o)) {
       const { x, y, z } = new T.Vector3().setFromMatrixPosition(o.matrixWorld);
       lamps.push([x, y, z, o.intensity, o.distance, groupOf(facts.group ?? (o.name || o.uuid))]);
     }
@@ -58,40 +117,10 @@ export function collect(root: T.Object3D): Scene {
   });
   if (!within) throw new Error("prepare: nothing says where a camera can be. describe(camera, { within })");
   const surfaces = [...parts].map(([key, { meshes, facts, material }]): Surface => {
-    const copies = (m: T.Mesh) => (is<T.InstancedMesh>(m, "InstancedMesh") ? m.count : 1);
-    const count = meshes.reduce((s, m) => s + copies(m) * (m.geometry.index?.count ?? m.geometry.getAttribute("position").count), 0), soup = new Float32Array(CORNER * count);
-    const local = new T.Matrix4(), own = new T.Matrix4(), turn = new T.Matrix3(), v = new T.Vector3(), tint = new T.Color();
-    let to = 0, textured = false;
-    for (const mesh of meshes) {
-      const g = mesh.geometry as T.BufferGeometry, [p, n, c, u] = ["position", "normal", "color", "uv"].map((k) => g.getAttribute(k) as T.BufferAttribute | undefined);
-      textured ||= !!u;
-      // Each of many that share a geometry stands for itself: another light falls on it, and others see it.
-      for (let copy = 0; copy < copies(mesh); copy++) {
-        local.multiplyMatrices(inverse, mesh.matrixWorld);
-        tint.setRGB(1, 1, 1);
-        if (is<T.InstancedMesh>(mesh, "InstancedMesh")) {
-          mesh.getMatrixAt(copy, own);
-          local.multiply(own);
-          if (mesh.instanceColor) mesh.getColorAt(copy, tint);
-        }
-        turn.getNormalMatrix(local);
-        const same = local.elements.every((x, i) => Math.abs(x - (i % 5 ? 0 : 1)) < 1e-9), end = g.index?.count ?? p!.count, mirrored = local.determinant() < 0;
-        for (let i = 0; i < end; i++, to += CORNER) {
-          // A mirrored one is seen from the other side: its corners go the other way round.
-          const j = mirrored && i % 3 ? (i % 3 === 1 ? i + 1 : i - 1) : i, at = g.index ? g.index.getX(j) : j;
-          v.fromBufferAttribute(p!, at);
-          if (!same) v.applyMatrix4(local);
-          // On a grid of half a millimetre: corners at the very same place count as joined.
-          soup[to] = Math.round(v.x * 2000) / 2000; soup[to + 1] = Math.round(v.y * 2000) / 2000; soup[to + 2] = Math.round(v.z * 2000) / 2000;
-          if (n) { v.fromBufferAttribute(n, at); if (!same) v.applyMatrix3(turn); v.normalize(); soup[to + 3] = v.x; soup[to + 4] = v.y; soup[to + 5] = v.z; }
-          soup[to + 6] = tint.r * (c ? c.getX(at) : 1); soup[to + 7] = tint.g * (c ? c.getY(at) : 1); soup[to + 8] = tint.b * (c ? c.getZ(at) : 1);
-          if (u) { soup[to + 9] = u.getX(at); soup[to + 10] = u.getY(at); }
-        }
-      }
-    }
+    const { soup, textured } = cornersOf(meshes, inverse);
     return { key, soup, pale: new Float32Array(), glow: new Float32Array(), group: facts.glow ? groupOf(facts.group ?? "lamps") : 0, thin: facts.thin ?? material.transparent === true, importance: facts.importance ?? 1, crowd: !!facts.crowd, textured, meshes: meshes.map((m) => m.name), look: lookOf(material) };
   });
-  const scene: Scene = { surfaces, lamps, groups, sky, suns, within, world };
+  const scene: Scene = { surfaces, lamps, groups, sky, suns, within, world, bodies: bodies(root) };
   // Walls get places to keep their light at, and only then each triangle its own brightness.
   for (const [i, { facts, material }] of [...parts.values()].entries()) {
     const s = surfaces[i], tint = material.color ?? new T.Color(1, 1, 1);
@@ -111,6 +140,31 @@ export function collect(root: T.Object3D): Scene {
     }
   }
   return scene;
+}
+
+/** What moves about, each looking the way it does now, or in each of its poses. */
+function bodies(root: T.Object3D): Body[] {
+  const found = new Map<string, T.Object3D>(), at = new T.Vector3(), way = new T.Quaternion(), size = new T.Vector3();
+  root.traverse((o) => { const { body } = factsOf(o); if (body !== undefined && !found.has(body)) found.set(body, o); });
+  return [...found].map(([name, body]) => {
+    const { count, seconds, set } = factsOf(body).poses ?? { count: 1, seconds: 0, set() {} }, parts = new Map<string, { meshes: T.Mesh[]; facts: Facts; material: T.MeshStandardMaterial }>();
+    // What hangs on it and goes its own way is a body too, and not a part of this one.
+    body.traverse((o) => {
+      if (!is<T.Mesh>(o, "Mesh") || bodyOf(o) !== body) return;
+      const facts = factsOf(o), material = o.material as T.MeshStandardMaterial, key = facts.surface ?? (material.name || material.uuid), part = parts.get(key);
+      if (part) part.meshes.push(o); else parts.set(key, { meshes: [o], facts, material });
+    });
+    if (!parts.size) throw new Error(`prepare: the body ${name} has no meshes`);
+    const list = [...parts], textured: boolean[] = [], soups = Array.from({ length: count }, (_, pose) => {
+      set(pose);
+      placed(body);
+      // As large as it is, wherever it is.
+      body.matrixWorld.decompose(at, way, size);
+      const inverse = new T.Matrix4().compose(at, way, size.set(1, 1, 1)).invert();
+      return list.map(([, { meshes }], i) => { const made = cornersOf(meshes, inverse); textured[i] = made.textured; return made.soup; });
+    });
+    return { name, seconds, soups, surfaces: list.map(([key, { facts, material }], i) => ({ key, thin: facts.thin ?? material.transparent === true, importance: facts.importance ?? 1, textured: textured[i], both: material.side === T.DoubleSide, look: lookOf(material) })) };
+  });
 }
 
 /** How far a place is from where a camera can be, in metres over the ground. */

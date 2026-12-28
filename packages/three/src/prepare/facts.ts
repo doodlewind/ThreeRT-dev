@@ -25,6 +25,13 @@ export type Facts = {
   importance?: number;
   /** Of a mesh: many small loose parts that are seen as one: leaves, grass, gravel. From afar there are fewer and larger ones. */
   crowd?: boolean;
+  /** Of an object: it moves as one, with all that hangs on it, and where to is not known. It is prepared by itself, in its own
+   *  coordinates, for wherever it gets: +y is up, and with `lookAt` it goes towards +z. The name is that of what it looks
+   *  like. Objects of one name are alike, and the first is prepared. */
+  body?: string;
+  /** Of a body: it is not stiff, but goes through so many poses, over and over, in so many seconds. `set` puts it into one
+   *  of them, by its bones or anything else that moves its corners. */
+  poses?: { count: number; seconds: number; set(pose: number): void };
   /** Of a camera: where it can be. The area is x and z in the world, `floor` the height it stands over, or nothing where
    *  nobody gets to. `eyes` are the least and the largest height over that. */
   within?: { area: readonly [x0: number, z0: number, x1: number, z1: number]; floor(x: number, z: number): number | undefined; eyes: readonly [number, number] };

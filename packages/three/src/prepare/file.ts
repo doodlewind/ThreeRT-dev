@@ -24,7 +24,7 @@ export type Channel = {
 /** The ways that a surface in the air can face. */
 export const FACES = 6;
 /** What the three.js material says, for renderers that do not run the app: they have shaders of their own for it. */
-export type Look = { color: Vec3; emissive: Vec3; intensity: number; roughness: number; metalness: number; opacity: number; map?: string };
+export type Look = { color: Vec3; emissive: Vec3; intensity: number; roughness: number; metalness: number; opacity: number; map?: string; flipY?: false };
 export type SurfaceRecord = {
   key: string;
   /** What is seen from both sides, a flag: two layers of triangles, back to back, each in the light of its side. Backs of
@@ -47,6 +47,23 @@ export type SurfaceRecord = {
   sides: ArrayRef;
   /** The number of its first run among all. */
   first: number;
+};
+/** What moves as one (body.ts), in its own coordinates: +y is up. */
+export type BodyRecord = {
+  name: string;
+  /** All that it takes up in any of its poses. */
+  box: number[];
+  /** It goes through `poses` in so many seconds; 0 for one that is stiff. */
+  poses: number; seconds: number;
+  /** The error of each level in metres, from the finest on. The others are of the same vertices. */
+  levels: number[];
+  /** By surface. Places and normals of all vertices in the first pose, then in the next. `open`: how much of what is around
+   *  gets to a vertex, past the rest of the body and the ground it stands on. `ranges`: first index and indices, by level.
+   *  `pictured`: its first so many levels go along the seams of its map. In the others a triangle may have corners in several
+   *  parts of that, so a map says something at the corners only. */
+  parts: { key: string; look: Look; thin: boolean; textured: boolean; pictured: number; vertices: number; position: ArrayRef; normal: ArrayRef; color: ArrayRef; uv: ArrayRef; open: ArrayRef; index: ArrayRef; ranges: number[] }[];
+  /** How much of the light from above the ground under it loses, at places in rows along x and then z. */
+  shade: { from: [number, number]; step: [number, number]; size: [number, number]; data: ArrayRef };
 };
 export type Plan = {
   version: 1;
@@ -71,8 +88,11 @@ export type Plan = {
    *  for all (STANDS in sight.ts). Files from before have none. */
   sight: { square: number; from: [number, number]; size: [number, number]; smallest: number; table: ArrayRef; codes: ArrayRef; ground: ArrayRef; eyes?: ArrayRef };
   /** The light over the ground, at breast height: for each square, facing +x, -x, +y, -y, +z and -z, all channels but the sun
-   *  itself and single lamps; then the lamps that can be seen. */
-  air?: { square: number; from: [number, number]; size: [number, number]; height: number; channels: Channel[]; data: ArrayRef };
+   *  itself and single lamps; then the lamps that can be seen, and how much of the sun at each of its places. Files from before
+   *  have no `suns`, and say nothing of the last. */
+  air?: { square: number; from: [number, number]; size: [number, number]; height: number; channels: Channel[]; suns?: number; data: ArrayRef };
+  /** What moves about in it. */
+  bodies?: BodyRecord[];
 };
 
 /** Collects the arrays of a file. */

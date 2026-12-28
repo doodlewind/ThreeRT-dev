@@ -1,5 +1,6 @@
 // What a thread of threads.ts does.
 import { parentPort, workerData } from "node:worker_threads";
+import { body, type BodyWork } from "./body.ts";
 import { air, onward, straight, type AirWork, type LightWork } from "./light.ts";
 import { reduce, type ReduceWork } from "./reduce.ts";
 import { looked, visible, type SeenWork } from "./seen.ts";
@@ -16,6 +17,7 @@ const tasks: Record<string, (work: never) => (job: number) => unknown> = {
   reduce: (w: ReduceWork) => reduce(w),
   look: (w: SightWork) => look(w),
   under: (w: UnderWork) => under(w),
+  body: (w: BodyWork) => body(w),
 };
 const { task, work } = workerData as { task: string; work: never }, run = tasks[task](work);
 parentPort!.on("message", async ([from, to]: [number, number]) => {

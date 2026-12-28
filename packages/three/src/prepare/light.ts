@@ -202,16 +202,19 @@ export function onward(work: LightWork, turn: number) {
   };
 }
 
+/** Around breast height, where rays towards the sun begin. */
+const BODY = [[0, 0, 0], [0.4, 0, 0.1], [-0.4, 0, -0.1], [0.1, 0, -0.4], [-0.1, 0, 0.4], [0, 0.5, 0], [0, -0.6, 0]] as const;
 export type AirWork = Omit<LightWork, "at" | "ways" | "homes" | "side" | "hits" | "open" | "bulbs"> & { places: SharedArrayBuffer };
 /** The light in the air of some places, for whoever comes there: what a surface gets of all that comes from the sky or is
- *  sent on if it faces +x, then for -x, +y, -y, +z and -z, and how much of each lamp can be seen. */
+ *  sent on if it faces +x, then for -x, +y, -y, +z and -z, how much of each lamp can be seen, and of the sun at each place of
+ *  its path. */
 export function air(work: AirWork) {
-  const trace = tracer(work.tree), { sky, lamps, groups, suns } = work, K = kinds(work), L = sky.length;
+  const trace = tracer(work.tree), { sky, lamps, suns } = work, K = kinds(work), L = sky.length;
   const places = new Float32Array(work.places), seen = new Uint8Array(work.seen), sides = [new Uint32Array(work.corners), new Uint32Array(work.behind)], pale = new Float32Array(work.pale), glow = new Float32Array(work.glow), glows = new Uint8Array(work.glows);
   // Everything a surface sends on: what arrived straight, and what was sent on to it.
   const light = [work.light, ...work.sent].map((b) => new Float32Array(b));
   return (i: number) => {
-    const x = places[3 * i], y = places[3 * i + 1], z = places[3 * i + 2], out = new Float32Array(FACES * K + lamps.length);
+    const x = places[3 * i], y = places[3 * i + 1], z = places[3 * i + 2], out = new Float32Array(FACES * K + lamps.length + suns.length);
     if (!Number.isFinite(y)) return out;
     const weight = new Float32Array(FACES), one = new Float32Array(K);
     for (let d = 0; d < DIRECTIONS; d++) {
@@ -235,7 +238,12 @@ export function air(work: AirWork) {
       if ((range && d > range) || trace(x, y, z, dx / d, dy / d, dz / d).distance < d - FRAME) return;
       out[FACES * K + n] = 1;
     });
-    void suns; void groups;
+    // Something as large as a person or a car goes from the sun into the shade bit by bit.
+    suns.forEach(([dx, dy, dz], n) => {
+      let free = 0;
+      if (dy > 0) for (const [ox, oy, oz] of BODY) if (trace(x + ox, y + oy, z + oz, dx, dy, dz).part < 0) free++;
+      out[FACES * K + lamps.length + n] = free / BODY.length;
+    });
     return out;
   };
 }

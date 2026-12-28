@@ -76,7 +76,7 @@ export class StillAir {
   constructor(plan: Plan, data: ArrayBufferLike) {
     if (!plan.air) throw new Error("The prepared scene has no light in the air");
     const { size: [wide, deep], channels, data: ref } = plan.air, bytes = view<Uint8Array>(data, ref), step = bytes.length / (wide * deep), blocks = Math.ceil(channels.length / 4);
-    if (step !== FACES * channels.length + plan.lamps.length) throw new Error("The light in the air is of an earlier tool. Prepare the scene again");
+    if (step !== FACES * channels.length + plan.lamps.length + (plan.air.suns ?? 0)) throw new Error("The light in the air is of an earlier tool. Prepare the scene again");
     this.plan = plan;
     this.channels = channels;
     this.worth = Array.from({ length: 3 * blocks }, () => new T.Vector4());

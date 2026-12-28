@@ -4,7 +4,8 @@ import { createHash } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import type { Object3D } from "three/webgpu";
-import { Bytes, FACES, type Channel, type Plan, type SurfaceRecord } from "./file.ts";
+import type { BodyWork, Shaped } from "./body.ts";
+import { Bytes, FACES, type BodyRecord, type Channel, type Plan, type SurfaceRecord } from "./file.ts";
 import { directions, FRONT, kinds, type AirWork, type LightWork } from "./light.ts";
 import type { Reduced, ReduceWork } from "./reduce.ts";
 import { GROUP, NONE, RUN, upward } from "./runs.ts";
@@ -131,11 +132,13 @@ export async function prepare(root: Object3D, { log = () => {}, cache, growth }:
   for (const r of records) r.under = bytes.add(sight.under.slice(r.first, r.first + r.runs.count / RUN));
   const over = await breath(scene, work, channels, bytes);
   took("light in the air");
+  const moving = await bodies(scene, bytes, log);
+  if (moving.length) took(`${moving.length} bodies`);
 
   const { area, eyes: heights } = scene.within;
   const plan: Plan = {
     version: 1, source: hash.digest("hex"), bytes: bytes.size, world: [...scene.world.elements], sky: Object.keys(scene.sky), groups, suns, lamps: lamps.map((l) => [...l]), channels, sent, surfaces: records, runs,
-    within: { area: [...area], eyes: [...heights] }, sight: sight.plan, air: over,
+    within: { area: [...area], eyes: [...heights] }, sight: sight.plan, air: over, ...(moving.length && { bodies: moving }),
   };
   return { plan, bytes };
 }
@@ -293,10 +296,28 @@ async function breath({ within: { area: [x0, z0, x1, z1], floor }, lamps }: Scen
   const L = work.sky.length, G = work.groups, S = work.suns.length, K = L + G + S;
   // As the surfaces have it, but without what comes straight from a lamp or the sun: that has a direction.
   const kept = [...channels.filter((c) => c.kind === "sky"), ...channels.filter((c) => c.kind === "lamps-sent"), ...channels.filter((c) => c.kind === "sun-sent")];
-  const size = FACES * K + lamps.length, data = new Uint8Array(size * wide * deep), { at: _, ways: ______, homes: _______, side: __, hits: ___, open: ____, bulbs: _____, ...rest } = work;
+  const size = FACES * K + lamps.length + S, data = new Uint8Array(size * wide * deep), { at: _, ways: ______, homes: _______, side: __, hits: ___, open: ____, bulbs: _____, ...rest } = work;
   await all<Float32Array>("air", { ...rest, places: share(places) } satisfies AirWork, wide * deep, (job, got) => {
     for (let k = 0; k < FACES * K; k++) data[job * size + k] = Math.round(255 * Math.sqrt(Math.min(1, got[k] / kept[k % K].full)));
     for (let k = FACES * K; k < size; k++) data[job * size + k] = Math.round(255 * got[k]);
   }, 256);
-  return { square: AIR, from: [x0, z0], size: [wide, deep], height: BREAST, channels: kept, data: bytes.add(data) };
+  return { square: AIR, from: [x0, z0], size: [wide, deep], height: BREAST, channels: kept, suns: S, data: bytes.add(data) };
+}
+
+/** What moves about in it. */
+async function bodies({ bodies }: Scene, bytes: Bytes, log: (line: string) => void): Promise<BodyRecord[]> {
+  const work: BodyWork = { bodies: bodies.map(({ surfaces, soups }) => ({ surfaces: surfaces.map(({ importance, thin, both, look }) => ({ importance, thin, both, pictured: look.map !== undefined })), soups: soups.map((pose) => pose.map(share)) })) }, out: BodyRecord[] = [];
+  await all<Shaped>("body", work, bodies.length, (job, { box, levels, parts, shade }) => {
+    const { name, seconds, soups, surfaces } = bodies[job];
+    out[job] = {
+      name, box, poses: soups.length, seconds, levels,
+      parts: parts.flatMap(({ position, normal, color, uv, open, index, ranges, pictured }, i) => {
+        const { key, look, thin, textured } = surfaces[i];
+        return !index.length ? [] : { key, look, thin, textured, pictured, vertices: open.length, position: bytes.add(position), normal: bytes.add(normal), color: bytes.add(color), uv: bytes.add(uv), open: bytes.add(open), index: bytes.add(index), ranges };
+      }),
+      shade: { ...shade, data: bytes.add(shade.data) },
+    };
+    log(`  ${name}: ${levels.map((error, l) => `${parts.reduce((s, p) => s + p.ranges[2 * l + 1] / 3, 0)} triangles${error ? ` at ${(1000 * error).toFixed(0)} mm` : ""}`).join(", ")}${soups.length > 1 ? `, in ${soups.length} poses` : ""}`);
+  });
+  return out;
 }

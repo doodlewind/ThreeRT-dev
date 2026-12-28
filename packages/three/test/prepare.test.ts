@@ -378,7 +378,7 @@ test("a scene is prepared from its objects and what is said of them", async (t) 
     const { size: [wide, deep], from, square, channels, data: ref } = plan.air!, bytes = view<Uint8Array>(data, ref), step = bytes.length / (wide * deep), C = channels.length;
     // In front of the wall at z = -5.8, and near the lamp.
     const at = (x: number, z: number, face: number, c: number) => (bytes[(Math.floor((x - from[0]) / square) + wide * Math.floor((z - from[1]) / square)) * step + face * C + c] / 255) ** 2 * channels[c].full, sky = channels.findIndex((c) => c.kind === "sky");
-    assert.equal(step, 6 * C + plan.lamps.length);
+    assert.equal(step, 6 * C + plan.lamps.length + plan.air!.suns!);
     assert(at(8, -2.5, 5, sky) < 0.7 * at(8, -2.5, 4, sky), "towards the wall and away from it");
     assert(at(8, 8, 2, sky) > 1.5 * at(8, 8, 0, sky) && at(8, 8, 0, sky) > 1.2 * at(8, 8, 3, sky), [0, 1, 2, 3, 4, 5].map((f) => at(8, 8, f, sky)).join());
   });
@@ -423,6 +423,158 @@ test("a scene is prepared from its objects and what is said of them", async (t) 
     const box = plan.surfaces.find((s) => s.key === "box")!;
     assert(Array.from({ length: box.runs.count / RUN }, (_, r) => bytes[(row - 1) * plan.runs + box.first + r] & 15).some(Boolean));
   });
+});
+
+test("what moves is prepared by itself, in its own coordinates", async (t) => {
+  const root = yard(), material = (name: string, more: Partial<T.MeshStandardMaterialParameters> = {}) => new T.MeshStandardMaterial({ name, ...more });
+  const cart = (x: number) => {
+    const group = new T.Group(), part = (g: T.BufferGeometry, m: T.Material, at: readonly [number, number, number]) => { const mesh = new T.Mesh(g, m); mesh.position.set(...at); group.add(mesh); };
+    part(new T.SphereGeometry(0.5, 48, 32), material("ball", { side: T.DoubleSide }), [0, 0.5, 0]);
+    part(new T.PlaneGeometry(1, 1, 4, 4), material("sign", { side: T.DoubleSide }), [0, 0.5, 1]);
+    // One that nobody sees, and one behind a pane.
+    part(new T.BoxGeometry(0.2, 0.2, 0.2), material("engine"), [0, 0.5, 0]);
+    part(new T.SphereGeometry(0.1, 24, 16), material("lamp"), [0, 0.5, 1.2]);
+    part(new T.BoxGeometry(0.3, 0.3, 0.3), material("pane", { transparent: true, opacity: 0.3 }), [0, 0.5, 1.2]);
+    group.add(new T.PointLight());
+    group.position.set(x, 3, 4); group.rotation.y = x; group.scale.setScalar(2);
+    root.add(describe(group, { body: "cart" }));
+  };
+  cart(2); cart(-3);
+  const lid = new T.Mesh(new T.BoxGeometry(1, 0.1, 1, 8, 1, 8).translate(0, 0.05, 0), material("lid"));
+  root.add(describe(lid, { body: "lid", poses: { count: 3, seconds: 2, set: (pose) => { lid.geometry.getAttribute("position").needsUpdate = true; lid.children.length; bone.position.y = pose; } } }));
+  // It hangs on something of its own that the pose moves.
+  const bone = new T.Group(), knob = new T.Mesh(new T.SphereGeometry(0.2, 24, 16), material("knob"));
+  bone.add(knob); lid.add(bone);
+  const done = await prepare(root), { plan } = done, data = dataOf(done), [first, second] = plan.bodies!;
+  const count = (b: typeof first, key: string, level = 0) => b.parts.find((p) => p.key === key)!.ranges[2 * level + 1] / 3;
+
+  await t.test("once for each name, and nothing of it stays in the scene", () => {
+    assert.deepEqual(plan.bodies!.map((b) => [b.name, b.poses]), [["cart", 1], ["lid", 3]]);
+    assert(!plan.surfaces.some((s) => ["ball", "sign", "lid", "knob"].includes(s.key)));
+    assert.equal(plan.lamps.length, 1);
+    // As large as it is there, but not where it is.
+    first.box.forEach((v, a) => assert(Math.abs(v - [-1, 0, -1, 1, 2, 2.7][a]) < 0.01, first.box.join()));
+  });
+  await t.test("only what shows from outside is there, or through a pane", () => {
+    assert.deepEqual(first.parts.map((p) => p.key).sort(), ["ball", "lamp", "pane", "sign"]);
+    assert(count(first, "lamp") > 0.9 * 24 * 15 * 2, `${count(first, "lamp")}`);
+    const { opacity } = first.parts.find((p) => p.key === "pane")!.look;
+    assert.equal(opacity, 0.3);
+  });
+  await t.test("what is seen from both sides has two, and what is closed has one", () => {
+    assert.equal(count(first, "sign"), 2 * 32);
+    // It stands on the ground: a few of its triangles do not show.
+    assert(count(first, "ball") > 0.98 * 48 * 31 * 2 && count(first, "ball") <= 48 * 31 * 2, `${count(first, "ball")}`);
+    const sign = first.parts.find((p) => p.key === "sign")!, normal = view<Int16Array>(data, sign.normal), position = view<Float32Array>(data, sign.position), index = view<Uint32Array>(data, sign.index);
+    for (let k = 0; k < sign.ranges[1]; k += 3) {
+      const [a, b, c] = [0, 1, 2].map((i) => new T.Vector3().fromArray(position, 3 * index[k + i])), way = b.sub(a).cross(c.sub(a)).z;
+      // Towards +z or -z: that is the third number of an octahedron, and its sign that of 1 - |x| - |y|.
+      const [x, y] = [normal[2 * index[k]] / 32767, normal[2 * index[k] + 1] / 32767];
+      assert.equal(Math.sign(way), Math.sign(0.5 - Math.abs(x) - Math.abs(y)));
+    }
+  });
+  await t.test("each level has fewer triangles", () => {
+    for (const b of plan.bodies!) {
+      const all = b.levels.map((_, l) => b.parts.reduce((n, p) => n + p.ranges[2 * l + 1], 0));
+      assert(b.levels.length > 2 && b.levels[0] === 0, `${b.name}: ${b.levels}`);
+      for (let l = 1; l < all.length; l++) assert(all[l] < all[l - 1] && b.levels[l] > b.levels[l - 1], `${all}`);
+    }
+  });
+  await t.test("a pose moves corners and nothing else", () => {
+    const knob = second.parts.find((p) => p.key === "knob")!, position = view<Float32Array>(data, knob.position), normal = view<Int16Array>(data, knob.normal), n = knob.vertices;
+    assert.equal(position.length, 9 * n);
+    for (let v = 0; v < n; v++) for (const pose of [1, 2]) {
+      assert(Math.abs(position[3 * (pose * n + v) + 1] - position[3 * v + 1] - pose) < 1e-3);
+      assert(Math.abs(position[3 * (pose * n + v)] - position[3 * v]) < 1e-3);
+      for (let a = 0; a < 2; a++) assert(Math.abs(normal[2 * (pose * n + v) + a] - normal[2 * v + a]) <= 2);
+    }
+  });
+  await t.test("the ground takes light from its underside, and it takes some from the ground", () => {
+    const ball = first.parts.find((p) => p.key === "ball")!, open = view<Uint8Array>(data, ball.open), position = view<Float32Array>(data, ball.position);
+    const mean = (low: number, high: number) => { const some = [...open].filter((_, v) => position[3 * v + 1] >= low && position[3 * v + 1] <= high); return some.reduce((a, b) => a + b, 0) / some.length; };
+    assert(mean(1.8, 2) > 230 && mean(0, 0.1) < 60, `${mean(1.8, 2)} above, ${mean(0, 0.1)} below`);
+    const { size: [wide, deep], data: ref, from, step } = first.shade, dark = view<Uint8Array>(data, ref), at = (x: number, z: number) => dark[Math.round((x - from[0]) / step[0]) + wide * Math.round((z - from[1]) / step[1])];
+    assert(at(0, 0) > 200, `${at(0, 0)}`);
+    for (let i = 0; i < wide; i++) assert(!dark[i] && !dark[i + wide * (deep - 1)]);
+  });
+  await t.test("a device gets the levels that it can show, and less room for the rest", () => {
+    const room = (radians: number, geometry = 1e9): Room => ({ geometry, vertex: 20, index: 2, radians, light: ["sky"] }), fine = fit(plan, data, room(1e-5)), coarse = fit(plan, data, room(first.levels[1] * 1.01)), part = dataOf(coarse), b = coarse.plan.bodies![0];
+    assert.deepEqual(fine.plan.bodies!.map((b) => b.levels.length), plan.bodies!.map((b) => b.levels.length));
+    assert.deepEqual([b.levels.length, b.levels[0]], [first.levels.length - 1, 0]);
+    const corners = (p: typeof b.parts[number], from: ArrayBuffer, level: number) => { const place = view<Float32Array>(from, p.position); return [...view<Uint32Array>(from, p.index).subarray(p.ranges[2 * level], p.ranges[2 * level] + p.ranges[2 * level + 1])].map((v) => place.subarray(3 * v, 3 * v + 3).join()); };
+    b.parts.forEach((p, i) => assert.deepEqual(corners(p, part, 0), corners(first.parts[i], data, 1)));
+    const size = (p: Plan) => p.surfaces.reduce((n, s) => n + s.vertices * 20 + s.index.count * 2, 0) + p.bodies!.reduce((n, b) => n + b.parts.reduce((n, p) => n + p.vertices * b.poses * 20 + p.index.count * 2, 0), 0);
+    // One that has time for fewer triangles gets no more of any body, and of the last level whatever that has.
+    const count = (b: typeof first, level = 0) => b.parts.reduce((n, p) => n + p.ranges[2 * level + 1], 0) / 3;
+    const third = fit(plan, data, { ...room(1e-5), body: count(first, 2) }).plan.bodies!, last = fit(plan, data, { ...room(1e-5), body: 1 }).plan.bodies!;
+    assert.deepEqual([count(third[0]), third[0].levels.length, third[0].levels[0]], [count(first, 2), first.levels.length - 2, 0]);
+    last.forEach((b, i) => assert.deepEqual([b.levels, count(b)], [[0], count(plan.bodies![i], plan.bodies![i].levels.length - 1)]));
+    const all = size(coarse.plan);
+    assert(size(fit(plan, data, room(first.levels[1] * 1.01, 0.8 * all)).plan) <= 0.8 * all);
+  });
+});
+
+test("the levels of a body go along the seams of its picture for as long as that pays", async () => {
+  const root = yard();
+  // A ball of six sides, each with so many parts of the picture, and gaps between those.
+  const ball = (name: string, cells: number) => {
+    const g = new T.BoxGeometry(1, 1, 1, 24, 24, 24).toNonIndexed(), p = g.getAttribute("position"), n = g.getAttribute("normal"), uv = g.getAttribute("uv"), v = new T.Vector3();
+    for (let i = 0; i < p.count; i++) {
+      v.fromBufferAttribute(p, i).normalize();
+      n.setXYZ(i, v.x, v.y, v.z);
+      v.multiplyScalar(1 + 0.03 * Math.sin(9 * v.x) * Math.sin(8 * v.y) * Math.sin(7 * v.z));
+      p.setXYZ(i, v.x, v.y + 1.1, v.z);
+    }
+    for (let t = 0; t < p.count; t += 3) for (const [k, wide] of [3, 2].entries()) {
+      const side = Math.floor((6 * t) / p.count), own = [0, 1, 2].map((i) => cells * uv.getComponent(t + i, k)), cell = Math.floor((own[0] + own[1] + own[2]) / 3), at = cell + cells * (k ? Math.floor(side / 3) : side % 3);
+      own.forEach((f, i) => uv.setComponent(t + i, k, (at + 0.1 + 0.8 * (f - cell)) / (cells * wide)));
+    }
+    root.add(describe(new T.Mesh(g, new T.MeshStandardMaterial({ name, map: Object.assign(new T.Texture(), { flipY: false }) })), { body: name }));
+  };
+  ball("few", 1); ball("many", 8);
+  const done = await prepare(root), data = dataOf(done);
+  for (const [n, cells] of [1, 8].entries()) {
+    const { name, levels, parts: [part] } = done.plan.bodies![n], at = view<Float32Array>(data, part.uv), index = view<Uint32Array>(data, part.index), position = view<Float32Array>(data, part.position);
+    assert.equal(part.look.flipY, false);
+    assert(cells > 1 ? part.pictured > 1 && part.pictured < levels.length : part.pictured === levels.length, `${name}: ${part.pictured} of ${levels.length}`);
+    const cell = (v: number) => Math.floor(3 * cells * at[2 * v]) + 3 * cells * Math.floor(2 * cells * at[2 * v + 1]);
+    for (let l = 0; l < levels.length; l++) {
+      let across = 0, off = 0;
+      for (let k = part.ranges[2 * l]; k < part.ranges[2 * l] + part.ranges[2 * l + 1]; k += 3) {
+        const corners = [0, 1, 2].map((i) => index[k + i]);
+        across += Number(new Set(corners.map(cell)).size > 1);
+        off = Math.max(off, Math.abs(Math.hypot(...[0, 1, 2].map((a) => corners.reduce((s, v) => s + position[3 * v + a], 0) / 3 - (a === 1 ? 1.1 : 0))) - 1));
+      }
+      assert.equal(across > 0, l >= part.pictured, `${name}: ${across} triangles of level ${l} lie across seams`);
+      assert(off < 0.035 + 2 * levels[l], `${name}: level ${l} is ${off} off, and says ${levels[l]}`);
+    }
+  }
+});
+
+test("a surface of a body crosses its seams by itself", async () => {
+  const root = yard(), body = describe(new T.Group(), { body: "ball" }), g = new T.IcosahedronGeometry(1, 40), p = g.getAttribute("position"), shade = new Float32Array(3 * p.count);
+  // Each triangle has a shade of its own, as when that was kept by corner: all lines are between colours.
+  for (let i = 0; i < p.count; i++) shade.fill(0.3 + 0.7 * ((Math.floor(i / 3) * 0.618) % 1), 3 * i, 3 * i + 3);
+  const sign = new T.PlaneGeometry(0.4, 0.2, 8, 4).translate(0, 0, 1.2);
+  body.add(new T.Mesh(g.setAttribute("color", new T.BufferAttribute(shade, 3)), new T.MeshStandardMaterial({ name: "ball" })), new T.Mesh(sign, new T.MeshStandardMaterial({ name: "sign", map: new T.Texture() })));
+  root.add(body);
+  const done = await prepare(root), data = dataOf(done), { levels, parts: [ball, plate] } = done.plan.bodies![0], few = levels.findIndex((_, l) => ball.ranges[2 * l + 1] / 3 < 400);
+  assert(few > 0 && levels[few] < 0.06, `fewer than 400 triangles at ${levels[few]}`);
+  assert.equal(ball.pictured, 0);
+  assert.equal(plate.pictured, levels.length);
+  // Its corners have the mean of the shades around them there.
+  const color = view<Uint16Array>(data, ball.color), index = view<Uint32Array>(data, ball.index), last = [...index.subarray(ball.ranges[2 * few], ball.ranges[2 * few] + ball.ranges[2 * few + 1])];
+  for (const v of last) assert(Math.abs(color[4 * v] / 65535 - 0.65) < 0.3, `a shade of ${color[4 * v] / 65535}`);
+});
+
+test("what bends is where its bones are, on whatever it hangs", async () => {
+  const root = yard(), bone = new T.Bone(), g = new T.BoxGeometry(0.4, 0.4, 0.4), n = g.getAttribute("position").count;
+  g.setAttribute("skinIndex", new T.Uint16BufferAttribute(new Uint16Array(4 * n), 4)).setAttribute("skinWeight", new T.Float32BufferAttribute(Array.from({ length: 4 * n }, (_, i) => Number(i % 4 === 0)), 4));
+  const mesh = new T.SkinnedMesh(g, new T.MeshStandardMaterial({ name: "driver" })), seat = new T.Group(), car = describe(new T.Group(), { body: "car" });
+  mesh.add(bone); mesh.updateMatrixWorld(true); mesh.bind(new T.Skeleton([bone]));
+  bone.position.y = 1;
+  seat.position.set(0.5, 0, 0); seat.scale.setScalar(2); seat.add(mesh); car.add(seat); car.position.set(3, 0, 4); root.add(car);
+  assert.deepEqual((await prepare(root)).plan.bodies![0].box.map((v) => Math.round(10 * v) / 10), [0.1, 1.6, -0.4, 0.9, 2.4, 0.4]);
 });
 
 test("what lies right under something else is told apart from what shows", async () => {
