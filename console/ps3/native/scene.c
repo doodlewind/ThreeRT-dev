@@ -33,10 +33,10 @@
 
 enum { UNIT_SHADOW = 8, UNIT_MIRROR = 9, UNIT_MIRROR_SOFT = 10, UNIT_ABOVE = 11, UNIT_AROUND = 15 };
 // Rows of the per-draw constants, as shaders/engine.cg lists them.
-enum { O_PART, O_MATRIX, O_VALUE = 4, O_POSE = 8, O_HIGH = 9, O_LIGHT = 8, O_COLOR = 11, O_AROUND = 14 };
+enum { O_PART, O_MATRIX, O_VALUE = 4, O_POSE = 8, O_HIGH = 9, O_CAST = 10, O_LIGHT = 8, O_COLOR = 11, O_AROUND = 14 };
 
 typedef struct program { char name[16]; gpu_vertex_program v; gpu_fragment_program f; bool vertex, ok; } program;
-typedef struct draw { u32 key; u16 part; u8 node, lights, level, near, pad[2]; } draw;
+typedef struct draw { u32 key; u16 part; u8 node, lights, level, takes, pad[2]; } draw;      // takes: a program of that pass, instead of the usual one
 typedef struct list { draw *d; u32 count, triangles; int pass; } list;
 typedef struct material { program *v[PACK_PASSES], *f[PACK_PASSES]; } material;
 
@@ -500,7 +500,7 @@ static draw *add(list *l, u32 pass, float distance, u32 part, u32 node, u32 ligh
   d->node = (u8)node;
   d->lights = (u8)light;
   d->level = (u8)level;
-  d->near = 0;
+  d->takes = 0;
   return d;
 }
 
@@ -575,6 +575,9 @@ static float sun_order(const float *at) {
   float e[3] = { view.eye[0] - at[0], view.eye[1] - at[1], view.eye[2] - at[2] };
   return fmaxf(view.shadow_depth + dot3(e, view.sun), 0);
 }
+// From a place as seen from the eye into the picture of the sun's depths: `cast0` to `cast4` of a program (threert-vc4's
+// compiler/src/cg.ts, `compileRsx`). Of a node the first three are along its own axes.
+static float cast_row[5][4];
 // Which groups are good enough for a view: their error is under a pixel there.
 static void decide(const camera *c) {
   vector float eye[3] = { splat(c->eye[0]), splat(c->eye[1]), splat(c->eye[2]) }, scale = splat(c->scale * tune_still), zero = splat(0);
@@ -608,7 +611,9 @@ static bool near_shadow(const pack_part *p) {
 static void gather_world(list *l, const camera *c, const u8 *bits, bool sun) {
   const pack_model *m = &models[0];
   const u32 *good = (const u32 *)coarse;
-  const int near = l != &camera_list ? 0 : mirrored ? PACK_NEAR : PACK_NEAR_DRY;
+  // The eye's own picture has other programs under shadows from above, and where the sun's have ended (`e_cast`).
+  const int near = l != &camera_list ? 0 : mirrored ? PACK_NEAR : PACK_NEAR_DRY, beyond = l != &camera_list ? 0 : mirrored ? PACK_BEYOND : PACK_BEYOND_DRY;
+  const float ends = view.shadows > 0 ? view.shadow_far * 1.3f : 0;
   if (group_count && !sun) decide(c);
   for (u32 i = 0; i < m->count; i++) {
     if (bits && !(i & 7) && !bits[i >> 3]) { i += 7; continue; }
@@ -617,7 +622,7 @@ static void gather_world(list *l, const camera *c, const u8 *bits, bool sun) {
     const pack_part *p = &parts[m->first + i];
     __asm__ volatile("dcbt 0,%0; dcbt 0,%1" : : "r"(p + 2), "r"((const char *)(p + 3) - 16));
     u32 flags = materials[p->material].flags;
-    if (sun && flags & (PACK_NO_SHADOW | PACK_BLEND | PACK_ADD)) continue;
+    if (sun ? flags & (PACK_NO_SHADOW | PACK_BLEND | PACK_ADD) : !linked[p->material].v[PACK_FORWARD]) continue;
     if (flags & PACK_WET && !mirrored) continue;
     if (!inside(c, p->center, p->half)) continue;
     float d = part_distance(c, p->center, p);
@@ -626,11 +631,9 @@ static void gather_world(list *l, const camera *c, const u8 *bits, bool sun) {
     int k = sun ? 0 : active_lights(p);
     if (sun) d = sun_order(p->center);
     draw *made = add(l, flags & PACK_SKY ? 2 : flags & (PACK_BLEND | PACK_ADD) ? 3 : 1, d, m->first + i, 255, (u32)k, level);
-    if (made && near && linked[p->material].v[near] && near_shadow(p)) {
-      // All of a material's together: a change of programs puts the whole vertex program into the list.
-      made->near = 1;
-      made->key |= 3u << 18;
-    }
+    // All of a material's together: a change of programs puts the whole vertex program into the list.
+    if (made && near && linked[p->material].v[near] && near_shadow(p)) { made->takes = (u8)near; made->key |= 3u << 18; }
+    else if (made && beyond && d >= ends && linked[p->material].v[beyond]) { made->takes = (u8)beyond; made->key |= 2u << 18; }
   }
 }
 static void gather_nodes(list *l, const camera *c, u32 hidden, bool sun) {
@@ -770,11 +773,11 @@ static void draw_list(list *l, const camera *c, int pass, u32 first, u32 last) {
       if (!mirrored && linked[p->material].v[PACK_MATTE + lit]) which = PACK_MATTE + lit;
       int far = d->lights ? PACK_FAR_LIT : PACK_FAR;
       if ((level >= PACK_FAR_LEVEL || p->under >= PACK_BURIED) && linked[p->material].v[far]) which = far;
-      if (d->near) which = mirrored ? PACK_NEAR : PACK_NEAR_DRY;
+      if (d->takes) which = d->takes;
     }
     if (pass == PACK_MIRROR && d->lights && linked[p->material].v[PACK_MIRROR_LIT]) which = PACK_MIRROR_LIT;
     const program *v = linked[p->material].v[which], *f = linked[p->material].f[which];
-    if (!v) continue;
+    if (!v || (pass == PACK_DEPTH && !c->parallel && m->flags & PACK_NO_PREPASS)) continue;
     bool fresh = false;
     if (v != bound.v || f != bound.f) {
       gpu_use(&v->v, (gpu_fragment_program *)&f->f);
@@ -817,6 +820,14 @@ static void draw_list(list *l, const camera *c, int pass, u32 first, u32 last) {
       memcpy(constant[O_POSE], bent->weight, 16);
       gpu_draw_constants(0, p->pose ? 9 : 8, constant[0]);
       if (pass == PACK_ABOVE) gpu_draw_constants(O_HIGH, 1, (const float[4]){ o->high });
+      if (colour && f->f.samplers >> UNIT_SHADOW & 1) {
+        float row[3][4];
+        for (int r = 0; r < 3; r++) {
+          for (int k = 0; k < 3; k++) row[r][k] = cast_row[r][0] * o->matrix[0][k] + cast_row[r][1] * o->matrix[1][k] + cast_row[r][2] * o->matrix[2][k];
+          row[r][3] = cast_row[r][3];
+        }
+        gpu_draw_constants(O_CAST, 3, row[0]);
+      }
       if (q->bones && pose >= 0 && pose < pose_count && pose != bound.pose) {
         gpu_bone_constants((int)q->bones * 3, bones[pose][0]);
         bound.pose = pose;
@@ -890,11 +901,46 @@ static void opaque_state(void) {
 }
 static const u32 ALL_COLOURS = GCM_COLOR_MASK_A | GCM_COLOR_MASK_R | GCM_COLOR_MASK_G | GCM_COLOR_MASK_B;
 
+// Where the sun's two maps are for this view: what follows needs that whether they are drawn or not.
+static camera sun_near, sun_far;
+static void aim_sun(void) {
+  if (dot3(view.sun, view.sun) < 0.5f) { view.sun[0] = view.sun[2] = 0; view.sun[1] = 1; }
+  // Metres to each side of their middle, and before and behind it.
+  if (view.shadow_near <= 0) view.shadow_near = 16;
+  if (view.shadow_far <= 0) view.shadow_far = 62;
+  if (view.shadow_depth <= 0) view.shadow_depth = 110;
+  sunlight(&sun_near, view.shadow_near);
+  sunlight(&sun_far, view.shadow_far);
+  // World to the map: u over both halves, v down, depth in 0..1.
+  float rows[5][4];
+  for (int j = 0; j < 4; j++) {
+    rows[0][j] = sun_near.row[0][j] * 0.25f; rows[1][j] = sun_near.row[1][j] * -0.5f; rows[2][j] = sun_near.row[2][j] * 0.5f;
+  }
+  rows[0][3] += 0.25f; rows[1][3] += 0.5f; rows[2][3] += 0.5f;
+  float s = view.shadow_near / view.shadow_far;
+  rows[3][0] = s; rows[3][1] = s;
+  // u' = 0.5 + (u - 0.25) s + shift
+  rows[3][2] = 0.75f - 0.25f * s + (sun_far.row[0][3] - sun_near.row[0][3] * s) * 0.25f;
+  rows[3][3] = 0.5f - 0.5f * s + (sun_far.row[1][3] - sun_near.row[1][3] * s) * -0.5f;
+  rows[4][0] = (sun_far.row[2][3] - sun_near.row[2][3]) * 0.5f;
+  rows[4][1] = 1.0f / (SHADOW_SIZE * 2); rows[4][2] = 1.0f / SHADOW_SIZE; rows[4][3] = 0;
+  set_rows("e_shadow", (const float (*)[4])rows, 5);
+  memcpy(cast_row, rows, sizeof cast_row);
+  // The same for what only the far half holds.
+  for (int j = 0; j < 4; j++) {
+    rows[0][j] = sun_far.row[0][j] * 0.25f; rows[1][j] = sun_far.row[1][j] * -0.5f; rows[2][j] = sun_far.row[2][j] * 0.5f;
+  }
+  rows[0][3] += 0.75f; rows[1][3] += 0.5f; rows[2][3] += 0.5f;
+  set_rows("e_shadow_far", (const float (*)[4])rows, 3);
+  // And from what the eye sees. A place is in one of them as far from it as the farther one is wide, and a third more.
+  for (int r = 0; r < 3; r++) cast_row[r][3] += dot3(cast_row[r], view.eye);
+  cast_row[4][1] = 1 / (1.69f * view.shadow_far * view.shadow_far);
+  cast_row[4][2] = -1 / sqrtf(dot3(cast_row[2], cast_row[2]));
+  cast_row[4][3] = 0;
+  set_rows("e_cast", (const float (*)[4])cast_row, 5);
+}
 static void draw_shadows(void) {
   gcmContextData *g = gpu.list;
-  camera near, far;
-  sunlight(&near, view.shadow_near);
-  sunlight(&far, view.shadow_far);
   gpu_target_begin(&shadow);
   rsxSetColorMask(g, 0);
   opaque_state();
@@ -902,7 +948,7 @@ static void draw_shadows(void) {
   rsxClearSurface(g, GCM_CLEAR_Z);
   rsxSetPolygonOffsetFillEnable(g, GCM_TRUE);
   const struct { camera *c; list *l; int x; const char *name; } half_map[2] = {
-    { &near, &near_list, 0, "sun near" }, { &far, &far_list, SHADOW_SIZE, "sun far" },
+    { &sun_near, &near_list, 0, "sun near" }, { &sun_far, &far_list, SHADOW_SIZE, "sun far" },
   };
   for (int i = 0; i < 2; i++) {
     list *l = half_map[i].l;
@@ -919,26 +965,6 @@ static void draw_shadows(void) {
   }
   rsxSetColorMask(g, ALL_COLOURS);
   rsxInvalidateTextureCache(g, GCM_INVALIDATE_TEXTURE);
-  // World to the map: u over both halves, v down, depth in 0..1.
-  float rows[5][4];
-  for (int j = 0; j < 4; j++) {
-    rows[0][j] = near.row[0][j] * 0.25f; rows[1][j] = near.row[1][j] * -0.5f; rows[2][j] = near.row[2][j] * 0.5f;
-  }
-  rows[0][3] += 0.25f; rows[1][3] += 0.5f; rows[2][3] += 0.5f;
-  float s = view.shadow_near / view.shadow_far;
-  rows[3][0] = s; rows[3][1] = s;
-  // u' = 0.5 + (u - 0.25) s + shift
-  rows[3][2] = 0.75f - 0.25f * s + (far.row[0][3] - near.row[0][3] * s) * 0.25f;
-  rows[3][3] = 0.5f - 0.5f * s + (far.row[1][3] - near.row[1][3] * s) * -0.5f;
-  rows[4][0] = (far.row[2][3] - near.row[2][3]) * 0.5f;
-  rows[4][1] = 1.0f / (SHADOW_SIZE * 2); rows[4][2] = 1.0f / SHADOW_SIZE; rows[4][3] = 0;
-  set_rows("e_shadow", (const float (*)[4])rows, 5);
-  // The same for what only the far half holds.
-  for (int j = 0; j < 4; j++) {
-    rows[0][j] = far.row[0][j] * 0.25f; rows[1][j] = far.row[1][j] * -0.5f; rows[2][j] = far.row[2][j] * 0.5f;
-  }
-  rows[0][3] += 0.75f; rows[1][3] += 0.5f; rows[2][3] += 0.5f;
-  set_rows("e_shadow_far", (const float (*)[4])rows, 3);
 }
 
 static void draw_above(const camera *eye) {
@@ -1273,6 +1299,7 @@ void scene_draw(void) {
   u32 run = (u32)tune_passes;
   if (trace_running()) draw_sky_side();
   near_list.count = far_list.count = mirror_list.count = 0;
+  aim_sun();
   if (view.shadows > 0 && run & 1) draw_shadows();
   gpu_bind_texture(UNIT_SHADOW, &shadow.depth);
   if (above_list.d) {

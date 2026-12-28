@@ -93,12 +93,13 @@ class Baked(share.Dress):
         return (light[..., None] * self.hue(light) * self.worth[k]).sum(1)
 
     def shared(self, surface, v, own):
-        """The root of its own colour, and for each light that of its share of the most there is."""
+        """The root of its own colour, with one of the three as large as it can be; for each light the root of its share of the most
+        there is, times how much was taken from that colour; and the root of that alone."""
         light, hue = v["light"], self.hue(v["light"])
         # Light has one share for all colours, so what it takes on of those of others goes to the surface's own.
         part = np.stack([light[:, some].sum(1) for some in self.of.values()], 1)
         own = own * (light[..., None] * hue).sum(1) / light.sum(1, keepdims=True).clip(1e-9) if hue.shape[0] > 1 else own
-        shine = self.shines(surface)
+        shine, grey = self.shines(surface), 1
         if shine is not None:
             # In the light of the lamps it goes with, it has the colour of what it sends out. By day it has some of that too.
             k, full = next(i for i, (of, _) in enumerate(self.of) if of == shine), lights.lamp(self.app, shine)
@@ -106,10 +107,11 @@ class Baked(share.Dress):
             whole, bright = own * part[:, k:k + 1] + sent, (sent @ LUMA)[:, None]
             colour = own / (own @ LUMA)[:, None].clip(1e-6)
             colour += (whole / (whole @ LUMA)[:, None].clip(1e-6) - colour) * (bright / (bright + (own @ LUMA)[:, None] + 1e-6))
-            part, own = part * (own @ LUMA)[:, None], colour
+            grey = (own @ LUMA)[:, None]
+            part, own = part * grey, colour
             part[:, k] = whole @ LUMA
         most = own.max(1, keepdims=True).clip(1e-6)
-        return np.sqrt(own / most), np.sqrt((part * most / self.full).clip(0, 1))
+        return np.sqrt(own / most), np.sqrt((part * most / self.full).clip(0, 1)), np.sqrt((most * grey).clip(0, 1))
 
     def film(self, light):
         # `filmed` in packages/three/src/prepare/film.ts.
@@ -153,7 +155,7 @@ class Baked(share.Dress):
     def columns(self, surface, v, lamps=()):
         look, metal = surface["look"], surface["look"]["metalness"]
         own, open_ = v["color"] * look["color"], (v["light"][:, self.sky].sum(1) * 1.7).clip(0, 1)
-        out, program = {}, self.program(surface)
+        out, program, much = {}, self.program(surface), np.zeros((len(own), 1))
         if look.get("sends") != "alone":
             own = own * self.mean(surface["key"])
         # Rain gets to what is open to the sky and faces it.
@@ -162,7 +164,7 @@ class Baked(share.Dress):
         # Metal has no colour of its own but what it mirrors: less than half of what falls on it.
         dull = 1 - metal + 0.42 * metal
         if self.lights:
-            tint, shares = self.shared(surface, v, own * dull)
+            tint, shares, much = self.shared(surface, v, own * dull)
             out = {"tint": np.column_stack([tint, takes if soaks else open_]), **split(shares)}
         for k, now in enumerate(self.moments):
             light = self.lit(k, v["light"])
@@ -172,8 +174,8 @@ class Baked(share.Dress):
                 wet = takes * now["wetness"]
                 seen = seen * (1 - DARKER * wet)[:, None]
             out[f"moment{k}"] = np.column_stack([self.film(seen * now["exposure"]), wet])
-        if program == "gloss":
-            out["facing"] = np.column_stack([v["normal"] * 0.5 + 0.5, np.zeros(len(own))])
+        # For panes, and for a console that has the sun in every pixel: that needs to know what of a share is the surface's.
+        out["facing"] = np.column_stack([v["normal"] * 0.5 + 0.5, much])
         if program.startswith("mapped"):
             # A map repeats, so a block may count from any of its corners.
             uv = v["uv"] - np.rint((v["uv"].min(0) + v["uv"].max(0)) / 2)

@@ -18,9 +18,9 @@ const TOUCH: f32 = 0.07;
 /// Heights over the ground where bodies are.
 const AIR: [f32; 3] = [0.5, 1.1, 1.7];
 /// How often rays gather on fewer triangles.
-const ROUNDS: usize = 3;
-/// Rays that nothing else stops may go without: so few, for each triangle that they save.
-const FEW: u32 = 1;
+const ROUNDS: usize = 8;
+/// A triangle that stops fewer rays than this in the end is not worth its time.
+const FEW: u32 = 8;
 
 /// Suns along the way from one to the next.
 pub fn between(suns: &[Vec3]) -> Vec<Vec3> {
@@ -163,9 +163,13 @@ pub fn casters(a: &Asked, suns: &[Vec3]) -> Vec<f32> {
         all.put(found, a.seen, &stops);
     }
     let held = all.held(scene.corners.len() / 3);
-    let kept: Vec<u32> = (0..held.len() as u32).filter(|&t| held[t as usize] > FEW).collect();
-    let lost = all.rays().filter(|ray| !ray.iter().any(|&t| held[t as usize] > FEW)).count();
-    println!("{} suns, {} rays stopped, by {} triangles; {} stop fewer than {}, which is {:.2} % of the rays; {:.0} s", suns.len(), all.starts.len(), kept.len(), held.iter().filter(|&&h| h > 0 && h <= FEW).count(), FEW + 1, lost as f32 / all.starts.len().max(1) as f32 * 100.0, start.elapsed().as_secs_f32());
+    // What a triangle saves when it goes, and what it costs.
+    println!("{} suns, {} rays stopped; {:.0} s", suns.len(), all.starts.len(), start.elapsed().as_secs_f32());
+    for few in [1, 2, 4, 8, 16, 32] {
+        let lost = all.rays().filter(|ray| !ray.iter().any(|&t| held[t as usize] >= few)).count();
+        println!("  {} triangles stop at least {few}: {:.2} % go on", held.iter().filter(|&&h| h >= few).count(), lost as f32 / all.starts.len().max(1) as f32 * 100.0);
+    }
+    let kept: Vec<u32> = (0..held.len() as u32).filter(|&t| held[t as usize] >= FEW).collect();
     // One that is seen from both sides is there twice.
     let mut once = HashMap::new();
     kept.iter().for_each(|&t| { let mut key = scene.triangle(t).map(|v| v.map(f32::to_bits)); key.sort_unstable(); once.entry(key).or_insert(t); });

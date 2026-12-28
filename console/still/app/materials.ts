@@ -19,8 +19,9 @@ const { attribute, cross, dot, max, mix, normalize, positionLocal, screenUV, tex
  *  by the square of the distance, as three.js's FogExp2 does. `clouds`: the sky has a picture, and this is what white is worth in it.
  *  `sun`: one sees it, as wide as so many radians, with a glare around it that fades as this power of the angle's cosine.
  *  `suns`: which of the shares are of the sun, at places of its path: the first and how many. `skies`: how many shares before all
- *  others are of parts of the sky. */
-export type Lit = ({ moments: number } | { shares: number; skies?: number; suns?: readonly [first: number, count: number] }) & { squared?: boolean; clouds?: number; sun?: { across: number; glare: number } };
+ *  others are of parts of the sky. `local`: how much of what a part of the picture is brighter or darker than the `middle` the eye
+ *  makes up for, and the most of that, in powers of two. */
+export type Lit = ({ moments: number } | { shares: number; skies?: number; suns?: readonly [first: number, count: number] }) & { squared?: boolean; clouds?: number; sun?: { across: number; glare: number }; local?: { strength: number; shadows: number; highlights: number; middle: number } };
 /** Moments that a vertex can hold: a uniform has a weight for each. And lights: four to a word, and two beside its place. */
 export const MOST = 4, LIGHTS = 10;
 /** How many lights each of its attributes `share0`, `share1`... has. */
@@ -39,8 +40,10 @@ const number = (name: string): N => uniform(0).setName(name), colour = (name: st
 /** The map of whatever is drawn, or a picture that all share. */
 const map = (name = "map") => Object.assign(new THREE.Texture(), { name });
 
-/** The vertices. All of them begin alike, so one renderer's buffers do for all materials. */
-export function layouts(lit: Lit): Record<"plain" | "mapped" | "gloss" | "wet" | "mappedwet" | "water" | "sky", Layout> {
+/** Whether this light can be worked out in every pixel where it is the sun's: a vertex has its shares of that apart from all others. */
+export const exact = (lit: Lit): lit is Extract<Lit, { shares: number }> => "shares" in lit && !!lit.suns?.[1];
+/** The vertices. All of them begin alike, so one renderer's buffers do for all materials. `fine`: with where they face. */
+export function layouts(lit: Lit, fine = false): Record<"plain" | "mapped" | "gloss" | "wet" | "mappedwet" | "water" | "sky", Layout> {
   const attributes: Layout["attributes"] = { position: { word: 0, format: "i16", size: 3 } };
   let word = 2;
   if ("shares" in lit) {
@@ -52,12 +55,11 @@ export function layouts(lit: Lit): Record<"plain" | "mapped" | "gloss" | "wet" |
     if (!(lit.moments >= 1 && lit.moments <= MOST)) throw new Error(`${lit.moments} moments: one to ${MOST} fit in a vertex`);
     for (let k = 0; k < lit.moments; k++) attributes[`moment${k}`] = { word: word++, format: "u8n", size: 4 };
   }
-  const plain: Layout = { words: word, attributes }, mapped: Layout = { words: word + 1, attributes: { ...attributes, uv: { word, format: "i16", size: 2 } } };
-  return {
-    // What gets wet has the same vertices, so that it can be drawn as if it were dry.
-    plain, mapped, wet: plain, mappedwet: mapped, water: plain, sky: lit.clouds ? mapped : plain,
-    gloss: { words: word + 1, attributes: { ...attributes, facing: { word, format: "u8n", size: 4 } } },
-  };
+  const facing = ({ words, attributes }: Layout): Layout => ({ words: words + 1, attributes: { ...attributes, facing: { word: words, format: "u8n", size: 4 } } });
+  const least: Layout = { words: word, attributes }, most: Layout = { words: word + 1, attributes: { ...attributes, uv: { word, format: "i16", size: 2 } } };
+  const [plain, mapped] = fine && exact(lit) ? [facing(least), facing(most)] : [least, most];
+  // What gets wet has the same vertices, so that it can be drawn as if it were dry.
+  return { plain, mapped, wet: plain, mappedwet: mapped, water: plain, sky: lit.clouds ? most : least, gloss: facing(least) };
 }
 
 /** Rain (bodies.py): which way it falls, half as wide as a streak is, and as a pixel is at a metre. */
@@ -139,12 +141,17 @@ const BRIGHT = 1.08, MOST_LIGHT = 1 / (BRIGHT - 1);
  *  one light that most of its light comes from. For these a renderer counts `offset` from the ground below the body. After them
  *  comes `shade`: what that keeps from the sky. */
 export const SHADOW = ".s";
+/** What bends has one that is only for its place, for the picture of what the sun sees. */
+export const CAST = ".c";
 /** The farthest that a shadow gets for a metre of height. */
 const LONG = 2.2;
 /** How much of all light that is not the sun's a shadow takes, where most comes from one side: a lamp is not alone, and an opening is wide. */
 const SOFT = 0.6;
 /** And a program of ground with that picture on it: its name ends in `.n`. */
 export const NEAR = ".n";
+/** A program for what is far: for the sky far from the sun, where one sees none of the glare around it (../src/dome.rs), and where the
+ *  sun is worked out in every pixel (`reached`) for what is farther than that. */
+export const FAR = ".f";
 /** So much of the ground's own colour is left. `over0` and `over1` lead to a place of the picture, and `over2` to the height over
  *  the ground before the eye: no shadow gets up a wall like that. */
 const left = (way: N): N => {
@@ -180,27 +187,37 @@ export const softened = (): Nodes[] => {
 export const SHEET: Layout = { words: 2, attributes: { position: { word: 0, format: "i16", size: 3 } } };
 /** Metres from one repeat of the pools to the next (dress.py, `pools`). */
 export const POOL = 12;
-/** Ground that is wet: its own colour, and over it a film of water that mirrors what is above it. The renderer brings the
+/** The film of water on ground, that mirrors what is above it: what one sees there, as the display shows that, and `much` of its
+ *  light; how much water there is at all, and how smooth it is, from 0 to 1; how it leans; the way to the eye; and what points up,
+ *  east and south. The renderer brings the
  *  pictures `mirror`, for an eye below the ground, and `soft`, how large a pixel is, and `lowered`: how far something a metre above
  *  the ground and a metre away moves in them. The script says where the ground is: `water` is what points up from it, and how high
- *  the eye is over it; `east` and `south` lead to the picture of the pools. `wide` is for a GPU that works on all colours of a
- *  pixel with one instruction, as those of the PS3 and the Vita do. */
-const soaked = (surface: N, way: N, wet: N, clear: N, { all, marked, wide }: { all?: boolean; marked?: boolean; wide?: boolean } = {}): N => {
-  const own = marked ? surface.clamp(0, 1).mul(left(way)) : surface;
-  const water = uniform(new THREE.Vector4()).setName("water"), east = uniform(new THREE.Vector4()).setName("east"), south = uniform(new THREE.Vector4()).setName("south");
-  const vec4 = TSL.vec4 as N, near = 1 / 64;
+ *  the eye is over it; `east` and `south` lead to the picture of the pools. */
+const pooled = (way: N, share: N, { all, sunny }: { all?: boolean; sunny?: boolean } = {}): Film => {
+  const [water, east, south] = axes(), vec4 = TSL.vec4 as N, near = 1 / 64, sun = sunny && level(colour("towards"));
   // Along a triangle all of these are even; what depends on the angle is not, and near the eye triangles are large.
-  const at = varying(vec4(way.mul(near), dot(way, water.xyz).add(water.w).mul(near)), "film"), high = water.w.mul(near);
-  const less = dot(at.xyz, at.xyz).inverseSqrt().toVar(), up = at.w.mul(less).toVar(), slant = up.sub(high.mul(less)).add(1).clamp(0, 1).toVar(), square = slant.mul(slant);
-  const pool = texture(map("pools"), varying(vec2(dot(way, east.xyz).add(east.w), dot(way, south.xyz).add(south.w)), "pool")).rgb.toVar();
+  const at = varying(sun ? vec4(level(way).mul(near), sun.z) : vec4(way.mul(near), dot(way, water!.xyz).add(water!.w).mul(near)), "film"), high = water!.w.mul(near);
+  const less = dot(at.xyz, at.xyz).inverseSqrt().toVar(), up = (sun ? at.z.add(high) : at.w).mul(less).toVar(), slant = up.sub(high.mul(less)).add(1).clamp(0, 1).toVar(), square = slant.mul(slant);
+  const lies = vec2(dot(way, east!.xyz).add(east!.w), dot(way, south!.xyz).add(south!.w)), place = varying(sun ? vec4(lies, sun.xy) : lies, "pool"), pool = texture(map("pools"), sun ? place.xy : place).rgb.toVar();
   // Low ground is under water first. Elsewhere a film lies on it, that is not as smooth. Water itself is smooth all over.
-  const share = varying(wet.mul(clear).mul(clear), "wet").toVar(), film = all ? float(1) : pool.x.add(share.mul(0.8)).mul(5).sub(7.9).clamp(0, 1).toVar();
+  const film = all ? float(1) : pool.x.add(share.mul(0.8)).mul(5).sub(7.9).clamp(0, 1).toVar();
   const rough = pool.yz.sub(vec2(0.5, 0.2)).mul(float(1).sub(film.mul(0.75))).toVar(), moved = up.clamp(-0.1, 0.1);
   // Down the picture is where `lowered` points, on a panel that lies on its side too. A film that is not smooth shows what is
   // farther down, never what is farther up: that is where one looks under the walls.
   const down: N = uniform(new THREE.Vector2()).setName("lowered"), from = screenUV.add(down.mul(rough.y.mul(0.03).add(moved))).add(down.yx.mul(rough.x.mul(0.014))).toVar();
   const sharp = texture(map("mirror"), from).rgb, seen = all ? sharp : mix(texture(map("soft"), from).rgb, sharp, film);
   const fresnel = square.mul(square).mul(slant).mul(0.98).add(0.02), much = fresnel.mul(share).mul(all ? 1 : film.mul(0.6).add(0.4)).toVar();
+  return { seen, much, share, film, rough, ...(sun && { eye: at.xyz.mul(less).negate(), sun: vec3(place.zw, at.w) }) };
+};
+/** `eye` and `sun`: towards those, along the ground's own axes, where it is asked for. */
+type Film = { seen: N; much: N; share: N; film: N; rough: N; eye?: N; sun?: N };
+const axes = (): N[] => ["water", "east", "south"].map((name): N => uniform(new THREE.Vector4()).setName(name));
+/** A direction along the axes of the ground: to its east, to its south, and up from it. */
+const level = (to: N): N => { const [water, east, south] = axes(); return vec3(dot(to, east!.xyz).mul(POOL), dot(to, south!.xyz).mul(POOL), dot(to, water!.xyz)); };
+/** Ground that is wet: its own colour, and over it that film. `wide` is for a GPU that works on all colours of a pixel with one
+ *  instruction, as those of the PS3 and the Vita do. */
+const soaked = (surface: N, way: N, wet: N, clear: N, { all, marked, wide }: { all?: boolean; marked?: boolean; wide?: boolean } = {}): N => {
+  const own = marked ? surface.clamp(0, 1).mul(left(way)) : surface, { seen, much } = pooled(way, varying(wet.mul(clear).mul(clear), "wet").toVar(), { all });
   // Light adds up, and both have been on the film. Of each colour, `square` / `lack` is its light, and that of both goes back.
   if (wide) {
     const c = own.clamp(0, 1).toVar(), lack = (square: N): N => vec3(BRIGHT).sub(square).toVar(), square = c.mul(c).toVar(), other = seen.mul(seen).toVar(), lacks = lack(square), lacked = lack(other);
@@ -218,17 +235,103 @@ const soaked = (surface: N, way: N, wet: N, clear: N, { all, marked, wide }: { a
   return (marked ? own.mul(keeps.clamp(0, 1)) : own.mul(keeps).clamp(0, 1)).add(seen.mul(b.mul(gets).mul(k).clamp(0, 1)));
 };
 
+/** The sun in every pixel (`fine`), for a GPU with the time for that: what a corner says of it is then as far away as a shadow of
+ *  the sun has an edge that one sees. A renderer draws what the sun sees, as a picture of depths, `sunlit`: near the eye in its
+ *  left half, and farther with less detail in the right one. `cast0` to `cast2` lead from a place to the left one, along the axes
+ *  of what is drawn, `cast3` from there to the right one, and `cast4` has how much deeper that is there, one over the square of
+ *  how far from the eye one can go by either, and what makes `cast2` as long as one, and lead to the sun. This is how much of the
+ *  sun gets to a place. `more` goes along from the corners. */
+const reached = (way: N, more: N): { lit: N; more: N } => {
+  const row = (n: number): N => uniform(new THREE.Vector4()).setName(`cast${n}`), to = (n: number): N => dot(way, row(n).xyz).add(row(n).w);
+  const at = varying(TSL.vec4(to(0), to(1), to(2), more), "cast").toVar(), edge = at.xy.mul(vec2(2, 1)).sub(0.5).abs().toVar();
+  const from: N = (TSL as N).select(max(edge.x, edge.y).lessThan(0.49), at.xyz, vec3(at.xy.mul(row(3).xy).add(row(3).zw), at.z.add(row(4).x))).toVar();
+  return { lit: texture(map("sunlit"), from.xy).compare(from.z), more: at.w };
+};
+/** Farther away it is what the corners know. */
+const beyond = (way: N): N => dot(way, way).mul((uniform(new THREE.Vector4()).setName("cast4") as N).y).sub(0.55).mul(1 / 0.45).clamp(0, 1);
+/** Where the sun is, along the axes of what is drawn: up in that picture. */
+const sunwards = (): N => (uniform(new THREE.Vector4()).setName("cast2") as N).xyz.mul((uniform(new THREE.Vector4()).setName("cast4") as N).z);
+/** How far the eye opens for a part of the picture with this light, at the corners: ThreeRT's `localGain` looks at what is around a
+ *  pixel, and corners are that far apart. */
+const opened = (light: N, { local }: Lit): N => local ? brightness(light).mul(1 / local.middle).max(1e-3).log2().mul(-local.strength).clamp(-local.highlights, local.shadows).exp2().toVar() : float(1);
+const squared = (texel: N): N => texel.mul(texel).mul(1 / FULL ** 2);
+/** Light in a pixel, before the film: `rest` is that of all but the sun, and `sun` that of the sun where nothing is before it, of which
+ *  corners have `kept`. What bodies keep from the ground is of `rest` alone, as they are in the picture of depths too. */
+const daylight = (way: N, { rest, sun, kept, gain }: { rest: N; sun: N; kept: N; gain: N }, { marked, texel }: { marked?: boolean; texel?: N } = {}): { light: N; lit: N; gain: N } => {
+  const vec4 = TSL.vec4 as N, some = varying(vec4(rest, kept), "rest").toVar(), all = varying(vec4(sun, beyond(way)), "sunny").toVar(), { lit: seen, more } = reached(way, gain), lit = mix(seen, some.w, all.w).toVar();
+  let light = some.xyz;
+  if (marked) { const much = left(way); light = light.mul(much.mul(much)); }
+  light = light.add(all.xyz.mul(lit));
+  if (texel) light = light.mul(squared(texel));
+  return { light: light.toVar(), lit, gain: more };
+};
+/** Close to the sun, and where water mirrors it, light is more than a display ever shows, and squared more than half precision holds. */
+const MOST_FILMED = 64;
+/** Back from a colour of the display to the light that the film made it of, near enough. */
+const unfilmed = (seen: N): N => { const square = seen.mul(seen).toVar(); return square.div(vec3(BRIGHT).sub(square)).mul(0.64); };
+/** The sun itself in a film of water, as wide as that is rough: a lobe of GGX around where the water would have to lean, with what
+ *  a surface keeps from itself, and in one division with what it mirrors at that angle (Schlick's, as a fraction). */
+const sparkle = ({ film, rough, eye, share, sun }: Film, lit: N): N => {
+  const square = mix(0.04, 0.005, film).toVar(), half = eye.add(sun).toVar(), off = half.xy.div(half.z.max(0.01)).sub(rough.mul(0.1)).toVar();
+  const falls = sun.z.max(0), seen = eye.z.max(0).add(0.01).toVar(), round = dot(half, half).mul(0.25).toVar(), much = round.mul(250).add(40).mul(round).add(1).toVar();
+  const gets = much.mul(0.02).add(0.48).div(falls.mul(seen).mul(2).add(square.mul(falls.add(seen))).add(0.002).mul(much));
+  // Half precision ends at 65504.
+  const peak = square.div(square.mul(square).add(dot(off, off))).min(160).toVar();
+  return colour("sun").mul(peak.mul(gets).min(250).mul(peak).mul(falls.mul(lit).mul(share)).min(60));
+};
+/** Each program of ground and walls so, dry and wet, and with what bodies keep from it. */
+function sunlit(lit: Extract<Lit, { shares: number }>): Nodes[] {
+  const { plain, mapped } = layouts(lit, true), way: N = positionLocal.mul(number("unit")).add(colour("offset")), clear = through(way, lit), tint: N = attribute("tint"), wet = tint.w.mul(number("wetness"));
+  const veil = colour("haze").mul(float(1).sub(clear)).toVar(), sizes = shared(lit.shares), [first, many] = lit.suns!;
+  const others = priced([...parted(sizes, 0, first), ...parted(sizes, first + many, lit.shares)], "worth");
+  // What the corners have of the sun, that is seen from there and what the ground sends on of it, and what they would have in all of it.
+  const baked = summed(parted(sizes, first, first + many), (k) => `sunny${k}`).mul((uniform(new THREE.Vector4()).setName("sunlight") as N).w).toVar(), facing: N = attribute("facing"), full = dot(facing.xyz.mul(2).sub(1), sunwards()).max(0).mul(facing.w.mul(facing.w)).toVar();
+  const sent = max(baked.sub(full), baked.min(full.mul(0.15))).toVar(), kept = baked.sub(sent).div(full.max(0.004)).clamp(0, 1);
+  const light = (soaks: boolean) => {
+    const own = tint.xyz.mul(tint.xyz).mul(soaks ? clear.mul(float(1).sub(wet.mul(DARKER))) : clear).toVar(), rest = own.mul(others.add(colour("sun").mul(sent))).toVar(), sun = own.mul(colour("sun")).mul(full).toVar();
+    const gain = opened(rest.add(sun.mul(kept)).add(veil), lit), beside: N = varying(TSL.vec4(veil.mul(gain), wet.mul(clear).mul(clear)), "haze").toVar();
+    return { light: { rest: rest.mul(gain), sun: sun.mul(gain), kept, gain }, beside };
+  };
+  const texel = (): N => texture(map(), varying(attribute("uv").mul(1 / REPEAT), "at")).rgb.toVar();
+  const program = (name: string, layout: Layout, marked: boolean, water?: { all?: boolean }): Nodes => {
+    const { light: corner, beside } = light(!!water), { light: own, lit, gain } = daylight(way, corner, { marked, texel: layout === mapped ? texel() : undefined });
+    let sum = own.add(beside.xyz);
+    if (water) { const film = pooled(way, beside.w, { ...water, sunny: true }); sum = sum.add(unfilmed(film.seen).mul(film.much.mul(gain))).add(sparkle(film, lit.mul(gain))); }
+    return { name: marked ? name + NEAR : name, layout, perspective: true, color: film(water ? sum.min(MOST_FILMED) : sum) };
+  };
+  /** Where the sun's own picture has ended: only what the corners know, with little left for the pixels. A film of water is even there. */
+  const distant = (name: string, layout: Layout, water?: { all?: boolean }): Nodes => {
+    const vec4 = TSL.vec4 as N, { light: { rest, sun, kept, gain }, beside } = light(!!water), own = rest.add(sun.mul(kept)).toVar(), pixels = layout === mapped || water;
+    if (!pixels) return { name: name + FAR, layout, perspective: true, color: varying(film(own.add(veil.mul(gain))), "seen") };
+    let sum: N, more: N = veil.mul(gain);
+    if (water) {
+      const eye = normalize(level(way)).negate().toVar(), much = wet.mul(clear).mul(clear).toVar(), smooth = water.all ? 1 : 0.25;
+      const slant = float(1).sub(eye.z).clamp(0, 1).toVar(), square = slant.mul(slant), fresnel = square.mul(square).mul(slant).mul(0.98).add(0.02);
+      const seen = unfilmed(texture(map(water.all ? "mirror" : "soft"), screenUV).rgb), glint = sparkle({ seen: float(0), much: float(0), share: much, film: float(smooth), rough: vec2(0), eye, sun: level(colour("towards")) }, kept.mul(gain)).min(MOST_FILMED);
+      const last = varying(vec4(more.add(glint), fresnel.mul(much).mul(water.all ? 1 : smooth * 0.6 + 0.4).mul(gain)), "beside").toVar();
+      more = last.xyz.add(seen.mul(last.w));
+    } else more = varying(more, "beside");
+    const at = varying(own, "rest");
+    sum = layout === mapped ? at.mul(squared(texel())) : at;
+    return { name: name + FAR, layout, perspective: true, color: film(water ? sum.add(more).min(MOST_FILMED) : sum.add(more)) };
+  };
+  const far = [distant("plain", plain), distant("mapped", mapped), distant("wet", plain, {}), distant("mappedwet", mapped, {}), distant("water", plain, { all: true })];
+  return [...far, ...[false, true].flatMap((marked) => [program("plain", plain, marked), program("mapped", mapped, marked), program("wet", plain, marked, {}), program("mappedwet", mapped, marked, {}), program("water", plain, marked, { all: true })])];
+}
+
 /** What moves, with a place and a light of its own. It is drawn as if it stood still at its origin and the camera went round it,
  *  so all that a renderer gives a program is along its axes, as is what the script says of its light (player.ts):
  *  `node0` to `node2`: what a white surface sends back in red, green and blue of a lamp, towards which it is, and of all the rest;
  *  `node3`: where the sun is, as long as the share of it that gets there, and how much of the sky is open. What bends has
  *  `poses` too: how much it is in each of the rows that are bound. */
-export function bodies(lit: Lit): Nodes[] {
-  const { body, mapped, ...rest } = moving(lit, positionLocal, attribute("facing"));
+export function bodies(lit: Lit, fine = false): Nodes[] {
+  fine &&= exact(lit);
+  const { body, mapped, ...rest } = moving(lit, positionLocal, attribute("facing"), fine);
   /** The shadow of one: for the light that it is in, as `stand` of player.ts has that. */
   const shadow = (m: Nodes, position: N): Nodes => {
     const [red, lamp, blue, sun] = [0, 1, 2, 3].map((k): N => uniform(new THREE.Vector4()).setName(`node${k}`)), unit = number("unit"), bright = colour("sun");
-    const key = lamp.xyz.add(sun.xyz.mul(bright.y)), rest = vec3(red.w, lamp.w, blue.w), lit = vec3(red.y, lamp.y, blue.y).max(0), sunlit = bright.mul(sun.y.max(0)), lean = key.xz.mul(max(key.y, key.xz.length().mul(1 / LONG)).max(1e-5).reciprocal());
+    // The sun's is another picture where that is `fine`.
+    const key = fine ? lamp.xyz : lamp.xyz.add(sun.xyz.mul(bright.y)), rest = vec3(red.w, lamp.w, blue.w), lit = vec3(red.y, lamp.y, blue.y).max(0), sunlit = fine ? vec3(0) : bright.mul(sun.y.max(0)), lean = key.xz.mul(max(key.y, key.xz.length().mul(1 / LONG)).max(1e-5).reciprocal());
     const high = position.y.mul(unit).add(colour("offset").y);
     return { name: m.name + SHADOW, layout: m.layout, perspective: false, depth: false, position: position.sub(vec3(lean.x, 0, lean.y).mul(high.div(unit))), color: float(1).sub(varying(float(1).sub(rest.add(lit.mul(1 - SOFT)).add(1e-5).div(rest.add(lit).add(sunlit).add(1e-5)).sqrt()), "lost").mul(inside())) };
   };
@@ -237,12 +340,14 @@ export function bodies(lit: Lit): Nodes[] {
     for (let n = 0; n < KEYS; n++) { const one = (attribute(keyed(name, n)) as N).mul(much["xyzw"[n]!]); sum = sum ? sum.add(one) : one; }
     return sum;
   };
-  const position = between("position").xyz.toVar(), skin = moving(lit, position, between("facing").toVar()), named = (m: Nodes, name: string): Nodes => ({ ...m, name: m.name.replace(/^(mapped)?body/, name), layout: BODIES[name as "bent"], position });
+  const position = between("position").xyz.toVar(), skin = moving(lit, position, between("facing").toVar(), fine), named = (m: Nodes, name: string): Nodes => ({ ...m, name: m.name.replace(/^(mapped)?body/, name), layout: BODIES[name as "bent"], position });
   const all = [...body, ...mapped, ...skin.body.map((m) => named(m, "bent")), ...skin.mapped.map((m) => named(m, "mappedbent"))];
-  return [...all, ...all.filter((m) => !m.name.endsWith(MIRRORED)).map((m) => shadow(m, m.position ?? positionLocal)), rest.rain, rest.glass, rest.shade];
+  // What bends is only in its place for a program of its own.
+  const depth: Nodes[] = fine ? [{ name: `bent${CAST}`, layout: BODIES.bent, position, perspective: true, color: vec3(0) }, { name: `mappedbent${CAST}`, layout: BODIES.mappedbent, position, perspective: true, color: vec3(0) }] : [];
+  return [...all, ...all.filter((m) => !m.name.endsWith(MIRRORED)).map((m) => shadow(m, m.position ?? positionLocal)), ...depth, rest.rain, rest.glass, rest.shade];
 }
 /** All programs of it, for a place and where it faces. */
-function moving(lit: Lit, position: N, facing: N): { body: Nodes[]; mapped: Nodes[]; rain: Nodes; glass: Nodes; shade: Nodes } {
+function moving(lit: Lit, position: N, facing: N, fine: boolean): { body: Nodes[]; mapped: Nodes[]; rain: Nodes; glass: Nodes; shade: Nodes } {
   const node = [0, 1, 2, 3].map((k): N => uniform(new THREE.Vector4()).setName(`node${k}`));
   const way: N = position.mul(number("unit")).add(colour("offset")), clear = through(way, lit), haze = colour("haze").mul(float(1).sub(clear));
   const own: N = attribute("own"), sends: N = attribute("sends"), n = facing.xyz.mul(2).sub(1);
@@ -253,12 +358,18 @@ function moving(lit: Lit, position: N, facing: N): { body: Nodes[]; mapped: Node
   const share = square.mul(square).mul(slant).mul(0.96).add(0.04).mul(facing.w).mul(own.w).mul(node[3].w).mul(smoothstep(0.02, 0.45, up));
   const sky = mix(colour("zenith"), colour("horizon"), up.abs().mul(number("band")).negate().exp2());
   // Of all the light on the ground, how much comes from around: that is what a body keeps from it. The sun goes on past it.
-  const above = node[1].y.max(0).add(node[1].w), lost = above.div(above.add(colour("sun").y.mul(node[3].y.max(0))).add(1e-4));
+  const above = node[1].y.max(0).add(node[1].w), lost = fine ? float(1) : above.div(above.add(colour("sun").y.mul(node[3].y.max(0))).add(1e-4));
   const { whole, part, rest } = arrive(lit, own.xyz.mul(own.xyz).mul(light), float(1).sub(share).mul(clear), sky.mul(share).mul(clear).add(haze));
   // A pane hides some of what is behind it, and mirrors the sky all the same.
   const less = sends.x.mul(sends.x).mul(float(1).sub(share)), pane = arrive(lit, own.xyz.mul(own.xyz).mul(falls), less.mul(clear), sky.mul(share).mul(clear).add(haze.mul(less.add(share)))).whole;
   const pictured = texture(map(), varying(attribute("uv").mul(1 / TURN), "at")).rgb.mul(varying(part(1 / FULL), "seen")).add(varying(rest, "haze"));
   const one: Nodes = { name: "body", layout: BODIES.body, perspective: true, color: varying(whole, "seen") }, two: Nodes = { name: "mappedbody", layout: BODIES.mappedbody, perspective: true, color: pictured };
+  const day = (m: Nodes, texel?: N): Nodes => {
+    if (!fine) return m;
+    const bare = own.xyz.mul(own.xyz).mul(float(1).sub(share)).mul(clear).toVar(), kept = dot(node[3].xyz, node[3].xyz).sqrt().toVar(), rest = bare.mul(light.sub(sun)).toVar(), all = bare.mul(colour("sun")).mul(dot(n, sunwards()).max(0)).toVar();
+    const beside = sky.mul(share).mul(clear).add(haze).toVar(), gain = opened(rest.add(all.mul(kept)).add(beside), lit);
+    return { ...m, color: film(daylight(way, { rest: rest.mul(gain), sun: all.mul(gain), kept, gain }, { texel }).light.add(varying(beside.mul(gain), "beside"))) };
+  };
   // A streak turns to the eye and is no thinner than a pixel, but shows as little as if it were. `node0`: its colour, and how
   // much it hides. It falls along FALL, and those far away are not to be told apart.
   const streak: N = attribute("streak"), beyond = way.length(), wide = max(beyond.mul(PIXEL), DROP), over = normalize(cross(vec3(...FALL), way));
@@ -266,7 +377,7 @@ function moving(lit: Lit, position: N, facing: N): { body: Nodes[]; mapped: Node
   // A renderer has the four values for corners alone.
   const drop = varying(there, "drop").mul(float(1).sub(side.mul(side)));
   return {
-    body: [one, mirrored(one)], mapped: [two, mirrored(two)],
+    body: [day(one), mirrored(one)], mapped: [day(two, texture(map(), varying(attribute("uv").mul(1 / TURN), "at")).rgb.toVar()), mirrored(two)],
     rain: { name: "rain", layout: BODIES.rain, perspective: true, blend: "premultiplied", position: positionLocal.add(over.mul(wide.mul(streak.x.mul(2).sub(1))).div(number("unit"))), color: TSL.vec4(varying(node[0].xyz, "hue").mul(drop), drop) },
     glass: { name: "glass", layout: BODIES.glass, perspective: true, blend: "premultiplied", color: varying(TSL.vec4(pane, less.add(share)), "seen") },
     shade: { name: "shade", layout: BODIES.shade, perspective: false, depth: false, blend: "premultiplied", color: TSL.vec4(vec3(0), varying(float(1).sub(float(1).sub(attribute("dark").x.mul(lost)).max(0).sqrt()), "dark").mul(inside())) },
@@ -309,31 +420,30 @@ function shares(lit: Extract<Lit, { shares: number }>, hours: Hours): Seen {
   return { light, soaked: light.mul(float(1).sub(wet.mul(DARKER))), wet, before: tint.w };
 }
 
-/** A program for the sky far from the sun, where one sees none of the glare around it (../src/dome.rs). */
-export const FAR = ".f";
 /** The sky where nothing is before it: its parts, as the picture of its clouds spreads them about, and the sun, or without that. */
-function heavens({ clouds, sun }: Lit, far = false): N {
-  const bright = clouds ?? 1, parts = priced([{ k: 0, of: "xyzw" }], "part").mul(bright);
+function heavens(lit: Lit, far = false, fine = false): N {
+  const { clouds, sun } = lit, bright = clouds ?? 1, parts = priced([{ k: 0, of: "xyzw" }], "part").mul(bright);
   if (!clouds && !sun) return film(parts);
   const towards = colour("towards"), near = sun && !far;
-  let light: N = varying(parts, "parts"), way: N;
+  let light: N = varying(fine ? parts.mul(opened(parts.mul(1 / bright), lit)) : parts, "parts"), way: N;
   if (near) { way = normalize(varying(positionLocal.mul(1 / 32000), "way")).toVar(); light = light.add(colour("glare").mul(bright).mul(dot(way, towards).max(1e-6).log2().mul(sun.glare).exp2())); }
   if (clouds) { const seen = texture(map("clouds"), varying(attribute("uv").mul(1 / 32000), "at")).rgb; light = light.mul(seen.mul(seen)); }
   if (near) { const off = way.sub(towards), edge = (sun.across / 2) ** 2; light = light.add(colour("disc").mul(float(1).sub(smoothstep(edge * 0.7, edge * 1.35, dot(off, off))))); }
-  // Close to the sun it is more than a display ever shows, and squared more than half precision holds.
-  return film(light.min(64));
+  return film(light.min(MOST_FILMED));
 }
 
 /** One program for each kind of surface. `mapped` is drawn with the map of the surface in place of `map`. `short`: and those for
- *  some hours alone, and for the sky far from the sun. `wide`: see `soaked`. */
-export function materials(lit: Lit, { short, wide }: { short?: boolean; wide?: boolean } = {}): Nodes[] {
-  const hours = short && "shares" in lit && lit.suns?.[1] ? HOURS : HOURS.slice(0, 1), sky = heaven(lit), far = "sun" in lit && short ? heaven(lit, true) : [];
-  return [...hours.flatMap((hours) => surfaces(lit, hours, wide).map((m): Nodes => ({ ...m, name: m.name + hours }))), ...sky, ...far.map((m): Nodes => ({ ...m, name: m.name + FAR }))];
+ *  some hours alone, and for the sky far from the sun. `wide`: see `soaked`, and `fine`: `reached`. */
+export function materials(lit: Lit, { short, wide, fine }: { short?: boolean; wide?: boolean; fine?: boolean } = {}): Nodes[] {
+  const hours = short && "shares" in lit && lit.suns?.[1] ? HOURS : HOURS.slice(0, 1), sky = heaven(lit, false, fine && exact(lit)), far = "sun" in lit && short ? heaven(lit, true) : [];
+  const own = fine && exact(lit) ? sunlit(lit) : [], named = new Set(own.map((m) => m.name));
+  // In a mirror, and in a pane, light of corners will do.
+  return [...own, ...hours.flatMap((hours) => surfaces(lit, hours, wide).filter((m) => !named.has(m.name)).map((m): Nodes => ({ ...m, name: m.name + hours, layout: fine ? layouts(lit, true)[m.name.split(".")[0] as "plain"] : m.layout }))), ...sky, ...far.map((m): Nodes => ({ ...m, name: m.name + FAR }))];
 }
 /** All around the eye, whatever is in front of it: made of its own parts, up to four, and far brighter than what they light. `part0`
  *  to `part2` are theirs. */
-function heaven(lit: Lit, far = false): Nodes[] {
-  const pixels = !!(lit.clouds || lit.sun), light = "shares" in lit ? heavens(lit, far) : vec3(moments(lit.moments).light);
+function heaven(lit: Lit, far = false, fine = false): Nodes[] {
+  const pixels = !!(lit.clouds || lit.sun), light = "shares" in lit ? heavens(lit, far, fine) : vec3(moments(lit.moments).light);
   const one: Nodes = { name: "sky", layout: layouts(lit).sky, perspective: false, color: pixels ? light : varying(light, "seen") };
   return [one, mirrored(one)];
 }

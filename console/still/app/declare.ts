@@ -9,7 +9,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { CatmullRomCurve3, DataUtils, HalfFloatType, Matrix4, Vector3, type Color, type DataTexture } from "three/webgpu";
-import { exposureSettings, type ExposureOptions } from "../../../packages/three/src/hybrid/exposure.ts";
+import { exposureSettings, type ExposureOptions, type LocalExposureOptions } from "../../../packages/three/src/hybrid/exposure.ts";
 import type { Look, Plan } from "../../../packages/three/src/prepare/file.ts";
 import { FILM, filmed } from "../../../packages/three/src/prepare/film.ts";
 import type { Moment } from "../../../packages/three/src/prepare/still-light.ts";
@@ -47,8 +47,9 @@ export interface ByLight {
    *  fades by. The script says what both are worth. */
   sun?: { across: number; glare: number };
   /** The eye gets used to how bright a picture is, as ThreeRT's `createExposureMeter` has it: what the script says of `exposure` is
-   *  multiplied with that. */
-  adapts?: ExposureOptions;
+   *  multiplied with that. `local`: and to a part of it that is far brighter or darker than the whole, as `localGain` of that has
+   *  it, where a console works the sun out in every pixel: there one sees what it does. */
+  adapts?: ExposureOptions & { local?: LocalExposureOptions };
   /** Air hides the far by the square of the distance, as three.js's FogExp2 does. */
   squared?: boolean;
   /** Whether it ever rains. */
@@ -206,7 +207,9 @@ function byLight(app: ByLight, plan: Asked) {
   const lights = [...plan.sky.map((name) => ({ of: sky.indexOf(name) })), ...plan.groups.map((name) => ({ of: at(name) })), ...plan.suns.map((_, sun) => ({ of: sky.length + lamps.length, sun })), ...standing.filter((name) => !plan.groups.includes(name)).map((name) => ({ of: at(name) }))];
   const clouds = app.clouds && clouded(app.clouds()), most = clouds?.reduce((a, b) => Math.max(a, b), 0);
   return {
-    light: { shares: lights.length, skies: plan.sky.length, suns: [plan.sky.length + plan.groups.length, plan.suns.length], ...(app.squared && { squared: true }), ...(most && { clouds: short(most) }), ...(app.sun && { sun: { across: (app.sun.across * Math.PI) / 180, glare: app.sun.glare } }) } as Lit, clouds, values: { sky, lamps }, lights, band, rains: !!app.rains,
+    light: { shares: lights.length, skies: plan.sky.length, suns: [plan.sky.length + plan.groups.length, plan.suns.length], ...(app.squared && { squared: true }), ...(most && { clouds: short(most) }), ...(app.sun && { sun: { across: (app.sun.across * Math.PI) / 180, glare: app.sun.glare } }),
+      ...(app.adapts?.local && { local: { strength: 0.3, shadows: 1.25, highlights: 1.5, ...app.adapts.local, middle: exposureSettings(app.adapts).middleGrey } }),
+    } as Lit, clouds, values: { sky, lamps }, lights, band, rains: !!app.rains,
     lamps: Object.fromEntries(lamps.map((name) => [name, three(app.lamps[name]!)])), switches: moving, ...(app.adapts && { adapts: exposureSettings(app.adapts) }), ends: ends.map(({ zenith, horizon }) => [zenith[0]!, horizon[0]!]),
     /** How bright each part of the sky is. */
     dome: dome((way) => seen.map((of) => short(of(way)))),

@@ -4,8 +4,9 @@
     title.py SHARE APP.json OUT
 
 SHARE is the scene fitted to the console (packages/three/src/prepare/fit-file.ts), without its ending. APP.json comes from
-console/still/app/declare.ts, and OUT/cg has the materials from console/still/app/programs.ts. native.py makes the program
-of console/still/app/walk.ts. Nothing here knows which scene it is.
+console/still/app/declare.ts, and OUT/cg has the materials from console/still/app/programs.ts. Where those have the sun in
+every pixel, OUT/casters.bin is what throws its shadows (console/still/look, `cast`). native.py makes the program of
+console/still/app/walk.ts. Nothing here knows which scene it is.
 """
 import json
 import subprocess
@@ -57,18 +58,18 @@ def material(pack, name, programs, how, flags):
         passes["matte"] = (dry, dry)
     elif f"{program}.m" in programs:
         passes["mirror"] = (f"{program}.m", f"{program}.m")
-    # What bodies keep from the ground, and ground with that on it.
+    # What bodies keep from the ground, ground with that on it, and what is farther than the sun's own picture goes.
     if program == "shade":
         passes = {"above": (program, program)}
-    for kind, of in (("above", f"{program}.s"), ("near", f"{program}.n"), ("neardry", f"{dry or program}.n")):
+    for kind, of in (("above", f"{program}.s"), ("near", f"{program}.n"), ("neardry", f"{dry or program}.n"), ("beyond", f"{program}.f"), ("beyonddry", f"{dry or program}.f")):
         if of in programs:
             passes[kind] = (of, of)
     units = {unit: key if name == "map" else name for unit, name in enumerate(programs[program]["samplers"])}
     return pack.material(name[-23:], program, passes, units, flags)
 
 
-def moving(pack, app, models, programs, radians):
-    """What moves (console/still/app/bodies.py), for nodes of the script's."""
+def moving(pack, app, models, programs, radians, sunny):
+    """What moves (console/still/app/bodies.py), for nodes of the script's. `sunny`: it is before the sun too."""
     def levels(mesh, errors, radius):
         # A level is for what begins at 0, 4, 8, 16 metres from the origin: the coarsest that is good enough for the nearest of it.
         for n in range(sp.LEVELS):
@@ -87,10 +88,11 @@ def moving(pack, app, models, programs, radians):
         program = name.partition(":")[0]
         # What blends comes last and leaves the depth as it is.
         blend = BLENDS[programs[program]["blend"]]
-        how = [{}, [*blend, "no_depth_write", "no_shadow", "no_prepass"]] if blend else [{"depth": ("depth_node", "depth")}, ["no_shadow"]]
+        stays = [] if sunny else ["no_shadow"]
+        how = [{}, [*blend, "no_depth_write", "no_shadow", "no_prepass"]] if blend else [{"depth": ("depth_node", "depth")}, stays]
         if programs[program]["posed"]:
-            # The pass that has only depth knows one place for each corner.
-            how = [{}, ["no_shadow", "no_prepass"]]
+            # The first pass knows one place for each corner. What the sun sees has a program of the app's.
+            how = [{"depth": (f"{program}.c", "depth")} if sunny else {}, [*stays, "no_prepass"]]
         materials[name] = material(pack, name, programs, *how)
     for m in models:
         radius, at = float(np.linalg.norm(m.middle) + m.radius), len(pack.parts)
@@ -122,10 +124,15 @@ def main():
     raw = prepared.still.vertices(layouts["sky"], columns, len(columns["position"]), ">")
     sky = material(pack, "sky", programs, {}, ["two_sided", "no_depth_write", "sky", "no_shadow", "no_prepass"])
     dome = pack.part((0, 0, 0), 1 / 32000, (1e6, 1e6, 1e6), sky, pack.add_vertices(raw.tobytes()), [(pack.add_indices(triangles), triangles.size)])
+    sunny = "facing" in layouts["plain"]["attributes"]
+    if sunny:
+        pack.layout("cast", 8, [(0, 0, 4, "s16")])
+        cast = pack.material("cast", "cast", {"depth": ("depth_part", "depth")}, {}, ["two_sided", "no_prepass"])
+        prepared.casters(pack, np.fromfile(out / "casters.bin", "<f4").reshape(-1, 3, 3), cast)
     prepared.visibility(pack, scene, runs, always=[dome])
     pack.model("world", 0, len(pack.parts), 1e6)
     models = bodies.bodies(scene, baked, layouts, ">")
-    moving(pack, app, models, programs, scene.plan.get("radians", prepared.PIXEL))
+    moving(pack, app, models, programs, scene.plan.get("radians", prepared.PIXEL), sunny)
     # Rain takes nodes too, those of player.ts.
     nodes = sum(m["count"] for m in app.get("walk", {}).get("movers", [])) + (bodies.BLOCKS**2 if app["rains"] else 0)
     if len(pack.models) > MODELS or nodes > NODES:

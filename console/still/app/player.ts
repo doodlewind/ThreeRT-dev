@@ -115,6 +115,7 @@ function shine({ at, light }: Picture) {
     for (let i = 0; i < lights!; i++) { const s = shares[LIT * i + 1]!; params[SUNNY + i] = s < 0 ? 0 : (passed[s]! * shares[LIT * i + 2]!) / all }
     turn(towards.x, towards.y, towards.z, params, SEEN)
     for (let c = 0; c < 3; c++) params[SEEN + 12 + c] = all * values[3 * SUN + c]!
+    params[SEEN + 15] = all
     // Of what stands: whether the sun and the lamps are both on, or no lamp is, or the sun is not.
     let sunny = 0, lamplit = 0
     for (let i = 0; i < lights!; i++) {
@@ -465,8 +466,10 @@ export function run(play: Play) {
     for (let k = 0; k < 3; k++) view[9 + k]! += inside[9 + k]!
 
     shine(picture)
-    // fov, near, far, detail; no sun that casts shadows; the first pass; no mirror; the scene, 31 ms for a picture; the lens; up.
-    view.set([picture.fov, 0.1, 1200, 1, 0, 1, 0, 0, 1, 1, 1, 1, 0, 1, 0, 0, 1, 0, 31, sight ? sight.number : 0, 0, 0.03, 1, 0, up[0]!, up[1]!, up[2]!, 0], 12)
+    // fov, near, far, detail; where the sun is, and whether it throws shadows, as far as the renderer likes; the first pass; no
+    // mirror; the scene, 31 ms for a picture; the lens; up.
+    const sunny = !!picture.light && params[SEEN + 16] !== 2
+    view.set([picture.fov, 0.1, 1200, 1, sunny ? params[SEEN]! : up[0]!, sunny ? params[SEEN + 1]! : up[1]!, sunny ? params[SEEN + 2]! : up[2]!, sunny ? 1 : 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 31, sight ? sight.number : 0, 0, 0.03, 1, 0, up[0]!, up[1]!, up[2]!, 0], 12)
     if (wetness > 0 || count) lay(yaw, dt)
     if (count && known) above(yaw)
     if (wetness > 0.01 && known) {

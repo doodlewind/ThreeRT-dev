@@ -1,7 +1,8 @@
 // Compiles materials.ts for a console, with the compiler of a threert-vc4 checkout (THREERT_VC4, beside this repository by
 // default):
 //
-//   bun console/still/app/programs.ts layouts <light> <layouts.json>     how the packers write a vertex
+//   bun console/still/app/programs.ts layouts <light> <layouts.json> [rsx]   how the packers write a vertex, for a console that has
+//                                                                        the sun in every pixel
 //   bun console/still/app/programs.ts rsx <light> <folder>               Cg for the PS3's shaders.py, and programs.json
 //   bun console/still/app/programs.ts sgx <light> <programs.json>        Cg for the Vita's own compiler
 //   bun console/still/app/programs.ts qpu <light> <programs.qpu>         code for VideoCore IV
@@ -21,14 +22,14 @@ const [target, light = "", out, only] = process.argv.slice(2);
 if (!out) throw new Error("programs.ts <layouts | rsx | sgx | qpu> <app.json, or how many moments> <out>");
 const app = (Number(light) ? { light: { moments: Number(light) } } : JSON.parse(readFileSync(light, "utf8"))) as { light: Lit }, lit = app.light;
 
-if (target === "layouts") writeFileSync(out, JSON.stringify({ ...layouts(lit), ...BODIES, letters: LETTERS }, null, 1));
+if (target === "layouts") writeFileSync(out, JSON.stringify({ ...layouts(lit, only === "rsx"), ...BODIES, letters: LETTERS }, null, 1));
 else {
   const { adopt, material } = await import(join(VC4, "compiler/src/tsl.ts"));
   // These nodes come from this repository's copy of three.
   adopt(await import("three/tsl"));
   // The PS3's renderer has a program of its own for words, and one for all hours: its RSX has eight units for vertices. The Pi has a
   // touch screen and no pad: there it is the app's HUD, and the statistics.
-  const all = [...materials(lit, { short: target !== "rsx", wide: target !== "qpu" }), ...bodies(lit), ...softened(), ...(target === "rsx" ? [] : [target === "sgx" ? letters() : hud()])];
+  const all = [...materials(lit, { short: target !== "rsx", wide: target !== "qpu", fine: target === "rsx" }), ...bodies(lit, target === "rsx"), ...softened(), ...(target === "rsx" ? [] : [target === "sgx" ? letters() : hud()])];
   // On the Pi a program writes the depth itself, and one that blends leaves it. That reads what is there: of the picture's four
   // samples, or as `.one` in a picture that has one.
   const made = (target === "qpu" ? all.flatMap((m) => {

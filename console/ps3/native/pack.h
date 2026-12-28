@@ -4,7 +4,7 @@
 #define THREERT_PACK_H
 #include <stdint.h>
 
-#define PACK_MAGIC 0x52504b39u   // RPK9
+#define PACK_MAGIC 0x52504b3au   // RPK:
 enum {
   PACK_TEXTURES = 0x54455853,   // TEXS pack_texture[]
   PACK_TEXELS = 0x5445584c,     // TEXL, video memory
@@ -48,10 +48,10 @@ typedef struct pack_texture {
 // The MATTE ones take the place of the first three in a frame without a mirror.
 // ABOVE draws what a node keeps from the ground into a picture of that from above, where the app says with `p_over0` to
 // `p_over2` (console/still/app/materials.ts), and what stands still in that takes its NEAR program, or without a mirror
-// NEAR_DRY.
+// NEAR_DRY. What stands still where the sun's maps have ended takes BEYOND, or without a mirror BEYOND_DRY.
 // A part that something hides for the most (`under`, PACK_BURIED) comes after the others and is drawn as from afar: the
 // RSX would shade all of it, for the little that shows between what lies on top.
-enum { PACK_FORWARD, PACK_FORWARD_1, PACK_FORWARD_3, PACK_MATTE, PACK_MATTE_1, PACK_MATTE_3, PACK_FAR, PACK_FAR_LIT, PACK_MIRROR, PACK_MIRROR_LIT, PACK_DEPTH, PACK_ABOVE, PACK_NEAR, PACK_NEAR_DRY, PACK_PASSES };
+enum { PACK_FORWARD, PACK_FORWARD_1, PACK_FORWARD_3, PACK_MATTE, PACK_MATTE_1, PACK_MATTE_3, PACK_FAR, PACK_FAR_LIT, PACK_MIRROR, PACK_MIRROR_LIT, PACK_DEPTH, PACK_ABOVE, PACK_NEAR, PACK_NEAR_DRY, PACK_BEYOND, PACK_BEYOND_DRY, PACK_PASSES };
 enum {
   PACK_TWO_SIDED = 1, PACK_BLEND = 2, PACK_ADD = 4, PACK_NO_DEPTH_WRITE = 8,
   PACK_ALPHA_TEST = 16, PACK_NO_PREPASS = 32, PACK_OFFSET = 64, PACK_NO_SHADOW = 256,

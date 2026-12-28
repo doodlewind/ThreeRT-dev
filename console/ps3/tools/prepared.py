@@ -10,6 +10,7 @@ import multiprocessing as mp
 import sys
 from pathlib import Path
 
+import meshoptimizer as mo
 import numpy as np
 
 import scenepack as sp
@@ -130,6 +131,48 @@ def build(pack, scene, dress, workers=10):
           f"{counts[1]} triangles on all levels, {counts[2] // max(1, len(of))} places for one part, {len(groups)} groups;",
           "parts by lamps", np.bincount([len(lamps) for _, lamps, some in jobs for _ in some]).tolist(), flush=True)
     return np.array(of)
+
+
+def casters(pack, corners, material, most=2600):
+    """What throws the sun's shadows, triangles as [n, 3, 3]: places alone, the same at every distance. Few parts and large: the
+    renderer takes out what a map does not hold."""
+    middle = corners.mean(1)
+
+    def halve(ids):
+        if len(ids) <= most:
+            return [ids]
+        axis = np.ptp(middle[ids], axis=0).argmax()
+        return [part for half in np.array_split(ids[np.argsort(middle[ids, axis], kind="stable")], 2) for part in halve(half)]
+
+    parts = [caster(pack, corners[ids], material) for ids in halve(np.arange(len(corners)))]
+    print("shadow casters", len(corners), "triangles", flush=True)
+    return parts
+
+
+def caster(pack, pos, material):
+    lo, hi = pos.min((0, 1)), pos.max((0, 1))
+    center, half = (lo + hi) / 2, np.maximum((hi - lo) / 2, 1e-3)
+    unit = float(half.max()) / 32000
+    q = np.rint((pos - center) / unit).astype("i4").reshape(-1, 3)
+    _, first, idx = np.unique(np.ascontiguousarray(q).view("V12").ravel(), return_index=True, return_inverse=True)
+    raw = np.zeros((len(first), 4), ">i2")
+    raw[:, :3] = q[first]
+    rows, sizes, records = sp.clusters(raw[:, :3], idx.astype("u4").reshape(-1, 3), cones=False)
+    assert len(sizes) < 256
+    # Each cluster in an order the vertex cache likes.
+    runs = []
+    for run in np.split(rows, np.cumsum(sizes)[:-1]):
+        own, new = np.unique(run, return_inverse=True)
+        out = np.zeros(new.size, "u4")
+        mo.optimize_vertex_cache_fifo(out, np.ascontiguousarray(new.ravel(), "u4"), vertex_count=len(own), cache_size=20)
+        runs.append(own[out])
+    idx = np.concatenate(runs).astype("u4")
+    # In the order they are used: far apart in memory costs more than the triangles do.
+    used, seen = np.unique(idx, return_index=True)
+    order = used[np.argsort(seen)]
+    raw, idx = raw[order], np.argsort(order)[idx]
+    ranges = [(pack.add_indices(idx), len(idx), pack.add_clusters(records))] * 8
+    return pack.part(center, unit, half, material, pack.add_vertices(raw.tobytes()), ranges)
 
 
 def visibility(pack, scene, runs, axes=None, always=()):
