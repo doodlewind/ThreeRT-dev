@@ -188,7 +188,7 @@ that takes any prepared scene:
 - **One script** (`walk.ts`), in TypeScript. [tsn](https://github.com/typenoon/tsn) compiles it to C, and `library.py` or
   `native.py` that for the console: 64 bits and big-endian, 64 bits, or 32 bits.
 - **A player on each console** that knows none of this: `console/ps3/native`, `console/vita/still`, and `vc4rt still` in the
-  `threert-vc4` repository.
+  [`threert-vc4`](https://github.com/threert/threert-vc4) repository.
 
 ```sh
 node console/still/app/declare.ts my/app.ts out/city out/still          # app.json

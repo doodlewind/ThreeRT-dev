@@ -45,7 +45,7 @@ console/
 │   └── tools/              `build.ts` (`.pkb` + ARMv7 SELF + VPK) & `deploy.ts` (USB hot-deploy & capture);
 │                           for `still/`: `still.py` (its files) & `still.ts` (build, compile Cg, send, test, capture)
 ├── vc4/                    VideoCore IV backend (4× Cortex-A53 + 12 QPUs, 1280×720): TSL materials compiled to
-│                           QPU code; runtime in the `threert-vc4` repository. See [`vc4/README.md`](vc4/README.md)
+│                           QPU code; runtime in [`threert-vc4`](https://github.com/threert/threert-vc4). See [`vc4/README.md`](vc4/README.md)
 └── 3ds/                    Nintendo 3DS backend (Old/New 3DS ARM11 + DMP PICA200, 400×240 + 320×240 touch)
     ├── engine/             `pica3d.{h,c}` (hardware Fragment Lighting LUTs, 6-stage TEV, stencil mirror,
     │                       Morton RGB565/RGBA4 textures, stereoscopic 3D), `pica3d_compute.c`, `pica3d_js.{h,c}`

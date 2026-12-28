@@ -10,10 +10,21 @@ is here.
 | [`vita/`](vita/README.md) | PlayStation Vita, a GXM renderer in Rust of its own |
 | `still/` | The street as [ThreeRT prepared it](../../../docs/PREPARE.md): which material draws which surface, and what its vertices hold. For the Vita and the CardputerZero |
 
-The third device that plays the whole walk, the CardputerZero (Raspberry Pi CM0), has its port in the repository of its
-renderer, `threert-vc4`.
+## Where the code of each device is
 
-They follow EdinburghRT at `1436f74`. The controller, the route, the weather, the clock, the traffic and the people's paths
+One game, [EdinburghRT](https://github.com/threert/EdinburghRT), on four devices. All of it can be read:
+
+| Device | The game's own version | What draws it | What only this pair of game and device needs |
+| --- | --- | --- | --- |
+| GeForce RTX 5070, Windows | [EdinburghRT](https://github.com/threert/EdinburghRT/tree/main/walk) as it is, in ThreeRT | ThreeRT's hybrid renderer: [`packages/three/src/hybrid`](../../../packages/three/src/hybrid), on [`gpu/`](../../../gpu) and [`webgpu/`](../../../webgpu) | Nothing |
+| PlayStation 3 | Its controller, route, weather, traffic and people, compiled by tsn | [`console/ps3/native`](../../ps3/native): RSX, and rays on five SPUs | [`ps3/`](ps3) |
+| PlayStation Vita | The same modules, compiled by tsn | [`vita/src`](vita/src), on GXM; the street's parts and lists are chosen by [`console/still`](../../still) | [`vita/`](vita). Its shaders are made of the materials in the last row |
+| CardputerZero, a Raspberry Pi CM0 | The same modules, in QuickJS, and the walk's own HUD | [`threert-vc4`](https://github.com/threert/threert-vc4): control lists and QPU programs for VideoCore IV, without a GL driver; the street through [`console/still`](../../still) | [`scenes/edinburgh`](https://github.com/threert/threert-vc4/tree/main/scenes/edinburgh) and [`src/play`](https://github.com/threert/threert-vc4/tree/main/src/play) there |
+
+The street that all three small devices draw is one file, [prepared once](../../../docs/PREPARE.md) from the game's facts
+([`tools/prepare.ts`](https://github.com/threert/EdinburghRT/blob/main/tools/prepare.ts)). Each takes its share of it.
+
+The two ports here follow EdinburghRT at `45cb1e3`. The controller, the route, the weather, the clock, the traffic and the people's paths
 are the game's own modules, compiled ahead of time. They leave out its HUD of components and its quality plan: each has a HUD
 and a way of holding its frame rate that it had before the game had those.
 
@@ -69,7 +80,7 @@ node $T/packages/three/src/prepare/fit-file.ts out/street/prepared out/ps3/fit \
 uv run --script ps3/cook/cook.py out/ps3/app --still out/ps3/fit
 ```
 
-`still/street.layout.json` is the layout of `street` in `scenes/edinburgh/materials.ts` of `threert-vc4`.
+`still/street.layout.json` is the layout of `street` in `scenes/edinburgh/materials.ts` of [`threert-vc4`](https://github.com/threert/threert-vc4).
 
 ## Licences
 

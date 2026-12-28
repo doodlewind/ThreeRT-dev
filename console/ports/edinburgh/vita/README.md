@@ -56,7 +56,7 @@ In the classic viewer, the sticks move and aim. Hold L for precision or R for sp
 
 [Link the game](../README.md#set-up) first, then run from the directory above this one. The tested toolchain used an Apple Silicon Mac, Node 24.15, npm, Bun, Python 3, uv, rustup, VitaSDK and [Pocket Devkit](https://github.com/pocket-nexus/pocket-devkit/tree/b2ea444967aa668e6bfde3250b88f43fc1b4f2a8) with its PocketJS submodule at `e0bccccd`. Follow the devkit requirements for VitaSDK packages. Install tsn **0.5.2** with its support files in `$HOME/.tsn` and executable in `$HOME/.local/bin/tsn`, or set `TSN_HOME` and `TSN_BIN`.
 
-The runtime of the compiled controller is tsn's own with ThreeRT's changes for the Vita ([`console/vita/aot`](../../../vita/aot)), built from source in `out/vita/aot`. `edrt-still*.bin`, the street, has to be there before the inventory: see [the prepared street](../README.md#the-prepared-street). `THREERT_VC4` below is a checkout of `threert-vc4`, whose compiler makes the Cg.
+The runtime of the compiled controller is tsn's own with ThreeRT's changes for the Vita ([`console/vita/aot`](../../../vita/aot)), built from source in `out/vita/aot`. `edrt-still*.bin`, the street, has to be there before the inventory: see [the prepared street](../README.md#the-prepared-street). `THREERT_VC4` below is a checkout of [`threert-vc4`](https://github.com/threert/threert-vc4), whose compiler makes the Cg.
 
 ```sh
 export POCKET_DEVKIT_ROOT="$(cd ../../../../pocket-devkit && pwd)" THREERT_VC4="$(cd ../../../../threert-vc4 && pwd)"
