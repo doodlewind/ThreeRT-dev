@@ -363,6 +363,7 @@ impl Scene {
                 Ok(())
             } else {
                 target.begin(ctx, 1.).and_then(|()| {
+                    self.paint.pixels([ABOVE as f32; 2]);
                     let made = self.shadows(app);
                     target.end(ctx, None);
                     made

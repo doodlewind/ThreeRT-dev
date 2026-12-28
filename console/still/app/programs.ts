@@ -28,7 +28,7 @@ else {
   adopt(await import("three/tsl"));
   // The PS3's renderer has a program of its own for words, and one for all hours: its RSX has eight units for vertices. The Pi has a
   // touch screen and no pad: there it is the app's HUD, and the statistics.
-  const all = [...materials(lit, target !== "rsx"), ...bodies(lit), ...softened(), ...(target === "rsx" ? [] : [target === "sgx" ? letters() : hud()])];
+  const all = [...materials(lit, { short: target !== "rsx", wide: target !== "qpu" }), ...bodies(lit), ...softened(), ...(target === "rsx" ? [] : [target === "sgx" ? letters() : hud()])];
   // On the Pi a program writes the depth itself, and one that blends leaves it. That reads what is there: of the picture's four
   // samples, or as `.one` in a picture that has one.
   const made = (target === "qpu" ? all.flatMap((m) => {

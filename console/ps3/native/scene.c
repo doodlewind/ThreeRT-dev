@@ -1276,7 +1276,9 @@ void scene_draw(void) {
   if (view.shadows > 0 && run & 1) draw_shadows();
   gpu_bind_texture(UNIT_SHADOW, &shadow.depth);
   if (above_list.d) {
+    set_screen(ABOVE_SIZE, ABOVE_SIZE);
     draw_above(&c);
+    set_screen(wide, high);
     gpu_bind_texture(UNIT_ABOVE, &over.color);
   }
   const bool seen = mirrored && run & 2, rough = small_f && soft_f;

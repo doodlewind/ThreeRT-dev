@@ -1,4 +1,4 @@
-//! `threert-look <share> <out> <views.json> [every=n] [near=x,z,metres] [at=pixels]`: stands where a camera can be in a
+//! `threert-look <share> <out> <views.json> [every=n] [near=x,z,metres] [at=pixels] [cast=metres]`: stands where a camera can be in a
 //! prepared scene, looks around with the GPU of this machine, and writes which triangles show from there. For devices that
 //! cannot leave out by themselves what is hidden: they draw a list for the place they are at, and nothing in it is in vain.
 //!
@@ -16,9 +16,12 @@
 //! (console/still/room.ts) looks far better than a large error. With `at` the error is given and no budget counts: that
 //! says what a picture costs.
 //!
+//! With `cast=metres` it writes instead which triangles throw the shadows of the sun that far around a camera (`cast.rs`).
+//!
 //! A renderer that chooses while it draws decides about whole groups, so that levels meet without a gap
 //! (packages/three/src/prepare/runs.ts), and what is far away stays fine because something in its group is near. A list
 //! goes by each few triangles on their own. Where two levels meet both are in it, and what of them is behind goes again.
+mod cast;
 mod gpu;
 use gpu::{Eye, Gpu, Part};
 use serde::{Deserialize, Serialize};
@@ -90,6 +93,13 @@ struct Plan {
     world: [f32; 16],
     surfaces: Vec<Surface>,
     sight: Sight,
+    #[serde(default)]
+    suns: Vec<Sun>,
+}
+/// Where the sun was when its light was prepared: towards it, in the world.
+#[derive(Deserialize)]
+struct Sun {
+    towards: Vec3,
 }
 #[derive(Deserialize, Serialize, Clone)]
 struct View {
@@ -351,6 +361,14 @@ struct Ground<'a> {
     heights: Vec<f32>,
 }
 impl Ground<'_> {
+    /// The middles of all squares that one can be in, on the ground, in the world.
+    fn places(&self) -> impl Iterator<Item = Vec3> + '_ {
+        let [wide, deep] = self.sight.size.map(|v| v as isize);
+        (0..deep).flat_map(move |j| (0..wide).map(move |i| (i, j))).filter_map(|(i, j)| {
+            let along = |k: usize, n: isize| self.sight.from[k] + (n as f32 + 0.5) * self.sight.square;
+            self.height(i, j).map(|y| [along(0, i), y, along(1, j)])
+        })
+    }
     fn height(&self, i: isize, j: isize) -> Option<f32> {
         let [wide, deep] = self.sight.size.map(|v| v as isize);
         (i >= 0 && j >= 0 && i < wide && j < deep).then(|| self.table[(i + j * wide) as usize] as usize).filter(|&row| row > 0).map(|row| self.heights[row - 1])
@@ -368,14 +386,16 @@ impl Ground<'_> {
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let mut next = |what| args.next().unwrap_or_else(|| panic!("threert-look <share> <out> <views.json> [every=n] [near=x,z,metres] [at=pixels]: no {what}"));
+    let mut next = |what| args.next().unwrap_or_else(|| panic!("threert-look <share> <out> <views.json> [every=n] [near=x,z,metres] [at=pixels] [cast=metres [grid=metres]]: no {what}"));
     let (share, out, views) = (next("share"), next("name for what it writes"), next("views"));
-    let (mut every, mut near, mut given) = (1, None, None);
+    let (mut every, mut near, mut given, mut shadows, mut grid) = (1, None, None, None, 0.2);
     for arg in args {
         match arg.split_once('=').expect("name=value") {
             ("every", n) => every = n.parse().expect("a number"),
             ("near", list) => near = Some(<[f32; 3]>::try_from(list.split(',').map(|v| v.parse().expect("a number")).collect::<Vec<_>>()).expect("x,z,metres")),
             ("at", n) => given = Some(n.parse::<f32>().expect("a number")),
+            ("cast", n) => shadows = Some(n.parse::<f32>().expect("metres")),
+            ("grid", n) => grid = n.parse().expect("metres"),
             (name, _) => panic!("no option {name}"),
         }
     }
@@ -419,6 +439,20 @@ fn main() {
 
     // How much of the cube a pixel of a picture is.
     let least = |view: &View| (o.least * (view.radians * side as f32 / 2.0).powi(2)).max(1.0) as u32;
+    if let Some(far) = shadows {
+        let (view, mut seen) = (&o.views[0], vec![0u32; (scene.corners.len() / 3).div_ceil(32)]);
+        for (_, &[i, j]) in cells.iter().enumerate().filter(|(n, _)| chosen[*n]) {
+            for (_, items) in scene.look(&gpu, &spot(i, j, view), each, view.radians, view, least(view), false).runs {
+                items.iter().for_each(|&t| seen[t as usize / 32] |= 1 << (t % 32));
+            }
+        }
+        println!("{} triangles are seen; {:.0} s", seen.iter().map(|b| b.count_ones()).sum::<u32>(), start.elapsed().as_secs_f32());
+        let suns = cast::between(&plan.suns.iter().map(|s| world.turn(s.towards)).collect::<Vec<_>>());
+        let corners = cast::casters(&cast::Asked { scene: &scene, gpu: &gpu, ground: &ground, sight, world: &world, seen: &seen, far, grid }, &suns);
+        fs::write(format!("{out}.bin"), bytemuck::cast_slice::<f32, u8>(&corners)).expect("the file");
+        fs::write(format!("{out}.json"), serde_json::json!({ "source": plan.source, "far": far, "triangles": corners.len() / 9 }).to_string()).expect("the file");
+        return;
+    }
     // How large an error each place needs for its budgets.
     let kinds = o.views.len();
     let mut steps = vec![[0usize; 1].repeat(kinds); cells.len()];

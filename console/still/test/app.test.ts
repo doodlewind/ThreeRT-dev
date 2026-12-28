@@ -91,7 +91,7 @@ test("an app whose lights change apart says what a vertex has a share of", () =>
   assert.deepEqual([2, 6, 8, 10].map((n) => layouts({ shares: n }).plain.words), [4, 4, 5, 5]);
 });
 test("where only some lights are on there are shorter programs, for a renderer that can choose", () => {
-  const names = (lit: Parameters<typeof materials>[0], short?: boolean) => materials(lit, short).map(({ name }) => name), ending = (all: string[], end: string) => all.filter((name) => name.endsWith(end)).length;
+  const names = (lit: Parameters<typeof materials>[0], short?: boolean) => materials(lit, { short }).map(({ name }) => name), ending = (all: string[], end: string) => all.filter((name) => name.endsWith(end)).length;
   const sun = { across: 0.01, glare: 100 }, all = names({ shares: 7, skies: 2, suns: [3, 2], sun }), more = names({ shares: 7, skies: 2, suns: [3, 2], sun }, true);
   assert.ok([...all, "plain.d", "mappedwet.n.e", "plain.m.d", "sky.f", "sky.m.f"].every((name) => more.includes(name)));
   assert.deepEqual([ending(more, ".d"), ending(more, ".e"), ending(more, ".f"), more.length], [all.length - 2, all.length - 2, 2, 3 * all.length - 2]);

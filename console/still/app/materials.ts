@@ -146,13 +146,14 @@ const SOFT = 0.6;
 /** And a program of ground with that picture on it: its name ends in `.n`. */
 export const NEAR = ".n";
 /** So much of the ground's own colour is left. `over0` and `over1` lead to a place of the picture, and `over2` to the height over
- *  the ground before the eye: no shadow gets up a wall like that. And it ends in a circle, not at an edge. */
+ *  the ground before the eye: no shadow gets up a wall like that. */
 const left = (way: N): N => {
   const row = (n: number): N => { const v = uniform(new THREE.Vector4()).setName(`over${n}`); return dot(way, v.xyz).add(v.w); };
-  const at = varying(vec3(row(0), row(1), row(2)), "over").toVar(), out = at.xy.mul(2).sub(1).toVar();
-  const there = float(1).sub(dot(out, out)).mul(4).clamp(0, 1).mul(float(1.6).sub(at.z.mul(1.5)).clamp(0, 1));
-  return float(1).sub(float(1).sub(texture(map("over"), at.xy).rgb).mul(there)).toVar();
+  const at = varying(vec3(row(0), row(1), row(2)), "over").toVar();
+  return texture(map("over"), at.xy).rgb.sub(1).mul(float(1.6).sub(at.z.mul(1.5)).clamp(0, 1)).add(1).toVar();
 };
+/** What is drawn into that picture ends in a circle, and not at its edge: there all is left, and beyond it too. */
+const inside = (): N => { const out = screenUV.mul(2).sub(1).toVar(); return float(1).sub(dot(out, out)).mul(4).clamp(0, 1); };
 
 /** A film that is not smooth shows a little of all that is near the place where a smooth one shows one thing. That is a picture of
  *  its own, `soft`, and a renderer draws it in two steps, each with a program of its name. `small` is the mirror's, four times
@@ -182,24 +183,32 @@ export const POOL = 12;
 /** Ground that is wet: its own colour, and over it a film of water that mirrors what is above it. The renderer brings the
  *  pictures `mirror`, for an eye below the ground, and `soft`, how large a pixel is, and `lowered`: how far something a metre above
  *  the ground and a metre away moves in them. The script says where the ground is: `water` is what points up from it, and how high
- *  the eye is over it; `east` and `south` lead to the picture of the pools. */
-const soaked = (surface: N, way: N, wet: N, clear: N, { all, marked }: { all?: boolean; marked?: boolean } = {}): N => {
+ *  the eye is over it; `east` and `south` lead to the picture of the pools. `wide` is for a GPU that works on all colours of a
+ *  pixel with one instruction, as those of the PS3 and the Vita do. */
+const soaked = (surface: N, way: N, wet: N, clear: N, { all, marked, wide }: { all?: boolean; marked?: boolean; wide?: boolean } = {}): N => {
   const own = marked ? surface.clamp(0, 1).mul(left(way)) : surface;
   const water = uniform(new THREE.Vector4()).setName("water"), east = uniform(new THREE.Vector4()).setName("east"), south = uniform(new THREE.Vector4()).setName("south");
   const vec4 = TSL.vec4 as N, near = 1 / 64;
   // Along a triangle all of these are even; what depends on the angle is not, and near the eye triangles are large.
   const at = varying(vec4(way.mul(near), dot(way, water.xyz).add(water.w).mul(near)), "film"), high = water.w.mul(near);
-  const less = dot(at.xyz, at.xyz).inverseSqrt().toVar(), slant = float(1).sub(high.sub(at.w).mul(less).clamp(0, 1)).toVar(), square = slant.mul(slant);
+  const less = dot(at.xyz, at.xyz).inverseSqrt().toVar(), up = at.w.mul(less).toVar(), slant = up.sub(high.mul(less)).add(1).clamp(0, 1).toVar(), square = slant.mul(slant);
   const pool = texture(map("pools"), varying(vec2(dot(way, east.xyz).add(east.w), dot(way, south.xyz).add(south.w)), "pool")).rgb.toVar();
   // Low ground is under water first. Elsewhere a film lies on it, that is not as smooth. Water itself is smooth all over.
-  const share = varying(wet.mul(clear).mul(clear), "wet").toVar(), film = all ? float(1) : pool.x.mul(5).add(share.mul(4)).sub(7.9).clamp(0, 1).toVar();
-  const rough = pool.yz.sub(vec2(0.5, 0.2)).mul(float(1).sub(film.mul(0.75))).toVar(), moved = at.w.mul(less).clamp(-0.1, 0.1);
+  const share = varying(wet.mul(clear).mul(clear), "wet").toVar(), film = all ? float(1) : pool.x.add(share.mul(0.8)).mul(5).sub(7.9).clamp(0, 1).toVar();
+  const rough = pool.yz.sub(vec2(0.5, 0.2)).mul(float(1).sub(film.mul(0.75))).toVar(), moved = up.clamp(-0.1, 0.1);
   // Down the picture is where `lowered` points, on a panel that lies on its side too. A film that is not smooth shows what is
   // farther down, never what is farther up: that is where one looks under the walls.
   const down: N = uniform(new THREE.Vector2()).setName("lowered"), from = screenUV.add(down.mul(rough.y.mul(0.03).add(moved))).add(down.yx.mul(rough.x.mul(0.014))).toVar();
   const sharp = texture(map("mirror"), from).rgb, seen = all ? sharp : mix(texture(map("soft"), from).rgb, sharp, film);
   const fresnel = square.mul(square).mul(slant).mul(0.98).add(0.02), much = fresnel.mul(share).mul(all ? 1 : film.mul(0.6).add(0.4)).toVar();
-  // Light adds up, and both have been on the film. How bright they are together is right for grey ones, and of a colour each has
+  // Light adds up, and both have been on the film. Of each colour, `square` / `lack` is its light, and that of both goes back.
+  if (wide) {
+    const c = own.clamp(0, 1).toVar(), lack = (square: N): N => vec3(BRIGHT).sub(square).toVar(), square = c.mul(c).toVar(), other = seen.mul(seen).toVar(), lacks = lack(square), lacked = lack(other);
+    // Half precision has nothing between that and zero.
+    const both = square.mul(lacked).add(other.mul(much).mul(lacks)).max(6.2e-5).toVar();
+    return both.mul(both.mul(both.add(lacks.mul(lacked))).inverseSqrt()).mul(Math.sqrt(BRIGHT));
+  }
+  // Where each colour is work of its own: how bright they are together is right for grey ones, and of a colour each has
   // as much as it has of the light. `a` and `b` are the two for a BRIGHT of 1, `lack` what their squares lack to that, and the
   // root is of `light` of both, and back.
   const bright = (c: N): N => c.x.add(c.y).add(c.z).mul(1 / 3 / Math.sqrt(BRIGHT)), lack = (c: N): N => float(1).sub(c.mul(c)).toVar();
@@ -221,7 +230,7 @@ export function bodies(lit: Lit): Nodes[] {
     const [red, lamp, blue, sun] = [0, 1, 2, 3].map((k): N => uniform(new THREE.Vector4()).setName(`node${k}`)), unit = number("unit"), bright = colour("sun");
     const key = lamp.xyz.add(sun.xyz.mul(bright.y)), rest = vec3(red.w, lamp.w, blue.w), lit = vec3(red.y, lamp.y, blue.y).max(0), sunlit = bright.mul(sun.y.max(0)), lean = key.xz.mul(max(key.y, key.xz.length().mul(1 / LONG)).max(1e-5).reciprocal());
     const high = position.y.mul(unit).add(colour("offset").y);
-    return { name: m.name + SHADOW, layout: m.layout, perspective: false, depth: false, position: position.sub(vec3(lean.x, 0, lean.y).mul(high.div(unit))), color: varying(rest.add(lit.mul(1 - SOFT)).add(1e-5).div(rest.add(lit).add(sunlit).add(1e-5)).sqrt(), "left") };
+    return { name: m.name + SHADOW, layout: m.layout, perspective: false, depth: false, position: position.sub(vec3(lean.x, 0, lean.y).mul(high.div(unit))), color: float(1).sub(varying(float(1).sub(rest.add(lit.mul(1 - SOFT)).add(1e-5).div(rest.add(lit).add(sunlit).add(1e-5)).sqrt()), "lost").mul(inside())) };
   };
   const much: N = uniform(new THREE.Vector4()).setName("poses"), between = (name: string): N => {
     let sum: N;
@@ -260,7 +269,7 @@ function moving(lit: Lit, position: N, facing: N): { body: Nodes[]; mapped: Node
     body: [one, mirrored(one)], mapped: [two, mirrored(two)],
     rain: { name: "rain", layout: BODIES.rain, perspective: true, blend: "premultiplied", position: positionLocal.add(over.mul(wide.mul(streak.x.mul(2).sub(1))).div(number("unit"))), color: TSL.vec4(varying(node[0].xyz, "hue").mul(drop), drop) },
     glass: { name: "glass", layout: BODIES.glass, perspective: true, blend: "premultiplied", color: varying(TSL.vec4(pane, less.add(share)), "seen") },
-    shade: { name: "shade", layout: BODIES.shade, perspective: false, depth: false, blend: "premultiplied", color: TSL.vec4(vec3(0), varying(float(1).sub(float(1).sub(attribute("dark").x.mul(lost)).max(0).sqrt()), "dark")) },
+    shade: { name: "shade", layout: BODIES.shade, perspective: false, depth: false, blend: "premultiplied", color: TSL.vec4(vec3(0), varying(float(1).sub(float(1).sub(attribute("dark").x.mul(lost)).max(0).sqrt()), "dark").mul(inside())) },
   };
 }
 
@@ -316,10 +325,10 @@ function heavens({ clouds, sun }: Lit, far = false): N {
 }
 
 /** One program for each kind of surface. `mapped` is drawn with the map of the surface in place of `map`. `short`: and those for
- *  some hours alone, and for the sky far from the sun. */
-export function materials(lit: Lit, short = false): Nodes[] {
+ *  some hours alone, and for the sky far from the sun. `wide`: see `soaked`. */
+export function materials(lit: Lit, { short, wide }: { short?: boolean; wide?: boolean } = {}): Nodes[] {
   const hours = short && "shares" in lit && lit.suns?.[1] ? HOURS : HOURS.slice(0, 1), sky = heaven(lit), far = "sun" in lit && short ? heaven(lit, true) : [];
-  return [...hours.flatMap((hours) => surfaces(lit, hours).map((m): Nodes => ({ ...m, name: m.name + hours }))), ...sky, ...far.map((m): Nodes => ({ ...m, name: m.name + FAR }))];
+  return [...hours.flatMap((hours) => surfaces(lit, hours, wide).map((m): Nodes => ({ ...m, name: m.name + hours }))), ...sky, ...far.map((m): Nodes => ({ ...m, name: m.name + FAR }))];
 }
 /** All around the eye, whatever is in front of it: made of its own parts, up to four, and far brighter than what they light. `part0`
  *  to `part2` are theirs. */
@@ -328,7 +337,7 @@ function heaven(lit: Lit, far = false): Nodes[] {
   const one: Nodes = { name: "sky", layout: layouts(lit).sky, perspective: false, color: pixels ? light : varying(light, "seen") };
   return [one, mirrored(one)];
 }
-function surfaces(lit: Lit, hours: Hours): Nodes[] {
+function surfaces(lit: Lit, hours: Hours, wide?: boolean): Nodes[] {
   const { plain, mapped, gloss } = layouts(lit), { light, soaked: under, wet, before } = "shares" in lit ? shares(lit, hours) : moments(lit.moments);
   /** From the eye, along the scene's own axes. */
   const way: N = positionLocal.mul(number("unit")).add(colour("offset"));
@@ -352,10 +361,10 @@ function surfaces(lit: Lit, hours: Hours): Nodes[] {
       const name = (own: string) => (near ? own + NEAR : own);
       return [
         ...(near ? [{ name: name("plain"), layout: plain, perspective: true, color: smooth.clamp(0, 1).mul(left(way)) }, { name: name("mapped"), layout: mapped, perspective: true, color: pictured.clamp(0, 1).mul(left(way)) }] : []),
-        { name: name("wet"), layout: plain, perspective: true, color: soaked(wetted, way, wet, clear, { marked: near }) },
-        { name: name("mappedwet"), layout: mapped, perspective: true, color: soaked(under === light ? pictured : mapping(under), way, wet, clear, { marked: near }) },
+        { name: name("wet"), layout: plain, perspective: true, color: soaked(wetted, way, wet, clear, { marked: near, wide }) },
+        { name: name("mappedwet"), layout: mapped, perspective: true, color: soaked(under === light ? pictured : mapping(under), way, wet, clear, { marked: near, wide }) },
         // What is water all through is only there while there is some.
-        { name: name("water"), layout: plain, perspective: true, color: soaked(wetted, way, wet, clear, { marked: near, all: true }) },
+        { name: name("water"), layout: plain, perspective: true, color: soaked(wetted, way, wet, clear, { marked: near, all: true, wide }) },
       ];
     }),
   ];

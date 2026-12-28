@@ -1,5 +1,5 @@
 //! Item buffers: which triangle each pixel around an eye shows.
-use crate::{add, cross, dot, sub, Vec3};
+use crate::{add, cast::Rays, cross, dot, scale, sub, Vec3};
 use std::ops::Range;
 use wgpu::*;
 
@@ -25,6 +25,18 @@ pub struct Eye {
     pub above: Option<[f32; 4]>,
 }
 
+/// Pixels along a side of a picture whose rays go through everything, and what one may find.
+const SQUARE: u32 = 512;
+const MOST: u32 = 24 << 20;
+/// What finds everything on the way of a ray.
+pub struct Layers {
+    draw: RenderPipeline,
+    rays: (Buffer, BindGroup),
+    found: (Buffer, BindGroup),
+    staging: Buffer,
+    picture: TextureView,
+}
+
 pub struct Gpu {
     device: Device,
     queue: Queue,
@@ -34,6 +46,7 @@ pub struct Gpu {
     count: ComputePipeline,
     holes: ComputePipeline,
     mesh: BindGroup,
+    mesh_layout: BindGroupLayout,
     eyes: (Buffer, BindGroup),
     /// What is counted: all items, and those that something else has a hole for.
     counters: [BindGroup; 2],
@@ -112,7 +125,7 @@ impl Gpu {
         let shader = device.create_shader_module(include_wgsl!("count.wgsl"));
         let layout = pipeline_layout(&[&count_layout]);
         let [count, holes] = ["count", "holes"].map(|entry| device.create_compute_pipeline(&ComputePipelineDescriptor { label: None, layout: Some(&layout), module: &shader, entry_point: Some(entry), compilation_options: Default::default(), cache: None }));
-        Self { device, queue, side, draw, count, holes, mesh, eyes: (eye_buffer, eyes), counters, pictures, depth, kept, counts, staging }
+        Self { device, queue, side, draw, count, holes, mesh, mesh_layout, eyes: (eye_buffer, eyes), counters, pictures, depth, kept, counts, staging }
     }
 
     /// Pixels of every item, summed over all directions from `eyes`.
@@ -201,5 +214,97 @@ impl Gpu {
         let counts = bytemuck::cast_slice(&slice.get_mapped_range()).to_vec();
         self.staging.unmap();
         counts
+    }
+
+    pub fn layers(&self) -> Layers {
+        let device = &self.device;
+        let buffer = |size, usage| device.create_buffer(&BufferDescriptor { label: None, size, usage, mapped_at_creation: false });
+        let group = |visibility, ty, size| {
+            let entry = BindGroupLayoutEntry { binding: 0, visibility, ty: BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: BufferSize::new(size) }, count: None };
+            device.create_bind_group_layout(&BindGroupLayoutDescriptor { label: None, entries: &[entry] })
+        };
+        let bind = |layout: &BindGroupLayout, of: &Buffer| device.create_bind_group(&BindGroupDescriptor { label: None, layout, entries: &[BindGroupEntry { binding: 0, resource: of.as_entire_binding() }] });
+        let (rays_layout, found_layout) = (group(ShaderStages::VERTEX_FRAGMENT, BufferBindingType::Uniform, 80), group(ShaderStages::FRAGMENT, BufferBindingType::Storage { read_only: false }, 8));
+        let (rays, found) = (buffer(80, BufferUsages::UNIFORM | BufferUsages::COPY_DST), buffer(4 + MOST as u64 * 12, BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST));
+        let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: &[&self.mesh_layout, &rays_layout, &found_layout], push_constant_ranges: &[] });
+        let shader = device.create_shader_module(include_wgsl!("through.wgsl"));
+        // Nothing is written into it. It says how many rays there are.
+        let format = TextureFormat::R8Unorm;
+        let draw = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: None,
+            layout: Some(&layout),
+            vertex: VertexState { module: &shader, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(FragmentState { module: &shader, entry_point: Some("fs"), compilation_options: Default::default(), targets: &[Some(ColorTargetState { format, blend: None, write_mask: ColorWrites::empty() })] }),
+            multiview: None,
+            cache: None,
+        });
+        let size = Extent3d { width: SQUARE, height: SQUARE, depth_or_array_layers: 1 };
+        let texture = TextureDescriptor { label: None, size, mip_level_count: 1, sample_count: 1, dimension: TextureDimension::D2, format, usage: TextureUsages::RENDER_ATTACHMENT, view_formats: &[] };
+        Layers {
+            draw,
+            picture: device.create_texture(&texture).create_view(&Default::default()),
+            staging: buffer(found.size(), BufferUsages::MAP_READ | BufferUsages::COPY_DST),
+            rays: (rays.clone(), bind(&rays_layout, &rays)),
+            found: (found.clone(), bind(&found_layout, &found)),
+        }
+    }
+    /// All that the rays go through: which of them, how far along it, and what.
+    pub fn through(&self, l: &Layers, rays: &Rays, parts: &[Part]) -> Vec<(u32, f32, u32)> {
+        let mut all = Vec::new();
+        let half = SQUARE as f32 * rays.grid / 2.0;
+        for y in (0..rays.size[1]).step_by(SQUARE as usize) {
+            for x in (0..rays.size[0]).step_by(SQUARE as usize) {
+                // A ray goes through the middle of a pixel.
+                let middle = [[x, 0], [y, 1]].map(|[n, k]| rays.from[k as usize] + (n as f32 - 0.5) * rays.grid + half);
+                let inside = |p: &&Part| [rays.right, rays.up].iter().zip(middle).all(|(&way, middle)| {
+                    let (at, reach) = (dot(scale(add(p.low, p.high), 0.5), way), (0..3).map(|k| (p.high[k] - p.low[k]) * 0.5 * way[k].abs()).sum::<f32>());
+                    (at - middle).abs() <= reach + half
+                });
+                let mut row = [0u8; 80];
+                for (n, v) in [[middle[0] / half, middle[1] / half, 0.0], scale(rays.right, 1.0 / half), scale(rays.up, 1.0 / half), rays.forward].iter().enumerate() {
+                    row[n * 16..n * 16 + 12].copy_from_slice(bytemuck::cast_slice(v));
+                }
+                // Rays past the end of a row would be the first of the next: a picture is cut off there.
+                row[64..].copy_from_slice(bytemuck::cast_slice(&[y * rays.size[0] + x, SQUARE, rays.size[0], MOST]));
+                self.queue.write_buffer(&l.rays.0, 0, &row);
+                let mut encoder = self.device.create_command_encoder(&Default::default());
+                encoder.clear_buffer(&l.found.0, 0, Some(4));
+                let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                    color_attachments: &[Some(RenderPassColorAttachment { view: &l.picture, resolve_target: None, ops: Operations { load: LoadOp::Clear(Color::BLACK), store: StoreOp::Discard } })],
+                    ..Default::default()
+                });
+                pass.set_scissor_rect(0, SQUARE - (rays.size[1] - y).min(SQUARE), (rays.size[0] - x).min(SQUARE), (rays.size[1] - y).min(SQUARE));
+                pass.set_pipeline(&l.draw);
+                pass.set_bind_group(0, &self.mesh, &[]);
+                pass.set_bind_group(1, &l.rays.1, &[]);
+                pass.set_bind_group(2, &l.found.1, &[]);
+                parts.iter().filter(inside).for_each(|p| pass.draw(p.items.start * 3..p.items.end * 3, 0..1));
+                drop(pass);
+                encoder.copy_buffer_to_buffer(&l.found.0, 0, &l.staging, 0, 4);
+                self.queue.submit([encoder.finish()]);
+                let count = self.read(&l.staging, 4, |bytes| u32::from_le_bytes(bytes.try_into().expect("a number")));
+                assert!(count <= MOST, "{count} things in one picture of rays: more than there is room for, so take a wider grid");
+                if count == 0 {
+                    continue;
+                }
+                let size = 4 + count as u64 * 12;
+                let mut encoder = self.device.create_command_encoder(&Default::default());
+                encoder.copy_buffer_to_buffer(&l.found.0, 0, &l.staging, 0, size);
+                self.queue.submit([encoder.finish()]);
+                self.read(&l.staging, size, |bytes| all.extend(bytemuck::cast_slice::<u8, u32>(&bytes[4..]).chunks_exact(3).map(|f| (f[0], f32::from_bits(f[1]), f[2]))));
+            }
+        }
+        all
+    }
+    fn read<T>(&self, staging: &Buffer, size: u64, by: impl FnOnce(&[u8]) -> T) -> T {
+        let slice = staging.slice(..size);
+        slice.map_async(MapMode::Read, |r| r.expect("what was found"));
+        self.device.poll(PollType::Wait).expect("the GPU");
+        let out = by(&slice.get_mapped_range());
+        staging.unmap();
+        out
     }
 }
