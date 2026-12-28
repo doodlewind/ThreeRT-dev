@@ -1,0 +1,2 @@
+#define PLAIN
+#include "wall.f.cg"

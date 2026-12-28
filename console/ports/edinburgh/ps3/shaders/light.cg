@@ -1,0 +1,63 @@
+// The street's light in one place. The app folds exposure into every colour.
+#include "mirror.cg"
+uniform float4 e_shadow[5];
+uniform float4 e_shadow_far[3];
+uniform float4 e_sun;
+uniform float4 e_screen;
+uniform float4 p_sky;      // light of the open sky on a wall; w is how the air dims with distance squared
+uniform float4 p_tilt;     // what facing up adds and facing down takes
+uniform float4 p_sun;
+uniform float4 p_mix;      // share of the two baked suns, light bounced from the circuit and the manual lamp
+uniform float4 p_warm;     // the lamps; w the share of the street circuit that is on
+uniform float4 p_power;    // glow of the circuit's lamps, of the manual one
+uniform float4 p_haze;     // colour of the distance; w its warmth towards the sun
+uniform float4 p_wet;      // film, rain, seconds, reflection strength
+
+#ifdef VERTEX
+uniform float4 p_basin;    // world to the map of puddles
+float air(float3 to_eye) { return exp2(dot(to_eye, to_eye) * p_sky.w); }
+// a: sky, two suns, circuit; hand: the manual lamp. All square roots.
+float3 indirect(float3 n, float4 a, float hand) {
+  a *= a;
+  float3 c = a.x * (p_sky.rgb + p_tilt.rgb * n.z);
+  c += p_sun.rgb * dot(a.yz, p_mix.xy);
+  return c + p_warm.rgb * dot(float2(a.w, hand * hand), p_mix.zw);
+}
+float3 shadow_place(float3 p) {
+  float4 q = float4(p, 1);
+  return float3(dot(q, e_shadow[0]), dot(q, e_shadow[1]), dot(q, e_shadow[2]));
+}
+float3 shadow_far(float3 p) {
+  float4 q = float4(p, 1);
+  return float3(dot(q, e_shadow_far[0]), dot(q, e_shadow_far[1]), dot(q, e_shadow_far[2]));
+}
+#else
+uniform sampler2D shadow_map : TEXUNIT8;
+uniform sampler3D tone_map : TEXUNIT11;
+half shadow(float3 at) {
+  float2 far = at.xy * e_shadow[3].xy + e_shadow[3].zw;
+  float2 edge = abs(at.xy * float2(2, 1) - 0.5);
+  float3 s = max(edge.x, edge.y) < 0.49 ? at : float3(far, at.z + e_shadow[4].x);
+  return tex2D(shadow_map, s).x;
+}
+// L points to the lamp in units of its range; w is power, sight and range folded.
+half lamp(half3 n, float4 L) {
+  half q = dot(L.xyz, L.xyz);
+  half w = saturate(1 - q * q);
+  return L.w * w * w / (q + 0.0005h) * saturate(dot(n, normalize((half3)L.xyz)));
+}
+// GGX. The sine to the half vector keeps what a cosine near one loses in half
+// precision. r2 is the roughness squared. Fresnel's part and what the surface
+// keeps from itself come first; the product must stay a half, or no light at
+// all times its infinity would be white.
+half grazing(half nl, half nv, half vh, half r2) {
+  half x = 1 - vh, x2 = x * x;
+  return (0.02h + 0.48h * x2 * x2 * x) / (2 * nl * nv * (1 - r2) + r2 * (nl + nv) + 0.002h);
+}
+half spark(half3 n, half3 h, half r2, half g) {
+  half3 c = cross(n, h);
+  half q = min(r2 / (r2 * r2 + dot(c, c)), 160);
+  return min(q * g, 250) * q;
+}
+half4 display(half3 c) { return tex3D(tone_map, log2(max(c, 0.0002h)) * 0.0587126h + 0.7476h); }
+#endif

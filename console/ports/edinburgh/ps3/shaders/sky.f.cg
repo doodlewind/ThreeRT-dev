@@ -1,0 +1,23 @@
+// walk/daylight.ts: clouds times a gradient, a glow around the sun, the disc.
+#include "light.cg"
+uniform sampler2D clouds : TEXUNIT0;
+uniform float4 p_zenith;
+uniform float4 p_horizon;
+uniform float4 p_forward;  // w is the exponent
+uniform float4 p_disc;
+half4 main(float2 uv : TEXCOORD0, float3 way : TEXCOORD1) : COLOR {
+  float3 d = normalize(way);
+  half3 cloud = tex2D(clouds, uv).rgb;
+  half mu = saturate(dot(d, e_sun.xyz));
+  half3 c = cloud * cloud * 6 * (lerp(p_zenith.rgb, p_horizon.rgb, (half)exp2(-9.522 * abs(d.z))) + p_forward.rgb * pow(mu, 113));
+#ifdef MIRROR
+  // Rays that find a gap in the street go on below it, where it is dark.
+  return half4(image_of(c * saturate(1 + (half)d.z * 8), 0).rgb, 0);
+#else
+  float off = length(d - e_sun.xyz);
+  c += p_disc.rgb * (half)(1 - smoothstep(0.0039, 0.0054, off));
+  // Below the street there is only the dark at the bottom of a joint.
+  c *= 0.03h + 0.97h * (half)smoothstep(-0.12, -0.07, d.z);
+  return display(c);
+#endif
+}

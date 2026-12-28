@@ -1,0 +1,61 @@
+// The cars of cook/cars.py: nose +X, port +Y. Each wheel vertex carries its way
+// from the hub.
+//   o[7] = cos - 1 and sin of the roll, sin of the steering, brake + 2 beams
+#include "moving.cg"
+uniform float4 p_glow;     // exposure
+// Everything a pixel needs to know about where the car stands.
+struct CAR {
+  float4 position : POSITION;
+  float4 color : COLOR0;        // square root of the finish's own colour; how much of the street it sees
+  float4 finish : COLOR1;       // roughness, metal, clearcoat
+  float4 glow : TEXCOORD0;
+  float4 around : TEXCOORD1;    // light but for the sun's; how much the air lets through
+  float3 normal : TEXCOORD2;
+  float3 shade : TEXCOORD3;
+  float3 eye : TEXCOORD4;
+  float4 place : TEXCOORD5;     // from the middle of what is around it
+  float3 lamps : TEXCOORD6;     // of `around`, what comes from the two lamps
+#ifdef MIRROR
+  float clip : CLP0;
+  float above : TEXCOORD7;
+#endif
+};
+CAR main(float4 at : ATTR0, float3 n : ATTR2, float4 color : ATTR3, float4 finish : ATTR4, float4 delta : ATTR5) {
+  CAR r;
+  float3 d = delta.xyz * O_UNIT, p = part_position(at.xyz);
+  // Turn a wheel, then steer it. Normals go along.
+  float wheel = step(0.0001, dot(d, d));
+  float2 roll = d.xz * o[7].x + d.zx * o[7].y * float2(1, -1);
+  p.xz += roll;
+  n.xz += wheel * (n.xz * o[7].x + n.zx * o[7].y * float2(1, -1));
+  float steered = wheel * step(0, at.x);
+  float2 spoke = float2(d.x + roll.x, d.y) * steered;
+  p.xy += spoke * (-0.5 * o[7].z * o[7].z) + spoke.yx * o[7].z * float2(-1, 1);
+  n.xy += steered * o[7].z * n.yx * float2(-1, 1);
+  float beams = step(1.5, o[7].w), brake = o[7].w - 2 * beams;
+  float3 lamp = saturate(1 - abs(float3(1, 2, 3) - finish.y * 3) * 4);
+  float3 power = float3(beams, brake > 0.9 ? 2.6 : brake * 2.5, beams);
+  r.glow = float4((float3(0.77, 0.9, 1) * (lamp.x * power.x) + float3(1, 0.006, 0.001) * (lamp.y * power.y) + float3(0.75, 0.86, 1) * (lamp.z * power.z)) * (at.w * 0.001 * p_glow.x), 0);
+  p = node_point(p);
+  n = normalize(node_vector(n));
+  r.position = project(p);
+  r.color = color;
+  r.finish = float4(finish.x, finish.z, finish.w, 0);
+  r.normal = n;
+  r.eye = e_eye.xyz - p;
+#ifdef MIRROR
+  r.shade = shadow_far(p);
+  r.clip = over_mirror(p);
+  r.above = beyond(r.clip);
+#else
+  r.shade = shadow_place(p);
+#endif
+  float3 bounced = p_sun.rgb * o[4].z + p_warm.rgb * o[4].w;
+  float3 light = lerp(o[4].x, o[4].y, saturate(n.z)) * (p_sky.rgb + p_tilt.rgb * n.z);
+  float3 lamps = bulb(p, n, o[5]) + bulb(p, n, o[6]);
+  light += bounced + lamps;
+  r.around = float4(light, air(r.eye));
+  r.place = round_place(p);
+  r.lamps = lamps;
+  return r;
+}

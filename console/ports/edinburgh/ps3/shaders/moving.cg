@@ -1,0 +1,56 @@
+// Light on things that move. The app measures the street's light where they
+// stand (cook/field.py) and sends it with each node:
+//   o[4] sky on a side, sky from above, light the sun and the lamps bounce there
+//   o[5], o[6] the two lamps that matter: place, power over pi
+//   o[7] the material's own
+#define VERTEX
+#include "engine.cg"
+#include "light.cg"
+#include "around.cg"
+struct OUT {
+  float4 position : POSITION;
+  float4 color : COLOR0;
+  float4 sheen : COLOR1;
+  float4 uv : TEXCOORD0;
+  float4 around : TEXCOORD1;    // light but for the sun's; how much the air lets through
+  float3 normal : TEXCOORD2;
+  float3 shade : TEXCOORD3;
+  float3 eye : TEXCOORD4;
+#ifdef MIRROR
+  float clip : CLP0;
+  float above : TEXCOORD7;
+#else
+  float4 place : TEXCOORD5;     // for what is lit by its surroundings
+  float3 lamps : TEXCOORD6;     // of `around`, what comes from the two lamps
+#endif
+};
+float3 bulb(float3 p, float3 n, float4 at) {
+  float3 d = at.xyz - p;
+  float q = dot(d, d);
+  return p_warm.rgb * (at.w / (q + 0.2) * saturate(dot(n, d) * rsqrt(q + 0.01) * 0.9 + 0.1));
+}
+OUT moving(float3 p, float3 n, float4 color) {
+  OUT r;
+  r.position = project(p);
+  r.color = color;
+  r.sheen = 0;
+  r.uv = 0;
+  r.eye = e_eye.xyz - p;
+  r.normal = n;
+#ifdef MIRROR
+  r.shade = shadow_far(p);
+  r.clip = over_mirror(p);
+  r.above = beyond(r.clip);
+#else
+  r.shade = shadow_place(p);
+  r.place = round_place(p);
+#endif
+  float3 light = lerp(o[4].x, o[4].y, saturate(n.z)) * (p_sky.rgb + p_tilt.rgb * n.z);
+  float3 lamps = bulb(p, n, o[5]) + bulb(p, n, o[6]);
+  light += p_sun.rgb * o[4].z + p_warm.rgb * o[4].w + lamps;
+#ifndef MIRROR
+  r.lamps = lamps;
+#endif
+  r.around = float4(light, air(r.eye));
+  return r;
+}

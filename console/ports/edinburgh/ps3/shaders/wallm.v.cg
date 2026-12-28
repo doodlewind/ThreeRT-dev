@@ -1,0 +1,3 @@
+#define MIRROR
+#define GLOW
+#include "far.v.cg"

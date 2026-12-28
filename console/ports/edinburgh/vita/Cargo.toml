@@ -1,0 +1,34 @@
+[package]
+name = "edinburgh-vita"
+version = "2.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[features]
+runtime = ["pocketjs-vita/runtime"]
+film = ["usb", "vitasdk-sys/SceJpegEnc_stub"]
+compiler = ["usb", "pocket-vita-gxm/runtime-compiler"]
+usb = ["dep:serde", "dep:serde_json", "dep:pocket-package", "dep:pocketjs-core", "dep:miniz_oxide"]
+
+[dependencies]
+threert-still = { path = "../../../still" }
+
+[target.'cfg(target_os = "vita")'.dependencies]
+pocketjs-vita = { git = "https://github.com/pocket-nexus/pocketjs", rev = "e0bccccd52a91d2b80d5295fbd98bfff9b5aeec1" }
+pocket-vita-gxm = { git = "https://github.com/pocket-nexus/pocketjs", rev = "e0bccccd52a91d2b80d5295fbd98bfff9b5aeec1" }
+pocketjs-core = { git = "https://github.com/pocket-nexus/pocketjs", rev = "e0bccccd52a91d2b80d5295fbd98bfff9b5aeec1", optional = true }
+pocket-package = { git = "https://github.com/pocket-nexus/pocketjs", rev = "e0bccccd52a91d2b80d5295fbd98bfff9b5aeec1", optional = true }
+vitasdk-sys = { version = "0.3.3", features = ["SceCtrl_stub", "SceDisplay_stub", "SceGxm_stub", "SceKernelModulemgr_stub", "SceKernelThreadMgr_stub", "SceLibKernel_stub", "ScePower_stub", "SceSysmem_stub", "SceSysmodule_stub"] }
+vita2d-sys = "0.1.1"
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+miniz_oxide = { version = "0.8.9", default-features = false, features = ["with-alloc"], optional = true }
+
+[dev-dependencies]
+miniz_oxide = { version = "0.8.9", default-features = false, features = ["with-alloc"] }
+
+[profile.release]
+opt-level = 3
+codegen-units = 1

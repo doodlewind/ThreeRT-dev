@@ -1,0 +1,6 @@
+// The same umbrella for the sun.
+#define VERTEX
+#include "engine.cg"
+float4 main(float4 at : ATTR0, float4 delta : ATTR5) : POSITION {
+  return project(node_point(part_position(at.xyz) + delta.xyz * O_UNIT * o[7].w));
+}

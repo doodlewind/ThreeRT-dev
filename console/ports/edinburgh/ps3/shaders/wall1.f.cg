@@ -1,0 +1,2 @@
+#define LAMPS 1
+#include "wall.f.cg"

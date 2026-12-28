@@ -1,0 +1,7 @@
+#include "light.cg"
+half4 main(half4 uv : TEXCOORD0, half4 color : TEXCOORD1) : COLOR {
+  half r = saturate(1 - dot(uv.xy, uv.xy));
+  half4 shown = display(color.rgb * 1.6h);
+  shown.a = r * r * color.a;
+  return shown;
+}

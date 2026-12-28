@@ -1,0 +1,8 @@
+#include "light.cg"
+uniform sampler2D map : TEXUNIT0;
+half4 main(half4 color : COLOR0, float4 uv : TEXCOORD0, half4 around : TEXCOORD1, half3 normal : TEXCOORD2, float3 shade : TEXCOORD3) : COLOR {
+  half3 albedo = tex2D(map, uv.xy).rgb;
+  albedo *= color.rgb;
+  albedo *= albedo * 4;
+  return display(lerp(p_haze.rgb, albedo * (around.rgb + p_sun.rgb * (shadow(shade) * saturate(dot(normalize(normal), (half3)e_sun.xyz)))), around.w));
+}

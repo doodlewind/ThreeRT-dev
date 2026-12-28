@@ -1,0 +1,14 @@
+# The game's checkout (link.mjs)
+/art
+/geometry
+/notices
+/tools
+/viewer
+/walk
+/node_modules
+/package.json
+/tsconfig.json
+
+/out/
+/.pocket-build/
+.ruff_cache/

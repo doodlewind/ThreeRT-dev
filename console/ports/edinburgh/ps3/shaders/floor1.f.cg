@@ -1,0 +1,2 @@
+#define LAMPS 1
+#include "floor.f.cg"

@@ -1,0 +1,24 @@
+// Falling drops in a box around the eye, as walk/rain.ts has them. Each is a
+// quad along its fall: xyz and w of the seed, then the corner.
+//   o[4] to o[6] the light there, o[7] = strength, seconds
+#define VERTEX
+#include "engine.cg"
+#include "light.cg"
+#define BOX float3(22, 22, 14)
+void main(float4 seed : ATTR0, float4 corner : ATTR1, out float4 position : POSITION, out float4 uv : TEXCOORD0, out float4 color : TEXCOORD1) {
+  seed = seed * 0.5 + 0.5;
+  float2 c = corner.xy * 2 - 1;
+  float3 fall = float3(1.6, -0.71, -7.5 - 3.7 * seed.w) * o[7].y;
+  float3 at = (frac(seed.xyz + (fall - e_eye.xyz) / BOX) - 0.5) * BOX;
+  float depth = dot(at, e_view[3].xyz);
+  float3 side = e_view[0].xyz * rsqrt(dot(e_view[0].xyz, e_view[0].xyz));
+  float3 p = e_eye.xyz + at + side * (c.x * max(depth * 0.00135, 0.002)) + float3(-0.014, 0.006, 0.08) * (c.y * (seed.w + 0.6));
+  position = project(p);
+  float fade = saturate((depth - 0.7) / 1.9) * saturate((11 - depth) / 4);
+  float dense = saturate((o[7].x - seed.w * 0.7) / 0.3);
+  float3 a = o[5].xyz - p, b = o[6].xyz - p;
+  float lamps = o[5].w / (dot(a, a) + 0.48) + o[6].w / (dot(b, b) + 0.48);
+  // As thin as a pixel, it is drawn wider and paler.
+  uv = float4(c, 0, 0);
+  color = float4(p_sky.rgb * (0.3 * o[4].y + 0.06) + p_warm.rgb * lamps * 0.3, fade * dense * o[7].x * 0.8);
+}

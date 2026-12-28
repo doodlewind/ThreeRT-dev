@@ -1,0 +1,44 @@
+EdinburghRT for PlayStation 3
+https://github.com/threert/EdinburghRT
+
+Street models and original scene design by w1379, Edinburgh Through the Lens
+https://github.com/w1379/Edinburgh-Through-the-Lens
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+
+The PS3 edition converts the EdinburghRT scene to indexed, quantized geometry
+in eight levels of detail, visibility sets and mipmapped textures, and bakes the
+light of the sky, the sun and the lamps into the vertices. See README.md in this
+directory for the source revision, changes to the original models, elevation and
+map credits, material provenance and full notices.
+
+This edition uses the Edinburgh Walk controller, route and lighting data.
+The unarmed traveller, the four pedestrian models, their textures and the
+motion clips are adapted from Grab3D (CC0). See character/README.md and
+character/inputs.json. The PS3 cook simplifies the meshes, repacks their texture
+charts and keeps the skeletons, which the console bends.
+https://grab3d.com/license/
+
+2026 Tesla Model Y Performance by BloxBloger
+https://sketchfab.com/3d-models/2026-tesla-model-y-performance-8a0bc252f9da4015a02a7bd99efd4847
+Creative Commons Attribution-NonCommercial 4.0 International
+https://creativecommons.org/licenses/by-nc/4.0/
+
+The cook takes both cars from the walk scene, removes hidden faces, simplifies
+the meshes and bakes the material values into the vertices. This model may not
+be used commercially. See README.md in this directory for the changes made to
+the original.
+
+The TypeScript controller is compiled ahead of time with tsn 0.5.2, whose
+runtime is part of the program. The tsn licenses and third-party notices
+accompany this file.
+https://github.com/typenoon/tsn
+
+The renderer is the PS3 host of ThreeRT (ThreeRT-MIT.txt).
+https://github.com/meshy-dev/ThreeRT
+
+It is built with PSL1GHT and the ps3dev toolchain.
+https://github.com/ps3dev
+
+The interface is set in Geist, SIL Open Font License 1.1 (Geist-OFL.txt).
+https://vercel.com/font

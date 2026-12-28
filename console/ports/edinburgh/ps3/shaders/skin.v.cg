@@ -1,0 +1,17 @@
+// The player and the walkers. A small turn of the head comes in o[7].x.
+#include "moving.cg"
+OUT main(float4 at : ATTR0, float4 weight : ATTR1, float3 n : ATTR2, float4 paint : ATTR3, float4 bone : ATTR6, float2 uv : ATTR8) {
+  float3 p = bone_point(at.xyz, weight, bone), m = bone_vector(n, weight, bone);
+  float2 head = paint.a * o[7].x * float2(1, -1);
+  p.xy += (p.yx - float2(0, 0.055)) * head;
+  m.xy += m.yx * head;
+  // The street throws less light at the shins.
+  float ground = 0.72 + 0.28 * saturate(p.z * 1.7);
+  OUT r = moving(node_point(p), normalize(node_vector(m)), float4(paint.rgb, 1));
+  r.around.rgb *= ground;
+#ifndef MIRROR
+  r.lamps *= ground;
+#endif
+  r.uv.xy = uv / 8192;
+  return r;
+}

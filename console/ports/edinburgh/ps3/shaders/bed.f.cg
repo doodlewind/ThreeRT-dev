@@ -1,0 +1,2 @@
+// The bottom of a joint in the paving.
+half4 main() : COLOR { return half4(0.03, 0.035, 0.045, 1); }

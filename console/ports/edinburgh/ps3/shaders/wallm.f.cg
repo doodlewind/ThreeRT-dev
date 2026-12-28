@@ -1,0 +1,3 @@
+// The mirror is half the size, blurred, and in square roots.
+#define MIRROR
+#include "far.f.cg"

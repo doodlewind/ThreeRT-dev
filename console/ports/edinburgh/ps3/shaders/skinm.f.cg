@@ -1,0 +1,2 @@
+#define MIRROR
+#include "skin.f.cg"

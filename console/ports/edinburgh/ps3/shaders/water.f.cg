@@ -1,0 +1,26 @@
+// Standing water: only where the film is deep enough, then a dark mirror.
+#include "light.cg"
+uniform sampler2D basin : TEXUNIT12;
+uniform sampler2D ripple : TEXUNIT13;
+half4 main(half4 color : COLOR0, float4 uv : TEXCOORD0, half4 around : TEXCOORD1, half4 sun : TEXCOORD2, float3 shade : TEXCOORD3,
+           float4 lamp0 : TEXCOORD4, float4 lamp1 : TEXCOORD5, float4 lamp2 : TEXCOORD6, float4 eye : TEXCOORD7,
+           float2 at : WPOS) : COLOR {
+  half2 pool = tex2D(basin, uv.zw).ag;
+  half deep = p_wet.x * pool.y + pool.x * 0.58h - 0.955h;
+  half4 drop = tex2D(ripple, uv.zw * float2(96, 62.4));
+  half age = frac(drop.a + p_wet.z);
+  half ring = saturate(1 - age) * drop.r * sin(clamp((age - 1 + drop.r) * 9, 0, 3) * 3.14159h);
+  half2 tilt = (drop.gb * 2 - 1) * ring * (0.6h * p_wet.y * pool.y * color.a);
+  half3 n = normalize(half3(tilt, 1)), v = normalize((half3)eye.xyz);
+  half f = 1 - saturate(dot(n, v));
+  half shine = 0.02h + 0.98h * f * f * f * f * f;
+  half lit = shadow(shade) * saturate(sun.z);
+  float2 spot = at * e_screen.xy + float2(0, sun.w);
+  spot += tilt * ((1 - tex2D(mirror_soft, spot).a) * float2(0.5, 2));
+  half3 image = lerp(tex2D(mirror, spot).rgb, tex2D(mirror_soft, spot).rgb, 0.2h);
+  half3 c = color.rgb * color.rgb * 1.4h * (around.rgb + p_sun.rgb * lit) + image * image * (shine * p_wet.w);
+  c += p_sun.rgb * (lit * spark(n, normalize(v + sun.xyz), 0.02h, shine * 6));
+  half4 r = display(lerp(p_haze.rgb, c, around.w));
+  r.a = saturate(deep * 24);
+  return r;
+}

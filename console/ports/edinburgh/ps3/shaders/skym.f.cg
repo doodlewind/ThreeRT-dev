@@ -1,0 +1,2 @@
+#define MIRROR
+#include "sky.f.cg"

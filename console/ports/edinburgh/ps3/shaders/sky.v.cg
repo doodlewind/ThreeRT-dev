@@ -1,0 +1,14 @@
+// A dome around the eye, pushed to the far plane.
+#define VERTEX
+#include "engine.cg"
+struct OUT { float4 position : POSITION; float2 uv : TEXCOORD0; float3 way : TEXCOORD1; float clip : CLP0; };
+OUT main(float4 at : ATTR0, float2 uv : ATTR8) {
+  OUT r;
+  float3 way = at.xyz * O_UNIT;
+  r.position = project(e_eye.xyz + way * 300);
+  r.position.z = r.position.w * 0.99999;
+  r.uv = uv;
+  r.way = way;
+  r.clip = 1;
+  return r;
+}

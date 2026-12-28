@@ -1,0 +1,38 @@
+// Shop and window glass: what is behind, and what stands across.
+#define VERTEX
+#include "engine.cg"
+#include "light.cg"
+#include "around.cg"
+struct OUT {
+  float4 position : POSITION;
+  float4 color : COLOR0;
+  float4 around : TEXCOORD1;
+  float3 sun : TEXCOORD2;
+  float3 shade : TEXCOORD3;
+#ifdef MIRROR
+  float clip : CLP0;
+  float above : TEXCOORD7;
+#else
+  float3 normal : TEXCOORD0;
+  float3 eye : TEXCOORD4;
+  float4 place : TEXCOORD5;
+#endif
+};
+OUT main(float4 at : ATTR0, float3 n : ATTR2, float4 color : ATTR3, float4 a : ATTR4, float4 b : ATTR5) {
+  OUT r;
+  float3 p = part_position(at.xyz), eye = e_eye.xyz - p;
+  r.position = project(p);
+  r.color = float4(color.rgb * 0.5, 1);
+  r.around = float4(indirect(n, a, b.w), air(eye));
+  r.sun = float3(0, 0, saturate(dot(e_sun.xyz, n)));
+  r.shade = shadow_place(p);
+#ifdef MIRROR
+  r.clip = over_mirror(p);
+  r.above = beyond(r.clip);
+#else
+  r.normal = n;
+  r.eye = eye;
+  r.place = round_place(p);
+#endif
+  return r;
+}

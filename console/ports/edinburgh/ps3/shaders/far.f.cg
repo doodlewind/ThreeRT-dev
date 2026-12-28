@@ -1,0 +1,34 @@
+#include "light.cg"
+uniform sampler2D map : TEXUNIT0;
+uniform sampler2D gloss : TEXUNIT14;
+half4 main(half4 color : COLOR0, float4 uv : TEXCOORD0, half4 around : TEXCOORD1, float4 shade : TEXCOORD3
+#ifdef FLOOR
+           , float4 eye : TEXCOORD4, float2 at : WPOS
+#endif
+           , float above : TEXCOORD7) : COLOR {
+  half3 albedo = color.rgb;
+#ifndef PLAIN
+  albedo *= tex2D(map, uv.xy).rgb;
+#endif
+  albedo *= albedo * 4;
+  half lit = tex2D(shadow_map, shade.xyz).x * saturate((half)shade.w);
+  half3 c = albedo * (around.rgb + p_sun.rgb * lit);
+#ifdef FLOOR
+  // Flat, half drained, and as rough as the stones are on average.
+  half wet = p_wet.x * eye.w;
+  half rough = 0.66h - 0.28h * wet;
+  half3 v = normalize((half3)eye.xyz);
+  half shine = tex2D(gloss, float2(v.z, rough)).r;
+  half nl = saturate((half)shade.w), r2 = rough * rough;
+  half3 h = normalize(v + (half3)e_sun.xyz);
+  c += p_sun.rgb * (lit * spark(half3(0, 0, 1), h, r2, grazing(nl, saturate(v.z) + 0.01h, dot(v, h), r2)));
+  half3 image = tex2D(mirror_soft, at * e_screen.xy + float2(0, uv.z)).rgb;
+  c += image * image * (shine * p_wet.w * wet);
+#endif
+  c = lerp(p_haze.rgb, c, around.w);
+#ifdef MIRROR
+  return image_of(c, above);
+#else
+  return display(c);
+#endif
+}

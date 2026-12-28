@@ -1,0 +1,8 @@
+// An umbrella. Each vertex of the cloth carries its way to the open canopy.
+//   o[7] = the cloth's colour, how far it is open
+#include "moving.cg"
+OUT main(float4 at : ATTR0, float3 n : ATTR2, float4 color : ATTR3, float4 surface : ATTR4, float4 delta : ATTR5) {
+  float3 p = part_position(at.xyz) + delta.xyz * O_UNIT * o[7].w;
+  color.rgb *= lerp(1, sqrt(o[7].rgb), saturate(surface.y * 10 - 9));
+  return moving(node_point(p), normalize(node_vector(n)), color);
+}

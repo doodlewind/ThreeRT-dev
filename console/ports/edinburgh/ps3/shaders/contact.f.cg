@@ -1,0 +1,4 @@
+half4 main(half2 shade : TEXCOORD0) : COLOR {
+  half t = saturate(shade.x);
+  return half4(0, 0, 0, t * t * (3 - 2 * t) * shade.y);
+}

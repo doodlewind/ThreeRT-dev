@@ -1,0 +1,3 @@
+#define MATTE
+#define LAMPS 3
+#include "floor.f.cg"

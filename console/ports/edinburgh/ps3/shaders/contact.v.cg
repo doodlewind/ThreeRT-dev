@@ -1,0 +1,9 @@
+// A soft dark patch under a foot or a car. o[7].x is its strength.
+#define VERTEX
+#include "engine.cg"
+#include "light.cg"
+void main(float4 at : ATTR0, out float4 position : POSITION, out float2 shade : TEXCOORD0) {
+  float3 p = node_point(at.xyz / 32000);
+  position = project(p);
+  shade = float2(at.w / 32000, o[7].x * air(e_eye.xyz - p));
+}

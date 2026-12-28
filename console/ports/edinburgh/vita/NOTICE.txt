@@ -1,0 +1,85 @@
+EdinburghRT for PlayStation Vita
+https://github.com/threert/EdinburghRT
+
+Street models and original scene design by w1379, Edinburgh Through the Lens
+https://github.com/w1379/Edinburgh-Through-the-Lens
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+
+The Vita edition converts the EdinburghRT scene to indexed, quantized GXM
+geometry, visibility sets and mipmapped textures. It uses precomputed lighting,
+a lower-detail road surface and real-time planar reflections. The LiveArea
+background shows the converted scene on Vita. See README.md in this directory
+for the source revision, changes to the original models, elevation and map
+credits, material provenance and full notices.
+
+This edition uses the Edinburgh Walk controller, route and lighting data.
+The unarmed traveller, the four pedestrian models, their textures and the
+motion clips are adapted from Grab3D (CC0). See character/README.md and
+character/inputs.json. The Vita cook resamples the poses, simplifies meshes,
+repacks the clothing and face texture charts and compresses the materials.
+https://grab3d.com/license/
+
+2026 Tesla Model Y Performance by BloxBloger
+https://sketchfab.com/3d-models/2026-tesla-model-y-performance-8a0bc252f9da4015a02a7bd99efd4847
+Creative Commons Attribution-NonCommercial 4.0 International
+https://creativecommons.org/licenses/by-nc/4.0/
+
+The Vita cook takes both cars from the walk scene, removes hidden faces,
+simplifies the meshes to three levels of detail and bakes the material
+values into the vertices. This model may not be used commercially. See
+README.md in this directory for the changes made to the original.
+
+The TypeScript controller is compiled ahead of time with tsn 0.5.2.
+Its ARM runtime is that of tsn with the changes ThreeRT makes for the Vita
+(console/vita/aot/tsn-0.5.2.patch) and a host bridge for this game.
+The tsn licenses and third-party notices accompany this file.
+https://github.com/typenoon/tsn
+
+The native host uses components from PocketJS and VitaSDK.
+https://github.com/pocket-nexus/pocketjs
+https://github.com/vitasdk
+
+vita2d-sys 0.1.1
+MIT License
+
+Copyright (c) 2026 @Exotik850
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+vitasdk-sys 0.3.3
+Copyright (c) 2023 Aphek Brito, Daria Sukhonina
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

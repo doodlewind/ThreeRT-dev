@@ -1,0 +1,3 @@
+#define LAMPS 3
+#define PLAIN
+#include "wall.f.cg"
