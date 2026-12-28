@@ -1,7 +1,8 @@
-"""What a prepared scene looks like at the moments that its app declared (declare.ts writes app.json): the default for every
-console. A vertex has a colour of the display for each moment, worked out here with what the browser's `StillMaterial`
-does for each picture: the surface's own colour, the light of the sky, the sun and the lamps, what it sends out, and the
-film. materials.ts draws them.
+"""What a prepared scene looks like in the light that its app declared (declare.ts writes app.json): the default for every
+console. For an app with moments a vertex has a colour of the display for each, worked out here with what the browser's
+`StillMaterial` does for each picture: the surface's own colour, the light of the sky, the sun and the lamps, what it sends
+out, and the film. For one whose lights change apart from each other it has its own colour and how much it gets of each, and
+the GPU does the rest. materials.ts draws them.
 
     python console/still/app/dress.py pack <share> <app.json> <layouts.json> <out> [bytes of a portion] [what look found]
         also writes the files of the script (player.ts), sky.bin, and <surface>.raw for each map: its size, the count of its levels and
@@ -20,6 +21,7 @@ import numpy as np
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
 import bodies  # noqa: E402
+import lights  # noqa: E402
 import pack  # noqa: E402
 import share  # noqa: E402
 
@@ -27,22 +29,37 @@ REPEAT, FULL = 512, 0.5             # materials.ts
 MAP = 512                           # pixels of a map's side
 CLEAR = 0.5                         # a pane that lets more through than this is as good as not there
 FLAT = 0.2                          # surfaces less rough than this show the sky
-DARKER = 0.5                        # what water takes from the colour of ground
+DARKER = 0.5                        # what water takes from the colour of ground: materials.ts
+LUMA = np.array([0.2126, 0.7152, 0.0722])
+SHINES = 2                          # what sends out light may be so many times as bright as anything that its lamps light
 COARSER = 3                         # how many times larger an error may be in a mirror, as src/look.rs has it for what moves
 
 
 class Baked(share.Dress):
     def __init__(self, plan, app):
         self.plan, self.app, channels = plan, app, plan["channels"]
+        # The moments that a vertex knows its look at, or the lights that it has a share of.
+        self.moments, self.lights = app.get("moments", []), app.get("lights", [])
         self.worth = self.priced(channels)
         self.up = np.array(app["inside"]).reshape(4, 4).T[:3, 1]
         self.sky = [i for i, c in enumerate(channels) if c["kind"] == "sky"]
+        # Channels by the light they are a share of, straight and sent on by something else, and the most of each that there is.
+        self.of = {of: [i for i, c in enumerate(channels) if (lights.value(plan, app, c), lights.sun(c)) == of] for of in ((l["of"], l.get("sun")) for l in self.lights)}
+        shine = {l["of"] for l in self.lights for s in plan["surfaces"] if l["of"] == self.shines(s)}
+        self.full = np.array([sum(channels[i]["full"] for i in some) * (SHINES if of in shine else 1) or 1 for (of, _), some in self.of.items()])
+
+    def shines(self, surface):
+        """The light that what it sends out goes with, if it sends any."""
+        look = surface["look"]
+        if look["opacity"] < 1 or look["intensity"] * max(look["emissive"]) <= 0:
+            return None
+        return lights.group(self.app, surface.get("lamps"))
 
     def priced(self, channels):
         """What each channel is worth at each moment, in the colours of light: StillLight.set."""
         plan, hours = self.plan, [s["at"] for s in self.plan["suns"]]
-        worth = np.zeros((len(self.app["moments"]), len(channels), 3))
-        for k, now in enumerate(self.app["moments"]):
+        worth = np.zeros((len(self.moments), len(channels), 3))
+        for k, now in enumerate(self.moments):
             path = np.interp(now["at"], hours, np.arange(len(hours))) if hours else 0
             for c, channel in enumerate(channels):
                 kind, of = channel["kind"], channel["of"]
@@ -54,17 +71,38 @@ class Baked(share.Dress):
                     worth[k, c] = now["lamps"][plan["groups"][of]]
         return worth
 
-    def lit(self, k, light, channels=None):
-        """What a white surface sends back at a moment, for its shares of all channels: StillLight and `price` of
-        packages/three/src/prepare/still-light.ts. Light that a surface has sent on has the colour of those."""
-        worth, sent = self.worth[k] if channels is None else self.priced(channels)[k], self.plan.get("sent")
-        channels = self.plan["channels"] if channels is None else channels
+    def hue(self, light):
+        """What colour each channel's light has at a vertex, [n, channels, 3], or [1, channels, 3]: that of the surfaces it
+        came by, once one has sent it on. StillLight and `price` of packages/three/src/prepare/still-light.ts."""
+        sent, kinds = self.plan.get("sent"), np.array([c["kind"] for c in self.plan["channels"]])
         if not sent:
-            return light @ worth
-        colour, kinds = np.array(sent["colour"]), np.array([c["kind"] for c in channels])
-        sky, on = kinds == "sky", np.char.endswith(kinds, "-sent")
+            return np.ones((1, len(kinds), 3))
+        colour, sky = np.array(sent["colour"]), kinds == "sky"
         by = np.clip(sent["sky"][0] - light[:, sky].sum(1) * sent["sky"][1], 0, 1)[:, None]
-        return light[:, ~sky] @ (worth * np.where(on[:, None], colour, 1))[~sky] + light[:, sky] @ worth[sky] * (1 + (colour - 1) * by)
+        return 1 + (colour - 1) * np.where(sky, by, np.char.endswith(kinds, "-sent"))[..., None]
+
+    def lit(self, k, light):
+        """What a white surface sends back at a moment, for its shares of all channels."""
+        return (light[..., None] * self.hue(light) * self.worth[k]).sum(1)
+
+    def shared(self, surface, v, own, look):
+        """The root of its own colour, and for each light that of its share of the most there is."""
+        light, hue = v["light"], self.hue(v["light"])
+        # Light has one share for all colours, so what it takes on of those of others goes to the surface's own.
+        part = np.stack([light[:, some].sum(1) for some in self.of.values()], 1)
+        own = own * (light[..., None] * hue).sum(1) / light.sum(1, keepdims=True).clip(1e-9) if hue.shape[0] > 1 else own
+        shine = self.shines(surface)
+        if shine is not None:
+            # In the light of the lamps it goes with, it has the colour of what it sends out. By day it has some of that too.
+            k, full = next(i for i, (of, _) in enumerate(self.of) if of == shine), lights.lamp(self.app, shine)
+            sent = v["color"] * look["color"] * look["emissive"] * look["intensity"] / full
+            whole, bright = own * part[:, k:k + 1] + sent, (sent @ LUMA)[:, None]
+            colour = own / (own @ LUMA)[:, None].clip(1e-6)
+            colour += (whole / (whole @ LUMA)[:, None].clip(1e-6) - colour) * (bright / (bright + (own @ LUMA)[:, None] + 1e-6))
+            part, own = part * (own @ LUMA)[:, None], colour
+            part[:, k] = whole @ LUMA
+        most = own.max(1, keepdims=True).clip(1e-6)
+        return np.sqrt(own / most), np.sqrt((part * most / self.full).clip(0, 1))
 
     def film(self, light):
         film = self.app["film"]
@@ -81,7 +119,7 @@ class Baked(share.Dress):
 
     def wets(self, surface):
         """How much of the moments' wetness it takes."""
-        return self.app["wets"].get(surface["key"], 0) if any(m["wetness"] for m in self.app["moments"]) else 0
+        return self.app["wets"].get(surface["key"], 0) if self.lights or any(m["wetness"] for m in self.moments) else 0
 
     def program(self, surface):
         wet = self.wets(surface) > 0
@@ -104,10 +142,14 @@ class Baked(share.Dress):
         # Rain gets to what is open to the sky and faces it.
         soaks = self.wets(surface)
         takes = soaks * smooth(0.25, 0.6, open_) * smooth(0.6, 0.9, v["normal"] @ self.up) if soaks else None
-        for k, now in enumerate(self.app["moments"]):
+        # Metal has no colour of its own but what it mirrors: less than half of what falls on it.
+        dull = 1 - metal + 0.42 * metal
+        if self.lights:
+            tint, shares = self.shared(surface, v, own * dull, look)
+            out = {"tint": np.column_stack([tint, takes if soaks else open_]), **split(shares)}
+        for k, now in enumerate(self.moments):
             light = self.lit(k, v["light"])
-            # Metal has no colour of its own but what it mirrors: less than half of what falls on it.
-            seen = own * light * (1 - metal + 0.42 * metal) + own * look["emissive"] * (look["intensity"] * now["glow"][surface["key"]])
+            seen = own * light * dull + own * look["emissive"] * (look["intensity"] * now["glow"][surface["key"]])
             wet = open_
             if soaks:
                 wet = takes * now["wetness"]
@@ -121,6 +163,15 @@ class Baked(share.Dress):
             # One that has it more often than there are steps for is so large that nobody sees more than its mean.
             out["uv"] = np.rint(uv * min(REPEAT, 32000 / max(abs(uv).max(), 1e-6)))
         return out
+
+
+def split(shares):
+    """Those of all lights in the attributes that a vertex has for them: `shared` in materials.ts."""
+    n = shares.shape[1]
+    words = max(1, -(-(n - 2) // 4))
+    ends = [*range(0, 4 * words, 4), *([4 * words] if n > 4 * words else [])]
+    size = lambda at: 4 if at < 4 * words else 2
+    return {f"share{k}": np.pad(shares[:, at:at + size(at)], ((0, 0), (0, max(0, at + size(at) - n)))) for k, at in enumerate(ends)}
 
 
 def smooth(low, high, x):
@@ -168,8 +219,8 @@ def picture(app, key, size):
 
 
 def dome(app):
-    """The sky around the eye: places over 32000, the colours of all moments [n, moments, 3], and triangles seen from inside.
-    In the coordinates of the file."""
+    """The sky around the eye as a vertex of `plain` has it, with places over 32000, and triangles seen from inside. In the
+    coordinates of the file."""
     rings, spokes = np.deg2rad(app["dome"]["rings"]), app["dome"]["spokes"]
     a = np.arange(spokes) * 2 * np.pi / spokes
     e, a = np.meshgrid(rings, a, indexing="ij")
@@ -178,7 +229,20 @@ def dome(app):
     i, j = np.mgrid[: len(rings) - 1, :spokes].reshape(2, -1)
     at, on = i * spokes + j, i * spokes + (j + 1) % spokes
     t = np.concatenate([np.stack([at, at + spokes, on], 1), np.stack([on, at + spokes, on + spokes], 1)])
-    return np.rint(p @ inside.T * 32000), np.array(app["dome"]["colours"]).reshape(len(p), -1, 3), t
+    seen = np.array(app["dome"]["colours"]).reshape(len(p), len(app["dome"]["colours"][0][0]), -1)
+    if "lights" in app:
+        # Its own parts in the place of the first lights, as shares of the most that each has anywhere.
+        parts = np.sqrt(seen[..., 0] / bright(app))
+        look = {**split(np.zeros((len(p), len(app["lights"])))), "tint": np.ones((len(p), 4)), "share0": np.pad(parts, ((0, 0), (0, 4 - parts.shape[1])))}
+    else:
+        look = {f"moment{k}": np.column_stack([seen[:, k], np.zeros(len(p))]) for k in range(seen.shape[1])}
+    return {**look, "position": np.rint(p @ inside.T * 32000)}, t
+
+
+def bright(app):
+    """The most that each part of the sky has in any direction."""
+    colours = np.array(app["dome"]["colours"])
+    return colours.reshape(-1, colours.shape[-1]).max(0).clip(1e-6)
 
 
 def levels(image):
@@ -209,38 +273,54 @@ def ground(scene):
 
 def place(app, scene, order):
     """place.bin, for player.ts: numbers in the machine's order."""
-    sight, now = scene.plan["sight"], app["moments"]
-    head = [len(now), np.log2(np.e) / app["reach"], app["band"], sight["square"], *sight["from"], *sight["size"]]
-    inside = np.array(app["inside"]).reshape(4, 4)[:, :3]
-    return bodies.numbers(order, head, inside, [m["at"] for m in now], *([m[name] for m in now] for name in ("haze", "zenith", "horizon", "wetness", "rain")), ground(scene))
+    sight = scene.plan["sight"]
+    return bodies.numbers(order, [sight["square"], *sight["from"], *sight["size"]], np.array(app["inside"]).reshape(4, 4)[:, :3], ground(scene))
+
+
+def light(baked, scene, order):
+    """light.bin, for player.ts: what it takes to work out what everything is worth in a picture. `values` are the parts of the
+    sky, the groups of lamps and the sun."""
+    app, plan, now, air = baked.app, scene.plan, baked.moments, lights.airs(scene.plan, baked.app)
+    sky, lamps, inverse = app["values"]["sky"], app["values"]["lamps"], lambda of: 1 / lights.lamp(app, of).max()
+    switches = [(of, inverse(of)) for of in (lights.group(app, name) for name in app.get("switches", []))]
+    head = [len(now), len(sky), len(lamps), len(plan["suns"]), len(baked.lights), len(air), len(switches), app["band"], app["light"].get("squared", False), np.log2(np.e) / app.get("reach", 1)]
+    known = lambda of, sun, colour: [of, -1 if sun is None else sun, *colour]
+    if now:
+        # What it is worth has the opening of the eye in it already.
+        values = [[*(np.array([*(m["sky"][s] for s in sky), *(m["lamps"][l] for l in lamps), m["sun"]]) * m["exposure"]).ravel(), *(v for name in ("haze", "zenith", "horizon") for v in m[name]), m["wetness"], m["rain"]] for m in now]
+        more = [[m["at"] for m in now], values]
+    else:
+        more = [[known(of, sun, [full] * 3) for (of, sun), full in zip(baked.of, baked.full)], np.column_stack([bright(app), app["ends"]])]
+    return bodies.numbers(order, head, [[s["at"], *s["towards"]] for s in plan["suns"]], [known(*a) for a in air], switches, *more)
 
 
 def route(app, scene, order):
     """route.bin, for route.ts: what the app declared of the walk that it has if it brings no script."""
-    of, records, lines = {b["name"]: (n, b) for n, b in enumerate(scene.plan.get("bodies", []))}, [], []
-    for m in app["movers"]:
+    walk, of, records, lines = app["walk"], {b["name"]: (n, b) for n, b in enumerate(scene.plan.get("bodies", []))}, [], []
+    for m in walk["movers"]:
         if m["body"] not in of:
             raise SystemExit(f"no body {m['body']} in the scene: {', '.join(of) or 'it has none'}")
         number, body = of[m["body"]]
         records += [number, body["seconds"] if body["poses"] > 1 else 0, m["count"], m["speed"], m["step"], len(m["route"]), m["open"]]
         lines += m["route"]
     now = app["moments"]
-    head = [len(app["route"]), app["step"], app["speed"], app["ahead"], app["lift"], app["fov"], *app["hours"], now[0]["at"], now[-1]["at"], len(app["movers"])]
-    return bodies.numbers(order, head, app["route"], records, lines)
+    head = [len(walk["route"]), *(walk[name] for name in ("step", "speed", "ahead", "lift", "fov")), *walk["hours"], now[0]["at"], now[-1]["at"], len(walk["movers"])]
+    return bodies.numbers(order, head, walk["route"], records, lines)
 
 
 def script(out, scene, baked, models, order="<"):
     """All files of player.ts, for a machine with its numbers in this order."""
     (out / "place.bin").write_bytes(place(baked.app, scene, order))
-    (out / "route.bin").write_bytes(route(baked.app, scene, order))
+    (out / "light.bin").write_bytes(light(baked, scene, order))
+    if "walk" in baked.app:
+        (out / "route.bin").write_bytes(route(baked.app, scene, order))
     bodies.script(out, scene, baked, models, order)
 
 
 def around(app, layout):
     """sky.bin: how many vertices there are, the bytes of one, how many indices; then both, as pack.py writes them."""
-    places, colours, triangles = dome(app)
-    columns = {f"moment{k}": np.column_stack([colours[:, k], np.zeros(len(places))]) for k in range(colours.shape[1])}
-    raw = pack.vertices(layout, {**columns, "position": places}, len(places))
+    columns, triangles = dome(app)
+    raw = pack.vertices(layout, columns, len(columns["position"]))
     return struct.pack("<3I", len(raw), raw.shape[1], triangles.size) + raw.tobytes() + triangles.astype("<u2").tobytes()
 
 

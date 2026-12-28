@@ -3,7 +3,8 @@
 // no game and no machine. All it has of that is in console/ps3/aot/host.ts: files, numbers for a frame, and records for the
 // renderer (console/ps3/native/scene.h). tsn compiles it to C together with the game's script.
 import * as host from 'node:wasi'
-import { NOWHERE, type Pad, type Play, type Shown, type World } from '../../../packages/three/src/prepare/play.ts'
+import { filmed } from '../../../packages/three/src/prepare/film.ts'
+import { NOWHERE, type Pad, type Picture, type Play, type Shown, type World } from '../../../packages/three/src/prepare/play.ts'
 
 const text = (s: string) => Uint8Array.from([...s].map((c) => c.charCodeAt(0)))
 /** The numbers of a file, a few at a time. */
@@ -16,13 +17,34 @@ export function reader(name: string) {
 
 // The scene (dress.py, `place`).
 const place = reader('place.bin')
-const [moments, air, band, square, x0, z0, wide, deep] = place(8) as unknown as number[]
-const inside = place(12), times = place(moments!), haze = place(3 * moments!), zenith = place(3 * moments!), horizon = place(3 * moments!), wetness = place(moments!), rain = place(moments!)
-const ground = place(wide! * deep!)
+const [square, x0, z0, wide, deep] = place(5) as unknown as number[]
+const inside = place(12), ground = place(wide! * deep!)
 /** Metres from one repeat of the pools on wet ground to the next: materials.ts. */
 const POOL = 12
 
+// Its light (dress.py, `light`): parts of the sky, groups of lamps, places of the sun on its path, what a vertex has a share
+// of, what the air has, and lamps on bodies.
+const told = reader('light.bin')
+const [moments, skies, lamps, path, lights, airs, switches, band, squared, thick] = told(10) as unknown as number[]
+/** Of each place of the sun: when, and towards where. */
+const suns = told(4 * path!)
+/** Of each light: which value it goes by, which place of the sun or -1, and what it has of that in red, green and blue. */
+const LIT = 5, over = told(LIT * airs!)
+/** Of each switch: which value, and one over the most of it. */
+const lit = told(2 * switches!)
+/** What there is in red, green and blue: parts of the sky, groups of lamps, the sun, and what always is worth 1. All of it with
+ *  the opening of the eye. */
+const SUN = skies! + lamps!, values = new Float32Array(3 * (SUN + 2))
+/** Of the app's moments: when each is, then these values, the haze, the zenith, the horizon, how wet it is and how hard it rains. */
+const DAY = 3 * (SUN + 1) + 11, times = told(moments!), days = told(DAY * moments!)
+/** For an app without moments: what a vertex has shares of, and the parts of the sky: the most of each, and what it adds to the
+ *  zenith and to the horizon. */
+const shares = told(LIT * lights!), parts = told(moments ? 0 : 3 * skies!)
+
 const names = ['p_moments', 'p_haze', 'p_zenith', 'p_horizon', 'p_up', 'p_air', 'p_band', 'p_sun', 'p_water', 'p_east', 'p_south']
+const WET = 44, PART = 48, WORTH = 60
+if (lights) names.push('p_wetness', 'p_part0', 'p_part1', 'p_part2')
+for (let k = 0; k < 3 * Math.ceil(lights! / 4); k++) names.push('p_worth' + k)
 host.submit(0, text(names.join('\0') + '\0\0'), 0)
 const view = new Float32Array(40), params = new Float32Array(names.length * 4)
 
@@ -33,19 +55,94 @@ const turn = (x: number, y: number, z: number, out: Float32Array, at: number) =>
 const up = new Float32Array(3)
 turn(0, 1, 0, up, 0)
 params.set(up, 16)
-params[20] = air!
 params[24] = band!
+
+/** The weather, and the time of the sun. */
+let wetness = 0, rain = 0
+/** How much each place of the sun counts, and where it is in the world. */
+const passed = new Float32Array(path!), sun = new Float32Array(3)
+/** The rows of what is a share of a light: `n` of them from the numbers in `of`, four to a row, red, green and blue after one another. */
+function price(of: Float32Array, n: number, out: Float32Array, at: number) {
+  for (let i = 0; i < n; i++) {
+    const v = 3 * of[LIT * i]!, s = of[LIT * i + 1]!, much = s < 0 ? 1 : passed[s]!
+    for (let c = 0; c < 3; c++) out[at + 12 * (i >> 2) + 4 * c + (i & 3)] = values[v + c]! * of[LIT * i + 2 + c]! * much
+  }
+}
+/** The sun at a time is between two of its places, or at the first or the last. */
+function pass(at: number, much: number) {
+  let i = 0
+  while (i < path! && suns[4 * i]! <= at) i++
+  const t = i === 0 || i === path ? 0 : (at - suns[4 * i - 4]!) / (suns[4 * i]! - suns[4 * i - 4]!)
+  passed[Math.max(0, i - 1)]! += much * (1 - t)
+  if (t > 0) passed[i]! += much * t
+}
+/** What everything is worth in this picture. */
+function shine({ at, light }: Picture) {
+  passed.fill(0)
+  sun.fill(0)
+  values.fill(0)
+  params.fill(0, 0, 16)
+  if (light) {
+    const { exposure, towards, haze, reach } = light, put = (i: number, r: number, g: number, b: number) => { values[3 * i] = exposure * r; values[3 * i + 1] = exposure * g; values[3 * i + 2] = exposure * b }
+    for (let i = 0; i < skies!; i++) { const c = light.sky[i]!; put(i, c.r, c.g, c.b) }
+    for (let i = 0; i < lamps!; i++) { const c = light.lamps[i]!; put(skies! + i, c.r, c.g, c.b) }
+    put(SUN, light.sun.r, light.sun.g, light.sun.b)
+    put(SUN + 1, 1, 1, 1)
+    if (path) pass(at, 1)
+    sun[0] = towards.x
+    sun[1] = towards.y
+    sun[2] = towards.z
+    wetness = light.wetness
+    rain = light.rain
+    for (let i = 0; i < switches!; i++) params[i] = Math.max(values[3 * lit[2 * i]!]!, values[3 * lit[2 * i]! + 1]!, values[3 * lit[2 * i]! + 2]!) * lit[2 * i + 1]!
+    params.set(filmed([exposure * haze.r, exposure * haze.g, exposure * haze.b]), 4)
+    for (let k = 1; k < 3; k++) {
+      const seen = [0, 0, 0]
+      for (let i = 0; i < skies!; i++) for (let c = 0; c < 3; c++) seen[c]! += values[3 * i + c]! * parts[3 * i + k]!
+      params.set(filmed(seen), 4 + 4 * k)
+    }
+    for (let i = 0; i < skies!; i++) for (let c = 0; c < 3; c++) params[PART + 4 * c + i] = values[3 * i + c]! * parts[3 * i]!
+    params[20] = Math.LOG2E / (squared ? reach * reach : reach)
+    params[WET] = wetness
+    price(shares, lights!, params, WORTH)
+  } else {
+    // Between two of the app's moments: a vertex knows its look at each.
+    const now = Math.min(times[moments! - 1]!, Math.max(times[0]!, at))
+    wetness = rain = 0
+    params[20] = thick!
+    for (let i = 0; i < moments!; i++) {
+      const a = i ? times[i - 1]! : now, b = times[i]!, c = i < moments! - 1 ? times[i + 1]! : now, day = DAY * i, sky = day + 3 * (SUN + 1)
+      const w = now < b ? (now > a ? (now - a) / (b - a) : 0) : now < c ? 1 - (now - b) / (c - b) : now === b ? 1 : 0
+      params[i] = w
+      // What moves is in the light of what stands around it, and that is a mix of these moments.
+      if (path) pass(b, w)
+      for (let v = 0; v < 3 * (SUN + 1); v++) values[v]! += w * days[day + v]!
+      for (let r = 0; r < 3; r++) for (let k = 0; k < 3; k++) params[4 + 4 * r + k]! += w * days[sky + 3 * r + k]!
+      wetness += w * days[sky + 9]!
+      rain += w * days[sky + 10]!
+    }
+  }
+  if (!light) for (let i = 0; i < path!; i++) for (let k = 0; k < 3; k++) sun[k]! += passed[i]! * suns[4 * i + 1 + k]!
+  const long = Math.sqrt(sun[0]! * sun[0]! + sun[1]! * sun[1]! + sun[2]! * sun[2]!)
+  for (let k = 0; k < 3; k++) {
+    sun[k] = long > 1e-6 ? sun[k]! / long : k === 1 ? 1 : 0
+    params[28 + k] = values[3 * SUN + k]!
+  }
+}
 
 // Its bodies, and the light over the ground (bodies.py, `script`).
 const cast = reader('cast.bin')
-const [kinds = 0, squares = 1, ax = 0, az = 0, along0 = 0, across0 = 0, most = 0, drops = -1, cell = 1, high = 1, fast = 0] = cast(11) as unknown as number[]
+const [kinds = 0, squares = 1, ax = 0, az = 0, along0 = 0, across0 = 0, drops = -1, cell = 1, high = 1, fast = 0] = cast(10) as unknown as number[]
 /** Blocks of rain around the eye, this many each way. */
 const BLOCKS = 4, wet = drops >= 0 ? BLOCKS * BLOCKS : 0, some = kinds + wet > 0
-/** At each moment: what the sun is worth, and where it is in the world. Of each body: its first model, and how many poses it has. */
-const suns = cast(some ? 6 * moments! : 0), models = cast(2 * kinds)
-/** For each square and moment: what a white surface sends back that faces +x, -x, +y, -y, +z and -z, each in red, green and
- *  blue, how much of the sun is seen, and how open the sky is. */
-const LIGHT = 20, light = new Uint8Array(some ? LIGHT * along0 * across0 * moments! : 0), got = new Float32Array(LIGHT)
+/** Of each light in the air: the most that there is of it. Of each body: its first model, and how many poses it has. */
+const most = cast(airs!), models = cast(2 * kinds)
+for (let i = 0; i < airs!; i++) for (let c = 0; c < 3; c++) over[LIT * i + 2 + c]! *= most[i] ?? 1
+/** For each square: what a white surface gets of each light that faces +x, -x, +y, -y, +z and -z, how much of the sun is seen
+ *  from there at each of its places, and how open the sky is. As the roots of shares. */
+const FACES = 6, LIGHT = FACES * airs! + path! + 1, light = new Uint8Array(some ? LIGHT * along0 * across0 : 0), here = new Float32Array(LIGHT)
+/** Between four squares and with what all is worth now: the same faces in red, green and blue, then how much of the sun, and the sky. */
+const got = new Float32Array(20), worth = new Float32Array(12 * Math.ceil(airs! / 4))
 if (light.length) host.load('air.bin', light)
 if (some) {
   const names = new Uint8Array(host.size('models.bin'))
@@ -72,35 +169,25 @@ const world: World = {
   inside: (x, z, r) => clear(x, z) && clear(x - r, z) && clear(x + r, z) && clear(x, z - r) && clear(x, z + r),
 }
 
-/** The light over a place of the ground at the moments whose weights are in `params`, into `got`. */
+/** The light over a place of the ground, into `got`. */
 function gather(x: number, z: number) {
-  const u = Math.min(along0 - 1, Math.max(0, (x - ax) / squares - 0.5)), v = Math.min(across0 - 1, Math.max(0, (z - az) / squares - 0.5)), i = Math.floor(u), j = Math.floor(v), s = u - i, t = v - j
   got.fill(0)
   if (!light.length) return
-  for (let m = 0; m < moments!; m++) {
-    const now = params[m]!
-    if (now <= 0) continue
-    for (let k = 0; k < 4; k++) {
-      const w = (now * (k & 1 ? s : 1 - s) * (k >> 1 ? t : 1 - t)) / (255 * 255)
-      // The last square has none after it.
-      if (w <= 0) continue
-      const from = LIGHT * (((j + (k >> 1)) * along0 + i + (k & 1)) * moments! + m)
-      for (let n = 0; n < LIGHT; n++) { const root = light[from + n]!; got[n]! += w * root * root }
-    }
+  const u = Math.min(along0 - 1, Math.max(0, (x - ax) / squares - 0.5)), v = Math.min(across0 - 1, Math.max(0, (z - az) / squares - 0.5)), i = Math.floor(u), j = Math.floor(v), s = u - i, t = v - j
+  here.fill(0)
+  for (let k = 0; k < 4; k++) {
+    const w = ((k & 1 ? s : 1 - s) * (k >> 1 ? t : 1 - t)) / (255 * 255)
+    // The last square has none after it.
+    if (w <= 0) continue
+    const from = LIGHT * ((j + (k >> 1)) * along0 + i + (k & 1))
+    for (let n = 0; n < LIGHT; n++) { const root = light[from + n]!; here[n]! += w * root * root }
   }
-}
-
-/** What the sun is worth now, and where it is in the world. */
-const sun = new Float32Array(3)
-function shine() {
-  sun.fill(0)
-  if (!some) return
-  for (let m = 0; m < moments!; m++) for (let k = 0; k < 3; k++) {
-    params[28 + k]! += params[m]! * suns[6 * m + k]!
-    sun[k]! += params[m]! * suns[6 * m + 3 + k]!
+  for (let f = 0; f < FACES; f++) for (let a = 0; a < airs!; a++) {
+    const much = here[f * airs! + a]!
+    if (much > 0) for (let c = 0; c < 3; c++) got[3 * f + c]! += much * worth[12 * (a >> 2) + 4 * c + (a & 3)]!
   }
-  const long = 1 / Math.max(1e-6, Math.sqrt(sun[0]! * sun[0]! + sun[1]! * sun[1]! + sun[2]! * sun[2]!))
-  for (let k = 0; k < 3; k++) sun[k]! *= long
+  for (let p = 0; p < path!; p++) got[18]! += passed[p]! * here[FACES * airs! + p]!
+  got[19] = here[LIGHT - 1]!
 }
 
 /** Numbers of a node: which model, then its matrix by rows, then the four values of materials.ts, `node0` to `node3`. */
@@ -136,8 +223,8 @@ function stand(o: Shown, nodes: Float32Array, n: number) {
   for (let c = 0; c < 3; c++) {
     // A mean, and how it changes along each axis of the world: then along its own.
     const dx = (got[c]! - got[3 + c]!) / 2, dy = (got[6 + c]! - got[9 + c]!) / 2, dz = (got[12 + c]! - got[15 + c]!) / 2
-    for (let a = 0; a < 3; a++) nodes[n + 16 + 4 * c + a] = most * (dx * axes[3 * a]! + dy * axes[3 * a + 1]! + dz * axes[3 * a + 2]!)
-    nodes[n + 19 + 4 * c] = (most * (got[c]! + got[3 + c]! + got[6 + c]! + got[9 + c]! + got[12 + c]! + got[15 + c]!)) / 6
+    for (let a = 0; a < 3; a++) nodes[n + 16 + 4 * c + a] = (dx * axes[3 * a]! + dy * axes[3 * a + 1]! + dz * axes[3 * a + 2]!)
+    nodes[n + 19 + 4 * c] = (got[c]! + got[3 + c]! + got[6 + c]! + got[9 + c]! + got[12 + c]! + got[15 + c]!) / 6
   }
   for (let a = 0; a < 3; a++) nodes[n + 28 + a] = got[18]! * (sun[0]! * axes[3 * a]! + sun[1]! * axes[3 * a + 1]! + sun[2]! * axes[3 * a + 2]!)
   nodes[n + 31] = got[19]!
@@ -164,7 +251,7 @@ function fall(nodes: Float32Array, start: number, time: number, hard: number) {
       if (light.length) for (let s = 0; s < 9; s++) {
         gather(x + ((s % 3) + 0.5) * cell / 3, z + (Math.floor(s / 3) + 0.5) * cell / 3)
         if (got[19]! > 0.2) open += 1
-        for (let c = 0; c < 18; c++) bright += (got[c]! * most) / (9 * 18)
+        for (let c = 0; c < 18; c++) bright += got[c]! / (9 * 18)
       }
       blocks[b] = i; blocks[b + 1] = j; blocks[b + 2] = open; blocks[b + 3] = bright
     }
@@ -234,7 +321,7 @@ export function run(play: Play) {
     pad.look.x = rx
     pad.look.y = ry
     advance(dt, pad)
-    const { yaw, pitch, at } = picture, c = Math.cos(yaw), s = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch)
+    const { yaw, pitch } = picture, c = Math.cos(yaw), s = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch)
     eye[0] = picture.eye.x
     eye[1] = picture.eye.y
     eye[2] = picture.eye.z
@@ -244,27 +331,11 @@ export function run(play: Play) {
     turn(eye[0]!, eye[1]!, eye[2]!, view, 9)
     for (let k = 0; k < 3; k++) view[9 + k]! += inside[9 + k]!
 
-    // Between which moments it is, and how much each counts.
-    const now = Math.min(times[moments! - 1]!, Math.max(times[0]!, at))
-    params.fill(0, 0, 16)
-    params.fill(0, 28, 32)
-    let soaked = 0, hard = 0
-    for (let i = 0; i < moments!; i++) {
-      const a = i ? times[i - 1]! : now, b = times[i]!, c = i < moments! - 1 ? times[i + 1]! : now
-      const w = now < b ? (now > a ? (now - a) / (b - a) : 0) : now < c ? 1 - (now - b) / (c - b) : now === b ? 1 : 0
-      params[i] = w
-      soaked += w * wetness[i]!
-      hard += w * rain[i]!
-      for (let k = 0; k < 3; k++) {
-        params[4 + k]! += haze[3 * i + k]! * w
-        params[8 + k]! += zenith[3 * i + k]! * w
-        params[12 + k]! += horizon[3 * i + k]! * w
-      }
-    }
+    shine(picture)
     // fov, near, far, detail; no sun that casts shadows; the first pass; no mirror; the scene, 31 ms for a picture; the lens; up.
     view.set([picture.fov, 0.1, 1200, 1, 0, 1, 0, 0, 1, 1, 1, 1, 0, 1, 0, 0, 1, 0, 31, 0, 0, 0.03, 1, 0, up[0]!, up[1]!, up[2]!, 0], 12)
-    if (soaked > 0) lay(yaw, dt)
-    if (soaked > 0.01 && known) {
+    if (wetness > 0) lay(yaw, dt)
+    if (wetness > 0.01 && known) {
       // What points up from the ground, how high the eye is over it, and the plane from the origin of the file.
       const long = 1 / Math.sqrt(1 + level[0]! * level[0]! + level[1]! * level[1]!)
       turn(-level[0]! * long, long, -level[1]! * long, params, 32)
@@ -279,9 +350,9 @@ export function run(play: Play) {
       params[43] = eye[2]! / POOL - Math.floor(eye[2]! / POOL)
     }
     time += dt
-    shine()
+    if (some) price(over, airs!, worth, 0)
     for (let i = 0; i < count; i++) stand(shown[i]!, nodes, NODE * i)
-    if (wet) fall(nodes, NODE * count, time, hard)
+    if (wet) fall(nodes, NODE * count, time, rain)
     if (count + wet) host.submit(4, nodes, count + wet)
     host.submit(1, view, 1)
     host.submit(2, params, names.length)

@@ -15,7 +15,8 @@ export type Facts = {
   /** Of a light that comes from the whole sky: its parts that change apart from each other, each with how bright it is
    *  towards a direction in the world. The app names them. */
   sky?: Record<string, (towards: Place) => number>;
-  /** Of a mesh that sends out light: how much for a texture coordinate, as a share of what `group`'s lamps are worth. */
+  /** Of a mesh that lights others: how much for a texture coordinate, as a share of what `group`'s lamps are worth. What its
+   *  material sends out goes with `group` too, and a mesh that only shines itself has just that. */
   glow?: number | ((u: number, v: number) => number);
   /** Of a mesh: what lies behind it can be seen. By default what its material says. */
   thin?: boolean;

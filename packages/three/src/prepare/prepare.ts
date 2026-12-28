@@ -120,7 +120,7 @@ export async function prepare(root: Object3D, { log = () => {}, cache, growth }:
     const r = reduced[p];
     if (!r.runs.length) continue;
     records.push({
-      key: s.key, ...(part === "sheets" && { sheets: true as const }), look: s.look, thin: s.thin, textured: s.textured, meshes: [...new Set(s.meshes)], before: r.before, triangles: finest(r), vertices: r.position.length / 3,
+      key: s.key, ...(part === "sheets" && { sheets: true as const }), look: s.look, ...(s.lamps !== undefined && { lamps: s.lamps }), thin: s.thin, textured: s.textured, meshes: [...new Set(s.meshes)], before: r.before, triangles: finest(r), vertices: r.position.length / 3,
       position: bytes.add(r.position), normal: bytes.add(r.normal), color: bytes.add(r.color), uv: bytes.add(r.uv), light: bytes.add(r.light), index: bytes.add(r.index),
       runs: bytes.add(r.runs), boxes: bytes.add(r.boxes), groups: bytes.add(r.groups), clusters: bytes.add(r.clusters), sides: bytes.add(r.sides), first: runs,
     });
@@ -312,8 +312,8 @@ async function bodies({ bodies }: Scene, bytes: Bytes, log: (line: string) => vo
     out[job] = {
       name, box, poses: soups.length, seconds, levels,
       parts: parts.flatMap(({ position, normal, color, uv, open, index, ranges, pictured }, i) => {
-        const { key, look, thin, textured } = surfaces[i];
-        return !index.length ? [] : { key, look, thin, textured, pictured, vertices: open.length, position: bytes.add(position), normal: bytes.add(normal), color: bytes.add(color), uv: bytes.add(uv), open: bytes.add(open), index: bytes.add(index), ranges };
+        const { key, look, lamps, thin, textured } = surfaces[i];
+        return !index.length ? [] : { key, look, ...(lamps !== undefined && { lamps }), thin, textured, pictured, vertices: open.length, position: bytes.add(position), normal: bytes.add(normal), color: bytes.add(color), uv: bytes.add(uv), open: bytes.add(open), index: bytes.add(index), ranges };
       }),
       shade: { ...shade, data: bytes.add(shade.data) },
     };

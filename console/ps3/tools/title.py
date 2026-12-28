@@ -100,9 +100,8 @@ def main():
     pictures(pack, app, names)
     materials = {name: material(pack, name, programs, {"depth": ("depth_part", "depth")}, ["no_shadow"]) for name in names}
     runs = prepared.build(pack, scene, prepared.Columns(baked, layouts, materials))
-    places, colours, triangles = dress.dome(app)
-    columns = {f"moment{k}": np.column_stack([colours[:, k], np.zeros(len(places))]) for k in range(colours.shape[1])}
-    raw = prepared.still.vertices(layouts["plain"], {**columns, "position": places}, len(places), ">")
+    columns, triangles = dress.dome(app)
+    raw = prepared.still.vertices(layouts["plain"], columns, len(columns["position"]), ">")
     sky = material(pack, "sky", programs, {}, ["two_sided", "no_depth_write", "sky", "no_shadow", "no_prepass"])
     dome = pack.part((0, 0, 0), 1 / 32000, (1e6, 1e6, 1e6), sky, pack.add_vertices(raw.tobytes()), [(pack.add_indices(triangles), triangles.size)])
     prepared.visibility(pack, scene, runs, always=[dome])
@@ -110,7 +109,7 @@ def main():
     models = bodies.bodies(scene, baked, layouts, ">")
     moving(pack, app, models, programs, scene.plan.get("radians", prepared.PIXEL))
     # Rain takes nodes too, those of player.ts.
-    nodes = sum(m["count"] for m in app["movers"]) + (bodies.BLOCKS**2 if bodies.rains(app) else 0)
+    nodes = sum(m["count"] for m in app.get("walk", {}).get("movers", [])) + (bodies.BLOCKS**2 if app["rains"] else 0)
     if len(pack.models) > MODELS or nodes > NODES:
         sys.exit(f"{len(models)} models and {nodes} nodes: there is room for {MODELS - 1} and {NODES}")
     sizes = pack.write(out / "app/scene.pak")

@@ -1,6 +1,8 @@
 // How a console draws a prepared scene that has only its light to change: once in TSL, for all of them. Their GPUs have no
-// time to add light up, so a vertex brings what it looks like at a few moments, as the display shows it (dress.py), and
-// a program mixes those. programs.ts compiles them: for the RSX, the SGX and the QPUs of VideoCore IV.
+// time for light in every pixel, so it is worked out at the corners. A vertex brings what it looks like at a few moments, as
+// the display shows it (dress.py), and a program mixes those. Or, for a game whose lamps, clouds and hours change apart from
+// each other, it brings its share of each light, and a program adds them up for what each is worth now, and puts the sum on
+// the film. All that comes after is the same. programs.ts compiles them: for the RSX, the SGX and the QPUs of VideoCore IV.
 //
 // What they read besides the vertices is the same on all three: `unit` and `offset` of a block from its renderer, and by
 // name what player.ts submits.
@@ -13,8 +15,15 @@ import { FILM } from "../../../packages/three/src/prepare/still-light.ts";
 type N = any;
 const { attribute, cross, dot, max, mix, normalize, positionLocal, screenUV, texture, uniform, varying, vec2, vec3, float, smoothstep } = TSL as N;
 
-/** Moments that a vertex can hold: a uniform has a weight for each. */
-export const MOST = 4;
+/** What a vertex knows of the light: its look at so many moments, or its shares of so many lights. `squared`: air hides the far
+ *  by the square of the distance, as three.js's FogExp2 does. */
+export type Lit = ({ moments: number } | { shares: number }) & { squared?: boolean };
+/** Moments that a vertex can hold: a uniform has a weight for each. And lights: four to a word, and two beside its place. */
+export const MOST = 4, LIGHTS = 10;
+/** How many lights each of its attributes `share0`, `share1`... has. */
+export const shared = (lights: number) => { const words = Math.max(1, Math.ceil((lights - 2) / 4)); return [...Array(words).fill(4), ...(lights > 4 * words ? [2] : [])] as number[]; };
+/** What wet ground loses of its colour, if the program does it: dress.py has that in the looks of its moments. */
+export const DARKER = 0.5;
 /** Steps of a texture coordinate from one repeat to the next. */
 export const REPEAT = 512;
 /** The most that a corner of a body sends out by itself, times the light of the picture's white: dress.py. */
@@ -28,11 +37,19 @@ const number = (name: string): N => uniform(0).setName(name), colour = (name: st
 const map = (name = "map") => Object.assign(new THREE.Texture(), { name });
 
 /** The vertices. All of them begin alike, so one renderer's buffers do for all materials. */
-export function layouts(moments: number): Record<"plain" | "mapped" | "gloss" | "wet" | "mappedwet", Layout> {
-  if (!(moments >= 1 && moments <= MOST)) throw new Error(`${moments} moments: one to ${MOST} fit in a vertex`);
+export function layouts(lit: Lit): Record<"plain" | "mapped" | "gloss" | "wet" | "mappedwet", Layout> {
   const attributes: Layout["attributes"] = { position: { word: 0, format: "i16", size: 3 } };
-  for (let k = 0; k < moments; k++) attributes[`moment${k}`] = { word: 2 + k, format: "u8n", size: 4 };
-  const word = 2 + moments, plain: Layout = { words: word, attributes }, mapped: Layout = { words: word + 1, attributes: { ...attributes, uv: { word, format: "i16", size: 2 } } };
+  let word = 2;
+  if ("shares" in lit) {
+    if (!(lit.shares >= 1 && lit.shares <= LIGHTS)) throw new Error(`${lit.shares} lights: one to ${LIGHTS} fit in a vertex`);
+    // `tint`: the root of its own colour, and how wet it gets, or how much of the sky is before a pane.
+    attributes.tint = { word: word++, format: "u8n", size: 4 };
+    shared(lit.shares).forEach((size, k) => { attributes[`share${k}`] = size === 4 ? { word: word++, format: "u8n", size } : { word: 1, part: 2, format: "u8n", size: 2 }; });
+  } else {
+    if (!(lit.moments >= 1 && lit.moments <= MOST)) throw new Error(`${lit.moments} moments: one to ${MOST} fit in a vertex`);
+    for (let k = 0; k < lit.moments; k++) attributes[`moment${k}`] = { word: word++, format: "u8n", size: 4 };
+  }
+  const plain: Layout = { words: word, attributes }, mapped: Layout = { words: word + 1, attributes: { ...attributes, uv: { word, format: "i16", size: 2 } } };
   return {
     // What gets wet has the same vertices, so that it can be drawn as if it were dry.
     plain, mapped, wet: plain, mappedwet: mapped,
@@ -47,7 +64,8 @@ export const TURN = 4096;
 const own: Layout["attributes"] = { position: { word: 0, format: "i16", size: 3 }, own: { word: 2, format: "u8n", size: 4 }, facing: { word: 3, format: "u8n", size: 4 }, sends: { word: 4, format: "u8n", size: 4 } };
 /** The vertices of what moves (../../../packages/three/src/prepare/body.ts), the same for all of it. `own`: the root of its colour,
  *  and how much of what is around gets to it. `facing`: where it faces, and how much of a mirror it is. `sends`: the root
- *  of what it sends out at each moment, as a share of GLOW, or first of all that of how much a pane hides. And those of what
+ *  of what it sends out at each moment, or by each of up to four lamps, as a share of GLOW, or first of all that of how much a
+ *  pane hides. And those of what
  *  lies in its shade: how dark it is. And those of rain: which side of a streak it is, and how much of one. */
 export const BODIES: Record<"body" | "mappedbody" | "glass" | "shade" | "rain", Layout> = {
   body: { words: 5, attributes: own },
@@ -63,6 +81,9 @@ const film = (light: N): N => {
   const x = by(FILM.into, light);
   return by(FILM.out, x.mul(x.mul(a).add(b)).sub(less).div(x.mul(x.mul(c).add(d)).add(1)).max(0)).clamp(0, 1);
 };
+
+/** How much gets through the air between. `air`: how fast it hides what is behind it, for a base of two. */
+const through = (way: N, { squared }: Lit): N => { const far = dot(way, way); return (squared ? far : far.sqrt()).mul(number("air")).negate().exp2(); };
 
 /** The picture of what wet ground mirrors holds the root of light, as a share of the most that a colour of the display stands
  *  for. The film makes little of what is far brighter than white, and in a dark street that is what one sees in the ground. */
@@ -101,9 +122,9 @@ const soaked = (own: N, way: N, wet: N, clear: N): N => {
  *  so all that a renderer gives a program is along its axes, as is what the script says of its light (player.ts):
  *  `node0` to `node2`: what a white surface sends back in red, green and blue, by where it faces, and all the same;
  *  `node3`: where the sun is, as long as the share of it that gets there, and how much of the sky is open. */
-export function bodies(): Nodes[] {
+export function bodies(lit: Lit): Nodes[] {
   const node = [0, 1, 2, 3].map((k): N => uniform(new THREE.Vector4()).setName(`node${k}`));
-  const way: N = positionLocal.mul(number("unit")).add(colour("offset")), clear = dot(way, way).sqrt().mul(number("air")).negate().exp2(), haze = colour("haze").mul(float(1).sub(clear));
+  const way: N = positionLocal.mul(number("unit")).add(colour("offset")), clear = through(way, lit), haze = colour("haze").mul(float(1).sub(clear));
   const own: N = attribute("own"), facing: N = attribute("facing"), sends: N = attribute("sends"), n = facing.xyz.mul(2).sub(1), ways = TSL.vec4(n, 1) as N;
   const around = vec3(dot(ways, node[0]), dot(ways, node[1]), dot(ways, node[2])).max(0).mul(own.w), sun = colour("sun").mul(dot(n, node[3].xyz).max(0));
   const falls = around.add(sun), light = falls.add(dot(sends.mul(sends), uniform(new THREE.Vector4()).setName("moments")).mul(GLOW));
@@ -132,35 +153,57 @@ export function bodies(): Nodes[] {
   ];
 }
 
+/** What a surface looks like on the display before the air, dry and wet; how wet it is; and how much of the sky is before it. */
+type Seen = { light: N; soaked: N; wet: N; before: N };
+/** Between a few moments. Ground has how wet it is then in the place of what a pane has once, and is darker there already. */
+function moments(count: number): Seen {
+  const weights = uniform(new THREE.Vector4()).setName("moments"), at = (k: number): N => attribute(`moment${k}`);
+  let light: N = at(0).xyz.mul(weights.x), wet: N = at(0).w.mul(weights.x);
+  for (let k = 1; k < count; k++) {
+    light = light.add(at(k).xyz.mul(weights["xyzw"[k]!]));
+    wet = wet.add(at(k).w.mul(weights["xyzw"[k]!]));
+  }
+  return { light, soaked: light, wet, before: at(0).w };
+}
+/** Shares of lights, for what they are worth now: `worth0` to `worth2` are the red, green and blue of the first four. */
+const priced = (sizes: number[], name: string): N => vec3(...[0, 1, 2].map((c): N => {
+  let all: N;
+  sizes.forEach((size, k) => {
+    const root: N = attribute(`share${k}`), worth: N = uniform(new THREE.Vector4()).setName(`${name}${3 * k + c}`), part = dot(root.mul(root), size === 4 ? worth : worth.xy);
+    all = all ? all.add(part) : part;
+  });
+  return all;
+}));
+function shares(count: number): Seen {
+  const tint: N = attribute("tint"), own = tint.xyz.mul(tint.xyz), falls = own.mul(priced(shared(count), "worth")), wet = tint.w.mul(number("wetness"));
+  return { light: film(falls), soaked: film(falls.mul(float(1).sub(wet.mul(DARKER)))), wet, before: tint.w };
+}
+
 /** One program for each kind of surface. `mapped` is drawn with the map of the surface in place of `map`. */
-export function materials(moments: number): Nodes[] {
-  const { plain, mapped, gloss } = layouts(moments), weights = uniform(new THREE.Vector4()).setName("moments");
-  const at = (k: number): N => attribute(`moment${k}`);
-  let light: N = at(0).xyz.mul(weights.x);
-  for (let k = 1; k < moments; k++) light = light.add(at(k).xyz.mul(weights["xyzw"[k]!]));
+export function materials(lit: Lit): Nodes[] {
+  const { plain, mapped, gloss } = layouts(lit), { light, soaked: under, wet, before } = "shares" in lit ? shares(lit.shares) : moments(lit.moments);
   /** From the eye, along the scene's own axes. */
   const way: N = positionLocal.mul(number("unit")).add(colour("offset"));
-  const clear = dot(way, way).sqrt().mul(number("air")).negate().exp2(), haze = colour("haze").mul(float(1).sub(clear));
+  const clear = through(way, lit), haze = colour("haze").mul(float(1).sub(clear));
   // The sky in a pane: more of it the flatter one looks, and only where some of it is before the pane.
   const n: N = attribute("facing").xyz.mul(2).sub(1), to = normalize(way), across = dot(to, n).negate(), slant = float(1).sub(across.clamp(0, 1)), square = slant.mul(slant);
-  const up = dot(to.add(n.mul(across.mul(2))), colour("up")), open = at(0).w.mul(smoothstep(0.02, 0.45, up)), share = square.mul(square).mul(slant).mul(0.96).add(0.04).mul(open);
+  const up = dot(to.add(n.mul(across.mul(2))), colour("up")), open = before.mul(smoothstep(0.02, 0.45, up)), share = square.mul(square).mul(slant).mul(0.96).add(0.04).mul(open);
   const sky = mix(colour("zenith"), colour("horizon"), up.abs().mul(number("band")).negate().exp2());
-  // How wet it is where rain gets to it: ground has that in the place of what a pane has once.
-  let wet: N = at(0).w.mul(weights.x);
-  for (let k = 1; k < moments; k++) wet = wet.add(at(k).w.mul(weights["xyzw"[k]!]));
   const own = light.mul(clear).add(haze), pane = mix(light, sky, share).mul(clear).add(haze), smooth = varying(own, "seen");
-  const pictured = texture(map(), varying(attribute("uv").mul(1 / REPEAT), "at")).rgb.mul(varying(light.mul(clear).mul(1 / FULL), "seen")).add(varying(haze, "haze"));
+  const mapping = (light: N): N => texture(map(), varying(attribute("uv").mul(1 / REPEAT), "at")).rgb.mul(varying(light.mul(clear).mul(1 / FULL), "seen")).add(varying(haze, "haze")), pictured = mapping(light);
+  // The sky is made of its own parts, up to four, and far brighter than what they light: `part0` to `part2` are theirs.
+  const above = "shares" in lit ? film(priced([4], "part")) : vec3(light);
   // `color` is all of what the display gets: nothing comes after it.
   const dry: [Nodes, N][] = [
     [{ name: "plain", layout: plain, perspective: true, color: smooth }, varying(image(own), "seen")],
     [{ name: "mapped", layout: mapped, perspective: true, color: pictured }, image(pictured)],
     [{ name: "gloss", layout: gloss, perspective: true, color: varying(pane, "seen") }, varying(image(pane), "seen")],
     // All around the eye, whatever is in front of it.
-    [{ name: "sky", layout: plain, perspective: false, color: varying(vec3(light), "seen") }, varying(image(light), "seen")],
+    [{ name: "sky", layout: plain, perspective: false, color: varying(above, "seen") }, varying(image("shares" in lit ? above : light), "seen")],
   ];
   return [
     ...dry.map(([m]) => m), ...dry.map(([m, color]) => mirrored(m, color)),
-    { name: "wet", layout: plain, perspective: true, color: soaked(smooth, way, wet, clear) },
-    { name: "mappedwet", layout: mapped, perspective: true, color: soaked(pictured, way, wet, clear) },
+    { name: "wet", layout: plain, perspective: true, color: soaked(under === light ? smooth : varying(under.mul(clear).add(haze), "seen"), way, wet, clear) },
+    { name: "mappedwet", layout: mapped, perspective: true, color: soaked(under === light ? pictured : mapping(under), way, wet, clear) },
   ];
 }

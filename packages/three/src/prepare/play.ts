@@ -30,6 +30,25 @@ export interface Shown extends Place {
   /** How far it is through its poses: whole numbers are one round. */
   phase: number;
 }
+export interface Colour { r: number; g: number; b: number }
+/** What the light and the air are worth, for a game whose lamps, clouds and hours change apart from each other. Colours of
+ *  light are what a white surface sends back that has all of it, as three.js counts them. */
+export interface Light {
+  exposure: number;
+  /** Towards the sun, and what it is worth to a surface that faces it. Where on its path it is goes by the picture's `at`. */
+  towards: Place;
+  sun: Colour;
+  /** Of each part of the sky, and of each group of lamps with how much of its power it has: in the order of the app's `sky`
+   *  and `lamps`. */
+  sky: Colour[];
+  lamps: Colour[];
+  /** What the air adds before the far, and the distance at which a third of that still gets through. */
+  haze: Colour;
+  reach: number;
+  /** How much water lies where rain gets to, and how much falls: 0 to 1. */
+  wetness: number;
+  rain: number;
+}
 /** What a picture shows. One object whose shape never changes, and its lists stay as long as they are. */
 export interface Picture {
   eye: Place;
@@ -38,8 +57,10 @@ export interface Picture {
   pitch: number;
   /** Degrees from top to bottom. */
   fov: number;
-  /** The time: where between the app's moments it is. */
+  /** The time: where between the app's moments it is, or the sun on its path. */
   at: number;
+  /** For an app that has no moments: what its light is worth. */
+  light?: Light;
   shown: Shown[];
 }
 /** What somebody does. Sticks are -1 to 1, to the right and down. */

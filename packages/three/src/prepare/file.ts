@@ -31,6 +31,8 @@ export type SurfaceRecord = {
    *  these must not be drawn. */
   sheets?: true;
   look: Look; thin: boolean; textured: boolean; meshes: string[];
+  /** The group of lamps that what it sends out goes with. Without one it always does. */
+  lamps?: string;
   /** Before and after what no camera sees was left out. */
   before: number; triangles: number;
   vertices: number;
@@ -61,7 +63,7 @@ export type BodyRecord = {
    *  gets to a vertex, past the rest of the body and the ground it stands on. `ranges`: first index and indices, by level.
    *  `pictured`: its first so many levels go along the seams of its map. In the others a triangle may have corners in several
    *  parts of that, so a map says something at the corners only. */
-  parts: { key: string; look: Look; thin: boolean; textured: boolean; pictured: number; vertices: number; position: ArrayRef; normal: ArrayRef; color: ArrayRef; uv: ArrayRef; open: ArrayRef; index: ArrayRef; ranges: number[] }[];
+  parts: { key: string; look: Look; lamps?: string; thin: boolean; textured: boolean; pictured: number; vertices: number; position: ArrayRef; normal: ArrayRef; color: ArrayRef; uv: ArrayRef; open: ArrayRef; index: ArrayRef; ranges: number[] }[];
   /** How much of the light from above the ground under it loses, at places in rows along x and then z. */
   shade: { from: [number, number]; step: [number, number]; size: [number, number]; data: ArrayRef };
 };

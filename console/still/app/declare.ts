@@ -9,13 +9,16 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { CatmullRomCurve3, Matrix4, Vector3, type Color } from "three/webgpu";
-import type { Plan } from "../../../packages/three/src/prepare/file.ts";
-import { FILM, filmed, type Moment } from "../../../packages/three/src/prepare/still-light.ts";
+import type { Look, Plan } from "../../../packages/three/src/prepare/file.ts";
+import { FILM, filmed } from "../../../packages/three/src/prepare/film.ts";
+import type { Moment } from "../../../packages/three/src/prepare/still-light.ts";
+import type { Lit } from "./materials.ts";
 
 /** What everything is worth at one time: the browser's `Moment`, where the sun is, and how far the eye is open. `wetness` and
  *  `rain` are the scene's weather, 0 to 1 as everywhere in ThreeRT: how much water lies where rain gets to, and how much falls. */
 export type Instant = Moment & { exposure: number; wetness?: number; rain?: number };
-export interface StillApp {
+/** Light that goes by the hour alone. */
+export interface ByHours {
   /** The times that a vertex knows its look at, two to four, in order. Others are between two of them. */
   moments: Instant[];
   /** Light from a direction where there is nothing but sky. */
@@ -25,12 +28,24 @@ export interface StillApp {
   reach: number;
   /** How many times its own `emissiveIntensity` a surface sends out. 1 if there is nothing to say. */
   glow?(surface: string, now: Instant): number;
-  /** The picture of a surface's `map`, and what its linear colours are multiplied by. The surface's own colour times that is
-   *  what one sees: in what stands still they are one on average. Paths count from the app's file. */
-  map?(surface: string): { file: string; scale: number } | undefined;
-  /** Ground that gets wet where there is sky over it: it darkens then, and mirrors what is above it. How much of the moment's
-   *  `wetness` it takes, 0 to 1. Without this nothing does. */
-  wets?(surface: string): number;
+}
+/** Light whose parts change apart from each other. What each is worth the game's script says for every picture (`Light` in
+ *  packages/three/src/prepare/play.ts), and a vertex knows its share of each. */
+export interface ByLight {
+  /** The parts of the sky, in the order in which the script has them: how bright each is towards a direction, where the sky
+   *  is worth 1. All of an even sky is 1. */
+  sky: Record<string, (way: Vector3) => number>;
+  /** The groups of lamps, in the order in which the script has them: what each is worth when it has all of its power. What a
+   *  surface sends out goes with its group (`describe(mesh, { group })`), and always is there without one. There may be groups that
+   *  only bodies have: their lamps light nothing else. */
+  lamps: Record<string, Color>;
+  /** Air hides the far by the square of the distance, as three.js's FogExp2 does. */
+  squared?: boolean;
+  /** Whether it ever rains. */
+  rains?: boolean;
+}
+/** A camera that goes its way, and others that go theirs. */
+export interface Walk {
   /** Where the camera goes by itself: places of the eye in the world, y up, joined to a smooth closed line. */
   route: readonly (readonly [number, number, number])[];
   /** Metres a second; how far ahead it looks, and how much higher than the line; degrees from top to bottom. */
@@ -45,6 +60,21 @@ export interface StillApp {
    *  come in at its start and leave at its end. */
   movers?: { body: string; route: readonly (readonly [number, number, number])[]; speed: number; count?: number; open?: boolean }[];
 }
+/** A script of its own. */
+export interface Game {
+  /** Where its `Play` is the default export (packages/three/src/prepare/play.ts). Paths count from the app's file. */
+  play: string;
+  /** The bodies of the scene in the order in which the script counts them. */
+  cast?: readonly string[];
+}
+export type StillApp = (ByHours | ByLight) & (Walk | Game) & {
+  /** The picture of a surface's `map`, and what its linear colours are multiplied by. The surface's own colour times that is
+   *  what one sees: in what stands still they are one on average. Paths count from the app's file. */
+  map?(surface: string): { file: string; scale: number } | undefined;
+  /** Ground that gets wet where there is sky over it: it darkens then, and mirrors what is above it. How much of the moment's
+   *  `wetness` it takes, 0 to 1. Without this nothing does. */
+  wets?(surface: string): number;
+};
 
 /** Rings and spokes of the sky's dome: closer together near the horizon, where it changes most. */
 const RINGS = [-90, -45, -20, -8, -3, 0, 2, 4.5, 8, 13, 20, 30, 45, 65, 90], SPOKES = 48;
@@ -53,59 +83,89 @@ const STEP = 0.5;
 
 const three = ({ r, g, b }: Color) => [r, g, b], short = (v: number) => Number(v.toPrecision(6));
 
-/** All that a packer has to know, in plain numbers. */
-export function declared(app: StillApp, plan: Pick<Plan, "surfaces" | "world" | "sky" | "groups" | "bodies">) {
-  const weather = (what: "wetness" | "rain", now: Instant) => { const v = now[what] ?? 0; if (!(v >= 0 && v <= 1)) throw new Error(`${what} of ${v} at ${now.at}: it is 0 to 1`); return v; };
-  const { moments, reach, route, speed, hours, ahead = 7, lift = 0.75, fov = 49 } = app;
-  if (moments.length < 1 || moments.length > 4 || moments.some((m, i) => i && !(m.at > moments[i - 1]!.at))) throw new Error("one to four moments, in order");
-  const colours = moments.map((now) => (way: Vector3) => filmed(three(app.sky(way, now)).map((v) => v * now.exposure)));
-  // For what reflects the sky, a colour straight up, one at the horizon and how fast the one turns into the other.
+/** For what reflects a sky: a colour straight up, one at the horizon and how fast the one turns into the other. For several
+ *  skies at once, each a colour for a direction. */
+function fit(skies: ((way: Vector3) => number[])[]) {
   const heights = Array.from({ length: 40 }, (_, i) => (i + 0.5) / 40), around = (y: number) => Array.from({ length: 16 }, (_, i) => new Vector3(Math.cos((i * Math.PI) / 8) * Math.sqrt(1 - y * y), y, Math.sin((i * Math.PI) / 8) * Math.sqrt(1 - y * y)));
-  const mean = (list: number[][]) => [0, 1, 2].map((c) => list.reduce((sum, v) => sum + v[c]!, 0) / list.length), profile = colours.map((at) => heights.map((y) => mean(around(y).map(at))));
-  const fits = [1, 2, 3, 4.5, 6.5, 9, 13].map((band) => {
+  const mean = (list: number[][]) => [0, 1, 2].map((c) => list.reduce((sum, v) => sum + v[c]!, 0) / list.length), profile = skies.map((at) => heights.map((y) => mean(around(y).map(at))));
+  return [1, 2, 3, 4.5, 6.5, 9, 13].map((band) => {
     // Least squares for the two colours.
     let off = 0;
     const ends = profile.map((rows) => {
       let [aa, ab, bb] = [0, 0, 0];
       const a = [0, 0, 0], b = [0, 0, 0];
       rows.forEach((v, i) => { const h = Math.exp(-band * heights[i]!), z = 1 - h; aa += h * h; ab += h * z; bb += z * z; v.forEach((c, k) => { a[k]! += h * c; b[k]! += z * c; }); });
-      const det = aa * bb - ab * ab, horizon = a.map((v, k) => (v * bb - b[k]! * ab) / det), zenith = b.map((v, k) => (v * aa - a[k]! * ab) / det);
-      rows.forEach((v, i) => { const h = Math.exp(-band * heights[i]!); v.forEach((c, k) => { off += (horizon[k]! * h + zenith[k]! * (1 - h) - c) ** 2; }); });
-      return { zenith: zenith.map((v) => Math.min(1, Math.max(0, v))), horizon: horizon.map((v) => Math.min(1, Math.max(0, v))) };
+      const det = aa * bb - ab * ab, horizon = a.map((v, k) => (v * bb - b[k]! * ab) / det), zenith = b.map((v, k) => (v * aa - a[k]! * ab) / det), most = Math.max(1e-6, ...rows.flat());
+      rows.forEach((v, i) => { const h = Math.exp(-band * heights[i]!); v.forEach((c, k) => { off += ((horizon[k]! * h + zenith[k]! * (1 - h) - c) / most) ** 2; }); });
+      return { zenith: zenith.map((v) => Math.max(0, v)), horizon: horizon.map((v) => Math.max(0, v)) };
     });
     return { band, off, ends };
   }).sort((a, b) => a.off - b.off)[0]!;
-  const path = (route: StillApp["route"], closed: boolean) => {
-    const line = new CatmullRomCurve3(route.map((p) => new Vector3(...p)), closed, "centripetal"), long = line.getLength(), steps = Math.max(1, Math.round(long / STEP)), at = new Vector3();
-    return { step: long / steps, route: Array.from({ length: closed ? steps : steps + 1 }, (_, i) => { line.getPointAt(i / steps, at); return [at.x, at.y, at.z].map(short); }) };
-  };
-  // Of what stands and what moves: both can send out light.
-  const looks = new Map([...plan.surfaces, ...(plan.bodies ?? []).flatMap(({ parts }) => parts)].map(({ key, look }) => [key, look])), keys = [...looks.keys()];
+}
+/** What of the dome is seen, by ring and spoke. */
+const dome = <V>(of: (way: Vector3) => V) => ({ rings: RINGS, spokes: SPOKES, colours: RINGS.map((degrees) => Array.from({ length: SPOKES }, (_, i) => {
+  const a = (i * 2 * Math.PI) / SPOKES, e = (degrees * Math.PI) / 180;
+  return of(new Vector3(Math.cos(a) * Math.cos(e), Math.sin(e), Math.sin(a) * Math.cos(e)));
+})) });
+type Asked = Pick<Plan, "surfaces" | "world" | "sky" | "groups" | "bodies" | "suns">;
+/** What it says of its light. `values`: the names of what is worth something, parts of the sky and then groups of lamps. The sun
+ *  comes after them. */
+function byHours(app: ByHours, plan: Asked, keys: string[]) {
+  const weather = (what: "wetness" | "rain", now: Instant) => { const v = now[what] ?? 0; if (!(v >= 0 && v <= 1)) throw new Error(`${what} of ${v} at ${now.at}: it is 0 to 1`); return v; };
+  const { moments, reach } = app;
+  if (moments.length < 1 || moments.length > 4 || moments.some((m, i) => i && !(m.at > moments[i - 1]!.at))) throw new Error("one to four moments, in order");
+  const colours = moments.map((now) => (way: Vector3) => filmed(three(app.sky(way, now)).map((v) => v * now.exposure))), { band, ends } = fit(colours);
   return {
-    film: FILM, reach, speed, ahead, lift, fov, hours, band: fits.band,
+    light: { moments: moments.length } as Lit, values: { sky: plan.sky, lamps: plan.groups }, reach, band, rains: moments.some((now) => now.rain),
     moments: moments.map((now, i) => {
       for (const [names, given] of [[plan.sky, now.sky], [plan.groups, now.lamps ?? {}]] as const) for (const name of names) if (!given[name]) throw new Error(`nothing is said of ${name} at ${now.at}`);
       return {
         at: now.at, exposure: now.exposure, wetness: weather("wetness", now), rain: weather("rain", now), sun: three(now.sun), sky: Object.fromEntries(plan.sky.map((name) => [name, three(now.sky[name]!)])), lamps: Object.fromEntries(plan.groups.map((name) => [name, three(now.lamps![name]!)])),
-        haze: filmed(three(app.haze(now)).map((v) => v * now.exposure)), ...fits.ends[i]!,
+        haze: filmed(three(app.haze(now)).map((v) => v * now.exposure)), zenith: ends[i]!.zenith.map((v) => Math.min(1, v)), horizon: ends[i]!.horizon.map((v) => Math.min(1, v)),
         glow: Object.fromEntries(keys.map((key) => [key, app.glow?.(key, now) ?? 1])),
       };
     }),
-    dome: {
-      rings: RINGS, spokes: SPOKES,
-      /** By ring and spoke, a colour of the display for each moment. */
-      colours: RINGS.map((degrees) => Array.from({ length: SPOKES }, (_, i) => {
-        const a = (i * 2 * Math.PI) / SPOKES, e = (degrees * Math.PI) / 180;
-        return colours.map((of) => of(new Vector3(Math.cos(a) * Math.cos(e), Math.sin(e), Math.sin(a) * Math.cos(e))).map(short));
-      })),
-    },
+    /** A colour of the display for each moment. */
+    dome: dome((way) => colours.map((of) => of(way).map(short))),
+  };
+}
+function byLight(app: ByLight, plan: Asked) {
+  const sky = Object.keys(app.sky), lamps = Object.keys(app.lamps), sends = ({ look, lamps }: { look: Look; lamps?: string }) => (look.opacity === 1 && look.intensity * Math.max(...look.emissive) > 0 ? [lamps ?? ""] : []);
+  for (const [names, given] of [[plan.sky, sky], [plan.groups, lamps]] as const) for (const name of names) if (!given.includes(name)) throw new Error(`nothing is said of ${name}`);
+  const parts = (plan.bodies ?? []).flatMap((body) => body.parts), of = (names: string[]) => [...new Set(names)].sort(), standing = of(plan.surfaces.flatMap(sends)), moving = of(parts.flatMap(sends));
+  for (const name of [...standing, ...moving]) if (name && !lamps.includes(name)) throw new Error(`nothing is said of ${name}`);
+  if (moving.length > 4) throw new Error(`bodies have lamps of ${moving.length} groups: up to four`);
+  if (sky.length > 4) throw new Error(`${sky.length} parts of the sky: up to four`);
+  const at = (group: string) => (group ? sky.length + lamps.indexOf(group) : sky.length + lamps.length + 1), seen = Object.values(app.sky), { band, ends } = fit(seen.map((of) => (way) => { const v = of(way); return [v, v, v]; }));
+  /** What a vertex has a share of: `of` is its place among the values, `sun` that of the sun on its path. After all others there
+   *  is what always is worth 1. A group that lights nothing that stands may light up a surface. */
+  const lights = [...plan.sky.map((name) => ({ of: sky.indexOf(name) })), ...plan.groups.map((name) => ({ of: at(name) })), ...plan.suns.map((_, sun) => ({ of: sky.length + lamps.length, sun })), ...standing.filter((name) => !plan.groups.includes(name)).map((name) => ({ of: at(name) }))];
+  return {
+    light: { shares: lights.length, ...(app.squared && { squared: true }) } as Lit, values: { sky, lamps }, lights, band, rains: !!app.rains,
+    lamps: Object.fromEntries(lamps.map((name) => [name, three(app.lamps[name]!)])), switches: moving, ends: ends.map(({ zenith, horizon }) => [zenith[0]!, horizon[0]!]),
+    /** How bright each part of the sky is. */
+    dome: dome((way) => seen.map((of) => short(of(way)))),
+  };
+}
+/** All that a packer has to know, in plain numbers. */
+export function declared(app: StillApp, plan: Asked) {
+  const bodies = plan.bodies ?? [], names = bodies.map(({ name }) => name), known = (name: string) => { if (!names.includes(name)) throw new Error(`the scene has no body ${name}`); return name; };
+  // Of what stands and what moves: both can send out light.
+  const looks = new Map([...plan.surfaces, ...bodies.flatMap(({ parts }) => parts)].map(({ key, look }) => [key, look])), keys = [...looks.keys()];
+  const path = (route: Walk["route"], closed: boolean) => {
+    const line = new CatmullRomCurve3(route.map((p) => new Vector3(...p)), closed, "centripetal"), long = line.getLength(), steps = Math.max(1, Math.round(long / STEP)), at = new Vector3();
+    return { step: long / steps, route: Array.from({ length: closed ? steps : steps + 1 }, (_, i) => { line.getPointAt(i / steps, at); return [at.x, at.y, at.z].map(short); }) };
+  };
+  const walk = ({ route, speed, hours, ahead = 7, lift = 0.75, fov = 49, movers = [] }: Walk) => ({
+    speed, ahead, lift, fov, hours, ...path(route, true),
+    movers: movers.map(({ body, route, speed, count = 1, open = false }) => ({ body: known(body), speed, count, open, ...path(route, !open) })),
+  });
+  if (!("moments" in app) && !("play" in app)) throw new Error("light that does not go by the hour needs a script that says what it is worth: `play`");
+  return {
+    film: FILM, ...("moments" in app ? byHours(app, plan, keys) : byLight(app, plan)),
     maps: Object.fromEntries(keys.flatMap((key) => { const map = app.map?.(key); return map ? [[key, { ...map, flipY: looks.get(key)?.flipY ?? true }]] : []; })),
     wets: Object.fromEntries(plan.surfaces.flatMap(({ key }) => { const share = Math.min(1, app.wets?.(key) ?? 0); return share > 0 ? [[key, share]] : []; })),
-    ...path(route, true),
-    movers: (app.movers ?? []).map(({ body, route, speed, count = 1, open = false }) => {
-      if (!plan.bodies?.some(({ name }) => name === body)) throw new Error(`the scene has no body ${body}`);
-      return { body, speed, count, open, ...path(route, !open) };
-    }),
+    ...("play" in app ? { play: app.play, cast: (app.cast ?? []).map(known) } : { walk: walk(app), cast: names }),
     /** From the world to the coordinates of the file, by columns. */
     inside: new Matrix4().fromArray(plan.world).invert().toArray(),
   };
@@ -115,8 +175,9 @@ if (import.meta.main) {
   const [path, scene, out] = process.argv.slice(2);
   if (!out) throw new Error("declare.ts <app.ts> <prepared scene, without its ending> <out>");
   const app = (await import(pathToFileURL(resolve(path!)).href)).default as StillApp, plan = JSON.parse(readFileSync(`${scene}.json`, "utf8")) as Plan;
-  const made = declared(app, plan), from = dirname(resolve(path!));
+  const made = declared(app, plan), from = (file: string) => resolve(dirname(resolve(path!)), file);
   mkdirSync(out, { recursive: true });
-  writeFileSync(join(out, "app.json"), JSON.stringify({ ...made, maps: Object.fromEntries(Object.entries(made.maps).map(([key, map]) => [key, { ...map, file: resolve(from, map.file) }])) }));
-  console.log(`${made.moments.length} moments, ${Object.keys(made.maps).length} maps, a walk of ${(made.route.length * made.step).toFixed(0)} m; the sky fits exp(-${made.band} y)`);
+  writeFileSync(join(out, "app.json"), JSON.stringify({ ...made, ...("play" in made && { play: from(made.play!) }), maps: Object.fromEntries(Object.entries(made.maps).map(([key, map]) => [key, { ...map, file: from(map.file) }])) }));
+  const light = "moments" in made.light ? `${made.light.moments} moments` : `${made.light.shares} lights`;
+  console.log(`${light}, ${Object.keys(made.maps).length} maps, ${"walk" in made && made.walk ? `a walk of ${(made.walk.route.length * made.walk.step).toFixed(0)} m` : "a script of its own"}; the sky fits exp(-${made.band} y)`);
 }

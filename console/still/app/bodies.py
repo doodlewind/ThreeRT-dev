@@ -1,5 +1,5 @@
 """What moves about in a prepared scene (packages/three/src/prepare/body.ts), for every console: its vertices with a look that
-still needs a light, and the light over the ground for the script, at the moments that the app declared.
+still needs a light, and the light over the ground for the script.
 
 A model is one body in one pose: "2.5" is the sixth pose of the third body. Its meshes are itself, drawn by the program `body` of
 materials.ts, or by `mappedbody:<surface>` with the map of that, its panes, drawn by `glass`, and what it keeps from the ground,
@@ -12,6 +12,7 @@ from typing import NamedTuple
 
 import numpy as np
 
+import lights
 import pack
 import share
 
@@ -57,7 +58,12 @@ def look(scene, baked, part):
         # One that shines has the colour of that.
         own = own * sent / sent.max()
     # A pane sends nothing out, and has how much it hides there.
-    sends = [of["opacity"] * GLOW] if of["opacity"] < 1 else [sent.max() * now["glow"].get(part["key"], 1) * now["exposure"] for now in baked.app["moments"]]
+    if of["opacity"] < 1:
+        sends = [of["opacity"] * GLOW]
+    elif baked.lights:
+        sends = [sent.max() * (name == part.get("lamps", "")) for name in baked.app["switches"]]
+    else:
+        sends = [sent.max() * now["glow"].get(part["key"], 1) * now["exposure"] for now in baked.moments]
     count = len(own)
     shine = np.clip(1 - of["roughness"] / MIRROR, 0, 1)
     return (np.column_stack([np.sqrt((own * (1 - metal + 0.42 * metal)).clip(0, 1)), open_ / 255]),
@@ -114,10 +120,6 @@ def blends(material):
     return material in ("glass", "shade", "rain")
 
 
-def rains(app):
-    return any(m["rain"] for m in app["moments"])
-
-
 def rain(layout, order):
     """A block of rain, twice as high as it takes to repeat, for the script to let it fall: for each streak its two ends, each
     twice. materials.ts gives it a width."""
@@ -154,7 +156,7 @@ def bodies(scene, baked, layouts, order="<"):
         low, high = np.array(body["box"][:3]), np.array(body["box"][3:])
         for pose, meshes in enumerate(zip(*shapes)):
             out.append(Model(f"{number}.{pose}", (low + high) / 2, float(np.linalg.norm(high - low) / 2), body["levels"], list(meshes)))
-    return [*out, rain(layouts["rain"], order)] if rains(baked.app) else out
+    return [*out, rain(layouts["rain"], order)] if baked.app["rains"] else out
 
 
 def shape(scene, baked, body, material, parts, layouts, order):
@@ -208,44 +210,40 @@ def write(path, models):
 
 
 def light(scene, baked):
-    """What a white surface over each square of the ground sends back at each moment, facing +x, -x, +y, -y, +z and -z in the
-    world, how much of the sun is seen from there and how open the sky is over it [squares, moments, 20]. The first 18 may be
-    more than one."""
-    air, plan = scene.plan["air"], scene.plan
+    """What a white surface over each square of the ground gets, facing +x, -x, +y, -y, +z and -z in the world, of each of
+    `lights.airs`; how much of the sun is seen from there at each of its places; and how open the sky is over it. One after the
+    other for each square."""
+    air, plan, some = scene.plan["air"], scene.plan, lights.airs(scene.plan, baked.app)
     if not air.get("suns", 0) and plan["suns"]:
         raise SystemExit("the light in the air is of an earlier tool: prepare the scene again")
     (wide, deep), kinds, lamps, suns = air["size"], air["channels"], np.array(plan["lamps"], "f8").reshape(-1, 6), len(plan["suns"])
     data = scene.array(air["data"], FACES * len(kinds) + len(lamps) + suns)
     got = (data[:, : FACES * len(kinds)] / 255.0).reshape(-1, FACES, len(kinds)) ** 2 * [c["full"] for c in kinds]
-    moments, out = baked.app["moments"], np.zeros((wide * deep, len(baked.app["moments"]), 20))
+    out, sky, sent = np.zeros((wide * deep, FACES, len(some))), [c["kind"] == "sky" for c in kinds], plan.get("sent")
+    # What of the sky's light has been sent on: `coloured` of packages/three/src/prepare/still-light.ts.
+    by = np.clip(sent["sky"][0] - got[..., sky].sum(-1) * sent["sky"][1], 0, 1) if sent else 0
+    white, hue = (1.0, 1.0, 1.0), tuple(sent["colour"]) if sent else (1.0, 1.0, 1.0)
+    for i, c in enumerate(kinds):
+        of = lights.value(plan, baked.app, c), lights.sun(c)
+        if c["kind"] == "sky":
+            out[..., some.index((*of, white))] += got[..., i] * (1 - by)
+        out[..., some.index((*of, hue))] += got[..., i] * (by if c["kind"] == "sky" else 1)
     # The middle of each square, at breast height.
     x, z = air["from"][0] + (np.arange(wide) + 0.5) * air["square"], air["from"][1] + (np.arange(deep) + 0.5) * air["square"]
     ground = floor(scene, x, z)
     places = np.column_stack([np.tile(x, deep), ground + air["height"], np.repeat(z, wide)])
-    straight = np.zeros((wide * deep, FACES, len(plan["groups"])))
     for n, (lx, ly, lz, power, reach, group) in enumerate(lamps):
         way = np.array([lx, ly, lz]) - places
         far = np.linalg.norm(way, axis=1)
         window = np.clip(1 - (far / reach) ** 4, 0, None) ** 2 if reach else 1
-        sent = data[:, FACES * len(kinds) + n] / 255 * power / np.pi / np.maximum(far**2, 0.01) * window
-        way = way / np.maximum(far, 1e-6)[:, None]
+        lit = data[:, FACES * len(kinds) + n] / 255 * power / np.pi / np.maximum(far**2, 0.01) * window
+        way, of = way / np.maximum(far, 1e-6)[:, None], some.index((lights.group(baked.app, plan["groups"][int(group)]), None, white))
         for face in range(FACES):
-            straight[:, face, int(group)] += sent * np.maximum(0, way[:, face // 2] * (-1 if face % 2 else 1))
-    hours = [s["at"] for s in plan["suns"]]
-    for k, now in enumerate(moments):
-        around = baked.lit(k, got.reshape(-1, len(kinds)), kinds).reshape(-1, FACES, 3)
-        for g, name in enumerate(plan["groups"]):
-            around = around + straight[:, :, g, None] * np.array(now["lamps"][name])
-        out[:, k, :18] = (around * now["exposure"]).reshape(-1, 18)
-        out[:, k, 19] = got[:, 2, [c["kind"] == "sky" for c in kinds]].sum(1).clip(0, 1)
-        if hours:
-            path = np.interp(now["at"], hours, np.arange(suns))
-            seen = data[:, FACES * len(kinds) + len(lamps):] / 255
-            low = int(path)
-            out[:, k, 18] = seen[:, low] * (1 - path + low) + seen[:, min(low + 1, suns - 1)] * (path - low)
+            out[:, face, of] += np.nan_to_num(lit * np.maximum(0, way[:, face // 2] * (-1 if face % 2 else 1)))
+    seen, open_ = data[:, FACES * len(kinds) + len(lamps):] / 255, got[:, 2, sky].sum(1).clip(0, 1)
     # Where nobody can stand there is no light: the nearest square that has some.
     known = np.isfinite(ground) & (data.any(1))
-    return spread(out.reshape(deep, wide, -1), known.reshape(deep, wide)).reshape(wide * deep, len(moments), 20)
+    return spread(np.column_stack([out.reshape(wide * deep, -1), seen, open_]).reshape(deep, wide, -1), known.reshape(deep, wide)).reshape(wide * deep, -1)
 
 
 def floor(scene, x, z):
@@ -281,29 +279,23 @@ def numbers(order, *parts):
 
 def script(out, scene, baked, models, order):
     """models.bin: the names, as a renderer takes them. cast.bin: numbers of player.ts, in the machine's order. air.bin: the
-    light over the ground, bytes that are the roots of shares of `most`. cast.bin is there for a scene in which nothing moves too:
-    a console may still have that of another."""
-    app, plan, names = baked.app, scene.plan, [m.name for m in models]
-    air, moments, most, squares = plan.get("air"), app["moments"], 0, [1, 0, 0, 0, 0]
+    light over the ground, bytes that are the roots of shares of the most of each. cast.bin is there for a scene in which nothing
+    moves too: a console may still have that of another."""
+    app, plan, names, some = baked.app, scene.plan, [m.name for m in models], lights.airs(scene.plan, baked.app)
+    air, squares, most = plan.get("air"), [1, 0, 0, 0, 0], np.ones(len(some))
     if not names:
-        (out / "cast.bin").write_bytes(numbers(order, [0, *squares, 0, -1, 1, 1, 0]))
+        (out / "cast.bin").write_bytes(numbers(order, [0, *squares, -1, 1, 1, 0], most))
         return
     # Where a scene knows nothing of the air there is sky over everything, and only rain could move in that.
     if air:
         got, squares = light(scene, baked), [air["square"], *air["from"], *air["size"]]
-        most = max(float(got[..., :18].max()), 1e-6)
-        share_ = np.concatenate([got[..., :18] / most, got[..., 18:]], -1)
+        n = FACES * len(some)
+        most = got[:, :n].reshape(-1, len(some)).max(0).clip(1e-6)
+        share_ = np.column_stack([(got[:, :n].reshape(-1, FACES, len(some)) / most).reshape(len(got), -1), got[:, n:]])
         (out / "air.bin").write_bytes(np.rint(np.sqrt(share_.clip(0, 1)) * 255).astype("u1").tobytes())
     (out / "models.bin").write_bytes(b"\0".join(n.encode() for n in names) + b"\0\0")
-    cast = [[names.index(f"{n}.0"), b["poses"]] for n, b in enumerate(plan.get("bodies", []))]
+    bodies_ = {b["name"]: (names.index(f"{n}.0"), b["poses"]) for n, b in enumerate(plan.get("bodies", []))}
+    cast = [bodies_[name] for name in app["cast"]]
     # Rain is a node like others, but the player says where: around the eye, where the sky is open.
-    head = [len(cast), *squares, most, names.index("rain") if rains(app) else -1, CELL, HIGH, FAST]
-    suns = [[*(np.array(now["sun"]) * now["exposure"]), *towards(plan["suns"], now["at"])] for now in moments]
-    (out / "cast.bin").write_bytes(numbers(order, head, suns, cast))
-
-
-def towards(suns, at):
-    if not suns:
-        return [0, 1, 0]
-    way = [np.interp(at, [s["at"] for s in suns], [s["towards"][a] for s in suns]) for a in range(3)]
-    return np.array(way) / max(np.linalg.norm(way), 1e-6)
+    head = [len(cast), *squares, names.index("rain") if app["rains"] else -1, CELL, HIGH, FAST]
+    (out / "cast.bin").write_bytes(numbers(order, head, most, cast))

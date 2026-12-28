@@ -13,6 +13,8 @@ export type Surface = {
   /** Of each triangle: how much light it sends back, and what it sends of its own. */
   pale: Float32Array; glow: Float32Array; group: number;
   thin: boolean; importance: number; crowd: boolean; textured: boolean; meshes: string[]; look: Look;
+  /** The group of lamps that what its material sends out goes with. */
+  lamps?: string;
 };
 export type Scene = {
   surfaces: Surface[]; lamps: Lamp[]; groups: string[];
@@ -27,7 +29,7 @@ export type Scene = {
 export type Body = {
   name: string; seconds: number;
   /** `soups`: its corners in each pose. They differ in places and normals alone. */
-  surfaces: (Pick<Surface, "key" | "thin" | "importance" | "textured" | "look"> & { both: boolean })[]; soups: Float32Array[][];
+  surfaces: (Pick<Surface, "key" | "thin" | "importance" | "textured" | "look" | "lamps"> & { both: boolean })[]; soups: Float32Array[][];
 };
 
 const luminance = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -42,6 +44,8 @@ const lookOf = ({ color, emissive, emissiveIntensity = 1, roughness = 1, metalne
   // Where a map says which part of it is metal, most of it is not.
   roughness, metalness: metalnessMap ? 0 : metalness, opacity: transparent ? opacity : 1, ...(map && { map: map.name, ...(!map.flipY && { flipY: false }) }),
 });
+
+const lampsOf = ({ glow, group = glow ? "lamps" : undefined }: Facts) => (group === undefined ? {} : { lamps: group });
 
 const foot = new T.Vector3(), tip = new T.Vector3();
 /** A normal, as the bones have it now. */
@@ -118,7 +122,7 @@ export function collect(root: T.Object3D): Scene {
   if (!within) throw new Error("prepare: nothing says where a camera can be. describe(camera, { within })");
   const surfaces = [...parts].map(([key, { meshes, facts, material }]): Surface => {
     const { soup, textured } = cornersOf(meshes, inverse);
-    return { key, soup, pale: new Float32Array(), glow: new Float32Array(), group: facts.glow ? groupOf(facts.group ?? "lamps") : 0, thin: facts.thin ?? material.transparent === true, importance: facts.importance ?? 1, crowd: !!facts.crowd, textured, meshes: meshes.map((m) => m.name), look: lookOf(material) };
+    return { key, soup, pale: new Float32Array(), glow: new Float32Array(), group: facts.glow ? groupOf(facts.group ?? "lamps") : 0, thin: facts.thin ?? material.transparent === true, importance: facts.importance ?? 1, crowd: !!facts.crowd, textured, meshes: meshes.map((m) => m.name), look: lookOf(material), ...lampsOf(facts) };
   });
   const scene: Scene = { surfaces, lamps, groups, sky, suns, within, world, bodies: bodies(root) };
   // Walls get places to keep their light at, and only then each triangle its own brightness.
@@ -163,7 +167,7 @@ function bodies(root: T.Object3D): Body[] {
       const inverse = new T.Matrix4().compose(at, way, size.set(1, 1, 1)).invert();
       return list.map(([, { meshes }], i) => { const made = cornersOf(meshes, inverse); textured[i] = made.textured; return made.soup; });
     });
-    return { name, seconds, soups, surfaces: list.map(([key, { facts, material }], i) => ({ key, thin: facts.thin ?? material.transparent === true, importance: facts.importance ?? 1, textured: textured[i], both: material.side === T.DoubleSide, look: lookOf(material) })) };
+    return { name, seconds, soups, surfaces: list.map(([key, { facts, material }], i) => ({ key, thin: facts.thin ?? material.transparent === true, importance: facts.importance ?? 1, textured: textured[i], both: material.side === T.DoubleSide, look: lookOf(material), ...lampsOf(facts) })) };
   });
 }
 

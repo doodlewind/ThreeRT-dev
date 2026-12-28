@@ -3,10 +3,12 @@ import { registerHooks } from "node:module";
 import { test } from "node:test";
 import { Color, Vector3 } from "three/webgpu";
 import { filmed } from "../../../packages/three/src/prepare/still-light.ts";
-import { declared, type StillApp } from "../app/declare.ts";
-import { BUTTONS, NOWHERE, type Pad, type Picture, type Play, type World } from "../../../packages/three/src/prepare/play.ts";
+import { type ByHours, declared, type StillApp, type Walk } from "../app/declare.ts";
+import type { Look } from "../../../packages/three/src/prepare/file.ts";
+import { layouts } from "../app/materials.ts";
+import { BUTTONS, type Light, NOWHERE, type Pad, type Picture, type Play, type World } from "../../../packages/three/src/prepare/play.ts";
 
-const app: StillApp = {
+const app: ByHours & Walk & StillApp = {
   moments: [8, 12, 20].map((at, i) => ({ at, exposure: 0.5, sun: new Color(i, i, 0), sky: { all: new Color(0.2, 0.4, 0.8) }, lamps: { street: new Color(at > 18 ? 1 : 0, 0, 0) } })),
   sky: (way, { sky }) => sky.all!.clone().multiplyScalar(1 + Math.exp(-3 * Math.abs(way.y))),
   haze: ({ sky }) => sky.all!.clone(),
@@ -16,7 +18,9 @@ const app: StillApp = {
   route: [[0, 1.6, 0], [10, 1.6, 0], [10, 1.6, 10], [0, 1.6, 10]],
   speed: 2, hours: [8, 20],
 };
-const plan = { surfaces: [{ key: "wall" }, { key: "sign" }] as never, world: [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 100, 0, 5, 1], sky: ["all"], groups: ["street"] };
+const plan = { surfaces: [{ key: "wall" }, { key: "sign" }] as never, world: [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 100, 0, 5, 1], sky: ["all"], groups: ["street"], suns: [8, 20].map((at) => ({ at, towards: [1, 0, 0] as [number, number, number] })) };
+/** What an app says that goes by the hour, and that has no script. */
+const asked = (app: StillApp, of = plan) => { const made = declared(app, of); if (!("moments" in made && "walk" in made && made.walk && made.moments)) throw new Error("another kind of app"); return { ...made, ...made.walk, moments: made.moments }; };
 
 test("grey stays grey on film, and more light is brighter", () => {
   let before = -1;
@@ -28,7 +32,7 @@ test("grey stays grey on film, and more light is brighter", () => {
   }
 });
 test("an app is asked once for each moment", () => {
-  const made = declared(app, plan);
+  const made = asked(app);
   assert.deepEqual(made.moments.map((m) => m.glow), [{ wall: 1, sign: 2 }, { wall: 1, sign: 2 }, { wall: 1, sign: 2 }]);
   assert.deepEqual(Object.keys(made.maps), ["wall"]);
   assert.ok(made.band === 2 || made.band === 3, `${made.band}`);
@@ -44,10 +48,35 @@ test("weather is said for each moment, and what gets wet for each surface", () =
   // An app that says nothing has none.
   assert.deepEqual(made.moments.map(({ wetness, rain }) => [wetness, rain]), [[0, 0], [0, 0], [0, 0]]);
   assert.deepEqual(made.wets, {});
-  const rainy: StillApp = { ...app, moments: app.moments.map((m, i) => ({ ...m, wetness: i / 2, rain: i === 2 ? 0.7 : 0 })), wets: (key) => (key === "sign" ? 0.8 : 0) }, told = declared(rainy, plan);
+  const rainy: StillApp = { ...app, moments: app.moments.map((m, i) => ({ ...m, wetness: i / 2, rain: i === 2 ? 0.7 : 0 })), wets: (key) => (key === "sign" ? 0.8 : 0) }, told = asked(rainy);
   assert.deepEqual(told.moments.map(({ wetness, rain }) => [wetness, rain]), [[0, 0], [0.5, 0], [1, 0.7]]);
   assert.deepEqual(told.wets, { sign: 0.8 });
   assert.throws(() => declared({ ...app, moments: app.moments.map((m) => ({ ...m, rain: 3 })) }, plan), /rain of 3 at 8/);
+});
+
+/** An app whose lights change apart from each other, for a scene with a sign of its own switch and a car with lamps. */
+const look = (intensity = 0, opacity = 1) => ({ color: [1, 1, 1], emissive: [1, 0.5, 0.25], intensity, roughness: 1, metalness: 0, opacity }) as Look;
+const free: StillApp = {
+  sky: { low: (way) => Math.exp(-3 * Math.abs(way.y)), high: () => 1 }, lamps: { cars: new Color(4, 4, 4), signs: new Color(2, 1, 1), street: new Color(1, 0.5, 0.2) }, squared: true, rains: true, play: "game.ts", cast: ["car"],
+  wets: (key) => +(key === "wall"),
+};
+const lit = { ...plan, sky: ["high", "low"], surfaces: [{ key: "wall", look: look() }, { key: "sign", look: look(3), lamps: "signs" }, { key: "clock", look: look(1) }, { key: "pane", look: look(1, 0.5) }] as never, bodies: [{ name: "car", parts: [{ key: "lamp", look: look(9), lamps: "cars" }] }] as never };
+test("an app whose lights change apart says what a vertex has a share of", () => {
+  const made = declared(free, lit);
+  if (!("lights" in made)) throw new Error("another kind of app");
+  assert.deepEqual(made.light, { shares: 7, squared: true });
+  assert.deepEqual(made.values, { sky: ["low", "high"], lamps: ["cars", "signs", "street"] });
+  // Parts of the sky and lamps as the scene has them, both places of the sun, then what only shines itself: always, and by a switch.
+  assert.deepEqual(made.lights, [{ of: 1 }, { of: 0 }, { of: 4 }, { of: 5, sun: 0 }, { of: 5, sun: 1 }, { of: 6 }, { of: 3 }]);
+  assert.deepEqual(made.switches, ["cars"]);
+  assert.equal(made.band, 3);
+  [[0, 1], [1, 1]].forEach((ends, k) => ends.forEach((v, i) => assert.ok(Math.abs(made.ends[k]![i]! - v) < 1e-6)));
+  assert.deepEqual(["play" in made && made.play, made.cast, "walk" in made], ["game.ts", ["car"], false]);
+  assert.throws(() => declared({ ...free, lamps: { signs: new Color(), cars: new Color() } } as StillApp, lit), /street/);
+  assert.throws(() => declared({ ...free, cast: ["bus"] } as StillApp, lit), /bus/);
+  assert.throws(() => layouts({ shares: 11 }), /11 lights/);
+  // Two lights fit beside the place, so ten take no more room than eight.
+  assert.deepEqual([2, 6, 8, 10].map((n) => layouts({ shares: n }).plain.words), [4, 4, 5, 5]);
 });
 
 /** Runs the script that all consoles compile, on a host of this test's: the walk, or a game's own. */
@@ -73,22 +102,28 @@ async function walk(files: Record<string, Float32Array | Uint8Array>, play?: Pla
   hooks.deregister();
   return { sent, frame: (...n: number[]) => step!(...n) };
 }
-const made = declared(app, plan), wide = 8, deep = 8;
+const made = asked(app), wide = 8, deep = 8;
 /** A place of the world along the axes of the file. */
 const at = (p: number[]) => [0, 1, 2].map((k) => made.inside[k]! * p[0]! + made.inside[k + 4]! * p[1]! + made.inside[k + 8]! * p[2]! + made.inside[k + 12]!);
 /** The files of a scene, as dress.py writes them. `weather`: how wet it is at each moment, then how hard it rains. `movers`: a row for
- *  each kind, then their lines. */
-function scene(weather = [0, 0, 0, 0, 0, 0], high = (_x: number, _z: number) => 0.5, movers: number[] = [], lines: number[] = []) {
-  const now = made.moments, ground = Array.from({ length: wide * deep }, (_, i) => (i % wide > 6 ? NOWHERE : high(-3 + 2 * ((i % wide) + 0.5), -3 + 2 * (Math.floor(i / wide) + 0.5))));
+ *  each kind, then their lines. The air has one light, and that is white and worth 1 at every moment. */
+function scene(weather = [0, 0, 0, 0, 0, 0], high = (_x: number, _z: number) => 0.5, movers: number[] = [], lines: number[] = []): Record<string, Float32Array | Uint8Array> {
+  const now = made.moments, n = now.length, ground = Array.from({ length: wide * deep }, (_, i) => (i % wide > 6 ? NOWHERE : high(-3 + 2 * ((i % wide) + 0.5), -3 + 2 * (Math.floor(i / wide) + 0.5))));
   return {
-    "place.bin": Float32Array.from([
-      now.length, Math.log2(Math.E) / made.reach, made.band, 2, -3, -3, wide, deep,
-      ...[0, 1, 2, 3].flatMap((c) => made.inside.slice(4 * c, 4 * c + 3)), ...now.map((m) => m.at), ...now.flatMap((m) => m.haze), ...now.flatMap((m) => m.zenith), ...now.flatMap((m) => m.horizon), ...weather, ...ground,
+    "place.bin": Float32Array.from([2, -3, -3, wide, deep, ...[0, 1, 2, 3].flatMap((c) => made.inside.slice(4 * c, 4 * c + 3)), ...ground]),
+    "light.bin": Float32Array.from([
+      n, 1, 1, plan.suns.length, 0, 1, 0, made.band, 0, Math.log2(Math.E) / made.reach, ...plan.suns.flatMap(({ at, towards }) => [at, ...towards]), 0, -1, 1, 1, 1,
+      ...now.map((m) => m.at), ...now.flatMap((m, i) => [1, 1, 1, ...m.lamps.street!, 3, 2, 1, ...m.haze, ...m.zenith, ...m.horizon, weather[i]!, weather[n + i]!]),
     ]),
     "route.bin": Float32Array.from([made.route.length, made.step, made.speed, made.ahead, made.lift, made.fov, ...made.hours, now[0]!.at, now.at(-1)!.at, movers.length / 7, ...made.route.flat(), ...movers, ...lines]),
-    "cast.bin": Float32Array.from([0, 1, 0, 0, 0, 0, 0, -1, 1, 1, 0]),
+    "cast.bin": Float32Array.from([0, 1, 0, 0, 0, 0, -1, 1, 1, 0, 1]),
   };
 }
+/** Close to all of these. */
+const near = (got: ArrayLike<number>, want: number[], what: string, by = 1e-3) => want.forEach((v, k) => assert.ok(Math.abs(got[k]! - v) < by, `${what}: ${Array.from(got)}, not ${want}`));
+const root = (v: number) => Math.round(255 * Math.sqrt(v));
+/** A square of the air: what faces +x, -x, +y, -y, +z and -z gets of its light, how much of the sun is seen, and of the sky. */
+const square = (faces: number[], sun: number, sky: number) => [...faces, ...plan.suns.map(() => sun), sky].map(root);
 test("the walk follows its route, and a stick takes over", async () => {
   const { sent, frame } = await walk(scene()), view = () => sent.get(1) as Float32Array, params = () => sent.get(2) as Float32Array;
   assert.equal(new TextDecoder().decode(sent.get(0)!), "p_moments\0p_haze\0p_zenith\0p_horizon\0p_up\0p_air\0p_band\0p_sun\0p_water\0p_east\0p_south\0\0");
@@ -120,13 +155,11 @@ test("what moves goes along its line, in the light of where it is", async () => 
   const line = Array.from({ length: 21 }, (_, i) => [2 * i, 0, 4]), most = 2;
   const files = scene(undefined, undefined, [0, 0, 2, 4, 2, line.length, 1, 1, 1.5, 1, 0, 1, 2, 1], [...line.flat(), 10, 0, 0, 10, 0, 1]);
   // Two bodies: the car is model 0, the walker 1 to 3.
-  const cast = Float32Array.from([2, 20, 0, 0, 2, 1, most, -1, 5, 8, 9, ...app.moments.flatMap(() => [3, 2, 1, 1, 0, 0]), 0, 1, 1, 3]);
-  const root = (v: number) => Math.round(255 * Math.sqrt(v)), square = (up: number, sun: number) => [...Array(6).fill(0), ...Array(3).fill(root(up / most)), ...Array(9).fill(0), root(sun), root(1)];
-  const air = Uint8Array.from([square(2, 0), square(1, 1)].flatMap((s) => app.moments.flatMap(() => s)));
+  const cast = Float32Array.from([2, 20, 0, 0, 2, 1, -1, 5, 8, 9, most, 0, 1, 1, 3]);
+  const air = Uint8Array.from([[2, 0], [1, 1]].flatMap(([up, sun]) => square([0, 0, up! / most, 0, 0, 0], sun!, 1)));
   const { sent, frame } = await walk({ ...files, "cast.bin": cast, "air.bin": air, "models.bin": new TextEncoder().encode("0.0\x001.0\x001.1\x001.2\0\0") });
   assert.equal(new TextDecoder().decode(sent.get(6)!), "0.0\x001.0\x001.1\x001.2\0\0");
   const node = (n: number) => (sent.get(4) as Float32Array).subarray(32 * n, 32 * n + 32);
-  const near = (got: ArrayLike<number>, want: number[], what: string, by = 1e-3) => want.forEach((v, k) => assert.ok(Math.abs(got[k]! - v) < by, `${what}: ${Array.from(got)}, not ${want}`));
   const place = (n: number) => [node(n)[7]!, node(n)[11]!, node(n)[15]!];
   frame(0, 0, 0, 0, 0, 0);
   assert.equal((sent.get(4) as Float32Array).length, 3 * 32);
@@ -182,9 +215,8 @@ test("wet ground mirrors in the plane that it has before the eye", async () => {
 });
 test("rain falls around the eye, and not under a roof", async () => {
   // Sky over the west of x = 0 alone, in squares of 20 m: between their middles, a fifth of it is there up to x = 6; model 0 is the rain, in blocks of 5 m that repeat every 8.
-  const root = (v: number) => Math.round(255 * Math.sqrt(v)), square = (sky: number) => [...Array(18).fill(root(0.5)), 0, root(sky)];
-  const files = { "cast.bin": Float32Array.from([0, 20, -20, -20, 4, 2, 1, 0, 5, 8, 9, ...app.moments.flatMap(() => [0, 0, 0, 0, 1, 0])]), "models.bin": new TextEncoder().encode("rain\0\0") };
-  const over = (sky: number[]) => Uint8Array.from([0, 1].flatMap(() => sky.flatMap((s) => app.moments.flatMap(() => square(s)))));
+  const files = { "cast.bin": Float32Array.from([0, 20, -20, -20, 4, 2, 0, 5, 8, 9, 1]), "models.bin": new TextEncoder().encode("rain\0\0") };
+  const over = (sky: number[]) => Uint8Array.from([0, 1].flatMap(() => sky.flatMap((s) => square(Array(6).fill(0.5), 0, s))));
   const { sent, frame } = await walk({ ...scene([0, 0, 0, 0.5, 0.5, 0.5]), ...files, "air.bin": over([1, 0, 0, 0]) });
   const nodes = () => Array.from({ length: 16 }, (_, n) => (sent.get(4) as Float32Array).slice(32 * n, 32 * n + 32));
   /** Where a node is in the world: the file has the world's z as its y, turned round (`plan.world`). */
@@ -223,7 +255,7 @@ test("a game brings its own script: where the eye is, what stands where, and wha
     { body: 0, hidden: false, x: 1, y: 2, z: 3, yaw: Math.PI / 2, pitch: 0.3, roll: 0.4, phase: 0 },
   ] };
   let world!: World;
-  const pads: Pad[] = [], cast = Float32Array.from([2, 1, 0, 0, 0, 0, 1, -1, 1, 1, 0, ...app.moments.flatMap(() => [0, 0, 0, 0, 1, 0]), 0, 1, 1, 3]);
+  const pads: Pad[] = [], cast = Float32Array.from([2, 1, 0, 0, 0, 0, -1, 1, 1, 0, 1, 0, 1, 1, 3]);
   const { sent, frame } = await walk({ ...scene(undefined, (x, z) => x + 10 * z), "cast.bin": cast, "models.bin": new TextEncoder().encode("0.0\x001.0\x001.1\x001.2\0\0") }, (its) => {
     world = its;
     return { picture, advance: (_seconds, pad) => { pads.push(structuredClone(pad)); } };
@@ -232,7 +264,6 @@ test("a game brings its own script: where the eye is, what stands where, and wha
   frame(1 / 30, 0x4000, 0, 0, 0, 0);
   assert.deepEqual(pads[0], { move: { x: 0.1, y: -0.2 }, look: { x: 0.3, y: -0.4 }, held: (1 << BUTTONS.south) | (1 << BUTTONS.right), pressed: (1 << BUTTONS.south) | (1 << BUTTONS.right) });
   assert.deepEqual([pads[1]!.held, pads[1]!.pressed], [1 << BUTTONS.south, 0]);
-  const near = (got: ArrayLike<number>, want: number[], what: string) => want.forEach((v, k) => assert.ok(Math.abs(got[k]! - v) < 1e-5, `${what}: ${Array.from(got)}, not ${want}`));
   const view = sent.get(1) as Float32Array, params = sent.get(2) as Float32Array, away = at([0, 0, 0]), along = (p: number[]) => at(p).map((v, k) => v - away[k]!);
   near(view.subarray(9, 12), at([2, 3, 4]), "the eye");
   near(view.subarray(6, 9), along([0, 0, 1]), "it looks along z");
@@ -252,4 +283,32 @@ test("a game brings its own script: where the eye is, what stands where, and wha
   assert.ok(Math.abs(world.floor(4, 5) - 54) < 1e-3);
   assert.equal(world.floor(11.5, 5), NOWHERE);
   assert.deepEqual([world.inside(9, 5, 1), world.inside(10.5, 5, 1), world.inside(10.5, 5, 0.2)], [true, false, true]);
+});
+test("a game says what its lights are worth", async () => {
+  // A part of the sky, two groups of lamps, and a sun that goes from +x to +z between 8 and 20. A vertex has shares of the sky,
+  // the second lamps, the sun at both places, and what always shines: five lights. The air has the sky and the first lamps.
+  const sun = [[8, 1, 0, 0], [20, 0, 0, 1]], lights = [[0, -1, 2], [2, -1, 3], [3, 0, 1], [3, 1, 1], [4, -1, 5]], airs = [[0, -1, 1, 1, 1], [1, -1, 1, 0.5, 0]];
+  const files = {
+    ...scene(), "light.bin": Float32Array.from([0, 1, 2, 2, lights.length, airs.length, 1, 3, 1, 0, ...sun.flat(), ...airs.flat(), 1, 1 / 4, ...lights.flatMap(([of, at, full]) => [of!, at!, full!, full!, full!]), 8, 0.5, 6]),
+    // In the air half of the sky from above, and a tenth of what the lamps can send there, which is 10, from +x.
+    "cast.bin": Float32Array.from([1, 20, 0, 0, 1, 1, -1, 1, 1, 0, 1, 10, 0, 1]), "models.bin": new TextEncoder().encode("0.0\0\0"),
+    "air.bin": Uint8Array.from([0, 0.1, 0, 0, 0.5, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0.5].map(root)),
+  };
+  const light: Light = { exposure: 0.5, towards: { x: 0, y: 1, z: 0 }, sun: { r: 8, g: 6, b: 4 }, sky: [{ r: 0.2, g: 0.4, b: 0.6 }], lamps: [{ r: 2, g: 2, b: 2 }, { r: 1, g: 0.5, b: 0 }], haze: { r: 1, g: 1, b: 1 }, reach: 50, wetness: 0.4, rain: 0 };
+  const picture: Picture = { eye: { x: 2, y: 3, z: 4 }, yaw: 0, pitch: 0, fov: 60, at: 11, light, shown: [{ body: 0, hidden: false, x: 1, y: 2, z: 3, yaw: 0, pitch: 0, roll: 0, phase: 0 }] };
+  const { sent, frame } = await walk(files, () => ({ picture, advance() {} }));
+  frame(1 / 30, 0, 0, 0, 0, 0);
+  const names = new TextDecoder().decode(sent.get(0)!).split("\0"), row = (name: string) => (sent.get(2) as Float32Array).subarray(4 * names.indexOf(`p_${name}`), 4 * names.indexOf(`p_${name}`) + 4);
+  // By rows of red, green and blue: a quarter of the way the sun counts three quarters for its first place.
+  near(row("worth0"), [0.2, 1.5, 3, 1], "red"); near(row("worth1"), [0.4, 0.75, 2.25, 0.75], "green"); near(row("worth2"), [0.6, 0, 1.5, 0.5], "blue");
+  near(row("worth3"), [2.5, 0, 0, 0], "what always shines");
+  near(row("moments"), [0.25, 0, 0, 0], "the car's lamps have half of their power");
+  near(row("part0"), [0.8, 0, 0, 0], "the sky itself"); near(row("part2"), [2.4, 0, 0, 0], "the sky itself");
+  near(row("haze"), filmed([0.5, 0.5, 0.5]), "haze"); near(row("zenith"), filmed([0.05, 0.1, 0.15]), "zenith"); near(row("horizon"), filmed([0.6, 1.2, 1.8]), "horizon");
+  near(row("air"), [Math.LOG2E / 2500], "air", 1e-7); near(row("wetness"), [0.4], "wetness"); near(row("sun"), [4, 3, 2], "the sun's own light");
+  assert.ok((sent.get(1) as Float32Array)[29]! > 0, "wet ground mirrors");
+  const node = sent.get(4) as Float32Array;
+  // It looks along x: the lamps are before it. Red has all of them, and blue none.
+  near(node.subarray(16, 20), [0, 0.05 / 2, 1 / 2, (0.05 + 1) / 6], "red light", 0.01); near(node.subarray(24, 28), [0, 0.15 / 2, 0, 0.15 / 6], "blue light", 0.01);
+  near(node.subarray(28, 32), [0, 0.75, 0, 0.5], "three quarters of the sun from above, half of the sky", 0.01);
 });
