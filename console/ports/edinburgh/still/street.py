@@ -171,7 +171,7 @@ if __name__ == "__main__":
         # <views.json> <radians> <half the picture's width at a metre> <height> <triangles: dry, wet, mirror>
         views(scene, street, rest[0], float(rest[1]), [float(v) for v in rest[2:4]], [int(v) for v in rest[4:7]])
     elif task == "pack":
-        # <layout.json> <out> <what look found> <vertices of a block> [bytes of a portion, if there is no room for all of it]
-        shown, portion = share.Shown(rest[2], scene), int(rest[4]) if rest[4:] else None
+        # <layout.json> <out> <what look found> <vertices of a block> [bytes of a portion, if there is no room for all of it, and of what there is]
+        shown, (portion, memory) = share.Shown(rest[2], scene), [*map(int, rest[4:]), None, None][:2]
         limits = share.Limits(vertices=int(rest[3]), levels=portion is not None)
-        pack.write(rest[1], scene, street, json.loads(Path(rest[0]).read_text()), limits, shown, whole=portion is None, portion=portion)
+        pack.write(rest[1], scene, street, json.loads(Path(rest[0]).read_text()), limits, shown, whole=portion is None, portion=portion, memory=memory)

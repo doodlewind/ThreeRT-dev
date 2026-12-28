@@ -53,13 +53,27 @@ state = {}
 
 
 def shape(job):
-    """One block: its vertices in the order they are used, and its runs, those of one level next to each other. The
-    triangles that show from somewhere are first in each."""
+    """The blocks of a job: one, or more if a run alone has too many vertices for a block."""
     surface, lamps, members = job
     g = state["surfaces"][surface]
-    v, dress, layout, shown = g["v"], state["dress"], own(state["layout"], g["material"]), state["shown"]
     members = sorted(members, key=lambda r: (-state["error"][g["into"][r]] if g["into"][r] >= 0 else -np.inf, r))
-    parts = [(r, rows) for r in members for rows in share.split(g["runs"][r], v["position"], state["limits"])]
+    blocks, have = [[]], np.zeros(0, "i8")
+    for r in members:
+        for rows in share.split(g["runs"][r], g["v"]["position"], state["limits"]):
+            more = np.union1d(have, g["runs"][r][rows])
+            if blocks[-1] and len(more) > state["limits"].vertices:
+                blocks.append([])
+                more = np.unique(g["runs"][r][rows])
+            blocks[-1].append((r, rows))
+            have = more
+    return [b for parts in blocks if (b := block(surface, lamps, parts))]
+
+
+def block(surface, lamps, parts):
+    """Its vertices in the order they are used, and its runs, those of one level next to each other. The triangles that
+    show from somewhere are first in each."""
+    g = state["surfaces"][surface]
+    v, dress, layout, shown = g["v"], state["dress"], own(state["layout"], g["material"]), state["shown"]
     ids, back = np.unique(np.concatenate([g["runs"][r][rows].ravel() for r, rows in parts]), return_inverse=True)
     q, unit, origin = share.places(v["position"][ids])
     columns = dress.columns(g["record"], {k: a[ids] for k, a in v.items()}, lamps)
@@ -128,10 +142,11 @@ def around(surfaces, job, error):
     return min(int(np.floor(np.log2(max(into, 1e-3)))) if np.isfinite(into) else 99, 99), middle
 
 
-def write(name, scene, dress, layout, limits=share.Limits(vertices=32768), shown=None, whole=True, portion=None, workers=10, log=print):
+def write(name, scene, dress, layout, limits=share.Limits(vertices=32768), shown=None, whole=True, portion=None, memory=None, workers=10, log=print):
     """Writes the files next to each other. Returns what they hold. `shown` says which triangles show from each place
     (share.Shown): there is a list for each then. Without `whole`, what shows from none is left out: only
-    for devices whose cameras never leave the places. `portion`: bytes to read at once."""
+    for devices whose cameras never leave the places. `portion`: bytes to read at once, and `memory`: bytes of vertices that
+    the device keeps, which have to do for every place."""
     surfaces, jobs, groups, links = share.gather(scene, dress, limits)
     state.update(surfaces=surfaces, dress=dress, layout=layout, limits=limits, error=groups[:, 6], shown=shown, used=shown and shown.used(), whole=whole)
     materials = sorted({g["material"] for g in surfaces})
@@ -144,9 +159,10 @@ def write(name, scene, dress, layout, limits=share.Limits(vertices=32768), shown
         jobs = [jobs[n] for n in np.lexsort((near, [level for level, _ in places]))]
     files, blocks, runs, of, orders = [], [], bytearray(), [], []
     # Of the file or portion that is being filled: its vertices, and its indices with their blocks.
-    now, held = [bytearray(), bytearray()], []
+    now, held, slot = [bytearray(), bytearray()], [], [0]
 
     def close():
+        slot[0] = max(slot[0], len(now[0]) + 4095 & ~4095)
         for block, at in held:
             blocks[block][-2] = len(now[0]) + at if portion else at
         files.append(bytes(now[0] + now[1]))
@@ -155,9 +171,7 @@ def write(name, scene, dress, layout, limits=share.Limits(vertices=32768), shown
     room = min(portion or PART, PART)
     total = dict(vertices=0, triangles=0, blocks=0, runs=0)
     with mp.get_context("fork").Pool(workers) as pool:
-        for made in pool.imap(shape, jobs, chunksize=4):
-            if made is None:
-                continue
+        for made in (block for blocks in pool.imap(shape, jobs, chunksize=4) for block in blocks):
             n, unit, origin, count, raw, indices, lists = made
             g = surfaces[n]
             raw += bytes(-len(raw) % 16)
@@ -218,7 +232,11 @@ def write(name, scene, dress, layout, limits=share.Limits(vertices=32768), shown
         block, size = np.frombuffer(bytes(runs), "<u4").reshape(-1, 13)[:, 2], np.array([len(f) for f in files])
         part = np.array([b[5] for b in blocks])[block]
         read = [np.frombuffer(told[file], "<u4", count, at) for file, at, count, _, _ in lists]
-        total.update(portions=int(size.max()), needs=[int(max((size[np.unique(part[r])].sum() for r in read[k:: len(views)]), default=0)) for k in range(len(views))])
+        # A device keeps the vertices of each in a slot, all as large as the largest.
+        slots = max((len(np.unique(part[np.concatenate(read[n: n + len(views)])])) for n in range(0, len(read), len(views))), default=0)
+        if memory and slots * slot[0] > memory:
+            raise ValueError(f"one place needs {slots} portions of up to {slot[0]} bytes, and the device keeps {memory} bytes")
+        total.update(portions=int(size.max()), slot=slot[0], slots=slots, needs=[int(max((size[np.unique(part[r])].sum() for r in read[k:: len(views)]), default=0)) for k in range(len(views))])
         files = [b"".join(f + bytes(-len(f) % 4096) for f in files)]
     for between, some in (("", files), ("-lists", told if shown else [])):
         for k, data in enumerate(some):
