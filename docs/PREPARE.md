@@ -22,12 +22,12 @@ drawing in the app (`@threert/three/still`).
 Two scenes that have nothing in common, an old street of stone and a modern city block, from the same tool and without a
 line about either in this repository:
 
-| Device | Old street of stone | Modern city block |
-| --- | --- | --- |
-| Android phone, three.js on WebGPU | runs | runs |
-| PlayStation 3 | 30 fps, 1297 pixels wide on average over a guided walk of 150 s; made by hand for this console alone: 1238 | 30 fps, 1440 × 808 |
-| PlayStation Vita, 960 × 544 | 59.0 fps on average over a guided walk, 50 at least; made by hand: 51.6 and 40. Fast turns on a wet street: 54.7 and 46; by hand 48.3 and 41 | 60 fps: none of 5160 frames of the walk came late |
-| VideoCore IV (CardputerZero), 1280 × 720 | 29.6 fps on average over the guided walk, with 42,000 triangles a picture. In the software model of its GPU 9.2 ms a picture, made by hand 8.7 | only in the software model so far: 2.8 to 3.3 ms |
+| Device | Old street of stone | Modern city block | The same block, from dry to heavy rain |
+| --- | --- | --- | --- |
+| Android phone, three.js on WebGPU | runs | runs | not yet |
+| PlayStation 3 | 30 fps, 1297 pixels wide on average over a guided walk of 150 s; made by hand for this console alone: 1238 | 30 fps, 1440 × 808 | 30 fps, with 11 to 27 ms of the RSX |
+| PlayStation Vita, 960 × 544 | 59.0 fps on average over a guided walk, 50 at least; made by hand: 51.6 and 40. Fast turns on a wet street: 54.7 and 46; by hand 48.3 and 41 | 60 fps: none of 5160 frames of the walk came late | 60 fps: 3 of 11,400 frames came late |
+| VideoCore IV (CardputerZero), 1280 × 720 | 30 fps over the first minute of the guided walk, five pictures late, with 35,000 to 78,000 triangles a picture. In the software model of its GPU 9.2 ms a picture, made by hand 8.7 | only in the software model so far: 2.8 to 3.3 ms | 30 fps, with 21 to 22 ms of the GPU. Signs and window frames are coarse with what it can draw |
 
 The street is a game: people, cars, weather and materials of its own, drawn by the renderers that it had before. The city
 block has nothing of its own but one declaration, and comes with [the app below](#an-app-for-every-console).
@@ -263,7 +263,8 @@ moments: [{ at: 8, wetness: 0, rain: 0, … }, { at: 14, wetness: 0.9, rain: 0.7
 - **What it mirrors** is the scene once more, from under the ground. The script lays a plane through the ground before the
   eye; a renderer draws the picture and brings it as the texture `mirror`, with the size of a pixel (`screen`) and how far down
   the picture a metre goes (`lowered`). In that picture nothing is wet and nothing falls, and the lists of what is seen have
-  a view of their own for it with a quarter of the triangles. A program that ends in `.m` draws into it.
+  a view of their own for it with a sixth of the triangles. The view beside it has fewer too, so a frame has no more in
+  all than when it is dry. A program that ends in `.m` draws into it.
 - **Rain** is an ordinary body with a program of its own, `rain`. The script stands blocks of it on fixed places in the
   world around the eye, and none where there is a roof.
 - While it is dry, wet ground is drawn with the programs of dry ground, and there is no second picture: weather costs
