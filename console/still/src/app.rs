@@ -9,10 +9,13 @@ const VIEW: i32 = 1;
 const PARAMS: i32 = 2;
 const NODES: i32 = 4;
 const MODELS: i32 = 6;
+const POSES: i32 = 7;
 /// Numbers of a view.
 const RECORD: usize = 40;
 /// Numbers of a node.
 const NODE: usize = 32;
+/// Numbers of a pose.
+const POSE: usize = 8;
 
 /// A camera, in the coordinates of the scene.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -80,11 +83,20 @@ impl Shot {
 pub struct Node {
     /// A number in `App::models`.
     pub model: usize,
+    /// How it is bent: a number in `App::poses`.
+    pub pose: Option<usize>,
     /// Whether the view goes without it, and whether the mirror does.
     pub hidden: [bool; 2],
     /// From its own coordinates to those of the scene, by rows.
     pub matrix: [[f32; 4]; 3],
     pub value: [[f32; 4]; 4],
+}
+
+/// How something is bent: four poses of its model, and how much of each.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Pose {
+    pub rows: [u32; 4],
+    pub shares: [f32; 4],
 }
 
 /// The last of everything that the script submitted.
@@ -94,6 +106,7 @@ pub struct App {
     /// The names of the models that the nodes are of.
     pub models: Vec<String>,
     pub nodes: Vec<Node>,
+    pub poses: Vec<Pose>,
     names: Vec<String>,
     values: Vec<[f32; 4]>,
     /// It wants to end.
@@ -127,8 +140,12 @@ impl App {
                 self.nodes.extend((0..data.len() / (NODE * 4)).map(|i| {
                     let at = |n: usize| number(i * NODE + n);
                     let rows = |first: usize, r: usize| std::array::from_fn(|k| at(first + r * 4 + k));
-                    Node { model: at(0) as usize, hidden: [1, 2].map(|bit| at(2) as u32 & bit > 0), matrix: std::array::from_fn(|r| rows(4, r)), value: std::array::from_fn(|r| rows(16, r)) }
+                    Node { model: at(0) as usize, pose: (at(1) >= 0.0).then(|| at(1) as usize), hidden: [1, 2].map(|bit| at(2) as u32 & bit > 0), matrix: std::array::from_fn(|r| rows(4, r)), value: std::array::from_fn(|r| rows(16, r)) }
                 }));
+            }
+            POSES => {
+                self.poses.clear();
+                self.poses.extend((0..data.len() / (POSE * 4)).map(|i| Pose { rows: std::array::from_fn(|k| number(i * POSE + k) as u32), shares: std::array::from_fn(|k| number(i * POSE + 4 + k)) }));
             }
             255 => self.leave = true,
             _ => {}

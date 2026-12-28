@@ -6,7 +6,7 @@ import { filmed } from "../../../packages/three/src/prepare/still-light.ts";
 import { type ByHours, declared, type StillApp, type Walk } from "../app/declare.ts";
 import type { Look } from "../../../packages/three/src/prepare/file.ts";
 import { layouts } from "../app/materials.ts";
-import { BUTTONS, type Light, NOWHERE, type Pad, type Picture, type Play, type World } from "../../../packages/three/src/prepare/play.ts";
+import { BUTTONS, type Light, NOWHERE, still, type Pad, type Picture, type Play, type World } from "../../../packages/three/src/prepare/play.ts";
 
 const app: ByHours & Walk & StillApp = {
   moments: [8, 12, 20].map((at, i) => ({ at, exposure: 0.5, sun: new Color(i, i, 0), sky: { all: new Color(0.2, 0.4, 0.8) }, lamps: { street: new Color(at > 18 ? 1 : 0, 0, 0) } })),
@@ -164,16 +164,16 @@ test("what moves goes along its line, in the light of where it is", async () => 
   // the west and of 1 in the east, and the sun only there: it comes from +x.
   const line = Array.from({ length: 21 }, (_, i) => [2 * i, 0, 4]), most = 2;
   const files = scene(undefined, undefined, [0, 0, 2, 4, 2, line.length, 1, 1, 1.5, 1, 0, 1, 2, 1], [...line.flat(), 10, 0, 0, 10, 0, 1]);
-  // Two bodies: the car is model 0, the walker 1 to 3.
-  const cast = Float32Array.from([2, 20, 0, 0, 2, 1, -1, 5, 8, 9, most, 0, 1, 1, 3]);
+  // Two bodies: a car, and a walker of three poses.
+  const cast = Float32Array.from([2, 20, 0, 0, 2, 1, -1, 5, 8, 9, most, 0, 1, 1, 0, 1, 3, 1, 0, 0, 1, 0, 0, 3, 0]);
   const air = Uint8Array.from([[2, 0], [1, 1]].flatMap(([up, sun]) => square([0, 0, up! / most, 0, 0, 0], sun!, 1)));
-  const { sent, frame } = await walk({ ...files, "cast.bin": cast, "air.bin": air, "models.bin": new TextEncoder().encode("0.0\x001.0\x001.1\x001.2\0\0") });
-  assert.equal(new TextDecoder().decode(sent.get(6)!), "0.0\x001.0\x001.1\x001.2\0\0");
+  const { sent, frame } = await walk({ ...files, "cast.bin": cast, "air.bin": air, "models.bin": new TextEncoder().encode("0\x001\0\0") });
+  assert.equal(new TextDecoder().decode(sent.get(6)!), "0\x001\0\0");
   const node = (n: number) => (sent.get(4) as Float32Array).subarray(32 * n, 32 * n + 32);
   const place = (n: number) => [node(n)[7]!, node(n)[11]!, node(n)[15]!];
   frame(0, 0, 0, 0, 0, 0);
   assert.equal((sent.get(4) as Float32Array).length, 3 * 32);
-  assert.deepEqual([0, 1, 2].map((n) => [node(n)[0], node(n)[1]]), [[0, -1], [0, -1], [1, -1]]);
+  assert.deepEqual([0, 1, 2].map((n) => [node(n)[0], node(n)[1]]), [[0, -1], [0, -1], [1, 0]]);
   near(place(0), at([0, 0, 4]), "the first car, where its line begins");
   near(place(1), at([20, 0, 4]), "the second, halfway along");
   // Its own z leads: a metre before the first car is a metre on along x. Its y is up.
@@ -191,8 +191,16 @@ test("what moves goes along its line, in the light of where it is", async () => 
   near(node(0).subarray(28, 31).map((v) => Math.sign(v) * +(Math.abs(v) > 0.05)), [0, 0, 1], "the sun");
   // One who walks on the spot goes through three poses in a second and a half.
   const seen = new Set<number>();
-  for (let i = 0; i < 40; i++) { frame(0.05, 0, 0, 0, 0, 0); seen.add(node(2)[0]!); }
-  assert.deepEqual([...seen].sort(), [1, 2, 3]);
+  for (let i = 0; i < 40; i++) {
+    frame(0.05, 0, 0, 0, 0, 0);
+    const pose = sent.get(7) as Float32Array;
+    assert.deepEqual([pose[6], pose[7]], [0, 0]);
+    // From one to the next, and from the last to the first.
+    assert.equal(pose[1], (pose[0]! + 1) % 3);
+    near([pose[4]! + pose[5]!], [1], "all of it");
+    seen.add(pose[0]!);
+  }
+  assert.deepEqual([...seen].sort(), [0, 1, 2]);
   near((sent.get(2) as Float32Array).subarray(28, 31), [3, 2, 1], "the sun's own light");
 });
 /** What `rows` of a node, or a plane, make of a place of the file. */
@@ -261,15 +269,14 @@ test("rain falls around the eye, and not under a roof", async () => {
 });
 test("a game brings its own script: where the eye is, what stands where, and what the buttons do", async () => {
   const picture: Picture = { eye: { x: 2, y: 3, z: 4 }, yaw: Math.PI / 2, pitch: 0, fov: 60, at: 10, shown: [
-    { body: 1, hidden: false, x: 1, y: 2, z: 3, yaw: 0, pitch: 0, roll: 0, phase: 2.7 }, { body: 0, hidden: true, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, phase: 0 },
-    { body: 0, hidden: false, x: 1, y: 2, z: 3, yaw: Math.PI / 2, pitch: 0.3, roll: 0.4, phase: 0 },
+    { ...still(1), x: 1, y: 2, z: 3, phase: 2.7 }, { ...still(0), hidden: true }, { ...still(0), x: 1, y: 2, z: 3, yaw: Math.PI / 2, pitch: 0.3, roll: 0.4 },
   ] };
   let world!: World;
-  const pads: Pad[] = [], cast = Float32Array.from([2, 1, 0, 0, 0, 0, -1, 1, 1, 0, 1, 0, 1, 1, 3]);
+  const pads: Pad[] = [], cast = Float32Array.from([2, 1, 0, 0, 0, 0, -1, 1, 1, 0, 1, 0, 1, 1, 0, 1, 3, 1, 0, 0, 1, 0, 0, 3, 0]);
   const files = scene(undefined, (x, z) => x + 10 * z), road = files["ground.bin"] as Uint16Array;
   // Its first row: known, and not walked on.
   for (let i = 0; i < road.length; i += wide) road[i]! &= ~1;
-  const { sent, frame } = await walk({ ...files, "cast.bin": cast, "models.bin": new TextEncoder().encode("0.0\x001.0\x001.1\x001.2\0\0") }, (its) => {
+  const { sent, frame } = await walk({ ...files, "cast.bin": cast, "models.bin": new TextEncoder().encode("0\x001\0\0") }, (its) => {
     world = its;
     return { picture, advance: (_seconds, pad) => { pads.push(structuredClone(pad)); } };
   });
@@ -283,8 +290,9 @@ test("a game brings its own script: where the eye is, what stands where, and wha
   assert.equal(view[12], 60);
   near(params.subarray(0, 4), [0.5, 0.5, 0, 0], "ten is between eight and twelve");
   const node = (n: number) => (sent.get(4) as Float32Array).subarray(32 * n, 32 * n + 32), column = (n: number, k: number) => [4, 8, 12].map((r) => node(n)[r + k]!);
-  // Its third pose, for two thirds of a round and a little more. It looks along x, and stands upright.
-  assert.deepEqual([0, 1, 2].map((n) => [node(n)[0], node(n)[2]]), [[3, 0], [0, 7], [0, 0]]);
+  // Its third pose, for two thirds of a round, and a tenth of the way on to its first. It looks along x, and stands upright.
+  assert.deepEqual([0, 1, 2].map((n) => [node(n)[0], node(n)[1], node(n)[2]]), [[1, 0, 0], [0, -1, 7], [0, -1, 0]]);
+  near(sent.get(7) as Float32Array, [2, 0, 2, 0, 0.9, 0.1, 0, 0], "between two poses");
   near(column(0, 2), along([1, 0, 0]), "forwards");
   near(column(0, 1), along([0, 1, 0]), "up");
   near(column(0, 3), at([1, 2, 3]), "its place");
@@ -299,6 +307,32 @@ test("a game brings its own script: where the eye is, what stands where, and wha
   assert.ok(Math.abs(world.floor(-2, 5) - 48) < 1e-3, "a road has a height");
   assert.deepEqual([world.inside(-2, 5, 0), world.inside(-1.5, 5, 0), world.inside(0, 5, 0)], [false, false, true]);
 });
+test("a body goes from one way to move into another, and carries something in its hand", async () => {
+  // A walker of six poses: four of a walk, and an arm that rises once. Its hand is a metre up, and in each pose 10 cm further
+  // before it. What it carries is stiff.
+  const hand = [0, 1, 2, 3, 4, 5].flatMap((pose) => [0.2, 1, 0.1 * pose]), cast = Float32Array.from([2, 1, 0, 0, 0, 0, -1, 1, 1, 0, 1, 0, 6, 2, 1, 1, 1, 1, 0, 0, 4, 0, 4, 2, 1, 0, 1, 0, ...hand]);
+  const walker = { ...still(0), x: 5, y: 1, z: 2, clip: 0, phase: 1.125, into: 1, then: 0.75, share: 0.4 }, flag = { ...still(1), y: 0.5, yaw: Math.PI / 2, pitch: Math.PI / 2, on: 0, joint: 0 }, badge = { ...still(1), z: 1, yaw: Math.PI / 2, on: 0 };
+  const picture: Picture = { eye: { x: 2, y: 3, z: 4 }, yaw: 0, pitch: 0, fov: 60, at: 10, shown: [walker, flag, badge] };
+  const { sent, frame } = await walk({ ...scene(), "cast.bin": cast, "models.bin": new TextEncoder().encode("0\x001\0\0") }, () => ({ picture, advance() {} }));
+  const node = (n: number) => (sent.get(4) as Float32Array).subarray(32 * n, 32 * n + 32), column = (n: number, k: number) => [4, 8, 12].map((r) => node(n)[r + k]!), away = at([0, 0, 0]), along = (p: number[]) => at(p).map((v, k) => v - away[k]!);
+  frame(1 / 30, 0, 0, 0, 0, 0);
+  assert.deepEqual([0, 1, 2].map((n) => node(n)[1]), [0, -1, -1]);
+  // Half a pose into its walk, and three quarters of the way up with the arm.
+  near(sent.get(7) as Float32Array, [0, 1, 4, 5, 0.3, 0.3, 0.1, 0.3], "its poses");
+  // It walks along x: its left is -z.
+  const before = 0.3 * 0.1 + 0.1 * 0.4 + 0.3 * 0.5;
+  near(column(1, 3), at([5 + before, 1 + 1 + 0.5, 2 - 0.2]), "in its hand");
+  near(column(1, 2), along([0, 1, 0]), "straight up");
+  near(column(2, 3), at([6, 1, 2]), "a metre before it");
+  near(column(2, 2), along([1, 0, 0]), "and it looks the same way");
+  // The end of one that goes once is its last pose, and all of what it has become is in the first two.
+  Object.assign(walker, { share: 1, then: 7 });
+  frame(1 / 30, 0, 0, 0, 0, 0);
+  near(sent.get(7) as Float32Array, [5, 5, 5, 5, 1, 0, 0, 0], "its last pose");
+  walker.hidden = true;
+  frame(1 / 30, 0, 0, 0, 0, 0);
+  assert.deepEqual([0, 1, 2].map((n) => node(n)[2]), [7, 7, 7]);
+});
 test("a game says what its lights are worth", async () => {
   // A part of the sky, two groups of lamps, and a sun that goes from +x to +z between 8 and 20. A vertex has shares of the sky,
   // the second lamps, the sun at both places, and what always shines: five lights. The air has the sky and the first lamps.
@@ -306,11 +340,11 @@ test("a game says what its lights are worth", async () => {
   const files = {
     ...scene(), "light.bin": Float32Array.from([0, 1, 2, 2, lights.length, airs.length, 1, 3, 1, 0, ...sun.flat(), ...airs.flat(), 1, 1 / 4, ...lights.flatMap(([of, at, full]) => [of!, at!, full!, full!, full!]), 8, 0.5, 6]),
     // In the air half of the sky from above, and a tenth of what the lamps can send there, which is 10, from +x.
-    "cast.bin": Float32Array.from([1, 20, 0, 0, 1, 1, -1, 1, 1, 0, 1, 10, 0, 1]), "models.bin": new TextEncoder().encode("0.0\0\0"),
+    "cast.bin": Float32Array.from([1, 20, 0, 0, 1, 1, -1, 1, 1, 0, 1, 10, 0, 1, 1, 0, 0, 1, 0]), "models.bin": new TextEncoder().encode("0\0\0"),
     "air.bin": Uint8Array.from([0, 0.1, 0, 0, 0.5, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0.5].map(root)),
   };
   const light: Light = { exposure: 0.5, towards: { x: 0, y: 1, z: 0 }, sun: { r: 8, g: 6, b: 4 }, sky: [{ r: 0.2, g: 0.4, b: 0.6 }], lamps: [{ r: 2, g: 2, b: 2 }, { r: 1, g: 0.5, b: 0 }], haze: { r: 1, g: 1, b: 1 }, reach: 50, wetness: 0.4, rain: 0 };
-  const picture: Picture = { eye: { x: 2, y: 3, z: 4 }, yaw: 0, pitch: 0, fov: 60, at: 11, light, shown: [{ body: 0, hidden: false, x: 1, y: 2, z: 3, yaw: 0, pitch: 0, roll: 0, phase: 0 }] };
+  const picture: Picture = { eye: { x: 2, y: 3, z: 4 }, yaw: 0, pitch: 0, fov: 60, at: 11, light, shown: [{ ...still(0), x: 1, y: 2, z: 3 }] };
   const { sent, frame } = await walk(files, () => ({ picture, advance() {} }));
   frame(1 / 30, 0, 0, 0, 0, 0);
   const names = new TextDecoder().decode(sent.get(0)!).split("\0"), row = (name: string) => (sent.get(2) as Float32Array).subarray(4 * names.indexOf(`p_${name}`), 4 * names.indexOf(`p_${name}`) + 4);

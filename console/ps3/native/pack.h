@@ -4,7 +4,7 @@
 #define THREERT_PACK_H
 #include <stdint.h>
 
-#define PACK_MAGIC 0x52504b38u   // RPK8
+#define PACK_MAGIC 0x52504b39u   // RPK9
 enum {
   PACK_TEXTURES = 0x54455853,   // TEXS pack_texture[]
   PACK_TEXELS = 0x5445584c,     // TEXL, video memory
@@ -66,9 +66,12 @@ typedef struct pack_material {
   uint32_t layout;
 } pack_material;
 
-// The place comes first in every vertex, as int16.
-typedef struct pack_attribute { uint8_t index, offset, size, type; } pack_attribute;
-typedef struct pack_layout { uint32_t count, stride; pack_attribute attribute[12]; } pack_layout;
+// The place comes first in every vertex, as int16. Something that bends has a row
+// of `posed` bytes for each vertex in each of its poses, with its place and where it
+// faces, apart from what stays the same. Its programs read up to four of those at
+// once: `key` says which of them an attribute is from, from 1, and 0 is the vertex's own.
+typedef struct pack_attribute { uint8_t index, key, offset, size, type, pad[3]; } pack_attribute;
+typedef struct pack_layout { uint32_t count, stride, posed; pack_attribute attribute[12]; } pack_layout;
 
 enum { PACK_LEVELS = 8, PACK_FAR_LEVEL = 4, PACK_BURIED = 192 };
 typedef struct pack_part {
@@ -86,6 +89,9 @@ typedef struct pack_part {
   // that moves vertices is for parts with none.
   struct { uint32_t first, count, clusters; } level[PACK_LEVELS];
   float origin[3];                     // the center too, or common to neighbours so that their edges meet
+  // Of something that bends: bytes from its vertices to its first pose, that
+  // follows them, and from one pose to the next. A node says which of them.
+  uint32_t poses, pose;
 } pack_part;
 
 // A still scene that was prepared once for all devices (packages/three/src/prepare)

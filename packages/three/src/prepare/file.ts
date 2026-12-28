@@ -24,7 +24,8 @@ export type Channel = {
 /** The ways that a surface in the air can face. */
 export const FACES = 6;
 /** What the three.js material says, for renderers that do not run the app: they have shaders of their own for it. */
-export type Look = { color: Vec3; emissive: Vec3; intensity: number; roughness: number; metalness: number; opacity: number; map?: string; flipY?: false };
+/** `map`: the name of its picture. `sends`: that is one of what it sends out too, or of that alone. */
+export type Look = { color: Vec3; emissive: Vec3; intensity: number; roughness: number; metalness: number; opacity: number; map?: string; flipY?: false; sends?: "too" | "alone" };
 export type SurfaceRecord = {
   key: string;
   /** What is seen from both sides, a flag: two layers of triangles, back to back, each in the light of its side. Backs of

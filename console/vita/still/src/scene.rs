@@ -77,6 +77,7 @@ pub struct Scene {
     dressed: Vec<Dress>,
     models: *const u8,
     node: [Slot<4>; 4],
+    poses: Slot<4>,
     moving: Vec<Moving>,
     lists: Lists,
     indices: Vec<*const u8>,
@@ -135,13 +136,13 @@ impl Scene {
         let sky = asset("sky.bin")?;
         let word = |n: usize| u32::from_le_bytes(sky[n * 4..n * 4 + 4].try_into().unwrap());
         let (vertices, indices) = sky[12..].split_at((word(0) * word(1)) as usize);
-        let sky = ([paint.bundle.material("sky")?, paint.bundle.material("sky.m")?], Mesh { vertices: put(&mut vram, vertices)?, indices: put(&mut vram, indices)?, count: word(2) });
+        let sky = ([paint.bundle.material("sky")?, paint.bundle.material("sky.m")?], Mesh { vertices: put(&mut vram, vertices)?, rows: None, indices: put(&mut vram, indices)?, count: word(2) });
         for (b, stride) in still.blocks.iter().map(|b| (b, paint.bundle.materials[materials[b.material as usize].programs[0].unwrap()].strides[0])) {
             if b.stride != stride as u32 {
                 return Err("vertices for other programs".into());
             }
         }
-        if bodies.meshes.iter().zip(&dressed).any(|(m, d)| m.stride != paint.bundle.materials[d.programs[0].unwrap()].strides[0] as u32) {
+        if bodies.meshes.iter().zip(&dressed).any(|(m, d)| !paint.bundle.materials[d.programs[0].unwrap()].strides.iter().map(|&s| s as u32).eq(m.strides())) {
             return Err("bodies for other programs".into());
         }
 
@@ -181,6 +182,7 @@ impl Scene {
             offset: Slot::new(&paint.bundle, "offset"),
             clip: Slot::new(&paint.bundle, "clip"),
             node: ["node0", "node1", "node2", "node3"].map(|name| Slot::new(&paint.bundle, name)),
+            poses: Slot::new(&paint.bundle, "poses"),
             bodies,
             dressed,
             models,
@@ -301,7 +303,7 @@ impl Scene {
             let (b, [vertices, indices]) = (&self.still.blocks[d.block as usize], self.blocks[d.block as usize]);
             let dress = &self.materials[b.material as usize];
             let Some(program) = dress.programs[kind as usize] else { continue };
-            let mesh = Mesh { vertices, indices: list.unwrap_or(indices).add(d.first as usize * 2), count: d.count };
+            let mesh = Mesh { vertices, rows: None, indices: list.unwrap_or(indices).add(d.first as usize * 2), count: d.count };
             // Runs of one block share all but their indices.
             if block == Some(d.block) {
                 p.more(&mesh)?;
@@ -346,9 +348,11 @@ impl Scene {
             self.offset.put(&mut p.values, sub(mesh.origin, shot.eye));
             self.clip.put(&mut p.values, shot.matrix(tan, mesh.origin, mesh.unit));
             self.node.iter().zip(node.value).for_each(|(slot, value)| slot.put(&mut p.values, value));
+            let pose = app.pose(node);
+            self.poses.put(&mut p.values, pose.shares);
             p.begin(program, dress.map.as_ref())?;
-            let [vertices, indices] = [mesh.vertices, m.indices].map(|at| self.models.add(at as usize));
-            p.draw(program, &Mesh { vertices, indices, count: m.count })?;
+            let at = |bytes: u32| self.models.add(bytes as usize);
+            p.draw(program, &Mesh { vertices: at(mesh.vertices), rows: mesh.rows(pose).map(|rows| rows.map(at)), indices: at(m.indices), count: m.count })?;
         }
         Ok(())
     }

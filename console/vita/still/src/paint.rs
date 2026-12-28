@@ -11,7 +11,7 @@ use std::ptr;
 use vita2d_sys as g;
 
 /// Values that every draw changes.
-const MOVING: [&str; 7] = ["unit", "offset", "clip", "node0", "node1", "node2", "node3"];
+const MOVING: [&str; 8] = ["unit", "offset", "clip", "node0", "node1", "node2", "node3", "poses"];
 
 /// Where the components of a named value are.
 pub struct Slot<const N: usize>([Option<usize>; N]);
@@ -49,6 +49,8 @@ struct Program {
 /// Indexed triangles in GPU memory.
 pub struct Mesh {
     pub vertices: *const u8,
+    /// Four poses of something that bends: buffers before the vertices.
+    pub rows: Option<[*const u8; 4]>,
     pub indices: *const u8,
     pub count: u32,
 }
@@ -215,7 +217,9 @@ impl Paint {
     pub unsafe fn draw(&mut self, material: usize, mesh: &Mesh) -> Result<(), String> {
         self.bundle.materials[material].vertex.compute(&self.values, Write::Moving);
         self.send(material, 0)?;
-        g::sceGxmSetVertexStream(self.ctx, 0, mesh.vertices.cast());
+        for (n, stream) in mesh.rows.iter().flatten().chain([&mesh.vertices]).enumerate() {
+            g::sceGxmSetVertexStream(self.ctx, n as u32, stream.cast());
+        }
         self.more(mesh)
     }
     /// Draws more of what `draw` drew last: the same vertices and values.

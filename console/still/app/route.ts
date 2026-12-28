@@ -4,7 +4,7 @@
 //
 // Left stick: walk. Right stick: look around. The lower button: back on the route. Left and right: an hour earlier or later.
 // R1: twice as fast.
-import { BUTTONS, NOWHERE, type Pad, type Picture, type Play, type Shown } from '../../../packages/three/src/prepare/play.ts'
+import { BUTTONS, NOWHERE, still, type Pad, type Picture, type Play, type Shown } from '../../../packages/three/src/prepare/play.ts'
 import { reader } from './player.ts'
 
 // dress.py, `route`.
@@ -28,7 +28,7 @@ const spot = new Float32Array(3), front = new Float32Array(3), back = new Float3
 
 export const route: Play = ({ floor }) => {
   const shown: Shown[] = []
-  for (let i = 0; i < count; i++) shown.push({ body: 0, hidden: false, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, phase: 0 })
+  for (let i = 0; i < count; i++) shown.push(still(0))
   const picture: Picture = { eye: { x: 0, y: 0, z: 0 }, yaw: 0, pitch: 0, fov: fov!, at: from!, shown }, { eye } = picture
   const long = places! * step!
   let gone = 0, time = 0, free = false, shift = 0

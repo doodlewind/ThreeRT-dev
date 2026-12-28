@@ -76,11 +76,17 @@ def moving(pack, app, models, programs, radians):
         # What blends comes last and leaves the depth as it is. A shade lies on the ground.
         blend = BLENDS[programs[program]["blend"]]
         how = [{}, [*blend, "no_depth_write", "no_shadow", "no_prepass", *(["offset"] if program == "shade" else [])]] if blend else [{"depth": ("depth_node", "depth")}, ["no_shadow"]]
+        if programs[program]["posed"]:
+            # The pass that has only depth knows one place for each corner.
+            how = [{}, ["no_shadow", "no_prepass"]]
         materials[name] = material(pack, name, programs, *how)
     for m in models:
         radius, at = float(np.linalg.norm(m.middle) + m.radius), len(pack.parts)
         for mesh in m.meshes:
-            pack.part(m.middle, mesh.unit, (m.radius,) * 3, materials[mesh.material], pack.add_vertices(mesh.vertices), list(levels(mesh, m.errors, radius)), origin=mesh.origin)
+            vertices, poses = pack.add_vertices(mesh.vertices), (0, 0)
+            if mesh.rows:
+                poses = (pack.add_vertices(b"".join(mesh.rows)) - vertices, len(mesh.rows[0]))
+            pack.part(m.middle, mesh.unit, (m.radius,) * 3, materials[mesh.material], vertices, list(levels(mesh, m.errors, radius)), origin=mesh.origin, poses=poses)
         pack.model(m.name, at, len(m.meshes), radius)
 
 
@@ -94,7 +100,7 @@ def main():
     pack = sp.Pack()
     for name, p in programs.items():
         # The place is a row of four for every program of the renderer's own.
-        pack.layout(name, p["stride"], [(a["register"], a["offset"], 4 if a["name"] == "position" else a["size"], KINDS[a["format"]]) for a in p["attributes"]])
+        pack.layout(name, p["stride"], [(a["register"], a["offset"], 4 if a["name"].startswith("position") else a["size"], KINDS[a["format"]], a["key"]) for a in p["attributes"]], p["posed"])
     baked = dress.Baked(scene.plan, app)
     names = sorted({baked.material(s) for s in scene.plan["surfaces"]} - {None})
     pictures(pack, app, names)

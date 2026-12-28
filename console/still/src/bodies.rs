@@ -2,7 +2,10 @@
 //! place and a light of its own, and all of it is of one level, so there is little to choose. A renderer draws it as if
 //! it stood still at its origin and the camera went round it: with `Shot::about` a mesh is drawn like any block of the
 //! scene. Its four values go to the program as `node0` to `node3`.
-use crate::{look::COARSER, App, Node, Reader, Shot, Vec3};
+use crate::{look::COARSER, App, Node, Pose, Reader, Shot, Vec3};
+
+/// Bytes of a vertex in one pose: its place in 16 bits a number, then where it faces and what goes with that.
+const ROW: u32 = 12;
 
 /// Indices that count from the first of some vertices, a number of them for each level.
 #[derive(Clone, Debug)]
@@ -17,6 +20,9 @@ pub struct Mesh {
     /// Bytes to the vertices in the data, and how many there are.
     pub vertices: u32,
     pub count: u32,
+    /// How many poses it has if it bends, and bytes to the first of them: `ROW` for each vertex, one pose after the other. The
+    /// vertices then hold the rest, which is the same in all of them.
+    pub poses: [u32; 2],
     /// By level: bytes to its 16-bit indices, and how many.
     levels: Vec<[u32; 2]>,
 }
@@ -51,7 +57,7 @@ impl Bodies {
     /// What there is, and the bytes that a GPU gets.
     pub fn read(bytes: &[u8]) -> Result<(Self, &[u8]), String> {
         let mut r = Reader(bytes);
-        if r.take(4)? != b"BOD1" {
+        if r.take(4)? != b"BOD2" {
             return Err("not bodies of this version".into());
         }
         let mut out = Self::default();
@@ -61,8 +67,9 @@ impl Bodies {
             let first = out.meshes.len();
             for _ in 0..r.list(4, 1)? {
                 let (material, origin, unit, stride, vertices, count) = (r.text()?, r.vec3()?, r.float()?, r.word()?, r.word()?, r.word()?);
+                let poses = [r.word()?, r.word()?];
                 let levels = errors.iter().map(|_| Ok([r.word()?, r.word()?])).collect::<Result<_, String>>()?;
-                out.meshes.push(Mesh { blends: matches!(material.as_str(), "glass" | "shade" | "rain"), material, origin, unit, stride, vertices, count, levels });
+                out.meshes.push(Mesh { blends: matches!(material.as_str(), "glass" | "shade" | "rain"), material, origin, unit, stride, vertices, count, poses, levels });
             }
             out.models.push(Model { name, middle, radius, errors, meshes: [first, out.meshes.len()] });
         }
@@ -70,7 +77,8 @@ impl Bodies {
         let data = r.take(size)?;
         let inside = |m: &Mesh| {
             let end = m.vertices as u64 + m.count as u64 * m.stride as u64;
-            m.count > 0 && end <= size as u64 && m.levels.iter().all(|&[at, n]| at % 2 == 0 && at as u64 + n as u64 * 2 <= size as u64 && data[at as usize..][..n as usize * 2].chunks_exact(2).all(|i| (u16::from_le_bytes([i[0], i[1]]) as u32) < m.count))
+            let bent = m.poses[1] as u64 + m.poses[0] as u64 * m.count as u64 * ROW as u64;
+            m.count > 0 && end.max(bent) <= size as u64 && m.levels.iter().all(|&[at, n]| at % 2 == 0 && at as u64 + n as u64 * 2 <= size as u64 && data[at as usize..][..n as usize * 2].chunks_exact(2).all(|i| (u16::from_le_bytes([i[0], i[1]]) as u32) < m.count))
         };
         out.meshes.iter().all(inside).then_some((out, data)).ok_or_else(|| "bodies with numbers that lead nowhere".into())
     }
@@ -102,6 +110,23 @@ impl Bodies {
             (false, false) => a.near.total_cmp(&b.near),
             (a, b) => a.cmp(&b),
         });
+    }
+}
+impl Mesh {
+    /// Bytes to the vertices in each of the poses that `pose` is made of, for one that bends.
+    pub fn rows(&self, pose: Pose) -> Option<[u32; 4]> {
+        let [poses, first] = self.poses;
+        (poses > 0).then(|| pose.rows.map(|row| first + row.min(poses - 1) * self.count * ROW))
+    }
+    /// Bytes from one vertex to the next in each of its buffers: those of four poses for one that bends, and its own.
+    pub fn strides(&self) -> impl Iterator<Item = u32> {
+        std::iter::repeat_n(ROW, if self.poses[0] > 0 { 4 } else { 0 }).chain([self.stride])
+    }
+}
+impl App {
+    /// How something of the script is bent: as in its model's first pose, if it does not say.
+    pub fn pose(&self, node: &Node) -> Pose {
+        node.pose.and_then(|n| self.poses.get(n)).copied().unwrap_or(Pose { rows: [0; 4], shares: [1.0, 0.0, 0.0, 0.0] })
     }
 }
 impl Node {

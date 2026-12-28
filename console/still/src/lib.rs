@@ -33,7 +33,7 @@ mod meter;
 #[allow(unsafe_code)]
 pub mod script;
 mod stream;
-pub use app::{App, Node, Shot};
+pub use app::{App, Node, Pose, Shot};
 pub use bodies::{Bodies, Mesh, Moving};
 pub use lists::{Key, List, Lists};
 pub use look::{Look, COARSER, VIEWS};

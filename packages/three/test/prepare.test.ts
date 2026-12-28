@@ -327,6 +327,16 @@ test("what has a picture sends on as much light as that is bright", () => {
   // Its colour makes up for the picture.
   assert(wall(0.3 / 0.4, 0.4).every((v, i) => Math.abs(v - even[i]) < 1e-3));
 });
+test("a surface has one picture, and says what that is of", () => {
+  const [stone, curtain] = ["stone", "curtain"].map((name) => Object.assign(new T.Texture(), { name })), look = (maps: object) => {
+    const root = Object.assign(new T.Group(), { static: true });
+    root.add(new T.Mesh(new T.PlaneGeometry(2, 2), new T.MeshStandardMaterial(maps)), describe(new T.PerspectiveCamera(), { within: { area: [-9, -9, 9, 9], floor: () => 0, eyes: [1.5, 1.8] } }));
+    const { map, sends } = collect(root).surfaces[0].look;
+    return [map, sends];
+  };
+  assert.deepEqual([{}, { map: stone }, { map: curtain, emissiveMap: curtain }, { emissiveMap: curtain }, { map: stone, emissiveMap: curtain }].map(look),
+    [[undefined, undefined], ["stone", undefined], ["curtain", "too"], ["curtain", "alone"], ["stone", undefined]]);
+});
 
 test("copies of one geometry come out as if each were a mesh of its own", () => {
   const box = new T.BoxGeometry(1, 2, 3), material = new T.MeshStandardMaterial({ name: "box" }), places = [new T.Matrix4().makeTranslation(3, 1, 0), new T.Matrix4().makeRotationY(0.4).setPosition(-2, 1, 1), new T.Matrix4().makeScale(-1, 1, 1).setPosition(0, 1, 5)];
@@ -566,7 +576,7 @@ test("what moves is prepared by itself, in its own coordinates", async (t) => {
     assert.deepEqual([b.levels.length, b.levels[0]], [first.levels.length - 1, 0]);
     const corners = (p: typeof b.parts[number], from: ArrayBuffer, level: number) => { const place = view<Float32Array>(from, p.position); return [...view<Uint32Array>(from, p.index).subarray(p.ranges[2 * level], p.ranges[2 * level] + p.ranges[2 * level + 1])].map((v) => place.subarray(3 * v, 3 * v + 3).join()); };
     b.parts.forEach((p, i) => assert.deepEqual(corners(p, part, 0), corners(first.parts[i], data, 1)));
-    const size = (p: Plan) => p.surfaces.reduce((n, s) => n + s.vertices * 20 + s.index.count * 2, 0) + p.bodies!.reduce((n, b) => n + b.parts.reduce((n, p) => n + p.vertices * b.poses * 20 + p.index.count * 2, 0), 0);
+    const size = (p: Plan) => p.surfaces.reduce((n, s) => n + s.vertices * 20 + s.index.count * 2, 0) + p.bodies!.reduce((n, b) => n + b.parts.reduce((n, p) => n + p.vertices * (20 + (b.poses > 1 ? 12 * b.poses : 0)) + p.index.count * 2, 0), 0);
     // One that has time for fewer triangles gets no more of any body, and of the last level whatever that has.
     const count = (b: typeof first, level = 0) => b.parts.reduce((n, p) => n + p.ranges[2 * level + 1], 0) / 3;
     const third = fit(plan, data, { ...room(1e-5), body: count(first, 2) }).plan.bodies!, last = fit(plan, data, { ...room(1e-5), body: 1 }).plan.bodies!;
@@ -574,6 +584,10 @@ test("what moves is prepared by itself, in its own coordinates", async (t) => {
     last.forEach((b, i) => assert.deepEqual([b.levels, count(b)], [[0], count(plan.bodies![i], plan.bodies![i].levels.length - 1)]));
     const all = size(coarse.plan);
     assert(size(fit(plan, data, room(first.levels[1] * 1.01, 0.8 * all)).plan) <= 0.8 * all);
+    // An app that draws them by itself gets all the room for what stands.
+    const alone = fit(plan, data, { ...room(1e-5), bodies: false });
+    assert.deepEqual(["bodies" in alone.plan, "ground" in alone.plan, alone.plan.runs], [false, false, fine.plan.runs]);
+    assert(alone.bytes.size < fine.bytes.size);
   });
 });
 

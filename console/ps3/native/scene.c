@@ -30,7 +30,7 @@
 
 enum { UNIT_SHADOW = 8, UNIT_MIRROR = 9, UNIT_MIRROR_SOFT = 10, UNIT_AROUND = 15 };
 // Rows of the per-draw constants, as shaders/engine.cg lists them.
-enum { O_PART, O_MATRIX, O_VALUE = 4, O_LIGHT = 8, O_COLOR = 11, O_AROUND = 14 };
+enum { O_PART, O_MATRIX, O_VALUE = 4, O_POSE = 8, O_LIGHT = 8, O_COLOR = 11, O_AROUND = 14 };
 
 typedef struct program { char name[16]; gpu_vertex_program v; gpu_fragment_program f; bool vertex, ok; } program;
 typedef struct draw { u32 key; u16 part; u8 node, lights, level, pad[3]; } draw;
@@ -642,15 +642,17 @@ static void bind_layout(const pack_layout *l, u32 mask, bool still) {
   gpu_attributes_off(0xffffu & ~mask);
   for (u32 i = 0; i < l->count; i++) {
     const pack_attribute *a = &l->attribute[i];
-    if (mask >> a->index & 1) gpu_attribute_format(a->index, (u8)(!still ? l->stride : a->offset < STREAM_PLACE ? STREAM_PLACE : l->stride - STREAM_PLACE), a->size, a->type);
+    u32 stride = a->key ? l->posed : !still ? l->stride : a->offset < STREAM_PLACE ? STREAM_PLACE : l->stride - STREAM_PLACE;
+    if (mask >> a->index & 1) gpu_attribute_format(a->index, (u8)stride, a->size, a->type);
   }
 }
-// And where those of one part begin.
-static u32 *emit_streams(u32 *p, const pack_layout *l, u32 mask, const stream *s) {
+// And where those of one part begin, bent as `pose` has it.
+static u32 *emit_streams(u32 *p, const pack_layout *l, u32 mask, const stream *s, const pack_part *part, const scene_pose *pose) {
   for (u32 i = 0; i < l->count; i++) {
     const pack_attribute *a = &l->attribute[i];
     if (!(mask >> a->index & 1)) continue;
-    if (!s->places) p = gpu_emit_attribute(p, a->index, s->rest + a->offset, GCM_LOCATION_RSX);
+    if (a->key) p = gpu_emit_attribute(p, a->index, s->rest + part->poses + (u32)pose->frame[a->key - 1] * part->pose + a->offset, GCM_LOCATION_RSX);
+    else if (!s->places) p = gpu_emit_attribute(p, a->index, s->rest + a->offset, GCM_LOCATION_RSX);
     else if (a->offset < STREAM_PLACE) p = gpu_emit_attribute(p, a->index, s->place + a->offset, GCM_LOCATION_CELL);
     else p = gpu_emit_attribute(p, a->index, s->rest + a->offset - STREAM_PLACE, GCM_LOCATION_RSX);
   }
@@ -715,14 +717,18 @@ static void draw_list(list *l, const camera *c, int pass, u32 first, u32 last) {
     if (bound.still != !!from->places) { bound.still = !!from->places; fresh = true; }
     if (fresh) bind_layout(&layouts[m->layout], bound.mask, bound.still);
 
-    float constant[8][4];
+    float constant[9][4];
+    static const scene_pose first = { .weight = { 1 } };
+    const scene_pose *bent = &first;
     constant[O_PART][0] = p->origin[0]; constant[O_PART][1] = p->origin[1]; constant[O_PART][2] = p->origin[2]; constant[O_PART][3] = p->unit;
     if (o) {
       memcpy(constant[O_MATRIX], o->matrix, 48);
       memcpy(constant[O_VALUE], o->value, 64);
-      gpu_draw_constants(0, 8, constant[0]);
       const pack_model *q = &models[model_ids[(int)o->model & 63]];
       int pose = (int)o->pose;
+      if (pose >= 0 && pose < pose_count) bent = &poses[pose];
+      memcpy(constant[O_POSE], bent->weight, 16);
+      gpu_draw_constants(0, p->pose ? 9 : 8, constant[0]);
       if (q->bones && pose >= 0 && pose < pose_count && pose != bound.pose) {
         gpu_bone_constants((int)q->bones * 3, bones[pose][0]);
         bound.pose = pose;
@@ -752,7 +758,7 @@ static void draw_list(list *l, const camera *c, int pass, u32 first, u32 last) {
       }
     }
     if (g->current + 400 > g->end) break;
-    g->current = emit_streams(g->current, &layouts[m->layout], bound.mask, from);
+    g->current = emit_streams(g->current, &layouts[m->layout], bound.mask, from, p, bent);
     if (!o && trim) {
       use_indices(true);
       u32 *next = trim_draw(g->current, d->part - models[0].first, level, m->flags & PACK_TWO_SIDED);

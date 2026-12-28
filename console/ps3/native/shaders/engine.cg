@@ -3,6 +3,7 @@
 //   o[0]           a part's centre and unit
 //   o[1] to o[3]   a node's matrix, by rows
 //   o[4] to o[7]   a node's values; a still part has o[4]
+//   o[8]           how much a node has of each of four poses, if it bends
 //   o[8] to o[10]  a still part's local lights: place, one over the radius
 //   o[11] to o[13] and their colours, black for one that is missing
 //   o[14]          around.cg's

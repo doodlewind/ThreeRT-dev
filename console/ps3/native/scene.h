@@ -73,7 +73,7 @@ typedef struct scene_baked {
   float haze[4];                        // colour of the far; log2 of what comes through at a distance of 1: exp2(w * d * d), as in FogExp2
   float exposure, pad[3];
 } scene_baked;
-// What a model with bones looks like: frames of its own, by weight.
+// How a model bends: four poses of its own, and how much of each.
 typedef struct scene_pose { float frame[4], weight[4]; } scene_pose;
 typedef struct scene_quad { float x, y, w, h, u0, v0, u1, v1, rgba[4]; } scene_quad;
 

@@ -138,8 +138,17 @@ const cast = reader('cast.bin')
 const [kinds = 0, squares = 1, ax = 0, az = 0, along0 = 0, across0 = 0, drops = -1, cell = 1, high = 1, fast = 0] = cast(10) as unknown as number[]
 /** Blocks of rain around the eye, this many each way. */
 const BLOCKS = 4, wet = drops >= 0 ? BLOCKS * BLOCKS : 0, some = kinds + wet > 0
-/** Of each light in the air: the most that there is of it. Of each body: its first model, and how many poses it has. */
-const most = cast(airs!), models = cast(2 * kinds)
+/** Of each light in the air: the most that there is of it. Of each body: its model, how many poses it has, how many clips, and how
+ *  many joints. */
+const BODY = 4, most = cast(airs!), models = cast(BODY * kinds)
+/** Of each body: where its clips begin and its joints. */
+const clipsOf = new Int32Array(kinds + 1), jointsOf = new Int32Array(kinds + 1)
+for (let b = 0; b < kinds; b++) {
+  clipsOf[b + 1] = clipsOf[b]! + models[BODY * b + 2]!
+  jointsOf[b + 1] = jointsOf[b]! + models[BODY * b + 1]! * models[BODY * b + 3]!
+}
+/** Of each clip: its first pose, how many it has, and whether it has an end. Of each pose of a body: where its joints are. */
+const CLIP = 3, clips = cast(CLIP * clipsOf[kinds]!), joints = cast(3 * jointsOf[kinds]!)
 for (let i = 0; i < airs!; i++) for (let c = 0; c < 3; c++) over[LIT * i + 2 + c]! *= most[i] ?? 1
 /** For each square: what a white surface gets of each light that faces +x, -x, +y, -y, +z and -z, how much of the sun is seen
  *  from there at each of its places, and how open the sky is. As the roots of shares. */
@@ -192,16 +201,60 @@ function gather(x: number, z: number) {
   got[19] = here[LIGHT - 1]!
 }
 
-/** Numbers of a node: which model, then its matrix by rows, then the four values of materials.ts, `node0` to `node3`. */
-const NODE = 32, axes = new Float32Array(9), way = new Float32Array(3)
-/** A body where the game has it, in the light of that place, as the node at `n`. */
-function stand(o: Shown, nodes: Float32Array, n: number) {
-  const model = models[2 * o.body]!, poses = models[2 * o.body + 1]!
-  nodes[n] = model + (poses > 1 ? Math.floor((o.phase - Math.floor(o.phase)) * poses) % poses : 0)
-  nodes[n + 1] = -1
-  nodes[n + 2] = o.hidden ? 7 : 0
-  if (o.hidden) return
-  // Its z leads. Its x is level unless it leans, and y is up from both.
+/** Numbers of a node: which model, which pose or -1, then its matrix by rows, then the four values of materials.ts, `node0` to
+ *  `node3`. And of a pose: four rows of its body, and how much of each. */
+const NODE = 32, POSE = 8, axes = new Float32Array(9), way = new Float32Array(3)
+/** A clip at some place of it is between two of its poses: two numbers of a pose from `n` on, `much` of it in all. */
+function between(clip: number, phase: number, much: number, poses: Float32Array, n: number) {
+  const first = clips[CLIP * clip]!, count = clips[CLIP * clip + 1]!, once = clips[CLIP * clip + 2]! > 0
+  const u = once ? Math.min(1, Math.max(0, phase)) * (count - 1) : (phase - Math.floor(phase)) * count, i = Math.min(count - 1, Math.floor(u)), t = u - i
+  poses[n] = first + i
+  poses[n + 1] = first + (i + 1 < count ? i + 1 : once ? i : 0)
+  poses[n + 4] = much * (1 - t)
+  poses[n + 5] = much * t
+}
+/** How a body is bent, as the pose at `n`. */
+function bend({ body, clip, phase, into, then, share }: Shown, poses: Float32Array, n: number) {
+  const all = clipsOf[body]!
+  if (share > 0 && share < 1) {
+    between(all + clip, phase, 1 - share, poses, n)
+    between(all + into, then, share, poses, n + 2)
+    return
+  }
+  between(share >= 1 ? all + into : all + clip, share >= 1 ? then : phase, 1, poses, n)
+  for (let k = 0; k < 2; k++) { poses[n + 2 + k] = poses[n + k]!; poses[n + 6 + k] = 0 }
+}
+/** Numbers of where a body is: its axes, and its place in the world. */
+const FRAME = 12
+/** Finds that for the one at `i`, and the light there. What hangs on something goes along with that and is in its light. */
+function hang(shown: Shown[], i: number, frames: Float32Array, poses: Float32Array, pose: Int32Array, lights: Float32Array) {
+  const o = shown[i]!, n = FRAME * i, on = FRAME * o.on
+  axis(o)
+  if (o.on < 0) {
+    for (let k = 0; k < 9; k++) frames[n + k] = axes[k]!
+    frames[n + 9] = o.x
+    frames[n + 10] = o.y
+    frames[n + 11] = o.z
+    gather(o.x, o.z)
+    lights.set(got, 20 * i)
+    return
+  }
+  let x = o.x, y = o.y, z = o.z
+  const by = shown[o.on]!, many = models[BODY * by.body + 3]!, at = pose[o.on]!
+  if (o.joint >= 0 && o.joint < many) for (let k = 0; k < (at < 0 ? 1 : 4); k++) {
+    const much = at < 0 ? 1 : poses[POSE * at + 4 + k]!, j = 3 * (jointsOf[by.body]! + (at < 0 ? 0 : poses[POSE * at + k]!) * many + o.joint)
+    x += much * joints[j]!
+    y += much * joints[j + 1]!
+    z += much * joints[j + 2]!
+  }
+  for (let a = 0; a < 4; a++) {
+    const u = a < 3 ? axes[3 * a]! : x, v = a < 3 ? axes[3 * a + 1]! : y, w = a < 3 ? axes[3 * a + 2]! : z
+    for (let k = 0; k < 3; k++) frames[n + 3 * a + k] = u * frames[on + k]! + v * frames[on + 3 + k]! + w * frames[on + 6 + k]! + (a < 3 ? 0 : frames[on + 9 + k]!)
+  }
+  for (let k = 0; k < 20; k++) lights[20 * i + k] = lights[20 * o.on + k]!
+}
+/** The axes of a body by its angles. Its z leads. Its x is level unless it leans, and y is up from both. */
+function axis(o: Shown) {
   const c = Math.cos(o.yaw), s = Math.sin(o.yaw), cp = Math.cos(o.pitch), sp = Math.sin(o.pitch)
   axes[0] = s; axes[1] = 0; axes[2] = -c
   axes[3] = -sp * c; axes[4] = cp; axes[5] = -sp * s
@@ -214,13 +267,21 @@ function stand(o: Shown, nodes: Float32Array, n: number) {
       axes[3 + k] = y * cr - x * sr
     }
   }
-  gather(o.x, o.z)
+}
+/** The body at `i` in the light that it is in, as the node at `n`. */
+function stand(o: Shown, i: number, frames: Float32Array, pose: number, lights: Float32Array, nodes: Float32Array, n: number, gone: boolean) {
+  nodes[n] = models[BODY * o.body]!
+  nodes[n + 1] = pose
+  nodes[n + 2] = gone ? 7 : 0
+  if (gone) return
+  for (let k = 0; k < 9; k++) axes[k] = frames[FRAME * i + k]!
+  for (let k = 0; k < 20; k++) got[k] = lights[20 * i + k]!
   for (let a = 0; a < 3; a++) {
     // Columns of its matrix, along the axes of the file.
     turn(axes[3 * a]!, axes[3 * a + 1]!, axes[3 * a + 2]!, way, 0)
     for (let k = 0; k < 3; k++) nodes[n + 4 + 4 * k + a] = way[k]!
   }
-  turn(o.x, o.y, o.z, way, 0)
+  turn(frames[FRAME * i + 9]!, frames[FRAME * i + 10]!, frames[FRAME * i + 11]!, way, 0)
   for (let k = 0; k < 3; k++) nodes[n + 7 + 4 * k] = way[k]! + inside[9 + k]!
   for (let c = 0; c < 3; c++) {
     // A mean, and how it changes along each axis of the world: then along its own.
@@ -312,6 +373,7 @@ const pad: Pad = { move: { x: 0, y: 0 }, look: { x: 0, y: 0 }, held: 0, pressed:
 
 export function run(play: Play) {
   const { picture, advance } = play(world), { shown } = picture, count = some ? shown.length : 0, nodes = new Float32Array(NODE * (count + wet))
+  const frames = new Float32Array(FRAME * count), lights = new Float32Array(20 * count), poses = new Float32Array(POSE * count), pose = new Int32Array(count), gone = new Uint8Array(count)
   let time = 0
   host.frame((dt: number, buttons: number, lx: number, ly: number, rx: number, ry: number) => {
     let held = 0
@@ -353,7 +415,17 @@ export function run(play: Play) {
     }
     time += dt
     if (some) price(over, airs!, worth, 0)
-    for (let i = 0; i < count; i++) stand(shown[i]!, nodes, NODE * i)
+    let bent = 0
+    for (let i = 0; i < count; i++) {
+      const o = shown[i]!
+      gone[i] = o.hidden || (o.on >= 0 && gone[o.on]! > 0) ? 1 : 0
+      pose[i] = -1
+      if (gone[i]! > 0) continue
+      if (models[BODY * o.body + 1]! > 1) { bend(o, poses, POSE * bent); pose[i] = bent++ }
+      hang(shown, i, frames, poses, pose, lights)
+    }
+    for (let i = 0; i < count; i++) stand(shown[i]!, i, frames, pose[i]!, lights, nodes, NODE * i, gone[i]! > 0)
+    if (bent) host.submit(7, poses, bent)
     if (wet) fall(nodes, NODE * count, time, rain)
     if (count + wet) host.submit(4, nodes, count + wet)
     host.submit(1, view, 1)

@@ -56,6 +56,12 @@ class Baked(share.Dress):
             return None
         return lights.group(self.app, surface.get("lamps"))
 
+    def sent(self, surface, colour):
+        """What it sends out by itself, as three.js has it: `emissive` whatever its `color` is, in the colours of its corners.
+        If its picture is one of that, with the mean of it like all that a vertex has."""
+        look = surface["look"]
+        return np.array(look["emissive"]) * look["intensity"] * (self.mean(surface["key"]) if look.get("sends") else colour)
+
     def priced(self, channels):
         """What each channel is worth at each moment, in the colours of light: StillLight.set."""
         plan, hours = self.plan, [s["at"] for s in self.plan["suns"]]
@@ -86,7 +92,7 @@ class Baked(share.Dress):
         """What a white surface sends back at a moment, for its shares of all channels."""
         return (light[..., None] * self.hue(light) * self.worth[k]).sum(1)
 
-    def shared(self, surface, v, own, look):
+    def shared(self, surface, v, own):
         """The root of its own colour, and for each light that of its share of the most there is."""
         light, hue = v["light"], self.hue(v["light"])
         # Light has one share for all colours, so what it takes on of those of others goes to the surface's own.
@@ -96,7 +102,7 @@ class Baked(share.Dress):
         if shine is not None:
             # In the light of the lamps it goes with, it has the colour of what it sends out. By day it has some of that too.
             k, full = next(i for i, (of, _) in enumerate(self.of) if of == shine), lights.lamp(self.app, shine)
-            sent = v["color"] * look["color"] * look["emissive"] * look["intensity"] / full
+            sent = self.sent(surface, v["color"]) / full
             whole, bright = own * part[:, k:k + 1] + sent, (sent @ LUMA)[:, None]
             colour = own / (own @ LUMA)[:, None].clip(1e-6)
             colour += (whole / (whole @ LUMA)[:, None].clip(1e-6) - colour) * (bright / (bright + (own @ LUMA)[:, None] + 1e-6))
@@ -144,19 +150,21 @@ class Baked(share.Dress):
 
     def columns(self, surface, v, lamps=()):
         look, metal = surface["look"], surface["look"]["metalness"]
-        own, open_ = v["color"] * look["color"] * self.mean(surface["key"]), (v["light"][:, self.sky].sum(1) * 1.7).clip(0, 1)
+        own, open_ = v["color"] * look["color"], (v["light"][:, self.sky].sum(1) * 1.7).clip(0, 1)
         out, program = {}, self.program(surface)
+        if look.get("sends") != "alone":
+            own = own * self.mean(surface["key"])
         # Rain gets to what is open to the sky and faces it.
         soaks = self.wets(surface)
         takes = soaks * smooth(0.25, 0.6, open_) * smooth(0.6, 0.9, v["normal"] @ self.up) if soaks else None
         # Metal has no colour of its own but what it mirrors: less than half of what falls on it.
         dull = 1 - metal + 0.42 * metal
         if self.lights:
-            tint, shares = self.shared(surface, v, own * dull, look)
+            tint, shares = self.shared(surface, v, own * dull)
             out = {"tint": np.column_stack([tint, takes if soaks else open_]), **split(shares)}
         for k, now in enumerate(self.moments):
             light = self.lit(k, v["light"])
-            seen = own * light * dull + own * look["emissive"] * (look["intensity"] * now["glow"][surface["key"]])
+            seen = own * light * dull + self.sent(surface, v["color"]) * now["glow"][surface["key"]]
             wet = open_
             if soaks:
                 wet = takes * now["wetness"]

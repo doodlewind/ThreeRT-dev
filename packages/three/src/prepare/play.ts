@@ -1,8 +1,8 @@
 // What a game says for each picture of a prepared scene, and what it may ask about that. The game's own script is behind it:
 // whatever moves, whoever plays, whatever the weather does. Whoever draws knows no more of the game than this.
 //
-// These are types alone. A console compiles the script ahead of time and has no three.js there, so nothing in it may import
-// that, or anything that draws (docs/SIMULATION.md). All places are in the world of the scene, y up, in metres; angles are
+// There is little here but types. A console compiles the script ahead of time and has no three.js there, so nothing in it may
+// import that, or anything that draws (docs/SIMULATION.md). All places are in the world of the scene, y up, in metres; angles are
 // in radians.
 
 export interface Place { x: number; y: number; z: number }
@@ -27,9 +27,22 @@ export interface Shown extends Place {
   yaw: number;
   pitch: number;
   roll: number;
-  /** How far it is through its poses: whole numbers are one round. */
+  /** How it moves: which of its clips (`poses.clips`), and how far it is through that. Whole numbers are one round, and one that
+   *  goes through it `once` is at its end at 1. */
+  clip: number;
   phase: number;
+  /** What it goes over into: another clip, how far it is through that, and how much of it there is, 0 to 1. */
+  into: number;
+  then: number;
+  share: number;
+  /** What it hangs on: one that comes before it in the list, by its place there, or -1; and which of the `joints` of that, or -1
+   *  for the place that it counts from. Its own place and angles are along the axes of that then: +x to its left, y up, z
+   *  ahead. So a yaw of π / 2 is straight ahead. */
+  on: number;
+  joint: number;
 }
+/** One that stands still where the world counts from. */
+export const still = (body: number): Shown => ({ body, hidden: false, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, clip: 0, phase: 0, into: 0, then: 0, share: 0, on: -1, joint: -1 });
 export interface Colour { r: number; g: number; b: number }
 /** What the light and the air are worth, for a game whose lamps, clouds and hours change apart from each other. Colours of
  *  light are what a white surface sends back that has all of it, as three.js counts them. */

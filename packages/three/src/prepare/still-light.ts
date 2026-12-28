@@ -168,7 +168,8 @@ export class StillMaterial extends T.NodeMaterial {
     }
     if (from.emissive.getHex() || from.emissiveMap) {
       let sent = (own(() => glow.copy(from.emissive).multiplyScalar(from.emissiveIntensity)) as Vector).mul(received.a) as unknown as Vector;
-      sent = sent.mul(from.emissiveMap ? texture(from.emissiveMap, varying(uv())).rgb : shade) as unknown as Vector;
+      if (from.emissiveMap) sent = sent.mul(texture(from.emissiveMap, varying(uv())).rgb) as unknown as Vector;
+      else if (painted) sent = sent.mul(varying(vertexColor().rgb)) as unknown as Vector;
       seen = seen.add(sent) as unknown as Vector;
     }
     return film(seen.add(veil) as unknown as Vector) as never;

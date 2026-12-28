@@ -1,9 +1,10 @@
 """What moves about in a prepared scene (packages/three/src/prepare/body.ts), for every console: its vertices with a look that
 still needs a light, and the light over the ground for the script.
 
-A model is one body in one pose: "2.5" is the sixth pose of the third body. Its meshes are itself, drawn by the program `body` of
-materials.ts, or by `mappedbody:<name>` with the map of that, its panes, drawn by `glass`, and what it keeps from the ground,
-drawn by `shade`. The last two blend, and come when everything else is there. A renderer that draws nodes needs nothing more:
+A model is one body, by its number. Its meshes are itself, drawn by the program `body` of materials.ts, or by
+`mappedbody:<name>` with the map of that, its panes, drawn by `glass`, and what it keeps from the ground, drawn by `shade`. The
+last two blend, and come when everything else is there. What goes through poses is drawn by `bent` or `mappedbent:<name>`: it has
+a row of places and of where they face for each, and a node says between which of them it is. A renderer needs nothing more:
 `bodies` for one with vertex and index buffers of its own (console/ps3/tools/title.py), and `write` for those that read a
 file (console/still/src/bodies.rs). `script` has the files of player.ts.
 """
@@ -19,6 +20,7 @@ import share
 GLOW, TURN = 16, 4096               # materials.ts
 MIRROR = 0.6                        # a surface this rough shows nothing of the sky
 LIFT = 0.02                         # metres that the shade lies over the ground
+ROW = 12                            # bytes of a vertex in one pose: materials.ts
 FACES = 6                           # packages/three/src/prepare/file.ts
 FALL = (0.09, -1, 0.05)             # materials.ts: which way rain falls
 CELL, HIGH = 5, 8                   # metres of a block of it: from side to side, and from one repeat to the next
@@ -33,7 +35,8 @@ class Mesh(NamedTuple):
     vertices: bytes
     stride: int
     count: int
-    levels: list                    # indices of each: those of the poses of one body are the same arrays
+    levels: list                    # indices of each
+    rows: list = []                 # what bends: ROW bytes a vertex for each pose, and `vertices` has the rest
 
 
 class Model(NamedTuple):
@@ -47,27 +50,30 @@ class Model(NamedTuple):
 def look(scene, baked, part):
     """The columns `own`, `sends`, how much of a mirror it is, and `uv`."""
     of, metal = part["look"], part["look"]["metalness"]
-    own, open_ = (scene.array(part["color"], 4)[:, :3] / 65535).astype("f4") * of["color"], scene.array(part["open"]).astype("f4")
+    colour, open_ = (scene.array(part["color"], 4)[:, :3] / 65535).astype("f4"), scene.array(part["open"]).astype("f4")
     # With a map it has the mean of that, and the map the rest.
-    own = own * (part["painted"] if "painted" in part else baked.mean(part["key"]))
+    own = colour * of["color"] * (part["painted"] if "painted" in part else baked.mean(part["key"]))
+    own = own * (1 - metal + 0.42 * metal)
     # A map repeats, so it may count from any of its corners.
     uv = scene.array(part["uv"], 2)
     uv = uv - np.rint((uv.min(0) + uv.max(0)) / 2)
-    sent = np.array(of["emissive"]) * of["intensity"]
-    if sent.max() > 0:
-        # One that shines has the colour of that.
-        own = own * sent / sent.max()
+    count, sent = len(own), baked.sent(part, colour)
     # A pane sends nothing out, and has how much it hides there.
     if of["opacity"] < 1:
         sends = [of["opacity"] * GLOW]
-    elif baked.lights:
-        sends = [sent.max() * (name == part.get("lamps", "")) for name in baked.app["switches"]]
     else:
-        sends = [sent.max() * now["glow"].get(part["key"], 1) * now["exposure"] for now in baked.moments]
-    count = len(own)
+        bright = sent.max(1, keepdims=True)
+        if bright.max() > 0:
+            # What it sends out is so many times its own colour: one that shines has the colour of that, and is pale enough.
+            own = sent / bright.clip(1e-6) * np.maximum(own.max(1, keepdims=True), bright / GLOW).clip(1e-6, 1)
+            bright = bright / own.max(1, keepdims=True)
+        if baked.lights:
+            sends = [bright * (name == part.get("lamps", "")) for name in baked.app["switches"]]
+        else:
+            sends = [bright * now["glow"].get(part["key"], 1) * now["exposure"] for now in baked.moments]
+    sends = np.column_stack([np.broadcast_to(s, (count, 1)) for s in [*sends, *[0] * (4 - len(sends))]])
     shine = np.clip(1 - of["roughness"] / MIRROR, 0, 1)
-    return (np.column_stack([np.sqrt((own * (1 - metal + 0.42 * metal)).clip(0, 1)), open_ / 255]),
-            np.tile(np.sqrt(np.clip(np.pad(sends, (0, 4 - len(sends))) / GLOW, 0, 1)), (count, 1)), np.full(count, shine),
+    return (np.column_stack([np.sqrt(own.clip(0, 1)), open_ / 255]), np.sqrt((sends / GLOW).clip(0, 1)), np.full(count, shine),
             np.rint(uv * min(TURN, 32000 / max(abs(uv).max(), 1e-6))))
 
 
@@ -138,29 +144,30 @@ def rain(layout, order):
 
 
 def bodies(scene, baked, layouts, order="<"):
-    """All models: a body in all of its poses after the other."""
+    """All models: the bodies, and rain if there is any."""
     out = []
     for number, body in enumerate(scene.plan.get("bodies", [])):
-        poses, panes = body["poses"], [p for p in body["parts"] if p["look"]["opacity"] < 1]
+        kind, panes = "bent" if body["poses"] > 1 else "body", [p for p in body["parts"] if p["look"]["opacity"] < 1]
+        if panes and body["poses"] > 1:
+            raise SystemExit(f"{body['name']}: panes that bend are more than the consoles can draw")
         parts = [p for p in body["parts"] if p["look"]["opacity"] >= 1]
         name = lambda p: baked.app["maps"].get(p["key"], {}).get("name")
         mapped = {of: [p for p in parts if name(p) == of] for of in sorted({name(p) for p in parts} - {None})}
         # Where a level does not keep to the seams of a map, its corners have the colours of that.
         plain = [p for p in parts if not name(p)] + [painted(scene, baked, body, p) for some in mapped.values() for p in some]
-        drawn = {"body": plain, **{f"mappedbody:{of}": [levels(p, 0, p["pictured"]) for p in some] for of, some in mapped.items()}, "glass": panes}
+        drawn = {kind: plain, **{f"mapped{kind}:{of}": [levels(p, 0, p["pictured"]) for p in some] for of, some in mapped.items()}, "glass": panes}
         drawn = {name: [p for p in some if any(p["ranges"][1::2])] for name, some in drawn.items()}
         shapes = [shape(scene, baked, body, material, some, layouts, order) for material, some in drawn.items() if some]
         ground = shade({**body, "net": (scene.array(body["shade"]["data"]).astype("f4"), body["shade"]["size"][0])}, layouts["shade"], order)
         if ground:
-            shapes.append([ground._replace(levels=ground.levels * len(body["levels"]))] * poses)
+            shapes.append(ground._replace(levels=ground.levels * len(body["levels"])))
         low, high = np.array(body["box"][:3]), np.array(body["box"][3:])
-        for pose, meshes in enumerate(zip(*shapes)):
-            out.append(Model(f"{number}.{pose}", (low + high) / 2, float(np.linalg.norm(high - low) / 2), body["levels"], list(meshes)))
+        out.append(Model(str(number), (low + high) / 2, float(np.linalg.norm(high - low) / 2), body["levels"], shapes))
     return [*out, rain(layouts["rain"], order)] if baked.app["rains"] else out
 
 
 def shape(scene, baked, body, material, parts, layouts, order):
-    """What of a body has one material: a mesh for each pose."""
+    """What of a body has one material."""
     poses, layout = body["poses"], layouts[material.partition(":")[0]]
     firsts = np.cumsum([0] + [p["vertices"] for p in parts]).tolist()
     if firsts[-1] > 65535:
@@ -179,21 +186,27 @@ def shape(scene, baked, body, material, parts, layouts, order):
     keep = used[np.argsort(seen)]
     new = np.zeros(firsts[-1], "u4")
     new[keep] = np.arange(len(keep))
-    levels, out = [new[l] for l in levels], []
-    for pose in range(poses):
-        facing = np.column_stack([normal[pose][keep] * 0.5 + 0.5, shine[keep]])
-        raw = pack.vertices(layout, dict(position=q.reshape(poses, -1, 3)[pose][keep], own=own[keep], facing=facing, sends=sends[keep], uv=uv[keep]), len(keep), order)
-        out.append(Mesh(material, unit, origin, raw.tobytes(), raw.shape[1], len(keep), levels))
-    return out
+    columns = dict(own=own[keep], sends=sends[keep], uv=uv[keep])
+    rows = [dict(position=q.reshape(poses, -1, 3)[pose][keep], facing=np.column_stack([normal[pose][keep] * 0.5 + 0.5, shine[keep]])) for pose in range(poses)]
+    write = lambda layout, columns: pack.vertices(layout, columns, len(keep), order)
+    raw = write(stream(layout, -1), columns) if poses > 1 else write(layout, {**columns, **rows[0]})
+    return Mesh(material, unit, origin, raw.tobytes(), raw.shape[1], len(keep), [new[l] for l in levels], [write(stream(layout, 0), row).tobytes() for row in rows] if poses > 1 else [])
+
+
+def stream(layout, n):
+    """One of the buffers that its words come from, as a layout of its own."""
+    ends = [*layout["streams"], layout["words"]]
+    first, end = ends[:-1][n], ends[1:][n]
+    return {"words": end - first, "attributes": {name: {**a, "word": a["word"] - first} for name, a in layout["attributes"].items() if first <= a["word"] < end}}
 
 
 def write(path, models):
     """bodies.bin: what there is, then all vertices and 16-bit indices as a GPU takes them."""
     text = lambda s: struct.pack("<I", len(s.encode())) + s.encode() + bytes(-len(s.encode()) % 4)
-    data, known, head = bytearray(), {}, bytearray(b"BOD1" + struct.pack("<I", len(models)))
+    data, known, head = bytearray(), {}, bytearray(b"BOD2" + struct.pack("<I", len(models)))
 
     def put(raw):
-        """Where it is: the indices of all poses are one array."""
+        """Where it is: the same bytes are there once."""
         if raw not in known:
             known[raw] = len(data)
             data.extend(raw + bytes(-len(raw) % 16))
@@ -202,7 +215,8 @@ def write(path, models):
     for m in models:
         head += text(m.name) + struct.pack("<4fI", *m.middle, m.radius, len(m.errors)) + struct.pack(f"<{len(m.errors)}f", *m.errors) + struct.pack("<I", len(m.meshes))
         for mesh in m.meshes:
-            head += text(mesh.material) + struct.pack("<4f3I", *mesh.origin, mesh.unit, mesh.stride, put(mesh.vertices), mesh.count)
+            assert all(len(row) == ROW * mesh.count for row in mesh.rows)
+            head += text(mesh.material) + struct.pack("<4f5I", *mesh.origin, mesh.unit, mesh.stride, put(mesh.vertices), mesh.count, len(mesh.rows), put(b"".join(mesh.rows)))
             for level in mesh.levels:
                 head += struct.pack("<2I", put(level.astype("<u2").tobytes()), len(level))
     path.write_bytes(bytes(head) + struct.pack("<I", len(data)) + bytes(data))
@@ -294,8 +308,16 @@ def script(out, scene, baked, models, order):
         share_ = np.column_stack([(got[:, :n].reshape(-1, FACES, len(some)) / most).reshape(len(got), -1), got[:, n:]])
         (out / "air.bin").write_bytes(np.rint(np.sqrt(share_.clip(0, 1)) * 255).astype("u1").tobytes())
     (out / "models.bin").write_bytes(b"\0".join(n.encode() for n in names) + b"\0\0")
-    bodies_ = {b["name"]: (names.index(f"{n}.0"), b["poses"]) for n, b in enumerate(plan.get("bodies", []))}
-    cast = [bodies_[name] for name in app["cast"]]
+    bodies_ = {b["name"]: (names.index(str(n)), b) for n, b in enumerate(plan.get("bodies", []))}
+    cast, clips, joints = [], [], []
+    for name in app["cast"]:
+        model, body = bodies_[name]
+        own, first = body.get("clips") or [dict(count=body["poses"])], 0
+        cast += [model, body["poses"], len(own), len(body["joints"]["names"]) if "joints" in body else 0]
+        for clip in own:
+            clips += [first, clip["count"], clip.get("once", False)]
+            first += clip["count"]
+        joints += scene.array(body["joints"]["data"]).tolist() if "joints" in body else []
     # Rain is a node like others, but the player says where: around the eye, where the sky is open.
-    head = [len(cast), *squares, names.index("rain") if app["rains"] else -1, CELL, HIGH, FAST]
-    (out / "cast.bin").write_bytes(numbers(order, head, most, cast))
+    head = [len(app["cast"]), *squares, names.index("rain") if app["rains"] else -1, CELL, HIGH, FAST]
+    (out / "cast.bin").write_bytes(numbers(order, head, most, cast, clips, joints))

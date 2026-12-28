@@ -13,6 +13,8 @@ export type Room = {
   radians: number;
   /** The most triangles that a picture there has for one thing that moves, right before the camera. No limit if not said. */
   body?: number;
+  /** `false` for an app that draws what moves by itself: then there is nothing of that, nor the ground that a script asks about. */
+  bodies?: false;
   /** The channels of the light that its materials read, in this order. Of lamps, those of all groups or only of some, by name. */
   light: (Channel["kind"] | { kind: Channel["kind"]; of: string[] })[];
 };
@@ -62,14 +64,17 @@ function losses(plan: Plan, data: ArrayBufferLike, radians: number) {
 
 /** No camera gets closer to a body than this, in metres. */
 const CLOSE = 1;
+/** Bytes that a vertex of a body takes for each of its poses, besides what is the same in all of them: its place and where it faces. */
+const POSED = 12;
 /** A body without the levels that are finer than this device can show from there, or have more triangles than it has time for.
  *  They are the first, and so are their vertices. */
 function near({ parts, levels, shade, joints, ...body }: BodyRecord, data: ArrayBufferLike, { radians, body: most = Infinity }: Room) {
   const fits = levels.findIndex((_, l) => parts.reduce((s, { ranges }) => s + ranges[2 * l + 1], 0) <= 3 * most);
-  const from = Math.max(0, levels.findLastIndex((error) => error <= radians * CLOSE), fits < 0 ? levels.length - 1 : fits), size = { vertices: 0, indices: 0 };
+  const from = Math.max(0, levels.findLastIndex((error) => error <= radians * CLOSE), fits < 0 ? levels.length - 1 : fits), size = { vertices: 0, posed: 0, indices: 0 };
   const cut = parts.map(({ vertices, position, normal, color, uv, open, index, ranges, pictured, ...part }) => {
     const all = view<Uint32Array>(data, index).subarray(ranges[2 * from]), used = new Map<number, number>(), out = Array.from(all, (v) => { let n = used.get(v); if (n === undefined) used.set(v, (n = used.size)); return n; });
-    size.vertices += used.size * body.poses;
+    size.vertices += used.size;
+    if (body.poses > 1) size.posed += used.size * body.poses;
     size.indices += out.length;
     const some = <A extends Float32Array | Int16Array | Uint16Array | Uint8Array>(ref: Parameters<typeof view>[1], wide: number, poses = 1) => {
       const given = view<A>(data, ref), got = new (given.constructor as new (n: number) => A)(wide * used.size * poses);
@@ -85,15 +90,15 @@ function near({ parts, levels, shade, joints, ...body }: BodyRecord, data: Array
   }) };
 }
 /** What bodies leave of the room. */
-function left({ geometry, vertex, index }: Room, bodies: { size: { vertices: number; indices: number } }[]): Room["geometry"] {
-  const vertices = vertex * bodies.reduce((s, b) => s + b.size.vertices, 0), indices = index * bodies.reduce((s, b) => s + b.size.indices, 0);
+function left({ geometry, vertex, index }: Room, bodies: { size: { vertices: number; posed: number; indices: number } }[]): Room["geometry"] {
+  const vertices = bodies.reduce((s, b) => s + vertex * b.size.vertices + POSED * b.size.posed, 0), indices = index * bodies.reduce((s, b) => s + b.size.indices, 0);
   return typeof geometry === "number" ? geometry - vertices - indices : { vertices: geometry.vertices - vertices, indices: geometry.indices - indices };
 }
 
 export function fit(plan: Plan, data: ArrayBufferLike, room: Room): Fitted {
   // It may come from a file that nobody checked.
   if (!(room.radians > 0 && room.vertex > 0 && room.index > 0 && room.light?.length)) throw new Error("fit: a room says its geometry, vertex, index, radians and light");
-  const bodies = plan.bodies?.map((b) => near(b, data, room)), geometry = left(room, bodies ?? []);
+  const bodies = room.bodies === false ? undefined : plan.bodies?.map((b) => near(b, data, room)), geometry = left(room, bodies ?? []);
   const lost = losses(plan, data, room.radians), mark = plan.surfaces.map((s) => new Uint8Array(s.vertices)), surfaces = plan.surfaces.map((s, i) => {
     const runs = view<Uint32Array>(data, s.runs), index = view<Uint32Array>(data, s.index), links = linksOf(runs, s.groups.count / GROUP), loss = lost(s), into: number[][] = Array.from(loss, () => []), made: number[][] = Array.from(loss, () => []), seen = mark[i];
     for (let r = 0; r < runs.length; r += RUN) { if (runs[r + 2] !== NONE) made[runs[r + 2]].push(r); if (runs[r + 3] !== NONE) into[runs[r + 3]].push(r); }
@@ -188,10 +193,10 @@ export function fit(plan: Plan, data: ArrayBufferLike, room: Room): Fitted {
   // The same rows of the table, for the runs that are left.
   const rows = view<Uint32Array>(data, plan.sight.table), codes = view<Uint8Array>(data, plan.sight.codes), squares = codes.length / plan.runs, codes2 = new Uint8Array(squares * total);
   for (let q = 0; q < squares; q++) for (let r = 0; r < total; r++) codes2[q * total + r] = codes[q * plan.runs + from[r]];
-  const { air } = plan;
+  const { air, ground, bodies: _, ...rest } = plan;
   const fitted = {
-    ...plan, radians: room.radians, loss, channels: picked.map((c) => plan.channels[c]), surfaces: records, runs: total,
-    sight: { ...plan.sight, table: bytes.add(rows.slice()), codes: bytes.add(codes2), ground: bytes.add(view<Float32Array>(data, plan.sight.ground).slice()), ...(plan.sight.eyes && { eyes: bytes.add(view<Float32Array>(data, plan.sight.eyes).slice()) }) }, air: air && { ...air, data: bytes.add(view<Uint8Array>(data, air.data).slice()) }, ...(plan.ground && { ground: { ...plan.ground, data: bytes.add(view<Uint16Array>(data, plan.ground.data).slice()) } }), ...(bodies && { bodies: bodies.map((b) => b.add(bytes)) }), bytes: 0,
+    ...rest, radians: room.radians, loss, channels: picked.map((c) => plan.channels[c]), surfaces: records, runs: total,
+    sight: { ...plan.sight, table: bytes.add(rows.slice()), codes: bytes.add(codes2), ground: bytes.add(view<Float32Array>(data, plan.sight.ground).slice()), ...(plan.sight.eyes && { eyes: bytes.add(view<Float32Array>(data, plan.sight.eyes).slice()) }) }, air: air && { ...air, data: bytes.add(view<Uint8Array>(data, air.data).slice()) }, ...(ground && room.bodies !== false && { ground: { ...ground, data: bytes.add(view<Uint16Array>(data, ground.data).slice()) } }), ...(bodies && { bodies: bodies.map((b) => b.add(bytes)) }), bytes: 0,
   };
   fitted.bytes = bytes.size;
   return { plan: fitted, bytes };

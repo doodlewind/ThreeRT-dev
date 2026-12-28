@@ -44,10 +44,10 @@ const is = <O extends T.Object3D>(o: T.Object3D, what: "Mesh" | "InstancedMesh" 
 const bodyOf = (o: T.Object3D | null): T.Object3D | undefined => (!o ? undefined : factsOf(o).body !== undefined ? o : bodyOf(o.parent));
 const still = (o: T.Object3D | null): boolean => !!o && factsOf(o).body === undefined && ((o as unknown as { static?: boolean }).static === true || still(o.parent));
 
-const lookOf = ({ color, emissive, emissiveIntensity = 1, roughness = 1, metalness = 0, opacity = 1, transparent, map, metalnessMap }: T.MeshStandardMaterial): Look => ({
+const lookOf = ({ color, emissive, emissiveIntensity = 1, roughness = 1, metalness = 0, opacity = 1, transparent, map, metalnessMap, emissiveMap, picture = map ?? emissiveMap }: T.MeshStandardMaterial & { picture?: T.Texture | null }): Look => ({
   color: color ? [color.r, color.g, color.b] : [1, 1, 1], emissive: emissive ? [emissive.r, emissive.g, emissive.b] : [0, 0, 0], intensity: emissiveIntensity,
   // Where a map says which part of it is metal, most of it is not.
-  roughness, metalness: metalnessMap ? 0 : metalness, opacity: transparent ? opacity : 1, ...(map && { map: map.name, ...(!map.flipY && { flipY: false }) }),
+  roughness, metalness: metalnessMap ? 0 : metalness, opacity: transparent ? opacity : 1, ...(picture && { map: picture.name, ...(!picture.flipY && { flipY: false }), ...(picture === emissiveMap && { sends: map ? "too" : "alone" }) }),
 });
 
 const lampsOf = ({ glow, group = glow ? "lamps" : undefined }: Facts) => (group === undefined ? {} : { lamps: group });

@@ -62,13 +62,27 @@ export const FALL = [0.09, -1, 0.05] as const, DROP = 0.0022, PIXEL = 0.0009;
 /** The same for a body, whose uv goes round it a few times at most. */
 export const TURN = 4096;
 const own: Layout["attributes"] = { position: { word: 0, format: "i16", size: 3 }, own: { word: 2, format: "u8n", size: 4 }, facing: { word: 3, format: "u8n", size: 4 }, sends: { word: 4, format: "u8n", size: 4 } };
+/** Poses that something which bends can be between: two of one way to move, and two of another that it goes over into. */
+export const KEYS = 4;
+/** What bends has two kinds of vertices in memory: for each pose a row of places and of where they face, and once all the rest. A
+ *  program reads four of those rows, whichever its renderer binds, as `position`, `position1`... and `facing`, `facing1`... */
+const ROW = 3, bent = (more: Layout["attributes"], words: number): Layout => ({
+  words: KEYS * ROW + words, streams: [...Array(KEYS + 1).keys()].map((n) => n * ROW),
+  attributes: Object.fromEntries([
+    ...[...Array(KEYS).keys()].flatMap((n) => [[keyed("position", n), { ...own.position!, word: n * ROW }], [keyed("facing", n), { ...own.facing!, word: n * ROW + 2 }]]),
+    ...Object.entries(more).map(([name, a], n) => [name, { ...a, word: KEYS * ROW + n }]),
+  ]),
+});
+const keyed = (name: string, n: number) => (n ? name + n : name);
 /** The vertices of what moves (../../../packages/three/src/prepare/body.ts), the same for all of it. `own`: the root of its colour,
  *  and how much of what is around gets to it. `facing`: where it faces, and how much of a mirror it is. `sends`: the root
  *  of what it sends out at each moment, or by each of up to four lamps, as a share of GLOW, or first of all that of how much a
  *  pane hides. And those of what
  *  lies in its shade: how dark it is. And those of rain: which side of a streak it is, and how much of one. */
-export const BODIES: Record<"body" | "mappedbody" | "glass" | "shade" | "rain", Layout> = {
+export const BODIES: Record<"body" | "mappedbody" | "bent" | "mappedbent" | "glass" | "shade" | "rain", Layout> = {
   body: { words: 5, attributes: own },
+  bent: bent({ own: own.own!, sends: own.sends! }, 2),
+  mappedbent: bent({ own: own.own!, sends: own.sends!, uv: { word: 0, format: "i16", size: 2 } }, 3),
   glass: { words: 5, attributes: own },
   mappedbody: { words: 6, attributes: { ...own, uv: { word: 5, format: "i16", size: 2 } } },
   shade: { words: 3, attributes: { position: { word: 0, format: "i16", size: 3 }, dark: { word: 2, format: "u8n", size: 4 } } },
@@ -121,11 +135,23 @@ const soaked = (own: N, way: N, wet: N, clear: N): N => {
 /** What moves, with a place and a light of its own. It is drawn as if it stood still at its origin and the camera went round it,
  *  so all that a renderer gives a program is along its axes, as is what the script says of its light (player.ts):
  *  `node0` to `node2`: what a white surface sends back in red, green and blue, by where it faces, and all the same;
- *  `node3`: where the sun is, as long as the share of it that gets there, and how much of the sky is open. */
+ *  `node3`: where the sun is, as long as the share of it that gets there, and how much of the sky is open. What bends has
+ *  `poses` too: how much it is in each of the rows that are bound. */
 export function bodies(lit: Lit): Nodes[] {
+  const { body, mapped, ...rest } = moving(lit, positionLocal, attribute("facing"));
+  const much: N = uniform(new THREE.Vector4()).setName("poses"), between = (name: string): N => {
+    let sum: N;
+    for (let n = 0; n < KEYS; n++) { const one = (attribute(keyed(name, n)) as N).mul(much["xyzw"[n]!]); sum = sum ? sum.add(one) : one; }
+    return sum;
+  };
+  const position = between("position").xyz.toVar(), skin = moving(lit, position, between("facing").toVar()), named = (m: Nodes, name: string): Nodes => ({ ...m, name: m.name.replace(/^(mapped)?body/, name), layout: BODIES[name as "bent"], position });
+  return [...body, ...mapped, ...skin.body.map((m) => named(m, "bent")), ...skin.mapped.map((m) => named(m, "mappedbent")), rest.rain, rest.glass, rest.shade];
+}
+/** All programs of it, for a place and where it faces. */
+function moving(lit: Lit, position: N, facing: N): { body: Nodes[]; mapped: Nodes[]; rain: Nodes; glass: Nodes; shade: Nodes } {
   const node = [0, 1, 2, 3].map((k): N => uniform(new THREE.Vector4()).setName(`node${k}`));
-  const way: N = positionLocal.mul(number("unit")).add(colour("offset")), clear = through(way, lit), haze = colour("haze").mul(float(1).sub(clear));
-  const own: N = attribute("own"), facing: N = attribute("facing"), sends: N = attribute("sends"), n = facing.xyz.mul(2).sub(1), ways = TSL.vec4(n, 1) as N;
+  const way: N = position.mul(number("unit")).add(colour("offset")), clear = through(way, lit), haze = colour("haze").mul(float(1).sub(clear));
+  const own: N = attribute("own"), sends: N = attribute("sends"), n = facing.xyz.mul(2).sub(1), ways = TSL.vec4(n, 1) as N;
   const around = vec3(dot(ways, node[0]), dot(ways, node[1]), dot(ways, node[2])).max(0).mul(own.w), sun = colour("sun").mul(dot(n, node[3].xyz).max(0));
   const falls = around.add(sun), light = falls.add(dot(sends.mul(sends), uniform(new THREE.Vector4()).setName("moments")).mul(GLOW));
   // Its own y is up, near enough for what it mirrors.
@@ -145,12 +171,12 @@ export function bodies(lit: Lit): Nodes[] {
   const there = streak.z.mul(node[0].w).mul(float(DROP).div(wide)).mul(smoothstep(0.4, 1.4, beyond)).mul(float(1).sub(smoothstep(4.5, 7.5, beyond))), side = varying(streak.x.mul(2).sub(1), "side");
   // A renderer has the four values for corners alone.
   const drop = varying(there, "drop").mul(float(1).sub(side.mul(side)));
-  return [
-    one, two, mirrored(one, varying(image(body), "seen")), mirrored(two, image(pictured)),
-    { name: "rain", layout: BODIES.rain, perspective: true, blend: "premultiplied", position: positionLocal.add(over.mul(wide.mul(streak.x.mul(2).sub(1))).div(number("unit"))), color: TSL.vec4(varying(node[0].xyz, "hue").mul(drop), drop) },
-    { name: "glass", layout: BODIES.glass, perspective: true, blend: "premultiplied", color: varying(TSL.vec4(pane, less.add(share)), "seen") },
-    { name: "shade", layout: BODIES.shade, perspective: true, blend: "premultiplied", color: TSL.vec4(vec3(0), varying(attribute("dark").x.mul(clear).mul(lost), "dark")) },
-  ];
+  return {
+    body: [one, mirrored(one, varying(image(body), "seen"))], mapped: [two, mirrored(two, image(pictured))],
+    rain: { name: "rain", layout: BODIES.rain, perspective: true, blend: "premultiplied", position: positionLocal.add(over.mul(wide.mul(streak.x.mul(2).sub(1))).div(number("unit"))), color: TSL.vec4(varying(node[0].xyz, "hue").mul(drop), drop) },
+    glass: { name: "glass", layout: BODIES.glass, perspective: true, blend: "premultiplied", color: varying(TSL.vec4(pane, less.add(share)), "seen") },
+    shade: { name: "shade", layout: BODIES.shade, perspective: true, blend: "premultiplied", color: TSL.vec4(vec3(0), varying(attribute("dark").x.mul(clear).mul(lost), "dark")) },
+  };
 }
 
 /** What a surface looks like on the display before the air, dry and wet; how wet it is; and how much of the sky is before it. */
