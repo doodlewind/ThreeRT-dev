@@ -437,7 +437,7 @@ fn main() {
             if let Some(off) = &offscreen {
                 webgpu::set_window_target(off.texture(), boot_w as f64, boot_h as f64);
             }
-            call_rt(c, "timers", now);
+            rt::run_timers(c, now).unwrap_or_else(|e| eprintln!("[js] {e}"));
             let _ = webgpu::end_window_frame();
         }
 

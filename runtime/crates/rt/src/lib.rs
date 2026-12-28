@@ -92,6 +92,18 @@ pub fn drain() -> usize {
     n
 }
 
+/// Runs what the page has due by `now`, its timers and the messages for it. Each is a turn of its own: what one leaves for
+/// later (a promise) has run before the next.
+pub fn run_timers(c: Ctx, now: f64) -> Result<(), String> {
+    let page = c.global().get(c, "__rt");
+    if !page.is_object(c) {
+        return Ok(());
+    }
+    let timers = page.get(c, "timers");
+    while timers.is_function(c) && c.call(timers, Some(page), &[c.num(now)]).map_err(|e| format!("__rt.timers: {e}"))?.to_bool(c) {}
+    Ok(())
+}
+
 /// Something was posted and not run yet.
 pub fn queued() -> bool {
     !QUEUE.lock().unwrap().is_empty()
@@ -290,6 +302,24 @@ pub fn collect_garbage(c: Ctx) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_timer_leaves_for_later_runs_before_the_next() {
+        let cx = jsc::Context::new("timers");
+        let c = cx.ctx();
+        run_timers(c, 0.0).unwrap(); // no page yet
+        c.eval(
+            "said = []; due = [1, 2, 3]; __rt = { timers(now) {
+                const n = due.shift(); said.push(n + now); Promise.resolve().then(() => said.push('after')); return due.length > 0;
+            } }",
+            "page.js",
+        )
+        .unwrap();
+        run_timers(c, 0.5).unwrap();
+        assert_eq!(c.eval("said.join()", "page.js").unwrap().to_string(c), "1.5,after,2.5,after,3.5,after");
+        c.eval("__rt.timers = () => { throw Error('broken'); }", "page.js").unwrap();
+        assert!(run_timers(c, 0.0).unwrap_err().contains("broken"));
+    }
 
     #[test]
     fn teardown_discards_worker_payloads_and_preserves_host_work() {

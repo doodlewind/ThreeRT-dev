@@ -5,7 +5,7 @@ import type { TemporalFilter } from "../lighting/temporal.ts";
 import { type planSampling, viewUpscaler, type HybridOptions, type HybridStats, type JointDenoiser, type Upscaler } from "../settings/options.ts";
 import { ViewBudget, ViewTimer } from "./resolution.ts";
 import type { RenderGraph } from "../graph/graph.ts";
-import { TemporalUpscale } from "./upscale.ts";
+import { SuperResolution } from "./superres.ts";
 import type { ReconstructionAPI, ReconstructionStatus } from "../../three-compat.ts";
 import { displayResolve } from "./resolve.ts";
 import { AttachmentResolve, canResolveAttachments } from "./attachments.ts";
@@ -35,7 +35,7 @@ export function historyAttachment(target: THREE.RenderTarget, mrt: boolean) {
 
 /** The frame's way through the reconstruction. Planning changes no history, so
  * a frame that is not drawn after all loses nothing. */
-interface DisplayPlan extends FramePlan {
+export interface DisplayPlan extends FramePlan {
   readonly target: THREE.RenderTarget | null;
   /** The view shares nothing with the last frame. */
   readonly restart: boolean;
@@ -61,7 +61,7 @@ const isJoint = (method?: string) => method === "dlss-rr" || method === "metalfx
 export class Reconstruction {
   private readonly single = new THREE.RenderTarget(1, 1, { type: THREE.HalfFloatType });
   private attachments?: AttachmentResolve;
-  private upscale?: TemporalUpscale;
+  private superResolution?: SuperResolution;
   private readonly graph: RenderGraph;
   readonly budget: ViewBudget;
   private readonly timer?: ViewTimer;
@@ -176,12 +176,25 @@ export class Reconstruction {
 
   private offset(provider: ReconstructionStatus | undefined, w: number, h: number, frame: number, own?: THREE.Vector2): [number, number] {
     if (!provider) return [0,0];
-    const { method, input: [iw,ih] } = provider;
+    const { method, input: [iw] } = provider;
     if (method === "temporal" && own) return [own.x,own.y];
-    if (method === "temporal" && iw * 2 === w && ih * 2 === h) return [frame & 1 ? 0.25 : -0.25, frame & 2 ? 0.25 : -0.25];
-    const period = method === "fsr" ? Math.floor(8 * (w / iw) ** 2) : 32;
+    // Eight samples for every pixel of the display.
+    const period = method === "fsr" || method === "temporal" ? Math.floor(8 * (w / iw) ** 2) : 32;
     const i = frame % period + 1;
     return [halton(i,2),halton(i,3)];
+  }
+
+  /** What the camera draws into with this plan. Its programs can be made without the images of the view. */
+  preview({ target, view }: DisplayPlan) {
+    if (!view || view.preserve) return { target, dispose() {} };
+    if (view.redirect) {
+      const attachments = new AttachmentResolve(target!, this.output);
+      attachments.input.setSize(1, 1);
+      return { target: attachments.input, dispose: () => attachments.dispose() };
+    }
+    const input = this.single.clone();
+    input.samples = view.provider ? 0 : target?.samples ?? this.renderer.samples;
+    return { target: input, dispose: () => input.dispose() };
   }
 
   render(plan: DisplayPlan, camera: THREE.Camera, temporal: TemporalFilter | undefined,
@@ -287,9 +300,11 @@ export class Reconstruction {
         if (request && shown.method === "temporal") {
           request.resolve(renderer,input,dx,dy,dispatched || params[34] !== 0);
         } else if (shown.method === "temporal") {
-          this.upscale ??= new TemporalUpscale(this.graph);
-          this.upscale.resolve({ frame: renderer.info.frame, color, motion: temporal!.velocity!, output: get(output), dx, dy,
-            reset: dispatched || params[34] !== 0 });
+          this.superResolution ??= new SuperResolution(this.graph.device);
+          // The motion of the ray lighting is the way back to the last frame, in input pixels.
+          this.superResolution.render({ frame: renderer.info.frame, color, depth: get(gbuffer.depthTexture!), velocity: temporal!.velocity!,
+            motionScale: [-1 / iw, -1 / ih], output: get(output), camera: camera as THREE.PerspectiveCamera, projection, dx, dy,
+            exposure: Math.max(renderer.toneMappingExposure, 1e-5), reset: dispatched || params[34] !== 0 });
         }
         const { method, reason } = shown;
         stats.upscalerVersion = shown.version ?? null;
@@ -313,7 +328,7 @@ export class Reconstruction {
   dispose() {
     this.single.dispose();
     this.attachments?.dispose();
-    this.upscale?.dispose();
+    this.superResolution?.dispose();
     this.output.dispose();
     this.material.dispose();
   }

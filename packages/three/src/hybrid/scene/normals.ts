@@ -46,6 +46,7 @@ type Slot = TriangleBlock & {
 };
 
 export class HitNormals extends TriangleTable<Slot> {
+  protected readonly part = "normals";
   private readonly slots = new WeakMap<THREE.BufferGeometry, Slot>();
 
   particles(g: THREE.BufferGeometry, records: number) {
@@ -79,7 +80,7 @@ export class HitNormals extends TriangleTable<Slot> {
     return b;
   }
 
-  protected encode(b: Slot, data: Uint32Array, records?: HitRecords) {
-    write(b.geometry, data, b.offset * 4, records);
+  protected encode(b: Slot, data: Uint32Array, at: number, records?: HitRecords) {
+    write(b.geometry, data, at, records);
   }
 }

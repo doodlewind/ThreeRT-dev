@@ -4,7 +4,9 @@
 // There is one page in an application: every address on its own origin is that page, as on a server of a
 // single-page application. It tells them apart by the query and the fragment.
 import { DOMExceptionImpl as DOMException, Event, type EventTarget } from "./events.ts";
-import { pack, unpack, URL } from "./web.ts";
+import { pack, unpack } from "./clone.ts";
+import { structuredClone } from "./messages.ts";
+import { URL } from "./web.ts";
 
 interface Entry {
   url: string;

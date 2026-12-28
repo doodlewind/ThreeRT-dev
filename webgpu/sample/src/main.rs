@@ -86,6 +86,8 @@ impl Page {
         net::install(c, native);
         webgpu::install(c, native);
         #[cfg(feature = "hybrid")]
+        webgpu::install_streams(c, native, window::asset_dir(&o.script));
+        #[cfg(feature = "hybrid")]
         if o.demo.cpu_profile {
             cpu::install(c);
         }
@@ -313,7 +315,36 @@ fn write_shot(off: &webgpu::Offscreen, path: &str, opaque: bool, w: u32, h: u32)
     }
 }
 
+/// How much a page may allocate before JavaScriptCore looks for what it dropped. By itself the engine waits for about as
+/// much as is alive, and counts the buffers of a streamed world among that: gigabytes. It then collects seldom, and the
+/// page stands still for two frames when it does. A sixteenth of the memory that is free, and no more than 384 MiB, is
+/// twenty collections in a flight of 100 seconds over a city instead of two, each short enough for the display not to miss
+/// a picture. JavaScriptCore reads its options from the environment, before its first context; whoever starts the program
+/// can set another value there.
+#[cfg(not(target_vendor = "apple"))]
+fn collect_in_steps() {
+    const NAME: &str = "JSC_gcMaxHeapSize";
+    let step = system::memory::available().unwrap_or(0).div_euclid(16).min(384 << 20);
+    if std::env::var_os(NAME).is_some() || step < 128 << 20 {
+        return;
+    }
+    // Safety: no other thread runs yet.
+    unsafe { std::env::set_var(NAME, step.to_string()) };
+    // The C library has a copy of the environment from before.
+    #[cfg(windows)]
+    {
+        unsafe extern "C" {
+            fn _putenv_s(name: *const std::ffi::c_char, value: *const std::ffi::c_char) -> i32;
+        }
+        let text = |s: &str| std::ffi::CString::new(s).unwrap();
+        unsafe { _putenv_s(text(NAME).as_ptr(), text(&step.to_string()).as_ptr()) };
+    }
+}
+
 fn main() {
+    #[cfg(not(target_vendor = "apple"))]
+    collect_in_steps();
+    jsc::limit_heap();
     let o = opts();
     let script = std::fs::read_to_string(&o.script).unwrap_or_else(|e| panic!("read {}: {e}", o.script));
     let gpu_options = webgpu::GpuOptions {
@@ -464,7 +495,7 @@ fn main() {
         let now = rt::page_now();
         if WAKE_AT.with(|w| w.get()) <= now + 0.5 {
             WAKE_AT.with(|w| w.set(f64::INFINITY));
-            let timed = turn(&mut || call_rt(c, "timers", now));
+            let timed = turn(&mut || rt::run_timers(c, now).unwrap_or_else(|e| eprintln!("[js] {e}")));
             if frame_limit.is_some() && timed.drew { continue; }
         }
         if WANT_FRAME.with(|w| w.get()) && now >= next_frame {

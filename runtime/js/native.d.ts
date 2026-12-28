@@ -211,7 +211,8 @@ declare var __boot: { platform?: string; arch?: string; url: string; width: numb
 /** Entry points the host calls (defined by runtime/index.ts). */
 interface RuntimeEntry {
   boot(): void;
-  timers(now: number): void;
+  /** Runs one timer that is due, or delivers one message. True: another waits, and the host calls again. */
+  timers(now: number): boolean;
   frame(now: number): void;
   /** animation-frame callbacks waiting; 0 → a frame would draw nothing (hosts may skip it) */
   pendingFrames(): number;

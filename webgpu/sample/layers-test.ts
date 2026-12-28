@@ -163,14 +163,18 @@ async function main() {
     red.visible = green.visible = true;
     await draw(pass,name,2);
     check(pass.stats.coloredShadows===colored,"per-light colored shadows");
+    // Panes that cast no shadow, under as much less light. They stay in place for the floor, which may reflect them.
+    const seen = options.reflectionSamples ? 1 : 0;
+    red.castShadow = green.castShadow = false;
+    passes((1-t)*0.25,(1-t)**2*0.5,(1-t)**2*0.25);
+    await draw(pass,name+"-ref",2*seen);
     green.visible = false;
+    passes(1-t,(1-t)**2,(1-t)**2);
+    await draw(pass,name+"-one-ref",seen);
+    red.castShadow = green.castShadow = true;
+    source.color.setRGB(1,1,1);
     await draw(pass,name+"-one",1);
     red.visible = false;
-    passes(1-t,(1-t)**2,(1-t)**2);
-    await draw(pass,name+"-one-ref",0);
-    passes((1-t)*0.25,(1-t)**2*0.5,(1-t)**2*0.25);
-    await draw(pass,name+"-ref",0);
-    source.color.setRGB(1,1,1);
     await draw(pass,name+"-open",0);
     pass.dispose();
   }

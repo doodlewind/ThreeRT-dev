@@ -77,6 +77,7 @@ function fixture(valid = true) {
     motion.begin();
     motion.register(a,1);
     motion.register(b,2);
+    motion.register(masked,1);
     view.instances(a,1)[0] = 42;
     view.instances(b,2).set([7,9]);
     guide.begin(); main.begin();
@@ -112,6 +113,20 @@ test("one meshlet projection drives guides and color while unsupported draws sta
   assert.equal(main.opaque[2].material,draw);
   assert.equal(view.batch(pulled)?.row?.isNode,true);
   assert.ok(material.mrtNode?.has("shadowDelta"));
+  normal.dispose();
+  draw.dispose();
+});
+
+test("a virtual mesh with a mask is drawn from its clusters, for it has nothing else",()=>{
+  const { run,entry,masked,other,a,b,draw,pulled,normal } = fixture();
+  // As the geometry of a virtual batch: a triangle that stands for all that the pipeline draws in its place.
+  masked.geometry = Object.assign(new T.PlaneGeometry(),{isVirtualGeometry:true});
+  entry.count = 4;
+  entry.objectClusters.push({lodCount:1});
+  const { guide,main } = run();
+  assert.deepEqual(entry.objects,[a,b,masked]);
+  assert.deepEqual(main.opaque.map(x=>x.object),[other,pulled]);
+  assert.deepEqual(guide.opaque.map(x=>x.object),[pulled]);
   normal.dispose();
   draw.dispose();
 });

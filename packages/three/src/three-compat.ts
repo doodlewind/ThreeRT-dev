@@ -192,6 +192,32 @@ export function nativeBackend(renderer: T.WebGPURenderer) {
   return renderer.backend as unknown as NativeBackend;
 }
 
+interface TextureMaker extends NativeBackend {
+  createDefaultTexture(texture: T.Texture): void;
+  createTexture(texture: T.Texture, options: { width: number; height: number; depth: number; format: GPUTextureFormat }): void;
+}
+const filled = new WeakSet<object>();
+
+/** Until a texture is loaded, r188 binds a black texel in its place: a cube for a cube, a 2D texture for everything
+ * else. A 3D texture can't be bound with that one, and all that the frame has drawn is lost. Give it a 3D texel. */
+export function fillVolumes(renderer: T.WebGPURenderer) {
+  const backend = renderer.backend as unknown as TextureMaker;
+  if (filled.has(backend)) return;
+  filled.add(backend);
+  const { createDefaultTexture } = backend, texels = new Map<GPUTextureFormat, T.Texture>();
+  backend.createDefaultTexture = function (texture) {
+    createDefaultTexture.call(this, texture);
+    if (!(texture instanceof T.Data3DTexture)) return;
+    const data = this.get(texture), { format } = data.texture;
+    let texel = texels.get(format);
+    if (!texel) {
+      texels.set(format, texel = new T.Data3DTexture());
+      this.createTexture(texel, { width: 1, height: 1, depth: 1, format });
+    }
+    data.texture = this.get(texel).texture;
+  };
+}
+
 export function geometryManagers(renderer: T.WebGPURenderer) {
   return renderer as unknown as { _geometries?: { attributeCall: WeakMap<T.BufferAttribute,number> }; _attributes: {
     has(a: T.BufferAttribute): boolean;
@@ -359,26 +385,114 @@ export function skippableMap(node: T.Node) {
   };
 }
 
-// Use the render object's own builder cache, as in r187 getShaderAsync.
-// Only the current render context has the exact MRT, camera and light list.
-// Do not submit a synthetic draw, update uniforms or run render callbacks.
-export function prepareNodeState(
-  renderer: T.WebGPURenderer,
-  mesh: T.Mesh,
-  material: T.Material,
-  scene: T.Scene,
-  camera: T.Camera,
-  lights: unknown,
-  pass: string
-) {
-  const { _objects, _currentRenderContext: context, _currentRenderBundle, _currentSourceMaterial } = renderer as unknown as {
-    _objects?: { get(...args: unknown[]): { getNodeBuilderState?(): unknown } };
-    _currentRenderContext?: { clippingContext?: object };
-    _currentRenderBundle?: object;
-    _currentSourceMaterial?: T.Material;
+interface Compiler extends T.WebGPURenderer {
+  _getPrecompilationState?(): object;
+  _beginPreCompile?(state: object): void;
+  _finishPreCompile?(): void;
+}
+
+type RenderList = { bundles: unknown[]; unshift(...item: unknown[]): void };
+
+/** Three's own pipeline, which can draw something of ours before all else. */
+export class LeadingDraw extends T.StandardDrawingPipeline {
+  protected lead?: T.Mesh;
+  private list?: RenderList;
+  /** The last list had it. */
+  led = false;
+
+  /** In the next list. Three replays the bundles of a list before its draws and tells nobody what is in them, so a list
+   * with bundles goes without. */
+  protected begins(lead?: T.Mesh) {
+    this.lead = lead;
+    this.list = undefined;
+    this.led = false;
+  }
+
+  override beginRenderList(list: unknown) {
+    super.beginRenderList(list);
+    this.list ??= list as RenderList;
+  }
+
+  override finishRenderList(list: unknown) {
+    const { lead } = this;
+    if (lead && list === this.list) {
+      this.lead = undefined;
+      this.led = !this.list!.bundles.length;
+      if (this.led) this.list!.unshift(lead, lead.geometry, lead.material, -Infinity, 0, null, null);
+    }
+    super.finishRenderList(list);
+  }
+}
+
+/** Leaves nothing out, wherever it is. */
+class EveryDraw extends LeadingDraw {
+  start(lead?: T.Mesh) { this.begins(lead); }
+  override isCulled() { return false; }
+}
+
+/** Puts something in place and gives back what takes it away again. */
+export type Enter = () => () => void;
+const enters = new WeakMap<object, Enter>();
+const compilers = new WeakMap<T.WebGPURenderer, EveryDraw>();
+
+/** Whether `compileDraws` can stand in for the renderer's own compile. */
+export function compilesDraws(renderer: T.WebGPURenderer) {
+  const { _getPrecompilationState, _beginPreCompile, _finishPreCompile } = renderer as Compiler;
+  return !!_getPrecompilationState && !!_beginPreCompile && !!_finishPreCompile && !!T.StandardDrawingPipeline;
+}
+
+/** Has Three make everything that `draw` needs for its objects, those outside the picture included. r188 collects the
+ * draws before `compile` returns. It then prepares one after the other between the frames, each with the target, the
+ * outputs and the context that it was collected with. `enter` is for whatever else a shader is built from, and `lead` is
+ * drawn before the objects. */
+export function compileDraws(renderer: T.WebGPURenderer, compile: () => Promise<void>, draw: Draw, enter: Enter, lead?: T.Mesh) {
+  const r = renderer as Compiler;
+  let every = compilers.get(renderer);
+  if (!every) {
+    compilers.set(renderer, every = new EveryDraw());
+    const { _beginPreCompile: begin, _finishPreCompile: finish } = r, leave: ((() => void) | undefined)[] = [];
+    r._beginPreCompile = function (state) {
+      begin!.call(this, state);
+      leave.push(enters.get(state)?.());
+    };
+    r._finishPreCompile = function () {
+      leave.pop()?.();
+      finish!.call(this);
+    };
+  }
+  const { drawingPipeline, renderObject, _getPrecompilationState: stateOf } = r;
+  const own = Object.hasOwn(r, "renderObject"), ownState = Object.hasOwn(r, "_getPrecompilationState");
+  let inside = false;
+  // The compile calls this one for every object, whatever function has been set for the frames.
+  r.renderObject = function (...args: Parameters<Draw>) {
+    if (inside) return renderObject.apply(this, args);
+    inside = true;
+    try {
+      draw(...args);
+    } finally {
+      inside = false;
+    }
   };
-  if (!context?.clippingContext || typeof _objects?.get !== "function" || _currentRenderBundle || _currentSourceMaterial)
-    return false;
-  const draw = _objects.get(mesh, material, scene, camera, lights, context, context.clippingContext, pass);
-  return typeof draw?.getNodeBuilderState === "function" && !!draw.getNodeBuilderState();
+  r._getPrecompilationState = function () {
+    const state = stateOf!.call(this);
+    enters.set(state, enter);
+    return state;
+  };
+  try {
+    renderer.drawingPipeline = every;
+    every.start(lead);
+    return compile();
+  } finally {
+    renderer.drawingPipeline = drawingPipeline;
+    if (own) r.renderObject = renderObject;
+    else Reflect.deleteProperty(r, "renderObject");
+    if (ownState) r._getPrecompilationState = stateOf;
+    else Reflect.deleteProperty(r, "_getPrecompilationState");
+  }
+}
+
+/** What the shader of every draw in a render depends on, as in RenderObject.getDynamicCacheKey(). */
+export function programKey(renderer: T.WebGPURenderer, scene: T.Scene, lights: unknown) {
+  const { _nodes, contextNode } = renderer as T.WebGPURenderer & { _nodes?: { getCacheKey?(scene: T.Scene, lights: unknown): number } };
+  return [_nodes?.getCacheKey?.(scene, lights), contextNode.id, contextNode.version, renderer.getMRT()?.id].join();
 }

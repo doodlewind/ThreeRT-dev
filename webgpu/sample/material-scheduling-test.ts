@@ -1,6 +1,6 @@
 // Exercise the actual node caches and ray queries on a non-aligned viewport.
 import * as T from "three/webgpu";
-import { instanceIndex, positionLocal, uniform, uv, vec3 } from "three/tsl";
+import { uniform, uv, vec3 } from "three/tsl";
 import { createHybridPass } from "@threert/three/hybrid";
 
 declare const __threertGpuCanvas: HTMLCanvasElement;
@@ -8,55 +8,6 @@ declare const __THREERT_SHOT_DIR__: string;
 declare const __native: { sys: { exit(code: number): void; shot(path: string): void } };
 const next = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
 function check(ok: unknown, message: string): asserts ok { if (!ok) throw new Error(message); }
-
-async function warm(renderer: T.WebGPURenderer, staged: boolean) {
-  const scene = new T.Scene();
-  const camera = new T.OrthographicCamera(-3.2, 3.2, 2, -2, 0.1, 40);
-  camera.position.z = 3;
-  const base = new T.Mesh(new T.PlaneGeometry(8, 5), new T.MeshStandardMaterial({ color: 0x102030 }));
-  const node = new T.MeshBasicNodeMaterial();
-  const shift = uniform(0.15);
-  node.positionNode = positionLocal.add(vec3(shift, instanceIndex.toFloat().mul(0.1), 0));
-  node.colorNode = vec3(0.5, shift, 0.1);
-  const copies = new T.InstancedMesh(new T.PlaneGeometry(0.8, 0.6), node, 2);
-  copies.setMatrixAt(0, new T.Matrix4().makeTranslation(0, -0.3, 0));
-  copies.setMatrixAt(1, new T.Matrix4().makeTranslation(0, 0.3, 0));
-  copies.position.set(4.12, 0, 0.5);
-  copies.computeBoundingSphere();
-  scene.add(base, copies);
-  const debug = renderer.debug as unknown as { onNodeBuilderCreated: ((b: unknown, o: { object: T.Object3D }) => void) | null };
-  const previous = debug.onNodeBuilderCreated;
-  let builds = 0;
-  debug.onNodeBuilderCreated = (b, o) => {
-    previous?.(b, o);
-    if (o.object === copies) builds++;
-  };
-  const pass = createHybridPass(renderer, {
-    materialWarmupMs: staged ? 100 : 0, denoiser: "temporal", reflectionSamples: 1, shadows: false,
-  });
-  try {
-    const draw = async (stages: number, expected: number) => {
-      await next();
-      pass.render(scene, camera);
-      const s = pass.stats;
-      check(s.active && s.prewarmedStages === stages && builds === expected && !s.skippedMeshes &&
-        !s.prewarmedDraws && !renderer.getRenderObjectFunction(), "preparation " + builds + " " + JSON.stringify(s));
-    };
-    await pass.prepareAsync(scene, camera);
-    check(!builds, "preview built a camera variant");
-    await draw(staged ? 1 : 0, staged ? 1 : 0);
-    await draw(staged ? 1 : 0, staged ? 2 : 0);
-    for (let i = 0; i < 4; i++) await draw(0, staged ? 2 : 0);
-    if (staged) __native.sys.shot(__THREERT_SHOT_DIR__ + "/stage-before.png");
-    shift.value = 0.55;
-    copies.position.x = 0;
-    await draw(0, 2);
-    __native.sys.shot(__THREERT_SHOT_DIR__ + (staged ? "/stage-after.png" : "/stage-control.png"));
-  } finally {
-    debug.onNodeBuilderCreated = previous;
-    pass.dispose();
-  }
-}
 
 async function queues(renderer: T.WebGPURenderer, multi = false, mixed = false) {
   const scene = new T.Scene();
@@ -104,7 +55,7 @@ async function queues(renderer: T.WebGPURenderer, multi = false, mixed = false) 
     const grouped = path === "bins" || path === "auto";
     gate.value = 0.25;
     panel.position.x = 0;
-    await pass.prepareAsync(scene, camera);
+    await pass.compileAsync(scene, camera);
     for (const step of ["start", "edit", "empty"]) {
       if (step === "edit") { gate.value = 0.77; panel.position.x = -0.3; }
       if (step === "empty") { panel.position.x = layer.position.x = 30; }
@@ -128,8 +79,6 @@ async function main() {
   const renderer = new T.WebGPURenderer({ canvas: __threertGpuCanvas, antialias: false });
   renderer.setSize(innerWidth, innerHeight, false);
   await renderer.init();
-  await warm(renderer, true);
-  await warm(renderer, false);
   await queues(renderer);
   await queues(renderer, true);
   await queues(renderer, true, true);

@@ -56,10 +56,14 @@ export function inputShape(g: T.BufferGeometry, instances: number, name: string,
 }
 
 /** What a program asks of the mesh that it is on, and the answers. */
-export type MeshTrait = "pose" | "instances";
+export type MeshTrait = "pose" | "instances" | "instanceColor" | "batchColor";
 export type MeshTraits = Partial<Record<MeshTrait, boolean>>;
 export function hasTrait(o: T.Object3D | undefined, trait: MeshTrait) {
   if (trait === "instances") return o instanceof T.InstancedMesh;
+  // To rays the objects of a batch are copies.
+  const batch = (o as { batch?: T.BatchedMesh & { _colorsTexture?: T.Texture | null } } | undefined)?.batch;
+  if (trait === "batchColor") return !!batch?._colorsTexture;
+  if (trait === "instanceColor") return !batch && o instanceof T.InstancedMesh && !!o.instanceColor;
   const morphs = (o as T.Mesh | undefined)?.geometry?.morphAttributes;
   return o instanceof T.SkinnedMesh || !!morphs?.position || !!morphs?.normal;
 }
@@ -132,6 +136,7 @@ type AttributeLayout = { key: string; columns: HybridAttribute[]; channels: numb
 const noColumns: readonly HybridAttribute[] = [];
 
 export class HitAttributes extends TriangleTable<Slot> {
+  protected readonly part = undefined;
   // Compiled declarations are immutable. Geometry bindings are checked
   // separately, even if their column arrangement has not changed.
   private readonly plans = new WeakMap<readonly HybridAttribute[], Map<number,AttributeLayout>>();
@@ -232,9 +237,8 @@ export class HitAttributes extends TriangleTable<Slot> {
     return b;
   }
 
-  protected encode(b: Slot, data: Uint32Array) {
+  protected encode(b: Slot, data: Uint32Array, at: number) {
     const out = new Float32Array(data.buffer,data.byteOffset,data.length);
-    const at = b.offset*4;
     data.set(b.channels,at);
     let cursor = 1+b.inputs.length;
     data[at+3] = 0;
@@ -281,7 +285,7 @@ var<private> uvAddress: u32;
 var<private> uvTriangle: u32;
 var<private> uvBary: vec2f;
 fn setChannels(row: MaterialRow, tri: u32, b: vec2f) {
-  uvAddress = u32(row.inputs.x);
+  uvAddress = select(placeOf(row.inputs.x), 0u, isMarked(row.inputs.x));
   uvTriangle = u32(row.inputs.y)+tri;
   uvBary = b;
 }

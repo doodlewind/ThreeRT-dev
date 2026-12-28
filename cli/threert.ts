@@ -62,7 +62,6 @@ Options
   --shadow-ray-scale <n>     shadow and AO resolution, 0.5 or 1
   --diffuse-ray-scale <n>    diffuse resolution, 0.5 or 1
   --reflection-ray-scale <n> reflection resolution, 0.5 or 1
-  --prewarm          prepare node materials during the first draw of each view
   --with-dlss        build with the NVIDIA SDK
   --with-fsr         build with the AMD FSR SDK for Vulkan
   --with-oidn        build with Open Image Denoise

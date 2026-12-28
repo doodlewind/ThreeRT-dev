@@ -82,39 +82,48 @@ export class ObjectColors extends THREE.InstancedBufferAttribute {
 export class ObjectLayout {
   /** For each object its first vertex, and the one that it is in the batch. */
   blocks = new Uint32Array(0);
-  /** For each object its first corner. */
+  /** For each object its first corner. Those with as many triangles lie next to each other. */
   starts = new Uint32Array(0);
+  /** The objects by their first corners. */
+  order = new Uint32Array(0);
   vertices = 0;
   corners = 0;
   /** Another number after every change. */
   version = 0;
-  readonly parts: (Entry | undefined)[] = [];
-  private readonly forms: number[] = [];
+  /** The shape of each object, also of a hidden one. */
+  parts: readonly (Entry | undefined)[] = [];
 
-  update(objects: readonly Info[], shapes: readonly (Entry | undefined)[]) {
-    const { parts, forms } = this, n = objects.length;
-    let changed = parts.length !== n;
-    parts.length = forms.length = n;
-    for (let i = 0; i < n; i++) {
-      const { active, geometryIndex } = objects[i], part = active ? shapes[geometryIndex] : undefined, form = part?.form ?? 0;
-      changed ||= forms[i] !== form;
-      parts[i] = part;
-      forms[i] = form;
-    }
-    if (!changed) return;
+  update(parts: readonly (Entry | undefined)[]) {
+    const n = parts.length, sizes = new Map<number, number>();
+    this.parts = parts;
     this.version++;
     if (this.starts.length < n) {
       this.starts = new Uint32Array(2 * n);
+      this.order = new Uint32Array(2 * n);
       this.blocks = new Uint32Array(4 * n);
     }
-    this.vertices = this.corners = 0;
+    const { blocks, starts, order } = this;
+    this.vertices = 0;
     for (let i = 0; i < n; i++) {
-      const part = parts[i];
-      this.blocks[2 * i] = this.vertices;
-      this.blocks[2 * i + 1] = part?.first ?? 0;
-      this.starts[i] = this.corners;
+      const part = parts[i], count = part?.count ?? 0;
+      blocks[2 * i] = this.vertices;
+      blocks[2 * i + 1] = part?.first ?? 0;
       this.vertices += part?.size ?? 0;
-      this.corners += part?.count ?? 0;
+      sizes.set(count, (sizes.get(count) ?? 0) + 1);
+    }
+    let corner = 0, rank = 0;
+    const next = new Map<number, { corner: number; rank: number }>();
+    for (const [count, times] of sizes) {
+      next.set(count, { corner, rank });
+      corner += count * times;
+      rank += times;
+    }
+    this.corners = corner;
+    for (let i = 0; i < n; i++) {
+      const count = parts[i]?.count ?? 0, at = next.get(count)!;
+      starts[i] = at.corner;
+      order[at.rank++] = i;
+      at.corner += count;
     }
   }
 }
@@ -131,6 +140,7 @@ export class ObjectCopies extends THREE.InstancedMesh<THREE.BufferGeometry, THRE
 }
 
 const bounds = new THREE.Sphere();
+const stateOf = ({ visible, active, geometryIndex }: Info) => 4 * geometryIndex + 2 * Number(active) + Number(visible);
 
 export class BatchedObjects {
   readonly source: THREE.BatchedMesh;
@@ -149,6 +159,11 @@ export class BatchedObjects {
   private readonly parts: Entry[] = [];
   private readonly byId: (Entry | undefined)[] = [];
   private readonly infos: Info[] = [];
+  /** What each of them said: the number of its shape, and whether it is there and visible. */
+  private states = new Int32Array(0);
+  /** For each object the `form` of its shape, also of a hidden one. */
+  private readonly formOf: number[] = [];
+  private reformed = false;
   private readonly vertices = new Writes();
   private readonly corners = new Writes();
   private matrices?: THREE.DataTexture;
@@ -232,19 +247,34 @@ export class BatchedObjects {
     return parts;
   }
 
-  /** After `ranges`. */
-  arrange() { this.mesh.layout.update((this.source as Batched)._instanceInfo, this.byId); }
+  /** After `place`. */
+  arrange() {
+    if (!this.reformed) return;
+    this.reformed = false;
+    this.mesh.layout.update(this.infos.map(({ active, geometryIndex }) => active ? this.byId[geometryIndex] : undefined));
+  }
+
+  /** Whether the objects are those of the last frame. */
+  private same(objects: readonly Info[]) {
+    const { infos, states } = this, n = objects.length;
+    if (infos.length !== n) return false;
+    for (let i = 0; i < n; i++) if (objects[i] !== infos[i] || stateOf(objects[i]) !== states[i]) return false;
+    return true;
+  }
 
   /** After `ranges`, with the one section of the material. `fades`: its opacity matters. */
   place(section: DrawSection, mixedGlass: boolean, fades: boolean) {
-    const { parts, byId, infos, shapes, revisions, mesh } = this;
+    const { parts, byId, infos, shapes, revisions, formOf, mesh } = this;
     const { _instanceInfo: objects, _matricesTexture: matrices, _colorsTexture: colors } = this.source as Batched;
     const flags = sectionFlags(section, false, mixedGlass);
+    let edited = false;
     for (const part of parts) {
       const { start, count, sections: old } = part;
-      if (old && old[0] === start && old[1] === count && old[2] === flags) continue;
-      part.sections = Uint32Array.of(start, count, flags);
-      part.edited = true;
+      if (!old || old[0] !== start || old[1] !== count || old[2] !== flags) {
+        part.sections = Uint32Array.of(start, count, flags);
+        part.edited = true;
+      }
+      edited ||= part.edited;
     }
     const n = objects.length, from = matrices.image.data as Float32Array;
     let all = this.matrices !== matrices || this.matrixVersion !== matrices.version, changed = all;
@@ -267,12 +297,21 @@ export class BatchedObjects {
     this.fades = fades;
 
     const to = mesh.instanceMatrix.array as Float32Array;
-    if (all) to.set(from.subarray(0, n * 16));
-    infos.length = shapes.length = revisions.length = n;
-    this.triangles = 0;
     this.reshaped = false;
+    if (!all && !edited && !rgba && this.same(objects)) return;
+    if (all) to.set(from.subarray(0, n * 16));
+    this.reformed ||= formOf.length !== n;
+    infos.length = shapes.length = revisions.length = formOf.length = n;
+    if (this.states.length < n) this.states = new Int32Array(2 * n);
+    this.triangles = 0;
     for (let i = 0; i < n; i++) {
-      const info = objects[i], part = info.visible && info.active ? byId[info.geometryIndex] : undefined;
+      const info = objects[i], own = info.active ? byId[info.geometryIndex] : undefined, part = info.visible ? own : undefined;
+      const form = own ? own.form : 0;
+      if (formOf[i] !== form) {
+        formOf[i] = form;
+        this.reformed = true;
+      }
+      this.states[i] = stateOf(info);
       const alpha = fades && rgba ? rgba[i * 4 + 3] : 1, faded = !!rgba && alpha !== tints!.alphas[i];
       const other = info !== infos[i] || part !== shapes[i] || !!part?.edited || faded;
       if (other) {

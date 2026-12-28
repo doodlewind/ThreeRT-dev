@@ -1,8 +1,8 @@
 /// <reference types="@webgpu/types" />
+import { PerspectiveCamera, WebGPUCoordinateSystem } from "three/webgpu";
 import { reflectionPdfWGSL } from "../../packages/three/src/hybrid/lights/emitter-sampling.ts";
 import { lightRangeWGSL, reflectionBlend, reflectionState } from "../../packages/three/src/hybrid/lighting/reflection-filter.ts";
-import { RenderGraph } from "../../packages/three/src/hybrid/graph/graph.ts";
-import { TemporalUpscale } from "../../packages/three/src/hybrid/upscaling/upscale.ts";
+import { SuperResolution } from "../../packages/three/src/hybrid/upscaling/superres.ts";
 import type { ViewTiming } from "../../packages/three/src/three-compat.ts";
 
 declare const __native: { sys: { exit(code: number): void } };
@@ -103,38 +103,92 @@ ${reflectionPdfWGSL}
   weights.destroy();
 }
 
+// A wall that fills the view, at rest. `at` gives the brightness of the red and the green light at a place on the
+// picture, from 0 to 1 on both axes.
+async function checkSuperResolution(device: GPUDevice) {
+  const INPUT = 8, OUTPUT = 12, { TEXTURE_BINDING, COPY_DST, COPY_SRC, RENDER_ATTACHMENT } = GPUTextureUsage;
+  const texture = (size: number, format: GPUTextureFormat, usage: number) => device.createTexture({ size: [size, size], format, usage });
+  const output = texture(OUTPUT, "rgba16float", RENDER_ATTACHMENT | COPY_SRC);
+  const read = device.createBuffer({ size: OUTPUT * 256, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  const inputs = (size: number) => {
+    const color = texture(size, "rgba16float", TEXTURE_BINDING | COPY_DST), velocity = texture(size, "rgba16float", TEXTURE_BINDING);
+    const depth = texture(size, "depth32float", TEXTURE_BINDING | RENDER_ATTACHMENT), encoder = device.createCommandEncoder();
+    encoder.beginRenderPass({ colorAttachments: [], depthStencilAttachment: {
+      view: depth.createView(), depthClearValue: 0.99, depthLoadOp: "clear", depthStoreOp: "store" } }).end();
+    device.queue.submit([encoder.finish()]);
+    return { color, velocity, depth };
+  };
+  const usual = inputs(INPUT), small = inputs(6);
+  const camera = new PerspectiveCamera(50, 1, 0.1, 100);
+  camera.coordinateSystem = WebGPUCoordinateSystem;
+  camera.updateProjectionMatrix();
+  const filter = new SuperResolution(device);
+  const show = (frame: number, at: (x: number, y: number) => [number, number], input = usual) => {
+    const { width } = input.color;
+    const radical = (i: number, base: number) => { let f = 1, r = 0; for (; i; i = Math.floor(i / base)) r += (f /= base) * (i % base); return r - 0.5; };
+    const dx = radical(frame % 18 + 1, 2), dy = radical(frame % 18 + 1, 3), pixels = new Uint16Array(width * width * 4);
+    // Half floats of 0 and 1 are all that it needs.
+    for (let y = 0, i = 0; y < width; y++) for (let x = 0; x < width; x++, i += 4) {
+      const [red, green] = at((x + 0.5 + dx) / width, (y + 0.5 + dy) / width);
+      pixels.set([red * 0x3c00, green * 0x3c00, 0, 0x3c00], i);
+    }
+    device.queue.writeTexture({ texture: input.color }, pixels, { bytesPerRow: width * 8 }, [width, width]);
+    filter.render({ frame, ...input, motionScale: [1, 1], output, camera, projection: camera.projectionMatrix, dx, dy, exposure: 1, reset: frame === 0 });
+  };
+  const half = (bits: number) => { const e = bits >> 10 & 31, m = bits & 1023; return e ? 2 ** (e - 15) * (1 + m / 1024) : m * 2 ** -24; };
+  const pixels = async () => {
+    const encoder = device.createCommandEncoder();
+    encoder.copyTextureToBuffer({ texture: output }, { buffer: read, bytesPerRow: 256 }, [OUTPUT, OUTPUT]);
+    device.queue.submit([encoder.finish()]);
+    await read.mapAsync(GPUMapMode.READ);
+    const data = new Uint16Array(read.getMappedRange().slice(0));
+    read.unmap();
+    return (x: number, y: number) => [half(data[y * 128 + x * 4]!), half(data[y * 128 + x * 4 + 1]!)] as const;
+  };
+
+  // The wall turns from red to green while nothing moves.
+  show(0, () => [1, 0]);
+  show(1, () => [0, 1]);
+  const turned = await pixels();
+  for (let y = 0; y < OUTPUT; y++) for (let x = 0; x < OUTPUT; x++) {
+    const [red, green] = turned(x, y);
+    if (red > 0.016 || green < 0.875) throw Error("stale color at " + x + "," + y);
+  }
+
+  // A line that covers a quarter of a sample is hit in every fourth frame or so. It has to be there in all of them.
+  const line = 5.5 / OUTPUT, width = 0.25 / INPUT;
+  let least = 1, most = 0;
+  for (let frame = 0; frame < 108; frame++) {
+    show(frame, x => [0, Math.abs(x - line) < width / 2 ? 1 : 0]);
+    if (frame < 90) continue;
+    const drawn = await pixels();
+    for (let y = 2; y < OUTPUT - 2; y++) {
+      least = Math.min(least, drawn(5, y)[1]);
+      most = Math.max(most, drawn(5, y)[1]);
+    }
+  }
+  console.log("thin line", least.toFixed(3), most.toFixed(3));
+  if (least < 0.05) throw Error("a thin line fades to " + least);
+
+  // Fewer samples in a frame go on with the picture of the frames before.
+  const edge = (x: number): [number, number] => [0, x < 0.5 ? 1 : 0];
+  for (let frame = 0; frame < 60; frame++) show(frame, edge);
+  const before = await pixels();
+  show(60, edge, small);
+  const after = await pixels();
+  let change = 0;
+  for (let x = 0; x < OUTPUT; x++) change = Math.max(change, Math.abs(after(x, 6)[1] - before(x, 6)[1]));
+  console.log("another size changes the picture by", change.toFixed(3));
+  if (change > 0.1) throw Error("another input size changes the picture by " + change);
+  filter.dispose();
+  for (const resource of [...Object.values(usual), ...Object.values(small), output, read]) resource.destroy();
+}
+
 async function main() {
   const adapter = await navigator.gpu.requestAdapter();
   const device = await adapter!.requestDevice();
-  const input = () => device.createTexture({ size: [2, 2], format: "rgba16float",
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-  const color = input(), motion = input();
-  const output = device.createTexture({ size: [4, 4], format: "rgba16float",
-    usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC });
   const read = device.createBuffer({ size: 4 * 256, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-  const upscale = new TemporalUpscale(new RenderGraph(device));
-  const fill = (texture: GPUTexture, pixel: number[]) => device.queue.writeTexture(
-    { texture }, new Uint16Array([...pixel, ...pixel, ...pixel, ...pixel]), { bytesPerRow: 16 }, [2, 2]);
-
-  // A uniform changes from red to green while transforms and motion stay still.
-  // FP16 encodings for 1 and 8 keep this test independent of Float16Array support.
-  const one = 0x3c00;
-  fill(motion, [0, 0, 0x4800, 0]);
-  fill(color, [one, 0, 0, one]);
-  upscale.resolve({ frame: 1, color, motion, output, dx: -0.25, dy: -0.25, reset: true });
-  fill(color, [0, one, 0, one]);
-  upscale.resolve({ frame: 2, color, motion, output, dx: 0.25, dy: -0.25, reset: false });
-  const encoder = device.createCommandEncoder();
-  encoder.copyTextureToBuffer({ texture: output }, { buffer: read, bytesPerRow: 256 }, [4, 4]);
-  device.queue.submit([encoder.finish()]);
-  await read.mapAsync(GPUMapMode.READ);
-  const pixels = new Uint16Array(read.getMappedRange());
-  for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
-    const i = y * 128 + x * 4;
-    if (pixels[i] > 0x2400 || pixels[i + 1] < 0x3b00) throw Error("stale color at " + x + "," + y);
-  }
-  read.unmap();
-
+  await checkSuperResolution(device);
   await checkReflectionWeights(device, read);
   const scene = (device as GPUDevice & { createRayScene(): { viewTiming?: ViewTiming; destroy(): void } }).createRayScene();
   const timer = scene.viewTiming;
@@ -159,8 +213,7 @@ async function main() {
     if (ms === null || ms <= 0 || ms >= gap) throw Error("invalid split view timing");
   }
   scene.destroy();
-  upscale.dispose();
-  for (const resource of [color, motion, output, read]) resource.destroy();
+  read.destroy();
   console.log("reconstruction checks passed");
   __native.sys.exit(0);
 }

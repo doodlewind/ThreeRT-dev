@@ -139,6 +139,16 @@ have it, with Benjamin Wrensch's polynomial; the Khronos PBR Neutral tone mapper
 
     The MIT License. Copyright (c) 2010-2026 three.js authors. https://github.com/mrdoob/three.js
 
+## Upscaler of the hybrid renderer (`packages/three/src/hybrid/upscaling/superres.ts`)
+
+### AMD FidelityFX Super Resolution 3.1.6
+
+The second pass, and the count of a surface's frames, the thin lines and the diverging motion of the first one, are a
+WGSL port of the upscaler's accumulation. The notice and the license stand in the shader itself.
+
+    The MIT License. Copyright (C) 2026 Advanced Micro Devices, Inc.
+    https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/v2.4.0/Kits/FidelityFX/upscalers/fsr3
+
 ## Elements of a page (`runtime/dom/standard.ts`, `tools/three/test/browser/reflection/`)
 
 ### The HTML, SVG and WAI-ARIA standards, as W3C publishes them for programs
@@ -157,12 +167,13 @@ and are in no build. Their licence, BSD 3-Clause, is beside them.
 
     Copyright (c) web-platform-tests contributors. https://github.com/web-platform-tests/wpt
 
-## The compiled apps of the PlayStation 3 (`console/ps3/aot/`)
+## The compiled apps of the consoles (`console/ps3/aot/`, `console/vita/aot/`)
 
 ### tsn
 
-`tsn-0.5.2.patch` changes tsn's runtime for a console without an operating system and holds lines of it. The runtime is
-not in this repository. It is linked into the programs that `console/ps3/tools/native.py` builds, which have to ship
-its licences and its `THIRD_PARTY_NOTICES.md`.
+Each `tsn-0.5.2.patch` changes tsn's runtime for its console and holds lines of it: that of the PlayStation 3 for a
+machine without an operating system, that of the PlayStation Vita for pointers of 32 bits. The runtime is not in this
+repository. It is linked into the programs that `console/ps3/tools/native.py` and `console/still/app/library.py` build,
+which have to ship its licences and its `THIRD_PARTY_NOTICES.md`.
 
     MIT or Apache License 2.0. Copyright (c) 2026 The tsn Contributors. https://github.com/typenoon/tsn

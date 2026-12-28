@@ -1,7 +1,7 @@
 # wgpu 31.0.1 and wgpu-core 31.0.1, patched for ThreeRT
 
 These are wgpu 31.0.1 (`third_party/wgpu`), wgpu-core 31.0.1 (this directory) and wgpu-hal 31.0.1 (`third_party/wgpu-hal`)
-from crates.io (MIT OR Apache-2.0, the licenses beside each). ThreeRT makes nine changes.
+from crates.io (MIT OR Apache-2.0, the licenses beside each). ThreeRT makes ten changes.
 1. **a TLAS build writes only the instances that changed since the last one** (below);
 2. **display-compositor timed presentation** (`src/present.rs` `Surface::present_after`, `Queue::present_after` and
    `Surface::supports_timed_present`, see `../wgpu-hal/PATCH.md`).
@@ -26,6 +26,9 @@ from crates.io (MIT OR Apache-2.0, the licenses beside each). ThreeRT makes nine
 9. **Free command encoders are used last in, first out, and those a burst of work left behind are dropped**
    (`src/command/allocator.rs` `FreeEncoders`). Each keeps the memory of the largest work it recorded: a game that
    uploads its scene through many submissions was left with 1918 chunks of 128 KiB (240 MB) on an Adreno 740, now 151.
+10. **The copy that compacts a BLAS has a barrier before and after it** (`src/device/queue.rs` `compact_blas_inner`).
+   Upstream has none, so a TLAS build that refers to the copy had to wait for the queue to be idle. With them the copy
+   and the build go out in one submission.
 
 The renderer and native host workspaces select the same patches through `[patch.crates-io]`.
 

@@ -2,8 +2,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as T from "three/webgpu";
-import { attribute, billboarding, float, instanceIndex, instancedArray, instancedBufferAttribute, positionGeometry, positionLocal, range,
-  screenUV, shapeCircle, spritesheetUV, texture, texture3D, time, uniform, uv, vec2, vec3, vec4,
+import { Fn, attribute, billboarding, float, instanceIndex, instancedArray, instancedBufferAttribute, materialOpacity, modelWorldMatrix, positionGeometry,
+  positionLocal, range, screenUV, shapeCircle, spritesheetUV, texture, texture3D, time, uniform, userData, uv, vec2, vec3, vec4,
   vertexIndex } from "three/tsl";
 import { softParticles } from "three/addons/tsl/utils/SoftParticles.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
@@ -16,7 +16,7 @@ import { HitNormals } from "../src/hybrid/scene/normals.ts";
 
 function preview() {
   const p=new ParticlePass();
-  p.begin(new T.Scene(),new T.PerspectiveCamera(),.25,800,480);
+  p.begin(new T.Scene(),new T.PerspectiveCamera(),.25,800,480,.002);
   return p;
 }
 function ok<A extends object>(value:A) {
@@ -47,6 +47,157 @@ test("Object selections of an effect take precedence over shared materials, and 
   assert.deepEqual(effectSettings(cloud,cloud.material,9),{});
   cloud.userData.threeRTEffect=true;
   assert.deepEqual(effectSettings(cloud,cloud.material,1),{});
+});
+
+test("single sprites with a material are one batch, unless their color asks for the sprite", () => {
+  const p = preview(), scene = new T.Scene();
+  const plain = new T.SpriteMaterial(), placed = new T.SpriteNodeMaterial(), own = new T.SpriteNodeMaterial(), matrix = new T.SpriteNodeMaterial();
+  placed.scaleNode = userData("size", "float") as unknown as T.Node<"float">;
+  placed.colorNode = vec3(materialOpacity);
+  let compiled = 0;
+  own.colorNode = Fn(() => {
+    compiled++;
+    return vec3(userData("glow", "float") as unknown as T.Node<"float">);
+  })();
+  matrix.colorNode = modelWorldMatrix.mul(vec4(0)).xyz;
+  const sprite = (m: T.Material) => {
+    const o = new T.Sprite(m as T.SpriteMaterial);
+    o.userData = { size: 1, glow: 1 };
+    scene.add(o);
+    return o;
+  };
+  const all = [plain, placed, plain, placed, plain].map(sprite);
+  const batches = () => [...p.joined()].map(({ sprite, batch }) => [sprite, ok(batch).count]);
+  for (const [i, o] of all.entries()) assert.ok(p.join(o, o.material, i === 4));
+  assert.deepEqual(batches(), [[all[0], 2], [all[4], 1], [all[1], 2]], "the last one is met by other rays");
+  for (const { batch } of p.joined()) ok(batch).block = {} as never;
+  p.end();
+  assert.deepEqual(batches(), []);
+  const lone = [own, matrix].map(sprite);
+  const counts = [0, 1, 2].map(() => {
+    p.begin(scene, new T.PerspectiveCamera(), 0, 800, 480, 0.002);
+    for (const o of lone) assert.equal(p.join(o, o.material, false), false);
+    p.end();
+    return compiled;
+  });
+  assert.ok(counts[0] && counts[2] === counts[0], "compiled once, not in every frame");
+  // Each is a batch where diagnostics ask for a row of each.
+  p.begin(scene, new T.PerspectiveCamera(), 0, 800, 480, 0.002);
+  for (const o of all) assert.ok(p.join(o, o.material, false, o));
+  assert.equal(batches().length, 5);
+  const reads = new T.SpriteNodeMaterial();
+  reads.positionNode = screenUV.xyx;
+  const failed = p.join(sprite(reads), reads, false);
+  assert.ok(failed && !Array.isArray(failed) && failed.slot === "positionNode");
+  p.dispose();
+});
+
+/** A device that keeps what is written into the buffers of the sprites. */
+function recorder(written: Float32Array[]) {
+  Object.assign(globalThis, { GPUBufferUsage: { STORAGE: 1, COPY_DST: 2, UNIFORM: 4 } });
+  return {
+    limits: { maxStorageBufferBindingSize: 1 << 27, maxBufferSize: 1 << 28, maxStorageBuffersPerShaderStage: 8, maxComputeWorkgroupsPerDimension: 65535 },
+    createBuffer: ({ size }: GPUBufferDescriptor) => ({ size, destroy() {} }),
+    createShaderModule: () => ({}),
+    queue: { writeBuffer: (_: GPUBuffer, at: number, data: Float32Array, from: number, length: number) => { written.push(data.slice(from, from + length)); } },
+  } as unknown as GPUDevice;
+}
+
+test("a sprite is uploaded with what its placement reads of it, and only after a change", () => {
+  const written: Float32Array[] = [];
+  const p = new ParticlePass({} as T.WebGPURenderer, recorder(written), () => ({}) as GPUBuffer), camera = new T.PerspectiveCamera();
+  const material = new T.SpriteMaterial({ rotation: 0.5 }), sprites = [0, 1, 2].map(() => new T.Sprite(material));
+  sprites[1].position.set(3, 4, 5);
+  sprites[1].scale.set(2, 3, 1);
+  sprites[1].center.set(0.25, 1);
+  const frame = (seen = sprites) => {
+    p.begin(new T.Scene(), camera, 0, 800, 480, 0.002);
+    written.length = 0;
+    for (const o of seen) {
+      o.updateMatrixWorld();
+      p.join(o, material, false);
+    }
+    const [{ batch }] = p.joined();
+    ok(batch).block = {} as never;
+    p.end();
+    return [ok(batch).count, written.length];
+  };
+  assert.deepEqual(frame(), [3, 1]);
+  const [rows] = written, own = rows.length / 3 - 16;
+  assert.deepEqual([...rows.subarray(16 + own, 32 + own)], sprites[1].matrixWorld.elements, "its matrix");
+  assert.deepEqual([...rows.subarray(32 + own, 32 + 2 * own)].filter(Boolean).sort(), [0.25, 0.5, 1], "its center and the rotation");
+  assert.deepEqual(frame(), [3, 0]);
+  sprites[2].position.x = 1;
+  assert.deepEqual(frame(), [3, 1]);
+  sprites[0].center.x = 0;
+  assert.deepEqual(frame(), [3, 1]);
+  material.rotation = 1;
+  assert.deepEqual(frame(), [3, 1]);
+  // Each has values of its own next to those of the material.
+  sprites[2].center.set(0, 0.75);
+  assert.deepEqual(frame(), [3, 1]);
+  for (const [i, { center }] of sprites.entries()) {
+    const to = (i + 1) * (16 + own), values = written[0].slice(to - own, to).filter(Boolean).sort();
+    assert.deepEqual([...values], [center.x, center.y, material.rotation].filter(Boolean).sort());
+  }
+  // The rows of the others stay as they are if the last one leaves.
+  assert.deepEqual(frame(sprites.slice(0, 2)), [2, 0]);
+  assert.deepEqual(frame(), [3, 0]);
+  assert.deepEqual(frame(sprites.slice(1)), [2, 1]);
+  p.dispose();
+});
+
+test("sprites in the same plane have a layer each, in the order in which the camera draws them", () => {
+  const written: Float32Array[] = [], camera = new T.PerspectiveCamera(), all: T.Sprite[] = [];
+  const p = new ParticlePass({} as T.WebGPURenderer, recorder(written), () => ({}) as GPUBuffer);
+  const add = (material: T.SpriteMaterial, x: number, order = 0, count = 1) => {
+    const o = new T.Sprite(material);
+    o.position.set(x, 0.1, -x);
+    o.renderOrder = order;
+    o.count = count;
+    all.push(o);
+    return o;
+  };
+  /** The layers of the single sprites by their materials, and the bytes of the frame. */
+  const frame = () => {
+    p.begin(new T.Scene(), camera, 0, 800, 480, 0.002);
+    written.length = 0;
+    for (const o of all) {
+      o.updateMatrixWorld();
+      if (o.count === 1) assert.ok(p.join(o, o.material, false));
+      else ok(p.add(o, o.material, {})).block = {} as never;
+    }
+    for (const { batch } of p.joined()) ok(batch).block = {} as never;
+    p.end();
+    return written.map(rows => Array.from({ length: rows.length / 20 }, (_, i) => rows[20 * i + 3]));
+  };
+  const core = new T.SpriteMaterial(), halo = new T.SpriteMaterial();
+  for (const x of [1, 2, 0.3]) add(core, x);
+  assert.deepEqual(frame(), [[0, 0, 0]], "each has a plane of its own");
+  for (const x of [1, 2, 0.3]) add(halo, x);
+  assert.deepEqual(frame(), [[1, 1, 1]], "over the ones that were there");
+  all[4].renderOrder = -1;
+  assert.deepEqual(frame(), [[0, 1, 0], [1, 0, 1]], "under it");
+  assert.deepEqual(frame(), []);
+  add(core, 1);
+  add(core, 1);
+  assert.deepEqual(frame(), [[0, 1, 0, 2, 3]], "alike or not");
+  // Beside another one, but as far from the camera.
+  all[7].position.y = 0.6;
+  assert.deepEqual(frame(), [[0, 1, 0, 2, 3]]);
+  all[7].position.z = -1.5;
+  assert.deepEqual(frame(), [[0, 1, 0, 2, 0]]);
+  all[7].position.z = -1;
+  // The first particles of an emitter have layers of their own.
+  add(new T.SpriteNodeMaterial() as unknown as T.SpriteMaterial, 0.3, -1, 4);
+  assert.deepEqual(frame(), [[0, 1, 5, 2, 3], [1, 0, 6]]);
+  // The camera has the second half of the layers behind the first one. So a core and its halo are in the same half.
+  all.length = 0;
+  for (let i = 0; i < 15; i++) add(core, 0).position.x = i;
+  const pair = [add(core, 0), add(halo, 0)];
+  for (const o of pair) o.position.x = 20;
+  assert.deepEqual(frame(), [[...Array(15).keys(), 16], [17]]);
+  p.dispose();
 });
 
 test("coverage and blend mode of a billboard stay independent of ordinary mesh policy",()=>{

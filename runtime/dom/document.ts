@@ -131,53 +131,6 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
       if(t!==undefined){clearTimeout(t);idleTimers.delete(id);}
     };
   }
-  if(!g.MessageChannel) {
-    class Port extends EventTarget {
-      peer?:Port;
-      onmessage:((e:MessageEvent)=>void)|null=null;
-      postMessage(value:unknown) {
-        if(!this.peer)return;
-        const data=structuredClone(value);
-        setTimeout(()=>{
-          if(!this.peer)return;
-          const event=new MessageEvent('message',{data});
-          this.peer.dispatchEvent(event);
-          this.peer.onmessage?.(event);
-        },0);
-      }
-      close(){if(this.peer)this.peer.peer=undefined;this.peer=undefined;}
-      start(){}
-    }
-    g.MessagePort=Port;
-    g.MessageChannel=class {
-      port1=new Port();port2=new Port();
-      constructor(){this.port1.peer=this.port2;this.port2.peer=this.port1;}
-    };
-  }
-  if(!g.BroadcastChannel) {
-    const channels=new Map<string,Set<any>>();
-    g.BroadcastChannel=class extends EventTarget {
-      name:string; onmessage:((e:MessageEvent)=>void)|null=null; closed=false;
-      constructor(name:string){
-        super(); this.name=String(name);
-        let group=channels.get(this.name);
-        if(!group)channels.set(this.name,group=new Set());
-        group.add(this);
-      }
-      postMessage(value:unknown){
-        if(this.closed)return;
-        const data=structuredClone(value),peers=Array.from(channels.get(this.name)??[]);
-        setTimeout(()=>{
-          for(const peer of peers){
-            if(peer===this||peer.closed)continue;
-            const ev=new MessageEvent('message',{data});
-            peer.dispatchEvent(ev); peer.onmessage?.(ev);
-          }
-        },0);
-      }
-      close(){this.closed=true;channels.get(this.name)?.delete(this);}
-    };
-  }
   const classes=elementClasses();
   const doc:any=new DOMParser().parseFromString(html,'text/html');
   const parsed=doc.defaultView;

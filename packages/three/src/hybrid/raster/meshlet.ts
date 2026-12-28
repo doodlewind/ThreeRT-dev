@@ -79,12 +79,16 @@ function instanceSlot(material: THREE.NodeMaterial) {
 }
 
 type Slot = { batch: Batch; source: THREE.Material; index?: THREE.Node<"uint">; row?: THREE.Node<"float">; surface?: THREE.Node<"float"> };
-type Pose = { submission: number; offset: number; frame: number; current: Float32Array; last?: Float32Array;
+type Pose = { submission: number; offset: number; frame: number;
+  /** Both may have room for more than there is: a crowd is another number in every frame. `had`: how many `last` has. */
+  current: Float32Array; last?: Float32Array; had: number;
   /** What `current` was made of. While it is the same the object rests. */
   count: number; source?: THREE.InstancedBufferAttribute; version: number; world: Float32Array;
   /** Its number among the owners of rows, and whether its rows still hold the pose at rest. */
   id: number; settled: boolean };
 type RayInstances = WeakMap<THREE.Object3D, Uint32Array>;
+
+const poseRoom = (count: number) => new Float32Array(16 * THREE.MathUtils.ceilPowerOfTwo(count));
 
 // Own just the slot tables. Detaching a pass leaves Three's batches live.
 export class MeshletTables extends Set<WeakRef<Batch>> {
@@ -165,6 +169,8 @@ class Batch {
   }
 }
 
+const matricesOf = (table: THREE.StorageBufferAttribute) => storage(table,"mat4").toReadOnly();
+
 // Three's temporal nodes use the previous transform of the draw object.
 // Batches can be compacted and progressive preparation can change a direct
 // draw into an indirect one. Keep the same pose history for both paths.
@@ -173,6 +179,9 @@ export class MeshletVelocity {
   private poses!: WeakMap<THREE.Object3D, Pose>;
   private readonly world = new THREE.Matrix4();
   private previous?: THREE.StorageBufferAttribute;
+  /** What the programs read the table by. It stays the same when the table grows: with another node every material of the
+   * scene would compile again, seconds in which a streamed world stands still. */
+  private matrices?: ReturnType<typeof matricesOf>;
   private frame = -1;
   private count = 0;
   private submission = 0;
@@ -208,12 +217,12 @@ export class MeshletVelocity {
     // Three uploads a dynamic buffer on every draw, any other when its version says so.
     const rests = pose !== undefined && instances?.usage !== THREE.DynamicDrawUsage && pose.count === count && pose.source === instances && pose.version === version && world.every((v,i) => pose!.world[i] === Math.fround(v));
     if (!pose) {
-      pose = { frame:this.frame, current:new Float32Array(count*16), offset, submission:0, count, source:instances, version, world:new Float32Array(world), id:this.known.length, settled:false };
+      pose = { frame:this.frame, current:poseRoom(count), had:0, offset, submission:0, count, source:instances, version, world:new Float32Array(world), id:this.known.length, settled:false };
       this.known.push(new WeakRef(pose));
       this.poses.set(object, pose);
     } else if (rests) {
       // Nothing to work out: a city's thousands of instances cost nothing here from the second frame on.
-      if (pose.frame !== this.frame) { pose.last = pose.current; pose.frame = this.frame; }
+      if (pose.frame !== this.frame) { pose.last = pose.current; pose.had = count; pose.frame = this.frame; }
       pose.submission = this.submission;
       if (pose.settled && pose.offset === offset && pose.last === pose.current) {
         this.count = Math.max(this.count, offset + count);
@@ -222,9 +231,10 @@ export class MeshletVelocity {
     } else if (pose.frame !== this.frame) {
       const spare = pose.last;
       pose.last = pose.current;
-      pose.current = spare !== pose.last && spare?.length === count*16 ? spare : new Float32Array(count*16);
+      pose.had = pose.count;
+      pose.current = spare && spare !== pose.last && spare.length >= count*16 ? spare : poseRoom(count);
       pose.frame = this.frame;
-    } else if (pose.current.length !== count*16 || pose.current === pose.last) pose.current = new Float32Array(count*16);
+    } else if (pose.current.length < count*16 || pose.current === pose.last) pose.current = poseRoom(count);
     pose.offset = offset;
     pose.settled = false;
     if (pose.submission !== this.submission) {
@@ -244,6 +254,7 @@ export class MeshletVelocity {
       // Missing transforms start at the current pose, never a zero matrix.
       if (fresh && seed?.some(Boolean)) {
         pose.last = pose.current.slice();
+        pose.had = count;
         for (let i=0; i<count; i++) {
           const prior = seed[i];
           if (prior?.nativeWorld) {
@@ -268,6 +279,7 @@ export class MeshletVelocity {
         this.previous.dispose();
       }
       this.previous = next;
+      if (this.matrices) this.matrices.value = next;
     }
     const values = this.previous.array, { owners } = this;
     for (let i=offset, last=0; i<offset+count; i++) {
@@ -276,10 +288,18 @@ export class MeshletVelocity {
       owners[i] = pose.id;
     }
     pose.settled = pose.last === pose.current;
-    let rows = pose.last ?? pose.current;
     const start = 16*offset;
-    // Instances added since the last frame have no pose before this one.
-    if (rows.length < count*16) { rows = pose.current.slice(); rows.set(pose.last!); }
+    if (pose.last && pose.had < count) {
+      // Instances added since the last frame have no pose before this one.
+      if (pose.last.length < count*16) {
+        const more = poseRoom(count);
+        more.set(pose.last.subarray(0,pose.had*16));
+        pose.last = more;
+      }
+      for (let i=pose.had*16; i<count*16; i++) pose.last[i] = pose.current[i];
+      pose.had = count;
+    }
+    const rows = pose.last ?? pose.current;
     let from = 0, to = count*16;
     while (from < to && values[start+from] === rows[from]) from++;
     while (to > from && values[start+to-1] === rows[to-1]) to--;
@@ -318,8 +338,7 @@ export class MeshletVelocity {
 
   install<B extends { object: THREE.Object3D }>(overrides: Map<THREE.Node,((b: B)=>THREE.Node)|null>,
       batch: (object: THREE.Object3D) => Slot | undefined) {
-    const previous = this.previous!;
-    const matrix = storage(previous,"mat4").toReadOnly();
+    const matrix = this.matrices ??= matricesOf(this.previous!);
     const base = uniform(0,"uint").onObjectUpdate(({object}) => this.offset(object!) ?? 0);
     const { velocityViewZ } = THREE.TSL as typeof THREE.TSL & { velocityViewZ: THREE.Node<"float"> };
     for (const node of [velocity,velocityViewZ]) {
@@ -345,7 +364,9 @@ export class MeshletView extends THREE.StandardDrawingPipeline {
   private readonly guides: GuidePipeline;
   private readonly tables: MeshletTables;
   private readonly slots = new WeakMap<THREE.Object3D, Slot>();
+  /** What the camera draws, the first `count`. The rest is room for a frame that draws more. */
   private readonly items: Item[] = [];
+  private count = 0;
   private readonly lights: THREE.Light[] = [];
   private list?: RenderList;
   private frame = 0;
@@ -391,7 +412,9 @@ export class MeshletView extends THREE.StandardDrawingPipeline {
   }
 
   end() {
-    this.items.length = this.lights.length = 0;
+    // The room stays, but holds on to nothing that leaves the scene.
+    for (let i=0; i<this.count; i++) this.items[i].fill(undefined as never);
+    this.count = this.lights.length = 0;
     this.list = this.scene = this.camera = this.motion = this.velocity = this.seed = undefined;
     this.renderContext = undefined;
   }
@@ -406,15 +429,17 @@ export class MeshletView extends THREE.StandardDrawingPipeline {
       ? this.source.isCulled(object, camera) : super.isCulled(object, camera);
   }
 
-  override pushRenderItem(...args: Item) {
-    const [list, object, , material] = args;
+  // Both run for every object of the scene in every frame: a list of their arguments would be garbage each time.
+  override pushRenderItem(list: Item[0], object: Item[1], geometry: Item[2], material: Item[3], order: Item[4], z: Item[5], group: Item[6], clip: Item[7]) {
     // Alpha-tested textures are supported. Custom coverage can depend on
     // source properties absent from the addon's temporary depth materials.
+    // A virtual mesh has no triangles of its own to draw instead. The addon
+    // evaluates its maskNode in the depth and in the color draw.
     if (list === this.list && !this.fallback &&
         (this.raster ? this.velocity?.offset(object) !== undefined : this.select(object,material) === material) &&
-        !nodeCoverage(material as Surface) && !(material as Surface).receivedShadowPositionNode &&
-        !this.source.getImpostor(object)) this.source.pushRenderItem(...args);
-    else super.pushRenderItem(...args);
+        (!nodeCoverage(material as Surface) || (geometry as { isVirtualGeometry?: boolean }).isVirtualGeometry === true) && !(material as Surface).receivedShadowPositionNode &&
+        !this.source.getImpostor(object)) this.source.pushRenderItem(list, object, geometry, material, order, z, group, clip);
+    else super.pushRenderItem(list, object, geometry, material, order, z, group, clip);
   }
 
   // Only inspect the addon's record on the first draw of a new batch.
@@ -449,8 +474,7 @@ export class MeshletView extends THREE.StandardDrawingPipeline {
     return true;
   }
 
-  override project(...args: Project) {
-    const [object, camera, order, target, clip] = args;
+  override project(object: Project[0], camera: Project[1], order: Project[2], target: Project[3], clip: Project[4]) {
     if (target === this.list && (object as THREE.BundleGroup).isBundleGroup) {
       // Recorded bundles cannot rebind guide attachments or motion rows.
       if (object.visible) for (const child of object.children) {
@@ -458,19 +482,18 @@ export class MeshletView extends THREE.StandardDrawingPipeline {
       }
       return;
     }
-    if (object !== this.scene || camera !== this.camera) return super.project(...args);
+    if (object !== this.scene || camera !== this.camera) return super.project(object, camera, order, target, clip);
 
     const primary = this.list !== undefined;
     if (!this.list) {
       const list = this.list = hardwareList(this.source,target as RenderList);
-      args[3] = list;
       this.source.begin(camera, this.renderContext);
       this.source.beginRenderList(list);
       // Keep explicit THREE.LOD selection in sync with the ray scene. The
       // addon still picks the clusters and submits culling once for both draws.
       let firstBatch: number;
       try {
-        super.project(...args);
+        super.project(object, camera, order, list, clip);
         firstBatch = list.renderItemsIndex;
       } finally {
         this.source.finishRenderList(list);
@@ -480,7 +503,7 @@ export class MeshletView extends THREE.StandardDrawingPipeline {
         // unknown. Finish resets per-list state such as occlusion queries.
         this.fallback = true;
         super.beginRenderList(list);
-        try { super.project(...args); }
+        try { super.project(object, camera, order, list, clip); }
         finally { super.finishRenderList(list); }
       }
       if (this.raster) return;
@@ -488,22 +511,24 @@ export class MeshletView extends THREE.StandardDrawingPipeline {
       // arguments and undo the depth sign that push() will apply again.
       for (let i=0; i<list.renderItemsIndex; i++) {
         const {object,geometry,material,groupOrder,z,group,clippingContext} = list.renderItems[i];
-        this.items.push([list,object,geometry,material,groupOrder,camera.reversedDepth ? -z : z,group,clippingContext]);
+        const item = this.items[i] ??= [] as unknown as Item;
+        item[0] = list; item[1] = object; item[2] = geometry; item[3] = material; item[4] = groupOrder;
+        item[5] = camera.reversedDepth ? -z : z; item[6] = group; item[7] = clippingContext;
       }
+      this.count = list.renderItemsIndex;
       this.lights.push(...list.lightsArray);
       super.beginRenderList(list);
     }
     for (const light of this.lights) (target as RenderList).pushLight(light);
     const { seed } = this;
     if (primary && seed) super.pushRenderItem(target, seed, seed.geometry, seed.material as THREE.Material, -Infinity, 0, null, null as unknown as Item[7]);
-    for (const item of this.items) {
-      const slot = this.slots.get(item[1]);
-      item[0] = target;
+    for (let i=0; i<this.count; i++) {
+      const item = this.items[i], object = item[1], slot = this.slots.get(object);
       if (primary) {
-        if (!slot) item[3] = this.select(item[1],item[3]) ?? item[3];
-        super.pushRenderItem(...item);
+        if (!slot) item[3] = this.select(object,item[3]) ?? item[3];
+        super.pushRenderItem(target as RenderList, object, item[2], item[3], item[4], item[5], item[6], item[7]);
       } else if (item[3].colorWrite || !slot) {
-        this.guides.pushRenderItem(...item);
+        this.guides.pushRenderItem(target as RenderList, object, item[2], item[3], item[4], item[5], item[6], item[7]);
       }
     }
   }

@@ -81,6 +81,7 @@ mod reclaim;
 mod replay;
 pub mod res;
 mod shader;
+pub mod stream;
 pub mod timing;
 mod uploads;
 pub mod world;
@@ -136,6 +137,11 @@ pub fn queue() -> wgpu::Queue { g().queue.clone() }
 /// `navigator.gpu.requestAdapter()` resolve to null).
 pub fn install(c: Ctx, native: Value) {
     install_with_tuning(c, native, false);
+}
+
+/// Lets the page have the files of `directory` read and unpacked straight into GPU buffers. Call after `install`.
+pub fn install_streams(c: Ctx, native: Value, directory: std::path::PathBuf) {
+    js::install_streams(c, native, directory);
 }
 
 /// Mobile tuning is per page so the host can benchmark against the same app

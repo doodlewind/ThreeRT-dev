@@ -15,7 +15,7 @@ function open(body: string) {
   return {
     $, doc, g, flush,
     start: async () => { await Promise.resolve(); return sys.hudFlush(time += 100, true); },
-    told: () => { g.__rt.timers(0); return heard.splice(0); },
+    told: () => { while (g.__rt.timers(0)); return heard.splice(0); },
     click: (id: string) => sys.hudEvent({ type: "pointer", event: "click", ...node(id), init: {} }),
     key(key: string, init = {}) { for (const event of ["keydown", "keyup"]) sys.hudEvent({ type: "key", event, target: 0, node: 0, init: { key, code: key, ...init } }); },
     form: (id: string, event: string, value: string) => sys.hudEvent({ type: "form", event, ...node(id), value }),

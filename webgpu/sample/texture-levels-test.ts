@@ -65,6 +65,12 @@ function growing() {
   g.setAttribute("position", new T.Float32BufferAttribute([...small.array].map(x => x / 40), 3));
   return g;
 }
+/** The coordinates start at 300, as those of a wall in a large model. */
+function distant(g: T.BufferGeometry = plane()) {
+  const st = g.getAttribute("uv");
+  for (let i = 0; i < st.count; i++) st.setXY(i, st.getX(i) + 300, st.getY(i) + 300);
+  return g;
+}
 /** The coordinates are in `uv1`, and those in `uv` say nothing. */
 function second(g: T.BufferGeometry = plane()) {
   g.setAttribute("uv1", g.getAttribute("uv"));
@@ -121,6 +127,9 @@ const kinds: Record<string, Kind> = {
   "nodes-sheet-own": [holes({ transparent: true }, true)],
   uneven: [basic({ map: tiles(1) }), uneven],
   posed: [basic({ map: tiles(12) }), growing],
+  distant: [basic({ map: tiles(12) }), distant],
+  "distant-cutout": [basic({ map: tiles(12), alphaTest: 0.5 }), distant],
+  "distant-posed": [basic({ map: tiles(12) }), () => distant(growing())],
   second: [basic({ map: tiles(12, other) }), second],
   "second-leaning": [basic({ map: tiles(12, { ...other, anisotropy: 16, rotation: 0.4 }) }), second, 1.2],
   "second-cutout": [basic({ map: tiles(12, other), alphaTest: 0.5 }), second],

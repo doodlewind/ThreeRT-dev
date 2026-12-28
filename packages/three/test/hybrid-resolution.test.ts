@@ -279,8 +279,8 @@ test("a joint provider that gives up leaves the view moving but no light to blen
   const gbuffer = normalTarget();
   const options = { denoiser: "dlss-rr" } as const;
   const pass = new Reconstruction(renderer, {} as RenderGraph, native, () => ({} as GPUTexture), options, planSampling(options));
-  // Our own upscale needs a real device.
-  Object.assign(pass, { upscale: { resolve() {}, dispose() {} } });
+  // Our own one needs a real device.
+  Object.assign(pass, { superResolution: { render() {}, dispose() {} } });
   const temporal = new TemporalFilter({} as GPUDevice, 12);
   const scene = new THREE.Scene();
   const params = ViewParams.create();

@@ -18,6 +18,10 @@ Arseny Kapoulkine. Its MIT license appears alongside meshopt in Rust.txt.
 Source for both components, including vendor/src/meshoptimizer.h, is at
 https://github.com/gwihlidal/meshopt-rs/tree/67c589e166a41be6f7e1e41360ecd7cb02f0b9c9
 
+The upscaler of the hybrid renderer adapts the accumulation of AMD FidelityFX
+Super Resolution 3.1.6, Copyright (C) 2026 Advanced Micro Devices, Inc., under
+the MIT license. Its shader carries the notice.
+
 Web Audio uses a modified copy of web-audio-api 1.8.0 (MIT). The changes
 are listed in runtime/third_party/web-audio-api/PATCH.md in ThreeRT. Its
 HRTF data is derived from the Composite set of WebKit, under the BSD

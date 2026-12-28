@@ -38,7 +38,7 @@ async function attach<Model extends { g: any }>(browser: Browser, model: Model, 
     /** One turn of the host: the page's timers, what the view is sent, and what it answers. */
     async turn(reset = false) {
       await heard();
-      model.g.__rt.timers(0);
+      while (model.g.__rt.timers(0));
       await Promise.resolve();
       for (const update of flush(time += 100, reset)) {
         if (update.body !== undefined) snapshots++;
@@ -94,7 +94,7 @@ export async function joinedAtOnce(browser: Browser, link: Awaited<ReturnType<ty
       if (!clock) await settle();
       time = clock?.() ?? time + 100;
       for (const event of heard.splice(0)) model.sys.hudEvent(event);
-      model.g.__rt.timers(time);
+      while (model.g.__rt.timers(time));
       model.g.__rt.frame(time);
       await Promise.resolve();
       const update = model.sys.hudFlush(time, false);

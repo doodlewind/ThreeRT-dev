@@ -13,10 +13,9 @@ import type { TemporalFilter } from "./lighting/temporal.ts";
 import type { HybridOptions, HybridStats } from "./settings/options.ts";
 import type { ReflectionEmitters } from "./lights/emitter-sampling.ts";
 import type { ReflectionPass } from "./tracing/reflections.ts";
-import { type ParticlePass, particleDraw, type ParticleBatch } from "./scene/particles.ts";
+import { type ParticlePass, particleDraw, type ParticleBatch, usesObject } from "./scene/particles.ts";
 import type { ParticleSet } from "./scene/particle-sets.ts";
-import type { TSLMaterial } from "../tsl.ts";
-import { effectSettings, unmarkedParticles, type RayEffects } from "./scene/effects.ts";
+import { effectSettings, hasSettings, unmarkedParticles, type RayEffects } from "./scene/effects.ts";
 import { meshPose } from "./scene/pose.ts";
 import { type DeformationPass, deformationIssue, placedVertex } from "./scene/deform.ts";
 import type { Shader } from "./graph/shader.ts";
@@ -55,8 +54,10 @@ import {
 import { ShadowSet } from "./lights/shadow-set.ts";
 import { castsShadow, isDirectLight, isDistant, sunOf, type DirectLight as Light } from "./lights/lights.ts";
 import { reflectionInput, reflectivePane, sharpPane, takesAirLight, supportsAlbedo, tracedSky, type Sky } from "./view/receiver.ts";
-import type { Panes } from "./raster/panes.ts";
-import { type BounceMaterials, missingCoverage } from "./tracing/bounce.ts";
+import { CameraDraws } from "./view/camera-draws.ts";
+import { type BounceMaterials, type HitRecord, missingCoverage } from "./tracing/bounce.ts";
+import { isStreamed } from "../streaming/geometry.ts";
+import { isRayGroup, type RayGroup, type RayShape } from "../streaming/group.ts";
 
 type EffectObject = THREE.Sprite | THREE.Points | THREE.Mesh | THREE.Line;
 
@@ -76,6 +77,8 @@ function onlyTraced(o: THREE.Object3D) {
   const { threeRTTraced: t } = o.userData;
   return t === "only" || t === "soon";
 }
+/** Groups with a material that they cannot have. */
+const refused = new WeakSet<RayGroup>();
 /** All that rays need of it is made, and none meets it yet. */
 const parked = (o: THREE.Object3D) => o.userData.threeRTTraced === "soon";
 
@@ -105,14 +108,6 @@ function plainlyDrawn(m: Surface) {
 }
 
 const identity = new THREE.Matrix4();
-const usingObject = new WeakMap<TSLMaterial, boolean>();
-/** Whether a program asks for the space of the object that a ray meets (materials/inputs.ts). */
-function usesObject(fn?: TSLMaterial) {
-  if (!fn) return false;
-  let uses = usingObject.get(fn);
-  if (uses === undefined) usingObject.set(fn, uses = [fn.code, fn.helpers, fn.afterLighting].some(text => /\bobject_|\bray(Model|Inverse)\b/.test(text ?? "")));
-  return uses;
-}
 
 /** One mesh to trace, or the part of it that moves with one material. */
 interface Drawn {
@@ -132,7 +127,31 @@ interface Drawn {
   batch?: ParticleBatch;
   /** Every copy has a shape of its own. */
   batched?: BatchedObjects;
+  /** It stands for all shapes of this group. */
+  group?: RayGroup;
 }
+
+/** What the ray scene has of a shape of a group. */
+interface KeptShape {
+  shape: RayShape;
+  /** The frame that had it last. */
+  frame: number;
+  slot: number;
+  met: number;
+  /** The last build of the ray scene that had it. */
+  built: number;
+  /** The frame that it came in, until its geometry has been told that it is built. */
+  since: number;
+  hit?: HitRecord;
+  /** Where its row says that the normals and the corners are. */
+  normal: number;
+  corner: number;
+  triangles: number;
+}
+/** The row that the shapes of a group have in common, as it was written last. */
+interface KeptRow { values: Float32Array; side: number; receiver?: boolean; frame: number }
+/** So many frames later the GPU has the commands that built a shape. */
+const BUILT = 3;
 
 /** Copies whose transforms the native side compared with those of the last frame. */
 interface Copies {
@@ -296,16 +315,11 @@ export class SceneDraws {
     mirrored: false,
     triangles: 0,
   };
-  private readonly receivers = new Map<THREE.Object3D, THREE.Material | Set<THREE.Material>>();
-  readonly reflectionSurfaces = new Set<THREE.Material>();
-  readonly albedoSurfaces = new Set<THREE.Material>();
-  readonly panes: Panes = { draws: new Map(), mapped: new Set() };
+  /** Those of the view being gathered and drawn. A compile puts its own here. */
+  camera = new CameraDraws();
   private readonly frustum = new THREE.Frustum();
   private readonly clip = new THREE.Matrix4();
   private readonly selection = new ShadowSet();
-  // Preserve the candidate list only for oversubscribed views. The material
-  // graph sees the candidates, while the ray passes keep the selected list.
-  readonly shadowCandidates: Light[] = [];
   /** What the parameters of the view have as their sun. */
   sun?: Light;
   private readonly positionGroups = new PositionGroups();
@@ -321,6 +335,12 @@ export class SceneDraws {
   private readonly sections = new WeakMap<object, Uint32Array>();
   private opaqueCache = new WeakMap<THREE.Mesh, CachedOpaquePlan>();
   private readonly batched = new WeakMap<THREE.BatchedMesh, BatchedObjects>();
+  private shapes = new WeakMap<RayGroup, KeptShape[]>();
+  private shapeRows = new WeakMap<RayGroup, KeptRow>();
+  /** The slots of the shapes of a group that are as they were. */
+  private steady = new Int32Array(256);
+  /** The frame whose instances the ray scene has. */
+  private lastBuild = -1;
   private currentFrame = 0;
   private pending = false;
   /** A mesh of `threeRTMorph` has been drawn. Its attachment stays: the pipelines depend on it. */
@@ -337,11 +357,6 @@ export class SceneDraws {
     this.geometry = new RayGeometry(_attributes, _geometries?.attributeCall);
   }
 
-  receives(object: THREE.Object3D, material: THREE.Material) {
-    const selection = this.receivers.get(object);
-    return selection instanceof Set ? selection.has(material) : selection === material;
-  }
-
   collect(scene: THREE.Scene, camera: THREE.Camera, view: View) {
     const { renderer, rays, motion } = this.input;
     const { hits, effects, particles, lights, params, inspector, stats, preview, routed } = view;
@@ -355,11 +370,6 @@ export class SceneDraws {
       this.lastTarget = target;
       this.pending = true;
       lights.length = 0;
-      this.receivers.clear();
-      this.reflectionSurfaces.clear();
-      this.albedoSurfaces.clear();
-      this.panes.draws.clear();
-      this.panes.mapped.clear();
       this.visible.length = this.backs.length = 0;
       motion?.begin(cut);
       if (cut || motion?.renewed) {
@@ -372,17 +382,19 @@ export class SceneDraws {
       rays.world?.beginFrame();
       this.currentFrame++;
     }
+    this.camera.clear();
+    this.camera.discards = hits.discards;
     const clock = rendererTime(renderer);
     const size = target ?? renderer.getDrawingBufferSize(this.size);
     effects.begin(camera, size.height);
-    particles.begin(scene, camera, clock, size.width, size.height);
+    particles.begin(scene, camera, clock, size.width, size.height, params.normalBias);
     if (!preview) this.input.deformations.begin(scene, camera, clock);
     hits.begin(scene, camera, params, clock);
     if (view.projection?.canSimplify) view.origins = !this.input.reflections?.reuse || hits.textures.reserveOrigin();
     view.sky = tracedSky(scene, !!params.environment);
     // A shadow proxy is often on a layer the main camera never draws.
     // Defer only those meshes until we know the lights, in either scene order.
-    let proxies: THREE.Mesh[] | undefined;
+    let proxies: THREE.Mesh[] | undefined, groups: RayGroup[] | undefined;
     let sun: Light | undefined;
     // Without rays that could meet it, an effect that nobody marked is not missing anywhere.
     const unmarked = this.input.bounce ? unmarkedLimit[this.input.effects] : 0;
@@ -407,8 +419,25 @@ export class SceneDraws {
         stats.skippedMeshes = skipped + Number(stats.skippedMeshes - skipped === groups.size);
       }
     };
+    const addEffect = (o: EffectObject, batch: ReturnType<ParticlePass["add"]>) => {
+      if (!("reason" in batch)) return this.addGroup(view, batch.mesh, o, batch);
+      const { index, attributes: { position } } = o.geometry;
+      const row = inspector?.record(o, o.material as THREE.Material, -1, 0, index?.count ?? position?.count ?? 0, batch.reason);
+      if (row) {
+        row.issues[0].slot = batch.slot;
+        row.issues[0].needs = batch.needs;
+      }
+      stats.skippedMeshes++;
+    };
+    // The sprites with a material that share a batch. Once the first one has gone through the questions below, others with
+    // no settings of their own only have to join it.
+    const crowds = new Map<THREE.Material, THREE.Sprite[]>();
     scene.traverseVisible(o => {
       if (!preview && motion && o instanceof THREE.BundleGroup) motion.hasBundle = true;
+      if (isRayGroup(o)) {
+        if (o.shapes.length && (this.input.shadows || this.input.bounce)) (groups ??= []).push(o);
+        return;
+      }
       if (!o.layers.test(camera.layers)) {
         if (
           (this.input.shadows || this.input.bounce || onlyTraced(o)) &&
@@ -429,6 +458,14 @@ export class SceneDraws {
         )
           inspector.other(o, "camera-layers");
         return;
+      }
+      const plain = o instanceof THREE.Sprite && o.count === 1 && !hasSettings(o);
+      if (plain) {
+        const crowd = crowds.get(o.material);
+        if (crowd) {
+          crowd.push(o);
+          return;
+        }
       }
       // Match the LOD the subsequent raster projection will select.
       if (!preview && o instanceof THREE.LOD && o.autoUpdate) o.update(camera);
@@ -459,7 +496,7 @@ export class SceneDraws {
       if (o instanceof THREE.Mesh && (Array.isArray(o.material) || !particleDraw(o, o.material))) {
         if (!preview) view.projection?.rays.delete(o);
         addMesh(o);
-        if (view.velocity && (!this.input.motion || !this.receivers.has(o))) (view.rasterPoses ??= []).push(o);
+        if (view.velocity && (!this.input.motion || !this.camera.receivers.has(o))) (view.rasterPoses ??= []).push(o);
       } else if (
         o instanceof THREE.Points ||
         o instanceof THREE.Sprite ||
@@ -481,46 +518,33 @@ export class SceneDraws {
           blendLayer(o, m, true) &&
           (particleDraw(o, m) || (o instanceof THREE.Points && (settings.batch ?? (this.input.effects === "world" || this.mirrored(o, m)))))
         ) {
-          const batch = particles.add(o, m, settings);
-          if ("reason" in batch) {
-            const row = inspector?.record(
-              o,
-              m,
-              -1,
-              0,
-              o.geometry.index?.count ?? o.geometry.getAttribute("position")?.count ?? 0,
-              batch.reason
-            );
-            if (row) {
-              row.issues[0].slot = batch.slot;
-              row.issues[0].needs = batch.needs;
-            }
-            stats.skippedMeshes++;
-          } else this.addGroup(view, batch.mesh, o, batch);
+          // Diagnostics have a row for each sprite.
+          const joined = o instanceof THREE.Sprite && o.count === 1 &&
+            particles.join(o, m, !this.mirrored(o, m), inspector ? o : m);
+          if (!Array.isArray(joined)) addEffect(o, joined || particles.add(o, m, settings));
+          else if (plain && !inspector) crowds.set(m, joined);
           return;
         }
         const effect = !this.input.bounce
           ? "effect-visibility"
           : !blendLayer(o, m, true) || o instanceof THREE.Mesh || o instanceof THREE.Line
             ? "effect-blend"
-            : effects.add(o, m as THREE.SpriteMaterial | THREE.PointsMaterial, settings);
+            : effects.add(o as THREE.Points, m as THREE.PointsMaterial, settings);
         if (typeof effect === "string") {
           inspector?.other(o, effect);
           stats.skippedMeshes++;
         } else this.addGroup(view, effect, o);
       } else inspector?.other(o);
     });
+    for (const { sprite, batch } of particles.joined()) addEffect(sprite, batch);
 
     const { shadows, fixedLights } = this.input;
     // Lamps can trade places where a uniform selects them. With few lights each has a place of its own in the material.
     const free = shadows && routed && lights.length > fixedLights;
-    if (!preview) {
-      const pool = this.shadowCandidates;
-      pool.length = 0;
-      if (shadows && (free || lights.length > shadowLightCapacity)) {
-        for (const light of lights) pool.push(light);
-        pool.sort((a, b) => a.id - b.id);
-      }
+    if (shadows && (free || lights.length > shadowLightCapacity)) {
+      const pool = this.camera.shadowCandidates;
+      for (const light of lights) pool.push(light);
+      pool.sort((a, b) => a.id - b.id);
     }
     this.selection.select(lights, camera, shadowLightCapacity, !!preview, free);
     // Defer registration until the selected set is stable. Geometry masks
@@ -531,6 +555,15 @@ export class SceneDraws {
     if (!preview) this.sun = sun;
     if (this.input.bounce) hits.finishLights(camera);
     if (proxies) for (const proxy of proxies) if (onlyTraced(proxy) || hits.shadowLayers.caster(proxy)) addMesh(proxy, true);
+    if (groups) for (const group of groups) {
+      const { sample, shapes } = group, at = this.visible.length;
+      sample.geometry = shapes[0].geometry;
+      sample.layers.mask = group.layers.mask;
+      sample.castShadow = group.castShadow;
+      addMesh(sample, true);
+      if (preview) preview.slots += shapes.length - 1;
+      else if (this.visible.length > at) this.addShapes(view, this.visible[at], group);
+    }
     if (this.backs.length && !preview)
       setOutlinesApart(this.visible, this.backs, ({ parts }) => {
         for (const { diagnostic } of parts) if (diagnostic) inspector?.keep(diagnostic, "outline");
@@ -824,7 +857,7 @@ export class SceneDraws {
       return false;
     const copies = drawInstances(o);
     if (!copies) return true;
-    if (!c.shadowOnly) this.receivers.set(o, shown);
+    if (!c.shadowOnly) this.camera.receivers.set(o, shown);
     const { draw } = c, part = draw.parts[0];
     if (!draw.mask && !this.input.motion) return true;
     part.hit = draw.mask && this.input.bounce ? view.hits.reserve(m, g, o, part, undefined, undefined, false, g) : undefined;
@@ -833,14 +866,112 @@ export class SceneDraws {
       this.visible.push(draw);
       return true;
     }
-    if (this.input.materialGuides && !this.albedoSurfaces.has(shown) && supportsAlbedo(shown, o)) this.albedoSurfaces.add(shown);
+    if (this.input.materialGuides && !this.camera.albedoSurfaces.has(shown) && supportsAlbedo(shown, o)) this.camera.albedoSurfaces.add(shown);
     if (c.reflectionSurface) {
       view.stats.reflectionGuide = true;
-      this.reflectionSurfaces.add(shown);
+      this.camera.reflectionSurfaces.add(shown);
     }
     if (part.side === THREE.BackSide) this.backs.push(this.visible.length);
     this.visible.push(draw);
     return true;
+  }
+
+  /** The records of all shapes of a group. `draw` is that of its sample. */
+  private addShapes({ hits }: View, draw: Drawn, group: RayGroup) {
+    const { parts, sections, deformed, geometry } = draw, [{ hit }] = parts;
+    if (parts.length > 1 || sections || deformed || geometry !== group.sample.geometry || hit?.extra || hit?.copies || hit?.attr?.wire) {
+      this.visible.pop();
+      if (!refused.has(group)) console.warn("ThreeRT: the material of a RayGroup has to be opaque, and to leave its vertices where they are.");
+      refused.add(group);
+      return;
+    }
+    draw.group = group;
+    let kept = this.shapes.get(group);
+    if (!kept) this.shapes.set(group, kept = []);
+    for (const shape of group.shapes) {
+      let k = kept[shape.id];
+      if (k?.shape !== shape) kept[shape.id] = k = { shape, frame: -1, slot: -1, met: 0, built: -1, since: Infinity, normal: -1, corner: -1, triangles: 0 };
+      k.hit = hit && hits.like(hit, shape.geometry, k.hit);
+    }
+  }
+
+  /** The shapes of a group: those that are as they were keep their places. */
+  private submitShapes({ hits, stats }: View, { group, parts: [part] }: Drawn, mask: number) {
+    const { rays, renderer, visible: seen } = this.input, { frame, lastBuild } = this;
+    const { shapes, id } = group!, kept = this.shapes.get(group!)!, follows = !!rays.retain && this.instances.follows(frame);
+    const same = this.sameRow(group!, part, follows);
+    if (this.steady.length < shapes.length) this.steady = new Int32Array(shapes.length * 2);
+    const { steady } = this;
+    let still = 0, highest = -1, triangles = 0, count = 0;
+    for (const shape of shapes) {
+      const k = kept[shape.id], met = shape.met ? mask : 0, { hit } = k;
+      if (k.frame === lastBuild) k.built = lastBuild;
+      // The ray scene stays as it is through frames that were given up.
+      if (lastBuild < 0 || k.built !== lastBuild) {
+        // A streamed one lets go of its buffers once it is built. They come again, and the shape with them.
+        const { geometry } = shape;
+        if (isStreamed(geometry) && !geometry.solid()) continue;
+        k.since = frame;
+      } else if (frame - k.since >= BUILT) {
+        k.since = Infinity;
+        const { geometry } = shape;
+        if (isStreamed(geometry)) geometry.built();
+      }
+      const stays = follows && k.frame === frame - 1;
+      if (stays && k.met === met) steady[still++] = k.slot;
+      else {
+        const { geometry } = shape, position = geometry.getAttribute("position") as THREE.BufferAttribute, { index } = geometry;
+        this.geometry.track(geometry, position, index);
+        k.slot = rays.add(id * 0x100000 + shape.id, attributeBuffer(renderer, position, 1), position.count, position.version,
+          index && attributeBuffer(renderer, index, 2), index?.count ?? 0, index?.array.BYTES_PER_ELEMENT ?? 0, index?.version ?? 0,
+          met, shape.matrix.elements);
+        k.met = met;
+        k.triangles = (index?.count ?? position.count) / 3;
+      }
+      k.frame = frame;
+      if (k.slot > highest) highest = k.slot;
+      if (hit) {
+        // Only a row that is not as it was goes to the GPU.
+        const normal = hit.normal?.offset ?? -1, corner = hit.attr?.offset ?? -1;
+        if (!same || !stays || k.normal !== normal || k.corner !== corner) {
+          hits.add(hits.surface(hit, 0, undefined, part.side), k.slot);
+          k.normal = normal;
+          k.corner = corner;
+        }
+      }
+      count++;
+      triangles += k.triangles;
+    }
+    if (highest < 0) return;
+    if (still) {
+      if (rays.retainRange) rays.retainRange(steady, 0, still);
+      else for (let i = 0; i < still; i++) rays.retain!(steady[i]);
+    }
+    if (part.hit) hits.retain(highest);
+    // They are nothing to a camera ray, as every slot is until something says otherwise.
+    seen?.occupy(highest, 0);
+    stats.reusedInstances += still;
+    stats.instances += count;
+    stats.triangles += triangles;
+  }
+
+  /** Whether the rows of a group's shapes differ from those of the last frame in their addresses at most. */
+  private sameRow(group: RayGroup, { hit, side }: Part, follows: boolean) {
+    if (!hit) return true;
+    const { values, shadowReceiver } = hit;
+    const row = this.shapeRows.get(group);
+    if (!row || row.values.length !== values.length) {
+      this.shapeRows.set(group, { values: values.slice(), side, receiver: shadowReceiver, frame: this.frame });
+      return false;
+    }
+    let same = follows && row.frame === this.frame - 1 && row.side === side && row.receiver === shadowReceiver;
+    for (let i = 0; same && i < values.length; i++) same = row.values[i] === values[i];
+    row.frame = this.frame;
+    if (same) return true;
+    row.values.set(values);
+    row.side = side;
+    row.receiver = shadowReceiver;
+    return false;
   }
 
   /** Whether the camera sees something see-through here that takes light. */
@@ -852,12 +983,11 @@ export class SceneDraws {
   }
 
   private addPanes(view: View, o: THREE.Mesh, parts: readonly Part[]) {
-    const { draws, mapped } = this.panes;
+    const { draws, mapped } = this.camera.panes;
     for (const { material } of parts) {
       const sharp = reflectivePane(material, view.sky) && sharpPane(material, o);
       if (!sharp) continue;
       view.glass = true;
-      if (view.preview) return;
       const selected = draws.get(o);
       if (selected) selected.add(material);
       else draws.set(o, new Set([material]));
@@ -876,7 +1006,7 @@ export class SceneDraws {
   ) {
     const { rays, motion } = this.input;
     const { hits, inspector, stats, preview } = view;
-    const { visible, receivers: meshes } = this;
+    const { visible, camera: { receivers: meshes, reflectionSurfaces, albedoSurfaces } } = this;
     const owner = split?.owner ?? o;
     /** What the camera draws. */
     const drawn = batched?.source ?? o;
@@ -898,7 +1028,7 @@ export class SceneDraws {
       mirrored,
       triangles,
     } = selection;
-    if (!preview && opaque && !shadowOnly) {
+    if (opaque && !shadowOnly) {
       if (!split && parts.length === 1) meshes.set(drawn, parts[0].material);
       else {
         const previous = meshes.get(drawn);
@@ -933,6 +1063,7 @@ export class SceneDraws {
     if (batched && !mask) parts[0].vertex = undefined;
     /** Its objects have vertices of their own. */
     const apart = !!batched && !!parts[0].vertex && placedVertex(o, parts[0].vertex);
+    if (apart) hits.runs = true;
     // A receiver-only mesh still needs its deformed positions in the prepass.
     if (!mask && !motion && !parts[0].vertex) return;
     const track = !shadowOnly && !!motion && opaque && !!parts[0].vertex && (!batched || apart);
@@ -945,7 +1076,9 @@ export class SceneDraws {
     // Each object of a batch has the section of its shape.
     const sections = preview || batched ? undefined : sectionPacket(source, parts, mixedGlass, previous);
     if (sections && sections !== previous) this.sections.set(owner, sections);
-    const fades = !!batched?.tinted && (layers || glass || masked);
+    // It also matters to a program that reads it (`batchColor`).
+    const fades = !!batched?.tinted && (layers || glass || masked ||
+      !!hits.compileMaterial(parts[0].traced as Surface, o.geometry, drawInstances(o), o).fn?.inputs.tint);
     if (batched && !preview) {
       batched.place(parts[0], mixedGlass, fades);
       if (apart || (parts[0].traced as Surface).castShadowPositionNode) batched.arrange();
@@ -1006,6 +1139,7 @@ export class SceneDraws {
       const projection = compiled?.shadowVertex;
       const issue = deformationIssue(o, first, projection);
       const placed = !!projection && placedVertex(o, projection);
+      if (placed && batched) hits.runs = true;
       if (!same && !issue && projection && (!placed || rays.supportsSections)) {
         shadowVertex = projection;
         if (preview) {
@@ -1088,13 +1222,13 @@ export class SceneDraws {
     // A compiled Fn can reveal camera callbacks hidden by a closure.
     // Decide once per draw and use the same selection for the prepass.
     let reflectionSurface = false;
-    const albedo = this.input.materialGuides && !preview && !effect && !batch;
+    const albedo = this.input.materialGuides && !effect && !batch;
     if ((this.input.traceReflections || albedo) && opaque && !shadowOnly) {
       for (const part of parts) {
         if (part.layer || part.decal || transmits(part.traced)) continue;
         const updates = part.traced === part.material && part.hit?.info.entry.result?.cameraUpdates;
-        if (albedo && !updates && !this.albedoSurfaces.has(part.material) && supportsAlbedo(part.material, o))
-          this.albedoSurfaces.add(part.material);
+        if (albedo && !updates && !albedoSurfaces.has(part.material) && supportsAlbedo(part.material, o))
+          albedoSurfaces.add(part.material);
         if (!this.input.traceReflections) continue;
         let input = reflectionInput(part.material, view.sky, o);
         if (input === "surface" && updates) input = "fallback";
@@ -1102,7 +1236,7 @@ export class SceneDraws {
         if (input === "surface") {
           stats.reflectionGuide = true;
           reflectionSurface = true;
-          if (!preview) this.reflectionSurfaces.add(part.material);
+          reflectionSurfaces.add(part.material);
         }
       }
     }
@@ -1116,8 +1250,11 @@ export class SceneDraws {
           this.input.deformations.preview(
             preview.vertices,
             o,
+            first,
             vertex,
             parts.map(part => part.hit),
+            vertex !== parts[0].vertex,
+            owner,
             pose,
             track && vertex === parts[0].vertex
           );
@@ -1228,10 +1365,11 @@ export class SceneDraws {
   // still checks transforms, shadow layers and the actual (possibly sparse) slots.
   pendingLayout(hits: BounceMaterials): TraceEstimate {
     let groups = false, slots = 0;
-    for (const { o, parts, deformed, mask } of this.visible) {
+    for (const { o, parts, deformed, mask, group } of this.visible) {
       if (!mask || (mask === 1 && !hits.shadowLayers.caster(o))) continue;
       groups ||= !!parts[0].hit && (parts.length > 1 || !!deformed?.instances);
-      slots += !deformed?.instances && o instanceof THREE.InstancedMesh ? drawInstances(o) : 1;
+      if (group) slots += group.shapes.length;
+      else slots += !deformed?.instances && o instanceof THREE.InstancedMesh ? drawInstances(o) : 1;
     }
     return { groups, slots };
   }
@@ -1293,6 +1431,10 @@ export class SceneDraws {
       }
       // An instance of no category is in the scene and out of every ray's way.
       const met = parked(o) || !mask ? 0 : mask | faces;
+      if (draw.group) {
+        this.submitShapes(view, draw, met);
+        continue;
+      }
       if (inspector)
         for (const part of parts) {
           if (part.diagnostic && part.hit)
@@ -1347,7 +1489,7 @@ export class SceneDraws {
       const history = first.history;
       // The parts of a mesh move as one.
       const pose: Part["history"] = history ?? tracks?.values().next().value;
-      if (view.velocity && motion && !shadowOnly && !deformed && !placed && this.receivers.has(o)) {
+      if (view.velocity && motion && !shadowOnly && !deformed && !placed && this.camera.receivers.has(o)) {
         for (const part of parts) if (part.history)
           view.velocity.add(o, count, part.history.offset, view.seedVelocity ? part.history.instances : undefined,
             part.history.prevWorlds);
@@ -1697,7 +1839,7 @@ export class SceneDraws {
     stats.instances++;
   }
 
-  /** The objects of a batch that have vertices of their own: one ray structure, with a section and a record for each. */
+  /** The objects of a batch that have vertices of their own: one ray structure, with a record for each. */
   private addObjects(view: View, { o, geometry, parts: [part], deformed, batched }: Drawn, placed: ObjectVertices,
       positions: GPUBuffer | null, indices: GPUBuffer | null, mask: number, key: number, indexVersion: number) {
     const { rays, motion, reflections } = this.input, { frame } = this, { hits, stats } = view;
@@ -1719,20 +1861,21 @@ export class SceneDraws {
       }
     }
     if (!positions) return -1;
-    const sections = placed.packets(shapes), count = sections.length / 3;
-    if (!count) return -1;
+    const { sections, runs, objects } = placed.packets(shapes, edits);
+    if (!objects.length) return -1;
     const slot = rays.add(key, positions, deformed!.total, deformed!.revision, indices, placed.indexCount,
       Uint32Array.BYTES_PER_ELEMENT, indexVersion, mask, world.elements, sections, true);
     if (hit) {
       const ids = reflections?.mode === "hit-reuse", row = hits.groupRow;
       hits.startGroup(slot);
       const state = [row, edits, layout.version, tint, tint?.version, ...hits.surface(hit, 0, decal, side, layer)];
-      if (placed.records.same(frame, state) && follows && !(ids && (!kept || history?.recolored))) hits.retainGroup(count);
-      else for (let i = 0; i < shapes.length; i++) {
-        const shape = shapes[i];
-        if (!shape) continue;
-        const first = shape.start / 3, data = hits.surface(hit, first, decal, side, layer, layout.starts[i] / 3 - first);
-        hits.add(data, slot, tint as THREE.InstancedBufferAttribute ?? undefined, i, ids ? history?.instances[i]?.id : undefined, true);
+      if (placed.records.same(frame, state) && follows && !(ids && (!kept || history?.recolored))) hits.retainGroup(runs.length / 2 + objects.length);
+      else {
+        hits.addRuns(runs);
+        for (const i of objects) {
+          const first = shapes[i]!.start / 3, data = hits.surface(hit, first, decal, side, layer, layout.starts[i] / 3 - first);
+          hits.add(data, slot, tint as THREE.InstancedBufferAttribute ?? undefined, i, ids ? history?.instances[i]?.id : undefined, true);
+        }
       }
     }
     if (history) motion!.place(history, 0, slot);
@@ -1806,6 +1949,7 @@ export class SceneDraws {
   build() {
     const result = this.input.rays.build();
     this.pending = false;
+    this.lastBuild = this.frame;
     this.input.chunks?.built();
     this.regrouped.commit(this.frame);
     if (!this.instances.commit(this.frame, this.input.rays.world)) this.invalidateHistory();
@@ -1831,11 +1975,11 @@ export class SceneDraws {
     this.instances.clear();
     this.regrouped.clear();
     this.opaqueCache = new WeakMap();
+    this.shapes = new WeakMap();
+    this.shapeRows = new WeakMap();
+    this.lastBuild = -1;
     this.geometry.dispose();
-    this.receivers.clear();
-    this.reflectionSurfaces.clear();
-    this.albedoSurfaces.clear();
-    this.shadowCandidates.length = 0;
+    this.camera.clear();
     this.sun = undefined;
     this.visible.length = 0;
     const s = this.sectionState;

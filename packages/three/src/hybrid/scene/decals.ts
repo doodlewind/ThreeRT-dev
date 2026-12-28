@@ -48,7 +48,7 @@ fn projected(p: vec3f, ng: vec3f, view: vec3f, base: HitMaterial, depth: u32) ->
     if (row.optics.z >= 0.0 || distance > -row.optics.z) { continue; }
     let side = floor(row.optics.w * 0.5);
     if ((side == 0.0 && !c.front_face) || (side == 1.0 && c.front_face)) { continue; }
-    let tri = triangles[u32(row.geometry.x) + resolved.copyOffset + resolved.triangle];
+    let tri = triangles[placeOf(row.geometry.x) + resolved.copyOffset + resolved.triangle];
     let normal = normalize((transpose(c.world_to_object) * unpack(tri.w)).xyz);
     if (abs(dot(normal,ng)) < row.optics.w - side*2.0) { continue; }
     let order = row.geometry.y;

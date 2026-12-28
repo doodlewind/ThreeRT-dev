@@ -58,8 +58,10 @@ struct Joint {
 @fragment fn joint(@builtin(position) p: vec4f) -> Joint {
   let q = vec2u(p.xy);
   let s = signals(q);
+  // The colour stays under the overlay too. The provider enlarges each by itself, so that at an outline a little of what
+  // lies below shows through: black there was a black line round everything that stands against the sky.
   let overlay = select(0.0,1.0,s.depth == 0.0 || info(q).y < 0.0);
-  return Joint(vec4f(s.color.rgb * (1.0-overlay),1), s.depth, s.motion, s.reactive, s.color * overlay, overlay);
+  return Joint(s.color, s.depth, s.motion, s.reactive, s.color * overlay, overlay);
 }
 
 struct Guides {

@@ -9,7 +9,7 @@ test("markup is looked at after the page ran, and a page at rest has no timer", 
   let looks = 0, changed = false;
   const host: any = {
     setTimeout: (f: () => void) => timers.push(f),
-    __rt: { timers() { for (const f of timers.splice(0)) f(); }, frame() {} },
+    __rt: { timers() { timers.shift()?.(); return timers.length > 0; }, frame() {} },
     __androidEvent() {},
   };
   afterTurns(host, () => { looks++; }, () => changed);
@@ -24,9 +24,9 @@ test("markup is looked at after the page ran, and a page at rest has no timer", 
   changed = false;
   host.__rt.timers(3);
   assert.deepEqual([looks, timers.length], [3, 0]);
-  timers.push(() => {}); // the page's own
-  host.__rt.timers(4);
-  assert.equal(timers.length, 1);
+  timers.push(() => {}, () => {}); // the page's own
+  assert.equal(host.__rt.timers(4), true); // the host is to call again
+  assert.equal(timers.length, 2);
 });
 
 test("three.js counts the turns it draws in, and asks for frames only for a loop", () => {

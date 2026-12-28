@@ -36,6 +36,8 @@ export class RayUpdates {
   private readonly moving: BoundBatch[] = [];
   private batchIds = new Uint32Array(16);
   private readonly slots = new Map<number, number>();
+  /** The key of each slot that has one. (A key can be negative.) A frame that lost something looks through it. */
+  private readonly keys: (number | undefined)[] = [];
   private readonly free: number[] = [];
   // New keys are provisional until the native scene accepts this build.
   private readonly added: number[] = [];
@@ -66,6 +68,7 @@ export class RayUpdates {
       const key = this.added[i];
       const slot = this.slots.get(key)!;
       this.slots.delete(key);
+      this.keys[slot] = undefined;
       if (slot < this.committedHigh) this.free.push(slot);
     }
     this.high = this.committedHigh;
@@ -191,6 +194,7 @@ export class RayUpdates {
       if (this.high >= MAX && !this.free.length) throw new RangeError("Ray scene too large");
       slot = this.free.pop() ?? this.high++;
       this.slots.set(key, slot);
+      this.keys[slot] = key;
       this.added.push(key);
       if (slot === this.seen.length) {
         const prior = new Uint32Array(this.previous.length * 2);
@@ -259,7 +263,9 @@ export class RayUpdates {
     // gather or a rejected transaction must be retried in full next frame.
     const writes = this.count;
     const removed: number[] = [];
-    if (this.visited < this.slots.size) for (const [key, slot] of this.slots) {
+    if (this.visited < this.slots.size) for (let slot = 0; slot < this.high; slot++) {
+      const key = this.keys[slot];
+      if (key === undefined) continue;
       if (this.seen[slot] === this.frame || this.owners[slot]?.frame === this.frame) continue;
       removed.push(key);
       if (!this.previous[slot * RAY_STRIDE + 1]) continue;
@@ -302,7 +308,9 @@ export class RayUpdates {
       for (let j = 0; j < RAY_STRIDE; j++) this.previous[base + j] = this.words[i + j];
     }
     for (const key of removed) {
-      this.free.push(this.slots.get(key)!);
+      const slot = this.slots.get(key)!;
+      this.free.push(slot);
+      this.keys[slot] = undefined;
       this.slots.delete(key);
     }
     if (result & RAY_REBOUND) this.version++;

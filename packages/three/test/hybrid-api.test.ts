@@ -19,7 +19,7 @@ test("preparing a named MRT beauty uses the same attachment rule as rendering",a
   const renderer={initialized:true,getRenderTarget:()=>target} as unknown as T.WebGPURenderer;
   let regular=0, prepared=0;
   const run=()=>compileHybridView(renderer,[scene,camera],async()=>{regular++;},
-    ()=>({async prepareAsync(){prepared++;}}));
+    ()=>({async compile(){prepared++;}}));
   await run();
   assert.equal(prepared,0);
   target.textures[1]!.name="output";
@@ -442,7 +442,11 @@ test("instance installation forwards compile arguments, rejections, termination 
     backend:{},
     render(){},
     dispose(){},
+    async init(){this.initialized=true;},
     getRenderTarget:()=>null,
+    setRenderTarget(){},
+    getMRT:()=>null,
+    setMRT(){},
     async compileAsync(...args:unknown[]){
       events.push(args);
       assert.equal(this,r);

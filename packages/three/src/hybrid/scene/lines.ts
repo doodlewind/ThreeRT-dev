@@ -82,6 +82,6 @@ export function compileLine(line: Line, material: T.Material) {
   if (!m.maskNode) program.used = program.used.filter(s=>s!=="maskNode");
   if (style.dashed) for (const slot of dashes) if (m[slot]) program.used.push(slot);
   const placement = (fat ? LINES : THIN_LINES)[style.colors === "none" ? 0 : 1];
-  program.particle = { ...placement, inputs: { time: false } };
+  program.particle = { ...placement, inputs: { time: false }, slots: 2 };
   return {program,attrs};
 }

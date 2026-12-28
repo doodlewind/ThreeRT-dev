@@ -56,6 +56,10 @@ export type StorageFeature = "local" | "persistent" | (string & {});
 /** What a page can reach of the network: `"fetch"` (any http(s) address), `"websocket"`. */
 export type NetworkFeature = "fetch" | "websocket" | (string & {});
 
+/** How parts of the program's own files can reach the GPU beside `fetch`: `"direct"` (`GPUDevice.streaming`: the host reads
+ *  and unpacks them on threads of its own, into buffers that the GPU copies from). */
+export type StreamingFeature = "direct" | (string & {});
+
 /**
  * What `ThreeRT.memory` can say: `"footprint"` (how much memory the page's process takes), `"gpu"` (that number has in
  * it what the GPU holds for the page), `"available"` (how much more the page can take), `"available-gpu"` (how much more
@@ -200,6 +204,8 @@ export interface ThreeRTCapabilitiesSnapshot {
   readonly storage: readonly StorageFeature[];
   /** what a page can reach of the network; empty on a host that decides over each address itself */
   readonly network: readonly NetworkFeature[];
+  /** how its own files can reach the GPU beside `fetch`; empty where script does that, as in every browser */
+  readonly streaming: readonly StreamingFeature[];
   /** what `ThreeRT.memory` can say; empty on a host that does not count */
   readonly memory: readonly MemoryFeature[];
 }
@@ -263,6 +269,7 @@ export interface ThreeRTRuntimeAPI {
   setAudioFeatures(features: readonly AudioFeature[]): void;
   setStorageFeatures(features: readonly StorageFeature[]): void;
   setNetworkFeatures(features: readonly NetworkFeature[]): void;
+  setStreamingFeatures(features: readonly StreamingFeature[]): void;
   readonly memory: MemoryAPI;
   /** Sources add up: the system tells of main memory, the renderer's device of the GPU's. */
   addMemorySource(source: MemorySource): void;
@@ -436,6 +443,7 @@ export function createThreeRTRuntime(initialPlatform?: PlatformId): ThreeRTRunti
   let storageFeatures: readonly StorageFeature[] | undefined;
   let host: HostInfo | undefined;
   let networkFeatures: readonly NetworkFeature[] | undefined;
+  let streamingFeatures: readonly StreamingFeature[] = [];
   let memorySource: MemorySource = { features: [] };
 
   const plugins = new Map<RendererId, RendererPlugin<any>>();
@@ -549,6 +557,7 @@ export function createThreeRTRuntime(initialPlatform?: PlatformId): ThreeRTRunti
         audio: [...audioFeatures],
         storage: [...storageFeatures ?? detectStorageFeatures()],
         network: [...networkFeatures ?? detectNetworkFeatures()],
+        streaming: [...streamingFeatures],
         memory: [...memorySource.features],
       };
     },
@@ -572,6 +581,9 @@ export function createThreeRTRuntime(initialPlatform?: PlatformId): ThreeRTRunti
     },
     setNetworkFeatures(features) {
       networkFeatures = [...features];
+    },
+    setStreamingFeatures(features) {
+      streamingFeatures = [...features];
     },
     memory: Object.freeze({
       footprint: () => memorySource.footprint?.() ?? null,

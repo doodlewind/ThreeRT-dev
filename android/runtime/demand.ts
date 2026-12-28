@@ -1,6 +1,6 @@
 // A host that rests between a page's frames (docs/HOSTS.md, frame.demand) runs it for a frame it asked for, a due
 // timer, an event or finished work. Two things of ours would keep it awake, and are done here in the page's own turns.
-interface Entry { timers(now:number):void; frame(now:number):void }
+interface Entry { timers(now:number):boolean; frame(now:number):void }
 /** One for each time the host runs the page. `frame` is called before the page's animation callbacks. */
 export interface Turns { id:number; frame:Set<()=>void> }
 
@@ -10,7 +10,7 @@ export function afterTurns(host:any,look:()=>void,changed:()=>boolean,delay=84){
   let waiting=0,own=false;
   const soon=()=>{waiting||=host.setTimeout(()=>{waiting=0;own=true;look();},delay);};
   const {timers,frame}=rt;
-  rt.timers=now=>{turns.id++;own=false;timers.call(rt,now);if(!own||changed())soon();};
+  rt.timers=now=>{turns.id++;own=false;const more=timers.call(rt,now);if(!own||changed())soon();return more;};
   rt.frame=now=>{turns.id++;for(const f of turns.frame)f();frame.call(rt,now);soon();};
   host.__androidEvent=(e:unknown,data:unknown)=>{turns.id++;event(e,data);soon();};
   soon();

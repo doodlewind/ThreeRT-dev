@@ -3,14 +3,13 @@
 console/ps3/aot/aot.h. The program gives it `aot_log`.
 
     library.py --app console/still/app/walk.ts --out OUT [--cc "zig cc -target aarch64-linux-gnu" --ar "zig ar"]
-    library.py --app console/still/app/walk.ts --out OUT --vita --runtime vita/rt of threert/Lockdown
+    library.py --app console/still/app/walk.ts --out OUT --vita
 
-Without --cc it is for this machine. The Vita's pointers have 32 bits, and Lockdown has the runtime for those.
+Without --cc it is for this machine. The Vita's pointers have 32 bits: console/vita/aot has the runtime's changes for those.
 """
 import argparse
 import os
 import shlex
-import shutil
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -38,7 +37,6 @@ def main():
     p.add_argument("--cc", default="cc")
     p.add_argument("--ar", default="ar")
     p.add_argument("--vita", action="store_true")
-    p.add_argument("--runtime", type=Path)
     a = p.parse_args()
     if a.vita:
         tools = Path(os.environ.get("VITASDK", "~/vitasdk")).expanduser() / "bin"
@@ -46,12 +44,7 @@ def main():
     out, aot = a.out.resolve(), native.PS3 / "aot"
     out.mkdir(parents=True, exist_ok=True)
     native.check()
-    if a.runtime:
-        rt = out / "tsn/rt"
-        shutil.rmtree(rt, ignore_errors=True)
-        shutil.copytree(a.runtime, rt)
-    else:
-        rt = native.runtime(out)
+    rt = native.runtime(out, native.PS3.parent / "vita") if a.vita else native.runtime(out)
     mac = sys.platform == "darwin" and a.cc == "cc"
     native.compile_app(out, a.app.resolve(), *(["macho"] if mac else ["ilp32"] if a.vita else []))
     more = [] if a.vita else ["-O2", "-fPIC"]

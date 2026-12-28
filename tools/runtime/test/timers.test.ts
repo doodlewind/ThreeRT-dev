@@ -34,3 +34,30 @@ describe("animation frames", () => {
     assert.equal(timers.pendingFrames(), 0);
   });
 });
+
+describe("timers", () => {
+  it("run one at a time, so that what one leaves for later comes before the next", async () => {
+    const said: string[] = [], wakes: number[] = [];
+    const say = (what: string) => () => { said.push(what); Promise.resolve().then(() => said.push(`after ${what}`)); };
+    (globalThis as any).__native.sys.wakeAt = (at: number) => wakes.push(at);
+    timers.setTimeout(say("second"), 2);
+    timers.setTimeout(() => { say("first")(); timers.clearTimeout(gone); timers.setTimeout(say("new"), 0); }, 1);
+    const gone: number = timers.setTimeout(say("gone"), 2);
+    timers.setTimeout(say("late"), 9);
+    for (let more = true; more; await null) more = timers.runTimers(2);
+    // One that was added meanwhile waits until the host wakes again.
+    assert.deepEqual(said, ["first", "after first", "second", "after second"]);
+    assert.equal(wakes.at(-1), 0);
+    assert.equal(timers.runTimers(2), false);
+    assert.deepEqual([said.at(-1), wakes.at(-1)], ["new", 9]);
+    assert.equal(timers.runTimers(9), false);
+    assert.deepEqual([said.at(-1), wakes.at(-1)], ["late", Infinity]);
+  });
+  it("do not run once what the one before left for later has cleared them", async () => {
+    const said: string[] = [];
+    timers.setTimeout(() => { said.push("first"); Promise.resolve().then(() => { timers.clearTimeout(next); timers.clearInterval(last); }); }, 1);
+    const next: number = timers.setTimeout(() => said.push("next"), 1), last: number = timers.setInterval(() => said.push("last"), 1);
+    for (let more = true; more; await null) more = timers.runTimers(1);
+    assert.deepEqual(said, ["first"]);
+  });
+});

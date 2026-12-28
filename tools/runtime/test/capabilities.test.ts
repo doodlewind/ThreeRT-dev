@@ -91,6 +91,13 @@ describe("ThreeRT capability negotiation & plugin registries", () => {
     );
   });
 
+  it("says how files reach the GPU: through script alone, unless the host tells", () => {
+    const rt = createThreeRTRuntime("windows");
+    assert.deepEqual(rt.capabilities.streaming, []);
+    rt.setStreamingFeatures(["direct"]);
+    assert.deepEqual(rt.capabilities.streaming, ["direct"]);
+  });
+
   it("resolves console backends (PS3 RSX / 3DS PICA) through the same preference schema", () => {
     const ps3Rt = createThreeRTRuntime("ps3");
     ps3Rt.setComputeCapabilities({ backend: "cell-spu", workers: 6 });

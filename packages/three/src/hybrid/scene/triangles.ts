@@ -1,4 +1,5 @@
 import type { BufferGeometry } from "three/webgpu";
+import { isStreamed } from "../../streaming/geometry.ts";
 import { hitRecords, type HitRecords } from "./records.ts";
 
 // Hit shaders address 16-byte records. A geometry can appear many times and
@@ -9,41 +10,57 @@ export type TriangleBlock = {
   length: number;
   frame: number;
   dirty: boolean;
-  moved?: boolean;
-  /** Compute owns this range. Never cover it with a merged host upload. */
+  /** Where the buffer has its records, once they are there. A block that has moved is copied by the GPU. */
+  at?: number;
+  /** Compute owns this range. Never write it from the host. */
   deviceOnly?: boolean;
+  /** Its records came once, from the drive to the GPU. They stay for as long as the geometry lives. */
+  held?: boolean;
 };
 
+const isLive = (g: BufferGeometry) => isStreamed(g) && g.live;
+
+/** Words that one write takes at most, unless a single block is larger. */
+const BATCH = 1 << 20;
+/** A table that needs more room has half as much again, or so many bytes more if that is less: while its records move, the
+ *  old one is there too. */
+const GROWTH = 32 << 20;
+/** Records on their way down in the same buffer pass through one of so many bytes. */
+const BOUNCE = 8 << 20;
+
 export abstract class TriangleTable<T extends TriangleBlock> {
-  private data = new Uint32Array(0);
+  // The records are encoded here on their way. There is no copy of the
+  // table on the host: a city's is some hundred megabytes.
+  private scratch = new Uint32Array(0);
   private readonly blocks: T[] = [];
+  /** Those that came in this frame. They stand at the end until `layout` finds their places. */
+  private readonly fresh: T[] = [];
   private end = 0;
   private active = 0;
   private used = 0;
-  private added = 0;
-  private retry = false;
   protected frame = 0;
   buffer?: GPUBuffer;
-  // GPU-updated ranges must be written again after a merged host edit.
+  // GPU-updated ranges must be written again after a host edit.
   uploaded = false;
   /** Bytes that the buffer has from the start. */
   reserve = 0;
+  /** Which part of a streamed geometry's records this table has. */
+  protected abstract readonly part: "normals" | "corners" | undefined;
 
   get bytes() { return this.end * 16; }
 
   begin() {
     this.frame++;
-    this.active = this.used = this.added = 0;
+    this.active = this.used = 0;
   }
 
   protected claim(cache: WeakMap<BufferGeometry, T>, geometry: BufferGeometry, length: number) {
     let block = cache.get(geometry);
     if (block?.frame === this.frame) return block;
-    if (!block || block.frame !== this.frame - 1 || block.length !== length) {
-      block = { geometry, length, offset: this.end, dirty: true } as T;
+    if (!block || (block.frame !== this.frame - 1 && !block.held) || block.length !== length) {
+      block = { geometry, length, offset: this.end, dirty: true, held: isStreamed(geometry) } as T;
       cache.set(geometry, block);
-      this.blocks.push(block);
-      this.added++;
+      this.fresh.push(block);
       this.end += length;
     }
     block.frame = this.frame;
@@ -52,114 +69,213 @@ export abstract class TriangleTable<T extends TriangleBlock> {
     return block;
   }
 
+  /** Whether a block is still in the table, and stays for this frame. */
+  keep(block: TriangleBlock) {
+    if (block.frame === this.frame) return true;
+    if (block.frame !== this.frame - 1 && !block.held) return false;
+    block.frame = this.frame;
+    this.used++;
+    this.active += block.length;
+    return true;
+  }
+
   // Drop invisible geometry without shifting its neighbours. Compact only
   // under memory pressure, before the instance rows read their addresses.
   layout(limit: number) {
-    if (this.used !== this.blocks.length) {
+    const { fresh } = this, capacity = this.buffer?.size ?? limit;
+    let idle = 0;
+    if (this.used !== this.blocks.length + fresh.length) {
+      idle = this.sweep(false);
+      // A frame that was given up can leave some that nothing asks for any more.
       let keep = 0;
-      for (const b of this.blocks) if (b.frame === this.frame) this.blocks[keep++] = b;
-      this.blocks.length = keep;
-      const tail = this.blocks[keep - 1];
-      this.end = tail ? tail.offset + tail.length : 0;
+      for (const b of fresh) if (b.frame === this.frame) fresh[keep++] = b; else b.held = false;
+      fresh.length = keep;
     }
-    if (this.added && this.end !== this.active) {
-      // Place newcomers in the gaps left by departing geometry. One
-      // forward scan, with no movement of any surviving record.
-      const kept = this.blocks.length - this.added;
-      let i = 0, cursor = 0, reorder = false;
-      for (let j = kept; j < this.blocks.length; j++) {
-        const b = this.blocks[j];
-        while (i < kept && cursor + b.length > this.blocks[i].offset) {
-          const prev = this.blocks[i++];
-          cursor = prev.offset + prev.length;
-        }
-        if (i < kept) reorder = true;
-        b.offset = cursor;
-        cursor += b.length;
+    if (fresh.length) {
+      const before = idle ? this.blocks.slice() : undefined;
+      this.place(fresh);
+      if (before && this.bytes > capacity) {
+        // What is not in the scene can come from the drive again. That costs less than a larger table does.
+        this.blocks.splice(0, Infinity, ...before);
+        idle = this.sweep(true);
+        this.place(fresh);
       }
-      const tail = this.blocks[kept - 1];
-      this.end = Math.max(cursor, tail ? tail.offset + tail.length : 0);
-      if (reorder) this.blocks.sort((a, b) => a.offset - b.offset);
+      fresh.length = 0;
     }
-    this.added = 0;
-    if (this.end === this.active) return;
+    const active = this.active + idle;
+    if (this.end === active) return;
     // Bound slack to one third of the table. Don't let holes force a
     // larger buffer or a raster fallback when the active records fit.
-    const capacity = this.buffer?.size ?? limit;
-    const compact = (this.end > 1.5 * this.active && this.bytes > this.reserve) || this.bytes > limit ||
-      (this.bytes > capacity && this.active * 16 <= capacity);
+    const compact = (this.end > 1.5 * active && this.bytes > this.reserve) || this.bytes > limit ||
+      (this.bytes > capacity && active * 16 <= capacity);
     if (!compact) return;
     this.end = 0;
     for (const b of this.blocks) {
-      if (b.offset !== this.end) {
-        if (!b.dirty && !b.deviceOnly) this.data.copyWithin(this.end * 4, b.offset * 4, (b.offset + b.length) * 4);
-        b.offset = this.end;
-        b.moved = true;
-      }
+      b.offset = this.end;
       this.end += b.length;
     }
   }
 
-  protected abstract encode(block: T, data: Uint32Array, records?: HitRecords): void;
+  /** Lets go of blocks that are not used, and with `all` of those that are only held. Gives the length of what is held still. */
+  private sweep(all: boolean) {
+    let keep = 0, idle = 0;
+    for (const b of this.blocks) {
+      if (b.frame !== this.frame) {
+        if (b.held && (all || !isLive(b.geometry))) b.held = false;
+        if (!b.held) continue;
+        idle += b.length;
+      }
+      this.blocks[keep++] = b;
+    }
+    this.blocks.length = keep;
+    const tail = this.blocks[keep - 1];
+    this.end = tail ? tail.offset + tail.length : 0;
+    return idle;
+  }
+
+  // Each newcomer takes the smallest gap between departed geometry that holds
+  // it, or the end of the table. No surviving record moves.
+  private place(fresh: T[]) {
+    const starts: number[] = [], sizes: number[] = [];
+    let cursor = 0;
+    for (const b of this.blocks) {
+      if (b.offset > cursor) { starts.push(cursor); sizes.push(b.offset - cursor); }
+      cursor = b.offset + b.length;
+    }
+    for (const b of fresh) {
+      let best = -1;
+      for (let i = 0; i < sizes.length; i++) if (sizes[i] >= b.length && (best < 0 || sizes[i] < sizes[best])) best = i;
+      if (best < 0) {
+        b.offset = cursor;
+        cursor += b.length;
+      } else {
+        b.offset = starts[best];
+        starts[best] += b.length;
+        sizes[best] -= b.length;
+      }
+      this.blocks.push(b);
+    }
+    this.end = cursor;
+    this.blocks.sort((a, b) => a.offset - b.offset);
+  }
+
+  /** Writes the records of a block from word `at` of `data`. */
+  protected abstract encode(block: T, data: Uint32Array, at: number, records?: HitRecords): void;
+
+  /** A buffer that holds the table, with the records that are already on the GPU at their places. */
+  private settle(device: GPUDevice) {
+    const old = this.buffer, grow = !old || old.size < this.bytes;
+    const here = (b: T) => b.at !== undefined && !b.dirty;
+    const moved = !!old && this.blocks.some(b => here(b) && b.at !== b.offset);
+    if (!grow && !moved) return old;
+    let next = old;
+    if (grow) {
+      const size = old?.size ?? 0;
+      // Leave room for new geometry without doubling a large city on
+      // the first visibility change. The binding limit is still exact.
+      const target = Math.max(this.bytes * (this.bytes > GROWTH * 8 ? 1 : 1.125), Math.min(size * 1.5, size + GROWTH), this.reserve);
+      next = device.createBuffer({
+        label: "ThreeRT hit table", size: Math.min(Math.ceil(target / 4096) * 4096, device.limits.maxStorageBufferBindingSize),
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
+      });
+    }
+    if (old) {
+      // In the same buffer the blocks only move down, each before the one above it, so none is written over unread.
+      const between = grow ? undefined : device.createBuffer({
+        label: "ThreeRT hit table on its way", size: BOUNCE, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
+      });
+      let encoder: GPUCommandEncoder | undefined;
+      let from = 0, to = 0, length = 0;
+      const copy = () => {
+        if (!length || (between && from === to)) { length = 0; return; }
+        encoder ??= device.createCommandEncoder({ label: "ThreeRT hit table" });
+        if (!between) encoder.copyBufferToBuffer(old, from * 16, next!, to * 16, length * 16);
+        else for (let at = 0; at < length * 16; at += BOUNCE) {
+          const bytes = Math.min(BOUNCE, length * 16 - at);
+          encoder.copyBufferToBuffer(old, from * 16 + at, between, 0, bytes);
+          encoder.copyBufferToBuffer(between, 0, old, to * 16 + at, bytes);
+        }
+        length = 0;
+      };
+      for (const b of this.blocks) {
+        if (!here(b)) continue;
+        if (b.at !== from + length || b.offset !== to + length) {
+          copy();
+          from = b.at!;
+          to = b.offset;
+        }
+        length += b.length;
+      }
+      copy();
+      if (encoder) device.queue.submit([encoder.finish()]);
+      between?.destroy();
+      if (grow) old.destroy();
+    }
+    for (const b of this.blocks) if (here(b)) b.at = b.offset;
+    return this.buffer = next!;
+  }
 
   upload(device: GPUDevice) {
     this.uploaded = false;
     if (!this.bytes) return 0;
-    const full = this.retry || !this.buffer || this.buffer.size < this.bytes;
-    this.retry = true;
-    if (!this.buffer || this.buffer.size < this.bytes) {
-      // Leave room for new geometry without doubling a large city on
-      // the first visibility change. The binding limit is still exact.
-      const target = Math.max(this.bytes * 1.125, this.data.byteLength * 1.5, this.reserve);
-      const capacity = Math.min(Math.ceil(target / 4096) * 4096,
-        device.limits.maxStorageBufferBindingSize);
-      this.buffer?.destroy();
-      this.buffer = device.createBuffer({
-        size: capacity, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-      });
-    }
-    const buffer = this.buffer;
-    if (this.data.byteLength < buffer.size) {
-      const larger = new Uint32Array(buffer.size / 4);
-      larger.set(this.data);
-      this.data = larger;
-    }
-    // A canceled draw never consumes dirty data. Combine adjacent changes,
-    // leaving clean ranges of at least 4 KiB out of the upload.
-    let start = -1, end = 0, bytes = 0;
+    // Without a `layout` they stay at the end.
+    if (this.fresh.length) this.blocks.push(...this.fresh.splice(0));
+    const buffer = this.settle(device), records = hitRecords(device);
+    // Encode adjacent changes into one write.
+    const run: T[] = [], streamed: T[] = [];
+    let encoder: GPUCommandEncoder | undefined;
+    let length = 0, bytes = 0;
     const flush = () => {
-      if (start < 0) return;
-      device.queue.writeBuffer(buffer, start * 16, this.data, start * 4, (end - start) * 4);
-      bytes += (end - start) * 16;
-      start = -1;
+      if (!length) return;
+      const words = length * 4, first = run[0].offset;
+      if (this.scratch.length < words) this.scratch = new Uint32Array(Math.max(words, Math.min(BATCH, this.scratch.length * 2)));
+      for (const b of run) this.encode(b, this.scratch, (b.offset - first) * 4, records);
+      device.queue.writeBuffer(buffer, first * 16, this.scratch, 0, words);
+      // A write that was refused is due again.
+      for (const b of run) {
+        b.dirty = false;
+        b.at = b.offset;
+      }
+      bytes += words * 4;
+      run.length = length = 0;
     };
-    const records = hitRecords(device);
     for (const b of this.blocks) {
       if (b.deviceOnly) {
-        flush();
-        b.dirty = b.moved = false;
+        b.dirty = false;
+        b.at = b.offset;
         continue;
       }
-      if (b.dirty) {
-        this.encode(b, this.data, records);
-        b.dirty = false;
-      } else if (!full && !b.moved) continue;
-      b.moved = false;
-      if (b.offset - end >= 256) flush();
-      if (start < 0) start = b.offset;
-      end = b.offset + b.length;
+      if (!b.dirty) continue;
+      if (b.held && isStreamed(b.geometry)) {
+        // It stays due while its records are on their way.
+        const from = b.geometry.ask();
+        if (!from) continue;
+        (encoder ??= device.createCommandEncoder({ label: "ThreeRT streamed records" }))
+          .copyBufferToBuffer(from.buffer, from[this.part!], buffer, b.offset * 16, b.length * 16);
+        streamed.push(b);
+        continue;
+      }
+      if (run.length && (b.offset !== run[0].offset + length || (length + b.length) * 4 > BATCH)) flush();
+      run.push(b);
+      length += b.length;
     }
     flush();
-    this.retry = false;
-    this.uploaded = bytes > 0;
+    if (encoder) device.queue.submit([encoder.finish()]);
+    for (const b of streamed) {
+      b.dirty = false;
+      b.at = b.offset;
+      if (isStreamed(b.geometry)) b.geometry.take(this.part!);
+    }
+    this.uploaded = bytes > 0 || !!encoder;
     return bytes;
   }
 
   dispose() {
-    this.blocks.length = 0;
+    for (const b of this.blocks) b.held = false;
+    this.blocks.length = this.fresh.length = 0;
     this.buffer?.destroy();
     this.buffer = undefined;
-    this.data = new Uint32Array(0);
+    this.scratch = new Uint32Array(0);
     this.end = 0;
     this.frame++;
   }

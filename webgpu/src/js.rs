@@ -135,7 +135,6 @@ fn install_reconstruction(c: Ctx, o: Value) {
 }
 
 /// The elements of a typed array of exactly this kind, valid until the next call into the engine.
-#[cfg(feature = "ray-query")]
 fn elements<'a, T: Copy>(c: Ctx, v: Value, kind: TypedArrayType) -> Option<&'a mut [T]> {
     if v.typed_kind(c) != kind {
         return None;
@@ -143,6 +142,77 @@ fn elements<'a, T: Copy>(c: Ctx, v: Value, kind: TypedArrayType) -> Option<&'a m
     let bytes = args::view(c, v)?;
     // SAFETY: a typed array is aligned to its element, `kind` names T's layout, and no other slice of it is live.
     Some(unsafe { std::slice::from_raw_parts_mut(bytes.as_mut_ptr().cast(), bytes.len() / size_of::<T>()) })
+}
+
+/// Files of the page's folder on their way to the GPU (stream.rs), for a host that has them on a drive. Call after
+/// `install`. A request returns a ticket. `streamPoll` hands over what has arrived, one request a call.
+pub fn install_streams(c: Ctx, native: Value, directory: std::path::PathBuf) {
+    use crate::stream::{Kind, Mesh, Shape, Step, Streams};
+    let o = native.get(c, "gpu");
+    let streams = std::rc::Rc::new(std::cell::RefCell::new(None::<Streams>));
+    let bytes_of = |c: Ctx, a: &[Value], i: usize| usize::try_from(u64a(c, a, i)).map_err(|e| e.to_string());
+    let s = streams.clone();
+    // (name) → number of the file. Throws where there is no such file.
+    o.set(c, "streamOpen", c.function(move |c, _, a| {
+        let mut s = s.borrow_mut();
+        if s.is_none() {
+            *s = Some(Streams::new(directory.clone(), gpu()?.device.clone()));
+        }
+        Ok(args::num_val(c, s.as_mut().unwrap().open(&string(c, a, 0))? as f64))
+    }));
+    let s = streams.clone();
+    // (file, offset, bytes, steps: before and then each as vertices, clusters, refs, at, ranges: at, count, errorScale) → ticket
+    o.set(c, "streamMesh", c.function(move |c, _, a| {
+        let words = |i| elements::<u32>(c, arg(a, i), TypedArrayType::Uint32).map(|w| w.to_vec()).ok_or("streamMesh: expected a Uint32Array");
+        let (steps, ranges) = (words(3)?, words(4)?);
+        let mut steps = steps.as_chunks::<4>().0.iter().map(|w| w.map(|n| n as usize)).map(|[vertices, clusters, refs, at]| Step { vertices, clusters, refs, at });
+        let before = steps.next().ok_or("streamMesh: no steps")?;
+        let mesh = Mesh { before, steps: steps.collect(), ranges: ranges.as_chunks::<2>().0.iter().map(|r| (r[0], r[1])).collect(), error_scale: num(c, a, 5) as f32 };
+        let ticket = s.borrow_mut().as_mut().ok_or("no file is open")?.request(u(c, a, 0) as usize, u64a(c, a, 1), bytes_of(c, a, 2)?, Kind::Mesh(mesh))?;
+        Ok(args::num_val(c, ticket as f64))
+    }));
+    let s = streams.clone();
+    // (file, offset, bytes, [vertices, indices, bytes of an index, where the colours, the indices and the positions begin],
+    // [least x, y, z, size x, y, z], tables, keep) → ticket
+    o.set(c, "streamShape", c.function(move |c, _, a| {
+        let counts = elements::<u32>(c, arg(a, 3), TypedArrayType::Uint32).and_then(|w| <[u32; 6]>::try_from(&*w).ok()).ok_or("streamShape: expected six counts")?;
+        let [vertices, indices, wide, bytes_at, index_at, position_at] = counts.map(|n| n as usize);
+        let bounds = elements::<f64>(c, arg(a, 4), TypedArrayType::Float64).and_then(|w| <[f64; 6]>::try_from(&*w).ok()).ok_or("streamShape: expected six bounds")?;
+        let tables = elements::<f32>(c, arg(a, 5), TypedArrayType::Float32).and_then(|w| <[f32; 512]>::try_from(&*w).ok()).ok_or("streamShape: expected two tables of 256")?;
+        let [x, y, z, sx, sy, sz] = bounds;
+        let shape = Shape { vertices, indices, wide, bytes_at, index_at, position_at, min: [x, y, z], size: [sx, sy, sz], tables: tables.into(), keep: args::truthy(c, arg(a, 6)) };
+        let ticket = s.borrow_mut().as_mut().ok_or("no file is open")?.request(u(c, a, 0) as usize, u64a(c, a, 1), bytes_of(c, a, 2)?, Kind::Shape(shape))?;
+        Ok(args::num_val(c, ticket as f64))
+    }));
+    let s = streams.clone();
+    o.set(c, "streamCancel", c.function(move |c, _, a| {
+        if let Some(s) = s.borrow().as_ref() {
+            s.cancel(u(c, a, 0));
+        }
+        Ok(args::undef(c))
+    }));
+    let s = streams.clone();
+    // () → null, or [ticket, buffer, its size, ArrayBuffer], or [ticket, 0, 0, what went wrong]
+    o.set(c, "streamPoll", c.function(move |c, _, _| {
+        let Some(loaded) = s.borrow().as_ref().and_then(Streams::finished) else { return Ok(args::null(c)) };
+        let ticket = args::num_val(c, loaded.ticket as f64);
+        let (buf, size, bytes) = match loaded.result {
+            Ok(r) => r,
+            Err(e) => return Ok(c.array(&[ticket, args::int_val(c, 0), args::int_val(c, 0), c.str(&e)])),
+        };
+        let usage = wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC;
+        let id = with(|st| {
+            let id = st.slab.insert(Res::Buffer(BufferRes { buf, size, usage, map: MapState::Unmapped, map_range: 0..size, map_write: false, map_token: 0.0, destroyed: false, arguments: Arguments::of(usage, size) }));
+            st.history.forget(id);
+            id
+        });
+        Ok(c.array(&[ticket, id_val(c, id), args::num_val(c, size as f64), jsc::array_buffer(c, bytes)]))
+    }));
+    // () → bytes read, milliseconds of all threads for reading, and for unpacking
+    o.set(c, "streamTimes", c.function(move |c, _, _| {
+        let t = streams.borrow().as_ref().map_or([0.; 3], Streams::times);
+        Ok(c.array(&t.map(|n| args::num_val(c, n))))
+    }));
 }
 
 // The hybrid's hit records packed natively (ray/pack.rs). Each returns 1, or 0

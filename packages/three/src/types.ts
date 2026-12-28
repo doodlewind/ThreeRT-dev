@@ -500,8 +500,8 @@ export interface CompiledParticleFunction {
   code: string;
   /** Module-scope WGSL the body calls. */
   helpers: string;
-  /** The 32 parameter floats as the uniforms are now, for the object in `frame.object`. */
-  params(frame: NodeMaterialFrame): number[];
+  /** The 32 parameter floats as the uniforms are now, for the object in `frame.object`. It can write over earlier ones. */
+  params(frame: NodeMaterialFrame, out?: number[], next?: boolean): number[];
   /** Native hybrid placement inputs, addressed by the source instance or point index. */
   attributes?: HybridAttribute[];
   /** vec4s of data a particle has (`engine.particleData`): the attributes that are a value of each instance. 0: none. */
@@ -539,8 +539,9 @@ export interface NodeMaterialContext {
     /** Whether the device filters textures of 32-bit floats. */
     float32Filterable?: boolean;
     attribute?: (name: string, source?: HybridAttribute["source"], instanced?: boolean) => HybridAttribute | undefined;
-    /** Whether the mesh has a pose of its skin or morph targets, or a matrix of each instance. */
-    mesh?: (has: "pose" | "instances") => boolean;
+    /** Whether the mesh has a pose of its skin or morph targets, a matrix of each instance, or a color of each instance
+     * or each object of a batch. */
+    mesh?: (has: "pose" | "instances" | "instanceColor" | "batchColor") => boolean;
   };
   /**
    * The geometry's attributes that are a value of each instance (`InstancedBufferAttribute`), by name, with their

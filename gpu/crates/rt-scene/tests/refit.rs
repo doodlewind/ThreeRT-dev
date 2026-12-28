@@ -69,12 +69,12 @@ fn top_only(gpu: &GpuContext, tlas: &RayScene, mode: BuildMode) -> wgpu::Command
     e.finish()
 }
 
-fn hits(gpu: &GpuContext, tlas: &RayScene) -> [u32; 4] {
+fn hits(gpu: &GpuContext, tlas: &wgpu::Tlas) -> [u32; 4] {
     read(gpu, &trace(gpu, tlas, 1))
 }
 
 /// Submit four rays, `rounds` times over. An instance they do not hit in every round counts as none.
-fn trace(gpu: &GpuContext, tlas: &RayScene, rounds: u32) -> wgpu::Buffer {
+fn trace(gpu: &GpuContext, tlas: &wgpu::Tlas, rounds: u32) -> wgpu::Buffer {
     rays(gpu, tlas, rounds, 1., 1)
 }
 
@@ -83,7 +83,7 @@ fn sides(gpu: &GpuContext, tlas: &RayScene) -> [[u32; 4]; 2] {
     [-1., 1.].map(|z| read(gpu, &rays(gpu, tlas, 1, z, 0x11)))
 }
 
-fn rays(gpu: &GpuContext, tlas: &RayScene, rounds: u32, z: f32, flags: u32) -> wgpu::Buffer {
+fn rays(gpu: &GpuContext, tlas: &wgpu::Tlas, rounds: u32, z: f32, flags: u32) -> wgpu::Buffer {
     let d = &gpu.device;
     let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: None,
@@ -381,6 +381,28 @@ fn rays_still_under_way_keep_a_mesh_that_a_later_build_removed() {
     g.queue.submit([]);
     assert_eq!(read(&g, &slow), [41, 42, 0, 0]);
     assert_eq!(hits(&g, &scene), [41, 0, 0, 0]);
+}
+
+#[test]
+fn what_still_binds_a_scene_that_has_grown_holds_none_of_its_meshes() {
+    let Some(g) = common::gpu() else { return };
+    let m = mesh(&g.device, MeshUsage::Static);
+    let v = vertices(&g, 0.);
+    let mut scene = RayScene::new(&g.device, 2, Flags::PREFER_FAST_TRACE);
+    scene.place(0, m.handle(), WORLD, 7, 1, Faces::Both);
+    g.queue
+        .submit([encode(&g, &m, &v, 12, Build, Some((&scene, Build)))]);
+    let before = scene.handle().clone();
+    assert_eq!(hits(&g, &before), [7, 0, 0, 0]);
+    assert!(scene.grow(&g.device, 40));
+    let slow = trace(&g, &before, 200_000);
+    g.queue.submit([top_only(&g, &scene, Build)]);
+    assert_eq!(read(&g, &slow), [7, 0, 0, 0], "rays that were under way");
+    // It is a valid scene, with nothing in it.
+    assert_eq!(hits(&g, &before), [0; 4]);
+    assert_eq!(hits(&g, &scene), [7, 0, 0, 0]);
+    g.queue.submit([top_only(&g, &scene, Build)]);
+    assert_eq!(hits(&g, &scene), [7, 0, 0, 0]);
 }
 
 #[test]

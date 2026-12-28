@@ -11,6 +11,7 @@ import { rayBudget, samplingWGSL, tally } from "../src/hybrid/view/sampling.ts";
 import { MotionTable } from "../src/hybrid/view/motion.ts";
 import { HitCorners } from "../src/hybrid/scene/surface.ts";
 import { Rows } from "../src/hybrid/graph/rows.ts";
+import { isMarked, placeOf } from "../src/hybrid/materials/hit-rows.ts";
 
 test("HDR history takes only the resolved linear beauty, regardless of depth or attachment order", () => {
   const target = new THREE.RenderTarget(16, 12, { type: THREE.HalfFloatType, count: 2, samples: 4,
@@ -435,7 +436,7 @@ test("a triangle's record has its corners' uv, the tangent, how dense the uv is,
     1,1,1, 0.25,1,0.5, 1,3,-2, 0,0,0, 1,0,0, 0,1,0, 0,0,0, 1,0,0, 2,0,0], 3));
   geometry.setAttribute("uv", new THREE.Float32BufferAttribute([0,0, 1,0, 0,1, 0,0, 0.5,0, 0,-8,
     0.25,0.5, 2,0.125, 0.75,0.875, 0.5,0.5, 0.5,0.5, 0.5,0.5, 0,0, 1,0, 0,1], 2));
-  const table = new HitCorners(), data = new Uint32Array(20);
+  const table = new HitCorners(), data = new Uint32Array(40);
   table.buffer = { size: 4096, destroy() {} } as GPUBuffer;
   const device = { queue: { writeBuffer(_: GPUBuffer, offset: number, src: Uint32Array, start: number, count: number) {
     data.set(src.subarray(start, start + count), offset / 4);
@@ -445,13 +446,36 @@ test("a triangle's record has its corners' uv, the tangent, how dense the uv is,
   table.layout(4096);
   table.upload(device);
   // (webgpu/src/ray/pack.rs has the same triangles and words.)
-  assert.deepEqual([...data], [
-    0x00000000, 0x00003c00, 0x3c000000, 0x20407ffe, 0x00000000, 0x00003800, 0xc8000000, 0x6238fe7f,
-    0x38003400, 0x30004000, 0x3b003a00, 0x1e44ef29, 0x38003800, 0x38003800, 0x38003800, 0x00007f7f,
-    0x00000000, 0x00003c00, 0x3c000000, 0x00007ffe,
-  ]);
-  // Quarters of an octave from 2^-16 on: a quarter of the texture for a unit along u, and two of it along v.
-  assert.deepEqual([data[7] >>> 16 & 127, data[7] >>> 23 & 127, data[7] >>> 30], [4 * (16 - 2), 4 * (16 + 1), 1]);
+  const st = geometry.getAttribute("uv").array, numbers = new Float32Array(data.buffer);
+  for (const [i, word] of [0x20407ffe, 0x7244fe7f, 0x1444ef29, 0x00007f7f, 0x00007ffe].entries()) {
+    assert.deepEqual([...numbers.slice(8*i, 8*i + 6)], [...st.slice(6*i, 6*i + 6)]);
+    assert.deepEqual([...data.slice(8*i + 6, 8*i + 8)], [word, 0]);
+  }
+  // A quarter of the texture for a unit along u, and two of it along v: the larger one in quarters of an octave from 2^-16
+  // on, and three octaves from u to v in twelfths, with 64 in the middle.
+  assert.deepEqual([data[14] >>> 16 & 127, data[14] >>> 23 & 127, data[14] >>> 30], [4 * (16 + 1), 64 + 12 * 3, 1]);
+  // The last bit tells that the mesh has tangents of its own.
+  const words = data.slice();
+  geometry.setAttribute("tangent", new THREE.Float32BufferAttribute(new Float32Array(60), 4));
+  geometry.getAttribute("uv").needsUpdate = true;
+  table.begin();
+  table.add(geometry, true, false);
+  table.layout(4096);
+  table.upload(device);
+  assert.deepEqual([...data], [...words].map((w, i) => i % 8 === 6 ? (w | 1 << 31) >>> 0 : w));
+  // The largest and the smallest density stand for those beyond them. Without uv there is none, and so no tangent.
+  const place = geometry.getAttribute("position"), code = (scale: number) => {
+    for (const [i, v] of [0,0,0, scale,0,0, 0,scale,0].entries()) place.array[i] = v;
+    place.needsUpdate = true;
+    table.begin();
+    table.add(geometry, true, false, 1);
+    table.layout(4096);
+    table.upload(device);
+    return data[6] >>> 16 & 0x3fff;
+  };
+  assert.deepEqual([1e-9, 1e-5, 1, 1e5, 1e9].map(code), [127, 127, 64, 1, 1].map(k => 64 << 7 | k));
+  geometry.setAttribute("uv1", geometry.getAttribute("uv")).deleteAttribute("uv");
+  assert.equal(code(1), 0);
   table.dispose();
 });
 
@@ -741,24 +765,25 @@ test("hit corner layouts keep UV and tint flags independent and reuse static row
     const both = corners.add(g,true,true)!;
     assert.deepEqual([both.offset,both.textured,both.colored],[0,true,true]);
     assert.equal(corners.add(g,true,true),both);
-    assert.equal(corners.add(g,true,false)?.offset,4);
-    assert.equal(corners.add(g,false,true)?.offset,6);
+    assert.equal(corners.add(g,true,false)?.offset,6);
+    assert.equal(corners.add(g,false,true)?.offset,10);
     corners.layout(data.byteLength);
     return corners.upload(device);
   };
-  assert.equal(gather(),128);
+  assert.equal(gather(),192);
   assert.equal(gather(),0);
   assert.deepEqual([...data.slice(0,3)],[255,65280,16711680]);
-  assert.deepEqual([...data.slice(8,11)],[65280,16777215,16711680]);
-  assert.deepEqual(data.slice(4,8),data.slice(16,20));
-  assert.deepEqual(data.slice(12,16),data.slice(20,24));
-  assert.deepEqual(data.slice(0,4),data.slice(24,28));
-  assert.deepEqual(data.slice(8,12),data.slice(28,32));
+  assert.deepEqual([...data.slice(12,15)],[65280,16777215,16711680]);
+  assert.deepEqual(data.slice(4,12),data.slice(24,32));
+  assert.deepEqual(data.slice(16,24),data.slice(32,40));
+  assert.deepEqual(data.slice(0,4),data.slice(40,44));
+  assert.deepEqual(data.slice(12,16),data.slice(44,48));
   tint.setXYZ(0,0,1,1);
   tint.needsUpdate = true;
+  // The rows between the two that have colours stay as they are.
   assert.equal(gather(),128);
   assert.equal(data[0],0xffff00);
-  assert.equal(data[24],0xffff00);
+  assert.equal(data[40],0xffff00);
   assert.equal(gather(),0);
   g.deleteAttribute("uv");
   g.deleteAttribute("color");
@@ -780,19 +805,39 @@ test("hit corner layouts keep UV and tint flags independent and reuse static row
   assert.equal(corners.upload(device),32);
 });
 
-test("triangle records survive traversal changes, binding pressure and skipped frames", () => {
+test("triangle records survive traversal changes, binding pressure and skipped frames", t => {
+  if (!("GPUBufferUsage" in globalThis)) {
+    Object.defineProperty(globalThis, "GPUBufferUsage", { value: { COPY_SRC: 4, COPY_DST: 8, STORAGE: 128 }, configurable: true });
+    t.after(() => { delete (globalThis as { GPUBufferUsage?: unknown }).GPUBufferUsage; });
+  }
   const table = new HitCorners();
-  const gpu = new Uint32Array(5 * 4);
+  let copied = 0;
   const writes: number[] = [];
   let fail = false;
-  table.buffer = { size: gpu.byteLength } as GPUBuffer;
-  const device = { queue: {
-    writeBuffer(_: GPUBuffer, offset: number, src: Uint32Array, start: number, count: number) {
-      if (fail) throw new Error("submission canceled");
-      writes.push(count * 4);
-      gpu.set(src.subarray(start, start + count), offset / 4);
+  type Fake = { size: number; words: Uint32Array<ArrayBuffer>; destroy(): void };
+  const fake = (size: number): Fake => ({ size, words: new Uint32Array(size / 4), destroy() {} });
+  const first = fake(80);
+  let gpu = first.words;
+  table.buffer = first as unknown as GPUBuffer;
+  const device = {
+    limits: { maxStorageBufferBindingSize: 1 << 20 },
+    createBuffer({ size, label }: { size: number; label?: string }) { const b = fake(size); if (label === "ThreeRT hit table") gpu = b.words; return b; },
+    createCommandEncoder: () => ({
+      copyBufferToBuffer(from: Fake, at: number, to: Fake, offset: number, size: number) {
+        copied += size;
+        to.words.set(from.words.subarray(at / 4, (at + size) / 4), offset / 4);
+      },
+      finish() {},
+    }),
+    queue: {
+      submit() {},
+      writeBuffer(_: GPUBuffer, offset: number, src: Uint32Array, start: number, count: number) {
+        if (fail) throw new Error("submission canceled");
+        writes.push(count * 4);
+        gpu.set(src.subarray(start, start + count), offset / 4);
+      },
     },
-  } } as unknown as GPUDevice;
+  } as unknown as GPUDevice;
   const model = (red: number) => new THREE.BufferGeometry()
     .setAttribute("position", new THREE.Float32BufferAttribute([0,0,0, 1,0,0, 0,1,0], 3))
     .setAttribute("color", new THREE.Uint8BufferAttribute([red,0,0, red,0,0, red,0,0],3,true));
@@ -819,14 +864,16 @@ test("triangle records survive traversal changes, binding pressure and skipped f
   assert.deepEqual([gpu[0],gpu[4],gpu[8],gpu[12]], [11,55,33,44]);
   // Fit a smaller binding without counting the hole left by e.
   assert.deepEqual(gather([c,a,d], 48), [1,0,2]);
-  submit(32);
+  // The GPU moves what it has. The host writes nothing again. The two behind the hole go by way of another buffer.
+  submit(0);
+  assert.equal(copied, 64);
   assert.deepEqual([gpu[0],gpu[4],gpu[8]], [11,33,44]);
   assert.deepEqual(gather([e,c,a,d]), [3,1,0,2]);
   submit(16);
   // The stale b must not read c's current record. The next gather can
   // still submit updates even when the oversized frame was never uploaded.
   gather([a,b,c,d,e,f]);
-  assert.ok(table.bytes > gpu.byteLength);
+  assert.ok(table.bytes > table.buffer.size);
   assert.deepEqual(gather([a,b,c,d,e]), [0,4,1,2,3]);
   submit(16);
   assert.equal(gpu[16],22);
@@ -837,7 +884,8 @@ test("triangle records survive traversal changes, binding pressure and skipped f
   assert.throws(() => table.upload(device), /canceled/);
   fail = false;
   gather([e,d,c,b,a]);
-  submit(80);
+  // Only what was not written is due.
+  submit(16);
   assert.equal(gpu[16],255);
   gather([]);
   assert.equal(table.bytes,0);
@@ -845,6 +893,62 @@ test("triangle records survive traversal changes, binding pressure and skipped f
   assert.deepEqual(gather([d]), [0]);
   submit(16);
   assert.equal(gpu[0],44);
+  // A larger table takes over what the smaller one had.
+  copied = 0;
+  assert.deepEqual(gather([d,a,b,c,e,f], 1 << 20), [0,1,2,3,4,5]);
+  submit(80);
+  assert.equal(copied, 16);
+  assert.deepEqual([0,1,2,3,4,5].map(i => gpu[i * 4]), [44,11,255,33,55,66]);
+});
+
+test("a row tells neighbouring records apart, however large the table is", () => {
+  const rows = new Rows(1);
+  const writes: Uint32Array[] = [];
+  rows.buffer = { size: 1 << 20 } as GPUBuffer;
+  const device = { queue: { writeBuffer(_: GPUBuffer, _at: number, src: Float32Array, start: number, count: number) {
+    writes.push(new Uint32Array(src.slice(start, start + count).buffer));
+  } } } as unknown as GPUDevice;
+  // A float ends to count one by one at 2 ** 24.
+  for (const record of [0, 1, 2 ** 24, 2 ** 24 + 1, 2 ** 28 - 2, 2 ** 28 - 1]) for (const mark of [false, true]) {
+    const place = placeOf(record, mark);
+    assert.ok(place >= 2 && Number.isFinite(place));
+    assert.equal(isMarked(place), mark);
+    writes.length = 0;
+    rows.begin();
+    rows.set(0, Float32Array.of(place));
+    rows.upload(device);
+    assert.equal(writes.length, 1, `${record} ${mark} is another value than the last`);
+    assert.equal(writes[0][0] & 0x1fffffff, record);
+  }
+  assert.equal(isMarked(0), false);
+});
+
+test("a newcomer takes the smallest gap that holds it, and nothing else moves", () => {
+  const table = new HitNormals();
+  table.buffer = { size: 1 << 16 } as GPUBuffer;
+  table.reserve = 1 << 16;
+  const written: number[] = [];
+  const device = { queue: { writeBuffer(_: GPUBuffer, offset: number, _src: Uint32Array, _start: number, count: number) {
+    written.push(offset / 16, count / 4);
+  } } } as unknown as GPUDevice;
+  const of = (triangles: number) => new THREE.BufferGeometry()
+    .setAttribute("position", new THREE.BufferAttribute(new Float32Array(triangles * 9), 3));
+  const [a, b, c, d, e, f] = [4, 8, 1, 3, 2, 3].map(of);
+  const frame = (...models: THREE.BufferGeometry[]) => {
+    written.length = 0;
+    table.begin();
+    const blocks = models.map(g => table.add(g));
+    table.layout(1 << 16);
+    table.upload(device);
+    return blocks.map(x => x.offset);
+  };
+  assert.deepEqual(frame(a, b, c, d, e), [0, 4, 12, 13, 16]);
+  assert.deepEqual(written, [0, 18]);
+  assert.deepEqual(frame(a, c, e), [0, 12, 16]);
+  assert.deepEqual(written, []);
+  // The gap of three is right for it. One scan from the front would have cut into the gap of eight.
+  assert.deepEqual(frame(a, c, e, f, b), [0, 12, 16, 13, 4]);
+  assert.deepEqual(written, [4, 8, 13, 3]);
 });
 
 test("edited normals do not re-upload distant clean geometry after a reorder", () => {
@@ -884,18 +988,19 @@ test("edited normals do not re-upload distant clean geometry after a reorder", (
 test("the HDR raster draw isolates its pass and preserves application hooks and errors", () => {
   type Hook = (...args: unknown[]) => void;
   const target = new THREE.RenderTarget(16, 16);
-  let hook: Hook | null = null;
+  let hook: Hook | null = null, canvas = true;
   const ids: unknown[] = [];
   const get = () => hook;
   const renderer = {
-    getRenderTarget: () => target,
+    getRenderTarget: () => canvas ? null : target,
     getRenderObjectFunction: get,
     setRenderObjectFunction: (fn: Hook | null) => { hook = fn; },
     renderObject: (...args: unknown[]) => { ids.push(args.at(-1)); },
   } as unknown as THREE.WebGPURenderer;
-  renderRasterView(renderer,() => assert.equal(get(),null));
-  target.texture.userData.threeRTMainView = true;
-  assert.throws(() => renderRasterView(renderer, () => {
+  const scene = new THREE.Scene();
+  renderRasterView(renderer, scene, () => assert.equal(get(),null));
+  canvas = false;
+  assert.throws(() => renderRasterView(renderer, scene, () => {
     get()!(...new Array(8));
     get()!(...new Array(8), "depth");
     throw new Error("canceled draw");
@@ -904,7 +1009,7 @@ test("the HDR raster draw isolates its pass and preserves application hooks and 
   assert.equal(get(), null);
   const custom = () => {};
   hook = custom;
-  renderRasterView(renderer,() => assert.equal(get(), custom));
+  renderRasterView(renderer, scene, () => assert.equal(get(), custom));
   assert.equal(get(), custom);
   target.dispose();
 });

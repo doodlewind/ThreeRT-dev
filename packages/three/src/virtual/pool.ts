@@ -170,6 +170,16 @@ export class VirtualPool {
     this.device.queue.writeBuffer(this.index.buffer, cluster * CLUSTER_TRIANGLES * 12, index as Uint32Array<ArrayBuffer>, from, count);
   }
 
+  /** Copies a mesh from a buffer that has its vertices, for `ranges` in their order, and then its triangles. */
+  copyIn(encoder: GPUCommandEncoder, from: GPUBuffer, ranges: readonly Range[], cluster: number, clusters: number) {
+    let at = 0;
+    for (const { at: to, count } of ranges) {
+      encoder.copyBufferToBuffer(from, at, this.vertex.buffer, to * VERTEX_BYTES, count * VERTEX_BYTES);
+      at += count * VERTEX_BYTES;
+    }
+    encoder.copyBufferToBuffer(from, at, this.index.buffer, cluster * CLUSTER_TRIANGLES * 12, clusters * CLUSTER_TRIANGLES * 12);
+  }
+
   /** Copies the triangles of `count` clusters to another place, in the order of the queue. To a place before their own
    *  they can move by less than their length. */
   moveTriangles(...moves: { from: number; to: number; count: number }[]) {

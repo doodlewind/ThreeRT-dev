@@ -358,6 +358,12 @@ export function hasCoat(material: T.Material) {
   return m.clearcoat > 0 || !!m.clearcoatNode;
 }
 
+/** Whether `reflectionSurface` has nodes of the material in it. */
+export function ownGloss(material: T.Material) {
+  const { roughnessNode, clearcoatRoughnessNode } = material as Surface;
+  return !!roughnessNode || !!clearcoatRoughnessNode;
+}
+
 /** Change the light a gloss and a clear coat reflect, before Three evaluates either BRDF. */
 export function mapRadiance(builder: T.NodeBuilder, change: (incoming: T.Node<"vec3">) => T.Node<"vec3">) {
   for (const target of gatheredRadiance(builder)) target.assign(change(target));

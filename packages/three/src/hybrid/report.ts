@@ -8,7 +8,7 @@ export function reportMaterials(stats: HybridStats, hits: BounceMaterials) {
   stats.materialUploadBytes = hits.uploadBytes;
   stats.cubeTextures = textures.cubes;
   stats.volumeTextures = textures.volumes;
-  stats.sampledTextures = textures.count + textures.cubes + textures.volumes;
+  stats.sampledTextures = textures.count + textures.cubes + textures.own.length;
   stats.packedTextures = textures.packed;
   stats.textureCopies = textures.copies;
   stats.skippedTextures = textures.skipped;

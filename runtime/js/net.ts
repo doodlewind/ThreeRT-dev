@@ -6,6 +6,7 @@
 // decoded natively (`utf8Decode`), so no byte-by-byte JavaScript runs on network data.
 import { Event, EventTarget, MessageEvent, CloseEvent, DOMExceptionImpl as DOMException, defineHandlers } from "./core/events.ts";
 import { URL, URLSearchParams, AbortSignal, base64ToBytes } from "./core/web.ts";
+import { cloneable } from "./core/clone.ts";
 import { location } from "./core/session.ts";
 import { navigator } from "./core/window.ts";
 import { installThreeRTCapabilities, type NetworkFeature } from "./core/capabilities.ts";
@@ -22,8 +23,10 @@ interface NativeNet {
   wsBuffered(id: number): number;
   utf8Decode(b: ArrayBuffer | ArrayBufferView): string;
   utf8Encode(s: string): Uint8Array;
+  /** Whether the system has taken the text. */
   clipboardWrite(s: string): boolean;
-  clipboardRead(): string;
+  /** Null where it could not be read; absent where the host does not let its pages. */
+  clipboardRead?(): string | null;
 }
 
 const native = __native.net as NativeNet;
@@ -131,6 +134,17 @@ export class File extends Blob {
   }
   get [Symbol.toStringTag]() { return "File"; }
 }
+
+cloneable("Blob", Blob, blob => [blob[BYTES], blob.type] as const, ([bytes, type]) => {
+  const blob = new Blob([], { type });
+  blob[BYTES] = bytes;
+  return blob;
+});
+cloneable("File", File, file => [file[BYTES], file.name, file.type, file.lastModified] as const, ([bytes, name, type, lastModified]) => {
+  const file = new File([], name, { type, lastModified });
+  file[BYTES] = bytes;
+  return file;
+});
 
 // ---------------------------------------------------------------- ReadableStream (minimal)
 

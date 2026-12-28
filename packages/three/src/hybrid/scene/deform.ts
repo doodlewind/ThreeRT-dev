@@ -269,16 +269,22 @@ fn updateEdges(at: u32, b: vec3f, c: vec3f) {
     pack2x16float(vec2f(b.z,c.z)/scale),(bitcast<u32>(scale) & ~7u) | (corners[at].w & 7u));
 }` : ""}
 ${uv ? `
-fn densityCode(q: f32) -> u32 {
-  let k = i32(bitcast<u32>(q * q * 1.41421356) >> 23u) - 63;
-  return u32(select(0, k, k > 0 && k < 128));
+fn octaves(q: f32) -> i32 { return i32(bitcast<u32>(q * 1.41421356) >> 23u) - 63; }
+fn densityCode(q: vec2f) -> u32 {
+  let peak = max(q.x,q.y);
+  if (!(peak > 0.0 && peak < 3e38)) { return 0u; }
+  let k = clamp(octaves(min(peak,1e19)*min(peak,1e19)),1,127);
+  // (Along u it can be zero.)
+  let ratio = clamp(q.y / max(q.x,1e-4*q.y), 0.000690533966, 1448.15469);
+  let cube = ratio*ratio*ratio;
+  return u32(k) | (u32(octaves(cube*cube)) << 7u);
 }
-// The last word of encodeUV (surface.ts), from the pose.
+// The word after the coordinates of encodeUV (surface.ts), from the pose.
 fn tangent(at: u32, b: vec3f, c: vec3f) {
-  let uv = corners[at];
-  let st = unpack2x16float(uv.x);
-  let ab = unpack2x16float(uv.y) - st;
-  let ac = unpack2x16float(uv.z) - st;
+  let first = bitcast<vec4f>(corners[at]);
+  let last = corners[at+1u];
+  let ab = first.zw - first.xy;
+  let ac = bitcast<vec2f>(last.xy) - first.xy;
   let det = ab.x*ac.y - ab.y*ac.x;
   let t = (b*ac.y-c*ab.y)*sign(det);
   var oct = t.xy / max(abs(t.x)+abs(t.y)+abs(t.z),1e-30);
@@ -286,8 +292,7 @@ fn tangent(at: u32, b: vec3f, c: vec3f) {
   let axis = vec2u(round(127.0*(oct+1.0)));
   let n = cross(b,c);
   let q = (dot(c,c)*ab*ab - 2.0*dot(b,c)*ab*ac + dot(b,b)*ac*ac) / dot(n,n);
-  corners[at].w = axis.x | (axis.y << 8u) | (densityCode(q.x) << 16u) | (densityCode(q.y) << 23u) |
-    select(0u,0x40000000u,det<0.0);
+  corners[at+1u].z = axis.x | (axis.y << 8u) | (densityCode(q) << 16u) | select(0u,0x40000000u,det<0.0) | (last.z & 0x80000000u);
 }` : ""}
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
   let k = id.x;
@@ -312,23 +317,23 @@ fn tangent(at: u32, b: vec3f, c: vec3f) {
   ${colors ? `let color = colorRecord(ids);
   for (var i=2u; i<8u; i++) {
     if ((info.morphed & (1u<<i)) != 0u) {
-      corners[info.slots[i/4u][i%4u]-1u+k*countOneBits(i)] = color;
+      corners[info.slots[i/4u][i%4u]-1u+k*(countOneBits(i)+(i&1u))] = color;
     }
   }` : ""}
   ${uv ? `
   let base = info.slots[0];
-  if (base.y != 0u) { tangent(base.y-1u+k, b, c); }
-  if (base.w != 0u) { tangent(base.w+2u*k, b, c); }` : ""}
+  if (base.y != 0u) { tangent(base.y-1u+2u*k, b, c); }
+  if (base.w != 0u) { tangent(base.w+3u*k, b, c); }` : ""}
   ${wire ? `let edges = info.slots[1];
   if (edges.x != 0u) { updateEdges(edges.x-1u+k,b,c); }
   if (edges.y != 0u) {
-    ${uv ? "tangent(edges.y-1u+2u*k,b,c);" : ""}
-    updateEdges(edges.y+2u*k,b,c);
+    ${uv ? "tangent(edges.y-1u+3u*k,b,c);" : ""}
+    updateEdges(edges.y+1u+3u*k,b,c);
   }
   if (edges.z != 0u) { updateEdges(edges.z+2u*k,b,c); }
   if (edges.w != 0u) {
-    ${uv ? "tangent(edges.w+3u*k,b,c);" : ""}
-    updateEdges(edges.w+1u+3u*k,b,c);
+    ${uv ? "tangent(edges.w+4u*k,b,c);" : ""}
+    updateEdges(edges.w+2u+4u*k,b,c);
   }` : ""}
 }
 `);
@@ -349,7 +354,24 @@ function same<T>(a: readonly T[], b: readonly T[]) {
   return true;
 }
 
-class Deformed {
+/** What a draw needs to know of its vertices before they are computed: in a compile, that is all there is. */
+class DrawnVertices {
+  readonly track: boolean;
+  /** The materials that read them. */
+  readonly views = new Map<T.Material,T.Material>();
+  varyingSource?: T.Node;
+
+  constructor(track: boolean) {
+    this.track = track;
+  }
+
+  clearViews() {
+    for (const view of this.views.values()) view.dispatchEvent({ type: "dispose" });
+    this.views.clear();
+  }
+}
+
+class Deformed extends DrawnVertices {
   readonly geometry = new T.BufferGeometry();
   readonly output: T.StorageBufferAttribute;
   readonly buffer: GPUBuffer;
@@ -357,7 +379,6 @@ class Deformed {
   readonly instances?: InstanceVertices;
   readonly pose?: MeshPose;
   readonly resultWidth: number;
-  readonly track: boolean;
   enabled = 0;
   private sourceRevision = 0;
   // A pose edit can keep history only if the previous vertex positions
@@ -382,8 +403,6 @@ class Deformed {
   /** The program gives the normals, of a geometry that has none too. */
   ownNormals = false;
   private bundles?: Set<{ group: WeakRef<T.BundleGroup>; version: number }>;
-  readonly views = new Map<T.Material,T.Material>();
-  varyingSource?: T.Node;
   frame = 0;
   revision = 0;
   changed = false;
@@ -399,6 +418,7 @@ class Deformed {
   readonly stride: number;
   constructor(device: GPUDevice, count: number, allocate: ReadStorage, stride: number, copies: number,
       {width,words,resultWidth,track,table}: VertexLayout, capacity: number, objects?: ObjectLayout) {
+    super(track);
     this.resultWidth = resultWidth;
     if (words) this.pose = new MeshPose(device,words);
     this.stride = stride;
@@ -411,7 +431,6 @@ class Deformed {
     this.table = table*capacity;
     this.output = new T.StorageBufferAttribute(this.table + (objects ? 2*copies : 0), 1);
     this.buffer = allocate(this.output);
-    this.track = track;
     this.dimensions = uniform(device, Dimensions.size);
   }
 
@@ -478,9 +497,12 @@ class Deformed {
     uses.add({ group: new WeakRef(group), version: group.version });
   }
 
-  clearViews() {
-    for (const view of this.views.values()) view.dispatchEvent({ type: "dispose" });
-    this.views.clear();
+  // The material reads a runtime binding. Growing the backing storage
+  // does not change the node graph or its dispose listeners.
+  take({ varyingSource, views }: DrawnVertices) {
+    this.varyingSource = varyingSource;
+    for (const [output, view] of views) this.views.set(output, view);
+    views.clear();
   }
 
   dispose(replacement?: Deformed) {
@@ -491,13 +513,8 @@ class Deformed {
       }
       this.bundles.clear();
     }
-    // The material reads a runtime binding. Growing the backing storage
-    // does not change the node graph or its dispose listeners.
-    if (replacement) {
-      replacement.varyingSource = this.varyingSource;
-      for (const [output, view] of this.views) replacement.views.set(output, view);
-      this.views.clear();
-    } else this.clearViews();
+    if (replacement) replacement.take(this);
+    else this.clearViews();
     this.pose?.buffer.destroy();
     this.instances?.dispose();
     this.output.dispose();
@@ -573,6 +590,11 @@ function vertexLayout(o:T.Mesh, vertex:Vertex, pose:boolean, track:boolean) {
   const resultWidth = morphC >= 0 ? 8 : normals ? 4 : 3, table = resultWidth + (track ? 3 : 0);
   return {restP,restN,extras,columns,variant,placed,objects,table,matrix,placement,width,targets,morphP,morphN,morphC,baseColor,alpha,tint,
     skin,words,relative,resultWidth,track,slots,streams,ownNormals,normals};
+}
+
+/** What computed vertices belong to, together with a geometry: a material, if all of its draws get the same. */
+function resultKey(o: T.Mesh, m: T.Material, vertex: Vertex, { placed }: VertexLayout, owner: object, pose: boolean) {
+  return vertex.perObject === false && !(placed && drawInstances(o)) && !pose ? m : owner;
 }
 
 /** Whether the camera's draw takes the computed positions. A `vertexNode` places the vertices of its draw itself, and a batch
@@ -708,7 +730,10 @@ export class DeformationPass {
   private readonly texture: (t:T.Texture)=>GPUTexture;
   private readonly renderer: T.WebGPURenderer;
   private originals = new WeakMap<T.Material,T.Material>();
-  private draws = new Map<T.Object3D, Deformed | Map<T.Material,Deformed>>();
+  /** Those of the view being drawn. A compile puts its own here. */
+  draws = new Map<T.Object3D, DrawnVertices | Map<T.Material,DrawnVertices>>();
+  /** From a compile, by what they will be computed for and the geometry, until there is a first frame with them. */
+  private readonly planned = new WeakMap<object, WeakMap<T.BufferGeometry, DrawnVertices>>();
   private live: Deformed[] = [];
   private readonly kernels: Kernels;
   private readonly layouts = new WeakMap<T.BufferGeometry,WeakMap<Vertex,VertexLayout>>();
@@ -742,9 +767,18 @@ export class DeformationPass {
 
   // Preview only needs layouts and shader source. Avoid allocating
   // per-object buffers or advancing a skeleton, clock or user uniform.
-  preview(programs: Map<string,()=>Shader>, o: T.Mesh, vertex: Vertex, hits: (Hit|undefined)[], pose=false, track=false) {
+  preview(programs: Map<string,()=>Shader>, o: T.Mesh, m: T.Material, vertex: Vertex, hits: (Hit|undefined)[], shadow: boolean, owner: object,
+      pose=false, track=false) {
     const layout=vertexLayout(o,vertex,pose,track);
     const {variant}=layout;
+    if (!shadow) {
+      const key = resultKey(o,m,vertex,layout,owner,pose);
+      let plans = this.planned.get(key);
+      if (!plans) this.planned.set(key, plans = new WeakMap());
+      let plan = plans.get(o.geometry);
+      if (!plan) plans.set(o.geometry, plan = new DrawnVertices(track));
+      this.show(o,m,vertex,plan);
+    }
     programs.set(variant,()=>new Shader(variant,positionShader(vertex,layout)));
     if (hits.some(hit=>hit?.normal)) {
       const textured = hits.some(hit=>hit?.attr?.textured);
@@ -887,7 +921,7 @@ export class DeformationPass {
     if (!kernel) return;
     let group = this.entries.get(g);
     if (!group) this.entries.set(g, group = new Map());
-    const source = vertex.perObject === false && !copies && !pose ? m : owner;
+    const source = resultKey(o,m,vertex,layout,owner,pose);
     let key: object = source;
     if (shadow) {
       key = this.shadowKeys.get(source) ?? {};
@@ -906,6 +940,8 @@ export class DeformationPass {
       const reserve = copies > capacity ? Math.min(maxCopies, Math.max(copies, Math.ceil(capacity*1.5))) : copies;
       const room = objects ? Math.max(total, Math.min(Math.ceil((d?.capacity ?? 0)*1.5), Math.floor(max/4/layout.table) - 2*reserve)) : count*(reserve || 1);
       const next = new Deformed(this.device, count, this.allocate, stride, reserve, layout, room, objects);
+      const plan = !d && !shadow && this.planned.get(source)?.get(o.geometry);
+      if (plan) next.take(plan);
       d?.dispose(next);
       group.set(key, next);
       d = next;
@@ -936,21 +972,24 @@ export class DeformationPass {
       d.corners.length = 0;
       this.live.push(d);
     }
-    if (!shadow) {
-      // The camera draws the batch, and not its copies.
-      const drawn = o instanceof ObjectCopies ? o.batch : o;
-      const varyingSource = vertex.writesVaryings ? (m as Surface).positionNode ?? undefined : undefined;
-      if (d.varyingSource !== varyingSource) {
-        d.clearViews();
-        d.varyingSource = varyingSource;
-      }
-      if (Array.isArray(o.material)) {
-        let views = this.draws.get(drawn);
-        if (!(views instanceof Map)) this.draws.set(drawn,views=new Map());
-        views.set(m,d);
-      } else this.draws.set(drawn,d);
-    }
+    if (!shadow) this.show(o,m,vertex,d);
     return d;
+  }
+
+  /** Has the camera draw them. */
+  private show(o: T.Mesh, m: T.Material, vertex: Vertex, d: DrawnVertices) {
+    // The camera draws the batch, and not its copies.
+    const drawn = o instanceof ObjectCopies ? o.batch : o;
+    const varyingSource = vertex.writesVaryings ? (m as Surface).positionNode ?? undefined : undefined;
+    if (d.varyingSource !== varyingSource) {
+      d.clearViews();
+      d.varyingSource = varyingSource;
+    }
+    if (Array.isArray(o.material)) {
+      let views = this.draws.get(drawn);
+      if (!(views instanceof Map)) this.draws.set(drawn,views=new Map());
+      views.set(m,d);
+    } else this.draws.set(drawn,d);
   }
 
   // Submit ahead of the BLAS build. The native bridge preserves GPU command
@@ -1057,7 +1096,8 @@ export class DeformationPass {
 
   private readonly current = (object: T.Object3D, material: T.Material) => {
     const entries = this.draws.get(object);
-    return entries instanceof Map ? entries.get(this.groupSources.get(material) ?? material) : entries;
+    const d = entries instanceof Map ? entries.get(this.groupSources.get(material) ?? material) : entries;
+    return d instanceof Deformed ? d : undefined;
   };
 
   private readonly prepassVertices: { position?: T.Node<"vec3">; delta?: T.Node<"vec3"> } = {};
@@ -1073,13 +1113,6 @@ export class DeformationPass {
     return this.prepassVertices;
   }
 
-  // Grouped materials require a separate binding for each draw.
-  forEachDraw(visit: (o:T.Mesh, buffer:T.StorageBufferAttribute)=>void) {
-    for (const [o,d] of this.draws) {
-      if (!(d instanceof Map) && o instanceof T.Mesh) visit(o,d.output);
-    }
-  }
-
   // Keep the material identity stable for each draw, even across buffer
   // growth. An authored varying writer still owns its own graph.
   // Forward live properties (including TSL uniforms) without editing the
@@ -1092,7 +1125,7 @@ export class DeformationPass {
 
   private materialView(o: T.Object3D, source: T.Material, output: T.Material) {
     const d = this.lookup(o,source);
-    if (d) {
+    if (d instanceof Deformed) {
       for (let parent = o.parent; parent; parent = parent.parent) {
         if (parent instanceof T.BundleGroup) d.recordBundle(parent);
       }

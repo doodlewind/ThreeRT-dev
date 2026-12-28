@@ -395,20 +395,18 @@ if (!log.includes("hardware ray queries: true")) {
   await runFixture("pipeline-api",/pipeline API checks passed true/);
   await runFixture("compile-api",/compile API checks passed/);
   await runFixture("slice-targets", /slice target checks passed/);
-  // Exercise the native entry policy without needing an OS window. Both
-  // variants still call Three's compileAsync and finish with active RT.
-  for (const prewarm of [false, true]) {
-    const script = join(out, "test/loop-compile-" + prewarm + ".js");
+  // Exercise the native entry policy without needing an OS window. What a loader has compiled
+  // while its loop runs is there in the first frame.
+  {
+    const script = join(out, "test/loop-compile.js");
     writeFileSync(script, "__native.sys.backgroundCompile = 1;\n" + await bundleHybridEntry(
-      join(root, "webgpu/tests/entries/loop-compile.ts"), { defaults: { quality: "medium", upscaler: "off", reflectionSamples: 1, prewarm } }));
+      join(root, "webgpu/tests/entries/loop-compile.ts"), { defaults: { quality: "medium", upscaler: "off", reflectionSamples: 1 } }));
     const states = readings(run(["--script", script, "--frames", "2", "--mode", "hybrid",
-      "--shot", file("loop-compile-" + prewarm)], true));
-    assert.equal(states[0].active, prewarm);
-    assert.equal(states[0].rasterReason, prewarm ? null : "pipeline-compiling");
-    assert.equal(states.at(-1).active, true);
-    assert.equal(states.at(-1).pipelineSource, prewarm ? "cache" : "compileAsync");
+      "--shot", file("loop-compile")], true));
+    assert.deepEqual(states.map(s => [s.active, s.rasterReason]), states.map(() => [true, null]));
+    assert.equal(states[0].pipelineSource, "compileAsync");
+    assert.equal(states.at(-1).pipelineSource, "cache");
   }
-  equivalent("loop-compile-true","loop-compile-false");
   await runFixture("render-alignment",/render alignment checks passed/);
   // Sample the three reflected panels well inside their edges. They use
   // a texture-backed irradiance node, an analytic direct light and both.
@@ -778,6 +776,17 @@ if (!log.includes("hardware ray queries: true")) {
   for (const step of ["first", "moved", "rested", "turned", "grown", "left", "faded", "quiet", "aside"]) {
     equivalent(`effects-shared-${step}`, `effects-apart-${step}`);
   }
+  await runFixture("object-color", /object color checks passed/);
+  await runFixture("reflected-brightness", /reflected brightness checks passed/);
+  await runFixture("reflected-shadows", /reflected shadow checks passed/);
+  await runFixture("reflected-reliefs", /reflected relief checks passed/);
+  await runFixture("same-place", /same place checks passed/);
+  await runFixture("single-sprites", /single sprite checks passed/);
+  for (const step of ["first", "moved", "fewer", "more", "turned", "quiet"]) {
+    equivalent(`sprites-joined-${step}`, `sprites-alone-${step}`);
+    // Rays add up the sprites with 32 bits. Drawn, each one is rounded into a frame buffer of 16, on some GPUs always down.
+    equivalent(`sprites-joined-${step}`, `sprites-drawn-${step}`, 0.05, 2, edges);
+  }
   await runFixture("vfx-volume",/volume graph checks passed/);
   equivalent("vfx-volume-dark","vfx-volume-empty");
   equivalent("vfx-volume-unlit","vfx-volume-skip");
@@ -907,7 +916,8 @@ if (!log.includes("hardware ray queries: true")) {
     // In the reverse scene a white wall receives colour from the metal.
     assert.ok(mean("white-2") > mean("white-1") + 40);
     assert.ok(Math.abs(mean("white-probes") / mean("white-2") - 1) < 0.15);
-    assert.ok(mean("white-2") > mean("white-rough") + 10);
+    // The rough metal sends back as much light, but spreads it.
+    assert.ok(mean("white-2") > mean("white-rough") + 4);
     assert.ok(mean("white-rough") > mean("white-rough", 1) + 20);
     assert.ok(Math.abs(mean("white-open") - mean("white-open", 1)) < 1);
   }
@@ -1116,17 +1126,17 @@ if (!log.includes("hardware ray queries: true")) {
     assert.ok(three[0][2]<5 && four[0][2]>125,"fourth scene light ignored on secondary hits");
     assert.ok(Math.max(...four[1])<5 && four[2][1]>125 && four[2][2]<5,"scene list replaced a local override");
   }
-  await runFixture("prewarm",/prewarm checks passed/);
-  for (const prefix of ["warm-on-","warm-off-"]) {
-    equivalent(prefix+"first","warm-off-first");
-    equivalent(prefix+"steady","warm-off-first");
-    equivalent(prefix+"edit","warm-off-edit");
-    equivalent(prefix+"order","warm-off-edit");
-  }
-  compare("warm-on-first","warm-on-edit");
+  await runFixture("early-draws",/early draws checks passed/);
+  for (const path of ["frame","late","compile"]) equivalent("early-"+path,"early-control");
+  compare("early-before","early-frame");
+  equivalent("early-mirror-steady","early-mirror-first");
+  equivalent("early-mirror-order","early-mirror-edit");
+  compare("early-mirror-first","early-mirror-edit");
+  await runFixture("depth-seed",/depth seed checks passed/);
+  for (let i=0;i<12;i++) compare("seed-all"+i,"seed-all"+i+"-without",true);
+  for (const odd of ["colour","offset","stencil","blend","hidden","callback","output","glow","bundle"])
+    for (const i of [0,1]) compare("seed-"+odd+i,"seed-"+odd+i+"-without",true);
   await runFixture("material-scheduling", /material scheduling checks passed/);
-  compare("stage-before", "stage-after");
-  equivalent("stage-after", "stage-control");
   for (const step of ["start", "edit", "empty"]) {
     // Without room for its hits all rays are shaded where they were traced.
     equivalent("limited-" + step, "inline-" + step);
@@ -1145,7 +1155,7 @@ if (!log.includes("hardware ray queries: true")) {
   equivalent("physical-constant","physical-mapped",0.01,2,edges);
   equivalent("physical-detail","physical-detail-node",0.01,2,edges);
   // What a pixel covers of the second coordinates comes from the corners of the triangle, and is rounded in another way.
-  equivalent("physical-relief","physical-relief-uv1",0.01,2,edges);
+  equivalent("physical-relief-flat","physical-relief-uv1",0.01,2,edges);
   equivalent("physical-relief","physical-relief-both",0.01,2,edges);
   equivalent("physical-baked-tint","physical-instance-tint",0.01,2,edges);
   const plainFinish = PNG.sync.read(readFileSync(file("physical-flat")));
@@ -1198,12 +1208,20 @@ if (!log.includes("hardware ray queries: true")) {
   for (const name of ["writable","nested","members","frames","matrices","columns","loop","eight","instances","swapped","particles"]) {
     equivalent("stored-"+name,"stored-"+name+"-plain");
   }
+  await runFixture("hit-textures", /hit texture checks passed/);
+  for (const name of ["layers", "layers-loaded", "layers-gathered", "layers-far", "layers-level", "layers-shifted", "layers-drawn", "integers",
+    "integers-volume", "depths", "depths-compared", "depths-gathered", "depths-cube", "gathered", "written", "stored", "drawn", "floats", "functions",
+    "holes", "swapped"]) {
+    equivalent("hit-" + name, "hit-" + name + "-plain");
+  }
+  // (On some GPUs single pixels of particles lose a channel, at random. A wrong layer would change most of the 290,000 values.)
+  equivalent("hit-particles", "hit-particles-plain", 4, 2, 30_000);
   await runFixture("texture-levels", /texture level checks passed/);
   // On the left the camera sees a panel, on the right a mirror shows one like it. A quarter of a level is the least step.
   for (const name of ["far", "far-perspective", "far-nearest", "far-nearest-perspective", "seam", "seam-perspective", "seam-mirrored",
     "seam-mirrored-perspective", "leaning", "cutout", "sheet", "nodes", "nodes-perspective",
     "nodes-cutout", "nodes-cutout-own", "nodes-cutout-leaning", "nodes-sheet", "nodes-sheet-own", "uneven", "uneven-perspective", "posed",
-    "posed-perspective", "second", "second-perspective", "second-leaning", "second-cutout", "second-nodes", "second-nodes-perspective",
+    "posed-perspective", "distant", "distant-perspective", "distant-cutout", "distant-posed", "distant-posed-perspective", "second", "second-perspective", "second-leaning", "second-cutout", "second-nodes", "second-nodes-perspective",
     "second-uneven", "second-uneven-perspective", "second-posed", "second-bump", "second-bump-perspective", "sprite", "sprite-perspective",
     "sprite-map", "sprite-sheet", "sprite-sheet-perspective", "points", "levels", "levels-perspective", "levels-perspective-enlarged",
     // Only with a table for all textures.

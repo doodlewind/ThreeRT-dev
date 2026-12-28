@@ -13,7 +13,7 @@ function timed(body: string, more: object = {}) {
   return {
     ...model,
     /** Lets time go by, and runs what is due then. What that asks for comes in the next turn, as in the host. */
-    async after(ms: number) { time += ms; g.__rt.timers(time); await Promise.resolve(); await Promise.resolve(); },
+    async after(ms: number) { time += ms; while (g.__rt.timers(time)); await Promise.resolve(); await Promise.resolve(); },
     said: (): string[] => Array.from(run("said.splice(0)")),
     plays: async () => { const { patches = [], plays = [], images, ...more } = await model.sent() ?? {}; return JSON.parse(JSON.stringify({ patches: patches.length, plays, ...more })); },
   };

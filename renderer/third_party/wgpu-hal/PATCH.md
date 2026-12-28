@@ -79,3 +79,13 @@ existing wait budgets.
 overlaps once, from a completion handler on each. Timestamp queries on Metal only work inside passes, so there was no
 time for a whole frame (`webgpu/src/timing.rs`). ThreeRT's statistics (docs/STATS.md) read the difference between two
 frames. Where other programs use the GPU as well, a buffer's time has in it what they took in between.
+
+## Large upload buffers stay out of the card's memory
+
+gpu-allocator's `CpuToGpu` takes memory that is the card's own and that the processor can write to, wherever there is some.
+With resizable BAR that is all of the card's memory, so the source of each copy takes as much of it as the copy itself. A
+page that wrote 1.1 GB of buffers before its first submit had 0 bytes left of an RTX 5070 Laptop's 8 GB for that moment,
+and now and then an allocation failed. `create_buffer` (`src/vulkan/device.rs`) takes an upload buffer (`MAP_WRITE` and
+`COPY_SRC`, nothing else) of 16 MiB or more from the computer's memory (`GpuToCpu`). Smaller ones, which are what a frame
+writes while it runs, stay where they were: the copy out of them costs the GPU less. DirectX 12's upload heap is in the
+computer's memory already.

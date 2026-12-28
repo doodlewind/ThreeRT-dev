@@ -4,7 +4,7 @@
 import * as T from "three/webgpu";
 import { positionLocal, uv, vec3 } from "three/tsl";
 import { createHybridPass } from "@threert/three/hybrid";
-import { hitRowsWGSL } from "../../packages/three/src/hybrid/materials/hit-rows.ts";
+import { hitRowsWGSL, placeOf } from "../../packages/three/src/hybrid/materials/hit-rows.ts";
 import { Shader, type Bindable } from "../../packages/three/src/hybrid/graph/shader.ts";
 
 type View = { device: GPUDevice; temporal: { guides: GPUTexture[]; parity: number } };
@@ -53,10 +53,10 @@ async function readTiles({ device, temporal }: View) {
 // An odd offset above 2^24 rounds in f32. Exercise the actual hit lookup
 // without allocating millions of triangles or building a large BLAS.
 async function checkLargeHit(device: GPUDevice) {
-  const rows = new Float32Array(2 * 24);
-  rows[8] = -2; // the second row holds the shared material
+  const rows = new Float32Array(2 * 24), first = 2 ** 24 + 257; // normal record
+  rows[8] = placeOf(1, true); // the second row holds the shared material
   rows[9] = -17; // triangles per copy
-  rows[24 + 8] = 257; // first normal record
+  rows[24 + 8] = placeOf(first);
   const buffer = device.createBuffer({ size: rows.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(buffer, 0, rows);
   const code = `${hitRowsWGSL(true)}
@@ -64,14 +64,14 @@ async function checkLargeHit(device: GPUDevice) {
     @compute @workgroup_size(1)
     fn main() {
       let hit = resolveHit(0u, 0u, 17000024u);
-      let normal = u32(hit.row.geometry.x) + hit.copyOffset + hit.triangle;
+      let normal = placeOf(hit.row.geometry.x) + hit.copyOffset + hit.triangle;
       result = vec4u(hit.instance, hit.triangle, hit.copyOffset, normal);
     }
   `;
   try {
     const words = await readWords(device, code, { materials: buffer, groupMaterials: buffer }, 16, 1);
     check(
-      words[0] === 1_000_001 && words[1] === 7 && words[2] === 17_000_017 && words[3] === 257 + 17_000_024,
+      words[0] === 1_000_001 && words[1] === 7 && words[2] === 17_000_017 && words[3] === first + 17_000_024,
       "large hit lost precision " + words
     );
   } finally {

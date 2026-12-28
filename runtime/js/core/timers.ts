@@ -1,5 +1,5 @@
 // Timers and animation frames. The host wakes the page at the earliest deadline (`__native.sys.wakeAt`)
-// and calls `runTimers(now)`; frames arrive through `runFrame(now)` while callbacks are pending.
+// and calls `runTimers(now)` until nothing is due; frames arrive through `runFrame(now)` while callbacks are pending.
 import { reportError } from "./events.ts";
 
 const sys = __native.sys;
@@ -17,9 +17,9 @@ function reschedule() {
 
 function addTimer(fn: any, ms: any, args: any[], repeat: boolean) {
   const id = nextId++;
-  const delay = Math.max(0, Number(ms) || 0);
-  timers.set(id, { id, at: sys.now() + delay, fn, args, every: repeat ? Math.max(delay, 1) : 0 });
-  reschedule();
+  const delay = Math.max(0, Number(ms) || 0), at = sys.now() + delay;
+  timers.set(id, { id, at, fn, args, every: repeat ? Math.max(delay, 1) : 0 });
+  if (at < scheduled) sys.wakeAt(scheduled = at);
   return id;
 }
 
@@ -28,19 +28,28 @@ export function setInterval(fn: any, ms?: any, ...args: any[]) { return addTimer
 export function clearTimeout(id: any) { if (timers.delete(Number(id))) reschedule(); }
 export const clearInterval = clearTimeout;
 
-export function runTimers(now: number) {
-  scheduled = Infinity;
-  // Fire in deadline order; timers added while running wait for the next wake.
-  const due = [...timers.values()].filter((t) => t.at <= now + 0.5).sort((a, b) => a.at - b.at || a.id - b.id);
-  for (const t of due) {
-    if (!timers.has(t.id)) continue;
+let due: Timer[] = [];
+const skipCleared = () => { while (due.length && !timers.has(due[0].id)) due.shift(); };
+
+/** Runs one callback that is due, and says whether another is: what the first left for later (a promise) runs before the
+ *  next, which has a turn of its own, so the host calls again. Timers added meanwhile wait for the next wake. */
+export function runTimers(now: number): boolean {
+  if (!due.length) due = [...timers.values()].filter((t) => t.at <= now + 0.5).sort((a, b) => a.at - b.at || a.id - b.id);
+  // (Also what the one before left for later can have cleared some.)
+  skipCleared();
+  const t = due.shift();
+  if (t) {
     if (t.every) t.at = Math.max(t.at + t.every, now); else timers.delete(t.id);
     try {
       if (typeof t.fn === "function") t.fn(...t.args);
       else if (typeof t.fn === "string") (0, eval)(t.fn);
     } catch (e) { reportError(e); }
   }
-  reschedule();
+  skipCleared();
+  // (The host has forgotten when it was to wake.)
+  if (due.length) sys.wakeAt(scheduled = due[0].at);
+  else { scheduled = NaN; reschedule(); }
+  return due.length > 0;
 }
 
 let frameCallbacks = new Map<number, FrameRequestCallback>();

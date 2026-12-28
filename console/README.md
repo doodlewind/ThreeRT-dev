@@ -35,6 +35,7 @@ console/
 │                           for `native/`: `native.py`, `shaders.py`, `scenepack.py`, `prepared.py`, `rays.py`, `device.py`,
 │                           `title.py` (any prepared scene with `still/app`)
 ├── vita/                   PlayStation Vita backend (4× Cortex-A9 + SGX543MP4+ GXM, 960×544)
+│   ├── aot/                tsn's runtime with pointers of 32 bits (a patch, as for the PS3)
 │   ├── runtime/            Standalone Rust Vita SELF crate (`threert-vita-console`) + 12 Cg shaders
 │   │                       (on-device `libshacccg.suprx` compile + SHA-256 disk cache, persistent 3×A9 compute pool)
 │   ├── app/                PS Vita 2× Retina SolidJS HUD entrypoint + `pak.json`
@@ -111,7 +112,7 @@ bun console/vita/tools/deploy.ts all
 It runs in the container of Pocket Devkit, with the console on USB:
 
 ```bash
-python3 console/still/app/library.py --app console/still/app/walk.ts --vita --runtime ../Lockdown/vita/rt --out out/still/lib
+python3 console/still/app/library.py --app console/still/app/walk.ts --vita --out out/still/lib
 bun console/still/app/programs.ts sgx 4 out/still/sgx.json      # 4 moments of the day in a vertex
 bun console/vita/tools/still.ts compiler out/still/compiler && bun console/vita/tools/still.ts boot out/still/compiler
 bun console/vita/tools/still.ts cg out/still/sgx.json out/still/files/programs.bin

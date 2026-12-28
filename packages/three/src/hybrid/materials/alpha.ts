@@ -7,7 +7,8 @@ export const mirrorMask = 64;
 // frames visit only the BLAS geometries marked non-opaque at build time.
 // `pixel` is that at the candidate c, for the level of its maps. Without it a cutout keeps its full detail.
 // `sides` is DRAWN_SIDES (view/pixels.ts) for a ray that sees of a surface what the camera would.
-export function traceQuery(query: string, mask: string, distance: string, direction: string, candidates: boolean, any = false, skipLayers = false, coverageMask = mask, minimum = "0.0", pixel = "mat2x3f()", sides = "") {
+// `passes` runs for each candidate `c` in the way of the ray. After a `continue` it does not stop there.
+export function traceQuery(query: string, mask: string, distance: string, direction: string, candidates: boolean, any = false, skipLayers = false, coverageMask = mask, minimum = "0.0", pixel = "mat2x3f()", sides = "", passes = "") {
   const flags = (any ? 4 : 0) | Number(!candidates);
   const init = `rayQueryInitialize(&${query}, scene, RayDesc(${flags}u${sides && ` | ${sides}`}, ${mask}, ${minimum}, ${distance}, origin, ${direction}));`;
   if (!candidates) return init + `\n    rayQueryProceed(&${query});`;
@@ -17,6 +18,7 @@ export function traceQuery(query: string, mask: string, distance: string, direct
       let resolved = resolveHit(c.instance_custom_data, c.geometry_index, c.primitive_index);
       ${skipLayers ? "if (sheets >= layerBudget && resolved.row.optics.z >= 2.0) { continue; }" : ""}
       if (covered(resolved, c.barycentrics, c.front_face, ${coverageMask}, origin+${direction}*c.t, ${direction}, c.object_to_world, c.world_to_object, ${pixel})) {
+        ${passes}
         rayQueryConfirmIntersection(&${query});
       }
     }`;
@@ -55,8 +57,8 @@ fn spatiallyCovered(row: MaterialRow, triangle: u32, b: vec2f, p: vec3f, d: vec3
   let lens = max(length(params.worldFromClip[0].xyz)/size.x,length(params.worldFromClip[1].xyz)/size.y);
   let pixel = max(1e-8,2.0*lens*length(params.eye - p*params.perspective));
   ${corners ? `if ((bits & 128u) != 0u) {
-    let fields = u32(row.optics.x >= 0.0) + u32(row.optics.y < 0.0);
-    let start = u32(select(-1.0-row.optics.x,row.optics.x,row.optics.x >= 0.0));
+    let fields = 2u*u32(!isMarked(row.optics.x)) + u32(row.optics.y < 0.0);
+    let start = placeOf(row.optics.x);
     let packed = corners[start + (1u+fields)*triangle + fields];
     let x = unpack2x16float(packed.x);
     let y = unpack2x16float(packed.y);
@@ -94,7 +96,7 @@ fn customLayer(z: f32) -> bool { return ${customBlending ? "z >= 17.0" : "false"
 fn sampleCoverage(hit: ResolvedHit, b: vec2f, m: vec4f, inverse: mat4x3f, pixel: mat2x3f) -> vec4f {
   let row = hit.row;
   var triangle = hit.triangle;
-  ${particles && corners ? "if (row.inputs.x < 0.0 && row.inputs.z > 0.0) { triangle %= u32(row.inputs.z); }" : ""}
+  ${particles && corners ? "if (isMarked(row.inputs.x) && row.inputs.z > 0.0) { triangle %= u32(row.inputs.z); }" : ""}
   setChannels(row,triangle,b);
   var opacity = m.x;
   var coords = vec2f(0);
@@ -102,16 +104,16 @@ fn sampleCoverage(hit: ResolvedHit, b: vec2f, m: vec4f, inverse: mat4x3f, pixel:
   var covers = mat2x2f();${channels ? `
   // The size as below, instead of the sides at the surface that was read last.
   uvSize = length(pixel[1]) * max(length(inverse[0]),max(length(inverse[1]),length(inverse[2])));` : ""}
-  ${particles ? `if (row.inputs.x < 0.0 && row.inputs.z == 0.0) {
+  ${particles ? `if (isMarked(row.inputs.x) && row.inputs.z == 0.0) {
     coords = billboardUV(triangle,b);
     let size = length(pixel[1]) * particleDensity(row,triangle);
     covers = mat2x2f(size.x,0,0,size.y);
   }` + (corners ? " else {" : "") : ""}
   ${corners ? `
   let colored = row.optics.y < 0.0;
-  let textured = row.optics.x >= 0.0;
-  var at = u32(select(-1.0-row.optics.x, row.optics.x, textured)) +
-    (hit.copyOffset + triangle) * (select(1u, 2u, colored && textured)${spatial ? " + ((u32(row.inputs.w)>>7u)&1u)" : ""});
+  let textured = !isMarked(row.optics.x);
+  var at = placeOf(row.optics.x) +
+    (hit.copyOffset + triangle) * (2u*u32(textured) + u32(colored)${spatial ? " + ((u32(row.inputs.w)>>7u)&1u)" : ""});
   let weights = vec3f(1.0-b.x-b.y, b);
   if (colored) {
     let packed = corners[at];
@@ -121,10 +123,10 @@ fn sampleCoverage(hit: ResolvedHit, b: vec2f, m: vec4f, inverse: mat4x3f, pixel:
     at += 1u;
   }
   if (textured) {
-    let uv = corners[at];
-    coords = unpack2x16float(uv.x) * weights.x + unpack2x16float(uv.y) * b.x + unpack2x16float(uv.z) * b.y;
+    let uv = surfaceUV(at, weights);
+    coords = uv.at;
     // As large as on a surface that faces the ray: a cutout keeps its detail at a flat angle.
-    let size = length(pixel[1]) * max(length(inverse[0]),max(length(inverse[1]),length(inverse[2]))) * uvDensity(uv.w);
+    let size = length(pixel[1]) * max(length(inverse[0]),max(length(inverse[1]),length(inverse[2]))) * uvDensity(uv.word);
     covers = mat2x2f(size.x,0,0,size.y);
   }` : ""}
   ${particles && corners ? "}" : ""}

@@ -62,6 +62,8 @@ async function main() {
     view.pass.dispose();
     return value;
   };
+  // A cell takes the share of the gloss from the diffuse light of a surface by the angle of the ray, a full path by the
+  // angle of each lamp. On a rough surface that is no metal this makes the cells up to 3% brighter with every bounce.
   const near = (name: string, value: number[], expected: number[], tolerance: number) => {
     const error = mean(value.map((v, i) => Math.abs(v - expected[i]!))) / Math.max(mean(expected), 1e-6);
     console.log("radiance", name, value.map(v => v.toFixed(4)).join(" "), "/", expected.map(v => v.toFixed(4)).join(" "),
@@ -95,7 +97,7 @@ async function main() {
   check(!cold.hits && cold.lookups && cold.updates, "first frame " + JSON.stringify(cold.counts));
   const warm = await view.draw(camera, 40);
   check(warm.hits > 0.8, "cache never filled " + warm.hits);
-  near("settled", await read(box), lit, 0.05);
+  near("settled", await read(box), lit, 0.08);
 
   // Cells belong to the world, so a cut keeps them. A reset doesn't.
   const other = camera.clone();
@@ -138,7 +140,7 @@ async function main() {
       weak.intensity = i % 2 ? 0 : 0.02;
       await view.draw(camera, 2);
     }
-    near("flicker " + range, await read(box), lit, 0.05);
+    near("flicker " + range, await read(box), lit, 0.08);
   }
   scene.remove(weak);
   await view.draw(camera, 40);
@@ -163,7 +165,7 @@ async function main() {
   const sheen = await reference(scene, camera, box, noMirror);
   const glossy = setup(scene, noMirror);
   await glossy.draw(camera, 60);
-  near("glossy panel", await read(box), sheen, 0.23);
+  near("glossy panel", await read(box), sheen, 0.12);
   glossy.pass.dispose();
   panel.material = rough;
 
@@ -201,7 +203,7 @@ async function main() {
     check(variant.pass.stats.radianceCache, name + " without a cache");
     check(!state.counts || state.hits > 0.8, name + " never filled the cache " + state.hits);
     if (name === "sorted") check(variant.pass.stats.materialBinning, "inline " + variant.pass.stats.materialBinningReason);
-    near(name, await read(box), options === unglossy ? matteOnly : lit, 0.04);
+    near(name, await read(box), options === unglossy ? matteOnly : lit, 0.07);
     variant.pass.dispose();
   }
 
@@ -270,7 +272,7 @@ async function main() {
   })) {
     const variant = setup(hall, options);
     await variant.draw(visitor, 80);
-    near(name, await read(behind), reflected, 0.12);
+    near(name, await read(behind), reflected, 0.16);
     // Nothing but bounced light is left here, and it fades from cell to cell.
     uplight.intensity = 0;
     await variant.draw(visitor, 120);

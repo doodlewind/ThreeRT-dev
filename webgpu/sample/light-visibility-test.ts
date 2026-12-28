@@ -88,10 +88,12 @@ async function main() {
       scene.add(lamp);
     }
     light.castShadow = true;
-    // Nothing faces the sheet, so bounced light adds nothing to it. Its filter shares a shader with the masks.
-    for (const diffuseSamples of [0, 1] as const) {
-      const many = (await draw(scene, places, { denoiser, maxShadowLights: 11, diffuseSamples }, denoiser === "off" ? 1 : 8)).values;
-      check(many.every((v, i) => near(v, got[i]!)), `from behind, among five lights, ${diffuseSamples} diffuse: ` + many.map(v => v.toFixed(3)));
+    // Nothing faces the sheet, so bounced light adds nothing to it. Its filter shares a shader with the masks. Probes send
+    // rays to all sides, and a little of what those find on the sheet itself comes back.
+    for (const [bounced, options, room] of [["no", { diffuseSamples: 0 }, 0], ["traced", { diffuseSamples: 1, screenProbes: false }, 0],
+      ["probed", { diffuseSamples: 1 }, 0.03 * got[1]!]] as [string, Options, number][]) {
+      const many = (await draw(scene, places, { denoiser, maxShadowLights: 11, ...options }, denoiser === "off" ? 1 : 8)).values;
+      check(many.every((v, i) => near(v, got[i]!) || Math.abs(v - got[i]!) < room), `from behind, among five lights, ${bounced} diffuse: ` + many.map(v => v.toFixed(3)));
     }
     const label = [name, kind, denoiser].join(" ") + " " + got.map(v => v.toFixed(3)) + " open " + open.map(v => v.toFixed(3));
     check(got[0]! < 0.003 && near(got[1]!, open[1]!) && (name === "standard" || open[1]! > 0.02), "from behind: " + label);

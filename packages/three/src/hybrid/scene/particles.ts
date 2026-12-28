@@ -44,6 +44,9 @@ const Emitter = struct("Emitter", {
   corners: u32,
   /** Where its triangles begin in the vertices of the ray structure. */
   start: u32,
+  /** The layer of the first particle, and how far apart two layers are at least. */
+  layer: u32,
+  gap: f32,
 });
 
 export function particleDraw(o: Source, m: T.Material) {
@@ -59,9 +62,17 @@ export function particleDraw(o: Source, m: T.Material) {
     return !!offset && (o.count !== 1 || o.geometry instanceof T.InstancedBufferGeometry ||
       !!(offset.value ?? offset.node?.value)?.isInstancedBufferAttribute);
   }
-  if (m instanceof T.SpriteNodeMaterial) return true;
-  if (o instanceof T.Sprite) return o.count !== 1;
+  if (m instanceof T.SpriteNodeMaterial || o instanceof T.Sprite) return true;
   return Object.values(o.geometry.attributes).some(storage);
+}
+
+const usingObject = new WeakMap<TSLMaterial, boolean>();
+/** Whether a program asks for the space of the object that a ray meets (materials/inputs.ts). */
+export function usesObject(fn?: TSLMaterial) {
+  if (!fn) return false;
+  let uses = usingObject.get(fn);
+  if (uses === undefined) usingObject.set(fn, uses = [fn.code, fn.helpers, fn.afterLighting].some(text => /\bobject_|\bray(Model|Inverse)\b/.test(text ?? "")));
+  return uses;
 }
 
 const pointAttributes = ["sizeNode","scaleNode","rotationNode"];
@@ -182,6 +193,9 @@ interface Layout {
   first: number;
   index: T.BufferAttribute | null;
   corners?: number;
+  /** Of sprites that are drawn one by one: how many rows of parameters each has, after four for its matrix. A number
+   * in there that is always zero stands for its layer. */
+  own?: number;
 }
 const bounds = new WeakMap<T.BufferAttribute,{version:number;first:number;count:number;max:number}>();
 
@@ -249,7 +263,7 @@ function layout(plan: Plan, settings: HybridEffect): Layout | Failure {
 // Source columns are shared by the placement and hit functions. A GPU
 // vec3 has a four-float stride, including when Three pads it on first use.
 function pipelineKey(plan: Plan, l: Layout) {
-  return [plan.program.particle!.name,!!plan.translated,plan.used.join(","),plan.carried.join(","),!!l.index,l.cpu.join(","),
+  return [plan.program.particle!.name,!!plan.translated,plan.used.join(","),plan.carried.join(","),!!l.index,l.own ?? "",l.cpu.join(","),
     ...l.gpu.map(id=>[id,l.steps[id],size(l.sources[id]!)].join("/"))].join(":");
 }
 const particleKernel = (kernels: Kernels, plan: Plan, l: Layout, device: GPUDevice) => {
@@ -258,6 +272,10 @@ const particleKernel = (kernels: Kernels, plan: Plan, l: Layout, device: GPUDevi
 };
 const columns = (plan:Plan) => plan.translated ? 1 : 2+Number(!!plan.line);
 const tile = 32; // split large copies over the second dispatch dimension
+/** A ray goes on a little behind each sheet that it has passed, so it would miss all but one of the billboards in one
+ * plane. Their quads stand in as many layers as this, those that the camera draws later nearer to it. The second half of
+ * the layers is behind the first one. */
+export const LAYERS = 32;
 function shader(plan: Plan, l: Layout) {
   const fn = plan.program.particle!;
   const buffers: string[] = [];
@@ -304,11 +322,15 @@ fn axis(v: vec3f) -> u32 {
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) gid: vec3u) {
   let k = gid.x;
   if (k >= emitter.count) { return; }
-  let vertex = ${l.index ? `u32(values[k*${l.stride}u+${l.cpu.length}u].x)` : "emitter.first+k"};
+  let vertex = ${l.index ? `u32(values[k*${l.stride}u+${l.cpu.length}u].x)` : l.own === undefined ? "emitter.first+k" : "0u"};
   ${reads.map((r,j)=>`let col${j} = ${r};`).join("\n  ")}
   var item: PIn;
-  item.matrix = emitter.model;
-  item.pivot = emitter.model[3].xyz;
+  ${l.own === undefined ? `item.matrix = emitter.model;
+  var own = emitter.params;` : `let row = k*${l.stride}u;
+  item.matrix = mat4x4f(vec4f(values[row].xyz,0),values[row+1u],values[row+2u],values[row+3u]);
+  var own: array<vec4f,8>;
+  ${Array.from({length:l.own},(_,j)=>`own[${j}] = values[row+${4+j}u];`).join("\n  ")}`}
+  item.pivot = item.matrix[3].xyz;
   item.cam = emitter.camera;
   item.fwd = emitter.forward;
   item.up = emitter.up;
@@ -318,7 +340,7 @@ fn axis(v: vec3f) -> u32 {
   item.pixelDepth = emitter.pixelDepth != 0u;
   item.perspective = emitter.perspective != 0u;
   ${plan.used.map((id,j)=>`item.columns[${j}] = col${id};`).join("\n  ")}
-  let q = place(item,emitter.params);
+  let q = place(item,own);
   ${plan.translated ? `
   let start = gid.y*${tile}u;
   let base = k * emitter.corners;
@@ -330,7 +352,15 @@ fn axis(v: vec3f) -> u32 {
   let pivot = (emitter.model * vec4f(q.center,1)).xyz;
   ` : `
   let base = 6u*k;
-  var c = (emitter.inverse * vec4f(q.center,1)).xyz;
+  // The normal on the side of the camera.
+  var side = cross(q.u,q.v);
+  side *= select(-1.0,1.0,dot(side,select(-emitter.forward,emitter.camera-q.center,item.perspective)) >= 0.0) / max(length(side),1e-20);
+  var c = q.center;
+  ${plan.line ? "" : `let layer = ${l.own === undefined ? "emitter.layer+k" : "u32(values[row].w)"};
+  // Positions and distances have 24 bits.
+  let gap = max(emitter.gap,1e-6*max(distance(emitter.camera,q.center),length(q.center)));
+  c += side * gap * f32(i32((layer+${LAYERS/2}u)%${LAYERS}u)-${LAYERS/2});`}
+  c = (emitter.inverse * vec4f(c,1)).xyz;
   var x = (emitter.inverse * vec4f(q.u,0)).xyz;
   var y = (emitter.inverse * vec4f(q.v,0)).xyz;
   // Invalid transforms must never enter the acceleration structure.
@@ -343,7 +373,7 @@ fn axis(v: vec3f) -> u32 {
   `}
   let at = emitter.address+k*${columns(plan)+plan.carried.length}u;
   records[at] = vec4u(bitcast<vec3u>(pivot),vertex);
-  ${plan.translated ? "" : "records[at+1u] = vec4u(axis(cross(q.u,q.v)),axis(q.u),axis(q.v),pack2x16float(0.5/max(vec2f(length(q.u),length(q.v)),vec2f(1e-5))));"}
+  ${plan.translated ? "" : "records[at+1u] = vec4u(axis(side),axis(q.u),axis(q.v),pack2x16float(0.5/max(vec2f(length(q.u),length(q.v)),vec2f(1e-5))));"}
   ${plan.line ? "records[at+2u] = bitcast<vec4u>(q.custom);" : ""}
   ${plan.carried.map((id,j)=>`records[at+${columns(plan)+j}u] = bitcast<vec4u>(col${id});`).join("\n  ")}
 }
@@ -359,7 +389,15 @@ fn billboardUV(triangle: u32, b: vec2f) -> vec2f {
 }
 // How much of its texture a quad has in a unit of length.
 fn particleDensity(row: MaterialRow, triangle: u32) -> vec2f {
-  return unpack2x16float(triangles[u32(row.geometry.x) + (triangle/2u)*u32(-row.inputs.x) + 1u].w);
+  return unpack2x16float(triangles[placeOf(row.geometry.x) + (triangle/2u)*placeOf(row.inputs.x) + 1u].w);
+}
+fn isBillboard(row: MaterialRow) -> bool { return isMarked(row.inputs.x) && row.inputs.z == 0.0; }
+// Whether its hits are the same for a material without the transforms of the instance.
+fn inWorldSpace(row: MaterialRow) -> bool { return isBillboard(row) && (u32(row.inputs.y) & 8u) == 0u; }
+// Whether a ray meets a quad from the side where the camera is not.
+fn billboardBehind(row: MaterialRow, triangle: u32, d: vec3f) -> bool {
+  return isBillboard(row) &&
+    dot(unpack(triangles[placeOf(row.geometry.x) + (triangle/2u)*placeOf(row.inputs.x) + 1u].x),d) > 0.0;
 }
 `;
 
@@ -372,8 +410,8 @@ ${lineHit}
 `;
 
 export const readParticle = /* wgsl */ `
-  if (row.inputs.x < 0.0 && row.inputs.z == 0.0) {
-    let address = u32(row.geometry.x) + (primitive/2u)*u32(-row.inputs.x);
+  if (isMarked(row.inputs.x) && row.inputs.z == 0.0) {
+    let address = placeOf(row.geometry.x) + (primitive/2u)*placeOf(row.inputs.x);
     let center = triangles[address];
     let axes = triangles[address+1u];
     let st = billboardUV(primitive,b);
@@ -404,6 +442,8 @@ export const readParticle = /* wgsl */ `
 `;
 
 const identity = new T.Matrix4();
+/** The layers of the draws that share their plane with others. */
+type Layers = ReadonlyMap<Source,number>;
 
 export class ParticleBatch {
   readonly mesh: T.Mesh;
@@ -415,6 +455,8 @@ export class ParticleBatch {
   private readonly inverse = new T.Matrix4();
   private readonly stamp: unknown[] = [];
   private data = new Float32Array(0);
+  /** The rows of the sprites before they are compared. */
+  private staged = new Float32Array(0);
   private bindings: GPUBuffer[] = [];
   private group?: GPUBindGroup;
   private kernel?: Kernel;
@@ -432,6 +474,9 @@ export class ParticleBatch {
   private world = false;
   count = 0;
   corners = 0;
+  /** Drawn one by one, with one material: each particle is one of them. */
+  private readonly sprites?: readonly T.Sprite[];
+  private readonly layers: Layers;
   get vertices() { return this.count*(this.corners || 6); }
   /** Copies of a mesh keep its vertices and normals, which stand for those in the world only without a transform. */
   get moves() { return !!this.corners && !this.mesh.matrixWorld.equals(identity); }
@@ -439,22 +484,25 @@ export class ParticleBatch {
   frame = 0;
   /** For how many frames it has not changed. */
   rested = 0;
-  constructor(plan: Plan) {
+  constructor(plan: Plan, layers: Layers, sprites?: readonly T.Sprite[]) {
     this.plan = plan;
+    this.layers = layers;
+    this.sprites = sprites;
     // The proxy supplies only material and world transform to the common
     // section/row code. Its quad is never sent to a camera or to the BLAS.
     this.mesh = new T.Mesh(new T.PlaneGeometry(),plan.material);
     this.stride = columns(plan)+plan.carried.length;
   }
 
-  update(l: Layout, settings: HybridEffect, frame: NodeMaterialFrame, width: number, height: number,
+  update(l: Layout, settings: HybridEffect, frame: NodeMaterialFrame, width: number, height: number, gap: number,
       device?: GPUDevice, read?: ReadStorage, kernels?: Kernels): number | Failure {
     const {plan,next} = this;
     const {object,material,program} = plan;
     const fn = program.particle!;
     this.count = l.count;
     this.corners = l.corners ?? 0;
-    this.mesh.matrixWorld.copy(object.matrixWorld);
+    const world = this.sprites ? identity : object.matrixWorld;
+    this.mesh.matrixWorld.copy(world);
     this.block = undefined;
     if (!device || !read || !kernels) { this.preview = l; return 0; }
     const limits = device.limits;
@@ -465,7 +513,6 @@ export class ParticleBatch {
         this.corners > tile*limits.maxComputeWorkgroupsPerDimension ||
         l.count > 64*limits.maxComputeWorkgroupsPerDimension) return fail("effect-range","storage");
     const camera = frame.camera!;
-    const world = object.matrixWorld;
     if (!Number.isFinite(world.determinant()) || world.determinant() === 0) return fail("effect-input","matrixWorld");
     const projection = camera.projectionMatrix.elements;
     const perspective = !(camera instanceof T.OrthographicCamera);
@@ -474,12 +521,14 @@ export class ParticleBatch {
     const up = new T.Vector3().setFromMatrixColumn(camera.matrixWorld,1).normalize();
     frame.object = object;
     frame.material = material;
-    try { next.params.set(fn.params(frame)); }
+    try { if (!this.sprites) next.params.set(fn.params(frame)); }
     catch (e) { return fail("effect-input","uniform",String(e)); }
     world.toArray(next.model);
     this.inverse.copy(world).invert();
     (this.world ? identity : this.inverse).toArray(next.inverse);
     next.start = this.emitter.start;
+    next.layer = this.emitter.layer;
+    next.gap = gap;
     position.toArray(next.camera);
     next.clock = fn.inputs.time ? frame.time : 0;
     forward.toArray(next.forward);
@@ -507,7 +556,19 @@ export class ParticleBatch {
     if (!kernel) return fail("effect-input");
     this.uniform ??= device.createBuffer({size:Emitter.size,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
     let uploaded = 0;
-    if (inputBytes) {
+    if (this.sprites) {
+      try { if (this.arrange(l,frame)) uploaded = inputBytes; }
+      catch (e) { return fail("effect-input","uniform",String(e)); }
+      if (!this.inputs || this.inputs.size < inputBytes || this.inputs.size > 4*inputBytes) {
+        // Room for a few more, unless this is the first time.
+        const size = this.inputs ? Math.min(max,inputBytes+16*l.stride*(l.count>>1)) : inputBytes;
+        this.inputs?.destroy();
+        this.inputs = device.createBuffer({size,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+        uploaded = inputBytes;
+      }
+      if (uploaded) device.queue.writeBuffer(this.inputs,0,this.data,0,inputBytes/4);
+      streams.values = this.inputs;
+    } else if (inputBytes) {
       const stamp: unknown[] = [l.first,l.count,l.index,l.index?.version];
       let dynamic = l.index?.usage === T.DynamicDrawUsage;
       if (plan.translated) {
@@ -568,6 +629,41 @@ export class ParticleBatch {
     return uploaded;
   }
 
+  /** The rows of each sprite: its matrix, and what the placement reads of it and of its material. False without a change. */
+  private arrange({ count, stride, own = 0 }: Layout, frame: NodeMaterialFrame) {
+    const fn = this.plan.program.particle!, length = 4 * stride * count, { layers } = this;
+    if (this.staged.length < length) {
+      this.data = new Float32Array(2 * length);
+      this.staged = new Float32Array(2 * length);
+    }
+    const { data: before, staged: now } = this;
+    let at = 0, params: number[] | undefined;
+    for (const sprite of this.sprites!) {
+      now.set(sprite.matrixWorld.elements, at);
+      if (layers.size) now[at + 3] = layers.get(sprite) ?? 0;
+      at += 16;
+      if (!own) continue;
+      frame.object = sprite;
+      params = fn.params(frame, params, !!params);
+      for (let i = 0; i < 4 * own; i++) now[at++] = params[i];
+    }
+    for (let i = 0; i < length; i++) if (now[i] !== before[i]) {
+      this.data = now;
+      this.staged = before;
+      return true;
+    }
+    return false;
+  }
+
+  /** The layer of the first particle. */
+  raise() {
+    const {emitter} = this, layer = this.layers.get(this.plan.object) ?? 0;
+    if (emitter.layer === layer) return;
+    emitter.layer = layer;
+    this.revision++;
+    this.pending = true;
+  }
+
   /** Its triangles go into the vertices of a ray structure, from `start` on. */
   place(buffer: GPUBuffer, start: number, world: boolean) {
     const {emitter} = this;
@@ -608,13 +704,31 @@ export class ParticleBatch {
   }
 }
 
+/** The sprites of a frame with one material that the same rays meet. Each is a draw of its own. */
+interface Crowd {
+  sprites: T.Sprite[];
+  plan?: Plan | Failure;
+  /** Of the plan. */
+  material?: T.Material;
+  version: number;
+  /** The last frame in which a sprite asked for it, also if none could join. */
+  frame: number;
+  /** Whether one hit record can stand for all of them. */
+  alike: boolean;
+}
+
 export class ParticlePass {
   readonly sets = new ParticleSets();
-  private readonly entries = new Map<Source,ParticleBatch>();
+  /** By the object, or by the sprites that share it. */
+  private readonly entries = new Map<Source | Crowd,ParticleBatch>();
+  /** By their material, or by the sprite if each is to be a batch: those that reflections show, and those that all rays meet. */
+  private readonly crowds = new Map<T.Material | T.Sprite,[Crowd,Crowd]>();
   private readonly kernels: Kernels;
   private frame = 0;
   private width = 1;
   private height = 1;
+  private gap = 0;
+  private readonly layers = new Map<Source,number>();
   private readonly state: NodeMaterialFrame;
   private readonly device?: GPUDevice;
   private readonly read?: ReadStorage;
@@ -628,12 +742,13 @@ export class ParticlePass {
     this.state = {renderer,object:null,material:null,camera:null,scene:null,time:0};
   }
 
-  begin(scene:T.Scene,camera:T.Camera,time:number,width:number,height:number) {
+  begin(scene:T.Scene,camera:T.Camera,time:number,width:number,height:number,normalBias:number) {
     this.state.scene = scene;
     this.state.camera = camera;
     this.state.time = time;
     this.width = width;
     this.height = height;
+    this.gap = 1.5*Math.max(1e-5,0.05*normalBias); // (What a ray leaves out behind a sheet: `advance` in tracing/paths.ts.)
     this.bytes = this.dispatched = 0;
     this.sets.begin(this.device?.limits);
     this.frame++;
@@ -650,6 +765,86 @@ export class ParticlePass {
     await Promise.all(jobs);
   }
 
+  /** Puts a sprite that is drawn once to the others with its material, and returns all of them. False if it needs a batch
+   * of its own: its color depends on the object, or its material reads attributes. */
+  join(sprite: T.Sprite, material: T.Material, marked: boolean, key: T.Material | T.Sprite = material): Failure | T.Sprite[] | false {
+    let pair = this.crowds.get(key);
+    if (!pair) {
+      const none = (): Crowd => ({ sprites: [], version: -1, frame: -1, alike: false });
+      this.crowds.set(key, pair = [none(), none()]);
+    }
+    const crowd = pair[Number(marked)];
+    crowd.frame = this.frame;
+    if (crowd.material !== material || crowd.version !== material.version) {
+      const plan = crowd.plan = compileParticles(sprite, material);
+      crowd.material = material;
+      crowd.version = material.version;
+      crowd.alike = !("reason" in plan) && !plan.inputs.length && !plan.program.perObject && !usesObject(plan.program);
+    }
+    if ("reason" in crowd.plan!) return crowd.plan;
+    if (!crowd.alike) return false;
+    crowd.sprites.push(sprite);
+    return crowd.sprites;
+  }
+
+  /** Gives a layer to each draw that is as far from the camera as another one, in the order in which the camera draws them. */
+  private stack() {
+    const { layers, entries, frame } = this, view = this.state.camera!.matrixWorld.elements;
+    const planes = new Map<number,Source | Source[]>(), stacks: Source[][] = [];
+    const stand = (o: Source) => {
+      const m = o.matrixWorld.elements, depth = Math.fround(m[12]*view[8]+m[13]*view[9]+m[14]*view[10]);
+      const others = planes.get(depth);
+      if (!others) planes.set(depth,o);
+      else if (Array.isArray(others)) others.push(o);
+      else {
+        const stack = [others,o];
+        planes.set(depth,stack);
+        stacks.push(stack);
+      }
+    };
+    const emitters = [...entries.values()].filter(batch=>batch.frame === frame);
+    for (const {plan} of emitters) if (!plan.line && !plan.translated) stand(plan.object);
+    for (const pair of this.crowds.values()) for (const {sprites} of pair) sprites.forEach(stand);
+    layers.clear();
+    // Room for the first particles of an emitter. How many it has can change with every frame.
+    const room = (o: Source) => o instanceof T.Sprite && o.count === 1 ? 1 : 5, half = LAYERS/2;
+    for (const stack of stacks) {
+      const places = new Map<number,Source[]>();
+      for (const o of stack.sort((a,b)=>a.renderOrder-b.renderOrder || a.id-b.id)) {
+        const m = o.matrixWorld.elements, place = m[12]+Math.SQRT2*m[13]+Math.PI*m[14], others = places.get(place);
+        if (others) others.push(o);
+        else places.set(place,[o]);
+      }
+      let layer = 0;
+      for (const all of places.values()) {
+        // Where the layers start again, they must not part what stands in the same place.
+        if (layer%half+all.reduce((sum,o)=>sum+room(o),0) > half) layer = Math.ceil(layer/half)*half;
+        for (const o of all) {
+          layers.set(o,layer);
+          layer += room(o);
+        }
+      }
+    }
+    for (const batch of emitters) batch.raise();
+  }
+
+  /** The sprites that joined others, as batches. */
+  *joined(): Iterable<{ sprite: T.Sprite; batch: ParticleBatch | Failure }> {
+    if (this.device) this.stack();
+    for (const pair of this.crowds.values()) for (const crowd of pair) {
+      const { sprites } = crowd, plan = crowd.plan as Plan, [sprite] = sprites, count = sprites.length;
+      if (!sprite) continue;
+      let batch = this.entries.get(crowd);
+      if (batch?.plan !== plan) {
+        batch?.dispose();
+        this.entries.set(crowd, batch = new ParticleBatch(plan, this.layers, sprites));
+      }
+      plan.object = sprite;
+      const own = plan.program.particle!.slots;
+      yield { sprite, batch: this.update(batch, { sources: [], steps: [], cpu: [], gpu: [], stride: 4 + own, own, count, first: 0, index: null }, {}) };
+    }
+  }
+
   add(object:Source,material:T.Material,settings:HybridEffect): ParticleBatch | Failure {
     let batch = this.entries.get(object);
     if (!batch || batch.plan.material !== material || batch.plan.version !== material.version ||
@@ -657,14 +852,17 @@ export class ParticlePass {
       const plan = compileParticles(object,material);
       if ("reason" in plan) return plan;
       batch?.dispose();
-      this.entries.set(object,batch = new ParticleBatch(plan));
+      this.entries.set(object,batch = new ParticleBatch(plan,this.layers));
     } else if (object instanceof T.Mesh && !batch.plan.line && !batch.plan.translated && !rectangle(object.geometry)) {
       return fail("effect-input","geometry","complete planar quad with standard UV");
     }
     const draw = layout(batch.plan,settings);
-    if ("reason" in draw) return draw;
+    return "reason" in draw ? draw : this.update(batch,draw,settings);
+  }
+
+  private update(batch: ParticleBatch, draw: Layout, settings: HybridEffect): ParticleBatch | Failure {
     if (this.state.camera?.parent === null && this.state.camera.matrixWorldAutoUpdate) this.state.camera.updateMatrixWorld();
-    const result = batch.update(draw,settings,this.state,this.width,this.height,this.device,this.read,this.kernels);
+    const result = batch.update(draw,settings,this.state,this.width,this.height,this.gap,this.device,this.read,this.kernels);
     if (typeof result !== "number") return result;
     this.bytes += result;
     batch.frame = this.frame;
@@ -675,6 +873,10 @@ export class ParticlePass {
     for (const [o,batch] of this.entries) if (batch.frame !== this.frame || !batch.block) {
       batch.dispose();
       this.entries.delete(o);
+    }
+    for (const [key,pair] of this.crowds) {
+      if (pair.every(crowd => crowd.frame !== this.frame)) this.crowds.delete(key);
+      for (const {sprites} of pair) sprites.length = 0;
     }
     this.state.object = this.state.material = this.state.camera = this.state.scene = null;
   }
@@ -698,6 +900,7 @@ export class ParticlePass {
     for (const batch of this.entries.values()) batch.dispose();
     this.sets.dispose();
     this.entries.clear();
+    this.crowds.clear();
     this.kernels.clear();
   }
 }

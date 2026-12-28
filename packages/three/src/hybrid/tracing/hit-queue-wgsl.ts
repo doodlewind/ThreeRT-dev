@@ -64,6 +64,15 @@ fn groupHits(@builtin(global_invocation_id) id: vec3u) {
 }
 `;
 
+export const surfaceIntersection = /* wgsl */ `
+struct SurfaceIntersection {
+  kind: u32, t: f32, instance_custom_data: u32,
+  geometry_index: u32, primitive_index: u32,
+  barycentrics: vec2f, front_face: bool,
+  object_to_world: mat4x3f, world_to_object: mat4x3f,
+}
+`;
+
 /** For a shader that traces rays and shades their hits in a pass named `shade`. It brings these functions along:
  * - `cellRays()`: how many rays a cell has room for
  * - `startPath(address, mirror, spread, leads)`: puts a ray in the state that its path begins with
@@ -76,12 +85,7 @@ ${queueWGSL}
 struct ObjectFrame {
   model: mat3x4f, inverse: mat3x4f, present: atomic<u32>,
 }
-struct SurfaceIntersection {
-  kind: u32, t: f32, instance_custom_data: u32,
-  geometry_index: u32, primitive_index: u32,
-  barycentrics: vec2f, front_face: bool,
-  object_to_world: mat4x3f, world_to_object: mat4x3f,
-}
+${surfaceIntersection}
 @group(0) var<storage,read_write> hitFrames: array<ObjectFrame>;
 @group(0) var<storage,read_write> rayValues: array<vec2u>;
 @group(0) var<uniform> rayTile: vec4u;

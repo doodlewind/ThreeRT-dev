@@ -7,9 +7,15 @@
 
 type Listener = { fn: EventListenerOrEventListenerObject | null; capture: boolean; once: boolean; passive: boolean; removed?: boolean };
 
+// By the number they had before they had names.
+const ERROR_CODES = ["", "IndexSizeError", "", "HierarchyRequestError", "WrongDocumentError", "InvalidCharacterError", "", "NoModificationAllowedError",
+  "NotFoundError", "NotSupportedError", "InUseAttributeError", "InvalidStateError", "SyntaxError", "InvalidModificationError", "NamespaceError",
+  "InvalidAccessError", "", "TypeMismatchError", "SecurityError", "NetworkError", "AbortError", "URLMismatchError", "QuotaExceededError",
+  "TimeoutError", "InvalidNodeTypeError", "DataCloneError"];
+
 export class DOMExceptionImpl extends Error {
-  code = 0;
   constructor(message = "", public override name = "Error") { super(message); }
+  get code() { return Math.max(0, ERROR_CODES.indexOf(this.name)); }
 }
 
 export class Event {
@@ -152,8 +158,12 @@ export class ErrorEvent extends Event {
 }
 
 export class MessageEvent<T = any> extends Event {
-  readonly data: T; readonly origin: string; readonly lastEventId = ""; readonly source = null; readonly ports = [];
-  constructor(type: string, init: MessageEventInit<T> = {}) { super(type, init); this.data = init.data as T; this.origin = init.origin ?? ""; }
+  readonly data: T; readonly origin: string; readonly lastEventId: string; readonly source: any; readonly ports: readonly any[];
+  constructor(type: string, init: Omit<MessageEventInit<T>, "source" | "ports"> & { source?: any; ports?: any[] } = {}) {
+    super(type, init);
+    this.data = (init.data ?? null) as T; this.origin = init.origin ?? ""; this.lastEventId = init.lastEventId ?? "";
+    this.source = init.source ?? null; this.ports = Object.freeze([...init.ports ?? []]);
+  }
 }
 
 export class CloseEvent extends Event {

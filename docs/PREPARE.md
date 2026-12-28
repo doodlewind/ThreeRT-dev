@@ -27,7 +27,7 @@ line about either in this repository:
 | Android phone, three.js on WebGPU | runs | runs |
 | PlayStation 3 | 30 fps, 1297 pixels wide on average over a guided walk of 150 s; made by hand for this console alone: 1238 | 30 fps, 1440 × 808 |
 | PlayStation Vita, 960 × 544 | 59.0 fps on average over a guided walk, 50 at least; made by hand: 51.6 and 40. Fast turns on a wet street: 54.7 and 46; by hand 48.3 and 41 | 60 fps: none of 5160 frames of the walk came late |
-| VideoCore IV (CardputerZero), 1280 × 720 | only in the software model of its GPU so far: 9.2 ms a picture, made by hand 8.7 | the same: 2.8 to 3.3 ms |
+| VideoCore IV (CardputerZero), 1280 × 720 | 29.6 fps on average over the guided walk, with 42,000 triangles a picture. In the software model of its GPU 9.2 ms a picture, made by hand 8.7 | only in the software model so far: 2.8 to 3.3 ms |
 
 The street is a game: people, cars, weather and materials of its own, drawn by the renderers that it had before. The city
 block has nothing of its own but one declaration, and comes with [the app below](#an-app-for-every-console).

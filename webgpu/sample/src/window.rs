@@ -13,6 +13,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 use winit::window::{Window, WindowId};
 
+mod frame_clock;
 mod fullscreen;
 mod gamepads;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -24,6 +25,7 @@ mod pointer_lock;
 mod session;
 
 pub use page::Requests;
+use frame_clock::FrameClock;
 use placement::{Viewport, page_scale};
 
 const SCENES: [&str; 5] = ["circuit", "gallery", "kaleido", "studio", "orrery"];
@@ -100,7 +102,7 @@ fn read_range(
     Ok(bytes)
 }
 
-fn asset_dir(script: &str) -> std::path::PathBuf {
+pub fn asset_dir(script: &str) -> std::path::PathBuf {
     std::path::Path::new(script).with_file_name("_assets")
 }
 
@@ -631,6 +633,9 @@ struct Preview<'a> {
     timing: FrameTiming,
     acquire_attempts: Vec<[u64; 2]>,
     bounded_present: bool,
+    clock: FrameClock,
+    /// The display that the window is on, or its rate, may have changed.
+    moved: bool,
 }
 
 impl Preview<'_> {
@@ -906,7 +911,14 @@ impl Preview<'_> {
             if self.user_entry {
                 self.sys.set(self.ctx, "frameIndex", self.ctx.num(self.frames as f64));
             }
-            call_rt(self.ctx, "frame", rt::page_now());
+            // A page that waits for the display gets the display's steps. (The others run as fast as they can.)
+            if std::mem::take(&mut self.moved) {
+                let paced = config.present_mode == wgpu::PresentMode::Fifo && !benchmark && !self.opts.demo.smoke;
+                let display = win.current_monitor().filter(|_| paced);
+                self.clock.set_refresh(display.and_then(|m| m.refresh_rate_millihertz()));
+            }
+            let time = self.clock.next(rt::page_now());
+            call_rt(self.ctx, "frame", time);
         }
         let _ = webgpu::materialize_window_canvas();
         let returned = tick();
@@ -1230,6 +1242,7 @@ impl Preview<'_> {
             }
             // The window moved to another monitor, or the player changed the setting. (The size may stay as it is.)
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                self.moved = true;
                 let size = self.resized.unwrap_or(self.viewport).size;
                 self.resized = Some(Viewport { size, scale: page_scale(self.opts, scale_factor) });
             }
@@ -1238,6 +1251,7 @@ impl Preview<'_> {
                 let scale = self.resized.unwrap_or(self.viewport).scale;
                 self.resized = Some(Viewport { size, scale });
             }
+            WindowEvent::Moved(_) => self.moved = true,
             WindowEvent::RedrawRequested if self.paused => self.last = None,
             _ => {}
         }
@@ -1256,7 +1270,7 @@ impl Preview<'_> {
         let now = rt::page_now();
         if WAKE_AT.with(|w| w.get()) <= now + 0.5 {
             WAKE_AT.with(|w| w.set(f64::INFINITY));
-            call_rt(self.ctx, "timers", now);
+            rt::run_timers(self.ctx, now).unwrap_or_else(|e| eprintln!("[js] {e}"));
         }
         // DOM work must also run on an idle menu or after a one-shot draw.
         #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -1488,6 +1502,8 @@ impl<'a> Preview<'a> {
             present_parts: Vec::new(),
             timing: FrameTiming::default(),
             acquire_attempts: Vec::new(),
+            clock: FrameClock::new(),
+            moved: true,
             bounded_present: cfg!(windows) && webgpu::adapter().get_info().backend == wgpu::Backend::Vulkan,
         }
     }

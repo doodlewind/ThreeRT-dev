@@ -31,7 +31,8 @@ fn groupRayPhases(thread: vec3u, size: vec2u) -> vec3u {
 export const reflectionLimitWGSL = (probes = false) => /* wgsl */ `
 fn reflectionLimit(count: u32, width: f32) -> u32 {
 ${probes ? "  if (width >= 0.4) { return 0u; }" : "  if (params.diffuseRays == 0u || params.accumulates == 0u) { return count; }"}
-  return u32(ceil(f32(count) * mix(1.0, 0.25, saturate((width - 0.3) * 10.0))));
+  // (A little less, as 0.4 - 0.3 is rounded to just below a tenth.)
+  return u32(ceil(f32(count) * mix(1.0, 0.25, saturate((width - 0.3) * 10.0)) - 1e-3));
 }
 `;
 

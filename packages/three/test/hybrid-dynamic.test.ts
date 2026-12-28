@@ -6,7 +6,7 @@ import { compileNodeMaterial } from "../src/tsl.ts";
 import { blendLayer, drawSections, geometryIssue, materialIssue, PositionGroups, sectionPacket, type DrawSection } from "../src/hybrid/scene/sections.ts";
 import { DeformationPass, deformationIssue } from "../src/hybrid/scene/deform.ts";
 import { DeformationInputs } from "../src/hybrid/scene/deform-inputs.ts";
-import { effectSettings, RayEffects } from "../src/hybrid/scene/effects.ts";
+import { RayEffects } from "../src/hybrid/scene/effects.ts";
 import { MeshPose, meshPose, poseWords } from "../src/hybrid/scene/pose.ts";
 import { MotionTable } from "../src/hybrid/view/motion.ts";
 
@@ -289,31 +289,6 @@ test("ordinary alpha is a ray candidate per section and additive emission must o
   glass.depthTest = false;
   glass.blending = T.NormalBlending;
   assert.equal(blendLayer(mesh,glass),undefined);
-});
-
-test("sprite centers, camera rotation, screen scaling and source material identity survive projection", () => {
-  const c = new T.PerspectiveCamera(40,1,0.1,50);
-  c.position.z=4;
-  c.rotation.z=Math.PI/2;
-  const sprite=new T.Sprite(new T.SpriteMaterial({rotation:Math.PI/2,sizeAttenuation:false}));
-  sprite.center.set(0,1);
-  sprite.scale.set(2,1,1);
-  sprite.updateMatrixWorld(true);
-  const fx=new RayEffects();
-  fx.begin(c,512);
-  assert.equal(effectSettings(sprite,sprite.material),undefined);
-  sprite.material.userData.threeRTEffect = true;
-  assert.deepEqual(effectSettings(sprite,sprite.material),{});
-  const quad=fx.add(sprite,sprite.material,{});
-  assert.ok(quad instanceof T.InstancedMesh);
-  assert.equal(quad.material,sprite.material);
-  assert.equal(sprite.parent,null);
-  const mat=new T.Matrix4();
-  quad.getMatrixAt(0,mat);
-  const center=new T.Vector3().setFromMatrixPosition(mat);
-  assert.ok(center.distanceTo(new T.Vector3(-4,2,0)) < 1e-6);
-  assert.deepEqual(new T.Vector3().setFromMatrixScale(mat).toArray(),[8,4,1]);
-  fx.dispose();
 });
 
 test("point proxies select indexed draw ranges, carry alpha, and default to one projected pixel", () => {

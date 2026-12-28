@@ -34,9 +34,9 @@ def check():
         sys.exit(f"tsn {VERSION} expected, found {version or 'none'}")
 
 
-def runtime(out):
-    """The stock runtime headers with the console port applied."""
-    patch = PS3 / f"aot/tsn-{VERSION}.patch"
+def runtime(out, console=PS3):
+    """The stock runtime headers with the port of a console applied: this one, or that of console/vita."""
+    patch = console / f"aot/tsn-{VERSION}.patch"
     key = hashlib.sha256(patch.read_bytes()).hexdigest()
     rt = out / "tsn/rt"
     stamp = rt / ".stamp"

@@ -3,7 +3,17 @@
 // alone misses in-place edits. A WGSL hash misses the bindings captured by
 // the compiled program. Only reuse expressions with known, explicit inputs.
 import * as T from "three/webgpu";
-import { instanceIndex, normalView, normalWorld, positionViewDirection, positionWorld, time } from "three/tsl";
+import {
+  batchColor,
+  batchIndirectIndex,
+  instanceColor,
+  instanceIndex,
+  normalView,
+  normalWorld,
+  positionViewDirection,
+  positionWorld,
+  time,
+} from "three/tsl";
 import type { Surface } from "../scene/sections.ts";
 import type { Node } from "../../tsl-compat.ts";
 import type { SurfaceFootprint } from "../../types.ts";
@@ -29,7 +39,17 @@ const maps = new Set([T.Texture, T.DataTexture, T.CanvasTexture].map(type => typ
 
 // hitInputs substitutes these exact Three singletons with ray inputs.
 // Their raster implementations can contain functions or update callbacks.
-const rayInputs = new Set<Node>([positionWorld, normalWorld, normalView, positionViewDirection, time, instanceIndex]);
+const rayInputs = new Set<Node>([
+  positionWorld,
+  normalWorld,
+  normalView,
+  positionViewDirection,
+  time,
+  instanceIndex,
+  instanceColor,
+  batchColor,
+  batchIndirectIndex,
+]);
 
 // Receiving shadows and writing extra attachments belong to the camera.
 // Light lists are evaluated separately for every draw. For plain NodeMaterial

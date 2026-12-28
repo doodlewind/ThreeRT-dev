@@ -1,5 +1,5 @@
 // Web platform utilities JavaScriptCore does not include: URL, URLSearchParams, TextEncoder/Decoder,
-// atob/btoa, crypto, AbortController, structuredClone.
+// atob/btoa, crypto, AbortController.
 import { Event, EventTarget, DOMExceptionImpl } from "./events.ts";
 
 // ---------------------------------------------------------------- URLSearchParams
@@ -327,77 +327,4 @@ export class AbortController {
     s.onabort?.(e);
     s.dispatchEvent(e);
   }
-}
-
-// ---------------------------------------------------------------- structuredClone
-export function structuredClone<T>(v: T, seen = new Map<any, any>()): T {
-  if (typeof v !== "object" || v === null) return v;
-  if (seen.has(v)) return seen.get(v);
-  if (v instanceof Date) return new Date(v.getTime()) as any;
-  if (v instanceof RegExp) return new RegExp(v.source, v.flags) as any;
-  if (ArrayBuffer.isView(v)) return (v as any).slice() as any;
-  if (v instanceof ArrayBuffer) return v.slice(0) as any;
-  if (v instanceof Map) { const m = new Map(); seen.set(v, m); for (const [k, x] of v) m.set(structuredClone(k, seen), structuredClone(x, seen)); return m as any; }
-  if (v instanceof Set) { const s = new Set(); seen.set(v, s); for (const x of v) s.add(structuredClone(x, seen)); return s as any; }
-  if (Array.isArray(v)) { const a: any[] = []; seen.set(v, a); for (const x of v) a.push(structuredClone(x, seen)); return a as any; }
-  const o: any = {};
-  seen.set(v, o);
-  for (const k of Object.keys(v)) o[k] = structuredClone((v as any)[k], seen);
-  return o;
-}
-
-/** What `structuredClone` returns, as text, for another page. Each value has a place in a list, and others point there. */
-export function pack(value: unknown): string {
-  const list: unknown[] = [], seen = new Map<unknown, number>();
-  const put = (v: any): number => {
-    if (seen.has(v)) return seen.get(v)!;
-    const at = list.push(null) - 1;
-    seen.set(v, at);
-    list[at] = row(v);
-    return at;
-  };
-  const row = (v: any): unknown[] => {
-    if (v === null || typeof v === "string" || typeof v === "boolean") return ["value", v];
-    if (typeof v === "number") return ["number", Object.is(v, -0) ? "-0" : String(v)];
-    if (typeof v === "bigint") return ["bigint", String(v)];
-    if (typeof v !== "object") return ["undefined"];
-    if (v instanceof Date) return ["date", put(v.getTime())];
-    if (v instanceof RegExp) return ["regexp", v.source, v.flags];
-    if (v instanceof ArrayBuffer) {
-      let bytes = "";
-      for (const byte of new Uint8Array(v)) bytes += String.fromCharCode(byte);
-      return ["buffer", btoa(bytes)];
-    }
-    if (ArrayBuffer.isView(v)) return ["view", v.constructor.name, put(v.buffer), v.byteOffset, (v as any).length];
-    if (v instanceof Map) return ["map", [...v].map(([k, x]) => [put(k), put(x)])];
-    if (v instanceof Set) return ["set", [...v].map(put)];
-    if (Array.isArray(v)) return ["array", v.map(put)];
-    return ["object", Object.keys(v).map(k => [k, put(v[k])])];
-  };
-  put(value);
-  return JSON.stringify(list);
-}
-
-export function unpack(text: string): unknown {
-  const list: any[][] = JSON.parse(text), made: unknown[] = [];
-  const get = (at: number): any => {
-    if (at in made) return made[at];
-    const [kind, a, b, c, d] = list[at];
-    const keep = <T>(v: T) => { made[at] = v; return v; };
-    switch (kind) {
-      case "value": return keep(a);
-      case "number": return keep(Number(a));
-      case "bigint": return keep(BigInt(a));
-      case "date": return keep(new Date(get(a)));
-      case "regexp": return keep(new RegExp(a, b));
-      case "buffer": return keep(Uint8Array.from(atob(a), c => c.charCodeAt(0)).buffer);
-      case "view": return keep(new (globalThis as any)[a](get(b), c, d));
-      case "map": { const m = keep(new Map()); for (const [k, x] of a) m.set(get(k), get(x)); return m; }
-      case "set": { const s = keep(new Set()); for (const x of a) s.add(get(x)); return s; }
-      case "array": { const v: unknown[] = keep([]); for (const x of a) v.push(get(x)); return v; }
-      case "object": { const o: any = keep({}); for (const [k, x] of a) o[k] = get(x); return o; }
-      default: return keep(undefined);
-    }
-  };
-  return get(0);
 }

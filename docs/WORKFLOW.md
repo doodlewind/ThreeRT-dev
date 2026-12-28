@@ -3,6 +3,11 @@
 One PR per item, from the latest `origin/main`, squash-merged. A PR is merged when CI is green, every review finding
 (Bugbot's included) is fixed or answered, and the checks of its tier have been run.
 
+## A game does not know its devices
+
+The core rule of this project is in [`AGENTS.md`](../AGENTS.md). A PR that puts code, numbers or words for one device into a
+game is not merged, unless that was discussed in the session before and has a name there.
+
 ## Sources
 
 What the renderer's code may be written from is in [PROVENANCE.md](PROVENANCE.md); it binds everyone, people and agents.

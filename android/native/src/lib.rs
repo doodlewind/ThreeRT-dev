@@ -401,7 +401,7 @@ fn drain_completions(c: Ctx) -> Result<bool, String> {
             let mut turn = now;
             for _ in 0..8 {
                 WAKE_AT.set(f64::INFINITY);
-                call(c, "timers", &[c.num(turn)])?;
+                rt::run_timers(c, turn)?;
                 if !PUMP_TIMERS.get() || !WAKE_AT.get().is_finite() { break; }
                 turn = rt::page_now();
                 if turn - now >= 1.5 || WAKE_AT.get() > turn { break; }
@@ -435,7 +435,7 @@ fn advance(c: Ctx, timestamp: f64) -> Result<(), String> {
         let mut turn = now;
         for _ in 0..16 {
             WAKE_AT.set(f64::INFINITY);
-            call(c, "timers", &[c.num(turn)])?;
+            rt::run_timers(c, turn)?;
             if !PUMP_TIMERS.get() || !WAKE_AT.get().is_finite() { break; }
             turn = rt::page_now();
             if turn - now >= 2.0 || WAKE_AT.get() > turn { break; }

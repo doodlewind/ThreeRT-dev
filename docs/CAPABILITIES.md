@@ -86,6 +86,14 @@ not saved. `indexedDB` is not among them: test for it as in a browser.
 `ThreeRT.capabilities.network` says what a page can reach of the network: `fetch` and `websocket`. A desktop game has both,
 to any address. The list is empty in the library's clients, which answer `fetch` by rules of their own.
 
+`ThreeRT.capabilities.streaming` says how parts of a game's own files can reach the GPU beside `fetch`. With `direct`,
+the host reads byte ranges, unpacks them (meshopt) on threads of its own and puts them into buffers that the GPU copies
+from; script only says where to. The desktop client has it for files on a drive. It reads with ordinary file access: it
+is not Microsoft's DirectStorage, and the GPU does not unpack. In a browser the list is empty. A page seldom asks:
+`openFile` of `@threert/three/streaming` reads the same files either way, and `@threert/three/virtual` takes what it
+returns, so one build runs on both. `Direct.off = true` before the first use has a host do as a browser does, which is
+how to compare the two.
+
 `ThreeRT.capabilities.memory` says what a page can know of its own weight. With `footprint`,
 `ThreeRT.memory.footprint()` gives the bytes the page's process takes, as the system counts them. Without it, the
 answer is null. With `gpu` too, the number has in it the textures and buffers that the GPU holds: on

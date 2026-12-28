@@ -12,6 +12,7 @@
     ".": "./src/index.ts",
     "./path": "./src/path.ts",
     "./hybrid": "./src/hybrid.ts",
+    "./streaming": "./src/streaming/index.ts",
     "./virtual": "./src/virtual/index.ts",
     "./virtual/build": "./src/virtual/build.ts",
     "./tsl": "./src/tsl.ts",

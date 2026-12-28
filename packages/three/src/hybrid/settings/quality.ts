@@ -24,7 +24,7 @@ const high = {
 } as const;
 const ultra = {
   ...high, renderScale: renderScales.native, rayScale: 1,
-  aoSamples: 24, diffuseSamples: 8, reflectionSamples: 8,
+  aoSamples: 24, diffuseSamples: 8,
   reflectionBounces: 2, maxTransparentLayers: 12,
 } as const;
 

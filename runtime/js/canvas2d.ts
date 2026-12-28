@@ -5,6 +5,7 @@
 // Drawing state lives natively; this side keeps a mirror for the getters (with Chrome's
 // serializations) and forwards each call. Colors are parsed here (cached) and sent as numbers.
 import { svgPath } from "./core/path-data.ts";
+import { cloneable } from "./core/clone.ts";
 import { installFonts, pageFonts } from "./fonts.ts";
 import { surfaces, type CanvasHost, type ImageHost } from "./shared/surfaces.ts";
 
@@ -214,6 +215,8 @@ export class ImageData {
     }
   }
 }
+
+cloneable("ImageData", ImageData, ({ data, width }) => [data, width] as const, ([data, width]) => new ImageData(data, width));
 
 export class TextMetrics {
   readonly width: number; readonly actualBoundingBoxLeft: number; readonly actualBoundingBoxRight: number;

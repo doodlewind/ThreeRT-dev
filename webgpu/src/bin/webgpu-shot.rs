@@ -223,7 +223,7 @@ fn main() {
         let now = rt::page_now();
         if WAKE_AT.with(|w| w.get()) <= now + 0.5 {
             WAKE_AT.with(|w| w.set(f64::INFINITY));
-            turn(&mut || call_rt(c, "timers", now));
+            turn(&mut || rt::run_timers(c, now).unwrap_or_else(|e| eprintln!("[js] {e}")));
         }
         if WANT_FRAME.with(|w| w.get()) && now >= next_frame {
             WANT_FRAME.with(|w| w.set(false));

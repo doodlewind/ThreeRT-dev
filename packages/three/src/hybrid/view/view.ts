@@ -10,6 +10,8 @@ export const volumeCapacity = 8;
 /** Lights with a shadow at the camera. A byte holds the place of one, and its last value stands for none. */
 export const shadowLightCapacity = 255;
 export const emitterCapacity = 16;
+/** The most that `maxTransparentLayers` can ask for. */
+export const layerCapacity = 16;
 
 export const LocalMedium = struct("LocalMedium", {
   worldToLocal: mat4x4f,
@@ -128,7 +130,7 @@ export function writeSettings(params: ViewParams, options: HybridOptions) {
   if (diffuseSamples >= 1 || reflectionSamples >= 1) {
     params.reflectionRays = Math.floor(clamp(reflectionSamples, 0, 64));
     params.reflectionBounces = options.reflectionBounces ?? 1;
-    params.transparentLayers = options.maxTransparentLayers ?? 4;
+    params.transparentLayers = Math.min(options.maxTransparentLayers ?? 4, layerCapacity);
     params.transmissionCrossings = options.maxTransmissionCrossings ?? 4;
   }
   params.shadowSamples = Math.floor(clamp(options.shadowSamples ?? 8, 1, 128));

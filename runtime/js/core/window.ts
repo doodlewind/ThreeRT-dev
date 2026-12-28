@@ -123,8 +123,15 @@ export const navigator = {
   hardwareConcurrency: 8, deviceMemory: 8, maxTouchPoints: 0,
   onLine: true, cookieEnabled: false, webdriver: false,
   clipboard: {
-    writeText: (t: string) => { (__native.net as any)?.clipboardWrite?.(String(t)); return Promise.resolve(); },
-    readText: () => Promise.resolve(String((__native.net as any)?.clipboardRead?.() ?? "")),
+    // A page that is told its text is not there can show it, to be copied by hand.
+    async writeText(text: string) {
+      if (!__native.net?.clipboardWrite?.(`${text}`)) throw new DOMException("Failed to execute 'writeText' on 'Clipboard': The system did not take the text.", "NotAllowedError");
+    },
+    async readText() {
+      const text: string | null = __native.net?.clipboardRead?.() ?? null;
+      if (text === null) throw new DOMException("Failed to execute 'readText' on 'Clipboard': The system did not give the text.", "NotAllowedError");
+      return text;
+    },
   },
   sendBeacon: () => false,
   vibrate: () => false,

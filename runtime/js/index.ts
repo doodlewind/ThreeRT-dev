@@ -7,6 +7,7 @@ import * as events from "./core/events.ts";
 import * as timers from "./core/timers.ts";
 import { console } from "./core/console.ts";
 import * as web from "./core/web.ts";
+import * as messages from "./core/messages.ts";
 import * as win from "./core/window.ts";
 import * as session from "./core/session.ts";
 import { installCanvas2D } from "./canvas2d.ts";
@@ -85,7 +86,7 @@ export function installRuntime() {
   const windowTarget: events.EventTarget = g, { addEventListener, removeEventListener, dispatchEvent, _eventParent } = events.EventTarget.prototype;
   for (const [name, method] of Object.entries({ addEventListener, removeEventListener, dispatchEvent, _eventParent })) g[name] = (method as Function).bind(g);
   session.installSession(windowTarget);
-  events.defineHandlers(g, [...events.HANDLER_TYPES, "beforeunload", "unload", "pagehide", "pageshow", "message", "online", "offline", "popstate", "hashchange", "storage", "unhandledrejection"]);
+  events.defineHandlers(g, [...events.HANDLER_TYPES, "beforeunload", "unload", "pagehide", "pageshow", "message", "messageerror", "online", "offline", "popstate", "hashchange", "storage", "unhandledrejection"]);
 
   // timers
   Object.assign(g, {
@@ -116,7 +117,6 @@ export function installRuntime() {
   Object.assign(g, {
     URL: web.URL, URLSearchParams: web.URLSearchParams, TextEncoder: web.TextEncoder, TextDecoder: web.TextDecoder,
     atob: web.atob, btoa: web.btoa, crypto: web.crypto, AbortController: web.AbortController, AbortSignal: web.AbortSignal,
-    structuredClone: web.structuredClone,
   });
 
   // window surface
@@ -140,7 +140,7 @@ export function installRuntime() {
     matchMedia: win.matchMedia, MediaQueryList: win.MediaQueryList, MediaQueryListEvent: win.MediaQueryListEvent,
     alert: win.alert, confirm: win.confirm, prompt: win.prompt, open: win.open,
     close: () => __native.sys.closeWindow(), focus: () => {}, blur: () => {}, scrollTo: () => {}, scroll: () => {}, scrollBy: () => {},
-    print: () => {}, stop: () => {}, postMessage: () => {},
+    print: () => {}, stop: () => {}, ...messages,
   });
 
   // WebAssembly's promise APIs settle without the platform run loop (see core/wasm.ts)
@@ -180,7 +180,7 @@ export function installRuntime() {
 
   g.__rt = {
     boot() {},
-    timers(now: number) { timers.runTimers(now); },
+    timers: timers.runTimers,
     frame(now: number) { timers.runFrame(now); },
     pendingFrames() { return timers.pendingFrames(); },
     windowEvent(name: string, ...data: number[]) {

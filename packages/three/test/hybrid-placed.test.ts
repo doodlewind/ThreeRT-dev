@@ -121,9 +121,9 @@ test("the objects of a batch have vertices and corners of their own", t => {
     objects.place(section, false, false);
     objects.arrange();
     vertices.update(device, mesh, batch.geometry, [], mesh.count);
-    const packets = vertices.packets(objects.shapes);
-    const each = Array.from({ length: packets.length / 3 }, (_, i) => {
-      const [start, count] = packets.subarray(3 * i);
+    const packets = vertices.packets(objects.shapes, objects.edits);
+    const each = Array.from(packets.objects, i => {
+      const start = layout.starts[i], { count } = objects.shapes[i]!;
       return { own: [...vertices.corners.own.subarray(start, start + count)], shared: [...(vertices.corners.array as Uint32Array).subarray(start, start + count)] };
     });
     return { packets, each, version: layout.version, blocks: [...layout.blocks.subarray(0, 2 * mesh.count)] };
@@ -135,9 +135,13 @@ test("the objects of a batch have vertices and corners of their own", t => {
   assert.deepEqual(first.blocks, [0, 6, 5, 0, 9, 6]);
   assert.deepEqual(first.each, [
     { own: at(circle, 0), shared: at(circle, 6) },
-    { own: at(plane, 5), shared: at(plane, 0) },
     { own: at(circle, 9), shared: at(circle, 6) },
+    { own: at(plane, 5), shared: at(plane, 0) },
   ]);
+  // The two circles lie next to each other and are one section, with three triangles for each.
+  assert.deepEqual([...first.packets.sections], [0, 18, 0, 18, 6, 0]);
+  assert.deepEqual([...first.packets.runs], [0, 3, 2, 2]);
+  assert.deepEqual([...first.packets.objects], [0, 2, 1]);
   assert.equal(vertices.index!.array, vertices.corners.own);
   assert.equal(words[16 + 12], 2);
   assert.equal(look().packets, first.packets);
@@ -148,7 +152,7 @@ test("the objects of a batch have vertices and corners of their own", t => {
   batch.setVisibleAt(1, false);
   const hidden = look();
   assert.equal(hidden.version, first.version);
-  assert.deepEqual(hidden.each, [first.each[0], first.each[2]]);
+  assert.deepEqual(hidden.each, first.each.slice(0, 2));
   batch.setVisibleAt(1, true);
   assert.equal(look().version, first.version);
 
@@ -165,6 +169,15 @@ test("the objects of a batch have vertices and corners of their own", t => {
   assert.deepEqual(less.blocks, [0, 0, 0, 0, 4, 6]);
   assert.deepEqual(less.each.map(e => e.own), [at(plane, 0), at(circle, 4)]);
   assert.deepEqual([...vertices.corners.own.subarray(layout.corners)], new Array(vertices.corners.count - layout.corners).fill(0));
+
+  // One that is hidden between others with as many triangles parts them.
+  for (let i = 0; i < 2; i++) batch.addInstance(shapes[1]);
+  assert.deepEqual([...look().packets.sections], [0, 27, 0, 27, 6, 0]);
+  batch.setVisibleAt(2, false);
+  const parted = look().packets;
+  assert.deepEqual([...parted.sections], [0, 9, 0, 18, 9, 0, 27, 6, 0]);
+  assert.deepEqual([...parted.runs], [0, 3, 1, 3, 2, 2]);
+  assert.deepEqual([...parted.objects], [0, 3, 1]);
 });
 
 test("shared placement keeps one world transform and distinct motion IDs through movement and reordering", t => {

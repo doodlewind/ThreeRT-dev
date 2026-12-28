@@ -1,4 +1,5 @@
 import * as THREE from "three/webgpu";
+import { isStreamed } from "../../streaming/geometry.ts";
 import { instanceMorphIssue } from "./instance-vertices.ts";
 import { drawInstances, stored } from "./attributes.ts";
 import { customBlendCode } from "./blend.ts";
@@ -101,6 +102,8 @@ export function geometryIssue(mesh: THREE.Mesh) {
   if (!index) return;
   if (index.itemSize !== 1 || index instanceof THREE.StorageBufferAttribute ||
       !(index.array instanceof Uint16Array || index.array instanceof Uint32Array)) return "index-format";
+  // The host has checked what it has read.
+  if (isStreamed(g)) return;
   // Reject corrupt BLAS inputs before uploading. One scan per static upload.
   let bounds = indexBounds.get(index);
   if (!bounds || bounds.version !== index.version || index.usage === THREE.DynamicDrawUsage) {

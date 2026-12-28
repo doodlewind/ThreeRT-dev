@@ -23,7 +23,7 @@ export function validMorphTargets(g: T.BufferGeometry, count: number) {
 }
 
 // User overrides, non-standard streams and layouts too large for a storage
-// binding retain the CPU path. Validation and prewarm never sample a pose.
+// binding retain the CPU path. Validation and a compile never sample a pose.
 export function meshPose(o: T.Mesh, limits: GPUSupportedLimits) {
   if (o instanceof T.InstancedMesh) return false;
   const g = o.geometry;

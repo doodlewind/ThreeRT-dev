@@ -42,6 +42,25 @@ pub fn array_buffer(c: Ctx, bytes: Vec<u8>) -> Value {
     c.array_buffer(bytes)
 }
 
+/// Has JavaScriptCore on Windows let the heap of a page grow to twice what the page keeps before it collects all of it, as
+/// it does on a computer with less memory. With 16 GB or more its own rule is close to four times, and most of that is
+/// garbage. A value in the environment stays. The engine reads its options once, so call this before the first context.
+pub fn limit_heap() {
+    #[cfg(all(windows, feature = "jsc", not(feature = "v8")))]
+    {
+        use std::ffi::{c_char, c_int};
+        unsafe extern "C" {
+            fn _putenv_s(name: *const c_char, value: *const c_char) -> c_int;
+        }
+        if std::env::var_os("JSC_aggressiveHeapThresholdInMB").is_none() {
+            // The engine asks the C runtime, whose copy of the environment `set_var` does not reach. So many megabytes no
+            // computer has.
+            // SAFETY: two C strings. The runtime locks its environment.
+            unsafe { _putenv_s(c"JSC_aggressiveHeapThresholdInMB".as_ptr(), c"1073741824".as_ptr()) };
+        }
+    }
+}
+
 /// Has what the page dropped collected. On Windows it is gone when this returns: JavaScriptCore frees large arrays from a
 /// timer of a run loop, which hosts there do not have. Elsewhere the engine is told to do it soon.
 pub fn collect(c: Ctx) {

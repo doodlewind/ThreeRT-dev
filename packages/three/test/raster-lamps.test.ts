@@ -80,7 +80,7 @@ test("what is compiled ahead has the lighting its frames will have", async () =>
   const { renderer, own } = make(), scene = hall(30), camera = new THREE.PerspectiveCamera();
   const used = async (traced: boolean, target: THREE.RenderTarget | null = null) => {
     let lighting: unknown;
-    const view = { traces: () => traced, prepareAsync: async () => {} };
+    const view = { compile: () => traced ? Promise.resolve() : undefined };
     Object.assign(renderer, { getRenderTarget: () => target });
     await compileHybridView(renderer as unknown as THREE.WebGPURenderer, [scene, camera],
       async () => { lighting = renderer.lighting; }, () => view);

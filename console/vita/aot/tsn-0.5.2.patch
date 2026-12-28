@@ -1,0 +1,1136 @@
+diff -ruN a/third_party/libregexp/libregexp-exec.h b/third_party/libregexp/libregexp-exec.h
+--- a/third_party/libregexp/libregexp-exec.h	2026-12-28 07:17:43
++++ b/third_party/libregexp/libregexp-exec.h	2026-12-28 07:17:43
+@@ -165,7 +165,7 @@
+                 sp -= 3;
+                 if (type == RE_EXEC_STATE_STAR) {
+                     /* tsn: give back one more character of a star_f / plus_f loop */
+-                    intptr_t w = sp[0].val;
++                    int64_t w = sp[0].val64;
+                     star_start = sp[1].ptr;
+                     star_op = pc_base + (w >> 32);
+                     cptr = s->cbuf + (uint32_t)w;
+@@ -178,7 +178,7 @@
+                 }
+                 if (type == RE_EXEC_STATE_LAZY) {
+                     /* tsn: take one more character in a lazy_f / lazyp_f loop (it was checked when the state was made) */
+-                    intptr_t w = sp[0].val;
++                    int64_t w = sp[0].val64;
+                     star_op = pc_base + (w >> 32);
+                     cptr = s->cbuf + (uint32_t)w;
+                     GET_CHAR(c, cptr, cbuf_end, cbuf_type);
+@@ -246,7 +246,7 @@
+                 }
+                 if (cptr > star_start) {
+                     CHECK_STACK_SPACE(3);
+-                    sp[0].val = ((intptr_t)(star_op - pc_base) << 32) | (intptr_t)(uint32_t)(cptr - s->cbuf);
++                    sp[0].val64 = ((int64_t)(star_op - pc_base) << 32) | (int64_t)(uint32_t)(cptr - s->cbuf);
+                     sp[1].ptr = (uint8_t *)star_start;
+                     sp[2].bp.val = bp - s->stack_buf;
+                     sp[2].bp.type = RE_EXEC_STATE_STAR;
+@@ -293,7 +293,7 @@
+                     GET_CHAR(c, q, cbuf_end, cbuf_type);
+                     if (c < 256 ? ((fs->lbits[c >> 6] >> (c & 63)) & 1) : lre_atom1(atom, c, s->is_unicode) > 0) {
+                         CHECK_STACK_SPACE(3);
+-                        sp[0].val = ((intptr_t)(star_op - pc_base) << 32) | (intptr_t)(uint32_t)(cptr - s->cbuf);
++                        sp[0].val64 = ((int64_t)(star_op - pc_base) << 32) | (int64_t)(uint32_t)(cptr - s->cbuf);
+                         sp[1].ptr = NULL;
+                         sp[2].bp.val = bp - s->stack_buf;
+                         sp[2].bp.type = RE_EXEC_STATE_LAZY;
+diff -ruN a/third_party/libregexp/libregexp.c b/third_party/libregexp/libregexp.c
+--- a/third_party/libregexp/libregexp.c	2026-12-28 07:17:43
++++ b/third_party/libregexp/libregexp.c	2026-12-28 07:17:43
+@@ -2879,15 +2879,12 @@
+     RE_EXEC_STATE_LAZY, /* tsn: lazy_f / lazyp_f: [0] as for STAR */
+ } REExecStateEnum;
+ 
+-#if INTPTR_MAX >= INT64_MAX
+ #define BP_TYPE_BITS 3
+-#else
+-#define BP_TYPE_BITS 2
+-#endif
+ 
+ typedef union {
+     uint8_t *ptr;
+     intptr_t val; /* for bp, the low BP_SHIFT bits store REExecStateEnum */
++    int64_t val64;
+     struct {
+         uintptr_t val : sizeof(uintptr_t) * 8 - BP_TYPE_BITS;
+         uintptr_t type : BP_TYPE_BITS;
+diff -ruN a/tsn2_acccnt.h b/tsn2_acccnt.h
+--- a/tsn2_acccnt.h	2026-12-28 07:17:43
++++ b/tsn2_acccnt.h	2026-12-28 07:17:43
+@@ -106,7 +106,7 @@
+     tsn2_ain_busy = 0;
+   }
+ }
+-#if TSN2_RT_UNIT && !defined(__APPLE__)
++#if TSN2_RT_UNIT && !defined(__APPLE__) && !defined(__vita__)
+ #include <sys/random.h>
+ #include <sys/time.h>
+ #include <stdarg.h>
+diff -ruN a/tsn2_async.h b/tsn2_async.h
+--- a/tsn2_async.h	2026-12-28 07:17:43
++++ b/tsn2_async.h	2026-12-28 07:17:43
+@@ -589,8 +589,8 @@
+ }
+ TSN2_FN void tsn2_resolving_fns(TsnV p, TsnV *res, TsnV *rej) {
+   TsnV env[2] = { p, TSN2_FALSE };
+-  *res = tsn2_closure(tsn2_resfn_resolve, "", 2, (TsnV *const *)env);
+-  *rej = tsn2_closure(tsn2_resfn_reject, "", 1, (TsnV *const *)res);
++  *res = tsn2_closure_v(tsn2_resfn_resolve, "", 2, env);
++  *rej = tsn2_closure_v(tsn2_resfn_reject, "", 1, res);
+ }
+ 
+ // ======================= async functions (27.7) and async generators (27.6) =======================
+@@ -673,8 +673,8 @@
+         fr->gstate = 4;
+         TsnV p = tsn2_promise_resolve(q->value);
+         if (tsn2_pend) { fr->gstate = 3; tsn2_agen_complete(fr, true, tsn2_catch(), true); continue; }
+-        TsnV env[1] = { (TsnV)(uintptr_t)TSN2_AF(fr) };
+-        tsn2_then(p, tsn2_closure(tsn2_agen_ret_f, "", 1, (TsnV *const *)env), tsn2_closure(tsn2_agen_ret_r, "", 1, (TsnV *const *)env));
++        TsnV *envp[1] = { (TsnV *)(void *)TSN2_AF(fr) };
++        tsn2_then(p, tsn2_closure(tsn2_agen_ret_f, "", 1, envp), tsn2_closure(tsn2_agen_ret_r, "", 1, envp));
+         return;
+       }
+       if (q->kind == 1) tsn2_agen_complete(fr, true, q->value, true);
+@@ -1264,7 +1264,7 @@
+   if (!tsn2_prom_isctor(c)) { tsn2_throw_type_r("%s", "Promise resolve or reject function is not callable"); return TSN2_UNDEF; }
+   TsnV init[2] = { TSN2_UNDEF, TSN2_UNDEF };
+   TsnV cell = tsn2_new_arr(2, init);
+-  TsnV ex = tsn2_closure(tsn2_cap_exec, "", 1, (TsnV *const *)&cell);
++  TsnV ex = tsn2_closure_v(tsn2_cap_exec, "", 1, &cell);
+   TsnV p = tsn2_construct(c, 1, &ex, c, tsn2_k("Promise")); if (tsn2_pend) return TSN2_UNDEF;
+   TsnArr2 *a = (TsnArr2 *)tsn2_o(cell);
+   *res = tsn2_arr_get(a, 0); *rej = tsn2_arr_get(a, 1);
+@@ -1306,7 +1306,7 @@
+   TsnV v = argc ? argv[0] : TSN2_UNDEF;
+   TsnV r = tsn2_call(f->env[0], TSN2_UNDEF, 0, NULL); if (tsn2_pend) return TSN2_UNDEF;
+   TsnV p = tsn2_promise_resolve(r); if (tsn2_pend) return TSN2_UNDEF;
+-  TsnV k = tsn2_closure(rejected ? tsn2_fin_thrower : tsn2_fin_value, "", 1, (TsnV *const *)&v);
++  TsnV k = tsn2_closure_v(rejected ? tsn2_fin_thrower : tsn2_fin_value, "", 1, &v);
+   return tsn2_invoke_then(p, k, TSN2_UNDEF);
+ }
+ TSN2_FN TsnV tsn2_fin_then(struct TsnFn2 *f, TsnV t, int argc, const TsnV *argv) { (void)t; return tsn2_fin_step(f, argc, argv, false); }
+@@ -1315,7 +1315,7 @@
+   (void)f; TsnV onf = argc ? argv[0] : TSN2_UNDEF;
+   if (!tsn2_isobj(t)) { tsn2_raise(TSN2_E_TYPE, "Promise.prototype.finally called on a non-object"); return TSN2_UNDEF; }
+   if (!tsn2_isfn(onf)) return tsn2_invoke_then(t, onf, onf);
+-  return tsn2_invoke_then(t, tsn2_closure(tsn2_fin_then, "", 1, (TsnV *const *)&onf), tsn2_closure(tsn2_fin_catch, "", 1, (TsnV *const *)&onf));
++  return tsn2_invoke_then(t, tsn2_closure_v(tsn2_fin_then, "", 1, &onf), tsn2_closure_v(tsn2_fin_catch, "", 1, &onf));
+ }
+ TSN2_FN TsnV tsn2_p_resolve(struct TsnFn2 *f, TsnV t, int argc, const TsnV *argv) {
+   (void)f; TsnV x = argc ? argv[0] : TSN2_UNDEF;
+@@ -1427,8 +1427,8 @@
+       }
+       TsnV cell = (TsnV)(uintptr_t)tsn2_cell(TSN2_FALSE);
+       TsnV env[4] = { (TsnV)(uintptr_t)st, tsn2_num(i), cell, tsn2_num(mode == 0 ? 0 : mode == 1 ? 1 : 3) };
+-      TsnV elem = tsn2_closure(tsn2_all_elem, "", 4, (TsnV *const *)env);
+-      if (mode == 1) { TsnV env2[4] = { env[0], env[1], cell, tsn2_num(2) }; onf = elem; onr = tsn2_closure(tsn2_all_elem, "", 4, (TsnV *const *)env2); }
++      TsnV elem = tsn2_closure_mixed(tsn2_all_elem, "", 4, env, (1u << 1) | (1u << 3));
++      if (mode == 1) { TsnV env2[4] = { env[0], env[1], cell, tsn2_num(2) }; onf = elem; onr = tsn2_closure_mixed(tsn2_all_elem, "", 4, env2, (1u << 1) | (1u << 3)); }
+       else if (mode == 3) { onr = elem; }
+       else onf = elem;
+     }
+@@ -1471,8 +1471,16 @@
+   tsn2_bputs(&b, "UnhandledPromiseRejection: This error originated either by throwing inside of an async function without a catch block, or by rejecting a promise which was not handled with .catch(). The promise rejected with the reason \"");
+   tsn2_inspect_buf(&b, reason, true);  // noSideEffectsToString: strings as they are
+   tsn2_bputs(&b, "\".\n    at tsn2_run_loop {\n  code: 'ERR_UNHANDLED_REJECTION'\n}\n\n");
++#ifdef __vita__
++  extern void rust_vita_log(const char *msg);
++  tsn2_bput(&b, "", 1);
++  if (b.p) rust_vita_log(b.p);
++  free(b.p);
++  return;
++#else
+   fwrite(b.p, 1, b.n, stderr); fflush(stderr); free(b.p);
+   exit(1);
++#endif
+ }
+ 
+ // the runtime's malloc'd tables of GC pointers: unhandled rejections, timers and immediates
+diff -ruN a/tsn2_big.h b/tsn2_big.h
+--- a/tsn2_big.h	2026-12-28 07:17:43
++++ b/tsn2_big.h	2026-12-28 07:17:43
+@@ -122,12 +122,44 @@
+   for (uint32_t i = 0; i < k; i++) { r[2 * i] = (uint32_t)w[i]; r[2 * i + 1] = (uint32_t)(w[i] >> 32); }
+   if (rn & 1) r[rn - 1] = (uint32_t)w[k];
+ }
++typedef struct TsnU128 { uint64_t lo, hi; } TsnU128;
++static inline TsnU128 tsn2_u128(uint64_t hi, uint64_t lo) { TsnU128 r = { lo, hi }; return r; }
++static inline TsnU128 tsn2_u128_mul(uint64_t a, uint64_t b) {
++  uint64_t aL = (uint32_t)a, aH = a >> 32, bL = (uint32_t)b, bH = b >> 32;
++  uint64_t p0 = aL * bL, p1 = aL * bH, p2 = aH * bL, p3 = aH * bH;
++  uint64_t mid = (p0 >> 32) + (uint32_t)p1 + (uint32_t)p2;
++  return tsn2_u128(p3 + (p1 >> 32) + (p2 >> 32) + (mid >> 32), (p0 & 0xFFFFFFFFull) | (mid << 32));
++}
++static inline TsnU128 tsn2_u128_add(TsnU128 a, TsnU128 b) {
++  uint64_t lo = a.lo + b.lo;
++  return tsn2_u128(a.hi + b.hi + (lo < a.lo), lo);
++}
++static inline TsnU128 tsn2_u128_add64(TsnU128 a, uint64_t b) {
++  uint64_t lo = a.lo + b;
++  return tsn2_u128(a.hi + (lo < a.lo), lo);
++}
++static inline TsnU128 tsn2_u128_sub(TsnU128 a, TsnU128 b) {
++  return tsn2_u128(a.hi - b.hi - (a.lo < b.lo), a.lo - b.lo);
++}
++static inline bool tsn2_u128_ge(TsnU128 a, TsnU128 b) { return a.hi != b.hi ? a.hi > b.hi : a.lo >= b.lo; }
++static inline uint64_t tsn2_mac64(uint64_t a, uint64_t b, uint64_t c1, uint64_t c2, uint64_t *hi_out) {
++  TsnU128 p = tsn2_u128_add64(tsn2_u128_add64(tsn2_u128_mul(a, b), c1), c2);
++  *hi_out = p.hi;
++  return p.lo;
++}
+ static inline uint64_t tsn2_w_div(uint64_t hi, uint64_t lo, uint64_t d, uint64_t *r) {   // (hi:lo) / d, hi < d
+   uint64_t q, rr;
+ #if defined(__x86_64__)
+   __asm__("divq %4" : "=a"(q), "=d"(rr) : "a"(lo), "d"(hi), "rm"(d));
+-#else
++#elif defined(__SIZEOF_INT128__)
+   unsigned __int128 n = ((unsigned __int128)hi << 64) | lo; q = (uint64_t)(n / d); rr = (uint64_t)(n % d);
++#else
++  q = 0; rr = hi;
++  for (int i = 63; i >= 0; i--) {
++    uint64_t top = rr >> 63;
++    rr = (rr << 1) | ((lo >> i) & 1u);
++    if (top || rr >= d) { rr -= d; q |= (1ull << i); }
++  }
+ #endif
+   *r = rr; return q;
+ }
+@@ -139,10 +171,10 @@
+   if (A > TSN2_BIGW * 2 || B > TSN2_BIGW * 2) return false;
+   tsn2_w_load(x, a, an); tsn2_w_load(y, b, bn);
+   for (uint32_t i = 0; i < A; i++) {
+-    unsigned __int128 c = 0; uint64_t xi = x[i];
+-    if (i == 0) { for (uint32_t j = 0; j < B; j++) { c += (unsigned __int128)xi * y[j]; z[j] = (uint64_t)c; c >>= 64; } }
+-    else for (uint32_t j = 0; j < B; j++) { c += (unsigned __int128)xi * y[j] + z[i + j]; z[i + j] = (uint64_t)c; c >>= 64; }
+-    z[i + B] = (uint64_t)c;
++    uint64_t c = 0, xi = x[i];
++    if (i == 0) { for (uint32_t j = 0; j < B; j++) z[j] = tsn2_mac64(xi, y[j], c, 0, &c); }
++    else for (uint32_t j = 0; j < B; j++) z[i + j] = tsn2_mac64(xi, y[j], z[i + j], c, &c);
++    z[i + B] = c;
+   }
+   tsn2_w_store(r, z, an + bn);   // the product fits in an + bn limbs: the rest of z is zero
+   return true;
+@@ -255,8 +287,9 @@
+   if (sh <= 0) { mant >>= -sh; b->l[0] = (uint32_t)mant; b->l[1] = (uint32_t)(mant >> 32); }
+   else {
+     uint32_t w = (uint32_t)sh / 32, bit = (uint32_t)sh % 32;
+-    unsigned __int128 x = (unsigned __int128)mant << bit;
+-    b->l[w] = (uint32_t)x; b->l[w + 1] = (uint32_t)(x >> 32); if (w + 2 < n) b->l[w + 2] = (uint32_t)(x >> 64);
++    uint64_t lo = bit ? (mant << bit) : mant;
++    uint64_t hi = bit ? (mant >> (64 - bit)) : 0;
++    b->l[w] = (uint32_t)lo; b->l[w + 1] = (uint32_t)(lo >> 32); if (w + 2 < n) b->l[w + 2] = (uint32_t)hi;
+   }
+   b->neg = neg;
+   return tsn2_big_norm(b);
+@@ -540,24 +573,24 @@
+ }
+ // r[0 .. an + bn) = a * b (schoolbook; an, bn >= 1)
+ static inline __attribute__((always_inline)) void tsn2_wk_mul(const TsnBigW2 *a, uint32_t an, const TsnBigW2 *b, uint32_t bn, uint64_t *r) {
+-  { unsigned __int128 c = 0; uint64_t m = b[0]; for (uint32_t i = 0; i < an; i++) { c += (unsigned __int128)a[i] * m; r[i] = (uint64_t)c; c >>= 64; } r[an] = (uint64_t)c; }
++  { uint64_t c = 0, m = b[0]; for (uint32_t i = 0; i < an; i++) r[i] = tsn2_mac64(a[i], m, c, 0, &c); r[an] = c; }
+   for (uint32_t j = 1; j < bn; j++) {
+-    unsigned __int128 c = 0; uint64_t m = b[j];
+-    for (uint32_t i = 0; i < an; i++) { c += (unsigned __int128)a[i] * m + r[i + j]; r[i + j] = (uint64_t)c; c >>= 64; }
+-    r[j + an] = (uint64_t)c;
++    uint64_t c = 0, m = b[j];
++    for (uint32_t i = 0; i < an; i++) r[i + j] = tsn2_mac64(a[i], m, r[i + j], c, &c);
++    r[j + an] = c;
+   }
+ }
+ // the same for word counts that are constants at the call (the fixed-size paths: 4 x 4 words, 256-bit operands): unrolled
+ static inline __attribute__((always_inline)) void tsn2_wk_mul_f(const TsnBigW2 *a, uint32_t an, const TsnBigW2 *b, uint32_t bn, uint64_t *r) {
+-  { unsigned __int128 c = 0; uint64_t m = b[0];
++  { uint64_t c = 0, m = b[0];
+ #pragma GCC unroll 8
+-    for (uint32_t i = 0; i < an; i++) { c += (unsigned __int128)a[i] * m; r[i] = (uint64_t)c; c >>= 64; } r[an] = (uint64_t)c; }
++    for (uint32_t i = 0; i < an; i++) r[i] = tsn2_mac64(a[i], m, c, 0, &c); r[an] = c; }
+ #pragma GCC unroll 8
+   for (uint32_t j = 1; j < bn; j++) {
+-    unsigned __int128 c = 0; uint64_t m = b[j];
++    uint64_t c = 0, m = b[j];
+ #pragma GCC unroll 8
+-    for (uint32_t i = 0; i < an; i++) { c += (unsigned __int128)a[i] * m + r[i + j]; r[i + j] = (uint64_t)c; c >>= 64; }
+-    r[j + an] = (uint64_t)c;
++    for (uint32_t i = 0; i < an; i++) r[i + j] = tsn2_mac64(a[i], m, r[i + j], c, &c);
++    r[j + an] = c;
+   }
+ }
+ // The reciprocal of a normalized two-word divisor (d1's top bit set) for 3-by-2 division: floor((2^192 - 1) / (d1:d0)) - 2^64
+@@ -565,8 +598,8 @@
+ static inline uint64_t tsn2_wk_inv32(uint64_t d1, uint64_t d0) {
+   uint64_t rr, v = tsn2_w_div(~d1, ~(uint64_t)0, d1, &rr), p = d1 * v + d0;
+   if (p < d0) { v--; if (p >= d1) { v--; p -= d1; } p -= d1; }
+-  unsigned __int128 t = (unsigned __int128)v * d0;
+-  uint64_t t1 = (uint64_t)(t >> 64), t0 = (uint64_t)t;
++  TsnU128 t = tsn2_u128_mul(v, d0);
++  uint64_t t1 = t.hi, t0 = t.lo;
+   p += t1;
+   if (p < t1) { v--; if (p > d1 || (p == d1 && t0 >= d0)) v--; }
+   return v;
+@@ -574,12 +607,13 @@
+ // (u2:u1:u0) / (d1:d0) with (u2:u1) < (d1:d0), d1's top bit set, v the reciprocal above: the quotient word (algorithm 4;
+ // the remainder is not needed by the caller: it multiplies the whole divisor back)
+ static inline __attribute__((always_inline)) uint64_t tsn2_wk_div32(uint64_t u2, uint64_t u1, uint64_t u0, uint64_t d1, uint64_t d0, uint64_t v) {
+-  unsigned __int128 q = (unsigned __int128)v * u2 + (((unsigned __int128)u2 << 64) | u1);
+-  uint64_t q1 = (uint64_t)(q >> 64), q0 = (uint64_t)q, r1 = u1 - q1 * d1;
+-  unsigned __int128 r = (((unsigned __int128)r1 << 64) | u0) - (unsigned __int128)d0 * q1 - (((unsigned __int128)d1 << 64) | d0);
++  TsnU128 q = tsn2_u128_add(tsn2_u128_mul(v, u2), tsn2_u128(u2, u1));
++  uint64_t q1 = q.hi, q0 = q.lo, r1 = u1 - q1 * d1;
++  TsnU128 d128 = tsn2_u128(d1, d0);
++  TsnU128 r = tsn2_u128_sub(tsn2_u128_sub(tsn2_u128(r1, u0), tsn2_u128_mul(d0, q1)), d128);
+   q1++;
+-  if ((uint64_t)(r >> 64) >= q0) { q1--; r += ((unsigned __int128)d1 << 64) | d0; }
+-  if (__builtin_expect(r >= (((unsigned __int128)d1 << 64) | d0), 0)) q1++;
++  if (r.hi >= q0) { q1--; r = tsn2_u128_add(r, d128); }
++  if (__builtin_expect(tsn2_u128_ge(r, d128), 0)) q1++;
+   return q1;
+ }
+ // The divisor of the last long division, normalized (shifted left until its top bit is set), with its reciprocal: a modulus
+@@ -608,9 +642,9 @@
+     else qh = tsn2_wk_div32(u2, u1, u[j + bn - 2], d1, d0, inv);
+     uint64_t k = 0;   // u[j ..] -= qh * v: k = the product's carry plus the borrow (qh * v[i] + k < 2^128)
+     for (uint32_t i = 0; i < bn; i++) {
+-      unsigned __int128 p = (unsigned __int128)qh * v[i] + k;
+-      uint64_t pl = (uint64_t)p, x = u[i + j];
+-      u[i + j] = x - pl; k = (uint64_t)(p >> 64) + (x < pl);
++      uint64_t ph;
++      uint64_t pl = tsn2_mac64(qh, v[i], k, 0, &ph), x = u[i + j];
++      u[i + j] = x - pl; k = ph + (x < pl);
+     }
+     u[j + bn] = u2 - k;
+     if (__builtin_expect(u2 < k, 0)) {   // qh was one too large: add v back
+@@ -633,15 +667,15 @@
+   tsn2_wk_mul_f((const TsnBigW2 *)(x + 3), 5, (const TsnBigW2 *)tsn2_big_dc.mu, 5, q2);
+   const uint64_t *q3 = q2 + 5;
+   // t = the low 5 words of q3 * m
+-  { unsigned __int128 c = 0; uint64_t f = q3[0];
++  { uint64_t c = 0, f = q3[0];
+ #pragma GCC unroll 4
+-    for (uint32_t i = 0; i < 4; i++) { c += (unsigned __int128)m[i] * f; t[i] = (uint64_t)c; c >>= 64; }
+-    t[4] = (uint64_t)c; }
++    for (uint32_t i = 0; i < 4; i++) t[i] = tsn2_mac64(m[i], f, c, 0, &c);
++    t[4] = c; }
+ #pragma GCC unroll 4
+   for (uint32_t j = 1; j <= 4; j++) {
+-    unsigned __int128 c = 0; uint64_t f = q3[j];
++    uint64_t c = 0, f = q3[j];
+ #pragma GCC unroll 4
+-    for (uint32_t i = 0; i + j <= 4 && i < 4; i++) { c += (unsigned __int128)m[i] * f + t[i + j]; t[i + j] = (uint64_t)c; c >>= 64; }
++    for (uint32_t i = 0; i + j <= 4 && i < 4; i++) t[i + j] = tsn2_mac64(m[i], f, t[i + j], c, &c);
+   }
+   { uint64_t c = 0;
+ #pragma GCC unroll 5
+@@ -670,34 +704,35 @@
+   if (xw <= n + 1) for (uint32_t i = 0; i < xw; i++) t[i] = xp[i];   // (one word above at most: the loop below)
+   else {   // the first round, from x into t (xw <= TSN2_BIGSW and n >= 2: at most TSN2_BIGSW - 1 words)
+     uint32_t hn = xw - n, i = 0;
+-    unsigned __int128 acc = 0;
++    uint64_t acc = 0;
+     if (n == 4 && hn == 4) {   // (a product of two residues of four words: straight code)
+ #pragma GCC unroll 4
+-      for (; i < 4; i++) { acc += (unsigned __int128)xp[4 + i] * c + xp[i]; t[i] = (uint64_t)acc; acc >>= 64; }
++      for (; i < 4; i++) t[i] = tsn2_mac64(xp[4 + i], c, xp[i], acc, &acc);
+     } else {
+       uint32_t k = hn < n ? hn : n;
+-      for (; i < k; i++) { acc += (unsigned __int128)xp[n + i] * c + xp[i]; t[i] = (uint64_t)acc; acc >>= 64; }
+-      for (; i < hn; i++) { acc += (unsigned __int128)xp[n + i] * c; t[i] = (uint64_t)acc; acc >>= 64; }   // (more high words than low ones)
+-      for (; i < n; i++) { acc += xp[i]; t[i] = (uint64_t)acc; acc >>= 64; }
++      for (; i < k; i++) t[i] = tsn2_mac64(xp[n + i], c, xp[i], acc, &acc);
++      for (; i < hn; i++) t[i] = tsn2_mac64(xp[n + i], c, acc, 0, &acc);   // (more high words than low ones)
++      for (; i < n; i++) { uint64_t s = xp[i] + acc; acc = s < acc; t[i] = s; }
+     }
+-    t[i] = (uint64_t)acc; tn = i + 1;
++    t[i] = acc; tn = i + 1;
+     while (tn > n && !t[tn - 1]) tn--;
+   }
+   while (tn > n) {
+     if (__builtin_expect(tn == n + 1, 1)) {   // one word above: its product with c into the two lowest words, the carry rarely goes on
+-      unsigned __int128 p = (unsigned __int128)t[n] * c + t[0];
+-      t[0] = (uint64_t)p; p = (p >> 64) + t[1]; t[1] = (uint64_t)p;
+-      uint64_t cy = (uint64_t)(p >> 64);
++      uint64_t ph;
++      t[0] = tsn2_mac64(t[n], c, t[0], 0, &ph);
++      uint64_t s1 = ph + t[1]; t[1] = s1;
++      uint64_t cy = s1 < ph;
+       for (uint32_t i = 2; __builtin_expect(cy != 0, 0) && i < n; i++) { t[i] += cy; cy = t[i] < cy; }
+       t[n] = cy; tn = n + (cy != 0);
+       continue;
+     }
+     uint32_t hn = tn - n, k = hn < n ? hn : n, i = 0;   // (in place: word n + i is read before word i is written)
+-    unsigned __int128 acc = 0;
+-    for (; i < k; i++) { acc += (unsigned __int128)t[n + i] * c + t[i]; t[i] = (uint64_t)acc; acc >>= 64; }
+-    for (; i < hn; i++) { acc += (unsigned __int128)t[n + i] * c; t[i] = (uint64_t)acc; acc >>= 64; }
+-    for (; i < n; i++) { acc += t[i]; t[i] = (uint64_t)acc; acc >>= 64; }
+-    t[i] = (uint64_t)acc; tn = i + 1;
++    uint64_t acc = 0;
++    for (; i < k; i++) t[i] = tsn2_mac64(t[n + i], c, t[i], acc, &acc);
++    for (; i < hn; i++) t[i] = tsn2_mac64(t[n + i], c, acc, 0, &acc);
++    for (; i < n; i++) { uint64_t s = t[i] + acc; acc = s < acc; t[i] = s; }
++    t[i] = acc; tn = i + 1;
+     while (tn > n && !t[tn - 1]) tn--;
+   }
+   for (uint32_t i = tn; i < n; i++) t[i] = 0;
+@@ -831,7 +866,7 @@
+   TSN2_BIGK_HEAD
+   if (!xn || !yn) return TSN2_BIG_ZERO;
+   if (TSN2_BIGK_ONE) {
+-    unsigned __int128 p = (unsigned __int128)xp[0] * yp[0]; uint64_t r2[2] = { (uint64_t)p, (uint64_t)(p >> 64) };
++    TsnU128 p = tsn2_u128_mul(xp[0], yp[0]); uint64_t r2[2] = { p.lo, p.hi };
+     return tsn2_big_out(tb, (const TsnBigW2 *)r2, 2, x->neg ^ y->neg);
+   }
+   uint64_t z[2 * TSN2_BIGSW];
+diff -ruN a/tsn2_bytes.h b/tsn2_bytes.h
+--- a/tsn2_bytes.h	2026-12-28 07:17:43
++++ b/tsn2_bytes.h	2026-12-28 07:17:43
+@@ -103,7 +103,11 @@
+ TSN2_FN TsnV __tsn2_bytes_init(TsnV ab_proto) { tsn2_abuf_hc = tsn2_bytes_root(tsn2_o(ab_proto), TSN2_K_ABUF); return TSN2_UNDEF; }
+ TSN2_FN TsnV __tsn2_dv_init(TsnV dv_proto) { tsn2_dv_root = tsn2_bytes_root(tsn2_o(dv_proto), TSN2_K_BYTES); return TSN2_UNDEF; }
+ 
++#if SIZE_MAX <= 0xFFFFFFFFu
++#define TSN2_BYTES_MAX ((size_t)0x3FFFFFFFu)
++#else
+ #define TSN2_BYTES_MAX ((size_t)1 << 32)   // Node's kMaxLength is 2^53-1; here one buffer stays below 4 GiB
++#endif
+ // zero: false when the caller writes all n bytes itself before the program sees them (a raw block is never read by the collector)
+ TSN2_FN TsnV tsn2_abuf_new_z(TsnHC2 *h, size_t n, bool zero) {
+   if (!h) h = tsn2_abuf_hc ? tsn2_abuf_hc : tsn2_bytes_root(tsn2_object_proto, TSN2_K_ABUF);
+@@ -364,7 +368,9 @@
+       default: break;
+     }
+   }
+-  if (__builtin_expect(ek == TSN2_EK_U8, 1)) { p[0] = (uint8_t)tsn2_toi32(d); return; }
++  if (__builtin_expect(ek == TSN2_EK_F64, 1)) { memcpy(p, &d, 8); return; }
++  if (__builtin_expect(ek == TSN2_EK_F32, 1)) { float x = (float)d; memcpy(p, &x, 4); return; }
++  if (ek == TSN2_EK_U8) { p[0] = (uint8_t)tsn2_toi32(d); return; }
+   tsn2_ek_store(p, ek, d);
+ }
+ static inline __attribute__((always_inline)) void tsn2p_ta_set_i(TsnV o, int64_t k, double x, uint32_t ek) {
+@@ -419,7 +425,9 @@
+ // ---- what may be a typed array (src/lir_opt.rs OOp::GetElemN / SetElemN / GetLen; emit_c_fast.rs) ----
+ // element i (in range) of kind ek <= TSN2_EK_F64 at p, as a number; the store converts
+ static inline __attribute__((always_inline)) double tsn2p_tald(const uint8_t *p, int64_t i, uint32_t ek) {
+-  if (__builtin_expect(ek == TSN2_EK_U8, 1)) return p[i];
++  if (__builtin_expect(ek == TSN2_EK_F64, 1)) { double x; memcpy(&x, p + i * 8, 8); return tsn2_canon(x); }
++  if (__builtin_expect(ek == TSN2_EK_F32, 1)) { float x; memcpy(&x, p + i * 4, 4); return tsn2_canon(x); }
++  if (ek == TSN2_EK_U8) return p[i];
+   switch (ek) {
+     case TSN2_EK_I8: return (int8_t)p[i];
+     case TSN2_EK_I16: { int16_t x; memcpy(&x, p + i * 2, 2); return x; }
+@@ -574,7 +582,7 @@
+       if (!tsn2_isfn(f) || !tsn2_ta_len_code || ((TsnFn2 *)tsn2_o(f))->code != tsn2_ta_len_code) break;
+       TsnPIC2 *c = *cp ? *cp : tsn2p_pic_new(cp);
+       c->e[1] = c->e[0];
+-      c->e[0] = (TsnPICE2){ h, &tsn2p_talen, tsn2_proto_epoch, 0, 0 };
++      c->e[0] = (TsnPICE2){ h, &tsn2p_talen, tsn2_proto_epoch, 0 };
+       return tsn2_num((double)tsn2_ta(o)->len);
+     }
+   TsnIC2 ic = {0}; return tsn2_get_slow(o, k, &ic);
+@@ -617,7 +625,7 @@
+       if (!ok) break;
+       TsnPIC2 *c = *cp ? *cp : tsn2p_pic_new(cp);
+       c->e[1] = c->e[0];
+-      c->e[0] = (TsnPICE2){ h, &tsn2p_blen, tsn2_proto_epoch, 0, 0 };
++      c->e[0] = (TsnPICE2){ h, &tsn2p_blen, tsn2_proto_epoch, 0 };
+       return tsn2_num((double)tsn2_ta_bytes(t));
+     }
+   TsnIC2 ic = {0}; return tsn2_get_slow(o, k, &ic);
+diff -ruN a/tsn2_census.h b/tsn2_census.h
+--- a/tsn2_census.h	2026-12-28 07:17:43
++++ b/tsn2_census.h	2026-12-28 07:17:43
+@@ -22,7 +22,7 @@
+   default: return NULL;
+   }
+ }
+-#ifdef __APPLE__
++#if defined(__APPLE__) || defined(__vita__)
+ void tsn2_census_report(void) {}
+ #else
+ #include <malloc.h>
+diff -ruN a/tsn2_closed.h b/tsn2_closed.h
+--- a/tsn2_closed.h	2026-12-28 07:17:43
++++ b/tsn2_closed.h	2026-12-28 07:17:43
+@@ -11,6 +11,11 @@
+ TSN2_VAR uint64_t tsn2_cw_hits;
+ TSN2_FN TSN2_RCOLD void tsn2_cw_report(void) { fprintf(stderr, "tsn: closed world: %llu computed-key reads yielded a built-in prototype, the global object or a defining built-in\n", (unsigned long long)tsn2_cw_hits); }
+ TSN2_FN __attribute__((noinline, cold)) void tsn2_cw_hit(TsnV k) {
++#ifdef __vita__
++  (void)k;
++  tsn2_cw_hits++;
++  return;
++#endif
+   if (!tsn2_cw_on || tsn2_sealon) return;   // (sealed: reads are allowed)
+   const char *e = getenv("TSN2_CLOSED_COUNT");
+   if (e && *e == '1') { if (!tsn2_cw_hits++) atexit(tsn2_cw_report); return; }
+@@ -29,6 +34,11 @@
+ TSN2_FN TSN2_RCOLD void tsn2_cw_greport(void) { fprintf(stderr, "tsn: closed world: %llu computed-key writes reached a built-in global object\n", (unsigned long long)tsn2_cw_ghits); }
+ TSN2_FN __attribute__((noinline, cold)) void tsn2_cw_gwrite(TsnV o, TsnV k) {
+   (void)o;
++#ifdef __vita__
++  (void)k;
++  tsn2_cw_ghits++;
++  return;
++#endif
+   if (!tsn2_cw_on || !tsn2_cw_ck) return;   // (sealed: tsn2_seal_write)
+   const char *e = getenv("TSN2_CLOSED_COUNT");
+   if (e && *e == '1') { if (!tsn2_cw_ghits++) atexit(tsn2_cw_greport); return; }
+@@ -175,6 +185,10 @@
+   return false;
+ }
+ TSN2_FN __attribute__((noinline, cold)) void tsn2_seal_write(TsnObj2 *p, TsnStr2 *k, const char *op) {
++#ifdef __vita__
++  (void)p; (void)k; (void)op;
++  return;
++#endif
+   bool lib = !tsn2_cw_on;
+   if (lib && !tsn2_seal_started) return;   // (the runtime's own setup)
+   const char *e = lib ? getenv("TSN2_SEAL_LIB") : NULL;
+diff -ruN a/tsn2_date.h b/tsn2_date.h
+--- a/tsn2_date.h	2026-12-28 07:17:43
++++ b/tsn2_date.h	2026-12-28 07:17:43
+@@ -129,16 +129,23 @@
+ }
+ // seconds local time is ahead of UTC at an instant (seconds since 1970)
+ TSN2_FN double tsn2_tz_offset_sec(double sec) {
++#ifdef __vita__
++  (void)sec; return 0;
++#else
+   tsn2_tz_check();
+   time_t t = (time_t)sec; struct tm tm;
+   if (!localtime_r(&t, &tm)) return 0;
+   return (double)tm.tm_gmtoff;
++#endif
+ }
+ // whether local time at an instant is daylight saving time in ICU's terms (same rule as rt/tsn_time.h tsn_tz_isdst_at:
+ // compare with instants within a year whose DST flag differs; the one ahead is DST; if none differ follow the C library)
+ TSN2_FN bool tsn2_isdst_at(time_t t);
+ TSN2_FN bool tsn2_tz_isdst(double sec) { tsn2_tz_check(); return tsn2_isdst_at((time_t)sec); }
+ TSN2_FN bool tsn2_isdst_at(time_t t) {
++#ifdef __vita__
++  (void)t; return false;
++#else
+   struct tm tm; if (!localtime_r(&t, &tm)) return false;
+   bool found = false; long other = 0;
+   for (int i = -24; i <= 24; i++) {
+@@ -150,6 +157,7 @@
+   }
+   if (!found) return tm.tm_isdst > 0;
+   return tm.tm_gmtoff > other;
++#endif
+ }
+ // milliseconds local time is ahead of UTC at instant t (UTC ms); instants outside the valid range ask at the boundary.
+ // The zone is fixed at first use, so what is remembered stays valid: for a span of three days its offset, when it is the same
+@@ -795,9 +803,13 @@
+ }
+ // seconds zone is ahead of UTC at an instant (seconds), and whether that is daylight saving time (tsn2_tz_isdst's rule)
+ TSN2_FN TsnV __tsn2_dtf_offset_in(TsnV zone, TsnV sec) {
++#ifdef __vita__
++  (void)zone; (void)sec; return tsn2_num(0);
++#else
+   char *sv = tsn2_dtf_enter(tsn2_tonum(zone)); time_t t = (time_t)tsn2_tonum(sec); struct tm tm;
+   double r = localtime_r(&t, &tm) ? (double)tm.tm_gmtoff : 0;
+   tsn2_dtf_leave(sv); return tsn2_num(r);
++#endif
+ }
+ TSN2_FN TsnV __tsn2_dtf_isdst_in(TsnV zone, TsnV sec) {
+   char *sv = tsn2_dtf_enter(tsn2_tonum(zone));
+diff -ruN a/tsn2_exc.h b/tsn2_exc.h
+--- a/tsn2_exc.h	2026-12-28 07:17:43
++++ b/tsn2_exc.h	2026-12-28 07:17:43
+@@ -309,8 +309,16 @@
+     if (!tsn2_isobj(v)) tsn2_bputs(&b, "(Use `node --trace-uncaught ...` to show where the exception was thrown)\n");
+     tsn2_bputs(&b, "\n");
+   }
++#ifdef __vita__
++  extern void rust_vita_log(const char *msg);
++  tsn2_bput(&b, "", 1);
++  if (b.p) rust_vita_log(b.p);
++  free(b.p);
++  return;
++#else
+   fwrite(b.p, 1, b.n, stderr); fflush(stderr); free(b.p);
+   exit(code);
++#endif
+ }
+ 
+ // ---- data-driven dynamic module-graph evaluation (src/hir_meta.rs eval_graph; docs/REPORT-v2size.md §11) ----
+diff -ruN a/tsn2_gc.h b/tsn2_gc.h
+--- a/tsn2_gc.h	2026-12-28 07:17:43
++++ b/tsn2_gc.h	2026-12-28 07:17:43
+@@ -50,7 +50,9 @@
+ // epoch value and sweeps the whole heap, coalescing free neighbours.
+ #ifndef TSN2_GC_H
+ #define TSN2_GC_H
++#ifndef __vita__
+ #include <sys/mman.h>
++#endif
+ #include <time.h>
+ 
+ // TSN2_GK_CONS: a runtime struct mixing values, raw block pointers and raw numbers (generator frames, timers): words tagged
+@@ -97,7 +99,11 @@
+ #define TSN2_CARD_SHIFT 7
+ #endif
+ #define TSN2_CARD_BYTES ((size_t)1 << TSN2_CARD_SHIFT)
++#ifdef __vita__
++#define TSN2_HEAP_RESERVE (48u << 20)
++#else
+ #define TSN2_HEAP_RESERVE (16ull << 30)
++#endif
+ #define TSN2_NBUCKET 128             // exact free lists for blocks of 1..127 granules (8 bytes, header included)
+ #define TSN2_NBIN 128                // larger ones: lists by size, four per power of two (tsn2_bin)
+ #define TSN2_LARGE_BYTES (32u << 10) // larger blocks get a block of their own (not bumped through a hole)
+@@ -107,7 +113,11 @@
+ // Dedicated nursery (Bartlett mostly-copying): page-tiled contiguous region separate from [lo, hi)
+ #define TSN2_NPAGE_SHIFT 12
+ #define TSN2_NPAGE_BYTES ((size_t)1 << TSN2_NPAGE_SHIFT)   // 4 KiB nursery page granularity
++#ifdef __vita__
++#define TSN2_NURSERY_DEF_RESERVE (8u << 20)
++#else
+ #define TSN2_NURSERY_DEF_RESERVE (512ull << 20)            // 512 MiB virtual nursery reservation (MAP_NORESERVE)
++#endif
+ #define TSN2_NCHUNK_BYTES (32u << 10)                      // 32 KiB start-bit stride within nursery bump runs
+ #define TSN2_PROMO_GRANULES 8192                           // 64 KiB dense sequential promotion chunks in old space
+ 
+diff -ruN a/tsn2_gc_impl.h b/tsn2_gc_impl.h
+--- a/tsn2_gc_impl.h	2026-12-28 07:17:43
++++ b/tsn2_gc_impl.h	2026-12-28 07:17:43
+@@ -17,7 +17,16 @@
+ //   TSN2_GC=0          never collect (allocation only)
+ #ifndef TSN2_GC_IMPL_H
+ #define TSN2_GC_IMPL_H
++#ifdef __vita__
++#include <malloc.h>
++#include <setjmp.h>
++#include <unistd.h>
++extern char __data_start[] __attribute__((weak));
++extern char __bss_end__[] __attribute__((weak));
++extern char _end[] __attribute__((weak));
++#else
+ #include <sys/resource.h>
++#endif
+ #ifdef __APPLE__
+ #include <mach-o/getsect.h>
+ #include <mach-o/ldsyms.h>
+@@ -40,6 +49,12 @@
+ TSN2_FN uint64_t tsn2_gc_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec; }
+ 
+ TSN2_FN void *tsn2_gc_map(size_t n) {
++#ifdef __vita__
++  void *p = memalign(4096, n);
++  if (!p) tsn2_gc_die("cannot reserve the heap");
++  memset(p, 0, n);
++  return p;
++#else
+ #ifndef MAP_ANONYMOUS
+ #define MAP_ANONYMOUS MAP_ANON
+ #endif
+@@ -49,6 +64,7 @@
+   void *p = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+   if (p == MAP_FAILED) tsn2_gc_die("cannot reserve the heap");
+   return p;
++#endif
+ }
+ // a size from the environment: bytes, or with a K / M / G suffix (KB, MiB, ... too: TSN2_GC_NURSERY=256MB is 256 MiB, not 256 bytes)
+ TSN2_FN size_t tsn2_gc_envsize(const char *n, size_t def) {
+@@ -905,7 +921,20 @@
+   }
+   case TSN2_GK_CONS: {   // (a value's block needs no search)
+     TsnV *s = (TsnV *)p;
+-    for (uint32_t i = 0; i < h->words; i++) { if (s[i] >> 48) tsn2_visit_v(&s[i]); else tsn2_gc_conservative(s[i]); }
++    for (uint32_t i = 0; i < h->words; i++) {
++#if UINTPTR_MAX == 0xFFFFFFFFu
++      uint64_t w = s[i], t = w >> 48;
++      if (t >= TSN2_SPECIAL && t <= TSN2_SYM && (((w >> 32) & 0xFFFFu) == 0)) {
++        tsn2_visit_v(&s[i]);
++      } else {
++        uint32_t lo32 = (uint32_t)w, hi32 = (uint32_t)(w >> 32);
++        if (lo32) tsn2_gc_conservative((uint64_t)lo32);
++        if (hi32) tsn2_gc_conservative((uint64_t)hi32);
++      }
++#else
++      if (s[i] >> 48) tsn2_visit_v(&s[i]); else tsn2_gc_conservative(s[i]);
++#endif
++    }
+     return;
+   }
+   case TSN2_GK_REFS: {
+@@ -986,18 +1015,44 @@
+ }
+ TSN2_FN void tsn2_scan_range(const char *a, const char *b) {
+   uintptr_t nlo = (uintptr_t)tsn2_gc.nlo, nn = tsn2_gc.nlo ? (uintptr_t)(tsn2_gc.nhi - tsn2_gc.nlo) : 0;
++  uintptr_t lo = (uintptr_t)tsn2_gc.lo, n = (uintptr_t)(tsn2_gc.hi - tsn2_gc.lo);
++#if UINTPTR_MAX == 0xFFFFFFFFu
++  uintptr_t p = ((uintptr_t)a + 3) & ~(uintptr_t)3;
++  uintptr_t e = (uintptr_t)b & ~(uintptr_t)3;
++  bool young_only = (tsn2_gc.phase == 1 && !tsn2_gc.nyoung && nn);
++  for (; p < e; p += 4) {
++    uint32_t w32 = *(const uint32_t *)p;
++    if (young_only) {
++      if (w32 - nlo < nn) tsn2_gc_conservative_ex((uint64_t)w32, TSN2_M_TPIN);
++    } else if ((w32 - lo < n) || (nn && (w32 - nlo < nn))) {
++      tsn2_gc_conservative_ex((uint64_t)w32, TSN2_M_TPIN);
++    }
++    if ((p & 7) == 0 && p + 8 <= e) {
++      uint64_t w64 = *(const uint64_t *)p;
++      uint64_t t = w64 >> 48;
++      if (t - TSN2_BIG <= 3) {
++        uintptr_t pa = (uintptr_t)(w64 & TSN2_PTRMASK);
++        if (young_only) {
++          if (pa - nlo < nn) tsn2_gc_conservative_ex(w64, TSN2_M_TPIN);
++        } else if ((pa - lo < n) || (nn && (pa - nlo < nn))) {
++          tsn2_gc_conservative_ex(w64, TSN2_M_TPIN);
++        }
++      }
++    }
++  }
++#else
+   const uint64_t *p = (const uint64_t *)(((uintptr_t)a + 7) & ~(uintptr_t)7);
+   const uint64_t *e = (const uint64_t *)((uintptr_t)b & ~(uintptr_t)7);
+   if (tsn2_gc.phase == 1 && !tsn2_gc.nyoung && nn) {
+     for (; p < e; p++) if (__builtin_expect(tsn2_gc_maybe(*p, nlo, nn), 0)) tsn2_gc_conservative_ex(*p, TSN2_M_TPIN);
+     return;
+   }
+-  uintptr_t lo = (uintptr_t)tsn2_gc.lo, n = (uintptr_t)(tsn2_gc.hi - tsn2_gc.lo);
+   if (nn) {
+     for (; p < e; p++) if (__builtin_expect(tsn2_gc_maybe2(*p, lo, n, nlo, nn), 0)) tsn2_gc_conservative_ex(*p, TSN2_M_TPIN);
+   } else {
+     for (; p < e; p++) if (__builtin_expect(tsn2_gc_maybe(*p, lo, n), 0)) tsn2_gc_conservative_ex(*p, TSN2_M_TPIN);
+   }
++#endif
+ }
+ TSN2_SEC_BOUNDS(char, tsn2_ic);
+ TSN2_SEC_BOUNDS(char, tsn2_pics);
+@@ -1019,6 +1074,11 @@
+   enum { NC = 8 };
+   const char *cut[NC][2] = { { (const char *)&tsn2_gc, (const char *)&tsn2_gc + sizeof tsn2_gc }, { __start_tsn2_ic, __stop_tsn2_ic }, { __start_tsn2_pics, __stop_tsn2_pics },
+                              { tsn2_sx_ptab0, tsn2_sx_ptab1 }, { tsn2_sx_fns0, tsn2_sx_fns1 }, { tsn2_sx_fnstr0, tsn2_sx_fnstr1 }, { tsn2_sx_src0, tsn2_sx_src1 }, { tsn2_sx_srcz0, tsn2_sx_srcz1 } };
++#elif defined(__vita__) && !defined(__linux__)
++  // On PS Vita (.velf/.self), vita-elf-create drops relocations for symbols at exact segment end (vaddr + memsz),
++  // such as _end / __stop_tsn2_ic. Scanning [__data_start, __bss_end__) stays strictly inside RW Segment 1 and skips tsn2_ic.
++  enum { NC = 1 };
++  const char *cut[NC][2] = { { (const char *)&tsn2_gc, (const char *)&tsn2_gc + sizeof tsn2_gc } };
+ #else
+   enum { NC = 7 };
+   const char *cut[NC][2] = { { (const char *)&tsn2_gc, (const char *)&tsn2_gc + sizeof tsn2_gc }, { __start_tsn2_ic, __stop_tsn2_ic }, { __start_tsn2_pics, __stop_tsn2_pics },
+@@ -1051,6 +1111,9 @@
+   unsigned long dsz = 0;
+   const char *dd = (const char *)getsegmentdata(&_mh_execute_header, "__DATA_DIRTY", &dsz);
+   if (dd && dsz) tsn2_scan_statics_span(dd, dd + dsz);
++#elif defined(__vita__) && !defined(__linux__)
++  if (!__data_start || !__bss_end__) return;
++  tsn2_scan_statics_span(__data_start, __bss_end__);
+ #else
+   if (!__data_start || !_end) return;
+   tsn2_scan_statics_span(__data_start, _end);
+@@ -1059,6 +1122,12 @@
+ }
+ // the machine stack from this frame up to main's (the caller spilled the callee-saved registers into its frame)
+ TSN2_FN __attribute__((noinline)) void tsn2_scan_stack(void) {
++#if UINTPTR_MAX == 0xFFFFFFFFu
++  jmp_buf jb;
++  setjmp(jb);
++  uintptr_t a = ((uintptr_t)&jb) & ~(uintptr_t)3, b = (uintptr_t)tsn2_gc.stack_base;
++  if (a < b) tsn2_scan_range((const char *)a, (const char *)b);
++#else
+   uintptr_t a = ((uintptr_t)__builtin_frame_address(0)) & ~(uintptr_t)7, b = (uintptr_t)tsn2_gc.stack_base;
+   uintptr_t lo = (uintptr_t)tsn2_gc.lo, n = (uintptr_t)(tsn2_gc.hi - tsn2_gc.lo);
+   uintptr_t nlo = (uintptr_t)tsn2_gc.nlo, nn = tsn2_gc.nlo ? (uintptr_t)(tsn2_gc.nhi - tsn2_gc.nlo) : 0;
+@@ -1069,6 +1138,7 @@
+   } else {
+     for (; a < b; a += 8) { uint64_t w = *(volatile uint64_t *)a; if (tsn2_gc_maybe(w, lo, n)) tsn2_gc_conservative_ex(w, TSN2_M_TPIN); }
+   }
++#endif
+ }
+ // hidden classes (malloc'd, never collected): their prototypes, and the key each class added (a class's other keys are
+ // its ancestors' added keys: every key string a class uses stays alive)
+@@ -1130,7 +1200,18 @@
+     }
+   }
+   for (uint32_t i = 0; i < nw; i++) {
+-    if (!(w[i] >> 48)) { if (mark_live) tsn2_gc_conservative(w[i]); else tsn2_gc_pin_only(w[i]); }
++#if UINTPTR_MAX == 0xFFFFFFFFu
++    uint64_t t = w[i] >> 48;
++    if (!(t >= TSN2_SPECIAL && t <= TSN2_SYM && (((w[i] >> 32) & 0xFFFFu) == 0))) {
++      uint32_t lo32 = (uint32_t)w[i], hi32 = (uint32_t)(w[i] >> 32);
++      if (lo32) { if (mark_live) tsn2_gc_conservative((uint64_t)lo32); else tsn2_gc_pin_only((uint64_t)lo32); }
++      if (hi32) { if (mark_live) tsn2_gc_conservative((uint64_t)hi32); else tsn2_gc_pin_only((uint64_t)hi32); }
++    }
++#else
++    if (!(w[i] >> 48)) {
++      if (mark_live) tsn2_gc_conservative(w[i]); else tsn2_gc_pin_only(w[i]);
++    }
++#endif
+   }
+ }
+ TSN2_FN void tsn2_visit_exact_roots(void) {
+@@ -1175,7 +1256,7 @@
+   }
+ }
+ // old-to-young edges: the old blocks overlapping dirty cards (value arrays: the slots inside the card). Clears the cards.
+-typedef uint64_t __attribute__((may_alias)) TsnWord2;
++typedef uintptr_t __attribute__((may_alias)) TsnWord2;
+ #include "tsn2_gchist.h"
+ TSN2_FN void tsn2_run_sort(TsnWord2 *v, size_t n, size_t w);
+ // Gather dirty old-space cards once (clearing them); in Phase 1 pin conservative targets of old CONS/GEN blocks on them.
+@@ -1260,7 +1341,10 @@
+ }
+ // return the pages strictly inside [a, b) to the system (they read back as zero on Linux), when they are at least `min` bytes
+ TSN2_FN void tsn2_gc_release_min(char *a, char *b, size_t min) {
+-#ifdef __APPLE__
++#ifdef __vita__
++  uintptr_t pa = ((uintptr_t)a + 4095) & ~(uintptr_t)4095, pb = (uintptr_t)b & ~(uintptr_t)4095;
++  if (pb > pa && pb - pa >= min) { memset((void *)pa, 0, pb - pa); TSN2_CNT(11, pb - pa); TSN2_CNT(4, 1); }
++#elif defined(__APPLE__)
+   uintptr_t pg = (uintptr_t)sysconf(_SC_PAGESIZE);
+   if (pg < 4096) pg = 16384;
+   uintptr_t pa = ((uintptr_t)a + pg - 1) & ~(pg - 1), pb = (uintptr_t)b & ~(pg - 1);
+@@ -1308,7 +1392,7 @@
+   if (m >= n) return m;
+   if (v[m * w] >= v[i * w]) { while (m < n && v[m * w] >= v[(m - 1) * w]) m++; return m; }
+   while (m < n && v[m * w] < v[(m - 1) * w]) m++;
+-  for (size_t a = i, b = m - 1; a < b; a++, b--) for (size_t x = 0; x < w; x++) { uint64_t t = v[a * w + x]; v[a * w + x] = v[b * w + x]; v[b * w + x] = t; }
++  for (size_t a = i, b = m - 1; a < b; a++, b--) for (size_t x = 0; x < w; x++) { TsnWord2 t = v[a * w + x]; v[a * w + x] = v[b * w + x]; v[b * w + x] = t; }
+   return m;
+ }
+ TSN2_FN void tsn2_run_sort(TsnWord2 *v, size_t n, size_t w) {
+@@ -1317,7 +1401,7 @@
+   for (;;) {
+     size_t i = 0, m = tsn2_run_end(src, n, w, 0);
+     if (m >= n) break;
+-    if (!buf) { buf = (TsnWord2 *)malloc(n * w * 8); if (!buf) tsn2_oom(); }
++    if (!buf) { buf = (TsnWord2 *)malloc(n * w * sizeof(TsnWord2)); if (!buf) tsn2_oom(); }
+     dst = src == v ? buf : v;
+     for (;;) {
+       size_t j = m < n ? tsn2_run_end(src, n, w, m) : m, a = i, b = m, o = i;
+@@ -1326,14 +1410,14 @@
+         else { for (size_t x = 0; x < w; x++) dst[o * w + x] = src[b * w + x]; b++; }
+         o++;
+       }
+-      if (a < m) memcpy(dst + o * w, src + a * w, (m - a) * w * 8);
+-      else if (b < j) memcpy(dst + o * w, src + b * w, (j - b) * w * 8);
++      if (a < m) memcpy(dst + o * w, src + a * w, (m - a) * w * sizeof(TsnWord2));
++      else if (b < j) memcpy(dst + o * w, src + b * w, (j - b) * w * sizeof(TsnWord2));
+       if (j >= n) break;
+       i = j; m = tsn2_run_end(src, n, w, i);
+     }
+     src = dst;
+   }
+-  if (src != v) memcpy(v, src, n * w * 8);
++  if (src != v) memcpy(v, src, n * w * sizeof(TsnWord2));
+   free(buf);
+ }
+ // mark (1) / unmark (0) the pages of the young ranges in ymap
+@@ -2148,10 +2232,13 @@
+           (tsn2_gc.alloc_bytes + pending + 0.0) / 1048576, tsn2_gc.freed_minor / 1048576.0, tsn2_gc.peak / 1048576.0,
+           (unsigned long long)tsn2_gc.stack_hits, (unsigned long long)tsn2_gc.n_cards, (unsigned long long)tsn2_gc.n_walk,
+           (unsigned long long)tsn2_gc.n_promoted, (unsigned long long)tsn2_gc.n_pinned_evac, tsn2_gc.npinned_pages);
++#ifdef __vita__
++  fprintf(stderr, "gc: conservative .data/.bss scan %.1f ms\n", tsn2_ns_statics / 1e6);
++#elif defined(__APPLE__)
+   struct rusage ru; getrusage(RUSAGE_SELF, &ru);
+-#ifdef __APPLE__
+   fprintf(stderr, "gc: page faults %ld; conservative .data/.bss scan %.1f ms (%.1f MB)\n", ru.ru_minflt, tsn2_ns_statics / 1e6, (double)tsn2_statics_bytes() / 1e6);
+ #else
++  struct rusage ru; getrusage(RUSAGE_SELF, &ru);
+   fprintf(stderr, "gc: page faults %ld; conservative .data/.bss scan %.1f ms (%.1f MB)\n", ru.ru_minflt, tsn2_ns_statics / 1e6, (double)(_end - __data_start) / 1e6);
+ #endif
+   double run = (tsn2_gc_ns() - tsn2_gc.ns_start) / 1e6, gc = (tsn2_gc.ns_minor + tsn2_gc.ns_major) / 1e6;
+diff -ruN a/tsn2_integ.h b/tsn2_integ.h
+--- a/tsn2_integ.h	2026-12-28 07:17:43
++++ b/tsn2_integ.h	2026-12-28 07:17:43
+@@ -51,7 +51,7 @@
+ // A hash table, as classes are never freed and the list only grows.
+ TSN2_VAR TsnHC2 **tsn2_proots; TSN2_VAR uint32_t tsn2_nproots; TSN2_VAR uint32_t tsn2_cproots;   // (capacity: a power of 2)
+ TSN2_FN uint32_t tsn2_proot_at(uint32_t cap, uint32_t kind, TsnObj2 *p, uint32_t ek) {
+-  uint32_t i = (uint32_t)((((uintptr_t)p >> 3) ^ (uintptr_t)cap << 40 ^ (uintptr_t)kind << 48 ^ (uintptr_t)ek << 60) * 0x9E3779B97F4A7C15ull >> 32) & (tsn2_cproots - 1);
++  uint32_t i = (uint32_t)((((uint64_t)(uintptr_t)p >> 3) ^ ((uint64_t)cap << 40) ^ ((uint64_t)kind << 48) ^ ((uint64_t)ek << 60)) * 0x9E3779B97F4A7C15ull >> 32) & (tsn2_cproots - 1);
+   for (;; i = (i + 1) & (tsn2_cproots - 1)) { TsnHC2 *r = tsn2_proots[i]; if (!r || (r->proto == p && r->cap == cap && r->kind == kind && r->ekind == ek)) return i; }
+ }
+ TSN2_FN TsnHC2 *tsn2_hc_proot_ek(uint32_t cap, uint32_t kind, TsnObj2 *p, uint32_t ek) {
+diff -ruN a/tsn2_lib.h b/tsn2_lib.h
+--- a/tsn2_lib.h	2026-12-28 07:17:43
++++ b/tsn2_lib.h	2026-12-28 07:17:43
+@@ -556,10 +556,10 @@
+   if (f > 18 || e > 10) return 0;
+   char d[40]; size_t n = 0, o = 0;
+   if (x == 0) { m = 0; e = 0; }
+-  if (e < -116) return 0;
++  if (e < -59) return 0;
+   unsigned s = e < 0 ? (unsigned)-e : 0;
+-  in = e >= 0 ? m << e : s < 64 ? m >> s : 0;
+-  unsigned __int128 one = (unsigned __int128)1 << s, r = s ? (unsigned __int128)m & (one - 1) : 0;   // the fraction, in 2^-s: below 2^116
++  in = e >= 0 ? m << e : m >> s;
++  uint64_t one = s ? (1ull << s) : 1ull, r = s ? (m & (one - 1)) : 0;
+   for (unsigned i = 0; i < f; i++) { r *= 10; d[n++] = (char)('0' + (int)(r >> s)); r &= one - 1; }
+   if (s && r >= one >> 1) {
+     size_t i = n;
+diff -ruN a/tsn2_loop.h b/tsn2_loop.h
+--- a/tsn2_loop.h	2026-12-28 07:17:43
++++ b/tsn2_loop.h	2026-12-28 07:17:43
+@@ -38,6 +38,9 @@
+ #include <signal.h>
+ #include <time.h>
+ #include <unistd.h>
++#ifdef __vita__
++#include <sys/types.h>
++#else
+ #ifdef __APPLE__
+ #include <sys/event.h>
+ #else
+@@ -46,6 +49,7 @@
+ #endif
+ #include <sys/types.h>
+ #include <sys/wait.h>
++#endif
+ 
+ enum { TSN2_IO_R = 1, TSN2_IO_W = 2, TSN2_IO_ERR = 4 };
+ typedef void (*TsnIoCb2)(void *ud, int fd, int events);
+@@ -77,7 +81,7 @@
+ TSN2_FN void tsn2_ticks_and_rejections(void);
+ TSN2_FN void tsn2_after_cb(void) { tsn2_job_done(); tsn2_ticks_and_rejections(); }
+ 
+-#ifndef __APPLE__
++#if !defined(__APPLE__) && !defined(__vita__)
+ TSN2_FN uint32_t tsn2_ep_events(int ev) { return (ev & TSN2_IO_R ? EPOLLIN | EPOLLRDHUP : 0) | (ev & TSN2_IO_W ? EPOLLOUT : 0); }
+ #endif
+ 
+@@ -89,7 +93,11 @@
+   for (TsnClose2 *c = tsn2_closes; c; c = c->next) tsn2_visit_v(&c->actx);
+ }
+ TSN2_FNS void tsn2_loop_roots(void) { static bool on; if (!on) { on = true; tsn2_gc_tracer(tsn2_loop_trace, NULL); } }
+-#ifdef __APPLE__
++#ifdef __vita__
++TSN2_FN int tsn2_io_watch(int fd, int events, TsnIoCb2 cb, void *ud, TsnV keep) { (void)fd; (void)events; (void)cb; (void)ud; (void)keep; errno = ENOSYS; return -1; }
++TSN2_FN void tsn2_io_modify(int h, int events) { (void)h; (void)events; }
++TSN2_FN void tsn2_io_unwatch(int h) { (void)h; }
++#elif defined(__APPLE__)
+ TSN2_FN int tsn2_kq_wait(struct kevent *ev, int max, int ms) {
+   struct timespec ts, *tsp = NULL;
+   if (ms >= 0) { ts.tv_sec = ms / 1000; ts.tv_nsec = (long)(ms % 1000) * 1000000L; tsp = &ts; }
+@@ -190,6 +198,11 @@
+ }
+ 
+ // ---- children ----
++#ifdef __vita__
++TSN2_FN int tsn2_child_watch(pid_t pid, TsnChildCb2 cb, void *ud, TsnV keep) { (void)pid; (void)cb; (void)ud; (void)keep; errno = ENOSYS; return -1; }
++TSN2_FN void tsn2_child_unwatch(int h) { (void)h; }
++TSN2_FN void tsn2_child_ref(int h, bool ref) { (void)h; (void)ref; }
++#else
+ TSN2_FN void tsn2_child_done(int h, int wstatus) {
+   TsnChild2 *c = &tsn2_ch[h];
+   if (c->io >= 0) tsn2_io_unwatch(c->io);
+@@ -250,6 +263,7 @@
+   TsnChild2 *c = &tsn2_ch[h]; if (!c->live || c->ref == ref) return;
+   c->ref = ref; tsn2_chlive += ref ? 1 : -1;
+ }
++#endif
+ 
+ // ---- the loop's view ----
+ TSN2_FN bool tsn2_loop_ext_alive(void) { return tsn2_wref > 0 || tsn2_chlive > 0 || tsn2_closes; }
+@@ -288,13 +302,17 @@
+ }
+ TSN2_FN TsnV __tsn2_loop_idle_ms(void) { return tsn2_num((double)tsn2_loop_idle_ns / 1e6); }
+ 
+-#ifdef __APPLE__
++#ifdef __vita__
++typedef struct { uint32_t dummy; } TsnPollEvent2;
++#elif defined(__APPLE__)
+ typedef struct kevent TsnPollEvent2;
+ #else
+ typedef struct epoll_event TsnPollEvent2;
+ #endif
+ TSN2_FN int tsn2_poll_wait(TsnPollEvent2 *ev, int ms) {
+-#ifdef __APPLE__
++#ifdef __vita__
++  (void)ev; (void)ms; return 0;
++#elif defined(__APPLE__)
+   return tsn2_kq_wait(ev, 64, ms);
+ #else
+   return epoll_wait(tsn2_epfd, ev, 64, ms);
+@@ -315,9 +333,13 @@
+   if (tsn2_epfd < 0 || (!tsn2_wref && !tsn2_chlive && timeout_ms < 0)) {  // unref'd watchers (signals) still fire while timers wait
+     if (timeout_ms > 0) {
+       if (tsn2_on) tsn2_flush();
+-      struct timespec ts = { (time_t)(timeout_ms / 1000), (long)(fmod(timeout_ms, 1000) * 1e6) };
+       uint64_t start = tsn2_loop_ns();
++#ifdef __vita__
++      usleep((useconds_t)(timeout_ms * 1000.0));
++#else
++      struct timespec ts = { (time_t)(timeout_ms / 1000), (long)(fmod(timeout_ms, 1000) * 1e6) };
+       nanosleep(&ts, NULL);
++#endif
+       tsn2_loop_idle_ns += tsn2_loop_ns() - start;
+     }
+     return;
+@@ -346,7 +368,9 @@
+     tsn2_poll_wall_ms = mono + tsn2_wall_off_ms;
+     tsn2_in_poll = true;
+   }
+-#ifdef __APPLE__
++#ifdef __vita__
++  (void)n;
++#elif defined(__APPLE__)
+   for (int i = 0; i < n; i++) {
+     uint64_t u = (uint64_t)(uintptr_t)ev[i].udata;
+     int h = (int)(uint32_t)u; uint32_t gen = (uint32_t)(u >> 32);
+diff -ruN a/tsn2_obj.h b/tsn2_obj.h
+--- a/tsn2_obj.h	2026-12-28 07:17:43
++++ b/tsn2_obj.h	2026-12-28 07:17:43
+@@ -743,11 +743,30 @@
+   return tsn2_ov((TsnObj2 *)f);
+ }
+ TSN2_FN TsnV tsn2_closure_v(TsnCode2 code, const char *name, uint32_t n, const TsnV *vals) { return tsn2_closure_cv(code, NULL, name, n, vals); }
++TSN2_FN TsnV tsn2_closure_mixed(TsnCode2 code, const char *name, uint32_t n, const TsnV *env_words, uint32_t vmask) {
++  TsnFn2 *f = (TsnFn2 *)tsn2_alloc(TSN2_GK_OBJ, sizeof(TsnFn2) + sizeof(TsnV) * n);
++  f->hc = tsn2_hc_fnroot(); f->code = code; f->name = name; f->nenv = n;
++  f->construct = NULL; f->flags = 0; f->inst_cap = 0; f->inst_hc = NULL; f->vmask = vmask;
++  for (uint32_t i = 0; i < n; i++) f->env[i] = env_words[i];
++  return tsn2_ov((TsnObj2 *)f);
++}
+ // a function object of generated code. w, TSN2_FNWORD(capacity hint, ln): ln has the length (tsn2_fnlen.h), bit 16: sloppy, bit 17: a
+ // generator, bit 25: an async function (hir_args.rs fn_word). An async / generator / async generator function's [[Prototype]]
+ // is %AsyncFunction.prototype% / %GeneratorFunction.prototype% / %AsyncGeneratorFunction.prototype% (tsn2_fnkind_hc). May collect.
+ TSN2_FN TsnHC2 *tsn2_fnkind_hc(uint32_t flags);   // tsn2_iter_lib.h
+ #define TSN2_FNWORD(cap, ln) ((uint32_t)((cap) > 64 ? 64 : (cap)) << 18 | (uint32_t)(ln))
++#if UINTPTR_MAX == 0xFFFFFFFFu
++TSN2_FN TsnV tsn2_closure_u(TsnCode2 code, TsnCtor2 ctor, uint32_t w, const char *name, uint32_t n, const TsnV *cells) {
++  TsnFn2 *fn = (TsnFn2 *)tsn2_alloc(TSN2_GK_OBJ, sizeof(TsnFn2) + sizeof(TsnV) * n);
++  fn->hc = tsn2_hc_fnroot(); fn->code = code; fn->name = name; fn->nenv = n;
++  fn->construct = ctor; fn->inst_cap = w >> 18 & 127; fn->inst_hc = NULL; fn->vmask = 0;
++  for (uint32_t i = 0; i < n; i++) fn->env[i] = cells[i];
++  static const uint8_t kinds[4] = { 0, TSN2_FN_SLOPPY, TSN2_FN_GEN, TSN2_FN_GEN | TSN2_FN_AGEN };
++  fn->flags = TSN2_FN_USER | kinds[w >> 16 & 3] | (w >> 25 & 1 ? TSN2_FN_ASYNC : 0) | w << 16;
++  if (fn->flags & (TSN2_FN_GEN | TSN2_FN_ASYNC)) fn->hc = tsn2_fnkind_hc(fn->flags);
++  return tsn2_ov((TsnObj2 *)fn);
++}
++#else
+ TSN2_FN TsnV tsn2_closure_u(TsnCode2 code, TsnCtor2 ctor, uint32_t w, const char *name, uint32_t n, TsnV *const *cells) {
+   TsnV f = tsn2_closure_c(code, ctor, w >> 18 & 127, name, n, cells);
+   // bits 16-17 of w: 1 an ordinary function of sloppy code, 2 a generator, 3 an async generator (src/hir_args.rs fn_word)
+@@ -757,6 +776,7 @@
+   if (fn->flags & (TSN2_FN_GEN | TSN2_FN_ASYNC)) fn->hc = tsn2_fnkind_hc(fn->flags);
+   return f;
+ }
++#endif
+ // the function object of a function without captures, cached in *slot (a registered root)
+ TSN2_FN TsnV tsn2_funcobj(TsnFn2 **slot, TsnCode2 code, TsnCtor2 ctor, uint32_t w, const char *name) {
+   if (!*slot) *slot = (TsnFn2 *)tsn2_o(tsn2_closure_u(code, ctor, w, name, 0, NULL));
+diff -ruN a/tsn2_pack.h b/tsn2_pack.h
+--- a/tsn2_pack.h	2026-12-28 07:17:43
++++ b/tsn2_pack.h	2026-12-28 07:17:43
+@@ -157,7 +157,7 @@
+ }
+ 
+ // ---- the packed sections ----
+-#if TSN2_RT_UNIT && !defined(__APPLE__)
++#if TSN2_RT_UNIT && !defined(__APPLE__) && !defined(__vita__)
+ #include <elf.h>
+ #include <fcntl.h>
+ #include <sys/mman.h>
+@@ -167,7 +167,7 @@
+ // the part that starts at `start` (a packed section's __start_ symbol), once; a reader calls it before it reads the section
+ TSN2_VAR const void *tsn2_unpacked[16];
+ TSN2_FN void tsn2_unpack(const void *start) {
+-#if TSN2_RT_UNIT && !defined(__APPLE__)
++#if TSN2_RT_UNIT && !defined(__APPLE__) && !defined(__vita__)
+   if (!start) return;
+   for (int i = 0; i < 16; i++) { if (tsn2_unpacked[i] == start) return; if (!tsn2_unpacked[i]) { tsn2_unpacked[i] = start; break; } }
+   int fd = open("/proc/self/exe", O_RDONLY | O_CLOEXEC);
+diff -ruN a/tsn2_stack.h b/tsn2_stack.h
+--- a/tsn2_stack.h	2026-12-28 07:17:43
++++ b/tsn2_stack.h	2026-12-28 07:17:43
+@@ -24,6 +24,11 @@
+ #ifndef TSN2_STACK_H
+ #define TSN2_STACK_H
+ #include <unwind.h>
++#ifdef __vita__
++#include <fcntl.h>
++#include <unistd.h>
++#include <sys/stat.h>
++#else
+ #ifdef __APPLE__
+ #include <mach-o/dyld.h>
+ #include <mach-o/loader.h>
+@@ -35,6 +40,7 @@
+ #include <unistd.h>
+ #include <sys/mman.h>
+ #include <sys/stat.h>
++#endif
+ #include "tsn2_unwind.h"
+ #include "tsn2_pcloc.h"
+ 
+@@ -457,6 +463,12 @@
+     if (tsn2_dw.nrow) qsort(tsn2_dw.row, tsn2_dw.nrow, sizeof(TsnRow2), tsn2_dw_rowcmp);
+   }
+   tsn2_dw.ok = true;
++}
++#elif defined(__vita__)
++TSN2_FN void tsn2_dw_load(void) {
++  tsn2_dw.loaded = true;
++  if (!tsn2_fns_loaded) tsn2_fns_load();
++  if (!tsn2_pt.loaded) tsn2_pt_load();
+ }
+ #else
+ // an ELF file mapped read-only (NULL: not one)
+diff -ruN a/tsn2_str.h b/tsn2_str.h
+--- a/tsn2_str.h	2026-12-28 07:17:43
++++ b/tsn2_str.h	2026-12-28 07:17:43
+@@ -38,8 +38,14 @@
+ #include "tsn2_simd.h"   // wide scans (UTF-8 length, search), AVX2 chosen at run time
+ 
+ TSN2_FN void tsn2_flush(void);   // tsn2.h: the stdout buffer
++#ifdef __vita__
++extern void rust_vita_log(const char *msg);
++TSN2_FN void tsn2_oom(void) { rust_vita_log("tsn: out of memory"); exit(134); }
++TSN2_FN void tsn2_fatal(const char *msg) { tsn2_flush(); if (msg) rust_vita_log(msg); }
++#else
+ TSN2_FN void tsn2_oom(void) { fputs("tsn: out of memory\n", stderr); exit(134); }
+ TSN2_FN void tsn2_fatal(const char *msg) { tsn2_flush(); fprintf(stderr, "%s\n", msg); exit(1); }
++#endif
+ // An operation v2 does not implement yet, never a wrong result:
+ //  tsn2_unsup: a built-in the program called: a catchable Error with the code ERR_TSN_UNSUPPORTED is pending (returns
+ //    undefined), and nothing on stderr — a caught refusal stays silent; TSN_TRACE_UNSUPPORTED=1 (or
+@@ -48,7 +54,11 @@
+ TSN2_FN TsnV tsn2_unsup(const char *what);
+ // TSN_V2_UNSUPPORTED_STACK=1: a refusal also prints the JavaScript stack where it happened (tsn2_err.h sets the hook)
+ TSN2_VAR void (*tsn2_unsupported_hook)(void) TSN2_I(= NULL);
++#ifdef __vita__
++TSN2_FN void tsn2_unsupported(const char *what) { char m[192]; snprintf(m, sizeof m, "tsn-unsupported: %s", what ? what : "?"); rust_vita_log(m); }
++#else
+ TSN2_FN void tsn2_unsupported(const char *what) { tsn2_flush(); fprintf(stderr, "v2: %s not supported yet\n", what); if (tsn2_unsupported_hook) tsn2_unsupported_hook(); exit(70); }
++#endif
+ 
+ TSN2_FN TsnStr2 *tsn2_salloc1(size_t n) {
+   if (n > (1u << 29) - 24) tsn2_fatal("RangeError: Invalid string length");
+diff -ruN a/tsn_dtoa.h b/tsn_dtoa.h
+--- a/tsn_dtoa.h	2026-12-28 07:17:43
++++ b/tsn_dtoa.h	2026-12-28 07:17:43
+@@ -347,9 +347,26 @@
+ static inline bool tsn_d2s_mulpow5(uint64_t v, uint32_t p) { return tsn_d2s_pow5factor(v) >= p; }
+ static inline bool tsn_d2s_mulpow2(uint64_t v, uint32_t p) { return (v & ((1ull << p) - 1)) == 0; }
+ // The result of m × mul (128 bits) shifted right by j bits (j >= 64); m is at most 55 bits.
++static inline void tsn_d2s_umul128(uint64_t a, uint64_t b, uint64_t *hi, uint64_t *lo) {
++  uint64_t aL = (uint32_t)a, aH = a >> 32, bL = (uint32_t)b, bH = b >> 32;
++  uint64_t p0 = aL * bL, p1 = aL * bH, p2 = aH * bL, p3 = aH * bH;
++  uint64_t mid = (p0 >> 32) + (uint32_t)p1 + (uint32_t)p2;
++  *lo = (p0 & 0xFFFFFFFFull) | (mid << 32);
++  *hi = p3 + (p1 >> 32) + (p2 >> 32) + (mid >> 32);
++}
+ static inline uint64_t tsn_d2s_mulshift(uint64_t m, const uint64_t *mul, int32_t j) {
++#ifdef __SIZEOF_INT128__
+   unsigned __int128 b0 = (unsigned __int128)m * mul[0], b2 = (unsigned __int128)m * mul[1];
+   return (uint64_t)(((b0 >> 64) + b2) >> (j - 64));
++#else
++  uint64_t b0Hi, b0Lo, b2Hi, b2Lo;
++  tsn_d2s_umul128(m, mul[0], &b0Hi, &b0Lo);
++  tsn_d2s_umul128(m, mul[1], &b2Hi, &b2Lo);
++  uint64_t sumLo = b2Lo + b0Hi;
++  uint64_t sumHi = b2Hi + (sumLo < b2Lo);
++  int32_t s = j - 64;
++  return s == 0 ? sumLo : s < 64 ? (sumLo >> s) | (sumHi << (64 - s)) : (sumHi >> (s - 64));
++#endif
+ }
+ // Shortest round-trip: d is a finite positive number (not 0). Returns the mantissa; *e10 is the decimal exponent (value = mantissa × 10^*e10).
+ static uint64_t tsn_d2d(double d, int32_t *e10out) {

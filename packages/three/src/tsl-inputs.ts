@@ -173,8 +173,18 @@ export function hitInputs(builder: HitBuilder, afterLighting = false): [Node, ()
             "modelDirection",
             object(e("normalize(object_matrix(hit)[2].xyz)", "vec3"), () => objectMatrix.element(2).xyz.normalize()),
           ],
-          // Where the vertices were moved to, by each instance's matrix too.
-          ...(builder.carries ? [] : [["positionLocal", () => vertexPosition(builder)]]),
+          ...(builder.carries
+            ? []
+            : [
+                // Where the vertices were moved to, by each instance's matrix too.
+                ["positionLocal", () => vertexPosition(builder)],
+                // Black where the mesh has no such colors, as nothing writes them.
+                [
+                  "instanceColor",
+                  () => (builder.has("instanceColor") ? expression("rayTint.rgb", "vec3", "tint") : T.vec3(0)),
+                ],
+                ["batchColor", () => (builder.has("batchColor") ? expression("rayTint", "vec4", "tint") : T.vec4(0))],
+              ]),
         ] as [string, () => Node][])
       : []),
     ["normalWorldGeometry", e("hit.ng", "vec3", "normal")],

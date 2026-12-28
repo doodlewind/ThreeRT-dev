@@ -26,19 +26,23 @@ Some devices cannot run the engine at all: the PSP, the PS Vita, the Nintendo 3D
 GPU the engine can drive or the memory a JavaScript runtime needs. Such a device gets a **port**: an engine made for
 that device, typically generated for it by an agent, that plays the game there.
 
-- A port lives in the game's own repository, in `ports/<engine>/`: `ports/pocket3d/` holds the Pocket3D builds of a
-  game. One directory per engine, whatever devices that engine reaches.
+- **A port does not live in the game's repository** ([`AGENTS.md`](../AGENTS.md)). It lives with the devices, in
+  `console/ports/<game>/` here, or in a repository of its own. It takes the game as a checkout beside it. Nothing in the
+  game knows that the port exists: no directory, no script, no line in its README.
+- A port is the last resort. Try [a prepared scene](PREPARE.md) first: the game says its facts, and the device's own
+  player draws it.
 - A port may have a gameplay implementation of its own (in Rust, in C, in whatever its device needs). It does not
   have to share code with the canonical game, and usually cannot.
 - The canonical game decides. Tables and rules are ported from it, not invented for the port; where the two
   disagree, the port is wrong. A port that has to change a rule for its device (fewer players, a smaller map, a
   coarser tick) says so.
 - Every port's `README.md` says which version of the canonical game it follows (a tag or a commit of the
-  repository) and what it leaves out.
+  repository), what it leaves out, and what is missing in ThreeRT that would make it unnecessary.
 
 ## The manifest: `ports` in `threert.config.json`
 
-A game lists its ports in its `threert.config.json`, under `ports`:
+This field is older than the rule above. Tools still read it for games that have a port inside, but **do not add it to a
+game**: a port names its game, not the other way round. Such a game lists its ports under `ports`:
 
 ```json
 {
@@ -93,10 +97,11 @@ A port reuses what it can of the canonical game, so that the two stay one game:
 
 ## Adding a device
 
-- **One directory per engine** (`ports/<engine>/`), with everything that engine needs inside it.
+- **One directory per game** (`console/ports/<game>/`), and in it one per device, with everything that device needs. What
+  serves more than one game does not stay there: it moves to the device's own directory.
 - **Its own toolchain, pinned inside it**: the SDK's version, the compiler's, a container or a setup script, so the
   port builds the same in a year as it does today, and the rest of the repository needs none of it.
-- **Its own CI workflow**, with path filters on its directory (and on the tables it reads), so a change to the port
+- **Its own CI workflow**, where one is needed, with path filters on its directory, so a change to the port
   runs the port's checks and a change elsewhere does not.
 - **A README** with the steps to build it, to run it in an emulator, and to run it on the device, and with the
   version of the canonical game it follows and what it leaves out.

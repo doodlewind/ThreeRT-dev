@@ -20,7 +20,6 @@ declare const __THREERT_HYBRID_OPTIONS__: RayTracingOptions;
 declare const __native: { sys: NativeFlags };
 
 const defaults = typeof __THREERT_HYBRID_OPTIONS__ === "undefined" ? {} : __THREERT_HYBRID_OPTIONS__;
-export const prewarm = !!defaults.prewarm;
 
 export function resolveLighting(sys: NativeFlags, build: RayTracingOptions, scene?: SceneDefaults): HybridOptions {
   const request = { ...build };
@@ -37,6 +36,7 @@ export function resolveLighting(sys: NativeFlags, build: RayTracingOptions, scen
     // Only the built-in still-image harness asks for a native spatial reference.
     if (!sys.live && request.quality === undefined) {
       request.quality = "ultra";
+      request.reflectionSamples ??= 8;
       request.reflectionBounces ??= scene.reflectionBounces ?? 1;
       request.upscaler ??= request.targetFps || request.maxRenderPixels ? "temporal" : "off";
       if (!request.targetFps && request.raySampling !== "adaptive")
