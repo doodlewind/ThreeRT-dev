@@ -57,6 +57,10 @@ export type BodyRecord = {
   box: number[];
   /** It goes through `poses` in so many seconds; 0 for one that is stiff. */
   poses: number; seconds: number;
+  /** The ways in which it moves, one after the other among its poses, and whether each has an end. None: it is one that has none. */
+  clips?: { name: string; count: number; once?: true }[];
+  /** Where something can hang on it: for each pose three numbers for each name. */
+  joints?: { names: string[]; data: ArrayRef };
   /** The error of each level in metres, from the finest on. The others are of the same vertices. */
   levels: number[];
   /** By surface. Places and normals of all vertices in the first pose, then in the next. `open`: how much of what is around

@@ -64,7 +64,7 @@ function losses(plan: Plan, data: ArrayBufferLike, radians: number) {
 const CLOSE = 1;
 /** A body without the levels that are finer than this device can show from there, or have more triangles than it has time for.
  *  They are the first, and so are their vertices. */
-function near({ parts, levels, shade, ...body }: BodyRecord, data: ArrayBufferLike, { radians, body: most = Infinity }: Room) {
+function near({ parts, levels, shade, joints, ...body }: BodyRecord, data: ArrayBufferLike, { radians, body: most = Infinity }: Room) {
   const fits = levels.findIndex((_, l) => parts.reduce((s, { ranges }) => s + ranges[2 * l + 1], 0) <= 3 * most);
   const from = Math.max(0, levels.findLastIndex((error) => error <= radians * CLOSE), fits < 0 ? levels.length - 1 : fits), size = { vertices: 0, indices: 0 };
   const cut = parts.map(({ vertices, position, normal, color, uv, open, index, ranges, pictured, ...part }) => {
@@ -79,7 +79,7 @@ function near({ parts, levels, shade, ...body }: BodyRecord, data: ArrayBufferLi
     return { ...part, pictured: Math.max(0, pictured - from), vertices: used.size, arrays: { position: some<Float32Array>(position, 3, body.poses), normal: some<Int16Array>(normal, 2, body.poses), color: some<Uint16Array>(color, 4), uv: some<Float32Array>(uv, 2), open: some<Uint8Array>(open, 1), index: Uint32Array.from(out) }, ranges: ranges.slice(2 * from).map((n, i) => (i % 2 ? n : n - ranges[2 * from])) };
   });
   return { size, add: (bytes: Bytes): BodyRecord => ({
-    ...body, levels: levels.slice(from).map((error, l) => (l ? error : 0)),
+    ...body, ...(joints && { joints: { ...joints, data: bytes.add(view<Float32Array>(data, joints.data).slice()) } }), levels: levels.slice(from).map((error, l) => (l ? error : 0)),
     parts: cut.map(({ arrays, ...part }) => ({ ...part, ...(Object.fromEntries(Object.entries(arrays).map(([k, a]) => [k, bytes.add(a)])) as { [K in keyof typeof arrays]: ReturnType<Bytes["add"]> }) })),
     shade: { ...shade, data: bytes.add(view<Uint8Array>(data, shade.data).slice()) },
   }) };
