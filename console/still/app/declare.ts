@@ -9,6 +9,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { CatmullRomCurve3, Matrix4, Vector3, type Color } from "three/webgpu";
+import { exposureSettings, type ExposureOptions } from "../../../packages/three/src/hybrid/exposure.ts";
 import type { Look, Plan } from "../../../packages/three/src/prepare/file.ts";
 import { FILM, filmed } from "../../../packages/three/src/prepare/film.ts";
 import type { Moment } from "../../../packages/three/src/prepare/still-light.ts";
@@ -39,6 +40,9 @@ export interface ByLight {
    *  surface sends out goes with its group (`describe(mesh, { group })`), and always is there without one. There may be groups that
    *  only bodies have: their lamps light nothing else. */
   lamps: Record<string, Color>;
+  /** The eye gets used to how bright a picture is, as ThreeRT's `createExposureMeter` has it: what the script says of `exposure` is
+   *  multiplied with that. */
+  adapts?: ExposureOptions;
   /** Air hides the far by the square of the distance, as three.js's FogExp2 does. */
   squared?: boolean;
   /** Whether it ever rains. */
@@ -142,7 +146,7 @@ function byLight(app: ByLight, plan: Asked) {
   const lights = [...plan.sky.map((name) => ({ of: sky.indexOf(name) })), ...plan.groups.map((name) => ({ of: at(name) })), ...plan.suns.map((_, sun) => ({ of: sky.length + lamps.length, sun })), ...standing.filter((name) => !plan.groups.includes(name)).map((name) => ({ of: at(name) }))];
   return {
     light: { shares: lights.length, ...(app.squared && { squared: true }) } as Lit, values: { sky, lamps }, lights, band, rains: !!app.rains,
-    lamps: Object.fromEntries(lamps.map((name) => [name, three(app.lamps[name]!)])), switches: moving, ends: ends.map(({ zenith, horizon }) => [zenith[0]!, horizon[0]!]),
+    lamps: Object.fromEntries(lamps.map((name) => [name, three(app.lamps[name]!)])), switches: moving, ...(app.adapts && { adapts: exposureSettings(app.adapts) }), ends: ends.map(({ zenith, horizon }) => [zenith[0]!, horizon[0]!]),
     /** How bright each part of the sky is. */
     dome: dome((way) => seen.map((of) => short(of(way)))),
   };

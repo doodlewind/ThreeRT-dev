@@ -2,7 +2,7 @@
 //! `console/ps3/native/scene.h` that a still scene needs. The script is
 //! TypeScript that tsn compiled, such as `app/walk.ts`; it runs without a change on
 //! every console, and this is where its numbers arrive.
-use crate::Vec3;
+use crate::{Vec3, GLANCE};
 
 const NAMES: i32 = 0;
 const VIEW: i32 = 1;
@@ -10,6 +10,9 @@ const PARAMS: i32 = 2;
 const NODES: i32 = 4;
 const MODELS: i32 = 6;
 const POSES: i32 = 7;
+/// What the script can ask for: a glance at a picture that is done, and the number of that picture.
+const SEEN: i32 = 0;
+const SEEN_OF: i32 = 1;
 /// Numbers of a view.
 const RECORD: usize = 40;
 /// Numbers of a node.
@@ -109,6 +112,9 @@ pub struct App {
     pub poses: Vec<Pose>,
     names: Vec<String>,
     values: Vec<[f32; 4]>,
+    /// By this the script knows the picture again, 1 or more.
+    pub number: f32,
+    seen: (Vec<u8>, f32),
     /// It wants to end.
     pub leave: bool,
 }
@@ -132,6 +138,7 @@ impl App {
             VIEW if data.len() >= RECORD * 4 => {
                 let three = |n: usize| [number(n), number(n + 1), number(n + 2)];
                 self.shot = Shot { right: three(0), up: three(3), forward: three(6), eye: three(9), fov: number(12), near: number(13), far: number(14), plane: std::array::from_fn(|k| number(24 + k)), mirror: number(29) > 0.0 };
+                self.number = number(31);
             }
             PARAMS => self.values.iter_mut().enumerate().for_each(|(n, row)| *row = std::array::from_fn(|k| number(n * 4 + k))),
             MODELS => self.models = data.split(|&b| b == 0).take_while(|t| !t.is_empty()).map(|t| String::from_utf8_lossy(t).into_owned()).collect(),
@@ -150,6 +157,24 @@ impl App {
             255 => self.leave = true,
             _ => {}
         }
+    }
+    /// The picture that had this `number` is done, and these are the colours that the display shows of it at `Meter::places`.
+    pub fn see(&mut self, number: f32, colours: impl Iterator<Item = [u8; 3]>) {
+        self.seen.0.clear();
+        self.seen.0.extend(colours.take(GLANCE[0] * GLANCE[1]).flat_map(|[r, g, b]| [255, r, g, b]));
+        self.seen.1 = number;
+    }
+    /// The other way round than `submit`: how many bytes the script gets.
+    pub fn receive(&self, channel: i32, into: &mut [u8]) -> usize {
+        let number = self.seen.1.to_ne_bytes();
+        let from: &[u8] = match channel {
+            SEEN => &self.seen.0,
+            SEEN_OF => &number,
+            _ => &[],
+        };
+        let n = from.len().min(into.len());
+        into[..n].copy_from_slice(&from[..n]);
+        n
     }
     /// What the materials read, by the names they have there.
     pub fn params(&self) -> impl Iterator<Item = (&str, [f32; 4])> {

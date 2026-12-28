@@ -391,6 +391,15 @@ fn a_scripts_numbers_arrive() {
         assert_eq!(seen(world), clip[3] >= 0.0 && clip[0].abs() <= clip[3] && clip[1].abs() <= clip[3], "{p:?} {clip:?}");
         assert!(clip[2] < 0.9981 * clip[3].abs());
     }
+    // The other way: a glance at the picture that had this number.
+    view[31] = 7.0;
+    app.submit(1, &bytes(&view));
+    let mut into = [9u8; 8];
+    assert_eq!((app.receive(0, &mut into), app.number), (0, 7.0));
+    app.see(app.number, [[1, 2, 3], [4, 5, 6]].into_iter());
+    assert_eq!((app.receive(0, &mut into), into), (8, [255, 1, 2, 3, 255, 4, 5, 6]));
+    assert_eq!((app.receive(1, &mut into[..4]), &into[..4]), (4, &7f32.to_ne_bytes()[..]));
+    assert_eq!(app.receive(2, &mut into), 0);
     assert!(!app.leave);
     app.submit(255, &[]);
     assert!(app.leave);

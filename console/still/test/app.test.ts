@@ -81,12 +81,12 @@ test("an app whose lights change apart says what a vertex has a share of", () =>
 });
 
 /** Runs the script that all consoles compile, on a host of this test's: the walk, or a game's own. */
-async function walk(files: Record<string, Float32Array | Uint8Array | Uint16Array>, play?: Play) {
+async function walk(files: Record<string, Float32Array | Uint8Array | Uint16Array>, play?: Play, seen: (channel: number, into: Float32Array | Uint8Array) => number = () => 0) {
   const sent = new Map<number, Float32Array | Uint8Array>();
   let step: ((...n: number[]) => void) | undefined;
   Object.assign(globalThis, { host: {
     size: (name: string) => files[name]?.byteLength ?? -1, load: (name: string, into: Float32Array) => { into.set(files[name]!); return into.byteLength; },
-    submit: (channel: number, data: Float32Array | Uint8Array) => { sent.set(channel, data.slice() as never); }, frame: (fn: typeof step) => { step = fn; }, receive: () => 0, log() {},
+    submit: (channel: number, data: Float32Array | Uint8Array) => { sent.set(channel, data.slice() as never); }, frame: (fn: typeof step) => { step = fn; }, receive: seen, log() {},
   } });
   const it = `host:${Math.random()}`;
   const hooks = registerHooks({
@@ -332,6 +332,44 @@ test("a body goes from one way to move into another, and carries something in it
   walker.hidden = true;
   frame(1 / 30, 0, 0, 0, 0, 0);
   assert.deepEqual([0, 1, 2].map((n) => node(n)[2]), [7, 7, 7]);
+});
+test("the eye gets used to how bright a picture is, however late the glance at it comes", async () => {
+  // A wall of one light fills the picture. The mean is to be 0.1, with a gain from 0.75 to 3.
+  const files = { ...scene(), "light.bin": Float32Array.from([0, 1, 0, 1, 1, 1, 0, 3, 1, 0, 8, 0, 1, 0, 0, -1, 1, 1, 1, 0, -1, 1, 1, 1, 1, 0.5, 6, ...[0.1, 0.75, 3].map(Math.log2), 0.4, 0.16]), "cast.bin": Float32Array.from([0, 1, 0, 0, 0, 0, -1, 1, 1, 0, 1]) };
+  const white = { r: 1, g: 1, b: 1 }, light: Light = { exposure: 2, towards: { x: 0, y: 1, z: 0 }, sun: white, sky: [white], lamps: [], haze: white, reach: 50, wetness: 0, rain: 0 };
+  for (const late of [1, 2, 4]) {
+    const picture: Picture = { eye: { x: 2, y: 3, z: 4 }, yaw: 0, pitch: 0, fov: 60, at: 11, light, shown: [] }, shown: { number: number; grey: number }[] = [];
+    const { sent, frame } = await walk(files, () => ({ picture, advance() {} }), (channel, into) => {
+      const it = shown.at(-late);
+      if (it) into.fill(channel ? it.number : it.grey);
+      return it && channel < 2 ? into.byteLength : 0;
+    });
+    const sun = 4 * new TextDecoder().decode(sent.get(0)!).split("\0").indexOf("p_sun");
+    /** Draws the wall: its light and what that is multiplied with are to be `want` after `n` pictures. */
+    const look = (wall: number, n: number, dt = 1 / 30) => {
+      let gain = 0;
+      for (let i = 0; i < n; i++) {
+        frame(dt, 0, 0, 0, 0, 0);
+        // What the script itself says of the exposure is a part of the wall's light.
+        gain = (sent.get(2) as Float32Array)[sun]! / light.exposure;
+        shown.push({ number: (sent.get(1) as Float32Array)[31]!, grey: Math.round(255 * filmed([wall * gain, 0, 0].fill(wall * gain))[1]) });
+      }
+      return gain;
+    };
+    const about = (got: number, want: number, what: string) => assert.ok(Math.abs(Math.log2(got / want)) < 0.06, `${what}, ${late} late: ${got}, not ${want}`);
+    about(look(0.05, late + 3), 2, "the first pictures find their light at once");
+    about(look(0.05, 100), 2, "and stay");
+    // Half of the way in the time that it has for that, and all of it at last.
+    about(look(0.1, 5 + late), Math.SQRT2, "darker");
+    about(look(0.1, 100), 1, "dark");
+    about(look(0.05, 12 + late), Math.SQRT2, "brighter");
+    about(look(0.001, 200), 3, "no more than that"); about(look(5, 200), 0.75, "no less than that");
+    picture.eye = { x: 9, y: 3, z: 4 };
+    about(look(0.05, late + 1), 2, "at another place at once");
+    about(look(0.1, late + 1, 0), 1, "and in a picture that stands");
+    // Their numbers begin again.
+    about(look(0.05, 4200), 2, "for hours");
+  }
 });
 test("a game says what its lights are worth", async () => {
   // A part of the sky, two groups of lamps, and a sun that goes from +x to +z between 8 and 20. A vertex has shares of the sky,

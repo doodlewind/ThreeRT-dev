@@ -4,6 +4,7 @@
 // renderer (console/ps3/native/scene.h). tsn compiles it to C together with the game's script.
 import * as host from 'node:wasi'
 import { filmed } from '../../../packages/three/src/prepare/film.ts'
+import { eye as adapting } from './meter.ts'
 import { NOWHERE, type Pad, type Picture, type Play, type Shown, type World } from '../../../packages/three/src/prepare/play.ts'
 
 const text = (s: string) => Uint8Array.from([...s].map((c) => c.charCodeAt(0)))
@@ -43,6 +44,10 @@ const DAY = 3 * (SUN + 1) + 11, times = told(moments!), days = told(DAY * moment
 /** For an app without moments: what a vertex has shares of, and the parts of the sky: the most of each, and what it adds to the
  *  zenith and to the horizon. */
 const shares = told(LIT * lights!), parts = told(moments ? 0 : 3 * skies!)
+/** Whether the eye gets used to how bright a picture is, and to what (meter.ts). */
+const like = told(5), sight = like[2]! > like[1]! ? adapting(like) : undefined
+/** How far it is open for this picture, times what the script says. */
+let opened = 1
 
 const names = ['p_moments', 'p_haze', 'p_zenith', 'p_horizon', 'p_up', 'p_air', 'p_band', 'p_sun', 'p_water', 'p_east', 'p_south']
 const WET = 44, PART = 48, WORTH = 60
@@ -86,7 +91,7 @@ function shine({ at, light }: Picture) {
   values.fill(0)
   params.fill(0, 0, 16)
   if (light) {
-    const { exposure, towards, haze, reach } = light, put = (i: number, r: number, g: number, b: number) => { values[3 * i] = exposure * r; values[3 * i + 1] = exposure * g; values[3 * i + 2] = exposure * b }
+    const { towards, haze, reach } = light, exposure = light.exposure * opened, put = (i: number, r: number, g: number, b: number) => { values[3 * i] = exposure * r; values[3 * i + 1] = exposure * g; values[3 * i + 2] = exposure * b }
     for (let i = 0; i < skies!; i++) { const c = light.sky[i]!; put(i, c.r, c.g, c.b) }
     for (let i = 0; i < lamps!; i++) { const c = light.lamps[i]!; put(skies! + i, c.r, c.g, c.b) }
     put(SUN, light.sun.r, light.sun.g, light.sun.b)
@@ -294,6 +299,8 @@ function stand(o: Shown, i: number, frames: Float32Array, pose: number, lights: 
 }
 
 const eye = new Float32Array(3)
+/** Metres that no eye goes in one picture: it is at another place then. */
+const CUT = 2
 /** Rain falls in blocks that stand where they are in the world, so that one under a roof has none, wherever the eye goes. A
  *  block keeps its node for as long as it is one of those around the eye. For each: its place, how much of it has sky above,
  *  and how bright it is there. That is worked out for blocks that are new, and for one of the others in each picture, since
@@ -385,6 +392,10 @@ export function run(play: Play) {
     pad.look.x = rx
     pad.look.y = ry
     advance(dt, pad)
+    if (sight) {
+      const { x, y, z } = picture.eye, dx = x - eye[0]!, dy = y - eye[1]!, dz = z - eye[2]!
+      opened = sight.open(dt, dx * dx + dy * dy + dz * dz > CUT * CUT)
+    }
     const { yaw, pitch } = picture, c = Math.cos(yaw), s = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch)
     eye[0] = picture.eye.x
     eye[1] = picture.eye.y
@@ -397,7 +408,7 @@ export function run(play: Play) {
 
     shine(picture)
     // fov, near, far, detail; no sun that casts shadows; the first pass; no mirror; the scene, 31 ms for a picture; the lens; up.
-    view.set([picture.fov, 0.1, 1200, 1, 0, 1, 0, 0, 1, 1, 1, 1, 0, 1, 0, 0, 1, 0, 31, 0, 0, 0.03, 1, 0, up[0]!, up[1]!, up[2]!, 0], 12)
+    view.set([picture.fov, 0.1, 1200, 1, 0, 1, 0, 0, 1, 1, 1, 1, 0, 1, 0, 0, 1, 0, 31, sight ? sight.number : 0, 0, 0.03, 1, 0, up[0]!, up[1]!, up[2]!, 0], 12)
     if (wetness > 0) lay(yaw, dt)
     if (wetness > 0.01 && known) {
       // What points up from the ground, how high the eye is over it, and the plane from the origin of the file.

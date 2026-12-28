@@ -35,7 +35,7 @@ static void submit(void *user, int channel, const void *data, size_t bytes, int 
 
 static size_t receive(void *user, int channel, void *into, size_t bytes) {
   (void)user;
-  return channel == SCENE_GLANCE ? scene_glance(into, bytes) : 0;
+  return scene_glance(channel, into, bytes);
 }
 
 int main(void) {

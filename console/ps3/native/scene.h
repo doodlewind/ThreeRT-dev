@@ -32,6 +32,8 @@ enum {
   // The last picture before the quads as 32 by 18 cells of A, R, G, B bytes:
   // enough to set the exposure by. Two frames old.
   SCENE_GLANCE = 0,
+  // The `number` of the view that this picture was drawn from: one float.
+  SCENE_GLANCED = 1,
 };
 // Records of each that count. What is over is left out, and the log says so.
 enum {
@@ -52,7 +54,7 @@ typedef struct scene_view {
   // Milliseconds of the RSX a picture may take. Its resolution follows, from
   // 1440 by 810 down to six tenths of that, and it stays on for as many whole
   // refreshes. 0 for neither.
-  float budget, pad;
+  float budget, number;                 // `number` is the app's, to know the picture again
   // On the finished picture: strength of the glow around what is bright, 0 for
   // none; how much darker the corners are; the value glow begins at, of 1, and
   // how fast it grows from there.
@@ -80,7 +82,7 @@ typedef struct scene_quad { float x, y, w, h, u0, v0, u1, v1, rgba[4]; } scene_q
 bool scene_open(const char *root);
 void scene_submit(int channel, const void *data, size_t bytes, int count);
 void scene_draw(void);
-size_t scene_glance(void *into, size_t bytes);
+size_t scene_glance(int channel, void *into, size_t bytes);
 void scene_reload(void);                 // reads the shader files again
 const char *scene_status(void);
 #endif

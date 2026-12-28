@@ -60,7 +60,7 @@ class Baked(share.Dress):
         """What it sends out by itself, as three.js has it: `emissive` whatever its `color` is, in the colours of its corners.
         If its picture is one of that, with the mean of it like all that a vertex has."""
         look = surface["look"]
-        return np.array(look["emissive"]) * look["intensity"] * (self.mean(surface["key"]) if look.get("sends") else colour)
+        return np.array(look["emissive"]) * look["intensity"] * (np.broadcast_to(self.mean(surface["key"]), colour.shape) if look.get("sends") else colour)
 
     def priced(self, channels):
         """What each channel is worth at each moment, in the colours of light: StillLight.set."""
@@ -318,7 +318,9 @@ def light(baked, scene, order):
         values = [[*(np.array([*(m["sky"][s] for s in sky), *(m["lamps"][l] for l in lamps), m["sun"]]) * m["exposure"]).ravel(), *(v for name in ("haze", "zenith", "horizon") for v in m[name]), m["wetness"], m["rain"]] for m in now]
         more = [[m["at"] for m in now], values]
     else:
-        more = [[known(of, sun, [full] * 3) for (of, sun), full in zip(baked.of, baked.full)], np.column_stack([bright(app), app["ends"]])]
+        like = app.get("adapts")
+        more = [[known(of, sun, [full] * 3) for (of, sun), full in zip(baked.of, baked.full)], np.column_stack([bright(app), app["ends"]]),
+                [*np.log2([like["middleGrey"], like["minimum"], like["maximum"]]), like["brighten"], like["dim"]] if like else [0] * 5]
     return bodies.numbers(order, head, [[s["at"], *s["towards"]] for s in plan["suns"]], [known(*a) for a in air], switches, *more)
 
 

@@ -79,6 +79,7 @@ static float fine = 1;                            // how much of the packed deta
 static gpu_target shadow, main_target, mirror, half, bloom[3], glance, sky_side;
 static u8 *glances[GPU_SLOTS];
 static u32 glance_offset[GPU_SLOTS];
+static float glanced[GPU_SLOTS];
 static program *quad_v, *quad_f, *post_v, *down_f, *blur_f, *present_f, *soft_f, *average_f, *traced_f;
 static bool mirrored;                             // there is a mirror, and the eye is before it
 static const gpu_texture *traced_colors, *traced_depths;   // what rays found in it, if they did
@@ -1215,6 +1216,7 @@ void scene_draw(void) {
     filter(&bloom[1], blur_f, &bloom[2].color, 0, 1.0f / 72);
     gpu_mark("bloom");
   }
+  glanced[gpu.slot] = view.number;
   filter(&glance, average_f, &main_target.color, 0.25f / GLANCE_W, 0.25f / GLANCE_H);
   rsxSetTransferImage(g, GCM_TRANSFER_LOCAL_TO_MAIN, glance_offset[gpu.slot], GLANCE_W * 4, 0, 0,
                       glance.surface.colorOffset[0], glance.surface.colorPitch[0], 0, 0, GLANCE_W, GLANCE_H, 4);
@@ -1239,11 +1241,12 @@ void scene_draw(void) {
            (double)gpu.wait_ms, (double)traced_share,
            (double)view.eye[0], (double)view.eye[1], (double)view.eye[2], (double)view.forward[0], (double)view.forward[1], (double)view.forward[2], (double)view.fov);
 }
-size_t scene_glance(void *into, size_t bytes) {
+size_t scene_glance(int channel, void *into, size_t bytes) {
   // This slot's copy is rewritten only when the RSX reaches the newest frame.
-  size_t n = GLANCE_W * GLANCE_H * 4;
+  u32 slot = gpu.frame % GPU_SLOTS;
+  size_t n = channel == SCENE_GLANCE ? GLANCE_W * GLANCE_H * 4 : channel == SCENE_GLANCED ? sizeof glanced[0] : 0;
   if (n > bytes) n = bytes;
-  memcpy(into, glances[gpu.frame % GPU_SLOTS], n);
+  memcpy(into, channel == SCENE_GLANCE ? (const void *)glances[slot] : &glanced[slot], n);
   return n;
 }
 const char *scene_status(void) { return status; }

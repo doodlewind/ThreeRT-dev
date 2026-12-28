@@ -29,8 +29,9 @@ extern "C" fn submit(user: *mut c_void, channel: c_int, data: *const c_void, byt
     let app = unsafe { &*user.cast::<RefCell<App>>() };
     app.borrow_mut().submit(channel, unsafe { std::slice::from_raw_parts(data.cast(), bytes) });
 }
-extern "C" fn receive(_: *mut c_void, _: c_int, _: *mut c_void, _: usize) -> usize {
-    0
+extern "C" fn receive(user: *mut c_void, channel: c_int, into: *mut c_void, bytes: usize) -> usize {
+    let app = unsafe { &*user.cast::<RefCell<App>>() };
+    app.borrow().receive(channel, unsafe { std::slice::from_raw_parts_mut(into.cast(), bytes) })
 }
 fn told(error: *const c_char) -> io::Result<()> {
     if error.is_null() {
