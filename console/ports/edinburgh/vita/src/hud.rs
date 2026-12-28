@@ -1,6 +1,6 @@
 //! Native loading and controls display. The plan view samples the same
-//! district mask used by the tsn character, in original scene coordinates.
-use crate::walk::{Walk, SPAWNS};
+//! district mask used by the walk, in original scene coordinates.
+use crate::{state::facts::STOPS, walk::{Walk, SPAWNS}};
 use pocketjs_vita::graphics;
 use std::ffi::CString;
 use vita2d_sys as g;
@@ -11,28 +11,6 @@ const SAND: u32 = 0xffb8c3c8;
 const MUTED: u32 = 0xff94978e;
 const LAMP: u32 = 0xff77b9ea;
 const LINE: u32 = 0xff49423b;
-const STOPS: [[f32; 2]; 9] = [
-    [-43.58, 316.18],
-    [-32.64, 302.67],
-    [-21.17, 308.19],
-    [-30.52, 323.37],
-    [51.88, 333.01],
-    [-42.4, 315.97],
-    [-39.82, 315.92],
-    [44.91, 311.2],
-    [-45.26, 326.58],
-];
-const NAMES: [&str; 9] = [
-    "Royal Mile",
-    "The arcade",
-    "Parliament Square",
-    "High Street",
-    "Cathedral porch",
-    "St Giles' Cathedral",
-    "Tron Kirk",
-    "The east end",
-    "The close",
-];
 const X: f32 = 510.;
 const Y: f32 = 137.;
 const W: usize = 372;
@@ -106,14 +84,13 @@ impl Hud {
                 g::vita2d_draw_fill_circle(x, y, 3., STONE);
             }
         } else {
-            for [x, y] in STOPS {
-                let (x, y) = point(x, y);
+            for stop in STOPS {
+                let (x, y) = point(stop.x, stop.y);
                 g::vita2d_draw_fill_circle(x, y, 4., INK);
                 g::vita2d_draw_fill_circle(x, y, 2.4, STONE);
             }
-            for j in 0..16 {
-                let k = 48 + 6 * j;
-                let (x, y) = point(w.state[k], w.state[k + 1]);
+            for person in w.state.people {
+                let (x, y) = point(person.x, person.y);
                 if (X + 1.0..=X + W as f32 - 1.).contains(&x)
                     && (Y + 1.0..=Y + H as f32 - 1.).contains(&y)
                 {
@@ -124,7 +101,7 @@ impl Hud {
         let (x, y) = if w.classic {
             point(w.pose.eye[0], w.pose.eye[1])
         } else {
-            point(w.state[6], w.state[7])
+            point(w.state.player.x, w.state.player.y)
         };
         if x < X || x > X + W as f32 || y < Y || y > Y + H as f32 {
             self.text(510, 385, 0.9, LAMP, "Outside the street map");
@@ -143,20 +120,21 @@ impl Hud {
             );
         }
         if !w.classic {
-            let state = if w.state[26] > 0.5 {
+            let now = w.state.weather;
+            let state = if w.state.paused {
                 "Clock paused"
-            } else if w.state[23] >= 0. {
+            } else if w.state.tour >= 0. {
                 "Guided walk"
-            } else if w.state[17] > 0.08 {
+            } else if now.rain > 0.08 {
                 "Shower"
-            } else if w.state[18] > 0.2 {
+            } else if now.wet > 0.2 {
                 "After the rain"
-            } else if w.state[19] > 0.6 {
+            } else if now.cover > 0.6 {
                 "Overcast"
             } else {
                 "Clear"
             };
-            let t = (w.state[16] * 60.).round() as i32;
+            let t = (now.hour * 60.).round() as i32;
             self.text(
                 510,
                 381,
@@ -229,10 +207,11 @@ impl Hud {
         if let Some(w) = w {
             self.plan(w);
             let view = if !classic {
-                if w.state[23] >= 0. {
-                    format!("Royal Mile     {:.0} / 57 s", w.state[23])
+                if w.state.tour >= 0. {
+                    format!("Royal Mile     {:.0} / 57 s", w.state.tour)
                 } else {
-                    format!("{} / 9     {}", w.view + 1, NAMES[w.view.min(8)])
+                    let at = w.view.min(STOPS.len() - 1);
+                    format!("{} / {}     {}", at + 1, STOPS.len(), STOPS[at].name)
                 }
             } else if w.view < 7 {
                 format!("Street     {} / 7", w.view + 1)

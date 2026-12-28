@@ -23,12 +23,10 @@ extern uint64_t tsn2_turn_n, tsn2_turn_late;
 extern int aot_start(int argc, char **argv, void *stack);
 extern float ed_ground(const void *grid, float x, float y);
 extern int ed_inside(const void *grid, float x, float y, float r);
-// Floats per packet, as in game.ts and walk.rs: the walk's state, then its light.
-#define STATE 146
-#define LIGHT 19
-#define PACKET (STATE + LIGHT)
 static const void *grid;
+// Where the walk's state goes: as many numbers as src/state.rs says there are.
 static float *out;
+static size_t numbers;
 static TsnV tick = TSN2_UNDEF;
 static char error[192];
 static char *argv[] = {"eboot.bin", NULL};
@@ -50,15 +48,14 @@ TsnV __tsn2_ed_ground(TsnV x,TsnV y) {
 TsnV __tsn2_ed_inside(TsnV x,TsnV y,TsnV r) {
   return tsn2_num(ed_inside(grid,tsn2_tonum(x),tsn2_tonum(y),tsn2_tonum(r)));
 }
-static int copy(float *to,TsnV value,size_t count) {
-  if (!tsn2_is_bytes(value)) return 0;
-  TsnTA2 *ta=tsn2_ta(value);
-  if(tsn2_ta_bytes(ta)!=count*sizeof(float)) return 0;
-  memcpy(to,tsn2_ta_ptr(ta),count*sizeof(float));
-  return 1;
-}
-TsnV __tsn2_ed_emit(TsnV state,TsnV light) {
-  if (out && copy(out,state,STATE) && copy(out+STATE,light,LIGHT)) out=NULL;
+TsnV __tsn2_ed_submit(TsnV row) {
+  if (out && tsn2_is_bytes(row)) {
+    TsnTA2 *ta=tsn2_ta(row);
+    if(tsn2_ta_bytes(ta)==numbers*sizeof(float)) {
+      memcpy(out,tsn2_ta_ptr(ta),numbers*sizeof(float));
+      out=NULL;
+    }
+  }
   return tsn2_num(0);
 }
 // The Vita runtime reserves 8 MiB for the nursery. The desktop policy grows
@@ -86,11 +83,12 @@ const char *ed_boot(const void *nav,void *stack) {
   if(tsn2_pend) return failure();
   return rc==0 && tick!=TSN2_UNDEF ? NULL : "Could not start controller";
 }
-const char *ed_drive(const void *nav,float *state,const float *axes,uint32_t pad,float dt,uint32_t jump) {
+const char *ed_drive(const void *nav,float *row,size_t count,const float *axes,uint32_t pad,float dt,uint32_t stop) {
   TsnV args[7]={tsn2_num(dt),tsn2_num(pad),tsn2_num(axes[0]),tsn2_num(axes[1]),
-                tsn2_num(axes[2]),tsn2_num(axes[3]),tsn2_num(jump)};
+                tsn2_num(axes[2]),tsn2_num(axes[3]),tsn2_num(stop)};
   grid=nav;
-  out=state;
+  out=row;
+  numbers=count;
   tsn2_call(tick,TSN2_UNDEF,7,args);
   int incomplete=out!=NULL;
   out=NULL;
@@ -98,10 +96,5 @@ const char *ed_drive(const void *nav,float *state,const float *axes,uint32_t pad
   if(tsn2_pend) return failure();
   // Rust closes this turn after submitting the scene. All the floats
   // are owned by Rust by then and the only live callback is rooted.
-  if (incomplete) return "Missing controller state";
-  for(int i=0;i<PACKET;i++) if(!isfinite(state[i])) {
-    snprintf(error,sizeof(error),"Non-finite controller field %d",i);
-    return error;
-  }
-  return NULL;
+  return incomplete ? "The script and the program are not of one build" : NULL;
 }

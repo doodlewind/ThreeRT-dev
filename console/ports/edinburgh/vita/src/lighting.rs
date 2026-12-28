@@ -1,10 +1,10 @@
 //! Light in the walk: what the sky, the sun and the lamps send, scaled for the
 //! picture, and how much of each arrives where a model stands. The numbers of
-//! the sky are walk/daylight.ts's own (aot/light.ts); the materials turn them
-//! into colour.
+//! the sky are the walk's own (walk/sky.ts); the materials turn them into colour.
 pub use threert_still::{Meter, Metering};
 pub use crate::city::{dot, sub, Vec3};
 use crate::data::{asset, Reader};
+use crate::state::{facts::BAKED, Sky, Weather};
 use crate::walk::Walk;
 use std::f32::consts::PI;
 
@@ -41,7 +41,7 @@ pub struct Air {
     pub horizon: Vec3,
     pub glare: Vec3,
     pub direction: Vec3,
-    /// Shares of the two hours the sun's flux is baked for.
+    /// Shares of the two hours the sun's light is baked for.
     pub hours: [f32; 2],
     /// Power of the arcade's lamps and of the street's.
     pub lamps: [f32; 2],
@@ -51,11 +51,39 @@ pub struct Air {
     /// The cars' headlights.
     pub beams: bool,
 }
-/// The view recorder has no hour of its own: 16.44 h under a few clouds.
-const RECORDED: [f32; 19] = [
-    0.289048, 0.448611, 0.769267, 1.35844, 1.26536, 1.24582, 7.30446, 4.05056, 2.70053, 11.0825,
-    6.14563, 4.09733, 0.365274, 0.432094, 0.593166, 0.00240509, 0.526307, 0.863044, 1.69573,
-];
+/// The city viewer has no hour of its own: 16.44 h under a few clouds, and only the clock runs.
+const VIEWED: Weather = Weather {
+    hour: 16.44,
+    wet: 1.,
+    ..NOTHING
+};
+const NOTHING: Weather = Weather {
+    hour: 0.,
+    porch: 0.,
+    lamp: false,
+    street: 0.,
+    rain: 0.,
+    cover: 0.,
+    wet: 0.,
+    seconds: 0.,
+    traffic: 0.,
+    headlights: false,
+    gi: false,
+    reflections: false,
+};
+pub(crate) const VIEWED_SKY: Sky = Sky {
+    sun: [0.964, 0.26, -0.061],
+    sunlight: [11.0825, 6.14563, 4.09733],
+    power: 1.,
+    disc: 0.,
+    zenith: [0.289048, 0.448611, 0.769267],
+    horizon: [1.35844, 1.26536, 1.24582],
+    glare: [7.30446, 4.05056, 2.70053],
+    brightness: 1.,
+    ground: [0.526307, 0.863044, 1.69573],
+    haze: [0.365274, 0.432094, 0.593166],
+    density: 0.00240509,
+};
 
 /// The walk's picture adapts to its own light, as walk/picture.ts asks of every
 /// renderer.
@@ -75,42 +103,35 @@ pub fn meter() -> Meter {
 impl Air {
     /// `e` is what Exposure says of the picture.
     pub fn new(w: &Walk, e: f32) -> Self {
-        let s = &w.state;
-        if w.classic {
-            return Self {
-                wet: 1.,
-                rain: 0.,
-                beams: false,
-                ..Self::of(&RECORDED, 16.44, [0.; 2], [0.964, 0.061, 0.26], s[22], e)
-            };
-        }
-        let light = s[crate::walk::LIGHT..].try_into().unwrap();
-        Self {
-            wet: s[18],
-            rain: s[17],
-            beams: s[25] > 0.5,
-            ..Self::of(light, s[16], [s[21], s[20]], [s[27], s[28], s[29]], s[22], e)
-        }
-    }
-    fn of(l: &[f32; 19], hour: f32, lamps: [f32; 2], direction: Vec3, seconds: f32, e: f32) -> Self {
-        let lit = |at: usize, by: f32| [0, 1, 2].map(|k| l[at + k] * by * e);
-        let late = ((hour - 13.24) / 3.27).clamp(0., 1.);
+        let viewed = Weather {
+            seconds: w.state.weather.seconds,
+            ..VIEWED
+        };
+        let (now, sky) = if w.classic {
+            (&viewed, &VIEWED_SKY)
+        } else {
+            (&w.state.weather, &w.state.sky)
+        };
+        let [early, after] = BAKED;
+        let late = ((now.hour - early) / (after - early)).clamp(0., 1.);
+        let lit = |colour: Vec3, by: f32| scale(colour, by * e);
         Self {
             exposure: e,
-            sky: lit(16, 1.),
-            sun: lit(9, 1. / PI),
-            haze: lit(12, 1.),
-            fog: l[15] * l[15] * std::f32::consts::LOG2_E,
-            zenith: lit(0, 1.),
-            horizon: lit(3, 1.),
-            glare: lit(6, 1.),
-            direction,
+            sky: lit(sky.ground, 1.),
+            sun: lit(sky.sunlight, sky.power / PI),
+            haze: lit(sky.haze, 1.),
+            fog: sky.density * sky.density * std::f32::consts::LOG2_E,
+            zenith: lit(sky.zenith, sky.brightness),
+            horizon: lit(sky.horizon, sky.brightness),
+            glare: lit(sky.glare, sky.brightness),
+            // The scene's y is up, and its z points south.
+            direction: [sky.sun[0], -sky.sun[2], sky.sun[1]],
             hours: [1. - late, late],
-            lamps,
-            wet: 0.,
-            rain: 0.,
-            seconds,
-            beams: false,
+            lamps: [now.lamp as u8 as f32, now.street],
+            wet: now.wet,
+            rain: now.rain,
+            seconds: now.seconds,
+            beams: now.headlights,
         }
     }
     pub fn lamp(&self) -> Vec3 {

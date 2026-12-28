@@ -28,7 +28,7 @@ async function shot(name: string, view: Record<string, unknown>, settle = 0.5) {
   const { s } = await put(name, view, settle)
   await capture(join(dir, name + '.png'), s.frame)
   writeFileSync(join(dir, name + '.json'), json(s))
-  console.log(name, s.engine.batch.triangles, 'car', s.engine.walk.cab.map((v: number) => v.toFixed(2)).join(' '))
+  console.log(name, s.engine.batch.triangles, 'car', s.engine.walk.car.map((v: number) => v.toFixed(2)).join(' '))
 }
 const red = 17, white = 18
 try {

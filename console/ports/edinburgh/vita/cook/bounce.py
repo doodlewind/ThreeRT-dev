@@ -1,17 +1,15 @@
-"""First diffuse bounce for the two sun directions and two light circuits.
+"""edrt-light.bin: the light that people and cars get, on a grid over the ground. The street has its own, from the
+prepared scene.
 
-Trace the receiver-to-reflector segment on the build host. At the first hit
-evaluate the side facing the receiver, using its ray-tested direct lighting.
-Keeping the four coefficients separate makes a changed source affect the
-indirect term on exactly the same frame as the direct one.
+`radiance.py` samples what arrives directly. This adds the first diffuse bounce of the two sun directions and of the two
+light circuits: at the first hit of a ray, the side that faces the grid, with its ray-tested direct light. The four stay
+apart, so a source that changes takes its bounce with it on the same frame.
 """
 
-import hashlib
 import struct
-from pathlib import Path
 
 import numpy as np
-from city import CACHE, OUT
+from city import OUT
 from radiance import coefficients
 from scipy.ndimage import gaussian_filter
 
@@ -45,46 +43,24 @@ def direction(i, n):
     return np.asarray([radius * np.cos(angle), radius * np.sin(angle), up], "f4")
 
 
-def integrate(scene, emitters, p, normals=None, rays=64):
+def integrate(scene, emitters, p, rays):
+    """What arrives at points in the air, from all around."""
     faces, radiance = emitters
     energy = np.zeros((len(p), 4), "f4")
     for j in range(rays):
         d = direction(j, rays)
-        if normals is None:
-            # Isotropic character fill samples both hemispheres.
-            axis = np.broadcast_to(d * (1 if j % 2 == 0 else -1), p.shape).copy()
-            origin = p
-        else:
-            # Fold antipodal pairs onto the receiving hemisphere. The
-            # cosine / pi measure gives each direction weight 2 cos / N.
-            cosine = np.einsum("ij,j->i", normals, d)
-            axis = np.copysign(np.ones_like(cosine), cosine)[:, None] * d
-            origin = p + axis * 0.002
-        hit = scene.run(origin, axis)
+        axis = np.broadcast_to(d * (1 if j % 2 == 0 else -1), p.shape).copy()
+        hit = scene.run(p, axis)
         valid = np.flatnonzero(hit >= 0)
         k = hit[valid]
         back = np.einsum("ij,ij->i", faces[k], axis[valid]) > 0
-        incoming = radiance[k * 2 + back]
-        if normals is not None:
-            incoming *= (2.0 * abs(cosine[valid]))[:, None]
-        energy[valid] += incoming
+        energy[valid] += radiance[k * 2 + back]
     return energy / rays
 
 
-def solve(city, light):
+def field(city):
     direct, base = coefficients(city)
-    signature = hashlib.sha256(Path(__file__).read_bytes())
-    signature.update(Path(__file__).with_name("radiance.py").read_bytes())
-    folder = CACHE / ("bounce-" + signature.hexdigest()[:16])
-    folder.mkdir(exist_ok=True)
-    path = folder / "energy.npy"
-    target = OUT / "edrt-light.bin"
-    if path.exists():
-        target.write_bytes((folder / "field.bin").read_bytes())
-        return direct, np.load(path)
     visible = ~city.mask("lamp", "fabric")
-    scene = city.scene(visible)
-    emitters = sources(city, direct, visible)
     magic, w, h, x, y, step, count = struct.unpack_from("<4sII3fI", base)
     assert magic == b"ELT1" and len(base) == 28 + 20 * count + w * h * 8
     z = np.frombuffer(base, "<u2", offset=len(base) - w * h * 2)
@@ -92,36 +68,10 @@ def solve(city, light):
     p = np.stack(
         [x + step * cols, y + step * rows, 71.33 + z.astype("f4") * 0.001], axis=1
     )
-    indirect = integrate(scene, emitters, p, rays=96).reshape(h, w, 4)
+    indirect = integrate(
+        city.scene(visible), sources(city, direct, visible), p, 96
+    ).reshape(h, w, 4)
     indirect = gaussian_filter(indirect, sigma=(1.2, 1.2, 0), mode="nearest")
     print("Probe bounce", indirect.mean((0, 1)), indirect.max((0, 1)), flush=True)
     extra = np.rint(indirect.clip(0, 0.5) * 510).astype("u1")
-    field = b"ELT2" + base[4:] + extra.tobytes()
-    (folder / "field.bin").write_bytes(field)
-    target.write_bytes(field)
-    result = np.zeros((len(city.pos), 4), "f4")
-    active = np.flatnonzero(visible & (city.area > 0.00005) & (city.emission == 0))
-    for start in range(0, len(active), 140000):
-        ids = active[start : start + 140000]
-        chunk = folder / f"bounce-{start}.npy"
-        if not chunk.exists():
-            n = city.face[ids].copy()
-            n[light[ids, 0] < light[ids, 1]] *= -1
-            values = integrate(scene, emitters, city.center[ids] + n * 0.001, n)
-            assert (
-                np.isfinite(values).all() and values.min() >= 0 and values.max() < 1.0
-            )
-            np.save(chunk.with_suffix(".part.npy"), values)
-            chunk.with_suffix(".part.npy").replace(chunk)
-        result[ids] = np.load(chunk)
-        print(
-            "Reflected flux",
-            start + len(ids),
-            "/",
-            len(active),
-            result[ids].mean(0),
-            flush=True,
-        )
-    np.save(path.with_suffix(".part.npy"), result)
-    path.with_suffix(".part.npy").replace(path)
-    return direct, result
+    (OUT / "edrt-light.bin").write_bytes(b"ELT2" + base[4:] + extra.tobytes())

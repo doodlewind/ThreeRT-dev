@@ -1,7 +1,8 @@
 // The page behind Select, and a line of help when the walk starts. Quads of the
 // atlas cook/hud.py made, in a space of 1280 by 720.
 import * as host from 'node:wasi'
-import type { Moment } from '../walk/relight.ts'
+import { stops } from '../walk/play.ts'
+import type { State } from '../walk/simulation.ts'
 
 const MOST = 480, SIZE = 512, SCALE = 1 / 1.5
 const quads = new Float32Array(MOST * 12)
@@ -47,12 +48,11 @@ const keys: [string, string][] = [
   ['Left / Right', 'Previous or next place'], ['Cross', 'Guided walk'], ['Circle', 'Turn the camera forward'], ['Square', 'Change the weather'],
   ['Triangle', 'Day or night'], ['L1', 'Street lamps'], ['Start', 'Stop the clock'], ['R1 + Triangle', 'Six moods'], ['R1 + Circle', 'Call a car'],
 ]
-const stops = [[-43.58, 316.18], [-32.64, 302.67], [-21.17, 308.19], [-30.52, 323.37], [51.88, 333.01], [-42.4, 315.97], [44.91, 311.2], [-45.26, 326.58]]
 const two = (n: number) => (n < 10 ? '0' : '') + n
 
-export function draw(open: boolean, s: Moment, body: { x: number; y: number; yaw: number }, view: { yaw: number }, tour: number, paused: boolean, dt: number) {
+export function draw(open: boolean, state: State, dt: number) {
   count = 0
-  if (open) page(s, body, view, tour, paused)
+  if (open) page(state)
   else if (help > 0) {
     const a = Math.min(1, help / 1.5, (12 - help) / 0.8)
     if (wasOpen) help = 0
@@ -65,7 +65,7 @@ export function draw(open: boolean, s: Moment, body: { x: number; y: number; yaw
   wasOpen = open
   host.submit(5, quads, count)
 }
-function page(s: Moment, body: { x: number; y: number; yaw: number }, view: { yaw: number }, tour: number, paused: boolean) {
+function page({ weather: s, player: body, camera: view, tour, paused }: State) {
   box(0, 0, 1280, 720, INK, 0.86)
   text('EdinburghRT', 88, 112, STONE, 1, TITLE)
   text('After the Rain', 88, 142, LAMP, 1)
@@ -79,7 +79,7 @@ function page(s: Moment, body: { x: number; y: number; yaw: number }, view: { ya
   const X = 610, Y = 190, K = 582 / 372
   quad(X, Y, 372 * K, 210 * K, 0, SIZE - 210, 372, 210, [1, 1, 1], 1)
   const px = (x: number) => X + (x + 64) * 3 * K, py = (y: number) => Y + (365 - y) * 3 * K
-  for (let i = 0; i < stops.length; i++) dot(px(stops[i]![0]!), py(stops[i]![1]!), 4, STONE, 0.9)
+  for (let i = 0; i < stops.length; i++) dot(px(stops[i]!.x), py(stops[i]!.y), 4, STONE, 0.9)
   const x = px(body.x), y = py(body.y)
   if (x > X && y > Y && x < X + 372 * K && y < Y + 210 * K) {
     for (let k = 1; k < 7; k++) dot(x + Math.cos(view.yaw) * k * 5, y - Math.sin(view.yaw) * k * 5, 3.4 - k * 0.4, LAMP, 1 - k * 0.12)
@@ -87,7 +87,7 @@ function page(s: Moment, body: { x: number; y: number; yaw: number }, view: { ya
     dot(x, y, 6, LAMP, 1)
   }
   const minutes = Math.floor(s.hour * 60 + 0.5)
-  const sky = s.rain > 0.08 ? 'Shower' : s.wet > 0.2 ? 'After the rain' : (s.cover ?? 0) > 0.6 ? 'Overcast' : 'Clear'
+  const sky = s.rain > 0.08 ? 'Shower' : s.wet > 0.2 ? 'After the rain' : s.cover > 0.6 ? 'Overcast' : 'Clear'
   const mode = paused ? 'Clock stopped' : tour >= 0 ? 'Guided walk' : ''
   const next = text(two(Math.floor(minutes / 60)) + ':' + two(minutes % 60), X, 552, STONE, 1, BOLD)
   text(sky, next + 18, 552, STONE, 1)

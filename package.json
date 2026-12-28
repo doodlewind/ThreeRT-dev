@@ -8,9 +8,9 @@
     "packages/*"
   ],
   "scripts": {
-    "typecheck": "tsc -p packages/scene && tsc -p packages/gameplay && tsc -p packages/voxel && tsc -p packages/sculpt && tsc -p packages/three && tsc -p games && tsc -p tools && tsc -p tests && tsc -p renderer/web/www && tsc -p runtime/js && tsc -p webgpu/js && tsc -p webgpu/sample && tsc -p path/js && tsc -p path/sample && tsc -p console/js && tsc -p console/vc4 && tsc -p console/still && tsc -p contracts && tsc -p hosts/browser && tsc -p examples/cards && tsc -p cli && tsc -p brand && tsc -p templates/game && tsc -p templates/raytraced && tsc -p templates/widget && tsc -p macos/Widget/tests/page",
+    "typecheck": "tsc -p packages/scene && tsc -p packages/gameplay && tsc -p packages/voxel && tsc -p packages/sculpt && tsc -p packages/three && tsc -p games && tsc -p tools && tsc -p tests && tsc -p renderer/web/www && tsc -p runtime/js && tsc -p webgpu/js && tsc -p webgpu/sample && tsc -p path/js && tsc -p path/sample && tsc -p console/js && tsc -p console/vc4 && tsc -p console/still && tsc -p console/state && tsc -p contracts && tsc -p hosts/browser && tsc -p examples/cards && tsc -p cli && tsc -p brand && tsc -p templates/game && tsc -p templates/raytraced && tsc -p templates/widget && tsc -p macos/Widget/tests/page",
     "brand": "node brand/build.ts",
-    "test": "node --test brand/test/*.test.ts packages/*/test/*.test.ts tools/*/test/*.test.ts site/*.test.ts cli/test/*.test.ts contracts/test/*.test.ts console/still/test/*.test.ts",
+    "test": "node --test brand/test/*.test.ts packages/*/test/*.test.ts tools/*/test/*.test.ts site/*.test.ts cli/test/*.test.ts contracts/test/*.test.ts console/still/test/*.test.ts console/state/test/*.test.ts",
     "build": "node tools/build.ts",
     "build:hybrid": "node tools/build.ts --renderer hybrid",
     "check:hybrid": "node tools/check-hybrid.ts",

@@ -1,4 +1,4 @@
-use super::{city::*, data::asset, walk::*};
+use super::{city::*, data::asset, lighting::VIEWED_SKY, state::Sky, walk::*};
 /// The lists as the console has them.
 fn around(c: &City) -> Around {
     let mut corners = c.still.corners();
@@ -193,19 +193,21 @@ fn rejects_bad_binary_values() {
     assert!(Reader(b"pad").finish().is_err());
 }
 
-/// Light of an afternoon and of a rainy night, as aot/light.ts makes it.
-const DAY: [f32; 19] = [
-    0.289048, 0.448611, 0.769267, 1.35844, 1.26536, 1.24582, 7.30446, 4.05056, 2.70053, 11.0825,
-    6.14563, 4.09733, 0.365274, 0.432094, 0.593166, 0.00240509, 0.526307, 0.863044, 1.69573,
-];
-const NIGHT: [f32; 19] = [
-    0.009555, 0.019338, 0.044363, 0.022497, 0.033067, 0.069015, 0., 0., 0., 0., 0., 0., 0.008491,
-    0.015191, 0.033755, 0.00997, 0.016318, 0.036051, 0.097613,
-];
-fn at_hour(walk: &mut Walk, hour: f32, light: &[f32; 19]) {
+/// A rainy night of the walk. The afternoon is the city viewer's.
+const NIGHT: Sky = Sky {
+    sunlight: [0.; 3],
+    glare: [0.; 3],
+    zenith: [0.009555, 0.019338, 0.044363],
+    horizon: [0.022497, 0.033067, 0.069015],
+    ground: [0.016318, 0.036051, 0.097613],
+    haze: [0.008491, 0.015191, 0.033755],
+    density: 0.00997,
+    ..VIEWED_SKY
+};
+fn at_hour(walk: &mut Walk, hour: f32, sky: Sky) {
     walk.classic = false;
-    walk.state[16] = hour;
-    walk.state[LIGHT..].copy_from_slice(light);
+    walk.state.weather.hour = hour;
+    walk.state.sky = sky;
 }
 
 #[test]
@@ -213,19 +215,19 @@ fn walking_sun_probes_and_switches_are_independent() {
     use crate::lighting::{Air, Field};
     let field = Field::load().unwrap();
     let mut walk = Walk::load().unwrap();
-    at_hour(&mut walk, 11., &DAY);
+    at_hour(&mut walk, 11., VIEWED_SKY);
     let day = Air::new(&walk, 1.);
-    at_hour(&mut walk, 23., &NIGHT);
+    at_hour(&mut walk, 23., NIGHT);
     let dark = Air::new(&walk, 3.);
     // The picture adapts to the night by less than it is darker.
     assert!(dark.sky[1] < day.sky[1] * 0.25);
     assert!(day.sun[0] > 0.5 && dark.sun == [0.; 3]);
     assert_eq!((day.hours, dark.hours), ([1., 0.], [0., 1.]));
     assert_eq!(dark.lamps, [0., 0.]);
-    walk.state[21] = 1.;
+    walk.state.weather.lamp = true;
     let solo = Air::new(&walk, 3.);
     assert_eq!(solo.lamps, [1., 0.]);
-    walk.state[20] = 1.;
+    walk.state.weather.street = 1.;
     let lit = Air::new(&walk, 3.);
     assert_eq!(lit.lamps, [1., 1.]);
     let mut local = 0;
@@ -277,9 +279,9 @@ fn a_hidden_lamp_can_light_a_wall_without_creating_a_new_key() {
     use crate::lighting::{Air, Field};
     let field = Field::load().unwrap();
     let mut walk = Walk::load().unwrap();
-    at_hour(&mut walk, 21., &NIGHT);
+    at_hour(&mut walk, 21., NIGHT);
     let off = Air::new(&walk, 3.);
-    walk.state[21] = 1.;
+    walk.state.weather.lamp = true;
     let on = Air::new(&walk, 3.);
     let mut indirect_only = 0;
     for x in -180..-80 {
@@ -344,11 +346,11 @@ fn the_materials_fit_the_street() {
         assert!(m.vertex.numbers.iter().flatten().all(|v| v.is_finite()));
         assert_eq!(&m.vertex.gxp[..4], b"GXP\0");
     }
-    for name in ["plain", "road", "road.near", "road.dry", "bed", "car", "hero.4", "body.2"] {
+    for name in ["plain", "road", "road.near", "road.dry", "car", "hero.4", "body.2"] {
         let m = &b.materials[b.material(name).unwrap()];
         assert!(m.depth && m.mix == Mix::Opaque);
         let stride = m.strides[0] as usize;
-        assert!(!["plain", "road", "bed"].contains(&name) || stride == STRIDE);
+        assert!(!["plain", "road"].contains(&name) || stride == STRIDE);
         // A run of the street's batches shares the pixels' numbers.
         assert!(!m.fragment.moves(), "{name}");
     }

@@ -1,12 +1,10 @@
-// The sky, sun, lamps and weather of walk/daylight.ts and walk/arcade.ts as
-// numbers for the PS3 shaders. Exposure is folded into every colour here, so a
-// pixel only adds light up and looks up the tone curve.
-import { MathUtils } from 'three/webgpu'
-import { solarVector, site } from '../walk/daylight.ts'
-import { fixtures } from '../walk/arcade.ts'
-import type { Moment } from '../walk/relight.ts'
+// The light of the walk (walk/sky.ts, walk/lamps.ts) as numbers for the PS3 shaders. Exposure is folded into every colour
+// here, so a pixel only adds light up and looks up the tone curve.
+import { baked as hours } from '../state.ts'
+import { clamp, lerp, smoothstep as ramp } from '../walk/math.ts'
+import type { State } from '../walk/simulation.ts'
+import type { Colour } from '../walk/sky.ts'
 
-const { smoothstep: ramp, lerp, clamp } = MathUtils
 type RGB = [number, number, number]
 /** Rows of parameters in the order of `rows`, four floats each. */
 export const rows = [
@@ -69,42 +67,25 @@ export function meter(picture: Uint8Array, shown: Float32Array, dt: number, cut:
   history[2] = stops
 }
 
+/** The hours the bounce was baked for (cook/still.py): of the dry street and of the one after the rain. */
+const [early, after] = hours
+const rgb = (c: Colour): RGB => [c.r, c.g, c.b]
+
 /** `places` holds x, y, z, range, candela and bank for every lamp of the survey. */
-export function light(s: Moment, places: Float32Array) {
-  const d = solarVector(site.latitude, site.declination, s.hour, undefined, site.heading)
-  sun[0] = d.x
-  sun[1] = -d.z
-  sun[2] = d.y
-  const y = d.y
-  const day = ramp(y, 0.044, 0.57), rise = ramp(y, -0.004, 0.082)
-  const twilight = 1 - ramp(y, -0.079, 0.037), dark = 1 - ramp(y, -0.21, -0.043)
-  const cover = clamp(s.cover ?? s.rain, 0, 1)
-  const visibility = 1 - 0.995 * ramp(cover, 0, 0.988)
-  const transmission = Math.exp(-0.256 * Math.max(0, 1 / Math.max(0.03, y + 0.029) - 1 / 0.612))
-  const colour = mix([1, 0.354, 0.135], [1, 0.929, 0.808], ramp(y, 0.056, 0.57))
-  const intensity = 17.92 * transmission * rise * visibility
-  let zenith = mix([0.404, 0.636, 1.163], [0.414, 0.687, 1.133], day)
-  zenith = mix(zenith, [0.242, 0.419, 0.932], twilight)
-  zenith = mix(zenith, [0.084, 0.17, 0.39], dark)
-  zenith = mix(zenith, [0.733, 0.792, 0.902], cover * 0.857 * (1 - twilight))
-  let horizon = mix([2.36, 1.956, 1.643], [1.62, 1.864, 2.21], day)
-  horizon = mix(horizon, [2.076, 0.89, 0.354], 1 - ramp(y, 0, 0.209))
-  horizon = mix(horizon, [0.932, 0.771, 1.032], twilight)
-  horizon = mix(horizon, [0.458, 0.44, 0.742], dark)
-  horizon = mix(horizon, scale(zenith, 1.455), cover * 0.775)
-  const environment = lerp(lerp(0.617, 0.824, day), 0.34, twilight) * (1 - 0.49 * dark) * (1 - 0.344 * cover)
-  const forward = scale(colour, lerp(14.1, 5.56, day) * rise * visibility * environment)
-  const density = lerp(0.00248, 0.00184, day) + 0.00143 * twilight + 0.0023 * cover + 0.0047 * s.rain
-  const air = scale(mix(horizon, zenith, 0.762), environment * 0.672)
-  const up = scale(mix(zenith, horizon, 0.046), environment * cloud)
-  const level = scale(mix(zenith, horizon, 0.19), environment * cloud)
+export function light({ weather: s, sky, lamps }: State, places: Float32Array) {
+  sun[0] = sky.sun.x
+  sun[1] = -sky.sun.z
+  sun[2] = sky.sun.y
+  const { brightness, density, power: intensity } = sky
+  const zenith = rgb(sky.zenith), horizon = rgb(sky.horizon), colour = rgb(sky.sunlight), air = rgb(sky.haze)
+  const up = scale(mix(zenith, horizon, 0.046), brightness * cloud)
+  const level = scale(mix(zenith, horizon, 0.19), brightness * cloud)
   const street = ramp(s.street, 0.1, 0.42), manual = s.lamp ? 1 : 0
 
   const e = 1.065 * 2 ** stops
   now.street = street
   now.manual = manual
-  // Between the two hours the bounce was baked for.
-  const late = clamp((s.hour - 13.24) / (16.51 - 13.24), 0, 1)
+  const late = clamp((s.hour - early) / (after - early), 0, 1)
   now.late = late
   // A surface facing up has `up`, a wall `level`, and one facing down as much less.
   put(0, scale(level, e), -1.4427 * density * density)
@@ -115,10 +96,10 @@ export function light(s: Moment, places: Float32Array) {
   put(5, scale(air, e), 0)
   params.set([s.wet, s.rain / 2, (s.seconds * 1.28) % 1024, 4 * ramp(s.wet, 0, 0.3)], 24)
   params.set([1 / 160, 1 / 104, 80 / 160, -278 / 104], 28)
-  put(8, scale(zenith, environment * e), 0)
-  put(9, scale(horizon, environment * e), 0)
-  put(10, scale(forward, e), 0)
-  put(11, scale(colour, 3816 * transmission * rise * visibility * visibility * e), 0)
+  put(8, scale(zenith, brightness * e), 0)
+  put(9, scale(horizon, brightness * e), 0)
+  put(10, scale(rgb(sky.glare), brightness * e), 0)
+  put(11, scale(colour, sky.disc * brightness * e), 0)
   params.set([(1 - late) / 2, late / 2, 6.25 * street, 6.25 * manual], 48)
   params[52] = e
   const tint = (row: number, c: RGB, k: number) => {
@@ -137,12 +118,9 @@ export function light(s: Moment, places: Float32Array) {
   baked[39] = -1.4427 * density * density
   baked[40] = e
   for (let i = 0; i < lampCount; i++) {
-    const range = places[i * 6 + 3]!, cd = places[i * 6 + 4]!, bank = places[i * 6 + 5]!
-    let power = street
-    if (i < fixtures.length) {
-      const start = 0.1 + 0.18 * bank
-      power = bank < 0 ? manual : bank === 3 && (s.porch & (i === 6 ? 1 : 2)) === 0 ? 0 : ramp(s.street, start, start + 0.21)
-    } else power = ramp(s.street, 0.14, 0.42)
+    const range = places[i * 6 + 3]!, cd = places[i * 6 + 4]!
+    // The survey has more lamps than the walk switches by name: they burn with the street.
+    const power = i < lamps.length ? lamps[i]! : ramp(s.street, 0.14, 0.42)
     for (let k = 0; k < 4; k++) lights[i * 8 + k] = places[i * 6 + k]!
     lights[i * 8 + 4] = (cd * power) / (Math.PI * range * range)
   }

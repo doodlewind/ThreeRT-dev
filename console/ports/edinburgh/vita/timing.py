@@ -58,17 +58,18 @@ def summarize(root: Path):
         if sample["telemetry"] is not None:
             hardware.append(sample["telemetry"])
         clocks.add(tuple(e["clocks"]))
-        body = e["walk"]["body"]
-        wx = e["walk"]["weather"]
+        walk, player, sky = e["walk"], e["walk"]["player"], e["walk"]["weather"]
         state = [
             round((e["timeUs"] - clock) * 1e-6, 4),
             sample["frame"],
-            *body[:6],
-            *wx[:9],
+            *(player[k] for k in ("x", "y", "z", "yaw", "speed", "cycle")),
+            *(float(sky[k]) for k in ("hour", "rain", "wet", "cover", "street", "lamp", "seconds")),
+            walk["tour"],
+            walk["stop"],
             e["batch"]["triangles"],
             e["batch"]["mirror"],
             e["batch"]["calls"],
-            e["walk"]["us"],
+            walk["us"],
         ]
         events.append(state)
         w = e.get("window")

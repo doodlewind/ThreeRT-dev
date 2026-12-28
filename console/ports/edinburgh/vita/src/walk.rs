@@ -1,15 +1,8 @@
 //! Z-up walk rig. Match viewer/navigation.ts including the separate free-walk
 //! paving grid, obstacle grid, 4.5 cm collision probes and elevation smoothing.
 use crate::data::{asset, Reader};
-#[path = "clearance.rs"]
-pub(crate) mod clearance;
+pub use crate::state::State;
 
-/// Floats per controller packet, as in aot/game.ts and aot/bridge.c.
-pub const PACKET: usize = LIGHT + 19;
-/// One front-wheel angle per car, after the sixteen pedestrians.
-pub const STEERING: usize = 144;
-/// The light of the hour and the weather, as aot/light.ts lays it out.
-pub const LIGHT: usize = 146;
 pub const START: u32 = 8;
 pub const SELECT: u32 = 1;
 pub const UP: u32 = 16;
@@ -114,9 +107,9 @@ pub struct Walk {
     prev_pad: u32,
     consumed: u32,
     mask: Vec<u8>,
-    pub state: [f32; PACKET],
+    /// The game's own, of the last frame.
+    pub state: State,
     pub pose: Pose,
-    pub(crate) clearance: clearance::Clearance,
     pub collision: bool,
     pub flying: bool,
     pub help: bool,
@@ -170,11 +163,10 @@ impl Walk {
             prev_pad: 0,
             consumed: 0,
             mask,
-            state: [0.; PACKET],
+            state: State::default(),
             ground,
             paving,
             level: 0.,
-            clearance: clearance::Clearance::default(),
             pose: Pose {
                 eye: [0.; 3],
                 yaw: 0.,
@@ -215,6 +207,26 @@ impl Walk {
             self.level = self.paving.at(x, y);
             self.flying = true;
         }
+    }
+
+    /// Takes over what the walk says.
+    pub fn show(&mut self, state: State) -> Result<(), String> {
+        let (c, p) = (state.camera, state.player);
+        if !(20.0..=80.0).contains(&c.fov) || !(70.0..=110.0).contains(&p.z) {
+            return Err(format!("Bad walk pose {c:?} {p:?}"));
+        }
+        self.pose = Pose {
+            eye: [c.x, c.y, c.eye],
+            yaw: c.yaw,
+            pitch: c.pitch,
+            fov: c.fov,
+        };
+        self.view = state.stop as usize;
+        self.level = p.z;
+        self.flying = false;
+        self.collision = true;
+        self.state = state;
+        Ok(())
     }
 
     pub fn clear(&self, x: f32, y: f32) -> bool {

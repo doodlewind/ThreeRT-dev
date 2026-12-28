@@ -1,6 +1,6 @@
 //! The two Model Y cars, their glazing and drivers, and umbrella morphs.
 use super::*;
-use crate::walk::{Walk, STEERING};
+use crate::walk::Walk;
 
 struct Part {
     vertices: *const u8,
@@ -86,20 +86,19 @@ impl Rigid {
         if w.classic {
             return;
         }
-        for n in 0..2 {
-            let s = &w.state[32 + 8 * n..][..8];
-            let at = [s[0], s[1], s[2]];
+        for (n, s) in w.state.cars.iter().enumerate() {
+            let at = [s.x, s.y, s.z];
             let d = sub(at, cam.eye);
             if at[2] < 70. || d[0] * d[0] + d[1] * d[1] > 4900. {
                 continue;
             }
             let car = Car {
                 at,
-                axes: axes([s[3], s[4], s[5]]),
-                yaw: s[3],
-                wheel: s[6],
-                steer: w.state[STEERING + n],
-                braking: s[7] > 0.,
+                axes: axes([s.yaw, s.pitch, s.roll]),
+                yaw: s.yaw,
+                wheel: s.wheel,
+                steer: s.steer,
+                braking: s.braking,
                 light: field.on(at, 1., air),
                 walls: field.walls(at, air),
             };

@@ -1,9 +1,13 @@
+# /// script
+# requires-python = ">=3.12,<3.13"
+# dependencies = ["numpy==2.5.5", "meshoptimizer==0.2.30a0"]
+# ///
 """What only Edinburgh knows of its prepared street, for materials that take their light from the vertices: which material
 draws which surface, and the attributes of `street` in threert-vc4's scenes/edinburgh/materials.ts. The PlayStation Vita
 and the CardputerZero read the same ones.
 
-    python still/street.py views <share of the prepared street> <views.json> ...
-    python still/street.py pack <share of the prepared street> <layout.json> <out> ...
+    uv run --script still/street.py views <share of the prepared street> <views.json> ...
+    uv run --script still/street.py pack <share of the prepared street> <layout.json> <out> ...
 
 All names of prepared files are without their endings.
 """
@@ -17,7 +21,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "still"))
 import pack  # noqa: E402
 import share  # noqa: E402
 
-SUNS = (13.24, 16.51)               # the hours the materials blend the sun between
 SUN, LAMP, GLOW = 4, 16, 8          # full scales. The first is the program's: it sends that much more sun
 WARM = np.array([1, 0.691, 0.417]) / np.pi      # the lamps' colour, for an irradiance of one
 # The materials know one light of the sky, that on open ground. A band along the horizon sends 1.9 times as much as what is
@@ -37,10 +40,9 @@ class Street(share.Dress):
     def __init__(self, plan):
         kinds = [c["kind"] for c in plan["channels"]]
         of = lambda kind, which: [i for i, c in enumerate(plan["channels"]) if c["kind"] == kind and which(c["of"])]
-        hours = [s["at"] for s in plan["suns"]]
+        _, dry, after, _ = hours = [s["at"] for s in plan["suns"]]     # the materials blend between those of the walk
         self.sky = [of("sky", lambda i, n=n: i == n)[0] for n in (0, 1)]
-        self.suns = [of("sun", lambda i, h=h: hours[i] == h) + of("sun-sent", lambda i, h=h: hours[i] == h) for h in SUNS]
-        assert all(len(s) == 2 for s in self.suns), "the street is prepared for other hours"
+        self.suns = [of("sun", lambda i, h=h: hours[i] == h) + of("sun-sent", lambda i, h=h: hours[i] == h) for h in (dry, after)]
         arcade = plan["groups"].index("arcade")
         # Of the street's circuit, and of the lamps in the arcade that a hand switches.
         self.circuits = [of("lamps", lambda g: g != arcade), of("lamps", lambda g: g == arcade)]

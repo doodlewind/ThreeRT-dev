@@ -32,11 +32,12 @@ const digest = (path: string) => hash(readFileSync(path))
 
 if (Bun.spawnSync([tsn, '--version'], { env }).stdout.toString().trim() !== 'tsn 0.5.2') throw Error('Expected tsn 0.5.2')
 mkdirSync(join(out, 'lib/node'), { recursive: true })
-run(['node', join(src, 'bundle.mjs')], { cwd: root })
+const consoles = join(root, '../..')
+run(['node', join(consoles, 'state/bundle.ts'), join(src, 'game.ts'), join(out, 'walk.js'), '--state', join(root, 'state.ts'),
+  '--rust', join(src, '../src/state.rs'), '--of', "EdinburghRT's walk"], { cwd: root })
 
 // The runtime for pointers of 32 bits, as console/vita/aot has it for every program on the Vita. What this game asks of the
 // renderer is in aot_natives.h.
-const consoles = join(root, '../..')
 run([python, join(consoles, 'vita/aot/runtime.py'), out])
 const rt = 'tsn/rt'
 const runtime = readFileSync(join(out, rt, '.stamp'), 'utf8')

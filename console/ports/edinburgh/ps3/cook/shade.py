@@ -19,6 +19,22 @@ DEPTH = 14                          # surfaces a ray passes at most
 TOUCH = 0.07                        # nearer blockers are the surface's own relief
 
 
+def solar(hour):
+    """walk/daylight.ts, in the survey's axes."""
+    a, p, d, h = np.radians([(hour - 12) * 15, 55.95, 2.65, 14.65])
+    south = np.cos(a) * np.cos(d)
+    west = np.sin(a) * np.cos(d)
+    north = np.cos(p) * np.sin(d) - np.sin(p) * south
+    return np.array([np.cos(h) * west - np.sin(h) * north, -(np.sin(h) * west + np.cos(h) * north),
+                     np.sin(p) * np.sin(d) + np.cos(p) * south], "f4")
+
+
+def solar_hours():
+    """The sun over the hours a player can reach, while it is up."""
+    all = np.stack([solar(h) for h in np.linspace(7, 18.4, 26)])
+    return all[all[:, 2] > 0.01]
+
+
 def receivers(job):
     """Points on what is seen, and in the air where people walk."""
     seed, sun, seen = job

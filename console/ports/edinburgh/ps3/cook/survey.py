@@ -75,9 +75,15 @@ def sites():
     return out
 
 
+def cube(size):
+    """Directions through the middles of the squares of a cube's sides."""
+    x, y = np.mgrid[:size, :size].astype("f4") * (2 / size) + (1 / size - 1)
+    a = np.stack([x, y, np.ones_like(x)], -1).reshape(-1, 3)
+    return np.concatenate([s * a[:, k] for k in ([0, 1, 2], [2, 0, 1], [1, 2, 0]) for s in (1, -1)])
+
+
 def begin(path):
     from city import City
-    from visibility import cube
 
     city = City()
     state.update(city=city, scene=city.scene(), sites=np.load(path / "sites.npy"), dirs=cube(EDGE), path=path)

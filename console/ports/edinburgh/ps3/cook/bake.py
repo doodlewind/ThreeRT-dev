@@ -214,36 +214,3 @@ def solve(points, normals, workers=8):
         print("baked", len(points), "vertices", round(time.monotonic() - began), "s", flush=True)
     with np.load(path) as f:
         return f["light"], f["lamps"]
-
-
-def surfaces(tri, points, normals, corner, workers=8):
-    """Light and lamps of the corners. One that lies inside a neighbouring
-    stone would be black and darken its whole face, so it takes the light
-    of the nearest places on its triangles that are out in the open."""
-    light, lamps = solve(points, normals, workers)
-    bad = light[:, 5] > 0.3
-    face, k = np.nonzero(bad[corner])
-    who = corner[face, k]
-    p, n = tri["pos"][face, k], normals[who]
-    to = tri["pos"][face].mean(1) - p
-    total = np.zeros((len(points), 5 + lamps.shape[1]))
-    weight = np.zeros(len(points))
-    pulls = (0.15, 0.4, 0.8)
-    l, m = solve(np.concatenate([p + to * f for f in pulls]), np.tile(n, (len(pulls), 1)), workers)
-    for i, f in enumerate(pulls):
-        part = slice(i * len(p), (i + 1) * len(p))
-        w = (1 - l[part, 5]).clip(0, 1) ** 4 * (1 - f) + 1e-6
-        weight += np.bincount(who, w, len(points))
-        for c, v in enumerate(np.column_stack([l[part, :5], m[part]]).T):
-            total[:, c] += np.bincount(who, w * v, len(points))
-    total[bad] /= weight[bad, None]
-    # What is still inside after that copies its neighbours facing the same way.
-    lost = bad & (weight < 0.02)
-    good = ~bad
-    tree = KDTree(np.column_stack([points[good], normals[good] * 0.5]))
-    _, near = tree.query(np.column_stack([points[lost], normals[lost] * 0.5]), k=4, workers=workers)
-    all = np.column_stack([light[:, :5], lamps]).astype("f8")
-    total[lost] = all[good][near].mean(1)
-    print("corners inside stones", int(bad.sum()), "of", len(points), "copied", int(lost.sum()), flush=True)
-    light[bad, :5], lamps[bad] = total[bad, :5], np.rint(total[bad, 5:]).astype("u1")
-    return light[:, :5], lamps

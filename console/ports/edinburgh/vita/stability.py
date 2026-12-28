@@ -45,9 +45,9 @@ def sample(label, stop, buttons, device, portrait=None):
     assert not scene["pose"]["map"] and not scene["pose"]["rate"]
     assert scene["pose"]["view"] == stop and not scene["walk"]["classic"]
     sky = scene["walk"]["weather"]
-    assert sky[10] == 1
+    assert scene["walk"]["paused"]
     if portrait is None:
-        assert sky[2] > 0.50 and scene["batch"]["mirror"] > 0
+        assert sky["wet"] > 0.50 and scene["batch"]["mirror"] > 0
     else:
         assert scene["pose"]["fov"] == 37 and scene["batch"]["crowd"] >= 14_300
     ticks = json.loads(clip.with_suffix(".time.json").read_text())

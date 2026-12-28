@@ -31,13 +31,43 @@ that device, typically generated for it by an agent, that plays the game there.
   game knows that the port exists: no directory, no script, no line in its README.
 - A port is the last resort. Try [a prepared scene](PREPARE.md) first: the game says its facts, and the device's own
   player draws it.
-- A port may have a gameplay implementation of its own (in Rust, in C, in whatever its device needs). It does not
-  have to share code with the canonical game, and usually cannot.
+- **A port plays the game's own simulation** ([`SIMULATION.md`](SIMULATION.md)): the same modules, compiled or interpreted.
+  It has a table of its buttons and draws the state. Only where a device cannot run them at all may it have gameplay of its
+  own, and that is then the first line in its list of what is missing.
 - The canonical game decides. Tables and rules are ported from it, not invented for the port; where the two
   disagree, the port is wrong. A port that has to change a rule for its device (fewer players, a smaller map, a
   coarser tick) says so.
 - Every port's `README.md` says which version of the canonical game it follows (a tag or a commit of the
-  repository), what it leaves out, and what is missing in ThreeRT that would make it unnecessary.
+  repository), what it leaves out, and [why it still exists](#why-a-port-still-exists).
+
+## Why a port still exists
+
+A port in this repository or beside it is a **hand port**: an exception, there until ThreeRT can do in general what it does
+by hand ([`AGENTS.md`](../AGENTS.md#a-hand-port-is-there-to-be-taken-down)). Its `README.md` has a section of this name, with a
+row for each piece that is made for one game on one device:
+
+| Piece | Why it is still by hand | The capability that is missing | Goes when | How to check |
+| --- | --- | --- | --- | --- |
+| which files | what the general way does wrong or not at all today, with a number or a picture | what any game could say and any device could do | what is deleted then, by name | the comparison that has to hold |
+
+Rules for the table:
+
+- A capability is something in ThreeRT, with a place where it would be: `prepare`, the player of prepared scenes, `console/state`,
+  the compiler of materials. "Faster" and "nicer" are not capabilities.
+- A check can be run by somebody else: the same recording ([`replay.ts`](SIMULATION.md#is-it-the-same-game-there)) with the
+  same state, stills of the same moments side by side, the same frame rate and at most a tenth more GPU time.
+- A piece that has no row is deleted, not documented.
+- A row that is done goes out of the table together with its files. When the table is empty, so is the port.
+
+The hand ports there are:
+
+| Game | Device | Where | Its list |
+| --- | --- | --- | --- |
+| EdinburghRT | PlayStation 3 | [`console/ports/edinburgh/ps3`](../console/ports/edinburgh/ps3) | [README](../console/ports/edinburgh/README.md#why-these-ports-still-exist) |
+| EdinburghRT | PlayStation Vita | [`console/ports/edinburgh/vita`](../console/ports/edinburgh/vita) | [the same](../console/ports/edinburgh/README.md#why-these-ports-still-exist) |
+| EdinburghRT | CardputerZero | [`threert-vc4`: `scenes/edinburgh`, `src/play`](https://github.com/threert/threert-vc4) | [README there](https://github.com/threert/threert-vc4#why-this-hand-port-still-exists) |
+
+A new one is added here in the pull request that brings it, after it was talked about and agreed to.
 
 ## The manifest: `ports` in `threert.config.json`
 

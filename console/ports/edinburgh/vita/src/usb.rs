@@ -1,4 +1,5 @@
 //! Development-only integration with the unmodified Pocket Devkit host.
+use crate::state::{facts::STATURES, State};
 use crate::walk::{Pad, Walk};
 use crate::{
     dev,
@@ -39,9 +40,9 @@ pub struct Control {
     side: f32,
     range: f32,
     orbit: f32,
-    /// A frame that somebody wrote, drawn in place of the game's: the camera, the
-    /// traveller, the cars, the people and the sky, as aot/game.ts lays them out.
-    packet: Vec<f32>,
+    /// A frame that somebody wrote, drawn in place of the walk's own: a row of its state,
+    /// as `write` of console/state makes it (photo.ts).
+    row: Vec<f32>,
     #[serde(skip)]
     idle: f32,
     #[serde(skip)]
@@ -91,14 +92,10 @@ impl Control {
     }
 
     pub fn review(&self, w: &mut Walk) {
-        if !self.packet.is_empty() && !w.classic {
-            let s = &self.packet;
-            w.state.copy_from_slice(s);
-            w.level = s[8];
-            w.pose.eye = [s[0], s[1], s[2]];
-            w.pose.yaw = s[3];
-            w.pose.pitch = s[4];
-            w.pose.fov = s[5];
+        if !self.row.is_empty() && !w.classic {
+            if let Err(e) = State::read(&self.row).and_then(|state| w.show(state)) {
+                eprintln!("{e}");
+            }
             return;
         }
         if self.side != 0. {
@@ -110,24 +107,22 @@ impl Control {
             return;
         }
         let i = self.portrait - 1;
-        if i >= 16 {
-            let s = &w.state[32 + 8 * (i - 16)..];
+        if i >= w.state.people.len() {
+            let s = w.state.cars[i - w.state.people.len()];
             let d = if self.range > 0. { self.range } else { 6.4 };
-            let yaw = s[3] + self.orbit;
+            let yaw = s.yaw + self.orbit;
             let (y, x) = yaw.sin_cos();
-            w.pose.eye = [s[0] + d * x, s[1] + d * y, s[2] + 1.5];
+            w.pose.eye = [s.x + d * x, s.y + d * y, s.z + 1.5];
             w.pose.yaw = yaw + std::f32::consts::PI;
             w.pose.pitch = -(0.85 / d).atan();
             w.pose.fov = 45.;
             return;
         }
-        let k = 48 + 6 * i;
-        let s = &w.state[k..];
+        let s = w.state.people[i];
         let d = if self.range > 0. { self.range } else { 1.05 };
-        let scale = 1. + 0.036 * (i as f32 * 13.64).sin();
-        let yaw = s[3] + self.orbit;
+        let yaw = s.yaw + self.orbit;
         let (y, x) = yaw.sin_cos();
-        w.pose.eye = [s[0] + d * x, s[1] + d * y, s[2] + 1.59 * scale];
+        w.pose.eye = [s.x + d * x, s.y + d * y, s.z + 1.59 * STATURES[i]];
         w.pose.yaw = yaw + std::f32::consts::PI;
         w.pose.pitch = -0.052;
         w.pose.fov = 37.;
@@ -144,10 +139,7 @@ impl Control {
             || (c.side != 0. && c.portrait != 0)
             || !(0.0..=40.).contains(&c.range)
             || c.orbit.abs() > 6.3
-            || (!c.packet.is_empty()
-                && (c.packet.len() != crate::walk::PACKET
-                    || c.packet.iter().any(|v| !v.is_finite())
-                    || !(20.0..=80.).contains(&c.packet[5])))
+            || (!c.row.is_empty() && State::read(&c.row).is_err())
             || c.sequence.len() > 400
             // Capture and playback can run together. A recorded sequence
             // has a live clip and is always excluded by timing.py.

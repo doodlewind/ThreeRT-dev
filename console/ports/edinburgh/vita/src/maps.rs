@@ -212,7 +212,7 @@ impl Maps {
                 SceGxmTextureMipFilter_SCE_GXM_TEXTURE_MIP_FILTER_DISABLED
             },
         );
-        let once = matches!(name, "basin" | "bed" | "dome" | "metal") || name.starts_with("cloth");
+        let once = matches!(name, "basin" | "dome" | "metal") || name.starts_with("cloth");
         let mode = |clamp: bool| {
             if clamp {
                 SceGxmTextureAddrMode_SCE_GXM_TEXTURE_ADDR_CLAMP

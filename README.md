@@ -263,6 +263,7 @@ npm run test:render                                                      # the r
 - [`docs/DIAGNOSTICS.md`](docs/DIAGNOSTICS.md): compatibility reports: how well a project and a client match on a device, and what to send when a title does not work
 - [`docs/STATS.md`](docs/STATS.md): rendering statistics on every device, what limits the frame rate, and quality that adapts to it
 - [`docs/PREPARE.md`](docs/PREPARE.md): a large still scene prepared once, its levels, its light and what can be seen, and each device's share of it
+- [`docs/SIMULATION.md`](docs/SIMULATION.md): what happens in a game as one module without a picture, the same in a browser and on a console, and how that is checked
 - [`docs/RUNTIME.md`](docs/RUNTIME.md): how scene code runs in the engine: setup, handlers, world handlers, frame scripts, physics
 - [`docs/MATERIAL_FUNCTIONS.md`](docs/MATERIAL_FUNCTIONS.md): a WGSL body on a material, run by the path tracer at every hit
 - [`docs/VOXEL.md`](docs/VOXEL.md): the voxel engine, measured on a destructible level

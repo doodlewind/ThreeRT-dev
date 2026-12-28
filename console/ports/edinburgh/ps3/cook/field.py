@@ -11,7 +11,7 @@ import numpy as np
 from scipy.spatial import KDTree
 
 import bake
-import world
+import still
 
 ORIGIN, SIZE, STEP = (-64.0, 295.0), (248, 140), 0.5
 
@@ -31,8 +31,8 @@ def build(out, workers):
     side, up = light[:, 1:, :5].mean(1), light[:, 0, :5]
     # What the sun and the lamps bounce comes from walls and ground alike.
     both = side * 0.75 + up * 0.25
-    roots = np.column_stack([world.root(side[:, :1], 1), world.root(up[:, :1], 1), world.root(both[:, 1:3], world.SUN),
-                             world.root(both[:, 3:5], world.LAMP)])
+    roots = np.column_stack([still.root(side[:, :1], 1), still.root(up[:, :1], 1), still.root(both[:, 1:3], still.SUN),
+                             still.root(both[:, 3:5], still.LAMP)])
     seen = lamps.max(1) / 255
     reach = np.zeros_like(seen)
     table = np.fromfile(out / "lamps.bin", ">f4").reshape(-1, 6)

@@ -28,7 +28,7 @@ const MIRROR: [u32; 2] = [320, 184];
 pub(crate) const DRY: f32 = 0.02;
 /// How far the film's slope moves the mirror image.
 const RIPPLE: f32 = 0.3;
-/// The most sun a corner of the street holds, in full suns (tools/still/street.py).
+/// The most sun a corner of the street holds, in full suns (still/street.py).
 const SUN: f32 = 4.;
 /// The corner of the map of where the paving is low.
 const BASIN: [f32; 2] = [-80., 278.];

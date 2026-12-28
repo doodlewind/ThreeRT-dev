@@ -29,19 +29,20 @@ The pictures are the console's own display buffer.
 
 ## How it works
 
-`game.ts` runs `walk/play.ts`, the controller of the browser version, unchanged. [tsn 0.5.2](https://github.com/typenoon/tsn) compiles it to C together with the weather, the daylight, the traffic and the footpaths. The [native PS3 renderer of ThreeRT](../../../README.md) draws the frame. That renderer knows parts, materials, lights and passes. Everything about Edinburgh is in this directory: the cook, the shaders and six small TypeScript files.
+What happens in the walk is the game's own `walk/simulation.ts`, unchanged ([one simulation](../../../../docs/SIMULATION.md)). `game.ts` has a table from the console's buttons to the walk's own words, and draws its state. [tsn 0.5.2](https://github.com/typenoon/tsn) compiles both to C. The [native PS3 renderer of ThreeRT](../../../README.md) draws the frame. That renderer knows parts, materials, lights and passes. Everything about Edinburgh on this console is in this directory: a cook, the shaders and six small TypeScript files. [Why each of them still exists](../README.md#why-these-ports-still-exist), and what has to be there before it can go, is in one list.
 
-* **Geometry.** `cook/survey.py` shoots rays from every place a player can stand. Only triangles somebody can see are packed, each with the side people see, along with the parts that show from each cell of two metres. There are eight levels of detail.
-* **Paving.** Every stone of the street is a box. `cook/street.py` measures how far down its joint an eye can look, cuts the sides there and replaces the stones' own beds with one coarse sheet. The RSX cannot reject single hidden pixels early, so this more than halved the pixels it shades for the ground.
-* **Light.** `cook/bake.py` traces the sky, two suns, the street circuit and the manual lamp for every vertex. The app blends them as the clock and the switches change. Direct sun comes from shadow maps and direct lamplight is computed per pixel. The street's light is also sampled every half metre for whatever moves through it.
+* **The street** is the one that the game [prepares once](../README.md#the-prepared-street) for every device: its levels of detail, its light, and what can be seen from each place. `cook/still.py` says only which program draws which surface and how a vertex is written. The app blends the light as the clock and the switches change. Direct sun comes from shadow maps, and direct lamplight is computed per pixel.
+* **Light on whoever moves.** `cook/field.py` samples the street's light every half metre.
 * **Shadows.** `cook/shade.py` finds the few triangles that throw the same shadows as the whole street at every hour.
-* **Ray tracing.** The console has no hardware for it, but five of its SPUs trace up to 154,000 rays a frame through 267,642 triangles of the street. `cook/tracing.py` writes them to `rays.pak` with their colour and the light baked for them, and `look.ts` says what that light is worth at the hour. The rays draw the still street in the wet ground. Around the player, the nearest cars and the eye they also make a picture of everything in sight, so paint, glass, the visor and wet stone mirror the street that is really there, and the light on a car or a suit comes from its surroundings. Without the file or the SPUs the walk still runs, with a mirror drawn by the RSX and the colour of the air in place of reflections.
+* **Ray tracing.** The console has no hardware for it, but five of its SPUs trace up to 154,000 rays a frame through a rougher level of the street. `cook/tracing.py` writes it to `rays.pak` with its colour and the light baked for it, and `look.ts` says what that light is worth at the hour. The rays draw the still street in the wet ground. Around the player, the nearest cars and the eye they also make a picture of everything in sight, so paint, glass, the visor and wet stone mirror the street that is really there, and the light on a car or a suit comes from its surroundings. Without the file or the SPUs the walk still runs, with a mirror drawn by the RSX and the colour of the air in place of reflections.
 * **Wet ground.** The street mirrors itself in a plane that follows its slope. What stands on the ground meets its image sharply, and the image spreads with the height above it. Puddles, film, ripples and roughness come from the walk's own maps.
 * **People and cars.** The player and the pedestrians keep the skeletons of the original models, and the RSX bends them. `cook/cars.py` reduces the browser version's cars and keeps their normals within half a degree, or the paint would show every triangle. Their shader has roughness, metal and clearcoat.
 
 ## Measured on a console
 
-The guided walk at its three settings, sampled about once a second on a PS3 with a 1080p television, 26 December 2026. Every sample showed 33.3 ms a frame, and no frame missed its refresh. The renderer lowers its resolution when the RSX would need more than 31 ms, down to 864 × 488 at the least.
+28 December 2026, a PS3 with a 1080p television: one guided walk, sampled twice a second, at 30.0 frames a second. The renderer draws 1340 pixels of 1440 on average and 1104 at the least, the RSX takes 28.8 ms on average and 30.9 at most, and the walk itself 1.8 ms. A recorded visit of 3,690 frames gave exactly the walk's state in Node ([`console/state/replay.ts`](../../../state/replay.ts)).
+
+Before the street was prepared for every device, it had a cook of its own here. The three settings of the guided walk with that one, 26 December 2026: every sample showed 33.3 ms a frame, and no frame missed its refresh. The renderer lowers its resolution when the RSX would need more than 31 ms, down to 864 × 488 at the least.
 
 | Walk | Rendered width of 1440, mean | Lowest | RSX time, mean | Longest | Rays a frame, most | SPU time, longest |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -59,7 +60,7 @@ It needs Node 24, Python 3, [uv](https://docs.astral.sh/uv/), Docker, tsn 0.5.2 
 node ps3/build.mjs --pkg
 ```
 
-The first build cooks the scene. It restores the desktop scene, runs the first steps of the Vita's cook and then its own, with ten workers and several gigabytes of memory. Results are kept under `out/vita`; `--cook` runs the cook again. The package is `out/ps3/EDRT00001.pkg`.
+The first build cooks the scene from [the prepared street](../README.md#the-prepared-street), which has to be there (`out/ps3/fit`). It restores the desktop scene, runs the first steps of the Vita's cook and then its own, with ten workers and several gigabytes of memory. Results are kept under `out/vita`; `--cook` runs the cook again. The package is `out/ps3/EDRT00001.pkg`. A title reads its files from its own directory, so one that stands beside another needs its own name: `--appid EDRT00002`.
 
 To try a change without installing, push it to a console that runs webMAN and start the title:
 

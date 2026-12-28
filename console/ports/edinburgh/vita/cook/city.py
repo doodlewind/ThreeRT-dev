@@ -23,11 +23,10 @@ def street():
 
 
 def cache_key():
-    # Lighting and probes depend on the input triangles, not on LOD packing.
+    # Lighting depends on the input triangles alone.
     signature = hashlib.sha256(MANIFEST.read_bytes())
     signature.update(EXTRAS.read_bytes())
-    for name in ["city.py", "light.py", "visibility.py", "streets.mjs"]:
-        # Changes in packing and runtime colour grading reuse this survey.
+    for name in ["city.py", "streets.mjs"]:
         signature.update(Path(__file__).with_name(name).read_bytes())
     for source in sorted((ROOT / "walk").glob("*.ts")):
         signature.update(source.read_bytes())

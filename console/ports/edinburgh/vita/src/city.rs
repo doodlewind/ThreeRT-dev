@@ -111,7 +111,7 @@ const LINES: f32 = 544.;
 /// where the camera is going, and what the GPU still draws.
 pub const SLOTS: usize = 8;
 
-/// The street as ThreeRT prepared it for every device (tools/still/street.py),
+/// The street as ThreeRT prepared it for every device (still/street.py),
 /// in what this one has room for.
 pub struct City {
     pub still: Arc<Still>,

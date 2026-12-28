@@ -13,8 +13,9 @@ import { skyline } from '../../walk/skyline.ts'
 import { setts } from '../../walk/setts.ts'
 import { clockwork } from '../../walk/landmarks.ts'
 import { lanterns } from '../../walk/street-furniture.ts'
-import { fixtures } from '../../walk/arcade.ts'
-import { site, solarVector } from '../../walk/daylight.ts'
+import { fixtures } from '../../walk/lamps.ts'
+import { site, solarVector } from '../../walk/site.ts'
+import { baked } from '../../state.ts'
 
 const city = new T.Group(),
   signs = []
@@ -112,8 +113,8 @@ city.traverse((o) => {
   save(g, tex, tint, intensity, o.name || 'Skyline')
 })
 closeSync(fd)
-const suns = [13.24, 16.51].map((hour) => {
-  const sun = solarVector(site.latitude, site.declination, hour, undefined, site.heading)
+const suns = baked.map((hour) => {
+  const sun = solarVector(site.latitude, site.declination, hour, site.heading)
   return [sun.x, -sun.z, sun.y]
 })
 const terrain = []

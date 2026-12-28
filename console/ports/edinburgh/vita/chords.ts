@@ -70,7 +70,7 @@ type Snapshot = {
   hour: number
   paused: boolean
   street: number
-  lamp: number
+  lamp: boolean
   view: number
 }
 const states = new Map<string, Snapshot>()
@@ -91,10 +91,10 @@ try {
       map: p.map,
       rate: p.rate,
       flight: p.flying,
-      hour: w[0],
-      paused: !!w[10],
-      street: w[4],
-      lamp: w[5],
+      hour: w.hour,
+      paused: e.walk.paused,
+      street: w.street,
+      lamp: w.lamp,
       view: p.view,
     })
   }
@@ -105,12 +105,12 @@ try {
   function check(ok: boolean, label: string) {
     if (!ok) failures.push(label)
   }
-  check(base.paused && base.hour > 20 && base.lamp === 1 && base.street === 1, 'night setup')
+  check(base.paused && base.hour > 20 && base.lamp && base.street === 1, 'night setup')
   for (const label of names.slice(5, 13)) {
     const s = at(label)
     check(s.street === base.street && s.lamp === base.lamp, label + ' changed lighting')
   }
-  check(at('lights-off').lamp === 0 && at('lights-on').lamp === 1, 'single lamp taps')
+  check(!at('lights-off').lamp && at('lights-on').lamp, 'single lamp taps')
   for (const key of ['select-classic', 'enter', 'still-select', 'select-walk', 'return', 'still-triangle']) {
     check(!at(key).map, key + ' flashed map')
   }

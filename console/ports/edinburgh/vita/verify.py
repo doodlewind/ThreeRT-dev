@@ -67,26 +67,6 @@ def check_programs(blob):
     return programs
 
 
-def check_surfaces(blob):
-    require(blob[:4] == b"EGR3", "missing interior mesh")
-    offset = 4
-    for name in ("land", "interior"):
-        vertices, count = struct.unpack_from("<II", blob, offset)
-        require(
-            0 < vertices <= 65535 and 3 <= count <= 65535 * 6 and not count % 3,
-            name + " mesh dimensions",
-        )
-        offset += 8 + 20 * vertices
-        faces = struct.unpack_from(f"<{count}H", blob, offset)
-        require(max(faces) < vertices, name + " index out of bounds")
-        if name == "interior":
-            require(
-                vertices % 4 == 0 and vertices * 3 == count * 2, "bad interior panels"
-            )
-        offset += count * 2
-    require(len(blob) == offset, "unexpected data after the interior")
-
-
 def check_uv_edges(indices, uv, blob, poses, label):
     """Detect stretched texture wedges even when the geometric seam is closed.
 
@@ -333,8 +313,6 @@ def verify(path, expected=None):
                 and hashlib.sha256(raw).hexdigest() == info["sha256"],
                 "asset mismatch " + name,
             )
-            if name == "edrt-land.bin":
-                check_surfaces(raw)
             if name == "edrt-materials.bin":
                 programs = check_programs(raw)
             if name in {f"edrt-rig{i}.bin" for i in range(1, 5)}:

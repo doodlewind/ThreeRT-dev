@@ -171,7 +171,6 @@ pub unsafe fn run() {
     let mut prev = now_us();
     let mut meter = Meter::new();
     #[cfg(feature = "usb")]
-    let mut eyes = crate::walk::clearance::EyeTrace::default();
     let mut fps = 0.;
     let mut quality = crate::detail::Detail::default();
     let mut last_fb = std::ptr::null_mut();
@@ -193,7 +192,7 @@ pub unsafe fn run() {
         let pad = if host.menu.visible {
             Pad::default()
         } else {
-            control.input(dt, Pad { buttons, ..pad }, walk.state[23])
+            control.input(dt, Pad { buttons, ..pad }, walk.state.tour)
         };
         #[cfg(feature = "usb")]
         let detail = control.detail.unwrap_or(detail);
@@ -227,7 +226,7 @@ pub unsafe fn run() {
         // How much of the mirror image a camera this high sees, and then of a
         // street this wet.
         let gain = ((3.85 - altitude) * 0.55).clamp(0., 1.);
-        let wet = if walk.classic { 1. } else { walk.state[18] };
+        let wet = if walk.classic { 1. } else { walk.state.weather.wet };
         let strength = if wet > crate::render::DRY { gain * wet } else { 0. };
         let (crowd, forecast) = renderer.pose(&camera, &walk, plane);
         let last_batches = if walk.classic {
@@ -414,12 +413,6 @@ pub unsafe fn run() {
             paced - collected,
             collected - recorded,
         ];
-        #[cfg(feature = "usb")]
-        eyes.submit(crate::walk::clearance::EyeSample::from_view(
-            walk.pose,
-            &walk.state,
-            walk.classic,
-        ));
         if let Some(r) = meter.swap(flipped, vblank, end, stages) {
             fps = r.fps();
             #[cfg(feature = "usb")]
@@ -433,13 +426,10 @@ pub unsafe fn run() {
                     "intervals":r.intervals,
                     "over2":r.over,"early":r.early,"p50":r.p50,"p95":r.p95,"max":r.max,"workMaxUs":r.busiest,
                     "cpuUs":cpu,"recordUs":record,"presentUs":present,"waitUs":wait,"gcUs":gc,
-                    "camera":{"frames":eyes.count,"lifted":eyes.lifted,"maxMm":eyes.peak_mm,
-                        "maxFov":eyes.max_fov,"near":eyes.near},
                     "peakTsnUs":peaks[0],"peakGcUs":peaks[1],
                     "gc":{"minor":minor,"major":major,"turns":turns,"late":late,"usedBytes":used,
                        "allocatedKiB":allocated,"nurseryKiB":nursery},
                 });
-                eyes.advance();
                 peaks = [0; 2];
             }
         }
@@ -451,9 +441,11 @@ pub unsafe fn run() {
                     .as_ref()
                     .map(|v| v.status())
                     .unwrap_or_default();
-                host.engine["walk"] = json!({"classic":walk.classic,"us":advanced-start,
-                    "body":&walk.state[6..16],"weather":&walk.state[16..27],
-                    "sun":&walk.state[27..30],"cab":&walk.state[32..36],"actor":&walk.state[48..54]});
+                let (p, s, car) = (walk.state.player, walk.state.weather, walk.state.cars[0]);
+                host.engine["walk"] = json!({"classic":walk.classic,"us":advanced-start,"tour":walk.state.tour,"stop":walk.state.stop,
+                    "paused":walk.state.paused,"player":{"x":p.x,"y":p.y,"z":p.z,"yaw":p.yaw,"speed":p.speed,"cycle":p.cycle},
+                    "weather":{"hour":s.hour,"rain":s.rain,"wet":s.wet,"cover":s.cover,"street":s.street,"lamp":s.lamp,
+                        "seconds":s.seconds,"headlights":s.headlights},"car":[car.x,car.y,car.z,car.yaw]});
                 host.engine["pose"] = json!({"eye":walk.pose.eye,"yaw":walk.pose.yaw,"pitch":walk.pose.pitch,"fov":walk.pose.fov,"view":walk.view+1,
                     "flying":walk.flying,"collision":walk.collision,"map":walk.help,"rate":walk.rate,"pool":[used,_pool]});
                 host.engine["work"] = json!(renderer.work());
@@ -471,7 +463,6 @@ pub unsafe fn run() {
             if usb::service(&mut host, frame, action, Some(&mut walk), &mut control) {
                 host.engine["window"] = serde_json::Value::Null;
                 meter = Meter::new();
-                eyes = crate::walk::clearance::EyeTrace::default();
                 peaks = [0; 2];
                 quality = crate::detail::Detail::default();
             }

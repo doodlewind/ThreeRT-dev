@@ -1,10 +1,12 @@
 // The things that move, as records of the renderer's scene.h: a model, a pose,
 // a matrix of three rows and four rows for its material.
 import * as host from 'node:wasi'
-import { MathUtils } from 'three/webgpu'
+import { statures, type Person } from '../walk/crowd.ts'
+import type { Player } from '../walk/locomotion.ts'
+import { clamp, smoothstep as ramp } from '../walk/math.ts'
+import type { VehiclePose } from '../walk/vehicle-spec.ts'
 import { illuminate } from './ground.ts'
 
-const { smoothstep: ramp, clamp } = MathUtils
 const { sin, cos, floor, max } = Math
 export const models = ['sky', 'space-marine', 'business-woman', 'teacher', 'man-in-t-shirt', 'fisherman', 'red', 'white', 'canopy', 'contact', 'rain', 'under']
 const SKY = 0, HERO = 1, CAR = 6, CANOPY = 8, CONTACT = 9, RAIN = 10, UNDER = 11
@@ -97,8 +99,7 @@ function stand(x: number, y: number, z: number, yaw: number, scale: number, near
   contact(x, y, z, yaw, 0, 0.5, 0.42, 0.3 * fade)
 }
 
-type Body = { x: number; y: number; z: number; yaw: number; speed: number; cycle: number; seconds: number; turn: number; facing: number }
-export function hero(b: Body, eye: number, hidden: boolean) {
+export function hero(b: Player, eye: number, hidden: boolean) {
   const id = b.speed < 1.49
     ? pose(0, 0, b.seconds * 0.371, 1, b.cycle, ramp(b.speed / 0.931, 0, 1))
     : pose(0, 1, b.cycle, 2, b.cycle, ramp((b.speed - 1.49) / 1.02, 0, 1))
@@ -109,8 +110,8 @@ export function hero(b: Body, eye: number, hidden: boolean) {
   stand(b.x, b.y, b.z, b.yaw, 1, eye)
 }
 /** One of the crowd: `open` lifts and spreads the umbrella of those who carry one. */
-export function walker(i: number, x: number, y: number, z: number, yaw: number, cycle: number, open: number, near: number) {
-  const model = table[i * 4]!, scale = 1 + 0.036 * sin(i * 13.64)
+export function walker(i: number, { x, y, z, yaw, cycle, open }: Person, near: number) {
+  const model = table[i * 4]!, scale = statures[i]!
   const at = node(HERO + model, pose(model, 1, cycle, 2, cycle, ramp((open + 0.018) / 0.55, 0, 1)), 0)
   place(at, x, y, z, yaw, 0, 0, scale)
   illuminate(x, y, z, nodes, at + 16)
@@ -126,14 +127,13 @@ export function walker(i: number, x: number, y: number, z: number, yaw: number, 
   }
   stand(x, y, z, yaw, scale, near)
 }
-export function car(i: number, m: { x: number; y: number; z: number; yaw: number; pitch: number; roll: number; braking: boolean },
-  turn: number, steer: number, beams: boolean) {
+export function car(i: number, m: VehiclePose, beams: boolean) {
   const at = node(CAR + i, -1, 0)
   place(at, m.x, m.y, m.z, m.yaw, m.pitch, m.roll, 1)
   illuminate(m.x, m.y, m.z, nodes, at + 16)
-  nodes[at + 28] = cos(turn) - 1
-  nodes[at + 29] = sin(turn)
-  nodes[at + 30] = sin(steer)
+  nodes[at + 28] = cos(m.wheel) - 1
+  nodes[at + 29] = sin(m.wheel)
+  nodes[at + 30] = sin(m.steer)
   nodes[at + 31] = (m.braking ? 1 : beams ? 0.4 : 0) + (beams ? 2 : 0)
   contact(m.x, m.y, m.z, m.yaw, m.pitch, 3.1, 1.75, 0.95, UNDER)      // as wide as SPAN of cook/cars.py
 }

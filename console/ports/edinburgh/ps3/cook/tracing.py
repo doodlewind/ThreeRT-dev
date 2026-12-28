@@ -8,7 +8,7 @@ import numpy as np
 
 import bake
 import rays
-import world
+import still
 
 
 def normals(raw):
@@ -17,20 +17,16 @@ def normals(raw):
     return n / np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-9)
 
 
-def build(out, level=5, most=0):
+def build(out, level=7, most=280_000):
+    """A prepared scene is at its roughest level detailed enough for a mirror."""
     lamps = np.fromfile(out / "lamps.bin", ">f4").reshape(-1, 6)
     points, albedo, channels = [], [], []
     for part, name, place, vertex in rays.still(out / "scene.pak", level, most):
         if name in ("cast", "water"):
             continue
-        if name == "bed":                       # black, at the bottom of the joints
-            points.append(place)
-            albedo.append(np.zeros((len(place), 3, 3), "u1"))
-            channels.append(np.zeros((len(place), 3, rays.CHANNELS), "u1"))
-            continue
         color, a, b = (vertex[..., i: i + 4].astype("f4") / 255 for i in (16, 20, 24))
         n = normals(vertex[..., 8:12])
-        lit = np.stack([a[..., 3] ** 2, b[..., 3] ** 2], -1) * world.LAMP
+        lit = np.stack([a[..., 3] ** 2, b[..., 3] ** 2], -1) * still.LAMP
         for k, i in enumerate(part["light"][:3]):
             if i == 255:
                 continue
@@ -42,5 +38,5 @@ def build(out, level=5, most=0):
         glow = color[..., 3:4] * (np.array(part["value"][:2]) > 0)
         points.append(place)
         albedo.append(vertex[..., 16:19])
-        channels.append(np.concatenate([vertex[..., 20:23], world.root(lit, world.LAMP), np.rint(glow * 255).astype("u1")], -1))
+        channels.append(np.concatenate([vertex[..., 20:23], still.root(lit, still.LAMP), np.rint(glow * 255).astype("u1")], -1))
     print("rays: triangles, nodes", *rays.write(out / "rays.pak", *map(np.concatenate, (points, albedo, channels))), flush=True)

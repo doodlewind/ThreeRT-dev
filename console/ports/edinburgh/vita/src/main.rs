@@ -10,6 +10,7 @@ mod data;
 mod detail;
 mod lighting;
 mod meter;
+mod state;
 mod walk;
 
 #[no_mangle]

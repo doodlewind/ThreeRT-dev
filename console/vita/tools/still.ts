@@ -6,7 +6,7 @@
 //   bun console/vita/tools/still.ts cg <programs.json> <programs.bin>    `programs.ts sgx`'s sources, while the compiler runs
 //   bun console/vita/tools/still.ts files <folder>                       a scene's files, those that changed
 //   bun console/vita/tools/still.ts test '{"skip":20,"hold":true}'       what the pad does (still/src/usb.rs)
-//   bun console/vita/tools/still.ts shot <out.rgba> | status
+//   bun console/vita/tools/still.ts shot <out.rgba> | log <out.txt> | status
 //
 // A Vita with Pocket Devkit's container is on USB, and `bun run vita serve` of that checkout runs. POCKET_DEVKIT_ROOT is the
 // checkout, THREERT_VC4 one of threert-vc4.
@@ -131,10 +131,12 @@ else if (task === "cg") {
     console.log(name, payload.length >> 10, "KiB");
   }
 } else if (task === "test") console.log(await (await connect()).command("stage", { name: "still-test.json", into: "card", payload: Buffer.from(rest[0]!) }));
-else if (task === "shot") {
-  const client = await connect(), reply = await client.command("capture");
+else if (task === "shot" || task === "log") {
+  const client = await connect();
+  if (task === "log") await client.command("stage", { payload: Buffer.from('{"log":true}'), name: "still-test.json", into: "card" });
+  const reply = await client.command("capture");
   copyFileSync(join(client.directory, `${reply.requestId}.rgba`), rest[0]!);
   rmSync(join(client.directory, `${reply.requestId}.rgba`));
-  console.log(`${reply.width}x${reply.height}`);
+  console.log(task === "log" ? `${reply.bytes} bytes` : `${reply.width}x${reply.height}`);
 } else if (task === "status") console.log(JSON.stringify((await connect(5000, false)).status()));
-else throw new Error("still.ts <build | compiler | boot | cg | files | test | shot | status>");
+else throw new Error("still.ts <build | compiler | boot | cg | files | test | shot | log | status>");

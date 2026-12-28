@@ -1,6 +1,7 @@
 //! Host calls for the tsn-compiled walk. The only mutable state shared with
-//! C is the copied frame packet. No pointers into the TS heap survive a tick.
-use crate::walk::{Pad, Pose, Walk};
+//! C is the copied row of the walk's state. No pointers into the TS heap survive a tick.
+use crate::state::{State, LENGTH};
+use crate::walk::{Pad, Walk};
 use std::ffi::{c_char, c_void, CStr};
 
 const NURSERY_KIB: u32 = 512;
@@ -13,11 +14,12 @@ extern "C" {
     fn ed_boot(walk: *const c_void, stack: *mut c_void) -> *const c_char;
     fn ed_drive(
         walk: *const c_void,
-        state: *mut f32,
+        row: *mut f32,
+        count: usize,
         axes: *const f32,
         buttons: u32,
         dt: f32,
-        jump: u32,
+        stop: u32,
     ) -> *const c_char;
 }
 
@@ -72,36 +74,18 @@ impl Walk {
             self.step(pad, dt);
             return Ok(());
         }
-        let mut state = [0.; crate::walk::PACKET];
-        let jump = std::mem::take(&mut self.stop);
+        let mut row = [0.; LENGTH];
+        let stop = std::mem::take(&mut self.stop);
         check(ed_drive(
             std::ptr::from_ref(self).cast(),
-            state.as_mut_ptr(),
+            row.as_mut_ptr(),
+            LENGTH,
             pad.axes.as_ptr(),
             pad.buttons,
             dt,
-            jump,
+            stop,
         ))?;
-        if !(30.0..=80.0).contains(&state[5]) || !(70.0..=110.0).contains(&state[8]) {
-            return Err(format!(
-                "Bad walk pose {:?} {:?}",
-                &state[..10],
-                &state[16..24]
-            ));
-        }
-        self.pose = Pose {
-            eye: [state[0], state[1], state[2]],
-            yaw: state[3],
-            pitch: state[4],
-            fov: state[5],
-        };
-        self.clearance.update(&mut self.pose, &state, dt, jump != 0);
-        self.view = state[24] as usize;
-        self.level = state[8];
-        self.flying = false;
-        self.collision = true;
-        self.state = state;
-        Ok(())
+        self.show(State::read(&row)?)
     }
 }
 

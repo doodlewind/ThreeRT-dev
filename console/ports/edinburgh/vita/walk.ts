@@ -143,8 +143,8 @@ while (Date.now() < deadline) {
         e.batch.triangles,
         e.batch.calls,
         e.walk.us,
-        e.walk.weather[0].toFixed(1),
-        e.walk.weather[7].toFixed(2),
+        e.walk.weather.hour.toFixed(1),
+        e.walk.tour.toFixed(2),
       ].join(' '),
     )
   }

@@ -6,6 +6,7 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::json;
+use std::sync::Mutex;
 use threert_still::script::Pad;
 
 pub const APP: &str = "ThreeRTStill";
@@ -24,6 +25,8 @@ pub struct Control {
     /// What the pad does, in place of a hand.
     sequence: Vec<Segment>,
     pub tag: String,
+    /// The next capture is of what the script said, not of the screen.
+    log: bool,
     #[serde(skip)]
     pub elapsed: f32,
 }
@@ -50,6 +53,21 @@ impl Control {
     }
 }
 
+/// What the script says, for the computer to read. When it has said more than this, the older half goes.
+const LOG: usize = 1 << 20;
+static SAID: Mutex<String> = Mutex::new(String::new());
+pub fn log(line: &str) {
+    println!("{line}");
+    let Ok(mut said) = SAID.lock() else { return };
+    if said.len() + line.len() > LOG {
+        let half = said.len() / 2;
+        let from = said.as_bytes()[half..].iter().position(|&b| b == b'\n').map_or(said.len(), |n| half + n + 1);
+        said.drain(..from);
+    }
+    said.push_str(line);
+    said.push('\n');
+}
+
 pub fn phase(host: &mut dev::Host, name: &str) {
     host.engine["stage"] = json!(name);
     host.publish(0, APP);
@@ -69,6 +87,10 @@ pub unsafe fn service(host: &mut dev::Host, frame: u32, action: Action, control:
         Op::Menu => {
             host.menu.visible = !host.menu.visible;
             req.finish(Ok(json!({"menu": host.menu.visible})));
+        }
+        Op::Capture if std::mem::take(&mut control.log) => {
+            let said = SAID.lock().map(|s| s.clone().into_bytes()).unwrap_or_default();
+            let _ = req.reply.try_send(dev::Reply { result: Ok(json!({"bytes": said.len()})), pixels: Some(said) });
         }
         Op::Capture => {
             vita2d_sys::sceGxmDisplayQueueFinish();

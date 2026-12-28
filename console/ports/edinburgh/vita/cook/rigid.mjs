@@ -6,7 +6,7 @@ import { MeshoptSimplifier } from 'three/addons/libs/meshopt_simplifier.module.j
 import { loadCars } from '../../walk/vehicle.ts'
 import { umbrella } from '../../walk/umbrella.ts'
 import { gather, visible, reduceCar } from './car.mjs'
-import { wheelRadius } from '../aot/cars.ts'
+import { wheelRadius } from '../../walk/vehicle-spec.ts'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 

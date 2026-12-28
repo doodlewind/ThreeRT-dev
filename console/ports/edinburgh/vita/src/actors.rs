@@ -2,7 +2,7 @@
 //! and weights per draw. All rig evaluation lives in cook/actors.mjs.
 use super::*;
 use crate::canopy::Canopy;
-use crate::walk::Walk;
+use crate::{state::facts::STATURES, walk::Walk};
 
 struct Key {
     stream: *const u8,
@@ -177,35 +177,32 @@ impl People {
         if w.classic {
             return;
         }
-        let s = &w.state;
-        for i in 0..17 {
+        let (player, people) = (&w.state.player, &w.state.people);
+        for i in 0..=people.len() {
             let hero = i == 0;
-            let (j, model, scale) = if hero {
-                (6, 0, 1.)
+            // The player is not one of the people.
+            let person = people[i.saturating_sub(1)];
+            let (pos, yaw, model, scale) = if hero {
+                ([player.x, player.y, player.z], player.yaw, 0, 1.)
             } else {
-                let k = i - 1;
-                (
-                    48 + k * 6,
-                    self.cast[k].0,
-                    1. + 0.036 * (k as f32 * 13.64).sin(),
-                )
+                let at = [person.x, person.y, person.z];
+                (at, person.yaw, self.cast[i - 1].0, STATURES[i - 1])
             };
-            let pos = [s[j], s[j + 1], s[j + 2]];
             let view = sub(cam.eye, pos);
             let dist2 = view[0] * view[0] + view[1] * view[1];
             if !hero && (pos[2] < 70. || dist2 > 1300.) {
                 continue;
             }
             let rig = &self.rigs[model];
-            let yaw = s[j + 3];
             let (sin, cos) = yaw.sin_cos();
             // The pace decides between standing, walking and running.
             let (from, blend, phases) = if !hero {
-                (1, ramp(s[j + 5], -0.018, 0.532), [s[j + 4]; 2])
-            } else if s[10] < 1.49 {
-                (0, ramp(s[10], 0., 0.931), [s[12] * 0.371, s[11]])
+                (1, ramp(person.open, -0.018, 0.532), [person.cycle; 2])
+            } else if player.speed < 1.49 {
+                let still = player.seconds * 0.371;
+                (0, ramp(player.speed, 0., 0.931), [still, player.cycle])
             } else {
-                (1, ramp(s[10], 1.49, 2.51), [s[11]; 2])
+                (1, ramp(player.speed, 1.49, 2.51), [player.cycle; 2])
             };
             let mut weights = [0.; 4];
             let mut hand = [0.; 3];
@@ -259,10 +256,10 @@ impl People {
                 canopy: if tint == 0 {
                     Canopy::default()
                 } else {
-                    Canopy::at(s[j + 5])
+                    Canopy::at(person.open)
                 },
                 head: if hero {
-                    -s[14] * 0.45 - s[13].clamp(-3., 3.) * 0.06
+                    -player.facing * 0.45 - player.turn.clamp(-3., 3.) * 0.06
                 } else {
                     0.
                 },

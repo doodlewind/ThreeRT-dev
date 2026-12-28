@@ -23,7 +23,7 @@ extern "C" {
 }
 #[no_mangle]
 extern "C" fn aot_log(line: *const c_char) {
-    println!("{}", unsafe { CStr::from_ptr(line) }.to_string_lossy());
+    usb::log(&unsafe { CStr::from_ptr(line) }.to_string_lossy());
 }
 
 static DISPLAY_US: AtomicU64 = AtomicU64::new(0);

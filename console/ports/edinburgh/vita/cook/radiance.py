@@ -2,7 +2,7 @@
 # requires-python = ">=3.12,<3.13"
 # dependencies = ["numpy==2.5.5", "Pillow==13.0.0", "embreex==4.4.0.post1", "scipy==1.18.1"]
 # ///
-"""Occluded direct transport and continuous irradiance samples for travellers."""
+"""What of the two suns and the lamps arrives directly: at every surface, and on a grid over the ground."""
 
 import hashlib
 import struct
@@ -109,7 +109,7 @@ def coefficients(city):
     scene = city.scene(~city.mask("lamp", "fabric"))
     probes(city, scene, field.with_suffix(".tmp"))
     field.with_suffix(".tmp").replace(field)
-    result = np.zeros((len(city.pos), 5), "f4")
+    result = np.zeros((len(city.pos), 4), "f4")
     suns = [np.asarray(d, "f4") for d in city.survey["suns"]]
     for start in range(0, len(result), 200000):
         sl = slice(start, start + 200000)
@@ -138,28 +138,9 @@ def coefficients(city):
         result[ids, 2 + k] = np.where(
             lights[:, 1] > lights[:, 0], -lights[:, 1], lights[:, 0]
         )
-    bulbs = city.emission > 0
-    for lamp in city.survey["lights"]:
-        if lamp["bank"] < 0:
-            manual = (
-                np.linalg.norm(city.center[bulbs] - np.asarray(lamp["at"]), axis=1)
-                < 0.8
-            )
-            result[bulbs, 4] = np.where(manual, -1, 1)
     np.save(path.with_suffix(".part.npy"), result)
     path.with_suffix(".part.npy").replace(path)
     return result, field.read_bytes()
-
-
-def transport(city, light, direct):
-    front = light[:, 0] >= light[:, 1]
-    sunlight = (direct[:, :2] * np.where(front[:, None], 1, -1)).clip(0, 1) ** 0.71
-    lamp = np.where(front, direct[:, 2], direct[:, 3]) * 0.66
-    glow = direct[:, 4] * (0.18 + 0.82 * np.minimum(1, (city.emission / 4.1) ** 0.64))
-    lamp = np.where(city.emission > 0, glow, lamp)
-    return np.rint(
-        255 * np.column_stack((sunlight, 0.5 + 0.5 * lamp)).clip(0, 1)
-    ).astype("u1")
 
 
 if __name__ == "__main__":

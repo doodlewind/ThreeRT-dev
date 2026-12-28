@@ -24,25 +24,33 @@ One game, [EdinburghRT](https://github.com/threert/EdinburghRT), on four devices
 The street that all three small devices draw is one file, [prepared once](../../../docs/PREPARE.md) from the game's facts
 ([`tools/prepare.ts`](https://github.com/threert/EdinburghRT/blob/main/tools/prepare.ts)). Each takes its share of it.
 
-The two ports here follow EdinburghRT at `45cb1e3`. The controller, the route, the weather, the clock, the traffic and the people's paths
-are the game's own modules, compiled ahead of time. They leave out its HUD of components and its quality plan: each has a HUD
-and a way of holding its frame rate that it had before the game had those.
+The two ports here follow EdinburghRT at `84da0c8` and its `walk/simulation.ts`. **All of the walk is the game's own on every
+device**: the controller, the route, the camera and the room it makes over people's heads, the weather, the light, the clock,
+the traffic, the people's paths. It is compiled as it is ([one simulation](../../../docs/SIMULATION.md)). A port has a table of
+its buttons (`ps3/game.ts`, `vita/aot/game.ts`) and draws the state, which `state.ts` turns into structs of the same names.
 
-## What a hand port is, and how it goes
+They leave out the game's HUD of components and its quality plan: each has a HUD and a way of holding its frame rate from
+before the game had those.
 
-A **hand port** is a version of one game for one device, with a cook, shaders and renderer code of its own. It costs the same
-again for every game and every device, so it is not how the next game gets here.
-[Prepared scenes](../../../docs/PREPARE.md) are: a game says its facts once, and the player of each console draws it without
-knowing it. The street, its light and what can be seen of it come that way here too.
+## Why these ports still exist
 
-What still is by hand, because no game can say it in general yet:
+A **hand port** is an exception that is there to be taken down, piece by piece, until there is none
+([the rule](../../../AGENTS.md#a-hand-port-is-there-to-be-taken-down)). The street itself has gone that way already: its levels,
+its light and what can be seen of it are [prepared once](../../../docs/PREPARE.md) for every device. This is what is left. The
+CardputerZero's list is [with its code](https://github.com/threert/threert-vc4#why-this-hand-port-still-exists).
 
-- people: skeletons, clothes, their levels of detail, the light on them
-- cars: coats that mirror the street, glass, head and brake lights
-- weather: wet ground and its mirror image, puddles, ripples, rain, umbrellas
-- the HUD
-
-Whatever of this becomes a fact that a game can say goes away here.
+| Piece | Why it is still by hand | The capability that ThreeRT lacks | Goes when it is there | How to check |
+| --- | --- | --- | --- | --- |
+| **The ground, and the light on whoever stands on it**: `vita/cook/{survey,streets}.mjs`, `radiance.py`, `bounce.py`; `ps3/cook/{survey,bake,field}.py`, `ground.mjs` | The walk needs a step of the kerb and the edge of a wall to some centimetres. The prepared file knows the floor in squares of 3 m, and the light in the air in squares of 1 m; these cooks have 0.33 and 0.5 m | `prepare` keeps the ground that a game can stand on, as finely as it says, and the players answer `inside` and `elevation` from it. The air as finely as light changes there | These files, `edrt-district.bin`, `edrt-light.bin`, `ps3/ground.ts`. `vita/cook` is where both ports and the CardputerZero start, so this is the first one to do | The recording with this ground: every number of the state as in the browser, to 1 cm |
+| **People**: `vita/cook/{actors.mjs,characters,charts,albedo,distant,precision}.py`, `vita/src/actors.rs`; `ps3/cook/{rigs.mjs,actors.py}`, `skin*.cg` | `prepare` takes only what never moves | Skinned meshes in the prepared file, with levels and poses, and players that blend them and light them from the air | All of these. The game says which clip and how far, as its state does now | Stills of the sixteen people near and far, side by side. The seams of a face closed in all poses (`vita/verify.py`) |
+| **Cars and umbrellas**: `vita/cook/{car,rigid}.mjs`, `vita/src/{rigid,canopy}.rs`; `ps3/cook/{cars.mjs,cars.py,rigid.py}`, `car*.cg`, `glass*.cg`, `canopy*.cg` | As above. The PS3's renderer has nodes that move; the Vita's player has none | The same for rigid meshes: objects that the scene names, with levels, moved by a matrix from the script | All of these | The turntable of `vita/cars.ts` against the browser, day and night |
+| **Rain and wet ground**: `vita/src/effects.rs`, the mirror pass in `vita/src/render.rs`; `ps3/town.ts`, `floor*.cg`, `water.f.cg`, `rain*.cg` | The app for prepared scenes has a day and no weather | Wetness, a plane that mirrors, and falling drops as things that a scene can say, with a pass for the mirror in each player | All of these, and the mirror's triangle budgets | Stills of the four wet moments of the tour, side by side. The slowest of them at the same frame rate |
+| **The PS3's materials**: `ps3/shaders`, `ps3/cook/{textures,shade}.py`, `ps3/look.ts` | `console/still/app/programs.ts rsx` compiles TSL to Cg, but for light that is all worked out before. Here lamps are lit per pixel, the sun has a shadow map, and light that walls send on is an approximation of its own | Lamps, a shadow map and headlights in the TSL compiler for the RSX | The files in `ps3/shaders`. The PS3 then reads `materials.ts` like the Vita and the CardputerZero | The same stills, and at most a tenth more RSX time over the tour |
+| **What draws which surface**: `still/street.py`, `ps3/cook/still.py`, `vita/src/{city,render,paint}.rs` | The materials above need more in a vertex than the app for every console has | The three rows before this one | The Vita's own renderer: `console/vita/still` draws the walk. The PS3 is on the shared one already | Frame rate over the tour: 59.0 on the Vita, 30 on the PS3 |
+| **The HUD**: `vita/src/hud.rs`; `ps3/hud.ts`, `ps3/cook/hud.py` | The game's own `walk/hud.tsx` runs where there is a JavaScript engine, as on the CardputerZero | PocketJS compiled ahead of time, or its draw list from a small engine | Both HUDs | The same screens as in the browser, by eye. No picture later than without it |
+| **Buttons**: the `PAD` tables in `ps3/game.ts` and `vita/aot/game.ts` | The game knows a standard pad (`walk/controls.ts`), and the consoles hand on their own bits | The consoles' host gives a standard pad, and says which of its buttons a device has not | Both tables | Every action of `walk/actions.ts` can be reached |
+| **Holding the frame rate**: `vita/src/detail.rs`; the PS3's smaller picture is in the shared renderer | Both are older than `walk/quality.json` | `threert-stats`, the controller of the other clients, in both players, with an axis for triangles | `detail.rs` and its limits | The wet turns of `vita/walk.ts`: no more pictures late than now |
+| **The old viewer**: `classic` in `vita/src/walk.rs`, `lighting.rs`, `hud.rs` | EdinburghRT's first viewer flies and has never been a module without a picture | None. The game has to say that viewer once, as it does the walk | The Vita's own movement, collision and views | The seven street views and five of the gallery as now |
 
 ## Set up
 
@@ -54,8 +62,8 @@ node link.mjs ../../../../EdinburghRT
 ```
 
 `link.mjs` puts links to the game's folders here. They are not in git. Then follow [`ps3/README.md`](ps3/README.md) or
-[`vita/README.md`](vita/README.md), with every command from this directory. Both start with the Vita's cook of the street's
-light and visibility (`vita/cook`).
+[`vita/README.md`](vita/README.md), with every command from this directory. Both need the prepared street, and both take the
+ground, the people and the umbrellas from the Vita's cook (`vita/cook`).
 
 ## The prepared street
 
@@ -64,23 +72,24 @@ shows, and packs it:
 
 ```sh
 T=../../..                      # ThreeRT
-node ../../../../EdinburghRT/tools/prepare.ts out/street                      # prepared.json, prepared.bin
+node --max-old-space-size=24000 tools/prepare.ts out/street      # prepared.json, prepared.bin. PREPARE_CACHE keeps finished parts
 (cd ../../still/look && cargo build --release)
 
 # The Vita: 170 MB of geometry, and 98,000, 82,000 and 21,000 triangles on dry ground, on wet, and in the mirror.
 node $T/packages/three/src/prepare/fit-file.ts out/street/prepared out/vita/fit \
   '{ "geometry": 170000000, "vertex": 24, "index": 2.05, "radians": 0.0024, "light": ["sky", "lamps", "sun", "sun-sent", "lamp"] }'
-python3 still/street.py views out/vita/fit out/vita/views.json 0.0024 1.146 0.649 98000 82000 21000
+uv run --script still/street.py views out/vita/fit out/vita/views.json 0.0024 1.146 0.649 98000 82000 21000
 ../../still/look/target/release/threert-look out/vita/fit out/vita/shown out/vita/views.json
-python3 still/street.py pack out/vita/fit still/street.layout.json out/vita/edrt-still out/vita/shown 32768
+uv run --script still/street.py pack out/vita/fit still/street.layout.json out/vita/edrt-still out/vita/shown 32768
 
 # The PS3 finds out what shows while it draws.
 node $T/packages/three/src/prepare/fit-file.ts out/street/prepared out/ps3/fit \
   '{ "geometry": { "vertices": 147000000, "indices": 33500000 }, "vertex": 24.5, "index": 2.05, "radians": 0.0025, "light": ["sky", "sun-sent", "lamps-sent", "lamp"] }'
-uv run --script ps3/cook/cook.py out/ps3/app --still out/ps3/fit
+uv run --script ps3/cook/cook.py out/ps3/app out/ps3/fit
 ```
 
-`still/street.layout.json` is the layout of `street` in `scenes/edinburgh/materials.ts` of [`threert-vc4`](https://github.com/threert/threert-vc4).
+The CardputerZero's share is in `tools/edinburgh.sh` of [`threert-vc4`](https://github.com/threert/threert-vc4).
+`still/street.layout.json` is the layout of `street` in `scenes/edinburgh/materials.ts` there.
 
 ## Licences
 

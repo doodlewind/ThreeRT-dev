@@ -4,7 +4,7 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { scratch } from '../../vita/cook/survey.mjs'
 import { gather, visible } from '../../vita/cook/car.mjs'
-import { wheelRadius } from '../../vita/aot/cars.ts'
+import { wheelRadius } from '../../walk/vehicle-spec.ts'
 import { loadCars } from '../../walk/vehicle.ts'
 
 const { clamp } = await import('three/webgpu').then((T) => T.MathUtils)

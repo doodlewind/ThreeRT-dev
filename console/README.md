@@ -16,6 +16,8 @@ console/
 │   ├── room.ts             A device's share for so many bytes and so many triangles a picture
 │   ├── share.py, pack.py   What a packer starts from, and one for renderers that draw ranges of an index buffer
 │   └── app/                One declaration, one set of TSL materials and one script that walk through any prepared scene
+├── state/                  A game's own simulation on a console ([`docs/SIMULATION.md`](../docs/SIMULATION.md)): bundles its modules, makes
+│                           structs from its state, plays a recording on every engine and compares
 ├── ports/                  Hand ports: one game on one console, outside the game ([`docs/PORTS.md`](../docs/PORTS.md)).
 │   └── edinburgh/          EdinburghRT on PS3 and PS Vita, with what they still do by hand
 ├── showcase/               Shared 6-scene Vanilla Three.js r188 Showcase (one codebase for PS3, Vita & 3DS)

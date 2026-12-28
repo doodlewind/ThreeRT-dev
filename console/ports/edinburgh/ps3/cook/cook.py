@@ -2,10 +2,11 @@
 # requires-python = ">=3.12,<3.13"
 # dependencies = ["numpy==2.5.5", "Pillow==13.0.0", "embreex==4.4.0.post1", "scipy==1.18.1", "meshoptimizer==0.2.30a0"]
 # ///
-"""scene.pak for the PS3: cook.py OUT [--workers 10]
+"""scene.pak and rays.pak for the PS3: cook.py OUT STREET [--workers 10]
 
-Starts from the desktop scene and the first steps of the Vita's cook, which it
-runs when their results are missing.
+STREET is the console's share of the prepared street, without its ending
+(../README.md). The rest starts from the desktop scene and the first steps of
+the Vita's cook, which it runs when their results are missing.
 """
 import argparse
 import subprocess
@@ -24,31 +25,30 @@ import scenepack as sp  # noqa: E402
 
 def street(pack):
     """Material of every survey tag."""
-    import world
+    import still
 
-    pack.layout("street", world.STRIDE, world.LAYOUT)
+    pack.layout("street", still.STRIDE, still.LAYOUT)
     pack.layout("cast", 8, [(0, 0, 4, "s16")])
     # A chosen few triangles throw the shadows of all.
-    depth, still = {"depth": ("depth_part", "depth")}, ["no_shadow"]
+    depth, fixed = {"depth": ("depth_part", "depth")}, ["no_shadow"]
     ids = {}
     for tag in ("stone", "kirk", "blocks", "roof", "rubble", "plaster"):
         ids[tag] = pack.material(tag, "street", {"forward": ("wall", "wall"), "forward1": ("walll", "wall1"), "forward3": ("walll", "wall3"),
                                                  "far": ("far", "far"), "farlit": ("farl", "far"),
-                                                 "mirror": ("wallm", "wallm"), "mirrorlit": ("wallml", "wallm"), **depth}, {0: tag, 1: tag + "-n"}, still)
+                                                 "mirror": ("wallm", "wallm"), "mirrorlit": ("wallml", "wallm"), **depth}, {0: tag, 1: tag + "-n"}, fixed)
     plain = {"forward": ("glow", "plain"), "forward1": ("glowl", "plain1"), "forward3": ("glowl", "plain3"), "mirror": ("wallm", "plainm"), "mirrorlit": ("wallml", "plainm"),
              "far": ("farg", "farp"), "farlit": ("fargl", "farp"), **depth}
-    ids["plain"] = ids["lamp"] = pack.material("plain", "street", plain, flags=still)
+    ids["plain"] = ids["lamp"] = pack.material("plain", "street", plain, flags=fixed)
     for tag in ("fronts", "fabric"):
         ids[tag] = pack.material(tag, "street", {"forward": ("glow", "cloth"), "mirror": ("wallm", "wallm"), "mirrorlit": ("wallml", "wallm"),
-                                                 "far": ("farg", "far"), "farlit": ("fargl", "far"), **depth}, {0: tag}, still)
-    ids["pane"] = pack.material("pane", "street", {"forward": ("glass", "glass"), "mirror": ("glassm", "glassm"), **depth}, flags=still)
+                                                 "far": ("farg", "far"), "farlit": ("fargl", "far"), **depth}, {0: tag}, fixed)
+    ids["pane"] = pack.material("pane", "street", {"forward": ("glass", "glass"), "mirror": ("glassm", "glassm"), **depth}, flags=fixed)
     for tag in ("road", "flags", "paving"):
         ids[tag] = pack.material(tag, "street", {"forward": ("floor", "floor"), "forward1": ("floorl", "floor1"), "forward3": ("floorl", "floor3"),
                                                  "matte": ("floor", "stone"), "matte1": ("floorl", "stone1"), "matte3": ("floorl", "stone3"),
                                                  "far": ("farf", "farf"), "farlit": ("farfl", "farf"),
-                                                 **depth}, {0: tag, 1: tag + "-n"}, still)
+                                                 **depth}, {0: tag, 1: tag + "-n"}, fixed)
     ids["water"] = pack.material("water", "street", {"forward": ("floor", "water")}, flags=["blend", "no_depth_write", "no_shadow", "offset"])
-    ids["bed"] = pack.material("bed", "cast", {"forward": ("cast", "bed")}, flags=["no_shadow"])
     ids["cast"] = pack.material("cast", "cast", depth, flags=["no_prepass", "two_sided"])
     return ids
 
@@ -136,7 +136,6 @@ def sources():
         ("edrt-rigid.bin", (["node", "vita/cook/rigid.mjs"],)),
         ("cook/cars.bin", (["node", "--no-warnings", "ps3/cook/cars.mjs"],)),
         ("cook/basin.bin", (["node", "--no-warnings", "ps3/cook/basin.mjs"],)),
-        ("cook/plate.json", (["node", "--no-warnings", "ps3/cook/plate.mjs"],)),
     ):
         if not (OUT / made).exists():
             for command in commands:
@@ -146,14 +145,14 @@ def sources():
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("out", type=Path)
+    p.add_argument("street")
     p.add_argument("--workers", type=int, default=10)
-    p.add_argument("--still", help="the street from this prepared scene, fitted to the console, in place of the cook's own")
     a = p.parse_args()
     import field
     import hud
+    import still
     import textures
     import tracing
-    import world
 
     began = time.monotonic()
     sources()
@@ -167,18 +166,12 @@ def main():
     textures.sky(pack)
     hud.build(pack, a.out)
     materials = street(pack)
-    if a.still:
-        import still
-
-        still.build(pack, materials, a.still, a.workers)
-    else:
-        world.build(pack, materials, a.workers)
+    still.build(pack, materials, a.street, a.workers)
     loose(pack, moving(pack, a.out))
     dome(pack)
     field.build(a.out, a.workers)
     sizes = pack.write(a.out / "scene.pak")
-    # A prepared scene is as rough at twice the distance or more as the cook's own (tracing.py).
-    tracing.build(a.out, 7, 280_000) if a.still else tracing.build(a.out)
+    tracing.build(a.out)
     print({k: round(v / 1048576, 2) for k, v in sizes.items()}, "MiB in", round(time.monotonic() - began), "s")
 
 

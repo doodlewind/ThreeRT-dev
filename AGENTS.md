@@ -35,13 +35,37 @@ Names in use:
 
 | Name | What it is | Where it may be |
 | --- | --- | --- |
-| **hand port** | A whole version of one game for one device, with a cook, shaders and renderer code of its own ([`docs/PORTS.md`](docs/PORTS.md)) | `console/ports/<game>/` or a repository of its own. **Never in the game** |
+| **hand port** | Renderer code, shaders and a cook for one game on one device ([`docs/PORTS.md`](docs/PORTS.md)). Each is to be taken down: see below | `console/ports/<game>/` or a repository of its own. **Never in the game** |
 
 There is no exception inside a game at present.
+
+## A hand port is there to be taken down
+
+*Games + devices* has a remainder: the **K** hand ports. **K goes to 0.** A hand port is not a way to support a device. It is
+what is left while ThreeRT cannot yet do something in general, and each piece of it goes when ThreeRT can.
+
+Every hand port, the ones we have and any new one, says four things in its own README, for each of its pieces:
+
+1. **Why it still has to exist.**
+2. **Which general capability ThreeRT lacks**: one that any game could use and any device could have, not "better performance".
+3. **What can be deleted once that capability is there.**
+4. **How to check that the general way can take its place**: the same input, the same state, the picture beside the picture,
+   the frame time.
+
+And from that follows what to do:
+
+- **A piece without an answer to these goes now.** Rules, camera, weather, traffic never have one: every device runs the
+  game's own ([`docs/SIMULATION.md`](docs/SIMULATION.md)).
+- **Do not make a hand port better where the general way could be made better.** If a new game or a new device seems to need
+  another hand port, name the missing capability first, as above, and build that.
+- **Whoever builds a capability deletes what it replaces**, in all ports, in the same piece of work.
+
+[`docs/PORTS.md`](docs/PORTS.md) has the list of them and the form.
 
 ## Where to read on
 
 - [`docs/PREPARE.md`](docs/PREPARE.md): one scene prepared once, and each device's share of it. The way to a new console
+- [`docs/SIMULATION.md`](docs/SIMULATION.md): one simulation, and its state on every device
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/CAPABILITIES.md`](docs/CAPABILITIES.md),
   [`docs/HOSTS.md`](docs/HOSTS.md): how the engine, the capabilities and the hosts fit together
 - [`docs/WORKFLOW.md`](docs/WORKFLOW.md): branches, checks and pull requests

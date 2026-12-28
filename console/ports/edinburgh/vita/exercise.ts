@@ -30,15 +30,15 @@ async function press(
       e = s.engine
     if (e.tag !== tag || !(e.inputSeconds >= cmd.seconds + settle)) continue
     assert.equal(e.walk.classic, classic, label)
-    assert(e.walk.body.every(Number.isFinite) && e.walk.weather.every(Number.isFinite))
+    assert(Object.values(e.walk.player).every(Number.isFinite) && Object.values(e.walk.weather).every((v) => Number.isFinite(Number(v))))
     writeFileSync(join(dir, label + '.json'), json({ cmd, receipt, status: s }))
     if (shot) {
       const file = join(dir, label + '.png')
       await capture(file, s.frame)
       shots[label] = sha256(readFileSync(file))
     }
-    const [x, y, z] = e.walk.body
-    console.log(label, e.pose.view, x.toFixed(2), y.toFixed(2), z.toFixed(2), e.walk.weather[7].toFixed(2))
+    const { x, y, z } = e.walk.player
+    console.log(label, e.pose.view, x.toFixed(2), y.toFixed(2), z.toFixed(2), e.walk.tour.toFixed(2))
     edges.push(label)
     return e
   }
@@ -47,9 +47,9 @@ async function press(
 
 try {
   const tour = await press('start-tour', 16896, { stop: 1 })
-  assert(tour.walk.weather[7] > 0)
+  assert(tour.walk.tour > 0)
   const look = await press('take-over', 0, { axes: [0, 0, 0.75, 0] })
-  assert(look.walk.weather[7] < 0)
+  assert(look.walk.tour < 0)
   const start = await press('home', 512 | 8)
   assert.equal(start.pose.view, 1)
   for (let i = 2; i <= 9; i++) assert.equal((await press('stop-' + i, 32)).pose.view, i)
@@ -57,36 +57,37 @@ try {
   assert.equal((await press('cycle-back', 128)).pose.view, 9)
   const walk = await press('walk', 0, { stop: 9, axes: [0, -1, 0, 0], seconds: 1 })
   const run = await press('run', 512, { stop: 9, axes: [0, -1, 0, 0], seconds: 1 })
-  assert(run.walk.body[1] - 326.58 > (walk.walk.body[1] - 326.58) * 1.25)
+  assert(run.walk.player.y - 326.58 > (walk.walk.player.y - 326.58) * 1.25)
   const stairs = await press('stairs', 512, { stop: 9, axes: [0, -1, 0, 0], seconds: 12, shot: true })
-  assert(stairs.walk.body[2] < 84 && stairs.walk.body[1] > 350 && stairs.walk.body[1] < 353)
+  assert(stairs.walk.player.z < 84 && stairs.walk.player.y > 350 && stairs.walk.player.y < 353)
   const gate = await press('gate', 512, { axes: [0, -1, 0, 0], seconds: 1 })
-  assert(Math.abs(stairs.walk.body[1] - gate.walk.body[1]) < 0.22)
+  assert(Math.abs(stairs.walk.player.y - gate.walk.player.y) < 0.22)
   await press('weather-reset', 16896, { stop: 1 })
   const frozen = await press('night-lit', 8 | 524288, { stop: 7, settle: 2, shot: true })
-  assert.equal(frozen.walk.weather[10], 1)
+  assert.equal(frozen.walk.paused, true)
   const steady = await press('night-steady', 0, { settle: 0.7, shot: true })
-  assert.equal(frozen.walk.weather[6], steady.walk.weather[6])
-  assert.deepEqual(frozen.walk.cab, steady.walk.cab)
+  assert.equal(frozen.walk.weather.seconds, steady.walk.weather.seconds)
+  assert.deepEqual(frozen.walk.car, steady.walk.car)
   const off = await press('lights-off', 256, { shot: true })
-  assert.deepEqual(off.walk.weather.slice(4, 6), [0, 0])
+  assert.equal(off.walk.weather.street + Number(off.walk.weather.lamp), 0)
   const on = await press('lights-on', 256, { shot: true })
-  assert.deepEqual(on.walk.weather.slice(4, 6), [1, 1])
+  assert.equal(on.walk.weather.street + Number(on.walk.weather.lamp), 2)
   assert.notEqual(shots['lights-on'], shots['lights-off'])
   const before = await press('arcade-lit', 0, { stop: 2, settle: 2.4, shot: true })
   const after = await press('arcade-dark', 256 | 512, { shot: true })
-  assert.equal(before.walk.weather[5], 1)
-  assert.equal(after.walk.weather[5], 0)
+  assert.equal(before.walk.weather.lamp, true)
+  assert.equal(after.walk.weather.lamp, false)
   assert.notEqual(shots['arcade-lit'], shots['arcade-dark'])
   const restored = await press('arcade-relit', 256 | 512, { shot: true })
-  assert.equal(restored.walk.weather[5], 1)
+  assert.equal(restored.walk.weather.lamp, true)
   const day = await press('day', 4096, { stop: 6, shot: true })
-  assert(day.walk.weather[0] < 19)
+  assert(day.walk.weather.hour < 19)
   const weather = await press('weather', 32768, { stop: 7, shot: true })
-  assert.notDeepEqual(weather.walk.weather.slice(1, 4), day.walk.weather.slice(1, 4))
+  const sky = ({ rain, wet, cover }: { rain: number; wet: number; cover: number }) => [rain, wet, cover]
+  assert.notDeepEqual(sky(weather.walk.weather), sky(day.walk.weather))
   const car = await press('car', 512 | 8192)
-  assert.equal(car.walk.weather[9], 1)
-  assert.equal((await press('dip', 512 | 32768)).walk.weather[9], 0)
+  assert.equal(car.walk.weather.headlights, true)
+  assert.equal((await press('dip', 512 | 32768)).walk.weather.headlights, false)
   const map = await press('map', 1, { shot: true })
   assert.equal(map.pose.map, true)
   assert(map.pose.pool[0] > 0 && map.pose.pool[0] < map.pose.pool[1])
@@ -99,34 +100,34 @@ try {
   assert.equal(cleared.pose.map, false)
   assert.equal(cleared.pose.pool[0], 0)
   const resume = await press('resume', 8)
-  assert.equal(resume.walk.weather[10], 0)
+  assert.equal(resume.walk.paused, false)
   // Check real button chords as well as the scripted navigation controls.
   // With the clock paused, each of the six moods takes effect immediately.
   const far = await press('camera-home', 8, { stop: 1 })
-  assert.equal(far.walk.weather[10], 1)
+  assert.equal(far.walk.paused, true)
   const near = await press('zoom-in', 16, { seconds: 1, settle: 0.5 })
   const wide = await press('zoom-out', 64, { seconds: 1, settle: 0.5 })
   const shoulder = await press('cycle-camera', 256 | 8192, { settle: 0.8 })
   function separation(e: typeof far) {
-    return Math.hypot(e.pose.eye[0] - e.walk.body[0], e.pose.eye[1] - e.walk.body[1])
+    return Math.hypot(e.pose.eye[0] - e.walk.player.x, e.pose.eye[1] - e.walk.player.y)
   }
   assert(separation(near) + 1 < separation(far))
   assert(separation(near) + 1 < separation(wide))
   assert(Math.abs(separation(wide) - separation(shoulder)) > 0.25)
   const turned = await press('orbit', 0, { axes: [0, 0, 0.84, 0.1], seconds: 0.71 })
   const forward = await press('centre', 8192, { settle: 0.92 })
-  assert(Math.cos(turned.pose.yaw - turned.walk.body[3]) < 0.91)
-  assert(Math.cos(forward.pose.yaw - forward.walk.body[3]) > 0.99)
+  assert(Math.cos(turned.pose.yaw - turned.walk.player.yaw) < 0.91)
+  assert(Math.cos(forward.pose.yaw - forward.walk.player.yaw) > 0.99)
   const presets = []
   for (let i = 0; i < 6; i++) {
     const mood = await press('mood-' + i, 512 | 4096)
-    presets.push(Math.round(mood.walk.weather[0] * 100))
+    presets.push(Math.round(mood.walk.weather.hour * 100))
   }
   assert.deepEqual(
     [...presets].sort((a, b) => a - b),
     [1324, 1478, 1571, 1651, 1858, 2011],
   )
-  assert.equal(Math.round((await press('mood-wrap', 512 | 4096)).walk.weather[0] * 100), presets[0])
+  assert.equal(Math.round((await press('mood-wrap', 512 | 4096)).walk.weather.hour * 100), presets[0])
   await press('resume-clock', 8)
   const classic = await press('enter-classic', 1 | 4096, { classic: true })
   assert.equal(classic.pose.view, 1)

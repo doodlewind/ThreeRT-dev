@@ -1,9 +1,8 @@
-// The PS3 entry. walk/play.ts drives the player, the tour and the weather, as
-// in the browser. This file reads the pad, asks town.ts for the traffic and the
-// crowd, and hands the renderer one frame of plain numbers.
+// The PS3 entry. walk/simulation.ts is the whole walk, as in the browser. This file says what the buttons mean and hands
+// the renderer one frame of plain numbers.
 import * as host from 'node:wasi'
-import { PerspectiveCamera } from 'three/webgpu'
-import { play } from '../walk/play.ts'
+import { idle } from '../walk/actions.ts'
+import { simulate } from '../walk/simulation.ts'
 import { baked, light, lampCount, lights, meter, params, rows, sun } from './look.ts'
 import { places, street } from './ground.ts'
 import * as nodes from './nodes.ts'
@@ -13,8 +12,7 @@ import * as hud from './hud.ts'
 const text = (s: string) => Uint8Array.from([...s].map((c) => c.charCodeAt(0)))
 const picture = new Uint8Array(32 * 18 * 4), shown = new Float32Array(256)
 host.load('meter.bin', shown)
-const camera = new PerspectiveCamera(49, 16 / 9)
-const game = play(street, camera, town.blocked, town.approach)
+const { state, press, advance } = simulate(street)
 
 const PAD = { select: 1, l3: 2, r3: 4, start: 8, up: 16, right: 32, down: 64, left: 128, l2: 256, r2: 512, l1: 1024, r1: 2048,
   triangle: 4096, circle: 8192, cross: 16384, square: 32768 }
@@ -24,30 +22,27 @@ let held = 0, mood = 0, page = false
 const loop = new Uint8Array(1)
 host.load('loop.bin', loop)
 let untouched = 1e6
-const frame = {
-  move: { x: 0, y: 0 },
-  look: { x: 0, y: 0 },
-  held: (button: string) => (held & (button === 'up' ? PAD.up : button === 'down' ? PAD.down : PAD.r2)) !== 0,
-}
-function press(edge: number) {
+/** The words of walk/actions.ts for this pad. */
+function pressed(edge: number) {
   const shift = (held & PAD.r1) !== 0
   if (edge & PAD.select) page = !page
-  if (edge & PAD.start) game.tap('Space')
-  if (edge & PAD.right) game.tap('Tab')
-  if (edge & PAD.left) game.tap('PageUp')
-  if (edge & PAD.l1) game.tap(shift ? 'Digit0' : 'KeyL')
+  if (edge & PAD.start) press('pause')
+  if (edge & PAD.right) press('next')
+  if (edge & PAD.left) press('previous')
+  if (edge & PAD.l1) press(shift ? 'arcade' : 'lights')
   if (edge & PAD.triangle) {
     if (shift) {
-      game.tap('Digit' + (mood + 1))
+      press('mood', mood)
       mood = (mood + 1) % 6
-    } else game.tap('KeyN')
+    } else press('night')
   }
-  if (edge & PAD.circle) game.tap(shift ? 'KeyH' : 'KeyC')
-  if (edge & PAD.cross) game.tap(shift ? 'Enter' : 'KeyM')
-  if (edge & PAD.square) game.tap(shift ? 'KeyU' : 'KeyX')
-  if (edge & PAD.r3) game.tap('KeyR')
-  if (edge & PAD.l3) game.tap('KeyF')
+  if (edge & PAD.circle) press(shift ? 'car' : 'recentre')
+  if (edge & PAD.cross) press(shift ? 'film' : 'tour')
+  if (edge & PAD.square) press(shift ? 'headlights' : 'weather')
+  if (edge & PAD.r3) press('restart')
+  if (edge & PAD.l3) press('distance')
 }
+const input = idle()
 
 const view = new Float32Array(40)
 // Glow, vignette, the grey the glow begins at, what it gains from there; z is up.
@@ -69,17 +64,19 @@ function plane(x: number, y: number) {
 host.frame((dt, buttons, lx, ly, rx, ry) => {
   const edge = buttons & ~held
   held = buttons
-  press(edge)
+  pressed(edge)
   untouched = buttons || lx || ly || rx || ry ? 0 : untouched + dt
-  if (loop[0] && !game.touring && untouched > 20) game.tap('KeyM')
-  frame.move.x = lx
-  frame.move.y = ly
-  frame.look.x = rx * Math.abs(rx)
-  frame.look.y = ry * Math.abs(ry)
-  const { s, body: b, view: v, tour, restart } = game.advance(dt, frame)
-  town.advance(s, b, dt, restart)
+  if (loop[0] && state.tour < 0 && untouched > 20) press('tour')
+  input.move.x = lx
+  input.move.y = ly
+  input.look.x = rx * Math.abs(rx)
+  input.look.y = ry * Math.abs(ry)
+  input.zoom = (buttons & PAD.down ? 1 : 0) - (buttons & PAD.up ? 1 : 0)
+  input.run = (buttons & PAD.r2) !== 0
+  const restart = advance(dt, input)
+  const { weather: s, player: b, camera: v } = state
   if (host.receive(0, picture)) meter(picture, shown, dt, restart)
-  light(s, places)
+  light(state, places)
   const cy = Math.cos(v.yaw), sy = Math.sin(v.yaw), cp = Math.cos(v.pitch), sp = Math.sin(v.pitch)
   view.set([sy, -cy, 0, -cy * sp, -sy * sp, cp, cy * cp, sy * cp, sp, v.x, v.y, v.eye], 0)
   view.set([v.fov, 0.085, 790, 1, sun[0]!, sun[1]!, sun[2]!, sun[2]! > 0.004 ? 1 : 0, 16, 62, 110, 0], 12)
@@ -88,15 +85,13 @@ host.frame((dt, buttons, lx, ly, rx, ry) => {
   view.set([1, s.wet > 0.02 ? 0.7 : 0, 31], 28)
   nodes.begin()
   nodes.sky()
-  const eye = { x: v.x, y: v.y }
-  nodes.hero({ x: b.x, y: b.y, z: street.elevation(b.x, b.y), yaw: b.yaw, speed: b.speed, cycle: b.cycle, seconds: b.seconds,
-    turn: b.turn ?? 0, facing: b.facing ?? 0 }, Math.hypot(b.x - v.x, b.y - v.y), v.range < 0.55)
-  town.draw(s, eye)
+  nodes.hero(b, Math.hypot(b.x - v.x, b.y - v.y), v.range < 0.55)
+  town.draw(state)
   if (s.rain > 0.005) nodes.rain(v.x, v.y, v.eye, s.rain, s.seconds)
   host.submit(1, view, 1)
   host.submit(2, params, rows.length)
   host.submit(3, lights, lampCount)
   host.submit(8, baked, 1)
   nodes.send()
-  hud.draw(page, s, b, v, tour, game.sky.paused, dt)
+  hud.draw(page, state, dt)
 })
