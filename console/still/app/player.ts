@@ -17,8 +17,11 @@ export function reader(name: string) {
 
 // The scene (dress.py, `place`).
 const place = reader('place.bin')
-const [square, x0, z0, wide, deep] = place(5) as unknown as number[]
-const inside = place(12), ground = place(wide! * deep!)
+const [square, x0, z0, wide, deep, low, unit] = place(7) as unknown as number[]
+const inside = place(12)
+/** At each place of the ground twice its height over `low`, counted from 1, and one more where somebody can stand. Or 0. */
+const ground = new Uint16Array(wide! * deep!)
+host.load('ground.bin', ground)
 /** Metres from one repeat of the pools on wet ground to the next: materials.ts. */
 const POOL = 12
 
@@ -150,20 +153,19 @@ if (some) {
   host.submit(6, names, 0)
 }
 
-/** The ground of a square, or below everything where nobody can stand. */
-const height = (i: number, j: number) => (i < 0 || j < 0 || i >= wide! || j >= deep! ? NOWHERE : ground[j * wide! + i]!)
-/** Between the middles of squares. Squares without ground count as high as the others. */
+/** Between four places of the ground. Those that nobody knows anything of count as high as the others. */
 function floor(x: number, z: number): number {
-  const u = (x - x0!) / square! - 0.5, v = (z - z0!) / square! - 0.5, i = Math.floor(u), j = Math.floor(v), s = u - i, t = v - j
-  if (height(Math.floor(u + 0.5), Math.floor(v + 0.5)) === NOWHERE) return NOWHERE
+  const u = (x - x0!) / square!, v = (z - z0!) / square!, i = Math.floor(u), j = Math.floor(v), s = u - i, t = v - j
+  if (at(Math.floor(u + 0.5), Math.floor(v + 0.5)) === 0) return NOWHERE
   let sum = 0, all = 0
   for (let k = 0; k < 4; k++) {
-    const h = height(i + (k & 1), j + (k >> 1)), w = (k & 1 ? s : 1 - s) * (k >> 1 ? t : 1 - t)
-    if (h !== NOWHERE) { sum += h * w; all += w }
+    const h = at(i + (k & 1), j + (k >> 1)), w = (k & 1 ? s : 1 - s) * (k >> 1 ? t : 1 - t)
+    if (h > 0) { sum += ((h >> 1) - 1) * w; all += w }
   }
-  return all > 0 ? sum / all : NOWHERE
+  return low! + (unit! * sum) / all
 }
-const clear = (x: number, z: number) => height(Math.floor((x - x0!) / square!), Math.floor((z - z0!) / square!)) !== NOWHERE
+const at = (i: number, j: number) => (i < 0 || j < 0 || i >= wide! || j >= deep! ? 0 : ground[j * wide! + i]!)
+const clear = (x: number, z: number) => (at(Math.floor((x - x0!) / square! + 0.5), Math.floor((z - z0!) / square! + 0.5)) & 1) === 1
 const world: World = {
   floor,
   inside: (x, z, r) => clear(x, z) && clear(x - r, z) && clear(x + r, z) && clear(x, z - r) && clear(x, z + r),

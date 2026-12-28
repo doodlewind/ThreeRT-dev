@@ -132,13 +132,15 @@ export async function prepare(root: Object3D, { log = () => {}, cache, growth }:
   for (const r of records) r.under = bytes.add(sight.under.slice(r.first, r.first + r.runs.count / RUN));
   const over = await breath(scene, work, channels, bytes);
   took("light in the air");
+  const ground = groundOf(scene);
+  if (ground) hash.update(ground.data);
   const moving = await bodies(scene, bytes, log);
   if (moving.length) took(`${moving.length} bodies`);
 
   const { area, eyes: heights } = scene.within;
   const plan: Plan = {
     version: 1, source: hash.digest("hex"), bytes: bytes.size, world: [...scene.world.elements], sky: Object.keys(scene.sky), groups, suns, lamps: lamps.map((l) => [...l]), channels, sent, surfaces: records, runs,
-    within: { area: [...area], eyes: [...heights] }, sight: sight.plan, air: over, ...(moving.length && { bodies: moving }),
+    within: { area: [...area], eyes: [...heights] }, sight: sight.plan, air: over, ...(ground && { ground: { ...ground, data: bytes.add(ground.data) } }), ...(moving.length && { bodies: moving }),
   };
   return { plan, bytes };
 }
@@ -281,6 +283,23 @@ async function seenFrom({ within: { area: [x0, z0, x1, z1], floor, eyes: [low, h
     under: shares(counts, from, into, order), squares: jobs.length, views: Math.round(views / jobs.length), shades: Math.round(shades / jobs.length),
     plan: { square: SQUARE, from: [x0, z0] as [number, number], size: [wide, deep] as [number, number], smallest: SMALLEST, table: bytes.add(table), codes: bytes.add(codes), ground: bytes.add(Float32Array.from(ground)), eyes: bytes.add(stands(jobs)) },
   };
+}
+
+/** How high the ground is, and where somebody can stand, at each place that the app has asked for. */
+function groundOf({ within: { area: [x0, z0, x1, z1], floor, ground } }: Scene) {
+  if (!ground) return;
+  const { step, height = floor } = ground, wide = Math.round((x1 - x0) / step) + 1, deep = Math.round((z1 - z0) / step) + 1, high = new Float64Array(wide * deep), data = new Uint16Array(wide * deep);
+  let low = Infinity, top = -Infinity;
+  for (let i = 0; i < high.length; i++) {
+    const x = x0 + (i % wide) * step, z = z0 + Math.floor(i / wide) * step, stands = floor(x, z), h = height(x, z) ?? stands;
+    high[i] = h ?? NaN;
+    data[i] = Number(stands !== undefined);
+    if (h !== undefined) { low = Math.min(low, h); top = Math.max(top, h); }
+  }
+  // Fifteen bits, and no finer than a tenth of a millimetre.
+  const unit = Math.max(1e-4, (top - low) / 32766);
+  for (let i = 0; i < high.length; i++) data[i] = Number.isNaN(high[i]) ? 0 : data[i] + 2 * (1 + Math.round((high[i] - low) / unit));
+  return { step, from: [x0, z0] as [number, number], size: [wide, deep] as [number, number], low, unit, data };
 }
 
 /** The first eyes of each square, over again where there are fewer. */

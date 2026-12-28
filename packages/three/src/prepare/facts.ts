@@ -34,8 +34,13 @@ export type Facts = {
    *  of them, by its bones or anything else that moves its corners. */
   poses?: { count: number; seconds: number; set(pose: number): void };
   /** Of a camera: where it can be. The area is x and z in the world, `floor` the height it stands over, or nothing where
-   *  nobody gets to. `eyes` are the least and the largest height over that. */
-  within?: { area: readonly [x0: number, z0: number, x1: number, z1: number]; floor(x: number, z: number): number | undefined; eyes: readonly [number, number] };
+   *  nobody gets to. `eyes` are the least and the largest height over that. `ground`: what a game's script asks of it, at places
+   *  so many metres apart from the area's first corner on: where somebody can stand is where `floor` is something, and `height`
+   *  is for a game that knows more of the ground than that, as a road that nobody walks on. */
+  within?: {
+    area: readonly [x0: number, z0: number, x1: number, z1: number]; floor(x: number, z: number): number | undefined; eyes: readonly [number, number];
+    ground?: { step: number; height?(x: number, z: number): number | undefined };
+  };
 };
 
 const known = new WeakMap<Object3D, Facts>();

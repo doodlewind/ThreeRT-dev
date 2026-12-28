@@ -16,6 +16,7 @@ import { tracer, tree } from "../src/prepare/trace.ts";
 import { shown } from "../src/prepare/shown.ts";
 import { shares, under } from "../src/prepare/under.ts";
 
+const ROOM: Room = { geometry: 1e9, vertex: 32, index: 2, radians: 0.01, light: ["sky"] };
 type Shape = { position: Float32Array; index: ArrayLike<number>; runs: Uint32Array; groups: Float32Array };
 /** The triangles that a renderer draws from an eye, and how many of them. */
 function drawn({ index, runs, groups }: Shape, eye: number[], radians: number, links = linksOf(runs, groups.length / GROUP)) {
@@ -210,7 +211,7 @@ function yard(more: { wall?: boolean } = {}) {
   describe(sun, { moves: { at: [12], towards: () => ({ x: 0, y: 1, z: 0 }) }, sky: { all: () => 1 } });
   describe(lamp, { changes: "power", group: "lamps" });
   lamp.position.set(4, 3, 3);
-  describe(camera, { within: { area: [-9, -3, 9, 9], floor: (x, z) => (Math.abs(x - 4) < 1.1 && Math.abs(z) < 1.1 ? undefined : 0), eyes: [1.5, 2.6] } });
+  describe(camera, { within: { area: [-9, -3, 9, 9], floor: (x, z) => (Math.abs(x - 4) < 1.1 && Math.abs(z) < 1.1 ? undefined : 0), eyes: [1.5, 2.6], ground: { step: 0.5, height: (x, z) => (Math.abs(x - 4) < 1 ? (Math.abs(z) < 1 ? 2 : undefined) : undefined) } } });
   root.add(sun, lamp, camera);
   return root;
 }
@@ -381,6 +382,22 @@ test("a scene is prepared from its objects and what is said of them", async (t) 
     const worth = [0, 1, 2].map(() => new T.Vector4()), sent = { colour: [1.2, 1, 0.5] as [number, number, number], sky: [1, 1] as [number, number] };
     price({ sky: ["all"], groups: ["lamps"], sent }, [{ kind: "sky", of: 0, full: 1 }, { kind: "sun-sent", of: 0, full: 0.5 }, { kind: "lamps", of: 0, full: 2 }], { at: 12, sky: { all: new T.Color(1, 1, 1) }, sun: new T.Color(2, 2, 2), lamps: { lamps: new T.Color(3, 3, 3) } }, [1], worth);
     assert.deepEqual(worth.map((v) => v.toArray()), [[1, 1.2, 6, 0], [1, 1, 6, 0], [1, 0.5, 6, 0]]);
+  });
+  await t.test("the ground is known at each place asked for, and where somebody can stand", () => {
+    const { step, from, size, low, unit, data: ref } = plan.ground!, ground = view<Uint16Array>(data, ref), at = (x: number, z: number) => ground[(x - from[0]) / step + size[0] * ((z - from[1]) / step)];
+    assert.deepEqual([step, from, size], [0.5, [-9, -3], [37, 25]]);
+    assert.equal(ground.length, 37 * 25);
+    const high = (x: number, z: number) => low + unit * ((at(x, z) >> 1) - 1);
+    assert.deepEqual([high(0, 0), at(0, 0) & 1], [0, 1]);
+    // The box: it has a height, and nobody gets onto it. Right beside it, nobody knows.
+    assert(Math.abs(high(4, 0) - 2) < unit && !(at(4, 0) & 1));
+    assert.equal(at(5, 0), 0);
+    const fitted = fit(plan, data, { ...ROOM, light: ["sky", "sun"] });
+    assert.deepEqual(view<Uint16Array>(dataOf(fitted), fitted.plan.ground!.data), ground);
+  });
+  await t.test("no light is asked for twice", () => {
+    assert.throws(() => fit(plan, data, { ...ROOM, light: ["lamps", "lamps-sent"] }), /lamps-sent/);
+    fit(plan, data, { ...ROOM, light: ["lamps"] });
   });
   await t.test("the air has the light of each side", () => {
     const { size: [wide, deep], from, square, channels, data: ref } = plan.air!, bytes = view<Uint8Array>(data, ref), step = bytes.length / (wide * deep), C = channels.length;

@@ -149,6 +149,7 @@ export function fit(plan: Plan, data: ArrayBufferLike, room: Room): Fitted {
   const all = plan.channels.map((c, i) => ({ ...c, i })), C = all.length;
   // In the order that the device asks for them.
   const picked = room.light.flatMap((l) => (typeof l === "string" ? all.filter((c) => c.kind === l) : l.of.flatMap((name) => all.filter((c) => c.kind === l.kind && plan.groups[c.of] === name)))).map((c) => c.i);
+  for (const c of picked) if (all[c].kind === "lamps-sent" && picked.some((o) => all[o].kind === "lamps" && all[o].of === all[c].of)) throw new Error(`fit: \`lamps\` of ${plan.groups[all[c].of]} have their \`lamps-sent\` in them already`);
   let total = 0;
   for (const [i, { runs, index, good }] of surfaces.entries()) {
     const s = plan.surfaces[i], groups = view<Float32Array>(data, s.groups), position = view<Float32Array>(data, s.position), normal = view<Int16Array>(data, s.normal), color = view<Uint16Array>(data, s.color), uv = view<Float32Array>(data, s.uv), light = view<Uint8Array>(data, s.light), boxes = view<Float32Array>(data, s.boxes), sizes = view<Uint8Array>(data, s.clusters), sides = view<Uint8Array>(data, s.sides), under = s.under && view<Uint8Array>(data, s.under);
@@ -190,7 +191,7 @@ export function fit(plan: Plan, data: ArrayBufferLike, room: Room): Fitted {
   const { air } = plan;
   const fitted = {
     ...plan, radians: room.radians, loss, channels: picked.map((c) => plan.channels[c]), surfaces: records, runs: total,
-    sight: { ...plan.sight, table: bytes.add(rows.slice()), codes: bytes.add(codes2), ground: bytes.add(view<Float32Array>(data, plan.sight.ground).slice()), ...(plan.sight.eyes && { eyes: bytes.add(view<Float32Array>(data, plan.sight.eyes).slice()) }) }, air: air && { ...air, data: bytes.add(view<Uint8Array>(data, air.data).slice()) }, ...(bodies && { bodies: bodies.map((b) => b.add(bytes)) }), bytes: 0,
+    sight: { ...plan.sight, table: bytes.add(rows.slice()), codes: bytes.add(codes2), ground: bytes.add(view<Float32Array>(data, plan.sight.ground).slice()), ...(plan.sight.eyes && { eyes: bytes.add(view<Float32Array>(data, plan.sight.eyes).slice()) }) }, air: air && { ...air, data: bytes.add(view<Uint8Array>(data, air.data).slice()) }, ...(plan.ground && { ground: { ...plan.ground, data: bytes.add(view<Uint16Array>(data, plan.ground.data).slice()) } }), ...(bodies && { bodies: bodies.map((b) => b.add(bytes)) }), bytes: 0,
   };
   fitted.bytes = bytes.size;
   return { plan: fitted, bytes };

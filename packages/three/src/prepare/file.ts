@@ -93,6 +93,9 @@ export type Plan = {
    *  itself and single lamps; then the lamps that can be seen, and how much of the sun at each of its places. Files from before
    *  have no `suns`, and say nothing of the last. */
   air?: { square: number; from: [number, number]; size: [number, number]; height: number; channels: Channel[]; suns?: number; data: ArrayRef };
+  /** The ground as finely as the app has asked for, in rows along x and then z, from the first place on. Twice a height over
+   *  `low` in units of `unit`, counted from 1, and one more where somebody can stand. 0 where nobody knows how high it is. */
+  ground?: { step: number; from: [number, number]; size: [number, number]; low: number; unit: number; data: ArrayRef };
   /** What moves about in it. */
   bodies?: BodyRecord[];
 };

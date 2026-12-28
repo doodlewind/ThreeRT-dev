@@ -80,7 +80,7 @@ test("an app whose lights change apart says what a vertex has a share of", () =>
 });
 
 /** Runs the script that all consoles compile, on a host of this test's: the walk, or a game's own. */
-async function walk(files: Record<string, Float32Array | Uint8Array>, play?: Play) {
+async function walk(files: Record<string, Float32Array | Uint8Array | Uint16Array>, play?: Play) {
   const sent = new Map<number, Float32Array | Uint8Array>();
   let step: ((...n: number[]) => void) | undefined;
   Object.assign(globalThis, { host: {
@@ -107,10 +107,11 @@ const made = asked(app), wide = 8, deep = 8;
 const at = (p: number[]) => [0, 1, 2].map((k) => made.inside[k]! * p[0]! + made.inside[k + 4]! * p[1]! + made.inside[k + 8]! * p[2]! + made.inside[k + 12]!);
 /** The files of a scene, as dress.py writes them. `weather`: how wet it is at each moment, then how hard it rains. `movers`: a row for
  *  each kind, then their lines. The air has one light, and that is white and worth 1 at every moment. */
-function scene(weather = [0, 0, 0, 0, 0, 0], high = (_x: number, _z: number) => 0.5, movers: number[] = [], lines: number[] = []): Record<string, Float32Array | Uint8Array> {
+function scene(weather = [0, 0, 0, 0, 0, 0], high = (_x: number, _z: number) => 0.5, movers: number[] = [], lines: number[] = []): Record<string, Float32Array | Uint8Array | Uint16Array> {
   const now = made.moments, n = now.length, ground = Array.from({ length: wide * deep }, (_, i) => (i % wide > 6 ? NOWHERE : high(-3 + 2 * ((i % wide) + 0.5), -3 + 2 * (Math.floor(i / wide) + 0.5))));
   return {
-    "place.bin": Float32Array.from([2, -3, -3, wide, deep, ...[0, 1, 2, 3].flatMap((c) => made.inside.slice(4 * c, 4 * c + 3)), ...ground]),
+    "place.bin": Float32Array.from([2, -2, -2, wide, deep, -100, 0.01, ...[0, 1, 2, 3].flatMap((c) => made.inside.slice(4 * c, 4 * c + 3))]),
+    "ground.bin": Uint16Array.from(ground, (h) => (h === NOWHERE ? 0 : 3 + 2 * Math.round((h + 100) / 0.01))),
     "light.bin": Float32Array.from([
       n, 1, 1, plan.suns.length, 0, 1, 0, made.band, 0, Math.log2(Math.E) / made.reach, ...plan.suns.flatMap(({ at, towards }) => [at, ...towards]), 0, -1, 1, 1, 1,
       ...now.map((m) => m.at), ...now.flatMap((m, i) => [1, 1, 1, ...m.lamps.street!, 3, 2, 1, ...m.haze, ...m.zenith, ...m.horizon, weather[i]!, weather[n + i]!]),
@@ -256,7 +257,10 @@ test("a game brings its own script: where the eye is, what stands where, and wha
   ] };
   let world!: World;
   const pads: Pad[] = [], cast = Float32Array.from([2, 1, 0, 0, 0, 0, -1, 1, 1, 0, 1, 0, 1, 1, 3]);
-  const { sent, frame } = await walk({ ...scene(undefined, (x, z) => x + 10 * z), "cast.bin": cast, "models.bin": new TextEncoder().encode("0.0\x001.0\x001.1\x001.2\0\0") }, (its) => {
+  const files = scene(undefined, (x, z) => x + 10 * z), road = files["ground.bin"] as Uint16Array;
+  // Its first row: known, and not walked on.
+  for (let i = 0; i < road.length; i += wide) road[i]! &= ~1;
+  const { sent, frame } = await walk({ ...files, "cast.bin": cast, "models.bin": new TextEncoder().encode("0.0\x001.0\x001.1\x001.2\0\0") }, (its) => {
     world = its;
     return { picture, advance: (_seconds, pad) => { pads.push(structuredClone(pad)); } };
   });
@@ -283,6 +287,8 @@ test("a game brings its own script: where the eye is, what stands where, and wha
   assert.ok(Math.abs(world.floor(4, 5) - 54) < 1e-3);
   assert.equal(world.floor(11.5, 5), NOWHERE);
   assert.deepEqual([world.inside(9, 5, 1), world.inside(10.5, 5, 1), world.inside(10.5, 5, 0.2)], [true, false, true]);
+  assert.ok(Math.abs(world.floor(-2, 5) - 48) < 1e-3, "a road has a height");
+  assert.deepEqual([world.inside(-2, 5, 0), world.inside(-1.5, 5, 0), world.inside(0, 5, 0)], [false, false, true]);
 });
 test("a game says what its lights are worth", async () => {
   // A part of the sky, two groups of lamps, and a sun that goes from +x to +z between 8 and 20. A vertex has shares of the sky,

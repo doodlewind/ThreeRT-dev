@@ -265,16 +265,22 @@ def dxt1(image):
 
 
 def ground(scene):
-    """How high the ground of each square is in the world [deep, wide], and -1e6 where nobody can stand."""
+    """The ground that somebody can stand on, as `ground` of packages/three/src/prepare/file.ts, and its array [deep, wide]. If
+    the app has not said how finely it wants that, a place in the middle of each square that a camera can be in."""
+    if "ground" in scene.plan:
+        given = scene.plan["ground"]
+        return given, scene.array(given["data"]).reshape(given["size"][::-1])
     sight = scene.plan["sight"]
-    table, high = scene.array(sight["table"]).astype("i8"), scene.array(sight["ground"])
-    return np.where(table > 0, high[table - 1], np.float32(-1e6)).reshape(sight["size"][::-1])
+    table, high = scene.array(sight["table"]).astype("i8"), scene.array(sight["ground"]).astype("f8")
+    low, square = high.min(), sight["square"]
+    unit = max(1e-4, (high.max() - low) / 32766)
+    data = np.where(table > 0, 1 + 2 * (1 + np.rint((high[table - 1] - low) / unit)), 0).astype("<u2").reshape(sight["size"][::-1])
+    return dict(step=square, size=sight["size"], low=float(low), unit=float(unit), **{"from": [v + square / 2 for v in sight["from"]]}), data
 
 
-def place(app, scene, order):
+def place(app, of, order):
     """place.bin, for player.ts: numbers in the machine's order."""
-    sight = scene.plan["sight"]
-    return bodies.numbers(order, [sight["square"], *sight["from"], *sight["size"]], np.array(app["inside"]).reshape(4, 4)[:, :3], ground(scene))
+    return bodies.numbers(order, [of["step"], *of["from"], *of["size"], of["low"], of["unit"]], np.array(app["inside"]).reshape(4, 4)[:, :3])
 
 
 def light(baked, scene, order):
@@ -310,7 +316,9 @@ def route(app, scene, order):
 
 def script(out, scene, baked, models, order="<"):
     """All files of player.ts, for a machine with its numbers in this order."""
-    (out / "place.bin").write_bytes(place(baked.app, scene, order))
+    of, data = ground(scene)
+    (out / "place.bin").write_bytes(place(baked.app, of, order))
+    (out / "ground.bin").write_bytes(data.astype(order + "u2").tobytes())
     (out / "light.bin").write_bytes(light(baked, scene, order))
     if "walk" in baked.app:
         (out / "route.bin").write_bytes(route(baked.app, scene, order))
