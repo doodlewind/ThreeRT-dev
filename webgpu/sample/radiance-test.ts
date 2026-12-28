@@ -207,8 +207,7 @@ async function main() {
     variant.pass.dispose();
   }
 
-  // One room is lit. A thin wall keeps the next one dark, floor and all. It
-  // cuts through cells, which are large in such a small view.
+  // One room is lit. A thin wall keeps the next one dark, floor and all.
   const rooms = new T.Scene();
   // Walls that take nothing away would add up the least leak for ever.
   const white = new T.MeshStandardMaterial({ color: new T.Color(0.8, 0.8, 0.8), roughness: 1, side: T.DoubleSide });
@@ -221,7 +220,8 @@ async function main() {
   block(8.2, 0.1, 4.2, 0, -0.05, 0);
   block(8.2, 0.1, 4.2, 0, 3.05, 0);
   block(8.2, 3, 0.1, 0, 1.5, -2.05);
-  for (const x of [-4.05, 0.1, 4.05]) block(Math.abs(x) > 1 ? 0.1 : 0.04, 3, 4.2, x, 1.5, 0);
+  // The dark side of the thin wall lies on a border between cells. A lookup that steps over it finds a cell of the lit room.
+  for (const x of [-4.05, -0.02, 4.05]) block(Math.abs(x) > 1 ? 0.1 : 0.04, 3, 4.2, x, 1.5, 0);
   block(8.2, 3, 0.1, 0, 1.5, 2.05);
   const polish = new T.Mesh(new T.PlaneGeometry(1, 2), new T.MeshStandardMaterial({ metalness: 1, roughness: 0 }));
   polish.position.set(2.5, 1.2, -1.98);
@@ -250,8 +250,10 @@ async function main() {
 
   // A mirror needs more detail than a cell holds. It still finds the bounced
   // light of what it shows, here a floor behind the camera without any lamp.
+  // The room is grey: the reference ends after four segments, and in a bright room much light bounces on. It has no
+  // gloss, as a cell only knows how much light arrives, and at such a flat angle it matters from where.
   const hall = new T.Scene();
-  const shell = new T.Mesh(new T.BoxGeometry(8, 4, 8), new T.MeshStandardMaterial({ color: 0xbbbbbb, roughness: 1, side: T.DoubleSide }));
+  const shell = new T.Mesh(new T.BoxGeometry(8, 4, 8), new T.MeshPhysicalMaterial({ color: 0x888888, roughness: 1, specularIntensity: 0, side: T.DoubleSide }));
   shell.position.y = 2;
   shell.castShadow = shell.receiveShadow = true;
   const uplight = new T.SpotLight(0xffffff, 60, 0, 0.6, 0.3);
@@ -266,13 +268,13 @@ async function main() {
   visitor.lookAt(0, 1.2, -4);
   const behind: Box = [0.3, 0.45, 0.7, 0.6];
   const reflected = await reference(hall, visitor, behind);
-  check(mean(reflected) > 0.01, "dark reference " + reflected);
+  check(mean(reflected) > 0.005, "dark reference " + reflected);
   for (const [name, options] of Object.entries<HybridOptions>({
     mirror: {}, "mirror sorted": { materialBinning: true, samplingCounters: false }, "mirror half": { rayScale: 0.5 },
   })) {
     const variant = setup(hall, options);
     await variant.draw(visitor, 80);
-    near(name, await read(behind), reflected, 0.16);
+    near(name, await read(behind), reflected, 0.05);
     // Nothing but bounced light is left here, and it fades from cell to cell.
     uplight.intensity = 0;
     await variant.draw(visitor, 120);

@@ -96,8 +96,10 @@ fn ownEnvironment(props: Material, m: MatOut, fx: PhysicalHit, coat: vec2f, coat
   var clear = vec3f(0);
   if (coat.x > 0.0) {
     // A rough coat reflects less at a flat angle than the smooth one that the base is seen through.
-    let share = coat.x * glossShare(vec3f(0.04),glossEnergy(clamp(coat.y,0.02,1.0),clamp(dot(-d,fx.coatNormal),1e-4,1.0))).x;
-    clear = ownGloss(e,reflect(d,fx.coatNormal),fx.coatNormal,coat.y,list,node) * min(1.0,share/max(1e-6,coatF));
+    let cov = clamp(dot(-d,fx.coatNormal),1e-4,1.0);
+    let share = coat.x * glossShare(vec3f(0.04),1.0,glossEnergy(clamp(coat.y,0.02,1.0),cov)).x;
+    clear = ownGloss(e,reflect(d,fx.coatNormal),fx.coatNormal,coat.y,list,node) *
+      (min(1.0,share/max(1e-6,coatF)) * glossOpen(fx,cov,coat.y));
   }
   return OwnEnvironment(true,vec3f(1),evenLight(m,fx,coatF,nov,transmit,diffuse,gloss,clear));
 }

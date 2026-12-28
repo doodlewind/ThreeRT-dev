@@ -1,5 +1,5 @@
-// Sheets of many materials and roughnesses, drawn and in a mirror, under a sun and under an even sky. A mirror must show
-// them as bright as they are.
+// Sheets of many materials and roughnesses, drawn and in a mirror, under a sun, under an even sky and with an even
+// environment of their own. A mirror must show them as bright as they are.
 import * as T from "three/webgpu";
 import { createHybridPass } from "@threert/three/hybrid";
 
@@ -23,14 +23,34 @@ const materials: Record<string, T.MeshPhysicalMaterialParameters> = {
   coated: { ...white, clearcoat: 1, clearcoatRoughness: 0.4 },
   "sent back": { ...white, retroreflectivity: 1 },
 };
+const aoMap = new T.DataTexture(new Uint8Array([102, 102, 102, 255]), 1, 1);
+aoMap.needsUpdate = true;
+const layered: Record<string, T.MeshPhysicalMaterialParameters> = {
+  black: { color: 0x000000 },
+  "dark metal": { color: 0x606060, metalness: 1 },
+  "black coat": { color: 0x000000, clearcoat: 1, clearcoatRoughness: 0.8 },
+  velvet: { color: 0x301010, sheen: 1, sheenColor: new T.Color(0xffffff), sheenRoughness: 0.2 },
+  felt: { color: 0x301010, sheen: 1, sheenColor: new T.Color(0xffffff), sheenRoughness: 0.8 },
+  chalk: { color: 0xc08040, diffuseRoughness: 1 },
+  "black film": { color: 0x000000, iridescence: 1, iridescenceIOR: 1.6 },
+  "metal film": { color: 0x909090, metalness: 1, iridescence: 1, iridescenceIOR: 1.6 },
+  "mixed film": { color: 0xff8040, metalness: 0.5, iridescence: 0.7, iridescenceIOR: 1.4, iridescenceThicknessRange: [100, 250] },
+  occluded: { color: 0xf0c080, aoMap },
+  "occluded metal": { color: 0xf0c080, metalness: 1, aoMap },
+};
 interface Sheets {
   names: string[];
   /** Of the columns. */
   roughness: number[];
   /** Of the lower rows down and of the upper ones up, so that a ray goes on past the others and the mirror. */
   tilt: number;
+  /** Light from a texture comes to each sheet alone, not from the scene. The others do not hide any of it. */
+  own?: boolean;
 }
 const rough: Sheets = { names: Object.keys(materials), roughness: [0.25, 0.4, 0.55, 0.7, 0.85, 1], tilt: 0 };
+const flat: Sheets = { names: Object.keys(layered), roughness: rough.roughness, tilt: 0, own: true };
+const tilted: Sheets = { ...flat, tilt: 1.15 };
+Object.assign(materials, layered);
 // Rays go on from these as from a mirror.
 materials.lacquer = { color: 0x000000, clearcoat: 1 };
 const polished: Sheets = { names: ["white metal", "lacquer"], roughness: [0.02, 0.05, 0.1, 0.15, 0.2, 0.22], tilt: 0.7 };
@@ -58,7 +78,7 @@ const test = async () => {
       return [0, 1, 2].map(c => {
         const values: number[] = [];
         // (The rows of the picture start at the top.)
-        for (let i = -3; i <= 3; i++) for (let j = -9; j <= 9; j++)
+        for (let i = -1; i <= 1; i++) for (let j = -9; j <= 9; j++)
           values.push(T.DataUtils.fromHalfFloat(pixels[((n - y! + i) * stride + x! + j) * 4 + c]!));
         return values.sort((a, b) => a - b)[values.length >> 1]!;
       });
@@ -75,7 +95,10 @@ const test = async () => {
       mesh.rotation.x = row < sheets.names.length / 2 === mirrored ? -sheets.tilt : sheets.tilt;
       group.add(mesh);
     }));
-    if (source instanceof T.Texture) scene.environment = source;
+    if (source instanceof T.Texture) {
+      if (sheets.own) for (const sheet of group.children) ((sheet as T.Mesh).material as T.MeshPhysicalMaterial).envMap = source;
+      else scene.environment = source;
+    }
     else scene.add(source);
     if (mirrored) {
       group.position.z = 4;
@@ -97,13 +120,11 @@ const test = async () => {
   };
   const compare = (light: string, limit: number, drawn: number[][][], mirrored: number[][][], { names, roughness } = rough) => names.forEach((name, row) => {
     const off = roughness.map((_, column) => {
-      let a = drawn[row]![column]!, b = mirrored[row]![column]!;
-      // The colors of a thin film are an approximation at the hits of rays.
-      if (name === "film") [a, b] = [a, b].map(v => [(v[0]! + v[1]! + v[2]!) / 3]) as [number[], number[]];
+      const a = drawn[row]![column]!, b = mirrored[row]![column]!;
       return Math.max(...a.map((v, c) => Math.max(0, Math.abs(v - b[c]!) - 0.003) / Math.max(v, 1e-3)));
     });
-    const worst = Math.max(...off), wrong = worst > (name === "film" ? 0.12 : limit);
-    console.log("brightness", light.padEnd(8), name.padEnd(12), off.map(v => (100 * v).toFixed(1).padStart(5)).join(" "), wrong ? "WRONG" : "");
+    const worst = Math.max(...off), wrong = worst > limit;
+    console.log("brightness", light.padEnd(10), name.padEnd(14), off.map(v => (100 * v).toFixed(1).padStart(5)).join(" "), wrong ? "WRONG" : "");
     if (wrong) failures.push(`${name} under ${light}: off by ${(100 * worst).toFixed(1)}%`);
   });
 
@@ -113,12 +134,20 @@ const test = async () => {
       light.position.set(0, Math.sin(angle), (mirrored ? -1 : 1) * Math.cos(angle));
       return light;
     };
-    compare("sun " + degrees, 0.05, await show(sun), await show(sun, { diffuseSamples: 0, denoiser: "off" }));
+    for (const sheets of [rough, flat]) {
+      compare("sun " + degrees, 0.05, await show(sun, undefined, 3, sheets),
+        await show(sun, { diffuseSamples: 0, denoiser: "off" }, 3, sheets), sheets);
+    }
   }
   // The light of the sky reaches the sheets by way of the radiance cache, which rays fill over some frames.
   compare("sky", 0.09, await show(() => sky), await show(() => sky, { diffuseSamples: 1, denoiser: "temporal" }, 90));
   compare("sky, on", 0.03, await show(() => sky, undefined, 3, polished),
     await show(() => sky, { diffuseSamples: 1, denoiser: "temporal", reflectionBounces: 2 }, 90, polished), polished);
+
+  for (const sheets of [flat, tilted]) {
+    compare(sheets.tilt ? "even, flat" : "even", sheets.tilt ? 0.08 : 0.03, await show(() => sky, undefined, 3, sheets),
+      await show(() => sky, { diffuseSamples: 1, denoiser: "temporal" }, 6, sheets), sheets);
+  }
 
   if (failures.length) throw new Error(failures.length + " wrong: " + failures.join("; "));
   console.log("reflected brightness checks passed");

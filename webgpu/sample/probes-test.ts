@@ -212,7 +212,8 @@ async function main() {
   block(8.2, 0.1, 4.2, 0, -0.05, 0);
   block(8.2, 0.1, 4.2, 0, 3.05, 0);
   block(8.2, 3, 0.1, 0, 1.5, -2.05);
-  for (const x of [-4.05, 0.1, 4.05]) block(Math.abs(x) > 1 ? 0.1 : 0.04, 3, 4.2, x, 1.5, 0);
+  // The dark side of the thin wall lies on a border between cells. A lookup that steps over it finds a cell of the lit room.
+  for (const x of [-4.05, -0.02, 4.05]) block(Math.abs(x) > 1 ? 0.1 : 0.04, 3, 4.2, x, 1.5, 0);
   block(8.2, 3, 0.1, 0, 1.5, 2.05);
   const bulb = new T.PointLight(0xffffff, 3, 20);
   bulb.position.set(-2, 1.5, 0);
@@ -235,7 +236,7 @@ async function main() {
     dark += mean(await read(all)) / 4;
   }
   console.log("probes rooms", bright.toFixed(4), dark.toFixed(6), (100 * dark / bright).toFixed(2) + "%");
-  check(bright > 0.1 && dark < 0.015 * bright, "light passed through a wall");
+  check(bright > 0.1 && dark < 0.003 * bright, "light passed through a wall");
   leak.pass.dispose();
 
   // Nor does the sky enter a closed room, however its walls lie to the grids.

@@ -233,7 +233,8 @@ fn markCell(slot: u32, marks: u32, p: vec3f, n: vec3f, lights: u32) {
 }
 
 // A blurred lookup hides the grid, and a blurred level hides its rings. Blur
-// back along the ray: it came through open space, not through a wall.
+// towards where the ray came from: that side is open. A cell that reads its own
+// light has no ray. It stays at its point, or it could reach behind a thin wall.
 fn findCell(p: vec3f, n: vec3f, d: vec3f, claim: bool, arriving: bool) -> u32 {
   let u = vec3f(vec3u(pathNoise, pathNoise >> 10u, pathNoise >> 20u) & vec3u(1023u)) / 1024.0;
   let level = i32(floor(log2(cellWidth(p)) + 0.3 * (u.z - 0.5)));
@@ -241,6 +242,7 @@ fn findCell(p: vec3f, n: vec3f, d: vec3f, claim: bool, arriving: bool) -> u32 {
   let frame = basis(n);
   var offset = frame * vec3f((u.xy - 0.5) * exp2(f32(level)), 0.0);
   if (dot(offset, d) > 0.0) { offset = -offset; }
+  if (all(d == vec3f(0.0))) { offset = vec3f(0.0); }
   let slot = radianceSlot(p + offset, n, level, false);
   if (cellLight(slot, arriving).w > 0.0) { return slot; }
   return radianceSlot(p, n, level, false);

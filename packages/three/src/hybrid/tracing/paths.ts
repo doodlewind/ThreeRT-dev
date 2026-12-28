@@ -16,7 +16,7 @@ import { lightListsWGSL } from "../lights/light-table.ts";
 import { mediaWGSL } from "../materials/media.ts";
 import { environments, environmentsWGSL } from "../materials/environments.ts";
 import { modelFunctions, modelLighting } from "../materials/models.ts";
-import { indirectLighting, physicalFields, physicalLighting, spectral } from "../materials/physical.ts";
+import { indirectLighting, physicalFields, physicalLighting, spectral, thinFilm } from "../materials/physical.ts";
 import { sharpGloss } from "../view/receiver.ts";
 import { reflectionWGSL, screenLightWGSL } from "./reflections.ts";
 import type { PathUse } from "../view/program.ts";
@@ -285,7 +285,7 @@ ${outputCases ? `fn finalColor(i: MatIn, row: MaterialRow, m: Material, litOutpu
 }` : ""}
 ${decals ? shadeWGSL("decalSurface", decalSurfaces) : ""}
 
-${physicalLighting}
+${physicalLighting(physicalFlags)}
 ${lightListsWGSL}
 ${lightWalkWGSL}
 ${physicalFlags & modelLighting ? modelFunctions : ""}
@@ -331,15 +331,15 @@ fn lighting(p: vec3f, m: MatOut, ng: vec3f, view: vec3f, f0: vec3f, coat: vec2f,
   // layer.
   let bounced = 1.0 + f0*laterBounces(m.roughness,nov);
   let clear = dielectricBase(m,fx);
-  let sheen = max(fx.sheen.r,max(fx.sheen.g,fx.sheen.b));
   let sheenV = clothAlbedo(fx.sheenRoughness,nov);
   let ownLights = flags >> 10u;
   let list = lightList(ownLights);
   var ambient = vec3f(0);
   if (open > 0.0) { ambient = open * ambientIrradiance(n,list); }
-  let indirectDiffuse = diffuse*(1.0-saturate(sheen*sheenV)) + fx.sheen*sheenV/PI;
+  let matte = diffuse * roughShare(fx.diffuseRoughness,m.base,nov) * bodyOpen(fx,m.base*(1.0-m.metallic));
+  let indirectDiffuse = matte*underCloth(fx,sheenV) + fx.sheen*(sheenV*saturate(fx.ao)/PI);
   let diffuseWeight = 1.0-fx.backdrop.a;
-  let irradianceWeight = baseWeight * indirectDiffuse * (saturate(fx.ao)*diffuseWeight);
+  let irradianceWeight = baseWeight * indirectDiffuse * diffuseWeight;
   var light = irradianceWeight * (fx.irradiance + ambient) + baseWeight * fx.backdrop.rgb * fx.backdrop.a;
   // Some models take light from behind the triangle too.
   let wraps = ${physicalFlags & modelLighting ? `model == TOON || model == SSS || model == SHADOW_MASK${directCases ? " || model == DIRECT_MODEL" : ""}` : "false"};
@@ -426,11 +426,11 @@ fn lighting(p: vec3f, m: MatOut, ng: vec3f, view: vec3f, f0: vec3f, coat: vec2f,
           let retro = specularBRDF(f0,f90,fx,n,tangent,v,l,unitOr(v+l,n),a,nov,nol);
           spec = mix(spec,retro,saturate(fx.retro));
         }
-        response = diffuse * diffuseWeight * roughDiffuse(fx.diffuseRoughness,nov,nol,dot(view,l)) *
+        response = diffuse * diffuseWeight * roughDiffuse(fx.diffuseRoughness,m.base,nov,nol,dot(view,l)) *
           (1.0-f_schlick(clear,vec3f(f90),saturate(dot(view,h)))) + spec*bounced;
-        if (sheen > 0.0) {
-          let energy = max(sheenV,clothAlbedo(fx.sheenRoughness,nol));
-          response = response*(1.0-saturate(sheen*energy)) + cloth(fx,saturate(dot(n,h)),nov,nol);
+        if (any(fx.sheen > vec3f(0))) {
+          response = response*underCloth(fx,max(sheenV,clothAlbedo(fx.sheenRoughness,nol))) +
+            cloth(fx,saturate(dot(n,h)),nov,nol);
         }
         response *= baseWeight*nol;
       }
@@ -440,7 +440,7 @@ fn lighting(p: vec3f, m: MatOut, ng: vec3f, view: vec3f, f0: vec3f, coat: vec2f,
         let cov = max(1e-4,dot(view,fx.coatNormal));
         let cnh = saturate(dot(fx.coatNormal,h));
         let vh = saturate(dot(view,h));
-        let lobe = clearcoat_ggx(ca*ca,cnh,cov,col,vh);
+        let lobe = d_ggx(ca*ca,cnh) * smithVisibility(ca*ca,cov,col) * f_schlick(vec3f(0.04),vec3f(1),vh).x;
         ${finiteLightSpecular ? "let weight = diskSpecularWeight(ca,cnh,vh,dot(fx.coatNormal,view),dist*dist,select(0.0,radius,disk));" : ""}
         response += vec3f(col * coat.x * lobe${finiteLightSpecular ? " * weight" : ""});
       }
@@ -636,9 +636,10 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, shar
     let finish = ${decals ? "projected(p, ng, -d, layer, step+1u)" : "layer"};
     ${sharesRadiance || ownSkies ? "var" : "let"} m = finish.value;
     let coat = finish.coat;
-    let fx = finish.fx;
+    ${physicalFlags & thinFilm ? "var" : "let"} fx = finish.fx;
     let tangent = h.input.t*fx.grain.x + h.input.b*fx.grain.y;
     let nov = saturate(dot(-d, m.normal));
+    ${physicalFlags & thinFilm ? "fx.thin = thinFilm(m,fx,nov);" : ""}
     let coatF = coat.x * f_schlick(vec3f(0.04), vec3f(1), saturate(dot(-d,fx.coatNormal))).x;
     let baseWeight = 1.0 - coatF;
     let sheet = ${layers ? "row.optics.z >= 2.0" : "false"};
@@ -668,8 +669,8 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, shar
     // or it keeps the highlight that one direction happens to see.
     if (stores${physicalFlags & modelLighting ? " && fx.model.x == 0.0" : ""}) {
       let energy = glossEnergy(clamp(m.roughness,0.02,1.0),clamp(nov,1e-4,1.0));
-      let clear = glossShare(dielectricBase(m,fx),energy);
-      let metal = glossShare(saturate(m.base),energy);
+      let clear = glossShare(filmed(dielectricBase(m,fx),fx.thin[0],fx,nov),m.specular,energy);
+      let metal = glossShare(filmed(saturate(m.base),fx.thin[1],fx,nov),1.0,energy);
       m.base = mix(m.base * (1.0-clear) + clear,metal,saturate(m.metallic));
       m.metallic = 0.0;
       m.specular = 0.0;
@@ -712,7 +713,7 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, shar
         response = evenResponse(m,fx,coatF,nov,transmission,
           vec3f(select(1.0,0.0,onward),
             select(1.0,0.0,continues && m.roughness <= 0.22),
-            select(1.0,0.0,continues && coat.x > 0.0 && coat.y <= 0.22)));
+            select(1.0,0.0,continues && coat.x > 0.0 && coat.y <= 0.22) * glossOpen(fx,saturate(dot(-d,fx.coatNormal)),coat.y)));
         if (!stores) { lit += vec4f(response * arriving.rgb,0.0); }
       }` : ""}
       ${ownSkies ? "lit = vec4f(lit.rgb*around.scale + around.light,lit.a);" : ""}
@@ -809,7 +810,7 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, shar
       let pair = sobol_pair(params.frame, hash_hp(diffuseSeed ^ step));
       if (standard) {
         let bounce = indirectSample(m,fx,saturate(f0),-d,pair);
-        throughput *= bounce.weight * saturate(fx.ao);
+        throughput *= bounce.weight;
         if (dot(ng,bounce.direction) <= 0.0 || all(abs(throughput) < vec3f(0.001))) { break; }
         ${reflected ? reflection.event("reflectedSegments") : ""}
         d = bounce.direction;
@@ -820,7 +821,8 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, shar
       // Keep the cosine estimate for layered and non-standard diffuse
       // hits. Their reflection paths still use the lobes below.
       if (scatters) {
-        let weight = baseWeight * (1.0 - m.metallic) * saturate(fx.ao) * (1.0 - fx.backdrop.a);
+        let weight = baseWeight * (1.0 - m.metallic) * (1.0 - fx.backdrop.a) *
+          bodyOpen(fx,m.base*(1.0-m.metallic)) * roughShare(fx.diffuseRoughness,m.base,nov);
         throughput *= weight * saturate(m.base) * (1.0 - saturate(f0))${ownSkies ? " * around.scale" : ""};
         if (all(abs(throughput) < vec3f(0.001))) { break; }
         let phi = 2.0 * PI * pair.y;
@@ -833,8 +835,9 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, shar
       }
     }` : ""}
     // One continuation ray shared by the two lobes.
-    let baseSpec = baseWeight * reflectedColor(f0,mix(m.specular,1.0,m.metallic),nov,fx.film) * saturate(fx.ao);
-    let coatSpec = vec3f(coatF);
+    let gloss = glossShare(filmed(f0,fx.thin[2],fx,nov),mix(m.specular,1.0,m.metallic),glossEnergy(clamp(m.roughness,0.02,1.0),nov));
+    let baseSpec = baseWeight * underCloth(fx,clothAlbedo(fx.sheenRoughness,nov)) * gloss * creased(glossOpen(fx,nov,m.roughness),f0);
+    let coatSpec = vec3f(coatF * glossOpen(fx,saturate(dot(-d,fx.coatNormal)),coat.y));
     let baseRay = step < segments && m.roughness <= 0.22;
     let coatRay = step < segments && coat.x > 0.0 && coat.y <= 0.22;
     ${sharesRadiance ? `if (stores) {
