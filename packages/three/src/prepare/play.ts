@@ -51,6 +51,9 @@ export interface Light {
   /** Towards the sun, and what it is worth to a surface that faces it. Where on its path it is goes by the picture's `at`. */
   towards: Place;
   sun: Colour;
+  /** The glare around the sun, where it is brightest, and the sun itself: for an app that says it can be seen (its `sun`). */
+  glare?: Colour;
+  disc?: Colour;
   /** Of each part of the sky, and of each group of lamps with how much of its power it has: in the order of the app's `sky`
    *  and `lamps`. */
   sky: Colour[];

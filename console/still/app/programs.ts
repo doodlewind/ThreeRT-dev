@@ -9,7 +9,7 @@
 // <light> is what a vertex knows of it: the app.json that declare.ts wrote, or just how many moments.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { BODIES, bodies, layouts, materials, MIRRORED, type Lit } from "./materials.ts";
+import { BODIES, bodies, layouts, materials, MIRRORED, SHADOW, type Lit } from "./materials.ts";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 const VC4 = resolve(process.env.THREERT_VC4 ?? [join(ROOT, "../threert-vc4"), join(ROOT, "../../threert-vc4")].find((d) => existsSync(join(d, "compiler/src/tsl.ts"))) ?? "../threert-vc4");
@@ -23,13 +23,13 @@ else {
   // These nodes come from this repository's copy of three.
   adopt(await import("three/tsl"));
   // A picture there has one sample for each pixel, and a program writes the depth itself: one that blends leaves it.
-  const made = [...materials(lit), ...bodies(lit)].map((m) => material(target === "qpu" ? { ...m, samples: 1, depth: !m.blend } : m));
+  const made = [...materials(lit), ...bodies(lit)].map((m) => material(target === "qpu" ? { ...m, samples: 1, depth: !m.blend && m.depth !== false } : m));
   if (target === "rsx") {
     const { compileRsx } = await import(join(VC4, "compiler/src/cg.ts"));
     mkdirSync(out, { recursive: true });
     const programs = made.map((m) => {
-      const mirrored = m.name.endsWith(MIRRORED), name = mirrored ? m.name.slice(0, -MIRRORED.length) : m.name;
-      return compileRsx(m, name === "sky" ? "sky" : name in BODIES ? "node" : "part", mirrored);
+      const name = m.name.split(".")[0]!, shadow = m.name.endsWith(SHADOW) || name === "shade";
+      return compileRsx(m, name === "sky" ? "sky" : shadow ? "shadow" : name in BODIES ? "node" : "part", m.name.endsWith(MIRRORED));
     });
     for (const p of programs) for (const [kind, text] of [["v", p.vertex], ["f", p.fragment]] as const) writeFileSync(join(out, `${p.name}.${kind}.cg`), text);
     writeFileSync(join(out, "programs.json"), JSON.stringify(programs.map(({ vertex, fragment, ...rest }) => rest), null, 1));

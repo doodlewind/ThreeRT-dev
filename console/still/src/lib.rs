@@ -23,6 +23,7 @@
 //! and materials for any scene.
 #![deny(unsafe_code)]
 
+mod above;
 mod app;
 mod around;
 mod bodies;
@@ -33,6 +34,7 @@ mod meter;
 #[allow(unsafe_code)]
 pub mod script;
 mod stream;
+pub use above::{Above, ABOVE};
 pub use app::{App, Node, Pose, Shot};
 pub use bodies::{Bodies, Mesh, Moving};
 pub use lists::{Key, List, Lists};

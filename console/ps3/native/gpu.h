@@ -8,7 +8,7 @@
 
 #define GPU_SLOTS 2          // frames recorded ahead of the RSX
 #define GPU_DISPLAYS 2
-#define GPU_LIST_WORDS (256u * 1024u)
+#define GPU_LIST_WORDS (512u * 1024u)
 #define GPU_DYNAMIC (512u * 1024u)
 
 typedef struct gpu_texture {

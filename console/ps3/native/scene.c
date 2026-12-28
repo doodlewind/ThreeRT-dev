@@ -28,12 +28,12 @@
 #define MIRROR_W 640
 #define MIRROR_H 360
 
-enum { UNIT_SHADOW = 8, UNIT_MIRROR = 9, UNIT_MIRROR_SOFT = 10, UNIT_AROUND = 15 };
+enum { UNIT_SHADOW = 8, UNIT_MIRROR = 9, UNIT_MIRROR_SOFT = 10, UNIT_ABOVE = 11, UNIT_AROUND = 15 };
 // Rows of the per-draw constants, as shaders/engine.cg lists them.
-enum { O_PART, O_MATRIX, O_VALUE = 4, O_POSE = 8, O_LIGHT = 8, O_COLOR = 11, O_AROUND = 14 };
+enum { O_PART, O_MATRIX, O_VALUE = 4, O_POSE = 8, O_HIGH = 9, O_LIGHT = 8, O_COLOR = 11, O_AROUND = 14 };
 
 typedef struct program { char name[16]; gpu_vertex_program v; gpu_fragment_program f; bool vertex, ok; } program;
-typedef struct draw { u32 key; u16 part; u8 node, lights, level, pad[3]; } draw;
+typedef struct draw { u32 key; u16 part; u8 node, lights, level, near, pad[2]; } draw;
 typedef struct list { draw *d; u32 count, triangles; int pass; } list;
 typedef struct material { program *v[PACK_PASSES], *f[PACK_PASSES]; } material;
 
@@ -86,7 +86,7 @@ static const gpu_texture *traced_colors, *traced_depths;   // what rays found in
 static bool traced;
 static gpu_texture black;
 static float traced_share = 1;
-static list camera_list, mirror_list, near_list, far_list, side_list;
+static list camera_list, mirror_list, near_list, far_list, side_list, above_list;
 // Traced pictures of what is around some nodes, and which one each node uses.
 typedef struct vista { const gpu_texture *picture; float at[4]; int node; } vista;
 static vista vistas[TRACE_ROUNDS];
@@ -95,6 +95,12 @@ static u8 around[SCENE_MOST_NODES];
 static bool shiny[SCENE_MOST_MODELS];             // models with a program that looks at one
 static u32 still_skies[MOST_SKIES];               // parts of model 0 that rays see behind everything
 static int still_sky_count;
+// What nodes keep from the ground, from above: where each is in that picture, and how far its shadow gets.
+#define ABOVE_SIZE 768                            // twice that of console/still/src/above.rs
+static gpu_target over;
+static float over_row[3][4];                      // from the world: across, down, and metres over the ground
+static struct { float at[2], far; } spots[SCENE_MOST_NODES];
+static int spot_count;
 static draw *sort_space;
 static char status[512] = "{}";
 
@@ -274,6 +280,12 @@ static bool link_materials(void) {
       }
       if (!i && materials[parts[k].material].flags & PACK_SKY && still_sky_count < MOST_SKIES) still_skies[still_sky_count++] = k;
     }
+  bool any = false;
+  for (u32 i = 0; i < material_count; i++) any |= linked[i].v[PACK_ABOVE] != NULL;
+  if (any) {
+    if (!gpu_target_init(&over, ABOVE_SIZE, ABOVE_SIZE, true, GCM_SURFACE_A8R8G8B8, false, false, false)) return false;
+    above_list.d = malloc(MOST_DRAWS * sizeof(draw));
+  }
   return true;
 }
 
@@ -482,6 +494,7 @@ static draw *add(list *l, u32 pass, float distance, u32 part, u32 node, u32 ligh
   d->node = (u8)node;
   d->lights = (u8)light;
   d->level = (u8)level;
+  d->near = 0;
   return d;
 }
 
@@ -572,9 +585,24 @@ static void decide(const camera *c) {
   u32 *good = (u32 *)coarse;
   for (u32 i = 0; i < link_count; i++) good[links[i].into] &= good[links[i].made];
 }
+// Whether any of it is on a part.
+static bool near_shadow(const pack_part *p) {
+  float at[3], reach[3];
+  if (!spot_count) return false;
+  for (int r = 0; r < 3; r++) {
+    at[r] = dot3(over_row[r], p->center) + over_row[r][3];
+    reach[r] = 0;
+    for (int k = 0; k < 3; k++) reach[r] += fabsf(over_row[r][k]) * p->half[k];
+  }
+  if (at[2] - reach[2] > 1.1f) return false;            // no shadow gets a metre up a wall
+  for (int i = 0; i < spot_count; i++)
+    if (fabsf(spots[i].at[0] - at[0]) < reach[0] + spots[i].far && fabsf(spots[i].at[1] - at[1]) < reach[1] + spots[i].far) return true;
+  return false;
+}
 static void gather_world(list *l, const camera *c, const u8 *bits, bool sun) {
   const pack_model *m = &models[0];
   const u32 *good = (const u32 *)coarse;
+  const int near = l != &camera_list ? 0 : mirrored ? PACK_NEAR : PACK_NEAR_DRY;
   if (group_count && !sun) decide(c);
   for (u32 i = 0; i < m->count; i++) {
     if (bits && !(i & 7) && !bits[i >> 3]) { i += 7; continue; }
@@ -584,13 +612,19 @@ static void gather_world(list *l, const camera *c, const u8 *bits, bool sun) {
     __asm__ volatile("dcbt 0,%0; dcbt 0,%1" : : "r"(p + 2), "r"((const char *)(p + 3) - 16));
     u32 flags = materials[p->material].flags;
     if (sun && flags & (PACK_NO_SHADOW | PACK_BLEND | PACK_ADD)) continue;
+    if (flags & PACK_WET && !mirrored) continue;
     if (!inside(c, p->center, p->half)) continue;
     float d = part_distance(c, p->center, p);
     int level = level_at(d / c->scale);
     if (!p->level[level].count) continue;
     int k = sun ? 0 : active_lights(p);
     if (sun) d = sun_order(p->center);
-    add(l, flags & PACK_SKY ? 2 : flags & (PACK_BLEND | PACK_ADD) ? 3 : 1, d, m->first + i, 255, (u32)k, level);
+    draw *made = add(l, flags & PACK_SKY ? 2 : flags & (PACK_BLEND | PACK_ADD) ? 3 : 1, d, m->first + i, 255, (u32)k, level);
+    if (made && near && linked[p->material].v[near] && near_shadow(p)) {
+      // All of a material's together: a change of programs puts the whole vertex program into the list.
+      made->near = 1;
+      made->key |= 3u << 18;
+    }
   }
 }
 static void gather_nodes(list *l, const camera *c, u32 hidden, bool sun) {
@@ -609,6 +643,43 @@ static void gather_nodes(list *l, const camera *c, u32 hidden, bool sun) {
       int level = level_at(d / (c->scale * fmaxf(node_scale[n], 1e-6f)));
       if (!parts[i].level[level].count) continue;
       add(l, flags & PACK_SKY ? 2 : flags & (PACK_BLEND | PACK_ADD) ? 3 : 1, sun ? sun_order(at) : d, i, (u32)n, 0, level);
+    }
+  }
+}
+// Nodes whose shadow may be in the picture from above.
+static void gather_above(const camera *c) {
+  above_list.count = 0;
+  spot_count = 0;
+  if (!above_list.d) return;
+  for (int r = 0; r < 3; r++) {
+    const char *name[3] = { "p_over0", "p_over1", "p_over2" };
+    memcpy(over_row[r], gpu_param_named(name[r])->v[0], 16);
+    over_row[r][3] -= dot3(over_row[r], view.eye);      // the app counts from the eye
+  }
+  const float across = sqrtf(dot3(over_row[0], over_row[0]));
+  if (across <= 0) return;
+  for (int n = 0; n < node_count; n++) {
+    const scene_node *o = &nodes[n];
+    u32 id = model_ids[(int)o->model & 63];
+    if (o->high < 0 || id >= model_count) continue;
+    const pack_model *m = &models[id];
+    const float at[3] = { o->matrix[0][3], o->matrix[1][3], o->matrix[2][3] };
+    float x = dot3(over_row[0], at) + over_row[0][3], y = dot3(over_row[1], at) + over_row[1][3], far = m->radius * node_scale[n] * 2.2f * across;
+    if (fmaxf(fabsf(x - 0.5f), fabsf(y - 0.5f)) > 0.5f + far) continue;
+    bool any = false;
+    float e[3] = { at[0] - c->eye[0], at[1] - c->eye[1], at[2] - c->eye[2] }, d = sqrtf(dot3(e, e));
+    for (u32 i = m->first; i < m->first + m->count; i++) {
+      if (!linked[parts[i].material].v[PACK_ABOVE]) continue;
+      // Nobody sees its edge as clearly as that of the thing itself.
+      int level = level_at(d * 4 / c->scale);
+      if (!parts[i].level[level].count) continue;
+      any = true;
+      add(&above_list, materials[parts[i].material].flags & PACK_BLEND ? 3 : 1, d, i, (u32)n, 0, level);
+    }
+    if (any) {
+      spots[spot_count].at[0] = x;
+      spots[spot_count].at[1] = y;
+      spots[spot_count++].far = far;
     }
   }
 }
@@ -672,6 +743,14 @@ static void draw_list(list *l, const camera *c, int pass, u32 first, u32 last) {
   bool trim = tune_trim > 0 && trim_running();
   bool colour = pass != PACK_DEPTH;
   for (u32 i = first; i < last; i++) {
+    // A program, the constants and the commands of one draw, and the filters after the last one. The RSX's library has
+    // nobody to ask for more room and stops the title for good.
+    if (g->current + 8192 > g->end) {
+      static bool said;
+      if (!said) host_log("scene: the frame's list is full at draw %u of %u", i, last);
+      said = true;
+      break;
+    }
     const draw *d = &l->d[i];
     const pack_part *p = &parts[d->part];
     if (i + 4 < last) __asm__ volatile("dcbt 0,%0" : : "r"(&parts[l->d[i + 4].part]));
@@ -685,6 +764,7 @@ static void draw_list(list *l, const camera *c, int pass, u32 first, u32 last) {
       if (!mirrored && linked[p->material].v[PACK_MATTE + lit]) which = PACK_MATTE + lit;
       int far = d->lights ? PACK_FAR_LIT : PACK_FAR;
       if ((level >= PACK_FAR_LEVEL || p->under >= PACK_BURIED) && linked[p->material].v[far]) which = far;
+      if (d->near) which = mirrored ? PACK_NEAR : PACK_NEAR_DRY;
     }
     if (pass == PACK_MIRROR && d->lights && linked[p->material].v[PACK_MIRROR_LIT]) which = PACK_MIRROR_LIT;
     const program *v = linked[p->material].v[which], *f = linked[p->material].f[which];
@@ -701,7 +781,7 @@ static void draw_list(list *l, const camera *c, int pass, u32 first, u32 last) {
       bound.material = (int)p->material;
       if (colour || m->flags & PACK_ALPHA_TEST)
         for (int k = 0; k < 8; k++) if (m->texture[k] >= 0 && f->f.samplers >> k & 1) gpu_bind_texture(k, &textures[m->texture[k]]);
-      rsxSetCullFaceEnable(g, m->flags & PACK_TWO_SIDED ? GCM_FALSE : GCM_TRUE);
+      rsxSetCullFaceEnable(g, m->flags & PACK_TWO_SIDED || pass == PACK_ABOVE ? GCM_FALSE : GCM_TRUE);
       if (colour) {
         bool blend = m->flags & (PACK_BLEND | PACK_ADD);
         rsxSetBlendEnable(g, blend);
@@ -730,6 +810,7 @@ static void draw_list(list *l, const camera *c, int pass, u32 first, u32 last) {
       if (pose >= 0 && pose < pose_count) bent = &poses[pose];
       memcpy(constant[O_POSE], bent->weight, 16);
       gpu_draw_constants(0, p->pose ? 9 : 8, constant[0]);
+      if (pass == PACK_ABOVE) gpu_draw_constants(O_HIGH, 1, (const float[4]){ o->high });
       if (q->bones && pose >= 0 && pose < pose_count && pose != bound.pose) {
         gpu_bone_constants((int)q->bones * 3, bones[pose][0]);
         bound.pose = pose;
@@ -758,7 +839,6 @@ static void draw_list(list *l, const camera *c, int pass, u32 first, u32 last) {
         gpu_draw_constants(O_AROUND, 1, vistas[which].at);
       }
     }
-    if (g->current + 400 > g->end) break;
     g->current = emit_streams(g->current, &layouts[m->layout], bound.mask, from, p, bent);
     if (!o && trim) {
       use_indices(true);
@@ -853,6 +933,30 @@ static void draw_shadows(void) {
   }
   rows[0][3] += 0.75f; rows[1][3] += 0.5f; rows[2][3] += 0.5f;
   set_rows("e_shadow_far", (const float (*)[4])rows, 3);
+}
+
+static void draw_above(const camera *eye) {
+  gcmContextData *g = gpu.list;
+  gather_above(eye);
+  if (!spot_count) return;
+  sort_draws(&above_list);
+  camera c = { .parallel = true, .scale = eye->scale };
+  for (int j = 0; j < 4; j++) {
+    c.row[0][j] = 2 * over_row[0][j] - (j == 3);
+    c.row[1][j] = (j == 3) - 2 * over_row[1][j];
+  }
+  c.row[3][3] = 1;
+  memcpy(c.eye, view.eye, 12);
+  gpu_target_begin(&over);
+  opaque_state();
+  rsxSetColorMask(g, ALL_COLOURS);
+  rsxSetDepthTestEnable(g, GCM_FALSE);
+  rsxSetClearColor(g, 0xffffffffu);
+  rsxClearSurface(g, GCM_CLEAR_R | GCM_CLEAR_G | GCM_CLEAR_B | GCM_CLEAR_A);
+  camera_params(&c);
+  draw_list(&above_list, &c, PACK_ABOVE, 0, above_list.count);
+  rsxInvalidateTextureCache(g, GCM_INVALIDATE_TEXTURE);
+  gpu_mark("above");
 }
 
 static void see_mirror(camera *c) {
@@ -1170,6 +1274,10 @@ void scene_draw(void) {
   near_list.count = far_list.count = mirror_list.count = 0;
   if (view.shadows > 0 && run & 1) draw_shadows();
   gpu_bind_texture(UNIT_SHADOW, &shadow.depth);
+  if (above_list.d) {
+    draw_above(&c);
+    gpu_bind_texture(UNIT_ABOVE, &over.color);
+  }
   const bool seen = mirrored && run & 2;
   if (seen) {
     draw_mirror(bits, &behind);
@@ -1221,7 +1329,7 @@ void scene_draw(void) {
   rsxSetTransferImage(g, GCM_TRANSFER_LOCAL_TO_MAIN, glance_offset[gpu.slot], GLANCE_W * 4, 0, 0,
                       glance.surface.colorOffset[0], glance.surface.colorPitch[0], 0, 0, GLANCE_W, GLANCE_H, 4);
   gpu_display_begin();
-  gpu_bind_texture(0, &main_target.color);
+  gpu_bind_texture(0, run & 64 && above_list.d ? &over.color : &main_target.color);      // `passes` 127 shows the other
   gpu_bind_texture(1, &bloom[1].color);
   gpu_use(&post_v->v, &present_f->f);
   float step[4] = { 0.25f / (float)wide, 0, 0, 0 };

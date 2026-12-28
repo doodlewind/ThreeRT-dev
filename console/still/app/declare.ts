@@ -8,7 +8,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { CatmullRomCurve3, Matrix4, Vector3, type Color } from "three/webgpu";
+import { CatmullRomCurve3, DataUtils, HalfFloatType, Matrix4, Vector3, type Color, type DataTexture } from "three/webgpu";
 import { exposureSettings, type ExposureOptions } from "../../../packages/three/src/hybrid/exposure.ts";
 import type { Look, Plan } from "../../../packages/three/src/prepare/file.ts";
 import { FILM, filmed } from "../../../packages/three/src/prepare/film.ts";
@@ -40,6 +40,12 @@ export interface ByLight {
    *  surface sends out goes with its group (`describe(mesh, { group })`), and always is there without one. There may be groups that
    *  only bodies have: their lamps light nothing else. */
   lamps: Record<string, Color>;
+  /** The picture of the sky's clouds: an equirectangular one like three.js's `scene.background`, in linear light, whose data is
+   *  there. It spreads what the parts are worth over the sky, which stays as bright as a whole. */
+  clouds?(): DataTexture;
+  /** One sees the sun: so many degrees across, and a glare around it that the cosine of the angle to it, raised to this power,
+   *  fades by. The script says what both are worth. */
+  sun?: { across: number; glare: number };
   /** The eye gets used to how bright a picture is, as ThreeRT's `createExposureMeter` has it: what the script says of `exposure` is
    *  multiplied with that. */
   adapts?: ExposureOptions;
@@ -78,6 +84,8 @@ export type StillApp = (ByHours | ByLight) & (Walk | Game) & {
   /** Ground that gets wet where there is sky over it: it darkens then, and mirrors what is above it. How much of the moment's
    *  `wetness` it takes, 0 to 1. Without this nothing does. */
   wets?(surface: string): number;
+  /** What is itself the water that stands somewhere: it is there only while there is some, and nothing of it is seen in dry weather. */
+  water?(surface: string): boolean;
 };
 
 /** Rings and spokes of the sky's dome: closer together near the horizon, where it changes most. */
@@ -111,6 +119,32 @@ const dome = <V>(of: (way: Vector3) => V) => ({ rings: RINGS, spokes: SPOKES, co
   const a = (i * 2 * Math.PI) / SPOKES, e = (degrees * Math.PI) / 180;
   return of(new Vector3(Math.cos(a) * Math.cos(e), Math.sin(e), Math.sin(a) * Math.cos(e)));
 })) });
+/** Pixels of the sky's picture to a side. From straight above it is a disc whose rim is the horizon. */
+const HEAVEN = 512;
+/** Where a direction is in that, 0 to 1. Below the horizon it is what is as far above. */
+export const heavenly = ({ x, y, z }: { x: number; y: number; z: number }) => [x, z].map((v) => 0.5 + ((0.5 - 1 / HEAVEN) * v) / (1 + Math.abs(y)));
+/** An equirectangular picture as that: linear light, the mean of what falls on level ground being 1. */
+function clouded({ image, type }: DataTexture) {
+  const { data, width, height } = image as { data: ArrayLike<number>; width: number; height: number }, channels = data.length / (width * height), light = (i: number) => (type === HalfFloatType ? DataUtils.fromHalfFloat(data[i]!) : data[i]!);
+  const out = new Float32Array(3 * HEAVEN * HEAVEN), mean = [0, 0, 0], FINE = 4;
+  let all = 0;
+  for (let j = 0; j < HEAVEN; j++) for (let i = 0; i < HEAVEN; i++) for (let k = 0; k < FINE * FINE; k++) {
+    let x = ((i + ((k % FINE) + 0.5) / FINE) / HEAVEN - 0.5) / (0.5 - 1 / HEAVEN), z = ((j + (Math.floor(k / FINE) + 0.5) / FINE) / HEAVEN - 0.5) / (0.5 - 1 / HEAVEN);
+    const far = Math.hypot(x, z), rim = Math.min(1, far), y = (1 - rim * rim) / (1 + rim * rim);
+    if (far > 1) { x /= far; z /= far; }
+    // three.js's `equirectUV`: the first row is straight down.
+    const u = (Math.atan2(z, x) / (2 * Math.PI) + 0.5) * width - 0.5, v = Math.min(height - 1, (Math.asin(y) / Math.PI + 0.5) * height - 0.5), a = Math.floor(u), b = Math.floor(v);
+    for (let c = 0; c < 3; c++) {
+      let got = 0;
+      for (let n = 0; n < 4; n++) got += (n & 1 ? u - a : 1 - u + a) * (n & 2 ? v - b : 1 - v + b) * light(channels * (Math.min(height - 1, b + (n >> 1)) * width + ((a + (n & 1) + width) % width)) + c);
+      out[3 * (j * HEAVEN + i) + c]! += got / (FINE * FINE);
+      // As large as it is in the sky, times how it falls on the ground.
+      if (far < 1) mean[c]! += got * y * (1 + y) ** 2;
+    }
+    if (far < 1) all += y * (1 + y) ** 2;
+  }
+  return out.map((v, i) => (v * all) / mean[i % 3]!);
+}
 type Asked = Pick<Plan, "surfaces" | "world" | "sky" | "groups" | "bodies" | "suns">;
 /** What it says of its light. `values`: the names of what is worth something, parts of the sky and then groups of lamps. The sun
  *  comes after them. */
@@ -144,8 +178,9 @@ function byLight(app: ByLight, plan: Asked) {
   /** What a vertex has a share of: `of` is its place among the values, `sun` that of the sun on its path. After all others there
    *  is what always is worth 1. A group that lights nothing that stands may light up a surface. */
   const lights = [...plan.sky.map((name) => ({ of: sky.indexOf(name) })), ...plan.groups.map((name) => ({ of: at(name) })), ...plan.suns.map((_, sun) => ({ of: sky.length + lamps.length, sun })), ...standing.filter((name) => !plan.groups.includes(name)).map((name) => ({ of: at(name) }))];
+  const clouds = app.clouds && clouded(app.clouds()), most = clouds?.reduce((a, b) => Math.max(a, b), 0);
   return {
-    light: { shares: lights.length, ...(app.squared && { squared: true }) } as Lit, values: { sky, lamps }, lights, band, rains: !!app.rains,
+    light: { shares: lights.length, ...(app.squared && { squared: true }), ...(most && { clouds: short(most) }), ...(app.sun && { sun: { across: (app.sun.across * Math.PI) / 180, glare: app.sun.glare } }) } as Lit, clouds, values: { sky, lamps }, lights, band, rains: !!app.rains,
     lamps: Object.fromEntries(lamps.map((name) => [name, three(app.lamps[name]!)])), switches: moving, ...(app.adapts && { adapts: exposureSettings(app.adapts) }), ends: ends.map(({ zenith, horizon }) => [zenith[0]!, horizon[0]!]),
     /** How bright each part of the sky is. */
     dome: dome((way) => seen.map((of) => short(of(way)))),
@@ -180,6 +215,7 @@ export function declared(app: StillApp, plan: Asked) {
     film: FILM, ...("moments" in app ? byHours(app, plan, keys) : byLight(app, plan)),
     maps: pictured(keys.flatMap((key) => { const look = looks.get(key)!, map = app.map?.(key, look); return map ? [{ key, scale: 1, ...map, flipY: look.flipY ?? true }] : []; })),
     wets: Object.fromEntries(plan.surfaces.flatMap(({ key }) => { const share = Math.min(1, app.wets?.(key) ?? 0); return share > 0 ? [[key, share]] : []; })),
+    waters: plan.surfaces.map(({ key }) => key).filter((key, i, all) => all.indexOf(key) === i && app.water?.(key)),
     ...("play" in app ? { play: app.play, cast: (app.cast ?? []).map(known) } : { walk: walk(app), cast: names }),
     /** From the world to the coordinates of the file, by columns. */
     inside: new Matrix4().fromArray(plan.world).invert().toArray(),
@@ -190,9 +226,10 @@ if (import.meta.main) {
   const [path, scene, out] = process.argv.slice(2);
   if (!out) throw new Error("declare.ts <app.ts> <prepared scene, without its ending> <out>");
   const app = (await import(pathToFileURL(resolve(path!)).href)).default as StillApp, plan = JSON.parse(readFileSync(`${scene}.json`, "utf8")) as Plan;
-  const made = declared(app, plan), from = (file: string) => resolve(dirname(resolve(path!)), file);
+  const { clouds, ...made } = { clouds: undefined, ...declared(app, plan) } as ReturnType<typeof declared> & { clouds?: Float32Array }, from = (file: string) => resolve(dirname(resolve(path!)), file);
   mkdirSync(out, { recursive: true });
-  writeFileSync(join(out, "app.json"), JSON.stringify({ ...made, ...("play" in made && { play: from(made.play!) }), maps: Object.fromEntries(Object.entries(made.maps).map(([key, map]) => [key, { ...map, file: from(map.file) }])) }));
+  if (clouds) writeFileSync(join(out, "clouds.f32"), clouds);
+  writeFileSync(join(out, "app.json"), JSON.stringify({ ...made, ...(clouds && { clouds: { file: resolve(out, "clouds.f32"), size: HEAVEN } }), ...("play" in made && { play: from(made.play!) }), maps: Object.fromEntries(Object.entries(made.maps).map(([key, map]) => [key, { ...map, file: from(map.file) }])) }));
   const light = "moments" in made.light ? `${made.light.moments} moments` : `${made.light.shares} lights`;
   console.log(`${light}, ${Object.keys(made.maps).length} maps, ${"walk" in made && made.walk ? `a walk of ${(made.walk.route.length * made.walk.step).toFixed(0)} m` : "a script of its own"}; the sky fits exp(-${made.band} y)`);
 }

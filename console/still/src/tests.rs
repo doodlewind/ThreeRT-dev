@@ -437,7 +437,7 @@ const TURNED: [[f32; 4]; 3] = [[0.0, 0.0, 1.0, 10.0], [0.0, 1.0, 0.0, 0.0], [-1.
 fn moving(place: f32, hidden: bool) -> App {
     let mut app = App::default();
     app.models = vec!["0".into()];
-    app.nodes = vec![Node { model: 0, pose: None, hidden: [hidden; 2], matrix: TURNED, value: [[0.0; 4]; 4] }];
+    app.nodes = vec![Node { model: 0, pose: None, hidden: [hidden; 2], high: 0.5, matrix: TURNED, value: [[0.0; 4]; 4] }];
     app.nodes[0].matrix[0][3] = place;
     app
 }
@@ -541,13 +541,53 @@ fn a_mirror_has_no_panes_and_nothing_that_hides_from_it() {
     assert_eq!(out.iter().map(|m| m.count).collect::<Vec<_>>(), [6, 3]);
 }
 #[test]
+fn shadows_lie_where_the_script_looks_down_from_above() {
+    let bytes = body();
+    let (bodies, mut app, mut above) = (Bodies::read(&bytes).unwrap().0, moving(12.0, false), Above::default());
+    let bytes = |v: &[f32]| v.iter().flat_map(|v| v.to_ne_bytes()).collect::<Vec<_>>();
+    // Nothing without a script that says where.
+    above.look(&app, &bodies, 0.001);
+    assert!(above.marks.is_empty() && !above.touches([0.0; 3], [100.0; 3]));
+    // An eye 2 m over the ground at x = 5, and 20 m around x = 10.
+    app.submit(0, b"p_over0\0p_over1\0p_over2\0\0");
+    let mut view = [0.0f32; 40];
+    (view[9], view[10]) = (5.0, 2.0);
+    app.submit(1, &bytes(&view));
+    app.submit(2, &bytes(&[0.05, 0.0, 0.0, 0.25, 0.0, 0.0, 0.05, 0.5, 0.0, 1.0, 0.0, 2.0]));
+    above.look(&app, &bodies, 0.001);
+    // The body before its shade.
+    assert_eq!(above.marks.iter().map(|m| m.mesh).collect::<Vec<_>>(), [0, 1]);
+    let (node, clip) = (app.nodes[0], |m: [f32; 16], p: Vec3| -> [f32; 4] { std::array::from_fn(|r| m[4 * r] * p[0] + m[4 * r + 1] * p[1] + m[4 * r + 2] * p[2] + m[4 * r + 3]) });
+    for p in [[0.0, 0.0, 0.0], [1.0, 0.5, -2.0], [-0.3, 1.7, 0.4]] {
+        let (at, own) = (node.place(p), clip(above.matrix(&node, [0.5, 0.0, 0.0], 0.25), [(p[0] - 0.5) * 4.0, p[1] * 4.0, p[2] * 4.0]));
+        [(at[0] - 10.0) * 0.1, -at[2] * 0.1, 0.0, 1.0].iter().zip(own).for_each(|(a, b)| assert!((a - b).abs() < 1e-5, "{own:?}"));
+    }
+    // On the ground beside it, not on a wall above that, nor on ground that is far away.
+    assert!(above.touches([14.0, 0.0, 0.0], [0.5; 3]) && !above.touches([14.0, 4.0, 0.0], [0.5; 3]) && !above.touches([30.0, 0.0, 0.0], [0.5; 3]));
+    // One that has none, and one that is outside.
+    for (place, high) in [(12.0, -1.0), (40.0, 0.0)] {
+        app.nodes = moving(place, false).nodes;
+        app.nodes[0].high = high;
+        above.look(&app, &bodies, 0.001);
+        assert!(above.marks.is_empty(), "{place} {high}");
+    }
+}
+#[test]
 fn a_material_says_which_programs_draw_it() {
-    let look = |name| { let l = Look::of(name); (l.view, l.dry, l.mirrored, l.map) };
-    assert_eq!(look("plain"), ("plain", "plain", Some("plain.m".to_string()), None));
-    assert_eq!(look("mapped:wall"), ("mapped", "mapped", Some("mapped.m".to_string()), Some("wall")));
-    assert_eq!(look("wet"), ("wet", "plain", None, None));
-    assert_eq!(look("mappedwet:road"), ("mappedwet", "mapped", None, Some("road")));
-    assert_eq!(look("rain"), ("rain", "rain", None, None));
+    let look = |name| {
+        let Look { view, dry, mirrored, above, near, map } = Look::of(name);
+        let text = |name: &Option<String>| name.clone().unwrap_or("-".into());
+        [view.unwrap_or("-").into(), dry.unwrap_or("-").into(), text(&mirrored), text(&above), text(&near[0]), text(&near[1]), map.unwrap_or("-").into()].join(" ")
+    };
+    assert_eq!(look("plain"), "plain plain plain.m - plain.n plain.n -");
+    assert_eq!(look("mapped:wall"), "mapped mapped mapped.m - mapped.n mapped.n wall");
+    assert_eq!(look("gloss"), "gloss gloss gloss.m - - - -");
+    assert_eq!(look("wet"), "wet plain - - wet.n plain.n -");
+    assert_eq!(look("mappedwet:road"), "mappedwet mapped - - mappedwet.n mapped.n road");
+    assert_eq!(look("mappedbent:coat"), "mappedbent mappedbent mappedbent.m mappedbent.s - - coat");
+    assert_eq!(look("shade"), "- - - shade - - -");
+    assert_eq!(look("rain"), "rain rain - - - - -");
+    assert_eq!(look("water"), "water - - - water.n - -");
 }
 #[test]
 fn bodies_that_lead_nowhere_are_refused() {

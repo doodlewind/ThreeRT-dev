@@ -46,9 +46,12 @@ typedef struct pack_texture {
 // name cheaper programs for level PACK_FAR_LEVEL on: FAR without local lights,
 // FAR_LIT with up to three. MIRROR_LIT is to MIRROR what FAR_LIT is to FAR.
 // The MATTE ones take the place of the first three in a frame without a mirror.
+// ABOVE draws what a node keeps from the ground into a picture of that from above, where the app says with `p_over0` to
+// `p_over2` (console/still/app/materials.ts), and what stands still in that takes its NEAR program, or without a mirror
+// NEAR_DRY.
 // A part that something hides for the most (`under`, PACK_BURIED) comes after the others and is drawn as from afar: the
 // RSX would shade all of it, for the little that shows between what lies on top.
-enum { PACK_FORWARD, PACK_FORWARD_1, PACK_FORWARD_3, PACK_MATTE, PACK_MATTE_1, PACK_MATTE_3, PACK_FAR, PACK_FAR_LIT, PACK_MIRROR, PACK_MIRROR_LIT, PACK_DEPTH, PACK_PASSES };
+enum { PACK_FORWARD, PACK_FORWARD_1, PACK_FORWARD_3, PACK_MATTE, PACK_MATTE_1, PACK_MATTE_3, PACK_FAR, PACK_FAR_LIT, PACK_MIRROR, PACK_MIRROR_LIT, PACK_DEPTH, PACK_ABOVE, PACK_NEAR, PACK_NEAR_DRY, PACK_PASSES };
 enum {
   PACK_TWO_SIDED = 1, PACK_BLEND = 2, PACK_ADD = 4, PACK_NO_DEPTH_WRITE = 8,
   PACK_ALPHA_TEST = 16, PACK_NO_PREPASS = 32, PACK_OFFSET = 64, PACK_NO_SHADOW = 256,
@@ -57,6 +60,7 @@ enum {
   PACK_SKY = 128,
   // With BLEND: the program has multiplied its colour with its alpha already.
   PACK_PREMULTIPLIED = 512,
+  PACK_WET = 1024,                      // there only while something mirrors
 };
 typedef struct pack_material {
   char name[24];

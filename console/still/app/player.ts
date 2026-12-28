@@ -3,7 +3,6 @@
 // no game and no machine. All it has of that is in console/ps3/aot/host.ts: files, numbers for a frame, and records for the
 // renderer (console/ps3/native/scene.h). tsn compiles it to C together with the game's script.
 import * as host from 'node:wasi'
-import { filmed } from '../../../packages/three/src/prepare/film.ts'
 import { eye as adapting } from './meter.ts'
 import { NOWHERE, type Pad, type Picture, type Play, type Shown, type World } from '../../../packages/three/src/prepare/play.ts'
 
@@ -49,10 +48,17 @@ const like = told(5), sight = like[2]! > like[1]! ? adapting(like) : undefined
 /** How far it is open for this picture, times what the script says. */
 let opened = 1
 
+/** What a dark stone sends back of light. */
+const DARK = 0.12
 const names = ['p_moments', 'p_haze', 'p_zenith', 'p_horizon', 'p_up', 'p_air', 'p_band', 'p_sun', 'p_water', 'p_east', 'p_south']
 const WET = 44, PART = 48, WORTH = 60
+const words = Math.ceil(lights! / 4), SUNNY = WORTH + 12 * words, SEEN = SUNNY + 4 * words
 if (lights) names.push('p_wetness', 'p_part0', 'p_part1', 'p_part2')
-for (let k = 0; k < 3 * Math.ceil(lights! / 4); k++) names.push('p_worth' + k)
+for (let k = 0; k < 3 * words; k++) names.push('p_worth' + k)
+for (let k = 0; k < words; k++) names.push('p_sunny' + k)
+if (lights) names.push('p_towards', 'p_glare', 'p_disc')
+const OVER = 4 * names.length
+names.push('p_over0', 'p_over1', 'p_over2')
 host.submit(0, text(names.join('\0') + '\0\0'), 0)
 const view = new Float32Array(40), params = new Float32Array(names.length * 4)
 
@@ -103,16 +109,23 @@ function shine({ at, light }: Picture) {
     wetness = light.wetness
     rain = light.rain
     for (let i = 0; i < switches!; i++) params[i] = Math.max(values[3 * lit[2 * i]!]!, values[3 * lit[2 * i]! + 1]!, values[3 * lit[2 * i]! + 2]!) * lit[2 * i + 1]!
-    params.set(filmed([exposure * haze.r, exposure * haze.g, exposure * haze.b]), 4)
+    params[4] = exposure * haze.r; params[5] = exposure * haze.g; params[6] = exposure * haze.b
     for (let k = 1; k < 3; k++) {
       const seen = [0, 0, 0]
       for (let i = 0; i < skies!; i++) for (let c = 0; c < 3; c++) seen[c]! += values[3 * i + c]! * parts[3 * i + k]!
-      params.set(filmed(seen), 4 + 4 * k)
+      params.set(seen, 4 + 4 * k)
     }
     for (let i = 0; i < skies!; i++) for (let c = 0; c < 3; c++) params[PART + 4 * c + i] = values[3 * i + c]! * parts[3 * i]!
     params[20] = Math.LOG2E / (squared ? reach * reach : reach)
     params[WET] = wetness
     price(shares, lights!, params, WORTH)
+    // What one sees of the sun itself. And where wet ground has as much of its light as a dark stone that is all in it, all of it
+    // shows there.
+    for (let i = 0; i < lights!; i++) { const s = shares[LIT * i + 1]!; params[SUNNY + i] = s < 0 ? 0 : (passed[s]! * shares[LIT * i + 2]!) / (DARK * Math.max(0.1, towards.y)) }
+    turn(towards.x, towards.y, towards.z, params, SEEN)
+    const { glare, disc } = light
+    if (glare) { params[SEEN + 4] = exposure * glare.r; params[SEEN + 5] = exposure * glare.g; params[SEEN + 6] = exposure * glare.b }
+    if (disc) { params[SEEN + 8] = exposure * disc.r; params[SEEN + 9] = exposure * disc.g; params[SEEN + 10] = exposure * disc.b }
   } else {
     // Between two of the app's moments: a vertex knows its look at each.
     const now = Math.min(times[moments! - 1]!, Math.max(times[0]!, at))
@@ -206,7 +219,8 @@ function gather(x: number, z: number) {
   got[19] = here[LIGHT - 1]!
 }
 
-/** Numbers of a node: which model, which pose or -1, then its matrix by rows, then the four values of materials.ts, `node0` to
+/** Numbers of a node: which model, which pose or -1, who does not see it, metres from its origin down to the ground or -1 for
+ *  something without a shadow, then its matrix by rows, then the four values of materials.ts, `node0` to
  *  `node3`. And of a pose: four rows of its body, and how much of each. */
 const NODE = 32, POSE = 8, axes = new Float32Array(9), way = new Float32Array(3)
 /** A clip at some place of it is between two of its poses: two numbers of a pose from `n` on, `much` of it in all. */
@@ -229,8 +243,8 @@ function bend({ body, clip, phase, into, then, share }: Shown, poses: Float32Arr
   between(share >= 1 ? all + into : all + clip, share >= 1 ? then : phase, 1, poses, n)
   for (let k = 0; k < 2; k++) { poses[n + 2 + k] = poses[n + k]!; poses[n + 6 + k] = 0 }
 }
-/** Numbers of where a body is: its axes, and its place in the world. */
-const FRAME = 12
+/** Numbers of where a body is: its axes, its place in the world, and how high the ground is below it. */
+const FRAME = 13
 /** Finds that for the one at `i`, and the light there. What hangs on something goes along with that and is in its light. */
 function hang(shown: Shown[], i: number, frames: Float32Array, poses: Float32Array, pose: Int32Array, lights: Float32Array) {
   const o = shown[i]!, n = FRAME * i, on = FRAME * o.on
@@ -240,6 +254,8 @@ function hang(shown: Shown[], i: number, frames: Float32Array, poses: Float32Arr
     frames[n + 9] = o.x
     frames[n + 10] = o.y
     frames[n + 11] = o.z
+    const below = floor(o.x, o.z)
+    frames[n + 12] = below !== NOWHERE && below < o.y && below > o.y - 3 ? below : o.y
     gather(o.x, o.z)
     lights.set(got, 20 * i)
     return
@@ -256,6 +272,7 @@ function hang(shown: Shown[], i: number, frames: Float32Array, poses: Float32Arr
     const u = a < 3 ? axes[3 * a]! : x, v = a < 3 ? axes[3 * a + 1]! : y, w = a < 3 ? axes[3 * a + 2]! : z
     for (let k = 0; k < 3; k++) frames[n + 3 * a + k] = u * frames[on + k]! + v * frames[on + 3 + k]! + w * frames[on + 6 + k]! + (a < 3 ? 0 : frames[on + 9 + k]!)
   }
+  frames[n + 12] = frames[on + 12]!
   for (let k = 0; k < 20; k++) lights[20 * i + k] = lights[20 * o.on + k]!
 }
 /** The axes of a body by its angles. Its z leads. Its x is level unless it leans, and y is up from both. */
@@ -278,7 +295,11 @@ function stand(o: Shown, i: number, frames: Float32Array, pose: number, lights: 
   nodes[n] = models[BODY * o.body]!
   nodes[n + 1] = pose
   nodes[n + 2] = gone ? 7 : 0
+  nodes[n + 3] = -1
   if (gone) return
+  // On another storey than the one before the eye it has no shadow that shows.
+  const x = frames[FRAME * i + 9]!, y = frames[FRAME * i + 10]!, z = frames[FRAME * i + 11]!, foot = frames[FRAME * i + 12]!
+  if (known && Math.abs(foot - level[2]! - level[0]! * (x - eye[0]!) - level[1]! * (z - eye[2]!)) < 2) nodes[n + 3] = Math.max(0, y - foot)
   for (let k = 0; k < 9; k++) axes[k] = frames[FRAME * i + k]!
   for (let k = 0; k < 20; k++) got[k] = lights[20 * i + k]!
   for (let a = 0; a < 3; a++) {
@@ -289,10 +310,13 @@ function stand(o: Shown, i: number, frames: Float32Array, pose: number, lights: 
   turn(frames[FRAME * i + 9]!, frames[FRAME * i + 10]!, frames[FRAME * i + 11]!, way, 0)
   for (let k = 0; k < 3; k++) nodes[n + 7 + 4 * k] = way[k]! + inside[9 + k]!
   for (let c = 0; c < 3; c++) {
-    // A mean, and how it changes along each axis of the world: then along its own.
-    const dx = (got[c]! - got[3 + c]!) / 2, dy = (got[6 + c]! - got[9 + c]!) / 2, dz = (got[12 + c]! - got[15 + c]!) / 2
+    // As if there were one lamp and the same light from everywhere else: what the six get differs by the lamp alone, and on the
+    // mean a quarter of that is in it. Along the axes of the world first, and then along its own.
+    let mean = 0, least = got[c]!
+    for (let f = 0; f < FACES; f++) { mean += got[3 * f + c]! / FACES; least = Math.min(least, got[3 * f + c]!) }
+    const dx = got[c]! - got[3 + c]!, dy = got[6 + c]! - got[9 + c]!, dz = got[12 + c]! - got[15 + c]!
     for (let a = 0; a < 3; a++) nodes[n + 16 + 4 * c + a] = (dx * axes[3 * a]! + dy * axes[3 * a + 1]! + dz * axes[3 * a + 2]!)
-    nodes[n + 19 + 4 * c] = (got[c]! + got[3 + c]! + got[6 + c]! + got[9 + c]! + got[12 + c]! + got[15 + c]!) / 6
+    nodes[n + 19 + 4 * c] = Math.max(least, mean - Math.sqrt(dx * dx + dy * dy + dz * dz) / 4)
   }
   for (let a = 0; a < 3; a++) nodes[n + 28 + a] = got[18]! * (sun[0]! * axes[3 * a]! + sun[1]! * axes[3 * a + 1]! + sun[2]! * axes[3 * a + 2]!)
   nodes[n + 31] = got[19]!
@@ -329,6 +353,7 @@ function fall(nodes: Float32Array, start: number, time: number, hard: number) {
     nodes[n + 1] = -1
     // Nothing of it in the mirror, and none of it at all where there is no more than a corner.
     nodes[n + 2] = falls && blocks[b + 2]! > 4 ? 6 : 7
+    nodes[n + 3] = -1
     for (let a = 0; a < 3; a++) for (let c = 0; c < 3; c++) nodes[n + 4 + 4 * c + a] = axes[3 * a + c]!
     turn(x, y, z, way, 0)
     for (let c = 0; c < 3; c++) {
@@ -374,6 +399,20 @@ function lay(yaw: number, dt: number) {
   level[2]! += (h - level[2]!) * soon
 }
 
+/** Metres across the picture of what bodies keep from the ground, and how far it moves at a time, or shadows would crawl: a
+ *  whole number of its pixels (../src/above.rs). Its middle is so far before the eye. */
+const ACROSS = 64 / 3, STILL = ACROSS / 384, AHEAD = 5
+/** Where that is. Its rows go by what is seen from the eye, and end in how high something is over the ground. */
+function above(yaw: number) {
+  const x = Math.round((eye[0]! + AHEAD * Math.cos(yaw)) / STILL) * STILL, z = Math.round((eye[2]! + AHEAD * Math.sin(yaw)) / STILL) * STILL
+  turn(1 / ACROSS, 0, 0, params, OVER)
+  turn(0, 0, 1 / ACROSS, params, OVER + 4)
+  turn(-level[0]!, 1, -level[1]!, params, OVER + 8)
+  params[OVER + 3] = (eye[0]! - x) / ACROSS + 0.5
+  params[OVER + 7] = (eye[2]! - z) / ACROSS + 0.5
+  params[OVER + 11] = eye[1]! - level[2]!
+}
+
 /** The bits of a console's pad (console/ps3/native/host.h) in the order of BUTTONS. */
 const BITS = [0x4000, 0x2000, 0x8000, 0x1000, 0x400, 0x800, 0x100, 0x200, 1, 8, 2, 4, 0x10, 0x40, 0x80, 0x20]
 const pad: Pad = { move: { x: 0, y: 0 }, look: { x: 0, y: 0 }, held: 0, pressed: 0 }
@@ -409,7 +448,8 @@ export function run(play: Play) {
     shine(picture)
     // fov, near, far, detail; no sun that casts shadows; the first pass; no mirror; the scene, 31 ms for a picture; the lens; up.
     view.set([picture.fov, 0.1, 1200, 1, 0, 1, 0, 0, 1, 1, 1, 1, 0, 1, 0, 0, 1, 0, 31, sight ? sight.number : 0, 0, 0.03, 1, 0, up[0]!, up[1]!, up[2]!, 0], 12)
-    if (wetness > 0) lay(yaw, dt)
+    if (wetness > 0 || count) lay(yaw, dt)
+    if (count && known) above(yaw)
     if (wetness > 0.01 && known) {
       // What points up from the ground, how high the eye is over it, and the plane from the origin of the file.
       const long = 1 / Math.sqrt(1 + level[0]! * level[0]! + level[1]! * level[1]!)

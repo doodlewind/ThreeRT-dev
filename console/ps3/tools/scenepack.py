@@ -12,9 +12,9 @@ PAGE = 65536
 LEVELS = 8
 BONES = 60
 CLUSTER = 84                        # triangles, so one command draws one
-PASSES = ("forward", "forward1", "forward3", "matte", "matte1", "matte3", "far", "farlit", "mirror", "mirrorlit", "depth")
+PASSES = ("forward", "forward1", "forward3", "matte", "matte1", "matte3", "far", "farlit", "mirror", "mirrorlit", "depth", "above", "near", "neardry")
 FLAGS = {"two_sided": 1, "blend": 2, "add": 4, "no_depth_write": 8, "alpha_test": 16,
-         "no_prepass": 32, "offset": 64, "sky": 128, "no_shadow": 256, "premultiplied": 512}
+         "no_prepass": 32, "offset": 64, "sky": 128, "no_shadow": 256, "premultiplied": 512, "wet": 1024}
 # GCM codes. LINEAR marks an image stored row by row; the rest is in Morton order.
 RGB565, ARGB8, DXT1, DXT23, DXT45, B8, G8B8 = 4, 5, 6, 7, 8, 1, 11
 LINEAR = 0x20

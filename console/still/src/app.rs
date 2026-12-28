@@ -90,6 +90,8 @@ pub struct Node {
     pub pose: Option<usize>,
     /// Whether the view goes without it, and whether the mirror does.
     pub hidden: [bool; 2],
+    /// Metres from its origin down to the ground that its shadow falls on, or less than 0 for none.
+    pub high: f32,
     /// From its own coordinates to those of the scene, by rows.
     pub matrix: [[f32; 4]; 3],
     pub value: [[f32; 4]; 4],
@@ -147,7 +149,7 @@ impl App {
                 self.nodes.extend((0..data.len() / (NODE * 4)).map(|i| {
                     let at = |n: usize| number(i * NODE + n);
                     let rows = |first: usize, r: usize| std::array::from_fn(|k| at(first + r * 4 + k));
-                    Node { model: at(0) as usize, pose: (at(1) >= 0.0).then(|| at(1) as usize), hidden: [1, 2].map(|bit| at(2) as u32 & bit > 0), matrix: std::array::from_fn(|r| rows(4, r)), value: std::array::from_fn(|r| rows(16, r)) }
+                    Node { model: at(0) as usize, pose: (at(1) >= 0.0).then(|| at(1) as usize), hidden: [1, 2].map(|bit| at(2) as u32 & bit > 0), high: at(3), matrix: std::array::from_fn(|r| rows(4, r)), value: std::array::from_fn(|r| rows(16, r)) }
                 }));
             }
             POSES => {

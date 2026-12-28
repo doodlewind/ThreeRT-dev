@@ -23,6 +23,7 @@ sys.path.insert(0, str(HERE.parent / "still/app"))
 import bodies  # noqa: E402
 import dress  # noqa: E402
 
+MAP = 1024                          # pixels of a map's side
 MODELS, NODES = 64, 96              # native/scene.h
 MOST = 90000                        # indices of a draw that no SPU has had: the room for its commands in scene.c
 # How a program's colour goes with what is there.
@@ -32,14 +33,15 @@ KINDS = {"i16": "s16", "i16n": "s16n", "u8n": "u8n", "u8": "u8", "f16": "f16", "
 
 def pictures(pack, app, names):
     """What the programs of these materials sample, if it is not there yet."""
-    for key, image in dress.pictures(app, names).items():
+    for key, image in dress.pictures(app, names, MAP).items():
         if key not in pack.texture_ids:
             picture(pack, key, image)
 
 
 def picture(pack, key, image):
-    levels = [l for l in sp.mips(image.astype("f4")) if min(l.shape[:2]) >= 4]
-    pack.texture(key, b"".join(dress.dxt1(np.rint(l).astype("u1")) for l in levels), dress.MAP, dress.MAP, sp.DXT1, len(levels), aniso=4)
+    levels = [np.rint(l).astype("u1") for l in sp.mips(image.astype("f4")) if min(l.shape[:2]) >= 4]
+    how, kind = (lambda l: sp.swizzle(np.insert(l, 0, 255, 2)).tobytes(), sp.ARGB8) if key in dress.SMOOTH else (dress.dxt1, sp.DXT1)
+    pack.texture(key, b"".join(map(how, levels)), len(image), len(image), kind, len(levels), aniso=4)
 
 
 def material(pack, name, programs, how, flags):
@@ -51,6 +53,12 @@ def material(pack, name, programs, how, flags):
         passes["matte"] = (dry, dry)
     elif f"{program}.m" in programs:
         passes["mirror"] = (f"{program}.m", f"{program}.m")
+    # What bodies keep from the ground, and ground with that on it.
+    if program == "shade":
+        passes = {"above": (program, program)}
+    for kind, of in (("above", f"{program}.s"), ("near", f"{program}.n"), ("neardry", f"{dry or program}.n")):
+        if of in programs:
+            passes[kind] = (of, of)
     units = {unit: key if name == "map" else name for unit, name in enumerate(programs[program]["samplers"])}
     return pack.material(name[-23:], program, passes, units, flags)
 
@@ -73,9 +81,9 @@ def moving(pack, app, models, programs, radians):
     pictures(pack, app, names)
     for name in names:
         program = name.partition(":")[0]
-        # What blends comes last and leaves the depth as it is. A shade lies on the ground.
+        # What blends comes last and leaves the depth as it is.
         blend = BLENDS[programs[program]["blend"]]
-        how = [{}, [*blend, "no_depth_write", "no_shadow", "no_prepass", *(["offset"] if program == "shade" else [])]] if blend else [{"depth": ("depth_node", "depth")}, ["no_shadow"]]
+        how = [{}, [*blend, "no_depth_write", "no_shadow", "no_prepass"]] if blend else [{"depth": ("depth_node", "depth")}, ["no_shadow"]]
         if programs[program]["posed"]:
             # The pass that has only depth knows one place for each corner.
             how = [{}, ["no_shadow", "no_prepass"]]
@@ -103,11 +111,11 @@ def main():
         pack.layout(name, p["stride"], [(a["register"], a["offset"], 4 if a["name"].startswith("position") else a["size"], KINDS[a["format"]], a["key"]) for a in p["attributes"]], p["posed"])
     baked = dress.Baked(scene.plan, app)
     names = sorted({baked.material(s) for s in scene.plan["surfaces"]} - {None})
-    pictures(pack, app, names)
-    materials = {name: material(pack, name, programs, {"depth": ("depth_part", "depth")}, ["no_shadow"]) for name in names}
+    pictures(pack, app, [*names, "sky"])
+    materials = {name: material(pack, name, programs, {"depth": ("depth_part", "depth")}, ["no_shadow", *(["wet"] if name == "water" else [])]) for name in names}
     runs = prepared.build(pack, scene, prepared.Columns(baked, layouts, materials))
     columns, triangles = dress.dome(app)
-    raw = prepared.still.vertices(layouts["plain"], columns, len(columns["position"]), ">")
+    raw = prepared.still.vertices(layouts["sky"], columns, len(columns["position"]), ">")
     sky = material(pack, "sky", programs, {}, ["two_sided", "no_depth_write", "sky", "no_shadow", "no_prepass"])
     dome = pack.part((0, 0, 0), 1 / 32000, (1e6, 1e6, 1e6), sky, pack.add_vertices(raw.tobytes()), [(pack.add_indices(triangles), triangles.size)])
     prepared.visibility(pack, scene, runs, always=[dome])

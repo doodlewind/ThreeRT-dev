@@ -136,6 +136,8 @@ class Baked(share.Dress):
 
     def program(self, surface):
         wet = self.wets(surface) > 0
+        if surface["key"] in self.app.get("waters", []):
+            return "water"
         if surface["key"] in self.app["maps"]:
             return "mappedwet" if wet else "mapped"
         if wet:
@@ -194,6 +196,12 @@ def smooth(low, high, x):
     return t * t * (3 - 2 * t)
 
 
+# What goes over a surface many metres wide, or is taken as a slope: the blocks of a compressed picture would show.
+SMOOTH = {"pools", "clouds"}
+# With the count of levels in the file of such a picture.
+PLAIN = 1 << 16
+
+
 def pools(size):
     """Where water stands on ground, for POOL metres of it that repeat (materials.ts): in red how deep, spread evenly from none
     to all, in green and blue the slopes of a film that is not smooth."""
@@ -210,11 +218,23 @@ def pools(size):
     return np.rint(np.dstack([deep, *slopes]).clip(0, 1) * 255).astype("u1")
 
 
-def pictures(app, materials):
-    """By name, what the programs of these materials sample: maps, and the pools where something gets wet."""
-    of = {given["name"]: key for key, given in app["maps"].items()}
-    out = {name: picture(app, of[name], MAP) for name in sorted({m.partition(":")[2] for m in materials} - {""})}
-    return {**out, "pools": pools(MAP)} if any(m.partition(":")[0].endswith("wet") for m in materials) else out
+def pictures(app, materials, size=MAP):
+    """By name, what the programs of these materials sample: maps, `size` to a side, and the pools where something gets wet. And what
+    the sky samples, under `sky`."""
+    of, programs = {given["name"]: key for key, given in app["maps"].items()}, {m.partition(":")[0] for m in materials}
+    out = {name: picture(app, of[name], size) for name in sorted({m.partition(":")[2] for m in materials} - {""})}
+    if programs & {"wet", "mappedwet", "water"}:
+        out["pools"] = pools(MAP)
+    if "sky" in programs and "clouds" in app:
+        out["clouds"] = clouds(app)
+    return out
+
+
+def clouds(app):
+    """The picture of the sky as its program takes it: roots of light, as shares of the most there is (`clouded` in declare.ts)."""
+    size = app["clouds"]["size"]
+    light = np.fromfile(app["clouds"]["file"], "f4").reshape(size, size, 3)
+    return np.rint(np.sqrt((light / app["light"]["clouds"]).clip(0, 1)) * 255).astype("u1")
 
 
 def texels(app, key, size):
@@ -236,8 +256,7 @@ def mean(some):
 
 def picture(app, key, size):
     """The rest of it as its program takes it, in bytes: how much more or less than a vertex says the display shows."""
-    some = texels(app, key, size)
-    return np.rint(((some / mean(some)) ** (1 / 2.2) * FULL).clip(0, 1) * 255).astype("u1")
+    return np.rint(((texels(app, key, size) / mean(texels(app, key, MAP))) ** (1 / 2.2) * FULL).clip(0, 1) * 255).astype("u1")
 
 
 def dome(app):
@@ -258,6 +277,9 @@ def dome(app):
         look = {**split(np.zeros((len(p), len(app["lights"])))), "tint": np.ones((len(p), 4)), "share0": np.pad(parts, ((0, 0), (0, 4 - parts.shape[1])))}
     else:
         look = {f"moment{k}": np.column_stack([seen[:, k], np.zeros(len(p))]) for k in range(seen.shape[1])}
+    if "clouds" in app:
+        # `heavenly` in declare.ts.
+        look["uv"] = np.rint((0.5 + (0.5 - 1 / app["clouds"]["size"]) * p[:, ::2] / (1 + abs(p[:, 1:2]))) * 32000)
     return {**look, "position": np.rint(p @ inside.T * 32000)}, t
 
 
@@ -357,18 +379,20 @@ def around(app, layout):
 
 
 def cook(out, scene, baked, layout, portion=None, shown=None, squeeze=lambda level: level.tobytes(), ending="raw"):
-    """All files of a scene for console/still. `squeeze` turns a level of a map into what the console samples."""
+    """All files of a scene for console/still. `squeeze` turns a level of a map into what the console samples; those of SMOOTH stay
+    bytes of red, green, blue and one more."""
     # A portion has room for a block and its triangles.
     limits = share.Limits(vertices=min(32768, (portion or 1 << 20) // 32), levels=portion is not None)
     told = pack.write(out, scene, baked, layout, limits, shown, whole=portion is None, portion=portion)
     beside = Path(out).parent
-    (beside / "sky.bin").write_bytes(around(baked.app, layout["plain"]))
+    (beside / "sky.bin").write_bytes(around(baked.app, layout["sky"]))
     models = bodies.bodies(scene, baked, layout)
     bodies.write(beside / "bodies.bin", models)
     script(beside, scene, baked, models)
-    for key, image in pictures(baked.app, [*told["materials"], *(mesh.material for m in models for mesh in m.meshes)]).items():
+    for key, image in pictures(baked.app, [*told["materials"], "sky", *(mesh.material for m in models for mesh in m.meshes)]).items():
         made = levels(image)
-        (beside / f"{key}.{ending}").write_bytes(struct.pack("<3I", MAP, MAP, len(made)) + b"".join(squeeze(l) for l in made))
+        how, kind = (np.ndarray.tobytes, PLAIN) if key in SMOOTH else (squeeze, 0)
+        (beside / f"{key}.{ending}").write_bytes(struct.pack("<3I", len(image), len(image), len(made) | kind) + b"".join(how(l) for l in made))
     return told
 
 
@@ -379,7 +403,8 @@ if __name__ == "__main__":
     if task == "views":
         out, radians, *numbers = rest
         without = [i for i, s in enumerate(scene.plan["surfaces"]) if baked.material(s) is None]
-        views = [{"name": "all", "budget": int(numbers[2]), "without": without}]
+        dry = {i for i, s in enumerate(scene.plan["surfaces"]) if baked.program(s) == "water"}
+        views = [{"name": "all", "budget": int(numbers[2]), "without": sorted({*without, *dry})}]
         wet = [i for i, s in enumerate(scene.plan["surfaces"]) if baked.wets(s)]
         if wet:
             # What wet ground mirrors, for a smaller picture that nobody sees clearly. It does not mirror itself. All of a frame

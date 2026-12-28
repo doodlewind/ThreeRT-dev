@@ -11,12 +11,16 @@ pub const COARSER: f32 = 3.0;
 /// The programs of one material.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Look<'a> {
-    /// In the view.
-    pub view: &'a str,
-    /// The same while nothing mirrors: wet ground as if it were dry.
-    pub dry: &'a str,
+    /// In the view. What lies in the shade of a body is not there: it is on the ground.
+    pub view: Option<&'a str>,
+    /// The same while nothing mirrors: wet ground as if it were dry. Water itself is not there then.
+    pub dry: Option<&'a str>,
     /// In the picture of what the ground mirrors: it does not mirror itself, nor what blends.
     pub mirrored: Option<String>,
+    /// In the picture of what bodies keep from the ground, from above (`Above`).
+    pub above: Option<String>,
+    /// In the view and in that while nothing mirrors, for ground that is in that picture.
+    pub near: [Option<String>; 2],
     /// The surface whose map it has.
     pub map: Option<&'a str>,
 }
@@ -25,11 +29,20 @@ impl<'a> Look<'a> {
     pub fn of(name: &'a str) -> Self {
         let (view, map) = name.split_once(':').map_or((name, None), |(program, key)| (program, Some(key)));
         let dry = match view {
-            "wet" => "plain",
-            "mappedwet" => "mapped",
-            _ => view,
+            "wet" => Some("plain"),
+            "mappedwet" => Some("mapped"),
+            "water" => None,
+            _ => Some(view),
         };
-        let solid = dry == view && !matches!(view, "glass" | "shade" | "rain");
-        Self { view, dry, mirrored: solid.then(|| format!("{view}.m")), map }
+        let solid = dry == Some(view) && !matches!(view, "glass" | "shade" | "rain");
+        let (shade, body, ground) = (view == "shade", matches!(view, "body" | "mappedbody" | "bent" | "mappedbent"), matches!(view, "plain" | "mapped" | "wet" | "mappedwet" | "water"));
+        Self {
+            view: (!shade).then_some(view),
+            dry: dry.filter(|_| !shade),
+            mirrored: solid.then(|| format!("{view}.m")),
+            above: if shade { Some(view.into()) } else { body.then(|| format!("{view}.s")) },
+            near: [Some(view), dry].map(|name| name.filter(|_| ground).map(|name| format!("{name}.n"))),
+            map,
+        }
     }
 }

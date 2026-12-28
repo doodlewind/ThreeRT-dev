@@ -136,7 +136,7 @@ test("surfaces with one picture share it, and names of files may be alike", () =
 });
 test("the walk follows its route, and a stick takes over", async () => {
   const { sent, frame } = await walk(scene()), view = () => sent.get(1) as Float32Array, params = () => sent.get(2) as Float32Array;
-  assert.equal(new TextDecoder().decode(sent.get(0)!), "p_moments\0p_haze\0p_zenith\0p_horizon\0p_up\0p_air\0p_band\0p_sun\0p_water\0p_east\0p_south\0\0");
+  assert.equal(new TextDecoder().decode(sent.get(0)!), "p_moments\0p_haze\0p_zenith\0p_horizon\0p_up\0p_air\0p_band\0p_sun\0p_water\0p_east\0p_south\0p_over0\0p_over1\0p_over2\0\0");
   frame(0, 0, 0, 0, 0, 0);
   at(made.route[0]!).forEach((v, k) => assert.ok(Math.abs(v - view()[9 + k]!) < 1e-3, "it starts on the route"));
   assert.equal(view().length, 40);
@@ -183,10 +183,8 @@ test("what moves goes along its line, in the light of where it is", async () => 
   // Two metres a second, five seconds: 20 m at 4 m/s.
   for (let i = 0; i < 100; i++) frame(0.05, 0, 0, 0, 0, 0);
   near(place(0), at([20, 0, 4]), "after five seconds", 0.02);
-  // Light: a sixth of all six sides, and what a surface that faces up gets more than one that faces down. In the middle of
-  // the two squares both are half of each.
-  const [mean, more] = [1.5 / 6, 1.5 / 2];
-  near(node(0).subarray(16, 20), [0, more, 0, mean], "light", 0.02);
+  // Light: all of it comes from above, and nothing from elsewhere. In the middle of the two squares it is half of each.
+  near(node(0).subarray(16, 20), [0, 1.5, 0, 0], "light", 0.02);
   // Where the sun is, along its own axes: before it. How much of it is seen, and how open the sky is, come with it.
   near(node(0).subarray(28, 31).map((v) => Math.sign(v) * +(Math.abs(v) > 0.05)), [0, 0, 1], "the sun");
   // One who walks on the spot goes through three poses in a second and a half.
@@ -391,11 +389,11 @@ test("a game says what its lights are worth", async () => {
   near(row("worth3"), [2.5, 0, 0, 0], "what always shines");
   near(row("moments"), [0.25, 0, 0, 0], "the car's lamps have half of their power");
   near(row("part0"), [0.8, 0, 0, 0], "the sky itself"); near(row("part2"), [2.4, 0, 0, 0], "the sky itself");
-  near(row("haze"), filmed([0.5, 0.5, 0.5]), "haze"); near(row("zenith"), filmed([0.05, 0.1, 0.15]), "zenith"); near(row("horizon"), filmed([0.6, 1.2, 1.8]), "horizon");
+  near(row("haze"), [0.5, 0.5, 0.5], "haze"); near(row("zenith"), [0.05, 0.1, 0.15], "zenith"); near(row("horizon"), [0.6, 1.2, 1.8], "horizon");
   near(row("air"), [Math.LOG2E / 2500], "air", 1e-7); near(row("wetness"), [0.4], "wetness"); near(row("sun"), [4, 3, 2], "the sun's own light");
   assert.ok((sent.get(1) as Float32Array)[29]! > 0, "wet ground mirrors");
   const node = sent.get(4) as Float32Array;
   // It looks along x: the lamps are before it. Red has all of them, and blue none.
-  near(node.subarray(16, 20), [0, 0.05 / 2, 1 / 2, (0.05 + 1) / 6], "red light", 0.01); near(node.subarray(24, 28), [0, 0.15 / 2, 0, 0.15 / 6], "blue light", 0.01);
+  near(node.subarray(16, 20), [0, 0.05, 1, 0], "red light", 0.01); near(node.subarray(24, 28), [0, 0.15, 0, 0], "blue light", 0.01);
   near(node.subarray(28, 32), [0, 0.75, 0, 0.5], "three quarters of the sun from above, half of the sky", 0.01);
 });

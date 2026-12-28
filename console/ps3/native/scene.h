@@ -63,7 +63,9 @@ typedef struct scene_view {
 } scene_view;
 typedef struct scene_light { float at[3], radius, color[3], pad; } scene_light;   // black is off, and costs nothing
 typedef struct scene_node {
-  float model, pose, flags, pad;        // flags: 1 hides it from the camera, 2 from the mirror, 4 casts none
+  // flags: 1 hides it from the camera, 2 from the mirror, 4 casts none. `high`: metres from its origin down to the ground that
+  // its ABOVE program draws a shadow on, or less than 0 for none.
+  float model, pose, flags, high;
   float matrix[3][4];
   float value[4][4];                    // the material's to interpret
 } scene_node;

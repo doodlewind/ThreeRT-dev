@@ -19,7 +19,6 @@ import share
 
 GLOW, TURN = 16, 4096               # materials.ts
 MIRROR = 0.6                        # a surface this rough shows nothing of the sky
-LIFT = 0.02                         # metres that the shade lies over the ground
 ROW = 12                            # bytes of a vertex in one pose: materials.ts
 FACES = 6                           # packages/three/src/prepare/file.ts
 FALL = (0.09, -1, 0.05)             # materials.ts: which way rain falls
@@ -78,10 +77,10 @@ def look(scene, baked, part):
 
 
 def shade(body, layout, order):
-    """What it keeps from the ground: a net over that, a little above it."""
+    """What it keeps from the sky over the ground: a net, seen from above."""
     of, (data, wide) = body["shade"], body["net"]
     j, i = np.divmod(np.arange(len(data)), wide)
-    p = np.column_stack([of["from"][0] + i * of["step"][0], np.full(len(data), body["box"][1] + LIFT), of["from"][1] + j * of["step"][1]])
+    p = np.column_stack([of["from"][0] + i * of["step"][0], np.full(len(data), body["box"][1]), of["from"][1] + j * of["step"][1]])
     a = np.arange(len(data)).reshape(-1, wide)[:-1, :-1].ravel()
     t = np.concatenate([np.stack([a, a + wide, a + 1], 1), np.stack([a + 1, a + wide, a + wide + 1], 1)])
     t = t[data[t].any(1)]

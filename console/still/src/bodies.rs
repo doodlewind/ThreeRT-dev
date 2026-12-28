@@ -27,10 +27,10 @@ pub struct Mesh {
     levels: Vec<[u32; 2]>,
 }
 #[derive(Clone, Debug)]
-struct Model {
+pub(crate) struct Model {
     name: String,
-    middle: Vec3,
-    radius: f32,
+    pub middle: Vec3,
+    pub radius: f32,
     errors: Vec<f32>,
     /// Its meshes: the first, and after the last.
     meshes: [usize; 2],
@@ -54,6 +54,17 @@ pub struct Moving {
 }
 
 impl Bodies {
+    pub(crate) fn model(&self, app: &App, node: &Node) -> Option<&Model> {
+        app.models.get(node.model).and_then(|name| self.models.iter().find(|m| m.name == *name))
+    }
+    /// All that there is of a model whose nearest is `near` metres away.
+    pub(crate) fn meshes(&self, model: &Model, node: usize, near: f32, radians: f32, out: &mut Vec<Moving>) {
+        let level = model.errors.iter().rposition(|&e| e <= radians * near).unwrap_or(0);
+        out.extend((model.meshes[0]..model.meshes[1]).filter_map(|mesh| {
+            let [indices, count] = self.meshes[mesh].levels[level];
+            (count > 0).then_some(Moving { node, mesh, indices, count, near })
+        }));
+    }
     /// What there is, and the bytes that a GPU gets.
     pub fn read(bytes: &[u8]) -> Result<(Self, &[u8]), String> {
         let mut r = Reader(bytes);
@@ -89,21 +100,16 @@ impl Bodies {
         out.clear();
         let radians = if mirror { radians * COARSER } else { radians };
         for (node, n) in app.nodes.iter().enumerate() {
-            let Some(model) = app.models.get(n.model).and_then(|name| self.models.iter().find(|m| m.name == *name)) else { continue };
+            let Some(model) = self.model(app, n) else { continue };
             let at = n.place(model.middle);
             if n.hidden[mirror as usize] || planes.iter().any(|p| p[0] * at[0] + p[1] * at[1] + p[2] * at[2] + p[3] < -model.radius) {
                 continue;
             }
             let away: Vec3 = std::array::from_fn(|k| at[k] - eye[k]);
             let near = ((away[0] * away[0] + away[1] * away[1] + away[2] * away[2]).sqrt() - model.radius).max(0.0);
-            let level = model.errors.iter().rposition(|&e| e <= radians * near).unwrap_or(0);
-            for mesh in model.meshes[0]..model.meshes[1] {
-                let [indices, count] = self.meshes[mesh].levels[level];
-                if count > 0 && !(mirror && self.meshes[mesh].blends) {
-                    out.push(Moving { node, mesh, indices, count, near });
-                }
-            }
+            self.meshes(model, node, near, radians, out);
         }
+        out.retain(|m| !(mirror && self.meshes[m.mesh].blends));
         let blends = |m: &Moving| self.meshes[m.mesh].blends;
         out.sort_by(|a, b| match (blends(a), blends(b)) {
             (true, true) => b.near.total_cmp(&a.near).then(b.mesh.cmp(&a.mesh)),
