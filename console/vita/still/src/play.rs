@@ -147,6 +147,7 @@ pub unsafe fn run() {
         let ready = told.and_then(|()| script.frame(dt, pad)).map_err(|e| e.to_string()).and_then(|()| scene.look(&app.borrow().shot, dt, still));
         let advanced = now_us();
         let menu = host.menu.visible;
+        let ready = ready.and_then(|()| scene.reflect(&app.borrow()));
         if menu || ready.is_err() {
             graphics::begin_frame(0xff201a12);
         } else {
@@ -202,7 +203,7 @@ pub unsafe fn run() {
         if frame < 4 || frame % 10 == 0 {
             let shot = app.borrow().shot;
             host.engine["pose"] = json!({"eye": shot.eye, "forward": shot.forward, "fov": shot.fov});
-            host.engine["batch"] = json!({"calls": scene.paint.work[0], "triangles": scene.paint.work[1], "listed": scene.listed(), "missed": scene.missed});
+            host.engine["batch"] = json!({"calls": scene.paint.work[0], "triangles": scene.paint.work[1], "listed": scene.listed(), "mirrored": scene.mirrored(), "missed": scene.missed});
             host.engine["tag"] = json!(control.tag);
             host.engine["timeUs"] = json!(end);
             host.engine["inputSeconds"] = json!(control.elapsed);

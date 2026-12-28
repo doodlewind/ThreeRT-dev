@@ -23,6 +23,7 @@ declare module "threert-vc4/tsl" {
   export interface Nodes {
     name: string;
     layout: Layout;
+    position?: unknown;
     clip?: unknown;
     perspective?: boolean;
     color: unknown;

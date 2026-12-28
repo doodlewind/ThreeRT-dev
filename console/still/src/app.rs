@@ -25,8 +25,27 @@ pub struct Shot {
     pub fov: f32,
     pub near: f32,
     pub far: f32,
+    /// What it stands on and where that is: `x a + y b + z c + d` is 0 on it.
+    pub plane: [f32; 4],
+    /// Whether that mirrors.
+    pub mirror: bool,
 }
 impl Shot {
+    /// The same picture of what `plane` mirrors: everything is on the other side in it, so what faces the camera runs the other
+    /// way round. None if nothing mirrors, or if the eye is below it.
+    pub fn mirrored(&self) -> Option<Self> {
+        let n = [self.plane[0], self.plane[1], self.plane[2]];
+        let dot = |v: Vec3| n[0] * v[0] + n[1] * v[1] + n[2] * v[2];
+        let over = dot(self.eye) + self.plane[3];
+        let turn = |v: Vec3, by: f32| -> Vec3 { std::array::from_fn(|k| v[k] - 2.0 * by * n[k]) };
+        let way = |v: Vec3| turn(v, dot(v));
+        (self.mirror && over > 0.0).then(|| Self { right: way(self.right), up: way(self.up), forward: way(self.forward), eye: turn(self.eye, over), ..*self })
+    }
+    /// What lies a metre above the plane and a metre away is so much of the picture's height lower in the mirror's, where the
+    /// materials ask for `lowered`: the plane is even, and the ground is not.
+    pub fn lowered(&self, [_, up]: [f32; 2]) -> f32 {
+        (self.up[0] * self.plane[0] + self.up[1] * self.plane[1] + self.up[2] * self.plane[2]) / up
+    }
     /// The tangents of the half angles to the side and up, for a picture so much
     /// wider than high.
     pub fn tan(&self, aspect: f32) -> [f32; 2] {
@@ -61,7 +80,8 @@ impl Shot {
 pub struct Node {
     /// A number in `App::models`.
     pub model: usize,
-    pub hidden: bool,
+    /// Whether the view goes without it, and whether the mirror does.
+    pub hidden: [bool; 2],
     /// From its own coordinates to those of the scene, by rows.
     pub matrix: [[f32; 4]; 3],
     pub value: [[f32; 4]; 4],
@@ -98,7 +118,7 @@ impl App {
             }
             VIEW if data.len() >= RECORD * 4 => {
                 let three = |n: usize| [number(n), number(n + 1), number(n + 2)];
-                self.shot = Shot { right: three(0), up: three(3), forward: three(6), eye: three(9), fov: number(12), near: number(13), far: number(14) };
+                self.shot = Shot { right: three(0), up: three(3), forward: three(6), eye: three(9), fov: number(12), near: number(13), far: number(14), plane: std::array::from_fn(|k| number(24 + k)), mirror: number(29) > 0.0 };
             }
             PARAMS => self.values.iter_mut().enumerate().for_each(|(n, row)| *row = std::array::from_fn(|k| number(n * 4 + k))),
             MODELS => self.models = data.split(|&b| b == 0).take_while(|t| !t.is_empty()).map(|t| String::from_utf8_lossy(t).into_owned()).collect(),
@@ -107,7 +127,7 @@ impl App {
                 self.nodes.extend((0..data.len() / (NODE * 4)).map(|i| {
                     let at = |n: usize| number(i * NODE + n);
                     let rows = |first: usize, r: usize| std::array::from_fn(|k| at(first + r * 4 + k));
-                    Node { model: at(0) as usize, hidden: at(2) as u32 & 1 == 1, matrix: std::array::from_fn(|r| rows(4, r)), value: std::array::from_fn(|r| rows(16, r)) }
+                    Node { model: at(0) as usize, hidden: [1, 2].map(|bit| at(2) as u32 & bit > 0), matrix: std::array::from_fn(|r| rows(4, r)), value: std::array::from_fn(|r| rows(16, r)) }
                 }));
             }
             255 => self.leave = true,

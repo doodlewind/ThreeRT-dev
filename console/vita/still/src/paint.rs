@@ -40,8 +40,8 @@ struct Program {
     fragment: *mut g::SceGxmFragmentProgram,
     /// Of the vertex stage and the fragment stage: floats, then halves.
     uniforms: [[*const g::SceGxmProgramParameter; 2]; 2],
-    /// Texture units, each with the bias of its map.
-    samplers: Vec<(u32, f32)>,
+    /// Texture units, each with the bias of its map, and where it is in `shared`: none for the map of what is drawn.
+    samplers: Vec<(u32, f32, Option<usize>)>,
     /// The fragment stage's numbers in this frame.
     run: Option<*const c_void>,
 }
@@ -57,6 +57,8 @@ pub struct Paint {
     pub bundle: Bundle,
     pub values: Vec<f32>,
     programs: Vec<Program>,
+    /// By name, what does not differ between surfaces.
+    shared: Vec<(String, Option<g::SceGxmTexture>)>,
     /// Programs stay registered as long as the renderer lives.
     _registered: Vec<Registered>,
     ctx: *mut g::SceGxmContext,
@@ -73,10 +75,12 @@ fn code(what: &str, rc: i32) -> Result<(), String> {
 }
 
 impl Paint {
-    pub unsafe fn load(patcher: &Patcher, data: &[u8], coverage: Msaa) -> Result<Self, String> {
+    /// `coverage` of the target that a material is for, by its name.
+    pub unsafe fn load(patcher: &Patcher, data: &[u8], coverage: impl Fn(&str) -> Msaa) -> Result<Self, String> {
         let bundle = Bundle::read(data, &MOVING)?;
         let mut registered: Vec<Registered> = Vec::new();
         let mut programs = Vec::new();
+        let mut shared: Vec<(String, Option<g::SceGxmTexture>)> = Vec::new();
         for m in &bundle.materials {
             // `begin` writes the pixels' numbers once for all draws of a frame.
             if m.fragment.moves() {
@@ -107,7 +111,15 @@ impl Paint {
             let mut samplers = Vec::new();
             for s in &m.samplers {
                 let unit = fs.sampler_index(&s.parameter).ok_or_else(|| format!("{}: no {}", m.name, s.parameter))?;
-                samplers.push((unit, s.bias));
+                let name = &bundle.names[s.map];
+                let known = shared.iter().position(|(n, _)| n == name);
+                let place = (name != "map").then(|| {
+                    known.unwrap_or_else(|| {
+                        shared.push((name.clone(), None));
+                        shared.len() - 1
+                    })
+                });
+                samplers.push((unit, s.bias, place));
             }
             let blend = match m.mix {
                 Mix::Opaque => Blend::Opaque,
@@ -117,13 +129,20 @@ impl Paint {
             let text = |e: String| format!("{}: {e}", m.name);
             programs.push(Program {
                 vertex: program::vertex_program(patcher.raw, vs, &attributes, &m.strides).map_err(text)?,
-                fragment: program::fragment_program(patcher.raw, fs, Output::Uchar4, coverage.gxm(), blend, vs.program()).map_err(text)?,
+                fragment: program::fragment_program(patcher.raw, fs, Output::Uchar4, coverage(&m.name).gxm(), blend, vs.program()).map_err(text)?,
                 uniforms: [vs, fs].map(|s| [s.param("f"), s.param("h")]),
                 samplers,
                 run: None,
             });
         }
-        Ok(Self { values: vec![0.; bundle.names.len()], programs, _registered: registered, ctx: g::vita2d_get_context(), work: [0; 2], bundle })
+        Ok(Self { values: vec![0.; bundle.names.len()], programs, shared, _registered: registered, ctx: g::vita2d_get_context(), work: [0; 2], bundle })
+    }
+    /// Whether a program samples a picture of this name, that all surfaces share.
+    pub fn samples(&self, name: &str) -> bool {
+        self.shared.iter().any(|(n, _)| n == name)
+    }
+    pub fn share(&mut self, name: &str, texture: g::SceGxmTexture) {
+        self.shared.iter_mut().filter(|(n, _)| n == name).for_each(|(_, t)| *t = Some(texture));
     }
     pub fn frame(&mut self) {
         self.programs.iter_mut().for_each(|p| p.run = None);
@@ -160,14 +179,14 @@ impl Paint {
         }
         Ok(data)
     }
-    /// The next draws are in `material`, with `map` for all of its maps. What does not differ between draws has the values
+    /// The next draws are in `material`, with `map` for the surface's own. What does not differ between draws has the values
     /// of the first time in this frame.
     pub unsafe fn begin(&mut self, material: usize, map: Option<&g::SceGxmTexture>) -> Result<(), String> {
         let (ctx, m, program) = (self.ctx, &self.bundle.materials[material], &self.programs[material]);
         g::sceGxmSetVertexProgram(ctx, program.vertex);
         g::sceGxmSetFragmentProgram(ctx, program.fragment);
-        for &(unit, bias) in &program.samplers {
-            let mut texture = *map.ok_or_else(|| format!("{}: no map", m.name))?;
+        for &(unit, bias, place) in &program.samplers {
+            let mut texture = *place.map_or(map, |n| self.shared[n].1.as_ref()).ok_or_else(|| format!("{}: no map", m.name))?;
             if bias != 0. {
                 let from = g::sceGxmTextureGetLodBias(&texture) as f32;
                 g::sceGxmTextureSetLodBias(&mut texture, (from + bias * 8.).round().clamp(0., 63.) as u32);

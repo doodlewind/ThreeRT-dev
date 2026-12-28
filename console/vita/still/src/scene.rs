@@ -6,16 +6,19 @@ use crate::paint::{Mesh, Paint, Slot};
 use pocket_vita_gxm::{
     mem::{Arena, Kind},
     patcher::Patcher,
-    target::Msaa,
+    target::{ColorFormat, Depth, Msaa, Target},
 };
 use std::{collections::HashMap, ptr, sync::Arc};
-use threert_still::{App, Bodies, Choice, Eye, Key, List, Lists, Moving, Shot, Still, Vec3, View};
+use threert_still::{App, Bodies, Choice, Eye, Key, List, Lists, Look, Moving, Shot, Still, Vec3, View};
 use vita2d_sys as g;
 
 pub const COVERAGE: Msaa = Msaa::X2;
 pub const SCREEN: [f32; 2] = [960., 544.];
-/// Lists in memory at once: those around the camera, and those that the GPU still draws.
-const SLOTS: usize = 12;
+/// The picture of what wet ground mirrors.
+const MIRROR: [u32; 2] = [480, 272];
+/// Places around the camera whose lists are in memory, and pictures that the GPU still draws.
+const PLACES: usize = 8;
+const LATE: usize = 3;
 /// Triangles of a picture that has no list.
 const BUDGET: u32 = 60_000;
 
@@ -31,8 +34,27 @@ unsafe fn put(arena: &mut Arena, bytes: &[u8]) -> Result<*const u8, String> {
     Ok(at)
 }
 
-/// A program, and its map.
-type Dress = (usize, Option<g::SceGxmTexture>);
+/// How something is drawn: the programs for the view, for that while nothing mirrors, and for the mirror, and its map.
+struct Dress {
+    programs: [Option<usize>; 3],
+    map: Option<g::SceGxmTexture>,
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Pass {
+    /// With ground that mirrors, and without.
+    View,
+    Dry,
+    Mirror,
+}
+/// What shows in the view, or in the mirror.
+#[derive(Default)]
+struct Shown {
+    /// The list of this place, and where it was right.
+    now: Option<(Arc<List>, Vec3)>,
+    /// Those that the GPU may still draw from.
+    before: [Option<Arc<List>>; LATE],
+    choice: Choice,
+}
 
 pub struct Scene {
     _patcher: Patcher,
@@ -47,7 +69,9 @@ pub struct Scene {
     materials: Vec<Dress>,
     /// The vertices and the indices of each block.
     blocks: Vec<[*const u8; 2]>,
-    sky: (usize, Mesh),
+    sky: ([usize; 2], Mesh),
+    /// Where the picture of the mirror goes; for a scene where nothing gets wet there is none.
+    mirror: Option<Target>,
     /// What moves: its models, how each mesh is drawn, and where all of it is for the GPU.
     bodies: Bodies,
     dressed: Vec<Dress>,
@@ -56,15 +80,14 @@ pub struct Scene {
     moving: Vec<Moving>,
     lists: Lists,
     indices: Vec<*const u8>,
-    /// The list of this place, and where it was right.
-    now: Option<(Arc<List>, Vec3)>,
-    /// Those that the GPU may still draw from.
-    before: [Option<Arc<List>>; 3],
+    /// In the view and in the mirror.
+    shown: [Shown; 2],
+    /// The camera of the mirror in this picture.
+    behind: Option<Shot>,
     eye: Eye,
     last: Option<Vec3>,
     /// Metres a second.
     speed: Vec3,
-    pub choice: Choice,
     /// Pictures that had to be chosen here, for want of a list.
     pub missed: u32,
 }
@@ -73,7 +96,7 @@ impl Scene {
         progress("programs", 0.02);
         let patcher = Patcher::new(512 * 1024, 256 * 1024, 256 * 1024)?;
         let (mut vram, mut main) = (Arena::new(Kind::Cdram, 2 << 20), Arena::new(Kind::Main, 1 << 20));
-        let paint = Paint::load(&patcher, &asset("programs.bin")?, COVERAGE)?;
+        let mut paint = Paint::load(&patcher, &asset("programs.bin")?, |name| if name.ends_with(".m") { Msaa::None } else { COVERAGE })?;
         let still = Still::read(&asset("scene.bin")?)?;
         if still.portions || still.parts.len() > 16 || still.views.is_empty() {
             return Err("a scene for another console".into());
@@ -81,33 +104,44 @@ impl Scene {
         let bytes = asset("bodies.bin")?;
         let (bodies, data) = Bodies::read(&bytes)?;
         let models = put(&mut vram, data)?;
-        // "mapped:wall" is the program `mapped` with the map of `wall`.
         let mut staging = maps::staging(1 << 20)?;
         let mut known: HashMap<String, g::SceGxmTexture> = HashMap::new();
+        let mut map = |key: &str| -> Result<g::SceGxmTexture, String> {
+            if let Some(map) = known.get(key) {
+                return Ok(*map);
+            }
+            let made = maps::load(&asset(&format!("{key}.map"))?, &mut vram, &mut staging).map_err(|e| format!("{key}: {e}"))?;
+            known.insert(key.to_string(), made);
+            Ok(made)
+        };
         let mut dress = |name: &str| -> Result<Dress, String> {
-            let (program, key) = name.split_once(':').unwrap_or((name, ""));
-            let program = paint.bundle.material(program)?;
-            if key.is_empty() {
-                return Ok((program, None));
-            }
-            if !known.contains_key(key) {
-                known.insert(key.to_string(), maps::load(&asset(&format!("{key}.map"))?, &mut vram, &mut staging).map_err(|e| format!("{key}: {e}"))?);
-            }
-            Ok((program, known.get(key).copied()))
+            let look = Look::of(name);
+            let mirrored = look.mirrored.map(|name| paint.bundle.material(&name)).transpose()?;
+            Ok(Dress { programs: [Some(paint.bundle.material(look.view)?), Some(paint.bundle.material(look.dry)?), mirrored], map: look.map.map(&mut map).transpose()? })
         };
         let materials = still.materials.iter().map(|name| dress(name)).collect::<Result<Vec<_>, _>>()?;
         let dressed = bodies.meshes.iter().map(|m| dress(&m.material)).collect::<Result<Vec<_>, _>>()?;
+        let wet = still.views.len() > 1 && still.materials.iter().any(|name| Look::of(name).mirrored.is_none());
+        let pools = if wet { Some(map("pools")?) } else { None };
         staging.free();
+        let mirror = if let Some(pools) = pools {
+            let target = Target::new(&mut vram, &mut main, MIRROR[0], MIRROR[1], ColorFormat::Rgba8, Msaa::None, Depth::Transient)?;
+            paint.share("pools", pools);
+            paint.share("mirror", target.texture);
+            Some(target)
+        } else {
+            None
+        };
         let sky = asset("sky.bin")?;
         let word = |n: usize| u32::from_le_bytes(sky[n * 4..n * 4 + 4].try_into().unwrap());
         let (vertices, indices) = sky[12..].split_at((word(0) * word(1)) as usize);
-        let sky = (paint.bundle.material("sky")?, Mesh { vertices: put(&mut vram, vertices)?, indices: put(&mut vram, indices)?, count: word(2) });
-        for (b, stride) in still.blocks.iter().map(|b| (b, paint.bundle.materials[materials[b.material as usize].0].strides[0])) {
+        let sky = ([paint.bundle.material("sky")?, paint.bundle.material("sky.m")?], Mesh { vertices: put(&mut vram, vertices)?, indices: put(&mut vram, indices)?, count: word(2) });
+        for (b, stride) in still.blocks.iter().map(|b| (b, paint.bundle.materials[materials[b.material as usize].programs[0].unwrap()].strides[0])) {
             if b.stride != stride as u32 {
                 return Err("vertices for other programs".into());
             }
         }
-        if bodies.meshes.iter().zip(&dressed).any(|(m, d)| m.stride != paint.bundle.materials[d.0].strides[0] as u32) {
+        if bodies.meshes.iter().zip(&dressed).any(|(m, d)| m.stride != paint.bundle.materials[d.programs[0].unwrap()].strides[0] as u32) {
             return Err("bodies for other programs".into());
         }
 
@@ -117,7 +151,7 @@ impl Scene {
         order.sort_by_key(|&n| std::cmp::Reverse(used[n]));
         let mut slots = Vec::new();
         let mut lists = Vec::new();
-        for _ in 0..SLOTS {
+        for _ in 0..(PLACES + LATE + 1) * if mirror.is_some() { 2 } else { 1 } {
             let memory = main.alloc(still.longest() * 2, 16)?;
             lists.push(memory as *const u8);
             slots.push(std::slice::from_raw_parts_mut(memory.cast::<u16>(), still.longest()));
@@ -158,11 +192,11 @@ impl Scene {
             blocks,
             sky,
             indices: lists,
-            now: None,
-            before: Default::default(),
+            mirror,
+            shown: Default::default(),
+            behind: None,
             last: None,
             speed: [0.; 3],
-            choice: Choice::default(),
             missed: 0,
             paint,
             _patcher: patcher,
@@ -176,51 +210,96 @@ impl Scene {
         // A jump is no speed.
         let step = self.last.replace(eye).map(|last| sub(eye, last)).filter(|d| dt > 0. && length(*d) < 3.);
         self.speed = step.map_or([0.; 3], |d| std::array::from_fn(|k| self.speed[k] + (d[k] / dt - self.speed[k]) * (4. * dt).min(1.)));
-        self.before.rotate_right(1);
-        self.before[0] = self.now.as_ref().map(|(list, _)| list.clone());
+        for shown in &mut self.shown {
+            shown.before.rotate_right(1);
+            shown.before[0] = shown.now.as_ref().map(|(list, _)| list.clone());
+        }
+        let mirrored = shot.mirrored().filter(|_| self.mirror.is_some());
+        let views = 1 + mirrored.is_some() as usize;
         let around = self.still.around(eye, self.speed);
-        let keys: Vec<Key> = around.iter().take(SLOTS - self.before.len() - 1).map(|(row, _)| (*row, 0)).collect();
+        let keys: Vec<Key> = around.iter().take(PLACES).flat_map(|(row, _)| (0..views).map(|view| (*row, view))).collect();
         self.lists.want(&keys)?;
-        let mut fresh = self.lists.get(keys[0]);
-        while wait && fresh.is_none() {
+        while wait && keys[..views].iter().any(|key| self.lists.get(*key).is_none()) {
             std::thread::sleep(std::time::Duration::from_millis(2));
             self.lists.want(&keys)?;
-            fresh = self.lists.get(keys[0]);
         }
-        if let Some(list) = fresh {
-            self.now = Some((list, eye));
-        } else if self.now.as_ref().is_some_and(|(_, at)| length(sub(eye, *at)) > 1.5 * self.still.square()) {
-            self.now = None;
+        for (view, shown) in self.shown.iter_mut().enumerate() {
+            if view >= views {
+                shown.now = None;
+            } else if let Some(list) = self.lists.get(keys[view]) {
+                shown.now = Some((list, eye));
+            } else if shown.now.as_ref().is_some_and(|(_, at)| length(sub(eye, *at)) > 1.5 * self.still.square()) {
+                shown.now = None;
+            }
         }
         let tan = shot.tan(SCREEN[0] / SCREEN[1]);
         let planes = shot.planes(tan);
-        if let Some((list, _)) = &self.now {
-            self.still.pick(list, &planes, eye, &mut self.choice);
+        let [here, below] = &mut self.shown;
+        if let Some((list, _)) = &here.now {
+            self.still.pick(list, &planes, eye, &mut here.choice);
         } else {
             self.missed += 1;
             self.still.stand(&mut self.eye, eye);
-            self.still.choose(&self.eye, &View { planes: &planes, radians: 2. * tan[1] / SCREEN[1], budget: BUDGET, without: &[] }, &mut self.choice);
+            self.still.choose(&self.eye, &View { planes: &planes, radians: 2. * tan[1] / SCREEN[1], budget: BUDGET, without: &[] }, &mut here.choice);
+        }
+        // Until it is known what shows in the mirror, there is none.
+        self.behind = mirrored.filter(|_| below.now.is_some());
+        if let (Some(shot), Some((list, _))) = (&self.behind, &below.now) {
+            self.still.pick(list, &shot.planes(tan), shot.eye, &mut below.choice);
         }
         Ok(())
     }
-    /// Draws what `look` chose, inside a scene of the caller's.
-    pub unsafe fn draw(&mut self, app: &App) -> Result<(), String> {
-        let ctx = g::vita2d_get_context();
-        let [w, h] = SCREEN.map(|n| n * 0.5);
-        g::sceGxmSetViewport(ctx, w, w, h, -h, 0.5, 0.5);
-        g::sceGxmSetFrontPolygonMode(ctx, g::SceGxmPolygonMode_SCE_GXM_POLYGON_MODE_TRIANGLE_FILL);
-        // A sheet that is seen from both sides is there twice.
-        g::sceGxmSetCullMode(ctx, g::SceGxmCullMode_SCE_GXM_CULL_CW);
-        let (p, shot) = (&mut self.paint, &app.shot);
-        let tan = shot.tan(SCREEN[0] / SCREEN[1]);
+    /// What the ground mirrors of what `look` chose: before the caller begins a scene of its own.
+    pub unsafe fn reflect(&mut self, app: &App) -> Result<(), String> {
+        let tan = app.shot.tan(SCREEN[0] / SCREEN[1]);
+        let p = &mut self.paint;
         p.frame();
         for (name, value) in app.params() {
             p.set(name, value);
         }
-        let list = self.now.as_ref().map(|(list, _)| self.indices[list.slot]);
+        for (name, value) in [("screen.invX", 1. / SCREEN[0]), ("screen.invY", 1. / SCREEN[1]), ("lowered.x", 0.), ("lowered.y", app.shot.lowered(tan))] {
+            p.set(name, [value; 4]);
+        }
+        let Some(shot) = self.behind else { return Ok(()) };
+        // Taken for as long as the rest of this is lent out.
+        let Some(mut target) = self.mirror.take() else { return Ok(()) };
+        let ctx = g::vita2d_get_context();
+        let made = target.begin(ctx, 1.).and_then(|()| {
+            let made = self.picture(app, &shot, Pass::Mirror, MIRROR.map(|n| n as f32));
+            target.end(ctx, None);
+            made
+        });
+        self.mirror = Some(target);
+        made
+    }
+    /// Draws what `look` chose, inside a scene of the caller's.
+    pub unsafe fn draw(&mut self, app: &App) -> Result<(), String> {
+        let kind = if self.behind.is_some() { Pass::View } else { Pass::Dry };
+        self.picture(app, &app.shot, kind, SCREEN)?;
+        // What libvita2d expects of the depth.
+        let ctx = g::vita2d_get_context();
+        g::sceGxmSetFrontDepthFunc(ctx, g::SceGxmDepthFunc_SCE_GXM_DEPTH_FUNC_ALWAYS);
+        g::sceGxmSetFrontDepthWriteEnable(ctx, g::SceGxmDepthWriteMode_SCE_GXM_DEPTH_WRITE_DISABLED);
+        Ok(())
+    }
+    unsafe fn picture(&mut self, app: &App, shot: &Shot, kind: Pass, size: [f32; 2]) -> Result<(), String> {
+        use g::*;
+        let ctx = vita2d_get_context();
+        let [w, h] = size.map(|n| n * 0.5);
+        sceGxmSetViewport(ctx, w, w, h, -h, 0.5, 0.5);
+        sceGxmSetFrontPolygonMode(ctx, SceGxmPolygonMode_SCE_GXM_POLYGON_MODE_TRIANGLE_FILL);
+        // A sheet that is seen from both sides is there twice, and a mirror turns everything round. In that backs count too: at
+        // house fronts with nothing behind them.
+        let (whole, faces) = (SceGxmCullMode_SCE_GXM_CULL_NONE, if kind == Pass::Mirror { SceGxmCullMode_SCE_GXM_CULL_NONE } else { SceGxmCullMode_SCE_GXM_CULL_CW });
+        sceGxmSetCullMode(ctx, faces);
+        let (p, tan) = (&mut self.paint, shot.tan(SCREEN[0] / SCREEN[1]));
+        let shown = &self.shown[(kind == Pass::Mirror) as usize];
+        let list = shown.now.as_ref().map(|(list, _)| self.indices[list.slot]);
         let (mut material, mut block) = (None, None);
-        for d in &self.choice.draws {
+        for d in &shown.choice.draws {
             let (b, [vertices, indices]) = (&self.still.blocks[d.block as usize], self.blocks[d.block as usize]);
+            let dress = &self.materials[b.material as usize];
+            let Some(program) = dress.programs[kind as usize] else { continue };
             let mesh = Mesh { vertices, indices: list.unwrap_or(indices).add(d.first as usize * 2), count: d.count };
             // Runs of one block share all but their indices.
             if block == Some(d.block) {
@@ -231,54 +310,53 @@ impl Scene {
             self.unit.put(&mut p.values, [b.unit]);
             self.offset.put(&mut p.values, sub(b.origin, shot.eye));
             self.clip.put(&mut p.values, shot.matrix(tan, b.origin, b.unit));
-            let (program, map) = &self.materials[b.material as usize];
             if material.replace(b.material) != Some(b.material) {
-                p.begin(*program, map.as_ref())?;
+                p.begin(program, dress.map.as_ref())?;
             }
-            p.draw(*program, &mesh)?;
+            p.draw(program, &mesh)?;
         }
-        self.bodies.choose(app, shot.eye, &shot.planes(tan), self.still.radians, &mut self.moving);
-        self.moves(app, |blends| !blends)?;
+        self.bodies.choose(app, shot.eye, &shot.planes(tan), self.still.radians, kind == Pass::Mirror, &mut self.moving);
+        self.moves(app, shot, kind, |blends| !blends)?;
         let p = &mut self.paint;
-        g::sceGxmSetCullMode(ctx, g::SceGxmCullMode_SCE_GXM_CULL_NONE);
+        sceGxmSetCullMode(ctx, whole);
         // The dome sits before the far plane, by more than rounding.
         let mut clip = shot.matrix(tan, shot.eye, 1.);
         for k in 0..4 {
             clip[8 + k] = clip[12 + k] * 0.999;
         }
         self.clip.put(&mut p.values, clip);
-        p.begin(self.sky.0, None)?;
-        p.draw(self.sky.0, &self.sky.1)?;
+        let sky = self.sky.0[(kind == Pass::Mirror) as usize];
+        p.begin(sky, None)?;
+        p.draw(sky, &self.sky.1)?;
         // What lies in the shade of a body, once everything is there.
-        g::sceGxmSetCullMode(ctx, g::SceGxmCullMode_SCE_GXM_CULL_CW);
-        self.moves(app, |blends| blends)?;
-        g::sceGxmSetCullMode(ctx, g::SceGxmCullMode_SCE_GXM_CULL_NONE);
-        // What libvita2d expects of the depth.
-        g::sceGxmSetFrontDepthFunc(ctx, g::SceGxmDepthFunc_SCE_GXM_DEPTH_FUNC_ALWAYS);
-        g::sceGxmSetFrontDepthWriteEnable(ctx, g::SceGxmDepthWriteMode_SCE_GXM_DEPTH_WRITE_DISABLED);
+        sceGxmSetCullMode(ctx, faces);
+        self.moves(app, shot, kind, |blends| blends)?;
+        sceGxmSetCullMode(ctx, whole);
         Ok(())
     }
     /// The meshes of what moves, those that blend or the others.
-    unsafe fn moves(&mut self, app: &App, which: impl Fn(bool) -> bool) -> Result<(), String> {
-        let (p, tan) = (&mut self.paint, app.shot.tan(SCREEN[0] / SCREEN[1]));
+    unsafe fn moves(&mut self, app: &App, shot: &Shot, kind: Pass, which: impl Fn(bool) -> bool) -> Result<(), String> {
+        let (p, tan) = (&mut self.paint, shot.tan(SCREEN[0] / SCREEN[1]));
         for m in &self.moving {
-            let (mesh, node, (program, map)) = (&self.bodies.meshes[m.mesh], &app.nodes[m.node], &self.dressed[m.mesh]);
-            if !which(mesh.blends) {
-                continue;
-            }
-            let shot = app.shot.about(node);
+            let (mesh, node, dress) = (&self.bodies.meshes[m.mesh], &app.nodes[m.node], &self.dressed[m.mesh]);
+            let Some(program) = dress.programs[kind as usize].filter(|_| which(mesh.blends)) else { continue };
+            let shot = shot.about(node);
             self.unit.put(&mut p.values, [mesh.unit]);
             self.offset.put(&mut p.values, sub(mesh.origin, shot.eye));
             self.clip.put(&mut p.values, shot.matrix(tan, mesh.origin, mesh.unit));
             self.node.iter().zip(node.value).for_each(|(slot, value)| slot.put(&mut p.values, value));
-            p.begin(*program, map.as_ref())?;
+            p.begin(program, dress.map.as_ref())?;
             let [vertices, indices] = [mesh.vertices, m.indices].map(|at| self.models.add(at as usize));
-            p.draw(*program, &Mesh { vertices, indices, count: m.count })?;
+            p.draw(program, &Mesh { vertices, indices, count: m.count })?;
         }
         Ok(())
     }
     /// Whether this picture is of a list.
     pub fn listed(&self) -> bool {
-        self.now.is_some()
+        self.shown[0].now.is_some()
+    }
+    /// Triangles in the mirror.
+    pub fn mirrored(&self) -> u32 {
+        self.behind.map_or(0, |_| self.shown[1].choice.triangles)
     }
 }

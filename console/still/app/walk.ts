@@ -14,13 +14,15 @@ host.load('walk.bin', words)
 let read = 0
 const take = (n: number) => words.subarray(read, (read += n))
 const [moments, places, step, speed, ahead, lift, fov, from, to, air, band, square, x0, z0, wide, deep] = take(16) as unknown as number[]
-const inside = take(12), times = take(moments!), haze = take(3 * moments!), zenith = take(3 * moments!), horizon = take(3 * moments!)
+const inside = take(12), times = take(moments!), haze = take(3 * moments!), zenith = take(3 * moments!), horizon = take(3 * moments!), wetness = take(moments!), rain = take(moments!)
 const route = take(3 * places!), ground = take(wide! * deep!)
 /** The eye over the ground of a walk by hand, and metres a second of it. */
 const EYE = 1.65, PACE = 3
+/** Metres from one repeat of the pools on wet ground to the next: materials.ts. */
+const POOL = 12
 
 const text = (s: string) => Uint8Array.from([...s].map((c) => c.charCodeAt(0)))
-const names = ['p_moments', 'p_haze', 'p_zenith', 'p_horizon', 'p_up', 'p_air', 'p_band', 'p_sun']
+const names = ['p_moments', 'p_haze', 'p_zenith', 'p_horizon', 'p_up', 'p_air', 'p_band', 'p_sun', 'p_water', 'p_east', 'p_south']
 host.submit(0, text(names.join('\0') + '\0\0'), 0)
 const view = new Float32Array(40), params = new Float32Array(names.length * 4)
 
@@ -39,7 +41,9 @@ const size = Math.max(0, host.size('movers.bin')), numbers = new Float32Array(si
 if (size) host.load('movers.bin', numbers)
 let told = 0
 const tell = (n: number) => numbers.subarray(told, (told += n))
-const [kinds = 0, squares = 1, ax = 0, az = 0, along0 = 0, across0 = 0, , most = 0] = size ? (tell(8) as unknown as number[]) : []
+const [kinds = 0, squares = 1, ax = 0, az = 0, along0 = 0, across0 = 0, , most = 0, drops = -1, cell = 1, high = 1, fast = 0] = size ? (tell(12) as unknown as number[]) : []
+/** Blocks of rain around the eye, this many each way. */
+const BLOCKS = 4, wet = size > 0 && drops >= 0 ? BLOCKS * BLOCKS : 0
 /** At each moment: what the sun is worth, and where it is in the world. */
 const suns = tell(6 * moments!), movers = tell(8 * kinds)
 const lines: Float32Array[] = []
@@ -47,15 +51,15 @@ let count = 0
 for (let m = 0; m < kinds; m++) { lines.push(tell(3 * movers[8 * m + 6]!)); count += movers[8 * m + 3]! }
 /** For each square and moment: what a white surface sends back that faces +x, -x, +y, -y, +z and -z, each in red, green and
  *  blue, how much of the sun is seen, and how open the sky is. */
-const LIGHT = 20, light = new Uint8Array(kinds ? LIGHT * along0 * across0 * moments! : 0)
-if (kinds) {
-  host.load('air.bin', light)
+const LIGHT = 20, light = new Uint8Array(kinds + wet ? LIGHT * along0 * across0 * moments! : 0)
+if (kinds + wet) {
+  if (light.length) host.load('air.bin', light)
   const names = new Uint8Array(host.size('models.bin'))
   host.load('models.bin', names)
   host.submit(6, names, 0)
 }
 /** Numbers of a node: which model, then its matrix by rows, then the four values of materials.ts, `node0` to `node3`. */
-const NODE = 32, nodes = new Float32Array(NODE * count), got = new Float32Array(LIGHT)
+const NODE = 32, nodes = new Float32Array(NODE * (count + wet)), got = new Float32Array(LIGHT)
 
 /** The ground of a square, or below everything where nobody can stand. */
 const NONE = -1e6
@@ -81,6 +85,7 @@ const along = (metres: number, out: Float32Array) => {
 function gather(x: number, z: number) {
   const u = Math.min(along0 - 1, Math.max(0, (x - ax) / squares - 0.5)), v = Math.min(across0 - 1, Math.max(0, (z - az) / squares - 0.5)), i = Math.floor(u), j = Math.floor(v), s = u - i, t = v - j
   got.fill(0)
+  if (!light.length) return
   for (let m = 0; m < moments!; m++) {
     const now = params[m]!
     if (now <= 0) continue
@@ -146,7 +151,70 @@ function move(time: number) {
       nodes[n + 31] = got[19]!
     }
   }
-  host.submit(4, nodes, count)
+}
+/** Rain falls in blocks that stand where they are in the world, so that one under a roof has none, wherever the eye goes. */
+function fall(time: number, hard: number) {
+  const i0 = Math.round(eye[0]! / cell) - BLOCKS / 2, j0 = Math.round(eye[2]! / cell) - BLOCKS / 2, low = eye[1]! - high / 2
+  const far = time * fast + low, y = low - (far - Math.floor(far / high) * high)
+  for (let k = 0; k < wet; k++) {
+    const n = NODE * (count + k), x = (i0 + (k % BLOCKS)) * cell, z = (j0 + Math.floor(k / BLOCKS)) * cell
+    // What of it has sky above, and how bright it is there.
+    let open = light.length ? 0 : 9, bright = 0
+    if (hard > 0 && light.length) for (let s = 0; s < 9; s++) {
+      gather(x + ((s % 3) + 0.5) * cell / 3, z + (Math.floor(s / 3) + 0.5) * cell / 3)
+      if (got[19]! > 0.2) open += 1
+      for (let c = 0; c < 18; c++) bright += (got[c]! * most) / (9 * 18)
+    }
+    nodes[n] = drops
+    nodes[n + 1] = -1
+    // Nothing of it in the mirror, and none of it at all where there is no more than a corner.
+    nodes[n + 2] = hard > 0 && open > 4 ? 6 : 7
+    for (let a = 0; a < 3; a++) {
+      turn(a === 0 ? 1 : 0, a === 1 ? 1 : 0, a === 2 ? 1 : 0, front, 0)
+      for (let c = 0; c < 3; c++) nodes[n + 4 + 4 * c + a] = front[c]!
+    }
+    turn(x, y, z, front, 0)
+    for (let c = 0; c < 3; c++) {
+      nodes[n + 7 + 4 * c] = front[c]! + inside[9 + c]!
+      // Water shows what is behind it and around it: the sky, and what light there is.
+      nodes[n + 16 + c] = Math.min(1, 0.6 * params[12 + c]! + 0.5 * Math.sqrt(bright) + 0.05)
+    }
+    nodes[n + 19] = 0.6 * hard
+  }
+}
+
+// Wet ground mirrors, and to a renderer that is one plane: the ground before the eye, as even as it can be. Metres to the
+// middle of that, between the places that it is made of, and how many there are each way.
+const BEFORE = 6, APART = 1.5, PLACES = 5
+/** The slopes of the plane along the world's x and z, and its height under the middle. */
+const level = new Float32Array(3)
+let known = false
+/** Lays the plane through the ground before the eye, by least squares; where there is none it stays as it is. */
+function lay(yaw: number, dt: number) {
+  const x = eye[0]! + BEFORE * Math.cos(yaw), z = eye[2]! + BEFORE * Math.sin(yaw), top = eye[1]!
+  let s = 0, sx = 0, sz = 0, sxx = 0, sxz = 0, szz = 0, sy = 0, sxy = 0, szy = 0
+  for (let k = 0; k < PLACES * PLACES; k++) {
+    const u = ((k % PLACES) - (PLACES - 1) / 2) * APART, v = (Math.floor(k / PLACES) - (PLACES - 1) / 2) * APART, h = floor(x + u, z + v)
+    // Not what is a storey up or down from here.
+    if (h === NONE || h > top || h < top - 4) continue
+    const y = h - top
+    s += 1; sx += u; sz += v; sxx += u * u; sxz += u * v; szz += v * v; sy += y; sxy += u * y; szy += v * y
+  }
+  let a = 0, b = 0, c = level[2]! - top
+  if (s > 0) {
+    const mx = sx / s, mz = sz / s, my = sy / s, xx = sxx - s * mx * mx, xz = sxz - s * mx * mz, zz = szz - s * mz * mz, xy = sxy - s * mx * my, zy = szy - s * mz * my, det = xx * zz - xz * xz
+    if (s > 5 && det > 1) { a = (xy * zz - zy * xz) / det; b = (zy * xx - xy * xz) / det }
+    // Steps and kerbs are no slope.
+    a = Math.min(0.12, Math.max(-0.12, a)); b = Math.min(0.12, Math.max(-0.12, b))
+    c = my - a * mx - b * mz
+  }
+  // Under the eye, where it changes least as that turns.
+  const h = top + c - a * (x - eye[0]!) - b * (z - eye[2]!), soon = known ? Math.min(1, dt * 5) : 1
+  if (s === 0 && !known) return
+  known = true
+  level[0]! += (a - level[0]!) * soon
+  level[1]! += (b - level[1]!) * soon
+  level[2]! += (h - level[2]!) * soon
 }
 
 const eye = new Float32Array(3), next = new Float32Array(3), long = places! * step!
@@ -201,8 +269,27 @@ host.frame((dt: number, buttons: number, lx: number, ly: number, rx: number, ry:
   }
   // fov, near, far, detail; no sun that casts shadows; the first pass; no mirror; the scene, 31 ms for a picture; the lens; up.
   view.set([fov!, 0.1, 1200, 1, 0, 1, 0, 0, 1, 1, 1, 1, 0, 1, 0, 0, 1, 0, 31, 0, 0, 0.03, 1, 0, up[0]!, up[1]!, up[2]!, 0], 12)
+  let soaked = 0, hard = 0
+  for (let m = 0; m < moments!; m++) { soaked += params[m]! * wetness[m]!; hard += params[m]! * rain[m]! }
+  if (soaked > 0) lay(yaw, dt)
+  if (soaked > 0.01 && known) {
+    // What points up from the ground, how high the eye is over it, and the plane from the origin of the file.
+    const long = 1 / Math.sqrt(1 + level[0]! * level[0]! + level[1]! * level[1]!)
+    turn(-level[0]! * long, long, -level[1]! * long, params, 32)
+    params[35] = (eye[1]! - level[2]!) * long
+    for (let k = 0; k < 3; k++) view[24 + k] = params[32 + k]!
+    view[27] = params[35]! - (view[9]! * params[32]! + view[10]! * params[33]! + view[11]! * params[34]!)
+    view[29] = 0.5
+    // The pools lie still in the world, and one repeat of them is like another.
+    turn(1 / POOL, 0, 0, params, 36)
+    turn(0, 0, 1 / POOL, params, 40)
+    params[39] = eye[0]! / POOL - Math.floor(eye[0]! / POOL)
+    params[43] = eye[2]! / POOL - Math.floor(eye[2]! / POOL)
+  }
   time += dt
   if (count) move(time)
+  if (wet) fall(time, hard)
+  if (count + wet) host.submit(4, nodes, count + wet)
   host.submit(1, view, 1)
   host.submit(2, params, names.length)
 })

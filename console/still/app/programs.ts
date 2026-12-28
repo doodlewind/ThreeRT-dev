@@ -7,7 +7,7 @@
 //   bun console/still/app/programs.ts qpu <moments> <programs.qpu>         code for VideoCore IV
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { BODIES, bodies, layouts, materials } from "./materials.ts";
+import { BODIES, bodies, layouts, materials, MIRRORED } from "./materials.ts";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 const VC4 = resolve(process.env.THREERT_VC4 ?? [join(ROOT, "../threert-vc4"), join(ROOT, "../../threert-vc4")].find((d) => existsSync(join(d, "compiler/src/tsl.ts"))) ?? "../threert-vc4");
@@ -24,10 +24,13 @@ else {
   if (target === "rsx") {
     const { compileRsx } = await import(join(VC4, "compiler/src/cg.ts"));
     mkdirSync(out, { recursive: true });
-    const programs = made.map((m) => compileRsx(m, m.name === "sky" ? "sky" : m.name in BODIES ? "node" : "part"));
+    const programs = made.map((m) => {
+      const mirrored = m.name.endsWith(MIRRORED), name = mirrored ? m.name.slice(0, -MIRRORED.length) : m.name;
+      return compileRsx(m, name === "sky" ? "sky" : name in BODIES ? "node" : "part", mirrored);
+    });
     for (const p of programs) for (const [kind, text] of [["v", p.vertex], ["f", p.fragment]] as const) writeFileSync(join(out, `${p.name}.${kind}.cg`), text);
     writeFileSync(join(out, "programs.json"), JSON.stringify(programs.map(({ vertex, fragment, ...rest }) => rest), null, 1));
-    for (const p of programs) console.log(`${p.name.padEnd(8)} ${p.stride} bytes a vertex, ${p.cost.vertex} and ${p.cost.fragment} operations, ${p.params.join(" ")}`);
+    for (const p of programs) console.log(`${p.name.padEnd(12)} ${p.stride} bytes a vertex, ${p.cost.vertex} and ${p.cost.fragment} operations, ${p.params.join(" ")}`);
   } else if (target === "sgx") {
     const { compileCg } = await import(join(VC4, "compiler/src/cg.ts"));
     writeFileSync(out, JSON.stringify(made.map((m) => compileCg(m))));
@@ -35,6 +38,6 @@ else {
     const { bundle, compileMaterial } = await import(join(VC4, "compiler/src/material.ts"));
     const programs = made.map((m) => compileMaterial(m, { trials: Number(process.env.TRIALS ?? 300) }));
     writeFileSync(out, bundle(programs));
-    for (const p of programs) console.log(`${p.name.padEnd(8)} fragment ${p.fs.length} (${p.fs.estimate} cycles, ${p.fs.threaded ? 2 : 1} threads, ${p.fs.varyings.length} varyings), vertex ${p.vs.length}, coordinate ${p.cs.length}`);
+    for (const p of programs) console.log(`${p.name.padEnd(12)} fragment ${p.fs.length} (${p.fs.estimate} cycles, ${p.fs.threaded ? 2 : 1} threads, ${p.fs.varyings.length} varyings), vertex ${p.vs.length}, coordinate ${p.cs.length}`);
   } else throw new Error(`no console ${target}`);
 }

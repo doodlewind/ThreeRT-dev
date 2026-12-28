@@ -55,6 +55,8 @@ enum {
   // Behind everything: drawn after what is solid, and what rays find where they
   // hit nothing. They look all around, below the eye too, by its MIRROR program.
   PACK_SKY = 128,
+  // With BLEND: the program has multiplied its colour with its alpha already.
+  PACK_PREMULTIPLIED = 512,
 };
 typedef struct pack_material {
   char name[24];

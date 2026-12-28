@@ -8,7 +8,7 @@ use crate::{App, Node, Reader, Shot, Vec3};
 #[derive(Clone, Debug)]
 pub struct Mesh {
     pub material: String,
-    /// It lies on the ground and darkens that: to be drawn after everything solid, and to hide nothing.
+    /// It darkens or hides a little of what is behind it: to be drawn after everything solid, and to hide nothing whole.
     pub blends: bool,
     pub origin: Vec3,
     /// Metres of a position's step.
@@ -62,7 +62,7 @@ impl Bodies {
             for _ in 0..r.list(4, 1)? {
                 let (material, origin, unit, stride, vertices, count) = (r.text()?, r.vec3()?, r.float()?, r.word()?, r.word()?, r.word()?);
                 let levels = errors.iter().map(|_| Ok([r.word()?, r.word()?])).collect::<Result<_, String>>()?;
-                out.meshes.push(Mesh { blends: matches!(material.as_str(), "glass" | "shade"), material, origin, unit, stride, vertices, count, levels });
+                out.meshes.push(Mesh { blends: matches!(material.as_str(), "glass" | "shade" | "rain"), material, origin, unit, stride, vertices, count, levels });
             }
             out.models.push(Model { name, middle, radius, errors, meshes: [first, out.meshes.len()] });
         }
@@ -76,12 +76,13 @@ impl Bodies {
     }
     /// What of the script's nodes is in front of all `planes`, as fine as an error of `radians` asks for, in the order in which
     /// it is drawn: the solid, the nearest first, then what blends, the farthest first and a body's shade before its panes.
-    pub fn choose(&self, app: &App, eye: Vec3, planes: &[[f32; 4]], radians: f32, out: &mut Vec<Moving>) {
+    /// For a mirror only what is solid.
+    pub fn choose(&self, app: &App, eye: Vec3, planes: &[[f32; 4]], radians: f32, mirror: bool, out: &mut Vec<Moving>) {
         out.clear();
         for (node, n) in app.nodes.iter().enumerate() {
             let Some(model) = app.models.get(n.model).and_then(|name| self.models.iter().find(|m| m.name == *name)) else { continue };
             let at = n.place(model.middle);
-            if n.hidden || planes.iter().any(|p| p[0] * at[0] + p[1] * at[1] + p[2] * at[2] + p[3] < -model.radius) {
+            if n.hidden[mirror as usize] || planes.iter().any(|p| p[0] * at[0] + p[1] * at[1] + p[2] * at[2] + p[3] < -model.radius) {
                 continue;
             }
             let away: Vec3 = std::array::from_fn(|k| at[k] - eye[k]);
@@ -89,7 +90,7 @@ impl Bodies {
             let level = model.errors.iter().rposition(|&e| e <= radians * near).unwrap_or(0);
             for mesh in model.meshes[0]..model.meshes[1] {
                 let [indices, count] = self.meshes[mesh].levels[level];
-                if count > 0 {
+                if count > 0 && !(mirror && self.meshes[mesh].blends) {
                     out.push(Moving { node, mesh, indices, count, near });
                 }
             }

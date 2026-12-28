@@ -27,6 +27,7 @@ mod app;
 mod around;
 mod bodies;
 mod lists;
+mod look;
 mod meter;
 /// The one place that calls C.
 #[allow(unsafe_code)]
@@ -35,6 +36,7 @@ mod stream;
 pub use app::{App, Node, Shot};
 pub use bodies::{Bodies, Mesh, Moving};
 pub use lists::{Key, List, Lists};
+pub use look::Look;
 pub use meter::{Meter, Metering, GLANCE};
 pub use stream::{Memory, Place, Stream};
 

@@ -702,7 +702,7 @@ static void draw_list(list *l, const camera *c, int pass, u32 first, u32 last) {
       if (colour) {
         bool blend = m->flags & (PACK_BLEND | PACK_ADD);
         rsxSetBlendEnable(g, blend);
-        if (blend) rsxSetBlendFunc(g, m->flags & PACK_ADD ? GCM_ONE : GCM_SRC_ALPHA,
+        if (blend) rsxSetBlendFunc(g, m->flags & (PACK_ADD | PACK_PREMULTIPLIED) ? GCM_ONE : GCM_SRC_ALPHA,
                                    m->flags & PACK_ADD ? GCM_ONE : GCM_ONE_MINUS_SRC_ALPHA, GCM_ZERO, GCM_ONE);
         rsxSetDepthWriteEnable(g, m->flags & PACK_NO_DEPTH_WRITE ? GCM_FALSE : GCM_TRUE);
       }
@@ -1152,7 +1152,8 @@ void scene_draw(void) {
   float sun[1][4] = { { view.sun[0], view.sun[1], view.sun[2], view.shadows } };
   set_rows("e_sun", (const float (*)[4])sun, 1);
   set_rows("e_plane", (const float (*)[4])&view.plane, 1);
-  float screen[1][4] = { { 1.0f / (float)wide, 1.0f / (float)high, 0, 0 } };
+  // And where something above the plane is in the mirror's picture: so far down it for a metre up and a metre away.
+  float screen[1][4] = { { 1.0f / (float)wide, 1.0f / (float)high, 0, dot3(view.up, view.plane) / tanf(view.fov * (float)M_PI / 360) } };
   set_rows("e_screen", (const float (*)[4])screen, 1);
   set_rows("e_lens", (const float (*)[4])&view.lens, 1);
   rsxSetZCullControl(g, GCM_ZCULL_LESS, GCM_ZCULL_LONES);

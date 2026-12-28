@@ -6,7 +6,7 @@ film. materials.ts draws them.
     python console/still/app/dress.py pack <share> <app.json> <layouts.json> <out> [bytes of a portion] [what look found]
         also writes walk.bin for the script, sky.bin, and <surface>.raw for each map: its size, the count of its levels and
         their texels, four bytes each; and what moves, if there is anything (bodies.py)
-    python console/still/app/dress.py views <share> <app.json> <views.json> <radians> <half the width at a metre> <height> <triangles>
+    python console/still/app/dress.py views <share> <app.json> <views.json> <radians> <half the width at a metre> <height> <triangles> [in the mirror]
 
 A console with a packer of its own takes `Baked` from here (console/ps3/tools/title.py), and one with maps of its own `cook`
 (console/vita/tools/still.py).
@@ -27,12 +27,14 @@ REPEAT, FULL = 512, 0.5             # materials.ts
 MAP = 512                           # pixels of a map's side
 CLEAR = 0.5                         # a pane that lets more through than this is as good as not there
 FLAT = 0.2                          # surfaces less rough than this show the sky
+DARKER = 0.5                        # what water takes from the colour of ground
 
 
 class Baked(share.Dress):
     def __init__(self, plan, app):
         self.plan, self.app, channels = plan, app, plan["channels"]
         self.worth = self.priced(channels)
+        self.up = np.array(app["inside"]).reshape(4, 4).T[:3, 1]
         self.sky = [i for i, c in enumerate(channels) if c["kind"] == "sky"]
 
     def priced(self, channels):
@@ -76,34 +78,76 @@ class Baked(share.Dress):
     def solid(self, surface):
         return surface["look"]["opacity"] >= CLEAR
 
+    def wets(self, surface):
+        """How much of the moments' wetness it takes."""
+        return self.app["wets"].get(surface["key"], 0) if any(m["wetness"] for m in self.app["moments"]) else 0
+
     def program(self, surface):
+        wet = self.wets(surface) > 0
         if surface["key"] in self.app["maps"]:
-            return "mapped"
+            return "mappedwet" if wet else "mapped"
+        if wet:
+            return "wet"
         return "gloss" if surface["look"]["roughness"] < FLAT else "plain"
 
     def material(self, surface):
         if not self.solid(surface):
             return None
         program = self.program(surface)
-        return f"mapped:{surface['key']}" if program == "mapped" else program
+        return f"{program}:{surface['key']}" if program.startswith("mapped") else program
 
     def columns(self, surface, v, lamps=()):
         look, metal = surface["look"], surface["look"]["metalness"]
         own, open_ = v["color"] * look["color"], (v["light"][:, self.sky].sum(1) * 1.7).clip(0, 1)
-        out = {}
+        out, program = {}, self.program(surface)
+        # Rain gets to what is open to the sky and faces it.
+        soaks = self.wets(surface)
+        takes = soaks * smooth(0.25, 0.6, open_) * smooth(0.6, 0.9, v["normal"] @ self.up) if soaks else None
         for k, now in enumerate(self.app["moments"]):
             light = self.lit(k, v["light"])
             # Metal has no colour of its own but what it mirrors: less than half of what falls on it.
             seen = own * light * (1 - metal + 0.42 * metal) + own * look["emissive"] * (look["intensity"] * now["glow"][surface["key"]])
-            out[f"moment{k}"] = np.column_stack([self.film(seen * now["exposure"]), open_])
-        if self.program(surface) == "gloss":
+            wet = open_
+            if soaks:
+                wet = takes * now["wetness"]
+                seen = seen * (1 - DARKER * wet)[:, None]
+            out[f"moment{k}"] = np.column_stack([self.film(seen * now["exposure"]), wet])
+        if program == "gloss":
             out["facing"] = np.column_stack([v["normal"] * 0.5 + 0.5, np.zeros(len(own))])
-        if self.program(surface) == "mapped":
+        if program.startswith("mapped"):
             # A map repeats, so a block may count from any of its corners.
             uv = v["uv"] - np.rint((v["uv"].min(0) + v["uv"].max(0)) / 2)
             # One that has it more often than there are steps for is so large that nobody sees more than its mean.
             out["uv"] = np.rint(uv * min(REPEAT, 32000 / max(abs(uv).max(), 1e-6)))
         return out
+
+
+def smooth(low, high, x):
+    t = ((x - low) / (high - low)).clip(0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def pools(size):
+    """Where water stands on ground, for POOL metres of it that repeat (materials.ts): in red how deep, spread evenly from none
+    to all, in green and blue the slopes of a film that is not smooth."""
+    chance = np.random.default_rng(7)
+    way = np.fft.fftfreq(size, 1 / size)
+    far = np.hypot(*np.meshgrid(way, way))
+
+    def noise(low, high, fall):
+        some = np.fft.fft2(chance.normal(size=(size, size))) * np.where((far >= low) & (far <= high), far.clip(1) ** -fall, 0)
+        return np.fft.ifft2(some).real
+
+    deep = np.argsort(np.argsort(noise(2, 40, 1.8).ravel())).reshape(size, size) / size**2
+    slopes = [n / n.std() * 0.18 + 0.5 for n in (noise(30, 160, 0.5), noise(30, 160, 0.5))]
+    return np.rint(np.dstack([deep, *slopes]).clip(0, 1) * 255).astype("u1")
+
+
+def pictures(app, materials):
+    """By name, what the programs of these materials sample: maps, and the pools where something gets wet."""
+    maps = sorted({m.partition(":")[2] for m in materials} - {""})
+    out = {key: picture(app, key, MAP) for key in maps}
+    return {**out, "pools": pools(MAP)} if any(m.partition(":")[0].endswith("wet") for m in materials) else out
 
 
 def texels(app, key, size):
@@ -168,7 +212,7 @@ def walk(app, scene, order="<"):
     head = [len(now), len(app["route"]), app["step"], app["speed"], app["ahead"], app["lift"], app["fov"], *app["hours"],
             np.log2(np.e) / app["reach"], app["band"], sight["square"], *sight["from"], *sight["size"]]
     inside = np.array(app["inside"]).reshape(4, 4)[:, :3]
-    parts = [head, inside, [m["at"] for m in now], *([m[name] for m in now] for name in ("haze", "zenith", "horizon")), app["route"], ground(scene)]
+    parts = [head, inside, [m["at"] for m in now], *([m[name] for m in now] for name in ("haze", "zenith", "horizon", "wetness", "rain")), app["route"], ground(scene)]
     return np.concatenate([np.asarray(p, "f4").ravel() for p in parts]).astype(order + "f4").tobytes()
 
 
@@ -191,8 +235,8 @@ def cook(out, scene, baked, layout, portion=None, shown=None, squeeze=lambda lev
     models = bodies.bodies(scene, baked, layout)
     bodies.write(beside / "bodies.bin", models)
     bodies.script(beside, scene, baked, models)
-    for key in sorted({m.partition(":")[2] for m in [*told["materials"], *(mesh.material for m in models for mesh in m.meshes)]} - {""}):
-        made = levels(picture(baked.app, key, MAP))
+    for key, image in pictures(baked.app, [*told["materials"], *(mesh.material for m in models for mesh in m.meshes)]).items():
+        made = levels(image)
         (beside / f"{key}.{ending}").write_bytes(struct.pack("<3I", MAP, MAP, len(made)) + b"".join(squeeze(l) for l in made))
     return told
 
@@ -204,8 +248,12 @@ if __name__ == "__main__":
     if task == "views":
         out, radians, *numbers = rest
         without = [i for i, s in enumerate(scene.plan["surfaces"]) if baked.material(s) is None]
-        Path(out).write_text(json.dumps({"radians": float(radians), "tan": [float(v) for v in numbers[:2]],
-                                         "views": [{"name": "all", "budget": int(numbers[2]), "without": without}]}))
+        views = [{"name": "all", "budget": int(numbers[2]), "without": without}]
+        wet = [i for i, s in enumerate(scene.plan["surfaces"]) if baked.wets(s)]
+        if wet:
+            # What wet ground mirrors, for a smaller picture that nobody sees clearly. It does not mirror itself.
+            views.append({"name": "mirror", "budget": int(numbers[3]) if numbers[3:] else int(numbers[2]) // 4, "without": sorted({*without, *wet}), "mirror": True, "radians": 3 * float(radians)})
+        Path(out).write_text(json.dumps({"radians": float(radians), "tan": [float(v) for v in numbers[:2]], "views": views}))
     elif task == "pack":
         layout, out, *more = rest
         portion, shown = int(more[0]) if more else None, share.Shown(more[1], scene) if more[1:] else None

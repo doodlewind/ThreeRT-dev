@@ -39,6 +39,15 @@ test("an app is asked once for each moment", () => {
   assert.throws(() => declared({ ...app, moments: [...app.moments].reverse() }, plan), /in order/);
   assert.throws(() => declared(app, { ...plan, groups: ["street", "signs"] }), /signs/);
 });
+test("weather is said for each moment, and what gets wet for each surface", () => {
+  // An app that says nothing has none.
+  assert.deepEqual(made.moments.map(({ wetness, rain }) => [wetness, rain]), [[0, 0], [0, 0], [0, 0]]);
+  assert.deepEqual(made.wets, {});
+  const rainy: StillApp = { ...app, moments: app.moments.map((m, i) => ({ ...m, wetness: i / 2, rain: i === 2 ? 0.7 : 0 })), wets: (key) => (key === "sign" ? 0.8 : 0) }, told = declared(rainy, plan);
+  assert.deepEqual(told.moments.map(({ wetness, rain }) => [wetness, rain]), [[0, 0], [0.5, 0], [1, 0.7]]);
+  assert.deepEqual(told.wets, { sign: 0.8 });
+  assert.throws(() => declared({ ...app, moments: app.moments.map((m) => ({ ...m, rain: 3 })) }, plan), /rain of 3 at 8/);
+});
 
 /** Runs the script that all consoles compile, on a host of this test's. */
 async function walk(files: Record<string, Float32Array | Uint8Array>) {
@@ -60,20 +69,21 @@ async function walk(files: Record<string, Float32Array | Uint8Array>) {
 const made = declared(app, plan), wide = 8, deep = 8;
 /** A place of the world along the axes of the file. */
 const at = (p: number[]) => [0, 1, 2].map((k) => made.inside[k]! * p[0]! + made.inside[k + 4]! * p[1]! + made.inside[k + 8]! * p[2]! + made.inside[k + 12]!);
-/** The numbers of walk.bin, as dress.py writes them. */
-function numbers() {
-  const now = made.moments, ground = Array.from({ length: wide * deep }, (_, i) => (i % wide > 6 ? -1e6 : 0.5));
+/** The numbers of walk.bin, as dress.py writes them. `weather`: how wet it is at each moment, then how hard it rains. */
+function numbers(weather = [0, 0, 0, 0, 0, 0], high = (_x: number, _z: number) => 0.5) {
+  const now = made.moments, ground = Array.from({ length: wide * deep }, (_, i) => (i % wide > 6 ? -1e6 : high(-3 + 2 * ((i % wide) + 0.5), -3 + 2 * (Math.floor(i / wide) + 0.5))));
   return Float32Array.from([
     now.length, made.route.length, made.step, made.speed, made.ahead, made.lift, made.fov, ...made.hours, Math.log2(Math.E) / made.reach, made.band, 2, -3, -3, wide, deep,
-    ...[0, 1, 2, 3].flatMap((c) => made.inside.slice(4 * c, 4 * c + 3)), ...now.map((m) => m.at), ...now.flatMap((m) => m.haze), ...now.flatMap((m) => m.zenith), ...now.flatMap((m) => m.horizon), ...made.route.flat(), ...ground,
+    ...[0, 1, 2, 3].flatMap((c) => made.inside.slice(4 * c, 4 * c + 3)), ...now.map((m) => m.at), ...now.flatMap((m) => m.haze), ...now.flatMap((m) => m.zenith), ...now.flatMap((m) => m.horizon), ...weather, ...made.route.flat(), ...ground,
   ]);
 }
 test("the walk follows its route, and a stick takes over", async () => {
   const { sent, frame } = await walk({ "walk.bin": numbers() }), view = () => sent.get(1) as Float32Array, params = () => sent.get(2) as Float32Array;
-  assert.equal(new TextDecoder().decode(sent.get(0)!), "p_moments\0p_haze\0p_zenith\0p_horizon\0p_up\0p_air\0p_band\0p_sun\0\0");
+  assert.equal(new TextDecoder().decode(sent.get(0)!), "p_moments\0p_haze\0p_zenith\0p_horizon\0p_up\0p_air\0p_band\0p_sun\0p_water\0p_east\0p_south\0\0");
   frame(0, 0, 0, 0, 0, 0);
   at(made.route[0]!).forEach((v, k) => assert.ok(Math.abs(v - view()[9 + k]!) < 1e-3, "it starts on the route"));
   assert.equal(view().length, 40);
+  assert.equal(view()[29], 0, "dry ground mirrors nothing");
   assert.deepEqual([...params().subarray(0, 4)], [1, 0, 0, 0]);
   // The scene's own axes: the world's y is its z.
   assert.deepEqual([...params().subarray(16, 19)].map((v) => Math.abs(Math.round(v))), [0, 0, 1]);
@@ -97,7 +107,7 @@ test("what moves goes along its line, in the light of where it is", async () => 
   // the west and of 1 in the east, and the sun only there: it comes from +x.
   const line = Array.from({ length: 21 }, (_, i) => [2 * i, 0, 4]), most = 2;
   const movers = Float32Array.from([
-    2, 20, 0, 0, 2, 1, 0, most,
+    2, 20, 0, 0, 2, 1, 0, most, -1, 5, 8, 9,
     ...app.moments.flatMap(() => [3, 2, 1, 1, 0, 0]),
     0, 1, 0, 2, 4, 2, line.length, 1, 1, 3, 1.5, 1, 0, 1, 2, 1,
     ...line.flat(), 10, 0, 0, 10, 0, 1,
@@ -132,4 +142,57 @@ test("what moves goes along its line, in the light of where it is", async () => 
   for (let i = 0; i < 40; i++) { frame(0.05, 0, 0, 0, 0, 0); seen.add(node(2)[0]!); }
   assert.deepEqual([...seen].sort(), [1, 2, 3]);
   near((sent.get(2) as Float32Array).subarray(28, 31), [3, 2, 1], "the sun's own light");
+});
+/** What `rows` of a node, or a plane, make of a place of the file. */
+const over = (n: ArrayLike<number>, p: number[]) => n[0]! * p[0]! + n[1]! * p[1]! + n[2]! * p[2]! + n[3]!;
+test("wet ground mirrors in the plane that it has before the eye", async () => {
+  // It rises by 5 cm a metre along x, and is wet at the second moment alone.
+  const { sent, frame } = await walk({ "walk.bin": numbers([0, 1, 0, 0, 0, 0], (x) => 0.05 * x) }), view = () => sent.get(1) as Float32Array, params = () => sent.get(2) as Float32Array;
+  frame(0, 0, 0, 0, 0, 0);
+  assert.equal(view()[29], 0, "the first moment is dry");
+  const round = (made.route.length * made.step) / made.speed;
+  for (let i = 0; i < 40; i++) frame(round / 200, 0, 0, 0, 0, 0);
+  assert.ok(view()[29]! > 0);
+  const plane = view().subarray(24, 28), eye = [...view().subarray(9, 12)];
+  assert.ok(Math.abs(Math.hypot(plane[0]!, plane[1]!, plane[2]!) - 1) < 1e-5);
+  // The ground is on it, and what is a metre higher is a metre above.
+  for (const [x, z] of [[1, 1], [6, 3], [8, 7]]) {
+    assert.ok(Math.abs(over(plane, at([x!, 0.05 * x!, z!]))) < 0.02, `${x} ${z}: ${over(plane, at([x!, 0.05 * x!, z!]))}`);
+    assert.ok(Math.abs(over(plane, at([x!, 0.05 * x! + 1, z!])) - 1) < 0.02);
+  }
+  // The materials count from the eye.
+  const water = params().subarray(32, 36);
+  assert.ok(Math.abs(water[3]! - over(plane, eye)) < 1e-4);
+  // A repeat of the pools is 12 m, and they stay where they are in the world.
+  const [east, south] = [params().slice(36, 40), params().slice(40, 44)], uv = (p: number[]) => [east, south].map((n) => over(n, p.map((v, k) => v - view()[9 + k]!)));
+  const here = uv(at([3, 0, 4])), there = uv(at([15, 0, 4]));
+  assert.ok(Math.abs(there[0]! - here[0]! - 1) < 1e-4 && Math.abs(there[1]! - here[1]!) < 1e-4);
+  frame(round / 200, 0, 0, 0, 0, 0);
+  const east2 = params().slice(36, 40), later = over(east2, at([3, 0, 4]).map((v, k) => v - view()[9 + k]!));
+  assert.ok(Math.abs(later - here[0]! - Math.round(later - here[0]!)) < 1e-4);
+});
+test("rain falls around the eye, and not under a roof", async () => {
+  // Sky over the west of x = 20 alone, in squares of 20 m; model 0 is the rain, in blocks of 5 m that repeat every 8.
+  const root = (v: number) => Math.round(255 * Math.sqrt(v)), square = (sky: number) => [...Array(18).fill(root(0.5)), 0, root(sky)];
+  const files = { "movers.bin": Float32Array.from([0, 20, -20, -20, 4, 2, 3, 1, 0, 5, 8, 9, ...app.moments.flatMap(() => [0, 0, 0, 0, 1, 0])]), "models.bin": new TextEncoder().encode("rain\0\0") };
+  const over = (sky: number[]) => Uint8Array.from([0, 1].flatMap(() => sky.flatMap((s) => app.moments.flatMap(() => square(s)))));
+  const { sent, frame } = await walk({ "walk.bin": numbers([0, 0, 0, 0.5, 0.5, 0.5]), ...files, "air.bin": over([1, 1, 0, 0]) });
+  const nodes = () => Array.from({ length: 16 }, (_, n) => (sent.get(4) as Float32Array).slice(32 * n, 32 * n + 32));
+  /** Where a node is in the world: the file has the world's z as its y, turned round (`plan.world`). */
+  const place = (n: Float32Array) => { const p = [n[7]!, n[11]!, n[15]!], o = at([0, 0, 0]); return [0, 1, 2].map((a) => { const e = at([0, 1, 2].map((k) => +(k === a))); return [0, 1, 2].reduce((s, k) => s + (p[k]! - o[k]!) * (e[k]! - o[k]!), 0); }); };
+  frame(0, 0, 0, 0, 0, 0);
+  const first = nodes().map(place), eye = made.route[0]!;
+  // Sixteen blocks on even places of the world around the eye, from below it to above.
+  assert.equal(new Set(first.map(([x, , z]) => `${Math.round(x!)},${Math.round(z!)}`)).size, 16);
+  for (const [x, y, z] of first) {
+    assert.ok(Math.abs(x! / 5 - Math.round(x! / 5)) < 1e-4 && Math.abs(z! / 5 - Math.round(z! / 5)) < 1e-4);
+    assert.ok(y! <= eye[1]! - 4 + 1e-3 && y! + 16 >= eye[1]! + 4 - 1e-3, `${y}`);
+  }
+  // Those with no sky above are hidden, and none is in the mirror.
+  nodes().forEach((n, k) => assert.equal(n[2], first[k]![0]! + 2.5 < 10 ? 6 : 7, `${first[k]}`));
+  assert.ok(nodes()[0]![19]! > 0.2);
+  // It falls: nine metres a second, and begins again after eight.
+  frame(0.1, 0, 0, 0, 0, 0);
+  const fell = (first[0]![1]! - place(nodes()[0]!)[1]! + 8) % 8;
+  assert.ok(Math.abs(fell - 0.9) < 0.05, `${fell}`);
 });

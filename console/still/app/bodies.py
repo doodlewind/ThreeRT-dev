@@ -19,6 +19,10 @@ GLOW, TURN = 16, 4096               # materials.ts
 MIRROR = 0.6                        # a surface this rough shows nothing of the sky
 LIFT = 0.02                         # metres that the shade lies over the ground
 FACES = 6                           # packages/three/src/prepare/file.ts
+FALL = (0.09, -1, 0.05)             # materials.ts: which way rain falls
+CELL, HIGH = 5, 8                   # metres of a block of it: from side to side, and from one repeat to the next
+BLOCKS = 4                          # each way around the eye: walk.ts
+DROPS, STREAK, FAST = 150, 0.4, 9  # how many in that, how long one is, and metres a second
 
 
 class Mesh(NamedTuple):
@@ -107,7 +111,28 @@ def painted(scene, baked, body, part):
 
 
 def blends(material):
-    return material in ("glass", "shade")
+    return material in ("glass", "shade", "rain")
+
+
+def rains(app):
+    return any(m["rain"] for m in app["moments"])
+
+
+def rain(layout, order):
+    """A block of rain, twice as high as it takes to repeat, for the script to let it fall: for each streak its two ends, each
+    twice. materials.ts gives it a width."""
+    chance = np.random.default_rng(3)
+    at = np.tile(chance.random((DROPS, 3)) * [CELL, HIGH, CELL], (2, 1))
+    at[DROPS:, 1] += HIGH
+    bright, long = np.tile(chance.uniform(0.5, 1, DROPS), 2), np.tile(chance.uniform(0.6, 1, DROPS), 2) * STREAK
+    p = (at[:, None] + np.array(FALL) * (long[:, None, None] * np.array([0, 0, 1, 1])[:, None])).reshape(-1, 3)
+    n = len(at)
+    streak = np.column_stack([np.tile([0, 1, 0, 1], n), np.tile([0, 0, 1, 1], n), np.repeat(bright, 4), np.zeros(4 * n)])
+    t = (np.arange(n)[:, None, None] * 4 + np.array([[0, 2, 1], [1, 2, 3]])).reshape(-1, 3)
+    q, unit, origin = share.places(p)
+    raw = pack.vertices(layout, dict(position=q, streak=streak), len(p), order)
+    low, high = p.min(0), p.max(0)
+    return Model("rain", (low + high) / 2, float(np.linalg.norm(high - low) / 2), [0.0], [Mesh("rain", unit, origin, raw.tobytes(), raw.shape[1], len(p), [t.ravel().astype("u4")])])
 
 
 def bodies(scene, baked, layouts, order="<"):
@@ -129,7 +154,7 @@ def bodies(scene, baked, layouts, order="<"):
         low, high = np.array(body["box"][:3]), np.array(body["box"][3:])
         for pose, meshes in enumerate(zip(*shapes)):
             out.append(Model(f"{number}.{pose}", (low + high) / 2, float(np.linalg.norm(high - low) / 2), body["levels"], list(meshes)))
-    return out
+    return [*out, rain(layouts["rain"], order)] if rains(baked.app) else out
 
 
 def shape(scene, baked, body, material, parts, layouts, order):
@@ -255,14 +280,17 @@ def script(out, scene, baked, models, order="<"):
     light over the ground, bytes that are the roots of shares of `most`. They are there for a scene in which nothing moves too:
     a console may still have those of another."""
     app, plan, names = baked.app, scene.plan, [m.name for m in models]
-    if not app.get("movers"):
-        (out / "movers.bin").write_bytes(bytes(32))
+    air, moments = plan.get("air"), app["moments"]
+    if not names or not (app.get("movers") or rains(app)):
+        (out / "movers.bin").write_bytes(bytes(48))
         return
-    air, moments = plan["air"], app["moments"]
-    got = light(scene, baked)
-    most = max(float(got[..., :18].max()), 1e-6)
-    share_ = np.concatenate([got[..., :18] / most, got[..., 18:]], -1)
-    (out / "air.bin").write_bytes(np.rint(np.sqrt(share_.clip(0, 1)) * 255).astype("u1").tobytes())
+    most, squares = 0, [1, 0, 0, 0, 0]
+    # Where a scene knows nothing of the air there is sky over everything, and only rain could move in that.
+    if air:
+        got, squares = light(scene, baked), [air["square"], *air["from"], *air["size"]]
+        most = max(float(got[..., :18].max()), 1e-6)
+        share_ = np.concatenate([got[..., :18] / most, got[..., 18:]], -1)
+        (out / "air.bin").write_bytes(np.rint(np.sqrt(share_.clip(0, 1)) * 255).astype("u1").tobytes())
     (out / "models.bin").write_bytes(b"\0".join(n.encode() for n in names) + b"\0\0")
     records, lines = [], []
     of = {b["name"]: (n, b) for n, b in enumerate(plan.get("bodies", []))}
@@ -273,7 +301,8 @@ def script(out, scene, baked, models, order="<"):
         first = names.index(f"{number}.0")
         records += [first, body["poses"], body["seconds"], m["count"], m["speed"], m["step"], len(m["route"]), m["open"]]
         lines += m["route"]
-    head = [len(app["movers"]), air["square"], *air["from"], *air["size"], len(moments), most]
+    # Rain is a node like others, but the script says where: around the eye, where the sky is open.
+    head = [len(app["movers"]), *squares, len(moments), most, names.index("rain") if rains(app) else -1, CELL, HIGH, FAST]
     suns = [[*(np.array(now["sun"]) * now["exposure"]), *towards(plan["suns"], now["at"])] for now in moments]
     parts = [head, suns, records, lines]
     (out / "movers.bin").write_bytes(np.concatenate([np.asarray(p, "f4").ravel() for p in parts]).astype(order + "f4").tobytes())

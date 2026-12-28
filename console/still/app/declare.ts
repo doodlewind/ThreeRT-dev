@@ -12,8 +12,9 @@ import { CatmullRomCurve3, Matrix4, Vector3, type Color } from "three/webgpu";
 import type { Plan } from "../../../packages/three/src/prepare/file.ts";
 import { FILM, filmed, type Moment } from "../../../packages/three/src/prepare/still-light.ts";
 
-/** What everything is worth at one time: the browser's `Moment`, where the sun is, and how far the eye is open. */
-export type Instant = Moment & { exposure: number };
+/** What everything is worth at one time: the browser's `Moment`, where the sun is, and how far the eye is open. `wetness` and
+ *  `rain` are the scene's weather, 0 to 1 as everywhere in ThreeRT: how much water lies where rain gets to, and how much falls. */
+export type Instant = Moment & { exposure: number; wetness?: number; rain?: number };
 export interface StillApp {
   /** The times that a vertex knows its look at, two to four, in order. Others are between two of them. */
   moments: Instant[];
@@ -27,6 +28,9 @@ export interface StillApp {
   /** The picture of a surface's `map`, and what its linear colours are multiplied by. The surface's own colour times that is
    *  what one sees: in what stands still they are one on average. Paths count from the app's file. */
   map?(surface: string): { file: string; scale: number } | undefined;
+  /** Ground that gets wet where there is sky over it: it darkens then, and mirrors what is above it. How much of the moment's
+   *  `wetness` it takes, 0 to 1. Without this nothing does. */
+  wets?(surface: string): number;
   /** Where the camera goes by itself: places of the eye in the world, y up, joined to a smooth closed line. */
   route: readonly (readonly [number, number, number])[];
   /** Metres a second; how far ahead it looks, and how much higher than the line; degrees from top to bottom. */
@@ -51,6 +55,7 @@ const three = ({ r, g, b }: Color) => [r, g, b], short = (v: number) => Number(v
 
 /** All that a packer has to know, in plain numbers. */
 export function declared(app: StillApp, plan: Pick<Plan, "surfaces" | "world" | "sky" | "groups" | "bodies">) {
+  const weather = (what: "wetness" | "rain", now: Instant) => { const v = now[what] ?? 0; if (!(v >= 0 && v <= 1)) throw new Error(`${what} of ${v} at ${now.at}: it is 0 to 1`); return v; };
   const { moments, reach, route, speed, hours, ahead = 7, lift = 0.75, fov = 49 } = app;
   if (moments.length < 1 || moments.length > 4 || moments.some((m, i) => i && !(m.at > moments[i - 1]!.at))) throw new Error("one to four moments, in order");
   const colours = moments.map((now) => (way: Vector3) => filmed(three(app.sky(way, now)).map((v) => v * now.exposure)));
@@ -81,7 +86,7 @@ export function declared(app: StillApp, plan: Pick<Plan, "surfaces" | "world" | 
     moments: moments.map((now, i) => {
       for (const [names, given] of [[plan.sky, now.sky], [plan.groups, now.lamps ?? {}]] as const) for (const name of names) if (!given[name]) throw new Error(`nothing is said of ${name} at ${now.at}`);
       return {
-        at: now.at, exposure: now.exposure, sun: three(now.sun), sky: Object.fromEntries(plan.sky.map((name) => [name, three(now.sky[name]!)])), lamps: Object.fromEntries(plan.groups.map((name) => [name, three(now.lamps![name]!)])),
+        at: now.at, exposure: now.exposure, wetness: weather("wetness", now), rain: weather("rain", now), sun: three(now.sun), sky: Object.fromEntries(plan.sky.map((name) => [name, three(now.sky[name]!)])), lamps: Object.fromEntries(plan.groups.map((name) => [name, three(now.lamps![name]!)])),
         haze: filmed(three(app.haze(now)).map((v) => v * now.exposure)), ...fits.ends[i]!,
         glow: Object.fromEntries(keys.map((key) => [key, app.glow?.(key, now) ?? 1])),
       };
@@ -95,6 +100,7 @@ export function declared(app: StillApp, plan: Pick<Plan, "surfaces" | "world" | 
       })),
     },
     maps: Object.fromEntries(keys.flatMap((key) => { const map = app.map?.(key); return map ? [[key, { ...map, flipY: looks.get(key)?.flipY ?? true }]] : []; })),
+    wets: Object.fromEntries(plan.surfaces.flatMap(({ key }) => { const share = Math.min(1, app.wets?.(key) ?? 0); return share > 0 ? [[key, share]] : []; })),
     ...path(route, true),
     movers: (app.movers ?? []).map(({ body, route, speed, count = 1, open = false }) => {
       if (!plan.bodies?.some(({ name }) => name === body)) throw new Error(`the scene has no body ${body}`);

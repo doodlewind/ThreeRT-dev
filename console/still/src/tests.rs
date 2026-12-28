@@ -427,7 +427,7 @@ const TURNED: [[f32; 4]; 3] = [[0.0, 0.0, 1.0, 10.0], [0.0, 1.0, 0.0, 0.0], [-1.
 fn moving(place: f32, hidden: bool) -> App {
     let mut app = App::default();
     app.models = vec!["0.0".into()];
-    app.nodes = vec![Node { model: 0, hidden, matrix: TURNED, value: [[0.0; 4]; 4] }];
+    app.nodes = vec![Node { model: 0, hidden: [hidden; 2], matrix: TURNED, value: [[0.0; 4]; 4] }];
     app.nodes[0].matrix[0][3] = place;
     app
 }
@@ -439,17 +439,17 @@ fn a_body_has_the_level_that_its_distance_asks_for() {
     let mut out = Vec::new();
     // 5 cm are 1/1000 of 50 m, from the nearest of it: its radius is 2.
     for (place, count) in [(10.0, 6), (51.0, 6), (53.0, 3), (900.0, 3)] {
-        bodies.choose(&moving(place, false), [0.0, 1.0, 0.0], &[], 0.001, &mut out);
+        bodies.choose(&moving(place, false), [0.0, 1.0, 0.0], &[], 0.001, false, &mut out);
         assert_eq!(out.iter().map(|m| (m.mesh, m.count)).collect::<Vec<_>>(), [(0, count), (1, 3)], "at {place}");
         assert!((out[0].near - (place - 2.0)).abs() < 1e-3);
     }
     // Behind a plane that only x beyond 5 is before.
     let planes = [[1.0, 0.0, 0.0, -5.0]];
-    bodies.choose(&moving(2.9, false), [0.0; 3], &planes, 0.001, &mut out);
+    bodies.choose(&moving(2.9, false), [0.0; 3], &planes, 0.001, false, &mut out);
     assert!(out.is_empty());
-    bodies.choose(&moving(3.1, false), [0.0; 3], &planes, 0.001, &mut out);
+    bodies.choose(&moving(3.1, false), [0.0; 3], &planes, 0.001, false, &mut out);
     assert_eq!(out.len(), 2);
-    bodies.choose(&moving(10.0, true), [0.0; 3], &[], 0.001, &mut out);
+    bodies.choose(&moving(10.0, true), [0.0; 3], &[], 0.001, false, &mut out);
     assert!(out.is_empty());
 }
 #[test]
@@ -457,19 +457,68 @@ fn what_blends_comes_last_and_from_the_back() {
     let bytes = body();
     let (bodies, mut app, mut out) = (Bodies::read(&bytes).unwrap().0, moving(20.0, false), Vec::new());
     app.nodes.push(moving(10.0, false).nodes[0]);
-    bodies.choose(&app, [0.0; 3], &[], 0.001, &mut out);
+    bodies.choose(&app, [0.0; 3], &[], 0.001, false, &mut out);
     assert_eq!(out.iter().map(|m| (m.node, m.mesh)).collect::<Vec<_>>(), [(1, 0), (0, 0), (0, 1), (1, 1)]);
 }
 #[test]
 fn a_camera_goes_round_a_body_as_that_turns_before_it() {
     let node = moving(10.0, false).nodes[0];
-    let shot = Shot { right: [0.6, 0.0, 0.8], up: [0.0, 1.0, 0.0], forward: [0.8, 0.0, -0.6], eye: [1.0, 1.6, -3.0], fov: 50.0, near: 0.1, far: 100.0 };
+    let shot = Shot { right: [0.6, 0.0, 0.8], up: [0.0, 1.0, 0.0], forward: [0.8, 0.0, -0.6], eye: [1.0, 1.6, -3.0], fov: 50.0, near: 0.1, far: 100.0, ..Default::default() };
     let tan = shot.tan(1.6);
     let clip = |m: [f32; 16], p: Vec3| -> [f32; 4] { std::array::from_fn(|r| m[4 * r] * p[0] + m[4 * r + 1] * p[1] + m[4 * r + 2] * p[2] + m[4 * r + 3]) };
     for p in [[0.0, 0.0, 0.0], [1.0, 0.5, -2.0], [-0.3, 1.7, 0.4]] {
         let (own, there) = (clip(shot.about(&node).matrix(tan, [0.0; 3], 1.0), p), clip(shot.matrix(tan, [0.0; 3], 1.0), node.place(p)));
         own.iter().zip(there).for_each(|(a, b)| assert!((a - b).abs() < 1e-4, "{own:?} {there:?}"));
     }
+}
+#[test]
+fn a_mirror_shows_what_is_above_it_where_it_stands() {
+    // Ground that rises towards +x, 0.4 below the origin.
+    let n = 1.0f32 / (1.0f32 + 0.01).sqrt();
+    let plane = [-0.1 * n, n, 0.0, 0.4 * n];
+    let shot = Shot { right: [0.6, 0.0, 0.8], up: [0.0, 1.0, 0.0], forward: [0.8, 0.0, -0.6], eye: [1.0, 1.6, -3.0], fov: 50.0, near: 0.1, far: 100.0, plane, mirror: true };
+    let (tan, there) = (shot.tan(1.6), shot.mirrored().unwrap());
+    let seen = |s: &Shot, p: Vec3| {
+        let m = s.matrix(tan, [0.0; 3], 1.0);
+        let r: [f32; 4] = std::array::from_fn(|r| m[4 * r] * p[0] + m[4 * r + 1] * p[1] + m[4 * r + 2] * p[2] + m[4 * r + 3]);
+        [r[0] / r[3], r[1] / r[3]]
+    };
+    let on = |x: f32, z: f32, above: f32| [x - 0.1 * n * above, 0.1 * x - 0.4 + n * above, z];
+    // What touches it is at one place in both pictures, and what is above it as far below it.
+    for (x, z) in [(6.0, -8.0), (9.0, -7.0), (30.0, -20.0)] {
+        let ([a, b], [c, d], [e, f]) = (seen(&shot, on(x, z, 0.0)), seen(&there, on(x, z, 0.0)), seen(&there, on(x, z, 2.0)));
+        assert!((a - c).abs() < 1e-4 && (b - d).abs() < 1e-4, "{a} {b}, {c} {d}");
+        let [g, h] = seen(&shot, on(x, z, -2.0));
+        assert!((e - g).abs() < 1e-4 && (f - h).abs() < 1e-4, "{e} {f}, {g} {h}");
+        // Ground that is a little higher than the plane: what stands on it is `lowered` so much, in the picture's height.
+        let (high, want) = (0.05, seen(&shot, on(x, z, 0.05))[1] - seen(&there, on(x, z, 0.05))[1]);
+        let p = on(x, z, high);
+        let far = (0..3).map(|k| (p[k] - shot.eye[k]).powi(2)).sum::<f32>().sqrt();
+        assert!((want * 0.5 / (shot.lowered(tan) * high / far) - 1.0).abs() < 0.15, "{want}");
+    }
+    // From below there is nothing to see in it, nor where nothing mirrors.
+    assert!(Shot { eye: [1.0, -1.0, 0.0], ..shot }.mirrored().is_none() && Shot { mirror: false, ..shot }.mirrored().is_none());
+}
+#[test]
+fn a_mirror_has_no_panes_and_nothing_that_hides_from_it() {
+    let bytes = body();
+    let (bodies, mut app, mut out) = (Bodies::read(&bytes).unwrap().0, moving(20.0, false), Vec::new());
+    bodies.choose(&app, [0.0; 3], &[], 0.001, true, &mut out);
+    assert_eq!(out.iter().map(|m| m.mesh).collect::<Vec<_>>(), [0]);
+    app.nodes[0].hidden = [false, true];
+    bodies.choose(&app, [0.0; 3], &[], 0.001, true, &mut out);
+    assert!(out.is_empty());
+    bodies.choose(&app, [0.0; 3], &[], 0.001, false, &mut out);
+    assert_eq!(out.len(), 2);
+}
+#[test]
+fn a_material_says_which_programs_draw_it() {
+    let look = |name| { let l = Look::of(name); (l.view, l.dry, l.mirrored, l.map) };
+    assert_eq!(look("plain"), ("plain", "plain", Some("plain.m".to_string()), None));
+    assert_eq!(look("mapped:wall"), ("mapped", "mapped", Some("mapped.m".to_string()), Some("wall")));
+    assert_eq!(look("wet"), ("wet", "plain", None, None));
+    assert_eq!(look("mappedwet:road"), ("mappedwet", "mapped", None, Some("road")));
+    assert_eq!(look("rain"), ("rain", "rain", None, None));
 }
 #[test]
 fn bodies_that_lead_nowhere_are_refused() {

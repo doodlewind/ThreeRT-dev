@@ -25,15 +25,37 @@ import dress  # noqa: E402
 
 MODELS, NODES = 64, 96              # native/scene.h
 MOST = 90000                        # indices of a draw that no SPU has had: the room for its commands in scene.c
+# How a program's colour goes with what is there.
+BLENDS = {"none": [], "premultiplied": ["blend", "premultiplied"], "add": ["add"]}
 KINDS = {"i16": "s16", "i16n": "s16n", "u8n": "u8n", "u8": "u8", "f16": "f16", "f32": "f32"}
 
 
-def picture(pack, app, key):
-    levels = [l for l in sp.mips(dress.picture(app, key, dress.MAP).astype("f4")) if min(l.shape[:2]) >= 4]
+def pictures(pack, app, names):
+    """What the programs of these materials sample, if it is not there yet."""
+    for key, image in dress.pictures(app, names).items():
+        if key not in pack.texture_ids:
+            picture(pack, key, image)
+
+
+def picture(pack, key, image):
+    levels = [l for l in sp.mips(image.astype("f4")) if min(l.shape[:2]) >= 4]
     pack.texture(key, b"".join(dress.dxt1(np.rint(l).astype("u1")) for l in levels), dress.MAP, dress.MAP, sp.DXT1, len(levels), aniso=4)
 
 
-def moving(pack, app, models, radians):
+def material(pack, name, programs, how, flags):
+    """One by its name (console/still/app/dress.py): "mapped:wall" is the program `mapped` with the map of `wall`. Its texture units
+    are in the program's order. While nothing mirrors, wet ground is drawn as if it were dry."""
+    program, _, key = name.partition(":")
+    passes, dry = {"forward": (program, program), **how}, {"wet": "plain", "mappedwet": "mapped"}.get(program)
+    if dry:
+        passes["matte"] = (dry, dry)
+    elif f"{program}.m" in programs:
+        passes["mirror"] = (f"{program}.m", f"{program}.m")
+    units = {unit: key if name == "map" else name for unit, name in enumerate(programs[program]["samplers"])}
+    return pack.material(name[-23:], program, passes, units, flags)
+
+
+def moving(pack, app, models, programs, radians):
     """What moves (console/still/app/bodies.py), for nodes of the script's."""
     def levels(mesh, errors, radius):
         # A level is for what begins at 0, 4, 8, 16 metres from the origin: the coarsest that is good enough for the nearest of it.
@@ -47,14 +69,14 @@ def moving(pack, app, models, radians):
             yield known[id(some)]
 
     known = {}
-    materials = {}
-    for name in sorted({mesh.material for m in models for mesh in m.meshes}):
-        program, _, key = name.partition(":")
-        if key and key not in pack.texture_ids:
-            picture(pack, app, key)
+    materials, names = {}, sorted({mesh.material for m in models for mesh in m.meshes})
+    pictures(pack, app, names)
+    for name in names:
+        program = name.partition(":")[0]
         # What blends comes last and leaves the depth as it is. A shade lies on the ground.
-        how = [{}, ["blend", "no_depth_write", "no_shadow", "no_prepass", *(["offset"] if program == "shade" else [])]] if bodies.blends(program) else [{"depth": ("depth_node", "depth")}, ["no_shadow"]]
-        materials[name] = pack.material(name[-23:], program, {"forward": (program, program), **how[0]}, {0: key} if key else {}, how[1])
+        blend = BLENDS[programs[program]["blend"]]
+        how = [{}, [*blend, "no_depth_write", "no_shadow", "no_prepass", *(["offset"] if program == "shade" else [])]] if blend else [{"depth": ("depth_node", "depth")}, ["no_shadow"]]
+        materials[name] = material(pack, name, programs, *how)
     for m in models:
         radius, at = float(np.linalg.norm(m.middle) + m.radius), len(pack.parts)
         for mesh in m.meshes:
@@ -73,24 +95,24 @@ def main():
     for name, p in programs.items():
         # The place is a row of four for every program of the renderer's own.
         pack.layout(name, p["stride"], [(a["register"], a["offset"], 4 if a["name"] == "position" else a["size"], KINDS[a["format"]]) for a in p["attributes"]])
-    baked, materials = dress.Baked(scene.plan, app), {}
-    for name in sorted({baked.material(s) for s in scene.plan["surfaces"]} - {None}):
-        program, _, key = name.partition(":")
-        if key:
-            picture(pack, app, key)
-        materials[name] = pack.material(name[-23:], program, {"forward": (program, program), "depth": ("depth_part", "depth")}, {0: key} if key else {}, ["no_shadow"])
+    baked = dress.Baked(scene.plan, app)
+    names = sorted({baked.material(s) for s in scene.plan["surfaces"]} - {None})
+    pictures(pack, app, names)
+    materials = {name: material(pack, name, programs, {"depth": ("depth_part", "depth")}, ["no_shadow"]) for name in names}
     runs = prepared.build(pack, scene, prepared.Columns(baked, layouts, materials))
     places, colours, triangles = dress.dome(app)
     columns = {f"moment{k}": np.column_stack([colours[:, k], np.zeros(len(places))]) for k in range(colours.shape[1])}
     raw = prepared.still.vertices(layouts["plain"], {**columns, "position": places}, len(places), ">")
-    sky = pack.material("sky", "sky", {"forward": ("sky", "sky")}, flags=["two_sided", "no_depth_write", "sky", "no_shadow", "no_prepass"])
+    sky = material(pack, "sky", programs, {}, ["two_sided", "no_depth_write", "sky", "no_shadow", "no_prepass"])
     dome = pack.part((0, 0, 0), 1 / 32000, (1e6, 1e6, 1e6), sky, pack.add_vertices(raw.tobytes()), [(pack.add_indices(triangles), triangles.size)])
     prepared.visibility(pack, scene, runs, always=[dome])
     pack.model("world", 0, len(pack.parts), 1e6)
     models = bodies.bodies(scene, baked, layouts, ">")
-    moving(pack, app, models, scene.plan.get("radians", prepared.PIXEL))
-    if len(pack.models) > MODELS or sum(m["count"] for m in app["movers"]) > NODES:
-        sys.exit(f"{len(models)} models and {sum(m['count'] for m in app['movers'])} nodes: there is room for {MODELS - 1} and {NODES}")
+    moving(pack, app, models, programs, scene.plan.get("radians", prepared.PIXEL))
+    # Rain takes nodes too, those of walk.ts.
+    nodes = sum(m["count"] for m in app["movers"]) + (bodies.BLOCKS**2 if bodies.rains(app) else 0)
+    if len(pack.models) > MODELS or nodes > NODES:
+        sys.exit(f"{len(models)} models and {nodes} nodes: there is room for {MODELS - 1} and {NODES}")
     sizes = pack.write(out / "app/scene.pak")
     (out / "app/walk.bin").write_bytes(dress.walk(app, scene, ">"))
     bodies.script(out / "app", scene, baked, models, ">")

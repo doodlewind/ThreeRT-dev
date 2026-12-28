@@ -234,6 +234,8 @@ that takes any prepared scene:
 - **What moves goes its way**: `movers` says which body goes along which line, how fast and how many of them. The script
   places them, picks their pose and finds their light. Bodies have programs of their own in `materials.ts`: `body`,
   `mappedbody` with a picture, `glass` for panes that hide some of what is behind them, and `shade` for the ground.
+- **Weather is said, not made**: a moment may have a `wetness` and a `rain`, 0 to 1 as in three.js scenes of ThreeRT, and
+  `wets` says how much of the water a surface takes. See below for what comes of it.
 - **One script** (`walk.ts`), in TypeScript. [tsn](https://github.com/typenoon/tsn) compiles it to C, and `library.py` or
   `native.py` that for the console: 64 bits and big-endian, 64 bits, or 32 bits.
 - **A player on each console** that knows none of this: `console/ps3/native`, `console/vita/still`, and `vc4rt still` in the
@@ -247,6 +249,25 @@ bun console/vita/tools/still.ts files out/still/files                   # then b
 ```
 
 A game with more than that brings a script and materials of its own and keeps the rest.
+
+### Rain and wet ground
+
+```ts
+wets: (surface) => (surface === "asphalt" ? 1 : surface === "paving" ? 0.7 : 0),
+moments: [{ at: 8, wetness: 0, rain: 0, … }, { at: 14, wetness: 0.9, rain: 0.7, … }],
+```
+
+- **Where it is wet** is worked out per vertex and moment (`dress.py`): what the surface takes, where the sky is open above it,
+  and where it faces up. So the ground under a bridge or an arcade stays dry with nothing said about it. Wet ground is darker.
+- **Pools** are one picture for all scenes, that repeats every twelve metres: how deep the water stands, and its slopes.
+- **What it mirrors** is the scene once more, from under the ground. The script lays a plane through the ground before the
+  eye; a renderer draws the picture and brings it as the texture `mirror`, with the size of a pixel (`screen`) and how far down
+  the picture a metre goes (`lowered`). In that picture nothing is wet and nothing falls, and the lists of what is seen have
+  a view of their own for it with a quarter of the triangles. A program that ends in `.m` draws into it.
+- **Rain** is an ordinary body with a program of its own, `rain`. The script stands blocks of it on fixed places in the
+  world around the eye, and none where there is a roof.
+- While it is dry, wet ground is drawn with the programs of dry ground, and there is no second picture: weather costs
+  nothing before it comes.
 
 ## Drawing it with three.js
 
@@ -292,9 +313,10 @@ still.pieces = stats.active && stats.visibleTriangles;
 
 ## What it does not do
 
-- Bodies throw no shadow of the sun, only the dark right under them, and they are in no wet ground. Between two poses there is
+- Bodies throw no shadow of the sun, only the dark right under them, and wet ground mirrors them but does not get their light. Between two poses there is
   nothing: a figure goes from one to the next. What turns on a body, as a wheel, is a body of its own, and the app below does
   not hang one on the other.
-- Rain, and ground that gets wet.
+- Wet ground mirrors in one plane, that of the ground before the eye. A stair or a second storey in sight is mirrored there
+  too. What moves does not get wet itself, and drops make no rings.
 - Worlds that do not fit on the device at once. The file is for one area; loading by areas is still to be done.
 - Each lamp has a channel of its own in the whole file. With hundreds of lamps that is most of its size.
