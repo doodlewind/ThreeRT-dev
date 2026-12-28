@@ -168,7 +168,7 @@ export class CameraLighting {
     const poses = frame.velocity?.finish();
     const key = [
       original.version, frame.environment, this.setup.media.cameraCount, variant.volumetricFog, frame.glass, frame.grid.reflection, frame.air, variant.colored, variant.lightSlots,
-      variant.interleavedGI, variant.screenProbes, frame.coatsApart, routed, poses?.id, frame.meshlets, frame.mixed, !!frame.specularAA, frame.directSpecular, ...lights.map(light => light.id),
+      variant.interleavedGI, variant.screenProbes, frame.coatsApart, routed, !!poses, frame.meshlets, frame.mixed, !!frame.specularAA, frame.directSpecular, ...lights.map(light => light.id),
     ].join();
     if (!this.contexts || original !== this.previous || this.key !== key) {
       this.build(frame, this.setup.shadows ? lights.slice() : [], routed, !!poses);

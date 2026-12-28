@@ -53,7 +53,9 @@ import { ShadowSet } from "./lights/shadow-set.ts";
 import { castsShadow, isDirectLight, isDistant, sunOf, type DirectLight as Light } from "./lights/lights.ts";
 import { reflectionInput, reflectivePane, sharpPane, takesAirLight, supportsAlbedo, tracedSky, type Sky } from "./view/receiver.ts";
 import type { Panes } from "./raster/panes.ts";
-import { type BounceMaterials, missingCoverage } from "./tracing/bounce.ts";
+import { type BounceMaterials, type HitRecord, missingCoverage } from "./tracing/bounce.ts";
+import { isStreamed } from "../streaming/geometry.ts";
+import { isRayGroup, type RayGroup, type RayShape } from "../streaming/group.ts";
 
 type EffectObject = THREE.Sprite | THREE.Points | THREE.Mesh | THREE.Line;
 
@@ -73,6 +75,8 @@ function onlyTraced(o: THREE.Object3D) {
   const { threeRTTraced: t } = o.userData;
   return t === "only" || t === "soon";
 }
+/** Groups with a material that they cannot have. */
+const refused = new WeakSet<RayGroup>();
 /** All that rays need of it is made, and none meets it yet. */
 const parked = (o: THREE.Object3D) => o.userData.threeRTTraced === "soon";
 
@@ -116,7 +120,31 @@ interface Drawn {
   batch?: ParticleBatch;
   /** Every copy has a shape of its own. */
   batched?: BatchedObjects;
+  /** It stands for all shapes of this group. */
+  group?: RayGroup;
 }
+
+/** What the ray scene has of a shape of a group. */
+interface KeptShape {
+  shape: RayShape;
+  /** The frame that had it last. */
+  frame: number;
+  slot: number;
+  met: number;
+  /** The last build of the ray scene that had it. */
+  built: number;
+  /** The frame that it came in, until its geometry has been told that it is built. */
+  since: number;
+  hit?: HitRecord;
+  /** Where its row says that the normals and the corners are. */
+  normal: number;
+  corner: number;
+  triangles: number;
+}
+/** The row that the shapes of a group have in common, as it was written last. */
+interface KeptRow { values: Float32Array; side: number; receiver?: boolean; frame: number }
+/** So many frames later the GPU has the commands that built a shape. */
+const BUILT = 3;
 
 /** Copies whose transforms the native side compared with those of the last frame. */
 interface Copies {
@@ -301,6 +329,12 @@ export class SceneDraws {
   private readonly sections = new WeakMap<object, Uint32Array>();
   private opaqueCache = new WeakMap<THREE.Mesh, CachedOpaquePlan>();
   private readonly batched = new WeakMap<THREE.BatchedMesh, BatchedObjects>();
+  private shapes = new WeakMap<RayGroup, KeptShape[]>();
+  private shapeRows = new WeakMap<RayGroup, KeptRow>();
+  /** The slots of the shapes of a group that are as they were. */
+  private steady = new Int32Array(256);
+  /** The frame whose instances the ray scene has. */
+  private lastBuild = -1;
   private currentFrame = 0;
   private pending = false;
   /** A mesh of `threeRTMorph` has been drawn. Its attachment stays: the pipelines depend on it. */
@@ -362,7 +396,7 @@ export class SceneDraws {
     view.sky = tracedSky(scene, !!params.environment);
     // A shadow proxy is often on a layer the main camera never draws.
     // Defer only those meshes until we know the lights, in either scene order.
-    let proxies: THREE.Mesh[] | undefined;
+    let proxies: THREE.Mesh[] | undefined, groups: RayGroup[] | undefined;
     let sun: Light | undefined;
     if (!preview && scene.matrixWorldAutoUpdate) scene.updateMatrixWorld();
     if (!preview && !camera.parent && camera.matrixWorldAutoUpdate) camera.updateMatrixWorld();
@@ -387,6 +421,10 @@ export class SceneDraws {
     };
     scene.traverseVisible(o => {
       if (!preview && motion && o instanceof THREE.BundleGroup) motion.hasBundle = true;
+      if (isRayGroup(o)) {
+        if (o.shapes.length && (this.input.shadows || this.input.bounce)) (groups ??= []).push(o);
+        return;
+      }
       if (!o.layers.test(camera.layers)) {
         if (
           (this.input.shadows || this.input.bounce || onlyTraced(o)) &&
@@ -508,6 +546,15 @@ export class SceneDraws {
     if (!preview) this.sun = sun;
     if (this.input.bounce) hits.finishLights(camera);
     if (proxies) for (const proxy of proxies) if (onlyTraced(proxy) || hits.shadowLayers.caster(proxy)) addMesh(proxy, true);
+    if (groups) for (const group of groups) {
+      const { sample, shapes } = group, at = this.visible.length;
+      sample.geometry = shapes[0].geometry;
+      sample.layers.mask = group.layers.mask;
+      sample.castShadow = group.castShadow;
+      addMesh(sample, true);
+      if (preview) preview.slots += shapes.length - 1;
+      else if (this.visible.length > at) this.addShapes(view, this.visible[at], group);
+    }
     if (this.backs.length && !preview)
       setOutlinesApart(this.visible, this.backs, ({ parts }) => {
         for (const { diagnostic } of parts) if (diagnostic) inspector?.keep(diagnostic, "outline");
@@ -811,6 +858,104 @@ export class SceneDraws {
     if (part.side === THREE.BackSide) this.backs.push(this.visible.length);
     this.visible.push(draw);
     return true;
+  }
+
+  /** The records of all shapes of a group. `draw` is that of its sample. */
+  private addShapes({ hits }: View, draw: Drawn, group: RayGroup) {
+    const { parts, sections, deformed, geometry } = draw, [{ hit }] = parts;
+    if (parts.length > 1 || sections || deformed || geometry !== group.sample.geometry || hit?.extra || hit?.copies || hit?.attr?.wire) {
+      this.visible.pop();
+      if (!refused.has(group)) console.warn("ThreeRT: the material of a RayGroup has to be opaque, and to leave its vertices where they are.");
+      refused.add(group);
+      return;
+    }
+    draw.group = group;
+    let kept = this.shapes.get(group);
+    if (!kept) this.shapes.set(group, kept = []);
+    for (const shape of group.shapes) {
+      let k = kept[shape.id];
+      if (k?.shape !== shape) kept[shape.id] = k = { shape, frame: -1, slot: -1, met: 0, built: -1, since: Infinity, normal: -1, corner: -1, triangles: 0 };
+      k.hit = hit && hits.like(hit, shape.geometry, k.hit);
+    }
+  }
+
+  /** The shapes of a group: those that are as they were keep their places. */
+  private submitShapes({ hits, stats }: View, { group, parts: [part] }: Drawn, mask: number) {
+    const { rays, renderer, visible: seen } = this.input, { frame, lastBuild } = this;
+    const { shapes, id } = group!, kept = this.shapes.get(group!)!, follows = !!rays.retain && this.instances.follows(frame);
+    const same = this.sameRow(group!, part, follows);
+    if (this.steady.length < shapes.length) this.steady = new Int32Array(shapes.length * 2);
+    const { steady } = this;
+    let still = 0, highest = -1, triangles = 0, count = 0;
+    for (const shape of shapes) {
+      const k = kept[shape.id], met = shape.met ? mask : 0, { hit } = k;
+      if (k.frame === lastBuild) k.built = lastBuild;
+      // The ray scene stays as it is through frames that were given up.
+      if (lastBuild < 0 || k.built !== lastBuild) {
+        // A streamed one lets go of its buffers once it is built. They come again, and the shape with them.
+        const { geometry } = shape;
+        if (isStreamed(geometry) && !geometry.solid()) continue;
+        k.since = frame;
+      } else if (frame - k.since >= BUILT) {
+        k.since = Infinity;
+        const { geometry } = shape;
+        if (isStreamed(geometry)) geometry.built();
+      }
+      const stays = follows && k.frame === frame - 1;
+      if (stays && k.met === met) steady[still++] = k.slot;
+      else {
+        const { geometry } = shape, position = geometry.getAttribute("position") as THREE.BufferAttribute, { index } = geometry;
+        this.geometry.track(geometry, position, index);
+        k.slot = rays.add(id * 0x100000 + shape.id, attributeBuffer(renderer, position, 1), position.count, position.version,
+          index && attributeBuffer(renderer, index, 2), index?.count ?? 0, index?.array.BYTES_PER_ELEMENT ?? 0, index?.version ?? 0,
+          met, shape.matrix.elements);
+        k.met = met;
+        k.triangles = (index?.count ?? position.count) / 3;
+      }
+      k.frame = frame;
+      if (k.slot > highest) highest = k.slot;
+      if (hit) {
+        // Only a row that is not as it was goes to the GPU.
+        const normal = hit.normal?.offset ?? -1, corner = hit.attr?.offset ?? -1;
+        if (!same || !stays || k.normal !== normal || k.corner !== corner) {
+          hits.add(hits.surface(hit, 0, undefined, part.side), k.slot);
+          k.normal = normal;
+          k.corner = corner;
+        }
+      }
+      count++;
+      triangles += k.triangles;
+    }
+    if (highest < 0) return;
+    if (still) {
+      if (rays.retainRange) rays.retainRange(steady, 0, still);
+      else for (let i = 0; i < still; i++) rays.retain!(steady[i]);
+    }
+    if (part.hit) hits.retain(highest);
+    // They are nothing to a camera ray, as every slot is until something says otherwise.
+    seen?.occupy(highest, 0);
+    stats.reusedInstances += still;
+    stats.instances += count;
+    stats.triangles += triangles;
+  }
+
+  /** Whether the rows of a group's shapes differ from those of the last frame in their addresses at most. */
+  private sameRow(group: RayGroup, { hit, side }: Part, follows: boolean) {
+    if (!hit) return true;
+    const { values, shadowReceiver } = hit;
+    const row = this.shapeRows.get(group);
+    if (!row || row.values.length !== values.length) {
+      this.shapeRows.set(group, { values: values.slice(), side, receiver: shadowReceiver, frame: this.frame });
+      return false;
+    }
+    let same = follows && row.frame === this.frame - 1 && row.side === side && row.receiver === shadowReceiver;
+    for (let i = 0; same && i < values.length; i++) same = row.values[i] === values[i];
+    row.frame = this.frame;
+    if (same) return true;
+    row.values.set(values);
+    row.side = side;
+    row.receiver = shadowReceiver;
+    return false;
   }
 
   /** Whether the camera sees something see-through here that takes light. */
@@ -1196,10 +1341,11 @@ export class SceneDraws {
   // still checks transforms, shadow layers and the actual (possibly sparse) slots.
   pendingLayout(hits: BounceMaterials): TraceEstimate {
     let groups = false, slots = 0;
-    for (const { o, parts, deformed, mask } of this.visible) {
+    for (const { o, parts, deformed, mask, group } of this.visible) {
       if (!mask || (mask === 1 && !hits.shadowLayers.caster(o))) continue;
       groups ||= !!parts[0].hit && (parts.length > 1 || !!deformed?.instances);
-      slots += !deformed?.instances && o instanceof THREE.InstancedMesh ? drawInstances(o) : 1;
+      if (group) slots += group.shapes.length;
+      else slots += !deformed?.instances && o instanceof THREE.InstancedMesh ? drawInstances(o) : 1;
     }
     return { groups, slots };
   }
@@ -1261,6 +1407,10 @@ export class SceneDraws {
       }
       // An instance of no category is in the scene and out of every ray's way.
       const met = parked(o) || !mask ? 0 : mask | faces;
+      if (draw.group) {
+        this.submitShapes(view, draw, met);
+        continue;
+      }
       if (inspector)
         for (const part of parts) {
           if (part.diagnostic && part.hit)
@@ -1752,6 +1902,7 @@ export class SceneDraws {
   build() {
     const result = this.input.rays.build();
     this.pending = false;
+    this.lastBuild = this.frame;
     this.input.chunks?.built();
     this.regrouped.commit(this.frame);
     if (!this.instances.commit(this.frame, this.input.rays.world)) this.invalidateHistory();
@@ -1777,6 +1928,9 @@ export class SceneDraws {
     this.instances.clear();
     this.regrouped.clear();
     this.opaqueCache = new WeakMap();
+    this.shapes = new WeakMap();
+    this.shapeRows = new WeakMap();
+    this.lastBuild = -1;
     this.geometry.dispose();
     this.receivers.clear();
     this.reflectionSurfaces.clear();

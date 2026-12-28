@@ -32,6 +32,8 @@ import {
   WORLD_SYNC_STRIDE,
 } from "../src/hybrid/scene/instances.ts";
 import { ViewParams } from "../src/hybrid/view/view.ts";
+import { StreamedGeometry } from "../src/streaming/geometry.ts";
+import { RayGroup, type RayShape } from "../src/streaming/group.ts";
 
 // Exercise collection, slot allocation, material rows and motion history.
 // Only GPU buffers and the native build are stand-ins.
@@ -904,6 +906,136 @@ test("what rays will meet soon is in their scene, out of their way, until it tak
   assert.deepEqual(submitted.map(row => row[8]), [mask]);
   draws.dispose();
   for (const o of [coarse, fine]) { o.geometry.dispose(); o.material.dispose(); }
+});
+
+test("the shapes of a group are to rays what meshes are, and only changes are sent", () => {
+  const rowsOf = (hits: BounceMaterials) => (hits as unknown as { rows: { data: Float32Array } }).rows.data;
+  const lit = new T.MeshStandardNodeMaterial({ roughness: 0.8, vertexColors: true });
+  lit.emissiveNode = T.TSL.vec3(T.TSL.uv().x, 0, 0);
+  const kinds = [new T.BoxGeometry(), new T.SphereGeometry(1, 12, 8), new T.TorusGeometry()];
+  for (const g of kinds) {
+    g.deleteAttribute("normal");
+    g.setAttribute("color", new T.BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(0.4), 3));
+  }
+  const place = (i: number) => new T.Matrix4().makeTranslation(i * 3, 0, 0);
+  // The same scene twice: as meshes, and as one group.
+  const a = fixture(), b = fixture(), group = new RayGroup(lit), meshes = new Map<RayShape, T.Mesh>();
+  group.layers.set(5);
+  b.scene.add(group);
+  for (const { scene } of [a, b]) {
+    const light = Object.assign(new T.DirectionalLight(), { castShadow: true });
+    light.shadow.camera.layers.enable(5);
+    scene.add(light, new T.Mesh(kinds[0], new T.MeshStandardMaterial()));
+  }
+  const add = (i: number) => {
+    const m = new T.Mesh(kinds[i % 3], lit), shape = group.place(kinds[i % 3], place(i));
+    m.matrixAutoUpdate = false;
+    m.matrix.copy(shape.matrix);
+    m.castShadow = true;
+    m.layers.set(5);
+    m.userData.threeRTTraced = "soon";
+    a.scene.add(m);
+    meshes.set(shape, m);
+    return shape;
+  };
+  const meet = (shape: RayShape, met = true) => { shape.met = met; meshes.get(shape)!.userData.threeRTTraced = met ? "only" : "soon"; };
+  const remove = (shape: RayShape) => { group.withdraw(shape); a.scene.remove(meshes.get(shape)!); meshes.delete(shape); };
+  const same = (sent: number, what: string) => {
+    const x = a.frame(), y = b.frame();
+    for (const k of ["instances", "triangles", "reusedInstances", "skippedMeshes"] as const) assert.equal(y[k], x[k], what + ": " + k);
+    assert.equal(b.submitted.length, sent, what);
+    // By where they stand: mask, and the record at their slot.
+    const seen = ({ submitted, hits }: typeof a) => submitted.map(r => [r[2], r[8], ...r[9] as number[]].join()).sort();
+    assert.deepEqual(seen(b), seen(a), what);
+    const table = ({ updates, hits }: typeof a) => {
+      const { previous, slots } = updates as unknown as { previous: Uint32Array; slots: Map<number, number> };
+      return [...slots.values()].map(s => [...previous.subarray(s * 21 + 8, s * 21 + 21), ...rowsOf(hits).subarray(s * 24, s * 24 + 8)].join()).sort();
+    };
+    assert.deepEqual(table(b), table(a), what);
+  };
+  same(1, "an empty group");
+  const shapes = Array.from({ length: 7 }, (_, i) => add(i));
+  same(7, "they come");
+  same(0, "nothing changes");
+  shapes.slice(0, 5).forEach(s => meet(s));
+  same(5, "met");
+  same(0, "nothing changes");
+  remove(shapes[1]);
+  remove(shapes[6]);
+  same(0, "two leave");
+  shapes.push(add(8));
+  meet(shapes[7]);
+  meet(shapes[0], false);
+  same(2, "one in the place of another, and one that nothing meets");
+  same(0, "nothing changes");
+  // A frame that was given up is made again in full.
+  a.frame(false);
+  b.frame(false);
+  same(7, "after a frame that never was");
+  lit.color.setRGB(0.2, 0.4, 0.6);
+  same(0, "an edit of the material is in the rows alone");
+  // All of its records, and none of what left.
+  const offsets = group.shapes.map(s => (b.draws as unknown as { shapes: WeakMap<RayGroup, { hit: { normal: { offset: number; length: number; geometry: object } } }[]> }).shapes.get(group)![s.id].hit.normal);
+  group.shapes.forEach((s, i) => { assert.equal(offsets[i].geometry, s.geometry); assert.equal(offsets[i].length, s.geometry.index!.count / 3); });
+  for (const s of [...group.shapes]) remove(s);
+  same(0, "all leave");
+  assert.throws(() => group.place(kinds[0], new T.Matrix4().makeScale(1, 0, 1)), RangeError);
+
+  // What a group cannot have is said once, and leaves the rest of the scene as it is.
+  const clear = new RayGroup(new T.MeshStandardMaterial({ transparent: true, opacity: 0.5 })), warn = console.warn;
+  let said = 0;
+  console.warn = () => { said++; };
+  try {
+    clear.place(kinds[0], place(0));
+    b.scene.add(clear);
+    assert.equal(b.frame().instances, 1);
+    b.frame();
+  } finally { console.warn = warn; }
+  assert.equal(said, 1);
+  a.draws.dispose();
+  b.draws.dispose();
+  for (const g of kinds) g.dispose();
+  lit.dispose();
+});
+
+test("streamed shapes need their buffers for one build, also when frames are given up", () => {
+  let asked: StreamedGeometry | undefined;
+  const make = () => {
+    const box = new T.BoxGeometry(), gone = { n: 0 }, buffers = () => [{ destroy() { gone.n++; } }] as unknown as GPUBuffer[];
+    const g = new StreamedGeometry(box.attributes.position as T.BufferAttribute, box.index!, buffers(), to => { asked = to; });
+    g.arrive({ buffer: { destroy() {} } as GPUBuffer, normals: 0, corners: 0 });
+    return { g, gone, back: () => { asked = undefined; g.returned({ buffer: {} as GPUBuffer, normals: 0, corners: 0 }, buffers); } };
+  };
+  const lit = new T.MeshStandardMaterial({ vertexColors: true }), a = fixture(), group = new RayGroup(lit), one = make(), two = make();
+  group.layers.set(5);
+  const light = Object.assign(new T.DirectionalLight(), { castShadow: true });
+  light.shadow.camera.layers.enable(5);
+  a.scene.add(group, light, new T.Mesh(new T.BoxGeometry(), new T.MeshStandardMaterial()));
+  const shape = group.place(one.g, new T.Matrix4()), inScene = () => a.frame().instances - 1;
+  a.frame(false);
+  for (let k = 0; k < 3; k++) assert.deepEqual([inScene(), one.gone.n], [1, 0], "the commands may still wait");
+  inScene();
+  assert.equal(one.gone.n, 1);
+  // It stays, and can change, with no buffers at all.
+  shape.met = true;
+  inScene();
+  for (let k = 0; k < 4; k++) a.frame(false);
+  assert.equal(inScene(), 1);
+  assert.equal(a.submitted.length, 2);
+  assert.equal(asked, undefined);
+  // Another comes, and the first leaves and comes back.
+  group.place(two.g, new T.Matrix4());
+  assert.equal(inScene(), 2);
+  group.withdraw(shape);
+  assert.equal(inScene(), 1);
+  group.place(one.g, new T.Matrix4());
+  assert.equal(inScene(), 1);
+  assert.equal(asked, one.g);
+  one.back();
+  assert.equal(inScene(), 2);
+  for (let k = 0; k < 4; k++) inScene();
+  assert.deepEqual([one.gone.n, two.gone.n], [2, 1]);
+  a.draws.dispose();
 });
 
 test("a cached mesh with zero draws leaves the ray scene and can rejoin", () => {

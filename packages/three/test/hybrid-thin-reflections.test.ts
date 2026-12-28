@@ -5,6 +5,7 @@ import * as T from "three/webgpu";
 import { context, float, reflector, uniform, vec3, vec4 } from "three/tsl";
 import { LightLoop } from "../src/hybrid/lights/light-loop.ts";
 import { CameraLighting, type CameraLightingFrame, type CameraLightingSetup } from "../src/hybrid/raster/camera-lighting.ts";
+import { MeshletVelocity } from "../src/hybrid/raster/meshlet.ts";
 import { NormalMaterials } from "../src/hybrid/raster/prepass.ts";
 import { KeepLookup } from "../src/hybrid/raster/overrides.ts";
 import { PaneReflections } from "../src/hybrid/raster/panes.ts";
@@ -144,4 +145,27 @@ test("a thin guide writes independent depth and preserves the source alpha blend
   materials.dispose();
   pane.dispose();
   geometry.dispose();
+});
+
+test("what streams in needs room for its poses, and no new programs",()=>{
+  const setup={mask:{first:vec4(1)},outputs:[new T.Texture(),new T.Texture()],panes:new PaneReflections(),skyTint:new SkyTint(),
+    media:{cameraCount:0},writer:{finiteLightSpecular:true,lampRadius:0.1},loops:{of:()=>undefined},
+    specularVisibility:uniform(1),receives:()=>true,batch:()=>undefined} as unknown as CameraLightingSetup;
+  const velocity=new MeshletVelocity(), camera=new T.PerspectiveCamera(), lighting=new CameraLighting(setup);
+  const frame={original:context({}),lights:[],candidates:[],variant:{},grid:{reflection:1},environment:true,velocity} as unknown as CameraLightingFrame;
+  let last: T.StorageBufferAttribute | undefined;
+  const contexts=[1,16,17,2000].map((count,i)=>{
+    const crowd=new T.InstancedMesh(new T.BoxGeometry(),new T.MeshBasicMaterial(),count);
+    velocity.begin(camera,i+1);
+    velocity.add(crowd,count,0);
+    const lit=lighting.update(frame,false), table=velocity.finish()!;
+    assert.ok(table.count>=count);
+    assert.equal(table===last,count===16,"the table grows where it has to");
+    last=table;
+    return lit;
+  });
+  assert.equal(new Set(contexts).size,1);
+  assert.equal((velocity as unknown as {matrices: T.StorageBufferNode<"mat4">}).matrices.value,last,"and is read where it is now");
+  velocity.dispose();
+  lighting.dispose();
 });

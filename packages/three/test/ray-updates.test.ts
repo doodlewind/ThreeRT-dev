@@ -356,3 +356,31 @@ test("aborted retained moves leave the JS shadow intact and slot reuse retires t
   assert.equal(add(3), slots[0]);
   assert.equal(u.retainBatch(2, slots, 1, false), undefined);
 });
+
+test("whatever comes, goes and is given up, the scene has what the last frame had", () => {
+  const u = new RayUpdates(), scene = new Map<number, number>();
+  let seed = 7, wanted = new Set<number>(), left = 0, refused = 0;
+  const random = (n: number) => (seed = seed * 48271 % 2147483647) % n;
+  for (let frame = 0; frame < 400; frame++) {
+    wanted = new Set([...wanted].filter(() => random(6)));
+    for (let n = random(9); n > 0; n--) wanted.add(1 + random(60));
+    u.begin();
+    for (const key of wanted) u.add(key, 3, 3, 0, 0, 0, 0, 0, 1, matrix);
+    // Some frames end before they are built, and some builds are refused.
+    if (!random(7)) continue;
+    const refuse = !random(7);
+    const build = () => u.build((data, length) => {
+      if (refuse) throw new Error("refused");
+      for (let i = 0; i < length; i += RAY_STRIDE) {
+        const slot = data[i] & 0x7fffffff;
+        // A slot that is let go of has its number and no geometry.
+        if (data[i + 1]) scene.set(slot, data[i + 1]); else { scene.delete(slot); left++; }
+      }
+      return 1;
+    });
+    if (refuse) { try { build(); } catch { refused++; } continue; }
+    build();
+    assert.equal(scene.size, wanted.size, `frame ${frame}`);
+  }
+  assert.ok(left > 50 && refused > 10);
+});

@@ -215,6 +215,8 @@ impl TriangleMesh {
 pub struct RayScene {
     top: Tlas,
     flags: Flags,
+    /// The one before the last growth, empty now, until the next build has gone with it.
+    old: std::cell::Cell<Option<Tlas>>,
 }
 
 impl RayScene {
@@ -225,7 +227,7 @@ impl RayScene {
             flags,
             update_mode: Mode::Build,
         });
-        Self { top, flags }
+        Self { top, flags, old: Default::default() }
     }
 
     pub fn handle(&self) -> &Tlas {
@@ -236,7 +238,9 @@ impl RayScene {
         self.top.get().len()
     }
 
-    /// Returns true only if bind groups referring to the old TLAS must be replaced.
+    /// Returns true only if bind groups referring to the old TLAS must be replaced. A page's stay until its script
+    /// collects them, and a TLAS holds what it was last built from: the meshes of a city, 600 MB. So the old one is built
+    /// once more, with nothing in it.
     pub fn grow(&mut self, device: &Device, capacity: u32) -> bool {
         if capacity as usize <= self.capacity() {
             return false;
@@ -247,7 +251,13 @@ impl RayScene {
                 next.top[i] = Some(instance.clone());
             }
         }
-        *self = next;
+        let mut old = std::mem::replace(self, next).top;
+        for i in 0..old.get().len() {
+            if old.get()[i].is_some() {
+                old[i] = None;
+            }
+        }
+        self.old.set(Some(old));
         true
     }
 
@@ -316,7 +326,8 @@ impl RayScene {
         encoder: &mut wgpu::CommandEncoder,
         builds: &'a [wgpu::BlasBuildEntry<'a>],
     ) {
-        encoder.build_acceleration_structures(builds, [&self.top]);
+        let old = self.old.take();
+        encoder.build_acceleration_structures(builds, old.iter().chain([&self.top]));
     }
 
     /// An update of the TLAS needs one that was built with the same occupied slots.
@@ -326,8 +337,15 @@ impl RayScene {
         builds: impl IntoIterator<Item = (&'a wgpu::BlasBuildEntry<'a>, BuildMode)>,
         top_mode: BuildMode,
     ) {
-        encoder.build_acceleration_structures_with_modes(builds, [(&self.top, top_mode)]);
+        let old = self.old.take();
+        let tops = old.iter().map(|t| (t, BuildMode::Build)).chain([(&self.top, top_mode)]);
+        encoder.build_acceleration_structures_with_modes(builds.into_iter().map(shorter), tops);
     }
+}
+
+/// The encoder wants one lifetime for the builds and the scenes of a call.
+fn shorter<'a: 'b, 'b>((entry, mode): (&'a wgpu::BlasBuildEntry<'a>, BuildMode)) -> (&'b wgpu::BlasBuildEntry<'b>, BuildMode) {
+    (entry, mode)
 }
 
 impl std::ops::Deref for RayScene {

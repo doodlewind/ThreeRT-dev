@@ -5,14 +5,13 @@
 // there stay where they are, the triangles are moved by the GPU, and to give up detail is to forget the end of a mesh.
 import * as THREE from "three/webgpu";
 import { CHUNK_FLOATS, CLUSTER_TRIANGLES, createPacked, readStep, ROOT, writeCluster, VERTEX_BYTES, type MeshData, type MeshRecord, type Packed, type PackIndex } from "./format.ts";
+import type { VirtualCopies } from "./batch.ts";
 import { VirtualGeometry, type Resident } from "./geometry.ts";
+import { Direct, deviceOf, openFile, type ReadRange } from "../streaming/open.ts";
 import { BUCKETS, bucketOf, sizeOf } from "./buckets.ts";
 import { VirtualGeometryPipeline, type VirtualPipelineOptions } from "./pipeline.ts";
 import { VirtualPool, virtualLayout, type Range } from "./pool.ts";
 import { share, shortage, ViewCone } from "./view.ts";
-
-/** Reads part of a pack. */
-export type ReadRange = (offset: number, bytes: number) => Promise<Uint8Array> | Uint8Array;
 
 export type VirtualStoreOptions = VirtualPipelineOptions & {
   /** GPU memory for vertices and triangles together. Default 1 GB. */
@@ -27,6 +26,9 @@ export type VirtualStoreOptions = VirtualPipelineOptions & {
   budgetMs?: number;
   /** What a frame uploads at most, or one mesh's share of it. Default 16 MB. */
   uploadMiB?: number;
+  /** The same where the host reads and unpacks by itself (`@threert/three/streaming`): the GPU copies, and script only
+   *  says where to. Default 4 times `uploadMiB`. */
+  directMiB?: number;
   /** How much coarser than the picture the things beside it may be where memory is short. They go first; the picture is only
    *  softer once this is not enough. 1: no difference is made. Default 6. */
   beside?: number;
@@ -36,14 +38,24 @@ export type VirtualStoreOptions = VirtualPipelineOptions & {
  *  instanced mesh, divided by the size of that placement. */
 export type Nearest = (eyes: readonly THREE.Vector3[]) => number;
 
-/** Where a geometry stands: a mesh, an instanced mesh, or a part of a batch. */
+/** Where a geometry stands: a mesh, an instanced mesh, a part of a batch, or all its copies there. */
 export type Placement = { geometry: THREE.BufferGeometry; matrixWorld: THREE.Matrix4 };
+
+/** Whether it stands at many places. */
+const isMany = (p: Placement) => (p as THREE.InstancedMesh).isInstancedMesh || (p as VirtualCopies).isVirtualCopies;
+/** The places of what stands at many: their matrices, how many there are, and where each of them is among the matrices. */
+function placesOf(p: Placement): { matrices: ArrayLike<number>; count: number; slots?: readonly number[] } | undefined {
+  const mesh = p as THREE.InstancedMesh, copies = p as VirtualCopies;
+  return mesh.isInstancedMesh ? { matrices: mesh.instanceMatrix.array, count: mesh.count } : copies.isVirtualCopies ? { matrices: copies.matrices, count: copies.count, slots: copies.slots } : undefined;
+}
 
 type State = {
   geometry: VirtualGeometry;
   read: ReadRange;
+  /** Its place among all of the store. */
+  at: number;
   /** Placements in the scene, and who knows their distance if the store is not to work it out. */
-  meshes: Set<Placement>;
+  meshes: Placement[];
   nearest?: Nearest;
   /** Metres from the camera to the nearest placement, now or shortly. */
   distance: number;
@@ -56,6 +68,12 @@ type State = {
   loading: number;
   failures: number;
   checked: number;
+  /** What the picture gains by the steps that it lacks. */
+  gain: number;
+  /** The clusters of what is on the GPU and their errors, at the end of tables with room for more before them: the finer
+   *  ones come first. So a mesh that changes its detail, as some do in every frame, copies nothing that it has. */
+  chunks?: Float32Array;
+  errors?: Float32Array;
   waiting?: (() => void)[];
 };
 /** Brings a mesh from `from` steps to `steps`. */
@@ -65,6 +83,8 @@ type Job = {
   vertices: Range[]; sent: number; clusters: number; at: number;
   /** Where the clusters of the whole mesh will be, the new ones first. `inPlace`: right before those that are there. */
   clusterBase: number; inPlace: boolean;
+  /** Where the host reads: its number of the request, and then the vertices and triangles in a buffer and the table of the clusters. */
+  ticket?: number; staging?: GPUBuffer; table?: Float32Array;
 };
 /** What a mesh was drawn as until now, and what of its memory is free once no frame draws it. */
 type Retired = { resident?: Resident; vertices: readonly Range[]; clusterBase: number; clusters: number };
@@ -95,6 +115,12 @@ const MOVES = 2 ** 14;
 /** What `writeBuffer` copies from. */
 const corners = new Uint32Array(SPAN * CLUSTER_TRIANGLES * 3);
 
+/** By how much a matrix makes something larger, at most. This runs for every mesh in every frame, where three calls of
+ *  `Math.hypot` take ten times as long. */
+const growthOf = (e: ArrayLike<number>) => Math.sqrt(Math.max(e[0] * e[0] + e[1] * e[1] + e[2] * e[2], e[4] * e[4] + e[5] * e[5] + e[6] * e[6], e[8] * e[8] + e[9] * e[9] + e[10] * e[10]));
+
+const byGain = (a: State, b: State) => b.gain - a.gain;
+
 export class VirtualStore {
   readonly pool: VirtualPool;
   readonly pipeline: VirtualGeometryPipeline;
@@ -105,7 +131,13 @@ export class VirtualStore {
   /** Both may change on the way: more while a picture waits for the scene, less while the camera moves. */
   budgetMs: number;
   uploadMiB: number;
+  directMiB?: number;
+  private readonly direct?: Direct;
+  private readonly device: GPUDevice;
   private readonly states = new Map<VirtualGeometry, State>();
+  /** The same in no order. Every frame goes through them, thousands, and leaves nothing to collect. */
+  private readonly all: State[] = [];
+  private readonly queue: State[] = [];
   private readonly jobs: Job[] = [];
   private readonly retired: Retired[] = [];
   /** Bytes that are on their way, or here and not yet on the GPU. */
@@ -125,7 +157,7 @@ export class VirtualStore {
   private readonly velocity = new THREE.Vector3();
 
   constructor(renderer: THREE.WebGPURenderer, options: VirtualStoreOptions = {}) {
-    const { memoryMiB = 1024, pixelError = 1, lookahead = 1.5, inFlightMiB = 64, budgetMs = 2, uploadMiB = 16, beside = 6, ...pipeline } = options;
+    const { memoryMiB = 1024, pixelError = 1, lookahead = 1.5, inFlightMiB = 64, budgetMs = 2, uploadMiB = 16, directMiB, beside = 6, ...pipeline } = options;
     // A cluster takes room for all of its triangles, 12 bytes each. Over the levels of a mesh there are 1.1 vertices of 32
     // bytes to one: a city seen from its streets has 0.8 in its nearest houses, 1.2 in the far ones, and 1.4 in its leaves.
     const bytes = memoryMiB * 2 ** 20;
@@ -137,23 +169,29 @@ export class VirtualStore {
     this.inFlight = inFlightMiB * 2 ** 20;
     this.budgetMs = budgetMs;
     this.uploadMiB = uploadMiB;
+    this.directMiB = directMiB;
+    this.device = deviceOf(renderer);
+    this.direct = this.device && Direct.of(this.device);
   }
 
   /** A mesh of a pack. `proxy` is what rays meet and what is drawn nowhere: a cut of the same mesh. `errorScale`: what
    *  its errors count for. In a crown of leaves nobody sees that each is a few pixels off: with 0.4 there are far fewer. */
   geometry(record: MeshRecord, read: ReadRange, proxy: MeshData & { color?: Float32Array }, { errorScale = 1 }: { errorScale?: number } = {}) {
     const g = new VirtualGeometry(record, proxy);
-    this.states.set(g, { geometry: g, read, meshes: new Set(), distance: Infinity, scale: 1, errorScale, beside: 0, wanted: 1, loading: 0, failures: 0, checked: -1 });
+    const s: State = { geometry: g, read, at: this.all.length, meshes: [], distance: Infinity, scale: 1, errorScale, beside: 0, wanted: 1, loading: 0, failures: 0, checked: -1, gain: 0 };
+    this.states.set(g, s);
+    this.all.push(s);
     return g;
   }
 
   /** The store watches the distance of a mesh once it is told of it. Call `remove` when it leaves the scene. Whoever
    *  places thousands of instances knows better than the store which are near, and says so with `nearest`. */
-  add(mesh: Placement, nearest?: Nearest) { const s = this.state(mesh); s.meshes.add(mesh); s.nearest = nearest; s.checked = -1; }
+  add(mesh: Placement, nearest?: Nearest) { const s = this.state(mesh); if (!s.meshes.includes(mesh)) s.meshes.push(mesh); s.nearest = nearest; s.checked = -1; }
   remove(mesh: Placement) {
     const s = this.state(mesh);
-    s.meshes.delete(mesh);
-    if (!s.meshes.size) s.distance = Infinity;
+    const k = s.meshes.indexOf(mesh);
+    if (k >= 0) s.meshes.splice(k, 1);
+    if (!s.meshes.length) s.distance = Infinity;
   }
   private state(mesh: Placement) {
     const s = this.states.get(mesh.geometry as VirtualGeometry);
@@ -166,7 +204,12 @@ export class VirtualStore {
     const r = g.resident;
     if (r) this.retired.push({ resident: r, vertices: r.vertices, clusterBase: r.clusterBase, clusters: r.chunkCount });
     g.resident = undefined;
-    this.states.delete(g);
+    const s = this.states.get(g);
+    if (s) {
+      const last = this.all.pop()!;
+      if (last !== s) this.all[last.at = s.at] = last;
+      this.states.delete(g);
+    }
     g.dispose();
   }
 
@@ -192,6 +235,7 @@ export class VirtualStore {
     eyes[1].copy(eyes[0]).addScaledVector(this.velocity, this.lookahead);
     const pixels = this.pixels = camera.projectionMatrix.elements[5] * height / 2;
     this.view.update(camera, dt);
+    this.direct?.to.take();
     this.measure(pixels, jumped);
     this.request(pixels);
     this.install(performance.now());
@@ -227,9 +271,11 @@ export class VirtualStore {
   private look(s: State) {
     s.beside = 1;
     const ball = s.geometry.boundingSphere!;
-    for (const mesh of s.meshes) {
-      if ((mesh as THREE.InstancedMesh).isInstancedMesh) { s.beside = 0; return; }
-      const e = mesh.matrixWorld.elements, size = Math.max(Math.hypot(e[0], e[1], e[2]), Math.hypot(e[4], e[5], e[6]), Math.hypot(e[8], e[9], e[10]));
+    // One by one, here and below: a loop over a list makes an object each time, thousands in a frame.
+    for (let k = 0; k < s.meshes.length; k++) {
+      const mesh = s.meshes[k];
+      if (isMany(mesh)) { s.beside = 0; return; }
+      const e = mesh.matrixWorld.elements, size = growthOf(e);
       s.beside = Math.min(s.beside, this.view.beside(point.copy(ball.center).applyMatrix4(mesh.matrixWorld), ball.radius * size));
       if (!s.beside) return;
     }
@@ -243,16 +289,18 @@ export class VirtualStore {
     const allowed = this.pixelError * this.pressure / pixels, again = allowed !== this.allowed || this.aside !== this.asideWas;
     this.allowed = allowed;
     this.asideWas = this.aside;
-    for (const s of this.states.values()) {
-      if (!s.meshes.size) continue;
-      const many = s.meshes.values().next().value as unknown as THREE.InstancedMesh;
+    for (let k = 0; k < this.all.length; k++) {
+      const s = this.all[k];
+      if (!s.meshes.length) continue;
+      const mesh = s.meshes[0], many = isMany(mesh) ? (mesh as VirtualCopies).count : 1;
       // What is far away hardly changes its share of the picture in a few frames, however fast the camera goes. And
       // thousands of placements take a while to go through.
-      const far = Math.min(16, Math.max(1, Math.floor(s.distance / 15))), period = s.distance === Infinity ? 1 : Math.max(far, many.isInstancedMesh && many.count > 256 ? 8 : 1);
+      const far = Math.min(16, Math.max(1, Math.floor(s.distance / 15))), period = s.distance === Infinity ? 1 : Math.max(far, many > 256 ? 8 : 1);
       const { steps } = s.geometry.record, due = s.checked < 0 || jumped || (this.frame + s.geometry.id) % period === 0;
       if (due) { this.distance(s); s.checked = this.frame; }
       const { beside } = s;
-      this.look(s);
+      // A mesh that comes into the picture may wait for one frame more: its next step takes longer to arrive.
+      if (due || period === 1 || ((this.frame ^ s.geometry.id) & 1) === 0) this.look(s);
       if (due || again || s.beside !== beside) this.want(s);
       const want = s.wanted;
       vertices += steps[want - 1].vertices;
@@ -283,26 +331,27 @@ export class VirtualStore {
     if (s.nearest) { s.distance = Math.max(0, s.nearest(eyes)); s.scale = 1; return; }
     let near = Infinity, scale = 0;
     const box = s.geometry.boundingBox!;
-    for (const mesh of s.meshes) {
-      const instances = (mesh as THREE.InstancedMesh).isInstancedMesh ? mesh as THREE.InstancedMesh : undefined;
+    for (let m = 0; m < s.meshes.length; m++) {
+      const mesh = s.meshes[m];
+      const places = isMany(mesh) ? placesOf(mesh) : undefined;
       const e = mesh.matrixWorld.elements;
-      const size = Math.max(Math.hypot(e[0], e[1], e[2]), Math.hypot(e[4], e[5], e[6]), Math.hypot(e[8], e[9], e[10]));
+      const size = growthOf(e);
       inverse.copy(mesh.matrixWorld).invert();
       for (let k = 0; k < 2; k++) local[k].copy(eyes[k]).applyMatrix4(inverse);
-      if (!instances) {
+      if (!places) {
         scale = Math.max(scale, size);
-        for (const eye of local) near = Math.min(near, box.distanceToPoint(eye) * size);
+        near = Math.min(near, box.distanceToPoint(local[0]) * size, box.distanceToPoint(local[1]) * size);
         continue;
       }
-      const a = instances.instanceMatrix.array, r = s.geometry.record.radius, c = s.geometry.record.center;
-      for (let i = 0; i < instances.count; i++) {
-        const o = i * 16, x = a[o] * c[0] + a[o + 4] * c[1] + a[o + 8] * c[2] + a[o + 12];
+      const { matrices: a, slots } = places, r = s.geometry.record.radius, c = s.geometry.record.center;
+      for (let i = 0; i < places.count; i++) {
+        const o = (slots ? slots[i] : i) * 16, x = a[o] * c[0] + a[o + 4] * c[1] + a[o + 8] * c[2] + a[o + 12];
         const y = a[o + 1] * c[0] + a[o + 5] * c[1] + a[o + 9] * c[2] + a[o + 13], z = a[o + 2] * c[0] + a[o + 6] * c[1] + a[o + 10] * c[2] + a[o + 14];
         const sq = a[o] * a[o] + a[o + 1] * a[o + 1] + a[o + 2] * a[o + 2], sy = a[o + 4] * a[o + 4] + a[o + 5] * a[o + 5] + a[o + 6] * a[o + 6];
         const own = Math.sqrt(Math.max(sq, sy, a[o + 8] * a[o + 8] + a[o + 9] * a[o + 9] + a[o + 10] * a[o + 10]));
         if (own * size > scale) scale = own * size;
-        for (const eye of local) {
-          const d = (Math.sqrt((x - eye.x) ** 2 + (y - eye.y) ** 2 + (z - eye.z) ** 2) - r * own) * size;
+        for (let k = 0; k < 2; k++) {
+          const eye = local[k], d = (Math.sqrt((x - eye.x) ** 2 + (y - eye.y) ** 2 + (z - eye.z) ** 2) - r * own) * size;
           if (d < near) near = d;
         }
       }
@@ -313,20 +362,25 @@ export class VirtualStore {
 
   private request(pixels: number) {
     // What was on its way for a place that the camera has left would only be in the way of what is needed now.
-    for (const job of [...this.jobs]) {
-      const { state: s } = job, r = s.geometry.resident;
-      if (!this.states.has(s.geometry) || (r && job.steps > r.steps && (!s.meshes.size || s.wanted <= r.steps))) this.cancel(job);
+    for (let k = this.jobs.length - 1; k >= 0; k--) {
+      const job = this.jobs[k], { state: s } = job, r = s.geometry.resident;
+      if (!this.states.has(s.geometry) || (r && job.steps > r.steps && (!s.meshes.length || s.wanted <= r.steps))) this.cancel(job);
     }
-    const queue: { s: State; gain: number }[] = [];
-    for (const s of this.states.values()) {
+    const { queue } = this;
+    queue.length = 0;
+    for (let k = 0; k < this.all.length; k++) {
+      const s = this.all[k];
       if (s.loading || s.failures > 5) continue;
       const r = s.geometry.resident;
-      if (!r || (s.meshes.size && r.steps < s.wanted)) queue.push({ s, gain: this.lack(s, pixels) });
+      if (r && (!s.meshes.length || r.steps >= s.wanted)) continue;
+      s.gain = this.lack(s, pixels);
+      queue.push(s);
     }
-    queue.sort((a, b) => b.gain - a.gain);
     this.stats.queued = queue.length;
+    // Most frames ask for nothing: as much as may be is on its way.
+    if (this.flying < this.inFlight) queue.sort(byGain);
     let clusters = 0, vertices = 0, cramped = 0;
-    for (const { s } of queue) {
+    for (const s of queue) {
       if (this.flying >= this.inFlight) break;
       // Not all at once where the mesh is far off its target: a part of it is on screen much sooner. A small one comes whole.
       const have = s.geometry.resident?.steps ?? 0, { steps: all } = s.geometry.record, begin = all[have].offset;
@@ -363,6 +417,21 @@ export class VirtualStore {
     this.flying += bytes;
     this.jobs.push(job);
     const fail = () => { if (job.over) return; this.cancel(job); s.failures++; };
+    const file = this.direct?.file(s.read);
+    if (file !== undefined) {
+      const totals = [had?.vertices ?? 0, had?.clusters ?? 0, had?.refs ?? 0, 0], ranges: number[] = [];
+      for (let k = from; k < steps; k++) { const t = record.steps[k]; totals.push(t.vertices, t.clusters, t.refs, t.offset - offset); }
+      for (const r of resident?.vertices ?? []) ranges.push(r.at, r.count);
+      for (const r of job.vertices) ranges.push(r.at, r.count);
+      job.ticket = this.direct!.to.mesh(file, record.offset + offset, bytes, Uint32Array.from(totals), Uint32Array.from(ranges), s.errorScale, (staging, data) => {
+        job.ticket = undefined;
+        if (!staging) return fail();
+        job.staging = staging;
+        job.table = new Float32Array(data as ArrayBuffer);
+        this.stats.readMiB += bytes / 2 ** 20;
+      });
+      return true;
+    }
     try {
       const got = s.read(record.offset + offset, bytes);
       if (got instanceof Uint8Array) { job.bytes = got; this.stats.readMiB += bytes / 2 ** 20; }
@@ -376,6 +445,9 @@ export class VirtualStore {
     this.end(job);
   }
   private end(job: Job) {
+    if (job.ticket) this.direct!.to.cancel(job.ticket);
+    job.staging?.destroy();
+    job.staging = undefined;
     this.jobs.splice(this.jobs.indexOf(job), 1);
     this.flying -= job.size;
     job.over = true;
@@ -386,7 +458,7 @@ export class VirtualStore {
    *  move up: the GPU copies their triangles, and all that is to be told is where they begin. */
   private compact(clusters: number) {
     const { pool } = this, placed = new Map<number, Resident>();
-    for (const s of this.states.values()) { const r = s.geometry.resident; if (r && !s.loading) placed.set(r.clusterBase, r); }
+    for (const s of this.all) { const r = s.geometry.resident; if (r && !s.loading) placed.set(r.clusterBase, r); }
     // What a mesh on its way will take, or has just left, belongs to none of them.
     const between = (from: number, to: number) => { let at = from; while (at < to) { const r = placed.get(at); if (!r) return -1; at += r.chunkCount; } return to - from; };
     const found = pool.clusters.cheapest(clusters, between);
@@ -416,7 +488,7 @@ export class VirtualStore {
   /** Drops the detail that is furthest beyond what its mesh needs, until there will be room for so many vertices and clusters. */
   private relieve(vertices: number, clusters: number) {
     const spare: { s: State; waste: number }[] = [];
-    for (const s of this.states.values()) {
+    for (const s of this.all) {
       const r = s.geometry.resident;
       if (!r || s.loading || r.steps <= s.wanted) continue;
       const { steps } = s.geometry.record;
@@ -445,8 +517,28 @@ export class VirtualStore {
       if (n < count) free.push({ at: at + n, count: count - n });
       left -= n;
     }
-    g.resident = this.resident(s, steps, kept, r.clusterBase + gone, r.chunkArray.slice(gone * CHUNK_FLOATS), r.errors.slice(gone));
+    g.resident = this.resident(s, steps, kept, r.clusterBase + gone, last.clusters);
     this.retired.push({ resident: r, vertices: free, clusterBase: r.clusterBase, clusters: gone });
+  }
+
+  /** Where the host has unpacked a mesh, the GPU copies it to its places. */
+  private copy() {
+    const here = this.jobs.filter(j => j.staging).map(job => ({ job, gain: this.lack(job.state, this.pixels) }));
+    if (!here.length) return;
+    here.sort((a, b) => b.gain - a.gain);
+    const encoder = this.device.createCommandEncoder({ label: "ThreeRT streamed meshes" }), ready: Job[] = [];
+    let bytes = (this.directMiB ?? this.uploadMiB * 4) * 2 ** 20;
+    for (const { job } of here) {
+      if (bytes <= 0) break;
+      this.pool.copyIn(encoder, job.staging!, job.vertices, job.clusterBase, job.clusters);
+      bytes -= job.staging!.size;
+      ready.push(job);
+    }
+    this.device.queue.submit([encoder.finish()]);
+    for (const job of ready) {
+      this.end(job);
+      this.swap(job, job.table!);
+    }
   }
 
   // Unpacking is spread over frames by the milliseconds it takes. A mesh changes hands between two frames as a whole.
@@ -455,6 +547,7 @@ export class VirtualStore {
     const left = () => bytes > 0 && performance.now() - start < this.budgetMs;
     const here = this.jobs.filter(j => j.bytes).map(job => ({ job, gain: this.lack(job.state, this.pixels) }));
     here.sort((a, b) => b.gain - a.gain);
+    this.copy();
     for (const { job } of here) {
       const { record, resident } = job.state.geometry, there = job.from ? record.steps[job.from - 1].vertices : 0;
       if (!left()) return;
@@ -490,39 +583,48 @@ export class VirtualStore {
         job.at += n;
       }
       this.end(job);
-      this.swap(job);
+      this.swap(job, tableOf(p, job.state.errorScale));
     }
   }
 
-  private swap(job: Job) {
-    const { state: s, packed } = job, p = packed!, g = s.geometry, r = g.resident, all = p.clusters + (r?.chunkCount ?? 0);
-    const chunks = new Float32Array(all * CHUNK_FLOATS), errors = new Float32Array(all);
-    for (let c = 0; c < p.clusters; c++) {
-      const from = (p.clusters - 1 - c) * CHUNK_FLOATS;
-      for (let j = 0; j < CHUNK_FLOATS; j++) chunks[c * CHUNK_FLOATS + j] = p.chunks[from + j];
-      errors[c] = chunks[c * CHUNK_FLOATS + 16];
-      if (chunks[c * CHUNK_FLOATS + 17] < ROOT) chunks[c * CHUNK_FLOATS + 17] *= s.errorScale;
-    }
+  /** `table`: the clusters that a job has brought, the finest first. */
+  private swap(job: Job, table: Float32Array) {
+    const { state: s, clusters } = job, g = s.geometry, r = g.resident, all = clusters + (r?.chunkCount ?? 0);
+    const { chunks, errors } = this.room(s, r?.chunkCount ?? 0, all, table), first = errors.length - all;
+    if (chunks !== table) chunks.set(table, first * CHUNK_FLOATS);
+    for (let c = 0; c < clusters; c++) errors[first + c] = table[c * CHUNK_FLOATS + 16];
     if (r) {
-      chunks.set(r.chunkArray, p.clusters * CHUNK_FLOATS);
-      errors.set(r.errors, p.clusters);
-      if (!job.inPlace) this.pool.moveTriangles({ from: r.clusterBase, to: job.clusterBase + p.clusters, count: r.chunkCount });
+      if (!job.inPlace) this.pool.moveTriangles({ from: r.clusterBase, to: job.clusterBase + clusters, count: r.chunkCount });
       this.retired.push({ resident: r, vertices: [], clusterBase: r.clusterBase, clusters: job.inPlace ? 0 : r.chunkCount });
     }
-    g.resident = this.resident(s, job.steps, r ? [...r.vertices, ...job.vertices] : job.vertices, job.clusterBase, chunks, errors);
+    g.resident = this.resident(s, job.steps, r ? [...r.vertices, ...job.vertices] : job.vertices, job.clusterBase, all);
     s.failures = 0;
     for (const done of s.waiting ?? []) done();
     s.waiting = undefined;
   }
 
-  /** What is drawn of a mesh whose first `steps` steps are in the pool. */
-  private resident(s: State, steps: number, vertices: Range[], clusterBase: number, chunks: Float32Array, errors: Float32Array): Resident {
-    const g = s.geometry, last = g.record.steps[steps - 1];
+  /** The tables of a mesh with room for `all` clusters, `had` of which are there. The first ones it gets are its tables. */
+  private room(s: State, had: number, all: number, table: Float32Array) {
+    const { chunks, errors } = s;
+    if (chunks && errors && errors.length >= all) return { chunks, errors };
+    if (!had) return { chunks: s.chunks = table, errors: s.errors = new Float32Array(all) };
+    const size = Math.min(all * 2, Math.max(all, s.geometry.record.steps.at(-1)!.clusters)), from = errors!.length - had;
+    s.chunks = new Float32Array(size * CHUNK_FLOATS);
+    s.errors = new Float32Array(size);
+    s.chunks.set(chunks!.subarray(from * CHUNK_FLOATS), (size - had) * CHUNK_FLOATS);
+    s.errors.set(errors!.subarray(from), size - had);
+    return { chunks: s.chunks, errors: s.errors };
+  }
+
+  /** What is drawn of a mesh whose first `steps` steps are in the pool: the last `count` clusters of its tables. */
+  private resident(s: State, steps: number, vertices: Range[], clusterBase: number, count: number): Resident {
+    const g = s.geometry, last = g.record.steps[steps - 1], from = s.errors!.length - count;
+    const chunks = s.chunks!.subarray(from * CHUNK_FLOATS), errors = s.errors!.subarray(from);
     // The finest clusters loaded are the finest there are for now, at any distance.
     for (let c = 0; c < errors.length; c++) chunks[c * CHUNK_FLOATS + 16] = errors[c] <= last.error ? 0 : errors[c] * s.errorScale;
     const lods = bands(chunks);
     // Meshes of about one size share a draw.
-    const all = g.record.steps.at(-1)!.clusters, alone = [...s.meshes].some(m => (m as THREE.InstancedMesh).isInstancedMesh), size = alone ? sizeOf(all) : BUCKETS[bucketOf(all)][0];
+    const all = g.record.steps.at(-1)!.clusters, alone = s.meshes.some(m => (m as THREE.InstancedMesh).isInstancedMesh), size = alone ? sizeOf(all) : BUCKETS[bucketOf(all)][0];
     // Values of each instance, set on the geometry as on any other of three.js.
     const instanced = Object.entries(g.attributes).filter(([, a]) => (a as THREE.InstancedBufferAttribute).isInstancedBufferAttribute).map(([name, a]) => ({ name, itemSize: a.itemSize }));
     return {
@@ -545,6 +647,17 @@ export class VirtualStore {
     this.pipeline.dispose();
     this.pool.dispose();
   }
+}
+
+/** The clusters of some steps as the pipeline reads them: fine first, where the file has them coarse first. */
+function tableOf(p: Packed, errorScale: number) {
+  const out = new Float32Array(p.clusters * CHUNK_FLOATS);
+  for (let c = 0; c < p.clusters; c++) {
+    const at = c * CHUNK_FLOATS, from = (p.clusters - 1 - c) * CHUNK_FLOATS;
+    for (let j = 0; j < CHUNK_FLOATS; j++) out[at + j] = p.chunks[from + j];
+    if (out[at + 17] < ROOT) out[at + 17] *= errorScale;
+  }
+  return out;
 }
 
 /** Where a vertex of a mesh is in the pool. Those of a cluster lie close to each other, so the last range is tried first. */
@@ -579,18 +692,8 @@ export function bands(chunks: Float32Array) {
   return out;
 }
 
-/** The meshes of a pack by name, read through `fetch` with byte ranges. */
+/** The meshes of a pack by name, read with byte ranges. */
 export async function loadPack(url: string): Promise<{ index: PackIndex; read: ReadRange }> {
   const index = await (await fetch(url)).json() as PackIndex;
-  const file = new URL(index.file, new URL(url, globalThis.location?.href ?? "file:///")).href;
-  return {
-    index,
-    async read(offset, bytes) {
-      const r = await fetch(file, { headers: { Range: `bytes=${offset}-${offset + bytes - 1}` } });
-      if (!r.ok) throw new Error(`${file}: ${r.status}`);
-      const body = new Uint8Array(await r.arrayBuffer());
-      // A server that knows no ranges sends the whole file.
-      return body.byteLength === bytes ? body : body.subarray(offset, offset + bytes);
-    },
-  };
+  return { index, read: openFile(new URL(index.file, new URL(url, globalThis.location?.href ?? "file:///")).href) };
 }

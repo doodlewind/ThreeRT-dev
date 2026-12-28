@@ -5,7 +5,7 @@ import { MeshletDrawingPipeline } from "three/addons/pipelines/MeshletDrawingPip
 import { VirtualBatch } from "../src/virtual/batch.ts";
 import { VirtualGeometry, type Resident } from "../src/virtual/geometry.ts";
 import type { MeshRecord } from "../src/virtual/format.ts";
-import { MeshletBatch, VirtualGeometryPipeline, relied, resizeKeeping } from "../src/virtual/pipeline.ts";
+import { MeshletBatch, VirtualGeometryPipeline, relied, reliedOfBatch, resizeKeeping } from "../src/virtual/pipeline.ts";
 import { VirtualStore } from "../src/virtual/stream.ts";
 import { BUCKETS, MAX_CLUSTERS, bucketOf } from "../src/virtual/buckets.ts";
 import { buildVirtualMesh, ready } from "../src/virtual/build.ts";
@@ -34,7 +34,7 @@ function renderer() {
 test("three.js still has every private member that the pipeline relies on", () => {
   const p = new MeshletDrawingPipeline() as unknown as Record<string, unknown>;
   for (const name of relied) assert.notEqual(p[name], undefined, name);
-  assert.equal(typeof MeshletBatch.prototype.createPulledContext, "function");
+  for (const name of reliedOfBatch) assert.equal(typeof MeshletBatch.prototype[name], "function", name);
 });
 
 test("a batch draws parts of about one size at once, each in a slot that it keeps", () => {
@@ -74,6 +74,102 @@ test("a part moves, changes its mesh and has values of its own, in the slot it k
   assert.equal(tint().count, mesh.count); assert.equal(tint().array[slot * 4 + 3], 2);
   part.visible = true; arrived(b); batch.update();
   assert.deepEqual((mesh.geometry as VirtualGeometry).resident!.instancedAttributes, [{ name: "tint", itemSize: 4 }]);
+});
+
+/** A batch of the addon without its GPU: its own code writes to these arrays, and `sent` is what a GPU would have of them. */
+function drawn(pipeline: VirtualGeometryPipeline, places: number, rows: Map<object, number>) {
+  const stride = 2, buffer = (n: number, itemSize: number) => new THREE.BufferAttribute(new Float32Array(n), itemSize), instances = buffer(places * (32 + stride * 4), 4), records = new THREE.BufferAttribute(new Uint32Array(places * 4), 4);
+  const array = instances.array as Float32Array, culling = { recordArray: records.array, recordAttribute: records, levelArray: new Float32Array(places * 8), levelAttribute: buffer(places * 8, 8), getGeometry: (c: object) => rows.get(c) ?? 0 };
+  const batch = Object.assign(Object.create(MeshletBatch.prototype), {
+    culling, index: 3, capacity: places, added: true, objectOffset: 0, dataOffset: 0, gpuTransform: true, instanceColor: false, deformed: false, geometryStates: [], objectStates: [], clusters: { instancedAttributes: [{ name: "tint", itemSize: 4 }] },
+    instanceDataStride: stride, objectWorldArray: array.subarray(0, places * 16), instanceLocalArray: array.subarray(places * 16, places * 32), instanceDataArray: array.subarray(places * 32), instanceAttribute: instances, instanceLayout: { local: places * 16, data: places * 32 },
+  });
+  const p = pipeline as unknown as { makeBatch: () => object; createBatch(...a: unknown[]): { writeGeometries(o: object[], rows: number[]): void; write(o: object[], levels: null): { transform: [number, number][] } } };
+  p.makeBatch = () => batch;
+  const made = p.createBatch({ clusters: { virtual: true, maxChunks: 64 }, objects: [], count: places }, places, null, culling), sent = [records, instances].map(a => ({ a, copy: a.array.slice() }));
+  return {
+    batch, records, array, places,
+    /** A frame. Returns how many numbers went to the GPU. */
+    frame(objects: THREE.Object3D[]) {
+      made.writeGeometries(objects, objects.map(() => 0));
+      const { transform } = made.write(objects, null);
+      let n = 0;
+      for (const { a, copy } of sent) { for (const { start, count } of a.updateRanges) { copy.set(a.array.subarray(start, start + count), start); n += count; } a.clearUpdateRanges(); assert.deepEqual(copy, a.array, "all that has changed is on the GPU"); }
+      return { n, transform };
+    },
+  };
+}
+
+test("copies come, go and change, and only what has changed is written", () => {
+  const rows = new Map<object, number>(), batch = new VirtualBatch(new THREE.MeshBasicMaterial(), { instanced: { tint: 4 } });
+  batch.material.userData.threeRTRoom = () => 5000;
+  const meshes = Array.from({ length: 5 }, (_, i) => new VirtualGeometry(record([[0.1, 8 + i]]), proxy())), kinds = meshes.map(g => batch.copies(g));
+  const comes = (i: number, row: number) => { arrived(meshes[i]); rows.set(meshes[i].resident!, row); };
+  const mesh = batch.children[0] as THREE.InstancedMesh, gpu = drawn(new VirtualGeometryPipeline({ clusters: { size: 1 } } as never), 5000, rows);
+  assert.equal(batch.children.length, 1);
+  assert.equal(mesh.visible, true);
+  assert.equal(mesh.count, 1024, "no more is drawn than has ever been needed");
+  assert.equal(kinds[0].left, 5000);
+  meshes.forEach((_, i) => comes(i, i + 1));
+  type Copy = { kind: number; slot: number; x: number; tint: number };
+  let copies: Copy[] = [], seed = 1, next = 6;
+  const random = (n: number) => (seed = seed * 48271 % 2147483647) % n, gone = new Set<number>();
+  const place = () => { const kind = random(5), x = random(1e6) + 1, slot = kinds[kind].place(at(x).elements); assert.ok(!gone.has(slot), "a place is not another's in the same frame"); kinds[kind].value(slot, "tint", [x, 0, 0, 1]); copies.push({ kind, slot, x, tint: x }); };
+  const check = () => {
+    const of = new Map(copies.map(c => [c.slot, c])), { records, array, places } = gpu;
+    assert.equal(of.size, copies.length);
+    for (let i = 0; i < mesh.count; i++) {
+      const c = of.get(i);
+      if (records.array[i * 4 + 3] !== ((3 | ((c ? rows.get(meshes[c.kind].resident!)! : 0) << 16)) >>> 0)) assert.fail(`the mesh of ${i}`);
+      if (array[places * 16 + i * 16 + 12] !== (c?.x ?? 0) || array[places * 16 + i * 16] !== (c ? 1 : 0)) assert.fail(`the place of ${i}`);
+      if (array[places * 32 + i * 8] !== i || (c && array[places * 32 + i * 8 + 4] !== Math.fround(c.tint))) assert.fail(`the values of ${i}`);
+    }
+    for (const [i, k] of kinds.entries()) assert.deepEqual([...k.slots].sort((a, b) => a - b), copies.filter(c => c.kind === i).map(c => c.slot).sort((a, b) => a - b));
+  };
+  const frame = () => { batch.update(); gone.clear(); const sent = gpu.frame([mesh]); check(); return sent; };
+  for (let i = 0; i < 900; i++) place();
+  frame();
+  const { version } = mesh.instanceMatrix;
+  assert.equal(frame().n, 0, "nothing has changed");
+  assert.equal(mesh.instanceMatrix.version, version);
+  // One of them, in a crowd: its matrix, its values, its record, and what lies close by.
+  kinds[copies[500].kind].value(copies[500].slot, "tint", [7, 0, 0, 1]); copies[500].tint = 7;
+  const one = frame();
+  assert.ok(one.n < 100, `${one.n} numbers`);
+  assert.equal(one.transform.length, 1);
+  assert.equal(mesh.instanceMatrix.version, version + 1, "one change to those who follow versions");
+  assert.deepEqual(mesh.instanceMatrix.updateRanges, [{ start: copies[500].slot * 16, count: 16 }]);
+  for (let round = 0; round < 120; round++) {
+    for (let i = random(40); i > 0 && copies.length; i--) { const [c] = copies.splice(random(copies.length), 1); kinds[c.kind].withdraw(c.slot); gone.add(c.slot); }
+    for (let i = random(75); i > 0; i--) place();
+    // A mesh gets finer: it has another row. Now and then one that is free again.
+    if (round % 3 === 0) { const i = random(5), free = [...Array(next).keys()].slice(1).find(r => ![...rows.values()].includes(r)); rows.delete(meshes[i].resident!); comes(i, free ?? next++); }
+    if (round % 40 === 39) { gpu.batch.geometryStates.length = gpu.batch.objectStates.length = 0; gpu.batch.objectOffset = 0; }
+    if (round % 7 === 0) mesh.position.x = round, mesh.updateMatrixWorld();
+    frame();
+  }
+  assert.ok(mesh.count > 1024 && mesh.count < 5000, `${mesh.count}`);
+  assert.equal(kinds[0].left, 5000 - copies.length);
+});
+
+test("a shelf of copies that is full has places for more", () => {
+  const batch = new VirtualBatch(new THREE.MeshBasicMaterial(), { instanced: { tint: 4 } }), copies = batch.copies(new VirtualGeometry(record([[0.1, 8]]), proxy())), mesh = batch.children[0] as THREE.InstancedMesh;
+  for (let i = 0; i < 100; i++) copies.value(copies.place(at(i).elements), "tint", [i, 0, 0, 0]);
+  assert.equal(copies.count, 100); assert.equal(mesh.instanceMatrix.count, 128); assert.ok(mesh.count >= 100);
+  for (const slot of copies.slots) { assert.equal(copies.matrices[slot * 16 + 12], slot); assert.equal((mesh.geometry.getAttribute("tint") as THREE.InstancedBufferAttribute).array[slot * 4], slot); }
+  assert.equal(copies.matrices[127 * 16 + 13], -1e9, "nothing stands where nothing was placed");
+});
+
+test("the store finds the nearest of the copies of a mesh, wherever they are among those of others", () => {
+  const store = new VirtualStore(renderer(), { memoryMiB: 8, pixelError: 1 }), never = () => new Promise<Uint8Array>(() => {});
+  const steps: [number, number][] = [[1, 8], [0.1, 32], [0.01, 60]], near = store.geometry(record(steps), never, proxy()), far = store.geometry(record(steps), never, proxy());
+  const batch = new VirtualBatch(new THREE.MeshBasicMaterial()), a = batch.copies(near), b = batch.copies(far);
+  for (let i = 0; i < 20; i++) { a.place(at(3 + i).elements); b.place(at(3000 + i).elements); }
+  store.add(a); store.add(b);
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1e4);
+  arrived(near, 1); arrived(far, 1);
+  store.update(camera, 1000, 1 / 60);
+  assert.ok(store.error(a) > store.error(b) * 100);
 });
 
 test("a batch is drawn from when one of its parts is both shown and there, and keeps its draw", () => {
@@ -174,12 +270,46 @@ test("an ordinary mesh can do without clusters", () => {
   } finally { addon._isMeshlet = was; }
 });
 
+test("a batch may have a few draws where the sizes of its meshes are many", () => {
+  const asked: number[] = [], material = new THREE.MeshBasicMaterial(); material.userData.threeRTRoom = (clusters: number) => { asked.push(clusters); return 4; };
+  const batch = new VirtualBatch(material, { sizes: [512, 4096] }), geometry = (clusters: number) => new VirtualGeometry(record([[0.1, clusters]]), proxy()), at = new THREE.Matrix4();
+  const small = batch.place(geometry(8), at); batch.place(geometry(300), at); batch.place(geometry(513), at); batch.place(geometry(4096), at);
+  assert.equal(batch.children.length, 2);
+  // What none of them holds has a draw as in a batch without `sizes`.
+  batch.place(geometry(5000), at);
+  assert.equal(batch.children.length, 3);
+  assert.deepEqual(asked, [512, 4096, 8192]);
+  batch.show(small, geometry(512));
+  assert.throws(() => batch.show(small, geometry(513)));
+});
+
 test("large meshes have a draw of their own size, and too large ones say so",()=>{
   for (const [limit] of BUCKETS) { assert.ok(BUCKETS[bucketOf(limit)][0] === limit); if (limit < MAX_CLUSTERS) assert.ok(BUCKETS[bucketOf(limit + 1)][0] > limit); }
   assert.ok(MAX_CLUSTERS >= 100000);
   // The visibility of a draw, 4 bytes for each cluster of each object, starts small however large its meshes are.
   for (const [limit, objects] of BUCKETS) assert.ok(limit * objects * 4 <= 2 ** 23);
   assert.throws(()=>bucketOf(MAX_CLUSTERS + 1),RangeError);
+});
+
+test("the queue of a draw of many meshes is for what a view sees, not for many of the largest", () => {
+  const p = new VirtualGeometryPipeline({ clusters: { size: 1 } } as never) as unknown as { _getCullingCapacity(e: object[], c: number[], o: boolean, s: boolean): { queue: number }; manage(c: object): void };
+  const entry = (virtual: boolean, maxChunks: number, count = 1) => ({ clusters: { virtual, maxChunks }, objects: [new THREE.Mesh()], objectClusters: [], count, queueBudget: 1 << 20, queueMeasured: false, maxChunks, maxPairChunks: maxChunks, batch: null, farMaterial: null });
+  const queue = (...entries: object[]) => p._getCullingCapacity(entries, entries.map(() => 1), true, false).queue, few = (n: number) => Math.ceil(n * 1.06);
+  // Many small ones, and a few with very many clusters.
+  assert.equal(queue(entry(true, 64)), few(65536)); assert.equal(queue(entry(true, 65536)), few(65536));
+  assert.equal(queue(entry(true, 512, 40000)), few(160000));
+  // As the addon does it: it asks for room, and writes a row for each batch.
+  const words = new Uint32Array(64), base = { capacity: { queue: 100000, chunks: 1, geometries: 1 }, queueEnd: 0, tableBits: words, batches: 0, resize() {}, addGeometry() {}, add(b: { index: number; queueOffset: number; queueCapacity: number }) {
+    const own = 1 << 22; if (this.queueEnd + own > this.capacity.queue) return false;
+    b.index = this.batches++; b.queueOffset = this.queueEnd; b.queueCapacity = own; words.set([1, 0, this.queueEnd, own], b.index * 16); this.queueEnd += own; return true;
+  } };
+  const batch = (queueBudget = 0, virtual = true) => ({ clusters: { virtual }, capacity: 100, maxPairChunks: 65536, queueBudget, farMaterial: null, index: 0, queueOffset: 0, queueCapacity: 0 }), first = batch(), more = batch(30000), full = batch(70000);
+  p.manage(base);
+  assert.equal(base.add(first), true); assert.equal(base.capacity.queue, 100000); assert.equal(base.add(full), false, "there is no room for so many");
+  assert.equal(base.add(more), false); base.capacity.queue = 2 ** 18; assert.equal(base.add(more), true); assert.equal(base.add(full), true);
+  assert.deepEqual([first, more, full].map(b => [b.index, b.queueOffset, b.queueCapacity]), [[0, 0, 65536], [1, 65536, 65536], [2, 131072, 70000]]);
+  assert.deepEqual([...words.subarray(32, 36)], [1, 0, 131072, 70000]); assert.equal(base.queueEnd, 201072);
+  base.capacity.queue = 2 ** 23; const own = batch(0, false); assert.equal(base.add(own), true); assert.equal(own.queueCapacity, 1 << 22, "ordinary ones are the addon's");
 });
 
 test("a culling that is resized keeps the large buffers as long as they are large enough", () => {

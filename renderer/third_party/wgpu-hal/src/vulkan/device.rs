@@ -1083,12 +1083,21 @@ impl crate::Device for super::Device {
 
         let mut requirements = unsafe { self.shared.raw.get_buffer_memory_requirements(raw) };
 
+        // (`COPY_DST` is there for clearing a buffer that was not mapped from the start.)
+        const UPLOAD: wgt::BufferUses = wgt::BufferUses::MAP_WRITE
+            .union(wgt::BufferUses::COPY_SRC)
+            .union(wgt::BufferUses::COPY_DST);
+        const LARGE_UPLOAD: wgt::BufferAddress = 16 << 20;
         let is_cpu_read = desc.usage.contains(wgt::BufferUses::MAP_READ);
         let is_cpu_write = desc.usage.contains(wgt::BufferUses::MAP_WRITE);
 
         let location = match (is_cpu_read, is_cpu_write) {
             (true, true) => gpu_allocator::MemoryLocation::CpuToGpu,
             (true, false) => gpu_allocator::MemoryLocation::GpuToCpu,
+            // ThreeRT: `CpuToGpu` is the card's own memory wherever the processor can write to it (see PATCH.md).
+            (false, true) if UPLOAD.contains(desc.usage) && desc.size >= LARGE_UPLOAD => {
+                gpu_allocator::MemoryLocation::GpuToCpu
+            }
             (false, true) => gpu_allocator::MemoryLocation::CpuToGpu,
             (false, false) => gpu_allocator::MemoryLocation::GpuOnly,
         };

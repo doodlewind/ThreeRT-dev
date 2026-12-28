@@ -1217,7 +1217,7 @@ export class VisibilityPass {
 
   // A scissor or application draw hook can temporarily bypass RT while a
   // PassNode still consumes velocity. Continue its per-camera pose history.
-  private rasterContext?: { original: Context; version: number; id: number; node: Context };
+  private rasterContext?: { original: Context; version: number; node: Context };
   raster(scene: THREE.Scene, camera: THREE.Camera) {
     const { renderer } = this;
     const view = this.projection();
@@ -1227,11 +1227,11 @@ export class VisibilityPass {
     if (!poses || poses.array.byteLength > this.device.limits.maxStorageBufferBindingSize) return renderer.render(scene,camera);
     const { contextNode: original, drawingPipeline } = renderer;
     const previous = this.rasterContext;
-    if (!previous || previous.original !== original || previous.version !== original.version || previous.id !== poses.id) {
+    if (!previous || previous.original !== original || previous.version !== original.version) {
       const hooks = flow(original);
       const overrideNodes = new Map(hooks.overrideNodes);
       velocity.install(overrideNodes, object => this.projected?.batch(object));
-      this.rasterContext = {original, version:original.version, id:poses.id, node:context({...hooks,overrideNodes})};
+      this.rasterContext = {original, version:original.version, node:context({...hooks,overrideNodes})};
     }
     try {
       renderer.contextNode = this.rasterContext!.node;

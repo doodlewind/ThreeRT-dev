@@ -788,6 +788,20 @@ export class BounceMaterials {
     return record;
   }
 
+  /** The record of a geometry whose material and attributes are those of another one. `known`: what it had last. */
+  like(record: HitRecord, geometry: THREE.BufferGeometry, known?: HitRecord): HitRecord {
+    const { normal, attr } = record;
+    const like = known ?? { ...record, normal: undefined, attr: undefined };
+    like.values = record.values;
+    like.info = record.info;
+    like.shadowReceiver = record.shadowReceiver;
+    like.normal = !normal ? undefined : like.normal && this.normals.keep(like.normal) ? like.normal : this.normals.add(geometry);
+    like.attr = !attr ? undefined
+      : like.attr && like.attr.textured === attr.textured && like.attr.colored === attr.colored && this.corners.keep(like.attr) ? like.attr
+      : this.corners.add(geometry, attr.textured, attr.colored);
+    return like;
+  }
+
   describe(inspector: HybridInspector, row: HybridDraw, material: THREE.Material, geometry: THREE.BufferGeometry, info: MaterialInfo) {
     const mat = material as Surface;
     if (this.visibilityOnly && !info.fn?.discards && !nodeCoverage(mat) && !mat.maskShadowNode && !mat.castShadowNode) return;

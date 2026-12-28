@@ -5,6 +5,7 @@ import { FieldTextures, isField } from "./fields.ts";
 import { ObjectCorners } from "./instance-vertices.ts";
 import { HitTextureArray } from "./textures.ts";
 import { floats, indices, type HitRecords } from "./records.ts";
+import { isStreamed } from "../../streaming/geometry.ts";
 import { Rows } from "../graph/rows.ts";
 
 type UV = THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
@@ -173,9 +174,12 @@ type CornerSlot = TriangleBlock & {
 const raw = (a: UV) => a instanceof THREE.InterleavedBufferAttribute ? a.data : a;
 
 export class HitCorners extends TriangleTable<CornerSlot> {
+  protected readonly part = "corners";
   private readonly slots = Array.from({ length: 8 * 4 }, () => new WeakMap<THREE.BufferGeometry, CornerSlot>());
 
   add(g: THREE.BufferGeometry, texture: boolean, tint: boolean, tangentChannel = 0, wire = false, copies = 1, morphed = false) {
+    // Its records have both.
+    if (isStreamed(g)) texture = tint = true;
     const p = g.getAttribute("position"), index = g.index;
     const st = texture ? g.getAttribute("uv") : undefined;
     const rgb = tint && !morphed ? g.getAttribute("color") : undefined;
@@ -211,15 +215,15 @@ export class HitCorners extends TriangleTable<CornerSlot> {
     return b;
   }
 
-  protected encode(b: CornerSlot, data: Uint32Array, records?: HitRecords) {
+  protected encode(b: CornerSlot, data: Uint32Array, at: number, records?: HitRecords) {
     const step = b.stride * 4;
-    if (b.wire) encodeEdges(b.geometry,data,b.offset*4+step-4,step);
-    if (b.color) encodeColors(b.geometry, b.color, data, b.offset * 4, step, records);
-    if (b.uv) encodeUV(b.geometry, b.uv, b.base, data, (b.offset + Number(b.colored)) * 4, step, records);
+    if (b.wire) encodeEdges(b.geometry,data,at+step-4,step);
+    if (b.color) encodeColors(b.geometry, b.color, data, at, step, records);
+    if (b.uv) encodeUV(b.geometry, b.uv, b.base, data, at + Number(b.colored) * 4, step, records);
     // UV and tint are static prototype data. The face dispatch rewrites
     // the tangent and wire metrics independently for each deformed copy.
-    const base = b.offset*4, words = b.length*4/b.copies;
-    for (let i=1;i<b.copies;i++) data.copyWithin(base+i*words,base,base+words);
+    const words = b.length*4/b.copies;
+    for (let i=1;i<b.copies;i++) data.copyWithin(at+i*words,at,at+words);
   }
 }
 

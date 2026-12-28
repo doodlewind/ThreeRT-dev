@@ -756,7 +756,8 @@ test("hit corner layouts keep UV and tint flags independent and reuse static row
   assert.deepEqual(data.slice(8,12),data.slice(28,32));
   tint.setXYZ(0,0,1,1);
   tint.needsUpdate = true;
-  assert.equal(gather(),128);
+  // The rows between the two that have colours stay as they are.
+  assert.equal(gather(),96);
   assert.equal(data[0],0xffff00);
   assert.equal(data[24],0xffff00);
   assert.equal(gather(),0);
@@ -780,19 +781,39 @@ test("hit corner layouts keep UV and tint flags independent and reuse static row
   assert.equal(corners.upload(device),32);
 });
 
-test("triangle records survive traversal changes, binding pressure and skipped frames", () => {
+test("triangle records survive traversal changes, binding pressure and skipped frames", t => {
+  if (!("GPUBufferUsage" in globalThis)) {
+    Object.defineProperty(globalThis, "GPUBufferUsage", { value: { COPY_SRC: 4, COPY_DST: 8, STORAGE: 128 }, configurable: true });
+    t.after(() => { delete (globalThis as { GPUBufferUsage?: unknown }).GPUBufferUsage; });
+  }
   const table = new HitCorners();
-  const gpu = new Uint32Array(5 * 4);
+  let copied = 0;
   const writes: number[] = [];
   let fail = false;
-  table.buffer = { size: gpu.byteLength } as GPUBuffer;
-  const device = { queue: {
-    writeBuffer(_: GPUBuffer, offset: number, src: Uint32Array, start: number, count: number) {
-      if (fail) throw new Error("submission canceled");
-      writes.push(count * 4);
-      gpu.set(src.subarray(start, start + count), offset / 4);
+  type Fake = { size: number; words: Uint32Array<ArrayBuffer>; destroy(): void };
+  const fake = (size: number): Fake => ({ size, words: new Uint32Array(size / 4), destroy() {} });
+  const first = fake(80);
+  let gpu = first.words;
+  table.buffer = first as unknown as GPUBuffer;
+  const device = {
+    limits: { maxStorageBufferBindingSize: 1 << 20 },
+    createBuffer({ size, label }: { size: number; label?: string }) { const b = fake(size); if (label === "ThreeRT hit table") gpu = b.words; return b; },
+    createCommandEncoder: () => ({
+      copyBufferToBuffer(from: Fake, at: number, to: Fake, offset: number, size: number) {
+        copied += size;
+        to.words.set(from.words.subarray(at / 4, (at + size) / 4), offset / 4);
+      },
+      finish() {},
+    }),
+    queue: {
+      submit() {},
+      writeBuffer(_: GPUBuffer, offset: number, src: Uint32Array, start: number, count: number) {
+        if (fail) throw new Error("submission canceled");
+        writes.push(count * 4);
+        gpu.set(src.subarray(start, start + count), offset / 4);
+      },
     },
-  } } as unknown as GPUDevice;
+  } as unknown as GPUDevice;
   const model = (red: number) => new THREE.BufferGeometry()
     .setAttribute("position", new THREE.Float32BufferAttribute([0,0,0, 1,0,0, 0,1,0], 3))
     .setAttribute("color", new THREE.Uint8BufferAttribute([red,0,0, red,0,0, red,0,0],3,true));
@@ -819,14 +840,16 @@ test("triangle records survive traversal changes, binding pressure and skipped f
   assert.deepEqual([gpu[0],gpu[4],gpu[8],gpu[12]], [11,55,33,44]);
   // Fit a smaller binding without counting the hole left by e.
   assert.deepEqual(gather([c,a,d], 48), [1,0,2]);
-  submit(32);
+  // The GPU moves what it has. The host writes nothing again. The two behind the hole go by way of another buffer.
+  submit(0);
+  assert.equal(copied, 64);
   assert.deepEqual([gpu[0],gpu[4],gpu[8]], [11,33,44]);
   assert.deepEqual(gather([e,c,a,d]), [3,1,0,2]);
   submit(16);
   // The stale b must not read c's current record. The next gather can
   // still submit updates even when the oversized frame was never uploaded.
   gather([a,b,c,d,e,f]);
-  assert.ok(table.bytes > gpu.byteLength);
+  assert.ok(table.bytes > table.buffer.size);
   assert.deepEqual(gather([a,b,c,d,e]), [0,4,1,2,3]);
   submit(16);
   assert.equal(gpu[16],22);
@@ -837,7 +860,8 @@ test("triangle records survive traversal changes, binding pressure and skipped f
   assert.throws(() => table.upload(device), /canceled/);
   fail = false;
   gather([e,d,c,b,a]);
-  submit(80);
+  // Only what was not written is due.
+  submit(16);
   assert.equal(gpu[16],255);
   gather([]);
   assert.equal(table.bytes,0);
@@ -845,6 +869,40 @@ test("triangle records survive traversal changes, binding pressure and skipped f
   assert.deepEqual(gather([d]), [0]);
   submit(16);
   assert.equal(gpu[0],44);
+  // A larger table takes over what the smaller one had.
+  copied = 0;
+  assert.deepEqual(gather([d,a,b,c,e,f], 1 << 20), [0,1,2,3,4,5]);
+  submit(80);
+  assert.equal(copied, 16);
+  assert.deepEqual([0,1,2,3,4,5].map(i => gpu[i * 4]), [44,11,255,33,55,66]);
+});
+
+test("a newcomer takes the smallest gap that holds it, and nothing else moves", () => {
+  const table = new HitNormals();
+  table.buffer = { size: 1 << 16 } as GPUBuffer;
+  table.reserve = 1 << 16;
+  const written: number[] = [];
+  const device = { queue: { writeBuffer(_: GPUBuffer, offset: number, _src: Uint32Array, _start: number, count: number) {
+    written.push(offset / 16, count / 4);
+  } } } as unknown as GPUDevice;
+  const of = (triangles: number) => new THREE.BufferGeometry()
+    .setAttribute("position", new THREE.BufferAttribute(new Float32Array(triangles * 9), 3));
+  const [a, b, c, d, e, f] = [4, 8, 1, 3, 2, 3].map(of);
+  const frame = (...models: THREE.BufferGeometry[]) => {
+    written.length = 0;
+    table.begin();
+    const blocks = models.map(g => table.add(g));
+    table.layout(1 << 16);
+    table.upload(device);
+    return blocks.map(x => x.offset);
+  };
+  assert.deepEqual(frame(a, b, c, d, e), [0, 4, 12, 13, 16]);
+  assert.deepEqual(written, [0, 18]);
+  assert.deepEqual(frame(a, c, e), [0, 12, 16]);
+  assert.deepEqual(written, []);
+  // The gap of three is right for it. One scan from the front would have cut into the gap of eight.
+  assert.deepEqual(frame(a, c, e, f, b), [0, 12, 16, 13, 4]);
+  assert.deepEqual(written, [4, 8, 13, 3]);
 });
 
 test("edited normals do not re-upload distant clean geometry after a reorder", () => {

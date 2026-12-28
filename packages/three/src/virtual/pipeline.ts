@@ -9,7 +9,7 @@ import { varying, vec4 } from "three/tsl";
 import * as addon from "three/addons/pipelines/MeshletDrawingPipeline.js";
 import { MeshletDrawingPipeline, type MeshletDrawingPipelineParameters } from "three/addons/pipelines/MeshletDrawingPipeline.js";
 import { cameFrom, cameFromInWorld } from "../came-from.ts";
-import { EMPTY, type ShelfGeometry } from "./batch.ts";
+import { EMPTY, runsOf, type CopyShelf, type ShelfGeometry, type VirtualCopies } from "./batch.ts";
 import { BUCKETS, bucketOf } from "./buckets.ts";
 import { drawnInstance, drawnTriangle } from "./drawn.ts";
 import { isVirtual, type Resident } from "./geometry.ts";
@@ -19,14 +19,27 @@ import { Ranges, type VirtualPool } from "./pool.ts";
 // and test/virtual-pipeline.test.ts fails when one is gone.
 type Clusters = Resident | { virtual?: undefined; chunkCount: number };
 type Capacity = { batches: number; objects: number; data: number; queue: number; clusters: number; visibility: number; visibilityFits: boolean; chunks: number; geometries: number };
-type Batch = { capacity: number; added: boolean; index: number; objectOffset: number; writeGeometries(objects: THREE.Mesh[], rows: number[]): void };
+type Slots = [from: number, to: number][];
+type Batch = {
+  capacity: number; added: boolean; index: number; objectOffset: number;
+  clusters: Clusters; maxPairChunks: number; farMaterial: THREE.Material | null; queueBudget: number; queueCapacity: number; queueOffset: number;
+  /** What was last written of each object: where its slots begin, how many there are, and with which row. */
+  geometryStates: { slot: number; count: number; value: number }[];
+  objectStates: { object: THREE.Mesh | null; slot: number; count: number; version: number; level: object | null; matrix: Float64Array; instanceMatrix: THREE.InstancedBufferAttribute | null; attributes: THREE.BufferAttribute[] }[];
+  instanceDataStride: number; instanceLocalArray: Float32Array; instanceDataArray: Float32Array; instanceAttribute: THREE.BufferAttribute; instanceLayout: { local: number; data: number };
+  writeGeometries(objects: THREE.Mesh[], rows: number[]): void;
+  write(objects: THREE.Mesh[], levels: (object | null)[] | null): { transform: Slots; object: Slots };
+};
 type Entry = {
   clusters: Clusters; objects: THREE.Mesh[]; objectClusters: Clusters[]; count: number; instanced: boolean;
   queueBudget: number; queueMeasured: boolean; maxChunks: number; batch: Batch | null;
-  material: THREE.Material; receiveShadow: boolean; instanceColor: boolean; maxPairChunks: number;
+  material: THREE.Material; receiveShadow: boolean; instanceColor: boolean; maxPairChunks: number; farMaterial: THREE.Material | null;
 };
 type Culling = {
-  capacity: Capacity; chunkEnd: number; geometryEnd: number; geometryIndices: WeakMap<object, number>;
+  capacity: Capacity; chunkEnd: number; geometryEnd: number; queueEnd: number; tableBits: Uint32Array;
+  /** Gives a batch its ranges, or `false` if there is no room. */
+  add(batch: Batch): boolean;
+  geometryIndices: WeakMap<object, number>;
   addGeometry(clusters: Clusters, triangleBase: number): number;
   getGeometry(clusters: Clusters): number;
   resize(capacity: Capacity): void;
@@ -55,6 +68,14 @@ type Base = {
   createBatch(entry: Entry, capacity: number, view: object | null, culling: Culling): Batch;
 };
 const QUEUE = 1 << 16, UNMEASURED = 1 << 20, ROOM = 1.06, SPARE = ROOM / 1.5;
+const { getQueueCapacity } = addon as unknown as { getQueueCapacity(objects: number, clusters: number, budget?: number): number };
+/** The largest queue of one draw, as the addon has it. */
+const MOST = 1 << 22;
+/** Room for the clusters of one draw that a view sees at once: some for each object, or `budget` once more than that have
+ *  been counted. The addon has room for 64 of the largest mesh. That is right for copies of one mesh, but in a draw of
+ *  many meshes the largest is there once: a city's queues took a quarter of a gigabyte. */
+const queueOf = ({ clusters, queueBudget }: Pick<Entry, "clusters" | "queueBudget">, objects: number, most: number) =>
+  clusters.virtual ? Math.min(objects * most, MOST, Math.max(objects * 4, queueBudget, QUEUE)) : getQueueCapacity(objects, most, queueBudget);
 /** The buffers of a culling that only the GPU writes: their field in its capacity, and numbers for each place. */
 const OWN = [["visibilityAttribute", "visibility", 1], ["queueAttribute", "queue", 4]] as const;
 /** Gives a culling another capacity. The queue and the visibility are most of its memory, and only the GPU writes them: as
@@ -75,6 +96,8 @@ export function resizeKeeping(culling: Pick<Culling, "capacity" | "attributes" |
 const Meshlets = MeshletDrawingPipeline as unknown as new (options?: MeshletDrawingPipelineParameters) => THREE.StandardDrawingPipeline & Base;
 /** The members above, for the test. */
 export const relied = ["_geometryPool", "_records", "_hasClusters", "_getClusters", "_usesDither", "_getCullingCapacity", "_addGeometries", "_isMeshlet", "createBatch"] as const;
+/** Those of its batches. */
+export const reliedOfBatch = ["createPulledContext", "writeGeometries", "write", "relocate"] as const;
 
 /** Poses that lead into each other. Each is a mesh of its own, whose vertices say in an attribute how they came there
  *  from the pose before; what is drawn lies between the two. `material.userData.threeRTMorph` returns two offsets from a
@@ -115,11 +138,45 @@ class OwnBatch extends Meshes {
 
 /** Work items that the queue of a draw has at first, 16 bytes each. A queue that overflows grows for the next frame. */
 
-type Parts = NonNullable<ShelfGeometry["resident"]>["parts"];
+/** Up to where a batch has read what was written on the shelves of copies, and the row that each mesh of them had then. */
+type Read = Map<CopyShelf, { changes: number; rows?: number[] }>;
+const countOf = (o: THREE.Mesh) => (o as THREE.InstancedMesh).isInstancedMesh ? (o as THREE.InstancedMesh).count : 1;
+const copiesOf = (o: THREE.Mesh) => (o.geometry as ShelfGeometry).resident?.copies;
+/** What the record of a slot says: its batch, and the row of its mesh. */
+const valueOf = (batch: Batch, row: number) => (batch.index | (row << 16)) >>> 0;
+
+// The addon looks at all instances of an object when one of them has changed. Of copies it is known which have. What is
+// written here it finds as it should be, and goes on; whatever else may have changed about an object is left to it.
+function writeCopies(batch: Batch, objects: THREE.Mesh[], read: Read): Slots {
+  const { instanceLocalArray: local, instanceDataArray: data, instanceDataStride: stride, instanceAttribute, instanceLayout } = batch, written: Slots = [];
+  let first = 0;
+  for (const [k, o] of objects.entries()) {
+    const shelf = copiesOf(o), mesh = o as THREE.InstancedMesh, count = countOf(o), base = first, state = batch.objectStates[k], before = shelf && read.get(shelf);
+    first += count;
+    if (!shelf || !before || state?.object !== o || state.slot !== base || state.count !== count || state.level || state.instanceMatrix !== mesh.instanceMatrix || state.matrix.some((v, i) => v !== mesh.matrixWorld.elements[i])) continue;
+    const values = (mesh.geometry as unknown as { resident: Resident }).resident.instancedAttributes.map(({ name }) => mesh.geometry.getAttribute(name) as THREE.BufferAttribute);
+    const slots = values.length === state.attributes.length && values.every((a, i) => a === state.attributes[i]) ? shelf.since(before.changes) : undefined;
+    if (!slots) continue;
+    const from = mesh.instanceMatrix.array;
+    for (const slot of slots) {
+      const at = (base + slot) * 16, own = slot * 16;
+      for (let j = 0; j < 16; j++) local[at + j] = from[own + j];
+      for (const [a, { array, itemSize }] of values.entries()) for (let c = 0; c < itemSize; c++) data[((base + slot) * stride + 1 + a) * 4 + c] = array[slot * itemSize + c];
+    }
+    for (const [a, b] of runsOf(slots)) {
+      written.push([base + a, base + b]);
+      instanceAttribute.addUpdateRange(instanceLayout.local + (base + a) * 16, (b - a) * 16);
+      instanceAttribute.addUpdateRange(instanceLayout.data + (base + a) * stride * 4, (b - a) * stride * 4);
+      instanceAttribute.needsUpdate = true;
+    }
+    state.version = values.reduce((n, a) => n + a.version, mesh.instanceMatrix.version);
+  }
+  return written;
+}
 type Tables = { chunks: Ranges; rows: Ranges; taken: Map<Resident, { row: number; chunk: number }> };
 
 /** Instances of meshes that a material is to be drawn on at once, all of those of a size together: up to `clusters`
- *  clusters in all their levels of detail, a size of `BUCKETS` for a `VirtualBatch` and one that `sizeOf` gives for instanced meshes. */
+ *  clusters in all their levels of detail, one of the sizes of a `VirtualBatch`, and one that `sizeOf` gives for instanced meshes. */
 export type Room = (clusters: number) => number | undefined;
 
 export type VirtualPipelineOptions = MeshletDrawingPipelineParameters & {
@@ -180,7 +237,9 @@ export class VirtualGeometryPipeline extends Meshlets {
       capacity.geometries = Math.min(capacity.geometries + this.meshes, 65535);
       // The draws have their own room to grow in. The addon would add half of everything on top.
       capacity.visibility = Math.ceil(capacity.visibility * SPARE);
-      capacity.queue = Math.ceil(capacity.queue * SPARE);
+      let queue = 0;
+      for (const [i, e] of entries.entries()) queue += queueOf(e, this.room(e, capacities[i]), Math.max(e.maxChunks, e.maxPairChunks, e.batch?.maxPairChunks ?? 0)) * (e.farMaterial && !shadow ? 2 : 1);
+      capacity.queue = Math.min(Math.ceil(queue * ROOM), capacity.queue);
     }
     return capacity;
   }
@@ -190,8 +249,25 @@ export class VirtualGeometryPipeline extends Meshlets {
     const own = this._geometryPool;
     this._geometryPool = this.store;
     try {
-      const batch = this.makeBatch(entry, this.room(entry, capacity), view, culling), write = batch.writeGeometries;
-      batch.writeGeometries = (objects, rows) => { write.call(batch, objects, rows); this.writeParts(batch, objects, culling); };
+      const batch = this.makeBatch(entry, this.room(entry, capacity), view, culling), { writeGeometries, write } = batch, rowsRead: Read = new Map(), placesRead: Read = new Map();
+      let last: THREE.Mesh[] = [];
+      batch.writeGeometries = (objects, rows) => {
+        // Where the addon writes an object anew, all its slots have the row of an empty one.
+        let slot = 0;
+        const kept = objects.map((o, i) => {
+          const s = batch.geometryStates[i], count = countOf(o), same = !!s && last[i] === o && s.slot === slot && s.count === count && s.value === valueOf(batch, rows[i]);
+          slot += count;
+          return same;
+        });
+        last = [...objects];
+        writeGeometries.call(batch, objects, rows);
+        this.writeParts(batch, objects, culling, kept, rowsRead);
+      };
+      batch.write = (objects, levels) => {
+        const transform = levels?.some(l => l) ? [] : writeCopies(batch, objects, placesRead), rest = write.call(batch, objects, levels);
+        for (const o of objects) { const shelf = copiesOf(o); if (shelf) placesRead.set(shelf, { changes: shelf.changes }); }
+        return { transform: [...transform, ...rest.transform], object: rest.object };
+      };
       return batch;
     } finally { this._geometryPool = own; }
   }
@@ -205,24 +281,35 @@ export class VirtualGeometryPipeline extends Meshlets {
   }
 
   // The addon writes one geometry for all instances of an object. Those of a shelf each have their own.
-  private writeParts(batch: Batch, objects: THREE.Mesh[], culling: Culling) {
-    const { recordArray: records, recordAttribute: attribute } = culling, empty = culling.getGeometry(EMPTY);
-    let slot = batch.objectOffset, from = -1, to = -1;
-    const flush = () => { if (from >= 0) { attribute.addUpdateRange(from * 4, (to - from) * 4); attribute.needsUpdate = true; } from = -1; };
-    for (const o of objects) {
-      const count = (o as THREE.InstancedMesh).isInstancedMesh ? (o as THREE.InstancedMesh).count : 1, parts = (o.geometry as ShelfGeometry).resident?.parts;
-      if (parts) for (let i = 0; i < count; i++) {
-        const part = parts[i], shown = part?.visible ? part.geometry.resident : undefined, row = shown ? culling.getGeometry(shown) : empty;
-        const value = (batch.index | (row << 16)) >>> 0, at = slot + i;
-        if (records[at * 4 + 3] === value) continue;
-        records[at * 4 + 3] = value;
-        if (from >= 0 && at > to + 16) flush();
-        if (from < 0) from = at;
-        to = at + 1;
+  private writeParts(batch: Batch, objects: THREE.Mesh[], culling: Culling, kept: boolean[], read: Read) {
+    const { recordArray: records, recordAttribute: attribute } = culling, empty = culling.getGeometry(EMPTY), changed: number[] = [];
+    const rowOf = (g?: { resident?: Resident }) => g?.resident ? culling.getGeometry(g.resident) : empty;
+    let first = batch.objectOffset;
+    const put = (slot: number, row: number) => { const value = valueOf(batch, row), at = slot * 4 + 3; if (records[at] !== value) { records[at] = value; changed.push(slot); } };
+    for (const [k, o] of objects.entries()) {
+      const count = countOf(o), shelf = copiesOf(o), parts = (o.geometry as ShelfGeometry).resident?.parts;
+      if (parts) for (let i = 0; i < count; i++) { const part = parts[i]; put(first + i, part?.visible ? rowOf(part.geometry) : empty); }
+      if (shelf) {
+        const before = read.get(shelf), fresh = before && kept[k] ? shelf.since(before.changes) : undefined, rows = before?.rows ?? [], start = changed.length;
+        const rowAt = (slot: number) => { const kind = shelf.of[slot]; return kind ? rows[kind.id] : empty; };
+        // Hundreds of kinds, and in most frames each is what it was.
+        for (let i = 0; i < shelf.kinds.length; i++) {
+          const kind = shelf.kinds[i], row = rowOf(kind.geometry);
+          if (rows[i] === row) continue;
+          rows[i] = row;
+          if (fresh) for (const slot of kind.slots) put(first + slot, row);
+        }
+        if (!fresh) for (let i = 0; i < count; i++) put(first + i, rowAt(i));
+        else {
+          for (const slot of fresh) put(first + slot, rowAt(slot));
+          // The copies of a kind lie in no order.
+          if (changed.length > start) { const own = Int32Array.from(changed.splice(start)).sort(); for (const slot of own) changed.push(slot); }
+        }
+        read.set(shelf, { changes: shelf.changes, rows });
       }
-      slot += count;
+      first += count;
     }
-    flush();
+    for (const [from, to] of runsOf(changed)) { attribute.addUpdateRange(from * 4, (to - from) * 4); attribute.needsUpdate = true; }
   }
 
   override _addGeometries(culling: Culling, entries: Entry[]) {
@@ -230,12 +317,13 @@ export class VirtualGeometryPipeline extends Meshlets {
     if (!this.tables.has(culling)) this.manage(culling);
     for (const e of entries) {
       if (!e.clusters.virtual) { regular.push(e); continue; }
-      for (const c of e.objectClusters as (Resident & { parts?: Parts })[]) {
-        if (!c.parts) { if (!known(c)) return false; continue; }
+      for (const c of e.objectClusters as NonNullable<ShelfGeometry["resident"]>[]) {
+        if (!c.parts && !c.copies) { if (!known(c)) return false; continue; }
         // A shelf has no clusters of its own. Its row is that of an empty slot.
         if (!known(EMPTY)) return false;
         culling.geometryIndices.set(c, culling.getGeometry(EMPTY));
-        for (const part of c.parts) if (part?.visible && part.geometry.resident && !known(part.geometry.resident)) return false;
+        for (const part of c.parts ?? []) if (part?.visible && part.geometry.resident && !known(part.geometry.resident)) return false;
+        for (const { geometry } of c.copies?.kinds ?? []) if (geometry.resident && !known(geometry.resident)) return false;
       }
     }
     return super._addGeometries(culling, regular);
@@ -245,7 +333,20 @@ export class VirtualGeometryPipeline extends Meshlets {
   private manage(culling: Culling) {
     const fresh = (): Tables => ({ chunks: new Ranges(culling.capacity.chunks), rows: new Ranges(culling.capacity.geometries), taken: new Map() });
     this.tables.set(culling, fresh());
-    const add = culling.addGeometry, resize = culling.resize;
+    const add = culling.addGeometry, resize = culling.resize, addBatch = culling.add;
+    culling.add = batch => {
+      if (!batch.clusters.virtual) return addBatch.call(culling, batch);
+      const { capacity } = culling, room = capacity.queue, own = queueOf(batch, batch.capacity, batch.maxPairChunks), end = culling.queueEnd + own * (batch.farMaterial ? 2 : 1);
+      if (end > room) return false;
+      capacity.queue = Infinity;
+      const added = addBatch.call(culling, batch);
+      capacity.queue = room;
+      if (!added) return false;
+      // The fourth word of its row, of four times four.
+      culling.tableBits[batch.index * 16 + 3] = batch.queueCapacity = own;
+      culling.queueEnd = end;
+      return true;
+    };
     culling.addGeometry = (clusters, triangleBase) => {
       const known = culling.geometryIndices.get(clusters);
       if (known !== undefined) return known;

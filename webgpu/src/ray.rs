@@ -72,6 +72,23 @@ struct GeometryEntry {
     updates: u32,
 }
 
+/// A build reserves about twice what its structure turns out to need. Structures that are not edited are copied into
+/// smaller ones in the frames after it: a streamed city's took 1.7 GB of an 8 GB card, a quarter of all it held.
+#[derive(Default)]
+struct Packing {
+    /// Built by the last transaction.
+    built: Vec<Geometry>,
+    /// The size each needs has been asked for. The GPU tells it once it has built them.
+    asked: Vec<Geometry>,
+}
+
+/// Structures of fewer triangles stay as they are: the allocator's blocks are not much smaller.
+const PACKED_TRIANGLES: u64 = 1024;
+/// So many are copied in one frame. Each takes an allocation.
+const PACKED_A_FRAME: usize = 8;
+/// On Android only large transactions are packed, at once (`prebuild`).
+const PACKS: bool = cfg!(not(target_os = "android"));
+
 #[derive(Default)]
 pub struct Scene {
     policy: UpdatePolicy,
@@ -81,6 +98,7 @@ pub struct Scene {
     pub(crate) world: crate::world::RetainedWorld,
     slots: Vec<Option<Geometry>>,
     geometries: HashMap<Geometry, GeometryEntry>,
+    packing: Packing,
     tlas: Option<RayScene>,
     pub(crate) view: Option<threert_reconstruction::hybrid::View>,
     pub(crate) view_timer: Option<Box<crate::timing::Timer>>,
@@ -97,6 +115,28 @@ impl Scene {
                 && device.adapter_info().backend == wgpu::Backend::Vulkan,
             ..Self::default()
         }
+    }
+
+    /// How many structures were copied into smaller ones, and how many there are.
+    #[cfg(test)]
+    pub(crate) fn packed(&self) -> (usize, usize) {
+        (self.geometries.values().filter(|e| e.blas.compacted()).count(), self.geometries.len())
+    }
+
+    /// Copies some of the structures whose size is known by now, and says which. The copy goes out before the build that
+    /// refers to it, and the old structure is let go of once the GPU is done with it.
+    fn pack(&mut self, queue: &wgpu::Queue) -> HashSet<Geometry> {
+        let mut packed = HashSet::new();
+        let geometries = &mut self.geometries;
+        self.packing.asked.retain(|key| {
+            let Some(entry) = geometries.get_mut(key).filter(|e| e.blas.compactable()) else { return false };
+            if packed.len() == PACKED_A_FRAME || !entry.blas.compact_if_ready(queue) {
+                return true;
+            }
+            packed.insert(key.clone());
+            false
+        });
+        packed
     }
 
     pub(crate) fn bind_world_slots(
@@ -443,6 +483,7 @@ pub(crate) fn build(
     batches: Vec<u32>,
 ) -> Result<BuildStats, String> {
     let g = g.as_ref();
+    ask_sizes(g, st, id);
     let limit = MAX_INSTANCES.min(g.capabilities.max_instances as usize);
     let max_parts = g.device.limits().max_blas_geometry_count;
     let Some(Res::RayScene(old)) = st.slab.get(id) else {
@@ -509,7 +550,8 @@ pub(crate) fn build(
         unreachable!()
     };
     let mut pending = Vec::new();
-    let mut edited = HashSet::new();
+    // Their instances are to refer to another structure.
+    let mut edited = scene.pack(&g.queue);
     for (key, (input, revisions)) in inputs {
         let Some(input) = input else {
             continue;
@@ -519,8 +561,8 @@ pub(crate) fn build(
                 scene.policy.deforming()
             } else if input.positions.usage().contains(wgpu::BufferUsages::STORAGE) {
                 MeshUsage::Dynamic
-            } else if batched {
-                MeshUsage::Compactable // `prebuild` waits for it anyway
+            } else if batched || (PACKS && input.triangles() >= PACKED_TRIANGLES) {
+                MeshUsage::Compactable // (`prebuild` waits for it anyway)
             } else {
                 MeshUsage::Static
             };
@@ -637,6 +679,15 @@ pub(crate) fn build(
             (entry, *mode)
         })
         .collect();
+    if PACKS {
+        for (key, ..) in &pending {
+            if scene.geometries[key].blas.compactable() {
+                // Building it anew takes back what was asked.
+                scene.packing.asked.retain(|k| k != key);
+                scene.packing.built.push(key.clone());
+            }
+        }
+    }
     let encode = |enc: &mut wgpu::CommandEncoder| {
         top.encode_with_modes(enc, builds.iter().map(|(entry, mode)| (entry, *mode)), BuildMode::Build)
     };
@@ -684,6 +735,23 @@ pub(crate) fn build(
         quality_rebuilds: due.len(),
         live: scene.geometries.len(),
     })
+}
+
+/// Asks what the structures of the last transaction need, now that their builds have been submitted.
+fn ask_sizes(g: &Gpu, st: &mut State, id: u32) {
+    let Some(Res::RayScene(scene)) = st.slab.get_mut(id) else { return };
+    if scene.packing.built.is_empty() {
+        return;
+    }
+    let mut built = std::mem::take(&mut scene.packing.built);
+    built.retain(|key| scene.geometries.get(key).is_some_and(|e| e.blas.compactable()));
+    let structures: Vec<_> = built.iter().map(|key| scene.geometries[key].blas.handle().clone()).collect();
+    scene.packing.asked.extend(built);
+    crate::replay::after_submit(st, g, move |_, _| {
+        for blas in &structures {
+            blas.prepare_compaction_async(|_| {});
+        }
+    });
 }
 
 /// Build scratch is allocated for every BLAS of a build call at once and released only when the
@@ -775,6 +843,10 @@ pub(crate) fn before_build(g: &Gpu, st: &mut State) {
         st.frame = frame;
     }
 }
+
+#[cfg(test)]
+#[path = "ray_test.rs"]
+mod gpu_tests;
 
 #[cfg(test)]
 mod tests {

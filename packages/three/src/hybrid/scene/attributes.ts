@@ -132,6 +132,7 @@ type AttributeLayout = { key: string; columns: HybridAttribute[]; channels: numb
 const noColumns: readonly HybridAttribute[] = [];
 
 export class HitAttributes extends TriangleTable<Slot> {
+  protected readonly part = undefined;
   // Compiled declarations are immutable. Geometry bindings are checked
   // separately, even if their column arrangement has not changed.
   private readonly plans = new WeakMap<readonly HybridAttribute[], Map<number,AttributeLayout>>();
@@ -232,9 +233,8 @@ export class HitAttributes extends TriangleTable<Slot> {
     return b;
   }
 
-  protected encode(b: Slot, data: Uint32Array) {
+  protected encode(b: Slot, data: Uint32Array, at: number) {
     const out = new Float32Array(data.buffer,data.byteOffset,data.length);
-    const at = b.offset*4;
     data.set(b.channels,at);
     let cursor = 1+b.inputs.length;
     data[at+3] = 0;
