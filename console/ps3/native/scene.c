@@ -27,6 +27,9 @@
 #define LEAST 0.6f
 #define MIRROR_W 640
 #define MIRROR_H 360
+// The soft picture of the mirror: for ground that is wet but not a puddle.
+#define SOFT_W 96
+#define SOFT_H 54
 
 enum { UNIT_SHADOW = 8, UNIT_MIRROR = 9, UNIT_MIRROR_SOFT = 10, UNIT_ABOVE = 11, UNIT_AROUND = 15 };
 // Rows of the per-draw constants, as shaders/engine.cg lists them.
@@ -76,11 +79,11 @@ static float tune_passes = 63, tune_scale, tune_detail = 1, tune_still = 1, tune
 static u32 wide = WIDTH, high = HEIGHT;           // of this frame
 static float fine = 1;                            // how much of the packed detail so many lines show
 
-static gpu_target shadow, main_target, mirror, half, bloom[3], glance, sky_side;
+static gpu_target shadow, main_target, mirror, half, soft, bloom[3], glance, sky_side;
 static u8 *glances[GPU_SLOTS];
 static u32 glance_offset[GPU_SLOTS];
 static float glanced[GPU_SLOTS];
-static program *quad_v, *quad_f, *post_v, *down_f, *blur_f, *present_f, *soft_f, *average_f, *traced_f;
+static program *quad_v, *quad_f, *post_v, *down_f, *blur_f, *present_f, *small_f, *soft_f, *average_f, *traced_f;
 static bool mirrored;                             // there is a mirror, and the eye is before it
 static const gpu_texture *traced_colors, *traced_depths;   // what rays found in it, if they did
 static bool traced;
@@ -297,6 +300,7 @@ bool scene_open(const char *directory) {
       || !gpu_target_init(&shadow, SHADOW_SIZE * 2, SHADOW_SIZE, false, 0, true, false, true)
       || !gpu_target_init(&mirror, MIRROR_W, MIRROR_H, true, GCM_SURFACE_A8R8G8B8, true, false, true)
       || !gpu_target_init(&half, MIRROR_W / 4, MIRROR_H / 4, true, GCM_SURFACE_A8R8G8B8, false, false, false)
+      || !gpu_target_init(&soft, SOFT_W, SOFT_H, true, GCM_SURFACE_A8R8G8B8, false, false, false)
       || !gpu_target_init(&bloom[0], WIDTH / 4, HEIGHT / 4, true, GCM_SURFACE_A8R8G8B8, false, false, false)
       || !gpu_target_init(&bloom[1], WIDTH / 8, HEIGHT / 8, true, GCM_SURFACE_A8R8G8B8, false, false, false)
       || !gpu_target_init(&bloom[2], WIDTH / 8, HEIGHT / 8, true, GCM_SURFACE_A8R8G8B8, false, false, false)
@@ -316,11 +320,13 @@ bool scene_open(const char *directory) {
   post_v = find_program("post", true);
   down_f = find_program("down", false);
   blur_f = find_program("blur", false);
+  // Of a pack whose ground shows some of the mirror as a rough film does.
+  small_f = find_program("small", false);
   soft_f = find_program("soft", false);
   present_f = find_program("present", false);
   average_f = find_program("average", false);
   traced_f = find_program("traced", false);
-  if (!quad_v || !quad_f || !post_v || !down_f || !blur_f || !soft_f || !present_f || !average_f || !traced_f) return false;
+  if (!quad_v || !quad_f || !post_v || !down_f || !blur_f || !present_f || !average_f || !traced_f) return false;
   u32 offset;
   void *none = gpu_shared(4 * 4 * 4, 128, &offset);
   if (!none) return false;
@@ -1015,14 +1021,11 @@ static void draw_mirror(const u8 *bits, const camera *seen) {
   rsxInvalidateTextureCache(g, GCM_INVALIDATE_TEXTURE);
   gpu_mark("mirror");
 }
-// How a rough mirror's blur lies on the screen: along the plane's normal, and
-// up to six times as long as wide when one looks along the plane.
-static void soft_axes(void) {
-  float x = dot3(view.plane, view.right), y = dot3(view.plane, view.up), n = sqrtf(x * x + y * y);
-  if (n < 1e-3f) { x = 0; y = 1; } else { x /= n; y /= n; }
-  float wide_as = fminf(fmaxf(6 * fabsf(dot3(view.plane, view.forward)), 1), 6);
-  const float row[1][4] = { { -x / MIRROR_W, y / MIRROR_H, y * wide_as / MIRROR_W, x * wide_as / MIRROR_H } };
-  set_rows("e_soft", row, 1);
+// For the programs whose numbers go by pixels of the picture that they draw. And where something above the plane of the mirror is in
+// that one's picture: so far down it for a metre up and a metre away.
+static void set_screen(u32 wide, u32 high) {
+  const float row[1][4] = { { 1.0f / (float)wide, 1.0f / (float)high, 0, dot3(view.up, view.plane) / tanf(view.fov * (float)M_PI / 360) } };
+  set_rows("e_screen", row, 1);
 }
 
 // The middle of a node in the world. The vertices of one with bones are where
@@ -1263,9 +1266,7 @@ void scene_draw(void) {
   float sun[1][4] = { { view.sun[0], view.sun[1], view.sun[2], view.shadows } };
   set_rows("e_sun", (const float (*)[4])sun, 1);
   set_rows("e_plane", (const float (*)[4])&view.plane, 1);
-  // And where something above the plane is in the mirror's picture: so far down it for a metre up and a metre away.
-  float screen[1][4] = { { 1.0f / (float)wide, 1.0f / (float)high, 0, dot3(view.up, view.plane) / tanf(view.fov * (float)M_PI / 360) } };
-  set_rows("e_screen", (const float (*)[4])screen, 1);
+  set_screen(wide, high);
   set_rows("e_lens", (const float (*)[4])&view.lens, 1);
   rsxSetZCullControl(g, GCM_ZCULL_LESS, GCM_ZCULL_LONES);
 
@@ -1278,16 +1279,21 @@ void scene_draw(void) {
     draw_above(&c);
     gpu_bind_texture(UNIT_ABOVE, &over.color);
   }
-  const bool seen = mirrored && run & 2;
+  const bool seen = mirrored && run & 2, rough = small_f && soft_f;
   if (seen) {
     draw_mirror(bits, &behind);
-    post_state();
-    soft_axes();
-    filter(&half, soft_f, &mirror.color, 0, 0);
-    gpu_mark("mirror soft");
+    if (rough) {
+      post_state();
+      set_screen(half.width, half.height);
+      filter(&half, small_f, &mirror.color, 0, 0);
+      set_screen(soft.width, soft.height);
+      filter(&soft, soft_f, &half.color, 0, 0);
+      set_screen(wide, high);
+      gpu_mark("mirror soft");
+    }
   }
   gpu_bind_texture(UNIT_MIRROR, seen ? &mirror.color : &black);
-  gpu_bind_texture(UNIT_MIRROR_SOFT, seen ? &half.color : &black);
+  gpu_bind_texture(UNIT_MIRROR_SOFT, !seen ? &black : rough ? &soft.color : &mirror.color);
 
   camera_list.count = 0;
   if (view.world > 0) gather_world(&camera_list, &c, bits, false);

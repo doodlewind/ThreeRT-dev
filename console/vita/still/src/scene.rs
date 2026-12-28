@@ -129,6 +129,8 @@ pub struct Scene {
     speed: Vec3,
     /// Pictures that had to be chosen here, for want of a list.
     pub missed: u32,
+    /// What a test leaves out (usb.rs).
+    pub without: Vec<String>,
 }
 impl Scene {
     pub unsafe fn load(mut progress: impl FnMut(&str, f32)) -> Result<Self, String> {
@@ -289,6 +291,7 @@ impl Scene {
             last: None,
             speed: [0.; 3],
             missed: 0,
+            without: Vec::new(),
             paint,
             _patcher: patcher,
             _vram: vram,
@@ -368,7 +371,7 @@ impl Scene {
             self.over = Some(target);
             made?;
         }
-        let Some(shot) = self.behind else { return Ok(()) };
+        let Some(shot) = self.behind.filter(|_| !self.lacks("mirror")) else { return Ok(()) };
         // Taken for as long as the rest of this is lent out.
         let Some(mut target) = self.mirror.take() else { return Ok(()) };
         let made = target.begin(ctx, 1.).and_then(|()| {
@@ -378,6 +381,9 @@ impl Scene {
         });
         self.mirror = Some(target);
         made?;
+        if self.lacks("soft") {
+            return Ok(());
+        }
         let (Some((steps, corners)), p) = (&mut self.soft, &mut self.paint) else { return Ok(()) };
         for ((target, program), (_, size)) in steps.iter_mut().zip(SOFT) {
             let [w, h] = size.map(|n| n as f32);
@@ -391,6 +397,9 @@ impl Scene {
         }
         p.pixels(SCREEN);
         Ok(())
+    }
+    fn lacks(&self, name: &str) -> bool {
+        self.without.iter().any(|other| other == name)
     }
     /// Draws what `look` chose, inside a scene of the caller's.
     pub unsafe fn draw(&mut self, app: &App) -> Result<(), String> {
@@ -420,7 +429,7 @@ impl Scene {
         // house fronts with nothing behind them.
         let (whole, faces) = (SceGxmCullMode_SCE_GXM_CULL_NONE, if kind == Pass::Mirror { SceGxmCullMode_SCE_GXM_CULL_NONE } else { SceGxmCullMode_SCE_GXM_CULL_CW });
         sceGxmSetCullMode(ctx, faces);
-        let (p, tan) = (&mut self.paint, shot.tan(SCREEN[0] / SCREEN[1]));
+        let (p, tan, without) = (&mut self.paint, shot.tan(SCREEN[0] / SCREEN[1]), &self.without);
         let shown = &self.shown[(kind == Pass::Mirror) as usize];
         let list = shown.now.as_ref().map(|(list, _)| self.indices[list.slot]);
         let (mut material, mut block, mut marked) = (None, None, false);
@@ -439,6 +448,9 @@ impl Scene {
                 marked = near != kind && dress.programs[near as usize][hours].is_some() && self.above.touches(middle, half);
             }
             let Some(program) = dress.programs[if marked { near } else { kind } as usize][hours] else { continue };
+            if without.iter().any(|name| p.bundle.materials[program].name.split('.').next() == Some(name)) {
+                continue;
+            }
             let mesh = Mesh { vertices, rows: None, indices: list.unwrap_or(indices).add(d.first as usize * 2), count: d.count };
             // Runs of one block share all but their indices.
             if block == Some(d.block) {

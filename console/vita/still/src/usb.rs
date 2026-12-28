@@ -22,6 +22,10 @@ pub struct Control {
     pub skip: Option<f32>,
     /// And stays there.
     pub hold: bool,
+    /// Waits for the GPU twice in each picture, and says how long it was busy with the mirror and with the view.
+    pub timed: bool,
+    /// Programs, or `mirror` or `soft`, that are not drawn: to see what they cost.
+    pub without: Vec<String>,
     /// What the pad does, in place of a hand.
     sequence: Vec<Segment>,
     pub tag: String,

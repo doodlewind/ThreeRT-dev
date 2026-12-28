@@ -26,9 +26,9 @@ else {
   const { adopt, material } = await import(join(VC4, "compiler/src/tsl.ts"));
   // These nodes come from this repository's copy of three.
   adopt(await import("three/tsl"));
-  // The PS3's renderer has programs of its own for words and for the soft mirror, and one for all hours: its RSX has eight units for
-  // vertices. The Pi has a touch screen and no pad: there it is the app's HUD, and the statistics.
-  const all = [...materials(lit, target !== "rsx"), ...bodies(lit), ...(target === "rsx" ? [] : [...softened(), target === "sgx" ? letters() : hud()])];
+  // The PS3's renderer has a program of its own for words, and one for all hours: its RSX has eight units for vertices. The Pi has a
+  // touch screen and no pad: there it is the app's HUD, and the statistics.
+  const all = [...materials(lit, target !== "rsx"), ...bodies(lit), ...softened(), ...(target === "rsx" ? [] : [target === "sgx" ? letters() : hud()])];
   // On the Pi a program writes the depth itself, and one that blends leaves it. That reads what is there: of the picture's four
   // samples, or as `.one` in a picture that has one.
   const made = (target === "qpu" ? all.flatMap((m) => {
@@ -38,11 +38,11 @@ else {
   if (target === "rsx") {
     const { compileRsx } = await import(join(VC4, "compiler/src/cg.ts"));
     mkdirSync(out, { recursive: true });
-    const programs = made.map((m) => {
+    const SHEETS = new Set(softened().map((m) => m.name)), programs = made.map((m) => {
       const name = m.name.split(".")[0]!, shadow = m.name.endsWith(SHADOW) || name === "shade";
-      return compileRsx(m, name === "sky" ? "sky" : shadow ? "shadow" : name in BODIES ? "node" : "part", m.name.endsWith(MIRRORED));
+      return compileRsx(m, SHEETS.has(name) ? "sheet" : name === "sky" ? "sky" : shadow ? "shadow" : name in BODIES ? "node" : "part", m.name.endsWith(MIRRORED));
     });
-    for (const p of programs) for (const [kind, text] of [["v", p.vertex], ["f", p.fragment]] as const) writeFileSync(join(out, `${p.name}.${kind}.cg`), text);
+    for (const p of programs) for (const [kind, text] of [["v", p.vertex], ["f", p.fragment]] as const) if (text) writeFileSync(join(out, `${p.name}.${kind}.cg`), text);
     writeFileSync(join(out, "programs.json"), JSON.stringify(programs.map(({ vertex, fragment, ...rest }) => rest), null, 1));
     for (const p of programs) console.log(`${p.name.padEnd(12)} ${p.stride} bytes a vertex, ${p.cost.vertex} and ${p.cost.fragment} operations, ${p.params.join(" ")}`);
   } else if (target === "sgx") {

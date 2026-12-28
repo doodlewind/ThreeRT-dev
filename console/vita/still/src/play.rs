@@ -125,6 +125,7 @@ pub unsafe fn run() {
     host.engine["totalTriangles"] = json!(scene.still.triangles());
     let (mut meter, mut refreshes, mut last_picture) = (Meter::new(), RefreshCounter::default(), std::ptr::null_mut());
     let mut before = now_us();
+    let mut busy = [0; 2];
     // Of the picture that the panel shows once the queue is empty. The menu is no part of the scene.
     let mut number = None;
     loop {
@@ -157,7 +158,13 @@ pub unsafe fn run() {
         let ready = ready.and_then(|()| scene.look(&app.borrow().shot, dt, still));
         let advanced = now_us();
         let menu = host.menu.visible;
+        scene.without.clone_from(&control.without);
         let ready = ready.and_then(|()| scene.reflect(&app.borrow()));
+        let finished = || {
+            g::sceGxmFinish(g::vita2d_get_context());
+            now_us()
+        };
+        let mirrored = if control.timed { finished() } else { 0 };
         if menu || ready.is_err() {
             graphics::begin_frame(0xff201a12);
         } else {
@@ -177,6 +184,9 @@ pub unsafe fn run() {
             g::vita2d_end_drawing();
         }
         let recorded = now_us();
+        if control.timed {
+            busy = [busy[0] + mirrored - advanced, busy[1] + finished() - recorded];
+        }
         // While the GPU works, and before the wait for the panel.
         script.rest();
         let rested = now_us();
@@ -215,6 +225,9 @@ pub unsafe fn run() {
             });
         }
         if frame < 4 || frame % 10 == 0 {
+            if control.timed {
+                host.engine["gpuUs"] = json!(std::mem::take(&mut busy).map(|us| us / 10));
+            }
             let shot = app.borrow().shot;
             host.engine["pose"] = json!({"eye": shot.eye, "forward": shot.forward, "fov": shot.fov});
             host.engine["batch"] = json!({"calls": scene.paint.work[0], "triangles": scene.paint.work[1], "listed": scene.listed(), "mirrored": scene.mirrored(), "missed": scene.missed});

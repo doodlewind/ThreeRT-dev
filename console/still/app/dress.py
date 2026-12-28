@@ -7,7 +7,7 @@ the GPU does the rest. materials.ts draws them.
     python console/still/app/dress.py pack <share> <app.json> <layouts.json> <out> [bytes of a portion] [what look found]
         also writes the files of the script (player.ts), sky.bin, and <name>.raw for each map: its size, the count of its levels and
         their texels, four bytes each; and what moves, if there is anything (bodies.py)
-    python console/still/app/dress.py views <share> <app.json> <views.json> <radians> <half the width at a metre> <height> <triangles> [in the mirror]
+    python console/still/app/dress.py views <share> <app.json> <views.json> <radians> <half the width at a metre> <height> <triangles> [in the mirror [and with ground that mirrors]]
 
 A console with a packer of its own takes `Baked` from here (console/ps3/tools/title.py), and one with maps of its own `cook`
 (console/vita/tools/still.py).
@@ -417,9 +417,8 @@ if __name__ == "__main__":
         if wet:
             # What wet ground mirrors, for a smaller picture that nobody sees clearly. It does not mirror itself. All of a frame
             # has one budget: with that picture, and with ground whose pixels cost more, less is left for the view.
-            most = int(numbers[2])
-            mirror = int(numbers[3]) if numbers[3:] else most // 6
-            views += [{"name": "wet", "budget": most - 2 * mirror, "without": without},
+            most, mirror, view = map(int, [*numbers[2:], *[int(numbers[2]) // 6, int(numbers[2]) * 2 // 3][len(numbers) - 3:]])
+            views += [{"name": "wet", "budget": view, "without": without},
                       {"name": "mirror", "budget": mirror, "without": sorted({*without, *wet}), "mirror": True, "radians": COARSER * float(radians)}]
         Path(out).write_text(json.dumps({"radians": float(radians), "tan": [float(v) for v in numbers[:2]], "views": views}))
     elif task == "pack":
