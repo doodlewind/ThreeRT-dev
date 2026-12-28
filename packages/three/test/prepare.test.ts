@@ -214,6 +214,14 @@ function yard(more: { wall?: boolean } = {}) {
   root.add(sun, lamp, camera);
   return root;
 }
+/** Some ground, for tests of what stands on it. */
+function plot() {
+  const root = Object.assign(new T.Group(), { static: true }), sun = new T.DirectionalLight();
+  root.add(new T.Mesh(new T.PlaneGeometry(6, 6).rotateX(-Math.PI / 2), new T.MeshStandardMaterial({ name: "ground" })));
+  root.add(describe(sun, { moves: { at: [12], towards: () => ({ x: 0, y: 1, z: 0 }) }, sky: { all: () => 1 } }));
+  root.add(describe(new T.PerspectiveCamera(), { within: { area: [-1, -1, 1, 1], floor: () => 0, eyes: [1.5, 2] } }));
+  return root;
+}
 const dataOf = ({ bytes }: Pick<Prepared, "bytes">) => { const out = new Uint8Array(bytes.size); let at = 0; for (const p of bytes.parts) { out.set(p, at); at += p.length; } return out.buffer; };
 const shapeOf = (data: ArrayBuffer, s: SurfaceRecord): Shape => ({ position: view(data, s.position), index: view(data, s.index), runs: view(data, s.runs), groups: view(data, s.groups) });
 /** The largest value of a channel among the vertices that a test picks. */
@@ -426,7 +434,11 @@ test("a scene is prepared from its objects and what is said of them", async (t) 
 });
 
 test("what moves is prepared by itself, in its own coordinates", async (t) => {
-  const root = yard(), material = (name: string, more: Partial<T.MeshStandardMaterialParameters> = {}) => new T.MeshStandardMaterial({ name, ...more });
+  const root = plot(), material = (name: string, more: Partial<T.MeshStandardMaterialParameters> = {}) => new T.MeshStandardMaterial({ name, ...more });
+  // Something that a device with less room can do with less of, and a lamp that is not of a body.
+  const knot = new T.Mesh(new T.TorusKnotGeometry(0.5, 0.15, 120, 12), new T.MeshStandardMaterial({ name: "knot" }));
+  knot.position.set(0, 1, -2.5);
+  root.add(knot, describe(new T.PointLight(0xffaa66, 20, 12), { changes: "power", group: "lamps" }));
   const cart = (x: number) => {
     const group = new T.Group(), part = (g: T.BufferGeometry, m: T.Material, at: readonly [number, number, number]) => { const mesh = new T.Mesh(g, m); mesh.position.set(...at); group.add(mesh); };
     part(new T.SphereGeometry(0.5, 48, 32), material("ball", { side: T.DoubleSide }), [0, 0.5, 0]);
@@ -515,7 +527,7 @@ test("what moves is prepared by itself, in its own coordinates", async (t) => {
 });
 
 test("the levels of a body go along the seams of its picture for as long as that pays", async () => {
-  const root = yard();
+  const root = plot();
   // A ball of six sides, each with so many parts of the picture, and gaps between those.
   const ball = (name: string, cells: number) => {
     const g = new T.BoxGeometry(1, 1, 1, 24, 24, 24).toNonIndexed(), p = g.getAttribute("position"), n = g.getAttribute("normal"), uv = g.getAttribute("uv"), v = new T.Vector3();
@@ -552,7 +564,7 @@ test("the levels of a body go along the seams of its picture for as long as that
 });
 
 test("a surface of a body crosses its seams by itself", async () => {
-  const root = yard(), body = describe(new T.Group(), { body: "ball" }), g = new T.IcosahedronGeometry(1, 40), p = g.getAttribute("position"), shade = new Float32Array(3 * p.count);
+  const root = plot(), body = describe(new T.Group(), { body: "ball" }), g = new T.IcosahedronGeometry(1, 40), p = g.getAttribute("position"), shade = new Float32Array(3 * p.count);
   // Each triangle has a shade of its own, as when that was kept by corner: all lines are between colours.
   for (let i = 0; i < p.count; i++) shade.fill(0.3 + 0.7 * ((Math.floor(i / 3) * 0.618) % 1), 3 * i, 3 * i + 3);
   const sign = new T.PlaneGeometry(0.4, 0.2, 8, 4).translate(0, 0, 1.2);
@@ -568,7 +580,7 @@ test("a surface of a body crosses its seams by itself", async () => {
 });
 
 test("what bends is where its bones are, on whatever it hangs", async () => {
-  const root = yard(), bone = new T.Bone(), g = new T.BoxGeometry(0.4, 0.4, 0.4), n = g.getAttribute("position").count;
+  const root = plot(), bone = new T.Bone(), g = new T.BoxGeometry(0.4, 0.4, 0.4), n = g.getAttribute("position").count;
   g.setAttribute("skinIndex", new T.Uint16BufferAttribute(new Uint16Array(4 * n), 4)).setAttribute("skinWeight", new T.Float32BufferAttribute(Array.from({ length: 4 * n }, (_, i) => Number(i % 4 === 0)), 4));
   const mesh = new T.SkinnedMesh(g, new T.MeshStandardMaterial({ name: "driver" })), seat = new T.Group(), car = describe(new T.Group(), { body: "car" });
   mesh.add(bone); mesh.updateMatrixWorld(true); mesh.bind(new T.Skeleton([bone]));
