@@ -6,7 +6,7 @@
 // here, once for each moment, and what they return goes to <out>/app.json, for the packers of all consoles. Nothing in it
 // names one.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { CatmullRomCurve3, Matrix4, Vector3, type Color } from "three/webgpu";
 import type { Look, Plan } from "../../../packages/three/src/prepare/file.ts";
@@ -68,9 +68,9 @@ export interface Game {
   cast?: readonly string[];
 }
 export type StillApp = (ByHours | ByLight) & (Walk | Game) & {
-  /** The picture of a surface's `map`, and what its linear colours are multiplied by. The surface's own colour times that is
-   *  what one sees: in what stands still they are one on average. Paths count from the app's file. */
-  map?(surface: string): { file: string; scale: number } | undefined;
+  /** The picture of a surface's `map`, and what its linear colours are multiplied by if not by 1. The surface's own colour times
+   *  that is what one sees. Paths count from the app's file. */
+  map?(surface: string, look: Look): { file: string; scale?: number } | undefined;
   /** Ground that gets wet where there is sky over it: it darkens then, and mirrors what is above it. How much of the moment's
    *  `wetness` it takes, 0 to 1. Without this nothing does. */
   wets?(surface: string): number;
@@ -147,6 +147,17 @@ function byLight(app: ByLight, plan: Asked) {
     dome: dome((way) => seen.map((of) => short(of(way)))),
   };
 }
+/** Surfaces with one picture share it, under one name: that of its file, or of another one so called and a number. */
+function pictured(maps: { key: string; file: string; scale: number; flipY: boolean }[]) {
+  const names = new Map<string, string>(), taken = (name: string) => [...names.values()].includes(name);
+  return Object.fromEntries(maps.map(({ key, ...map }) => {
+    const one = `${map.file} ${map.flipY}`, plain = basename(map.file, extname(map.file)).replace(/[^\w-]/g, "_");
+    let name = names.get(one) ?? plain;
+    for (let n = 2; !names.has(one) && taken(name); n++) name = `${plain}-${n}`;
+    names.set(one, name);
+    return [key, { name, ...map }];
+  }));
+}
 /** All that a packer has to know, in plain numbers. */
 export function declared(app: StillApp, plan: Asked) {
   const bodies = plan.bodies ?? [], names = bodies.map(({ name }) => name), known = (name: string) => { if (!names.includes(name)) throw new Error(`the scene has no body ${name}`); return name; };
@@ -163,7 +174,7 @@ export function declared(app: StillApp, plan: Asked) {
   if (!("moments" in app) && !("play" in app)) throw new Error("light that does not go by the hour needs a script that says what it is worth: `play`");
   return {
     film: FILM, ...("moments" in app ? byHours(app, plan, keys) : byLight(app, plan)),
-    maps: Object.fromEntries(keys.flatMap((key) => { const map = app.map?.(key); return map ? [[key, { ...map, flipY: looks.get(key)?.flipY ?? true }]] : []; })),
+    maps: pictured(keys.flatMap((key) => { const look = looks.get(key)!, map = app.map?.(key, look); return map ? [{ key, scale: 1, ...map, flipY: look.flipY ?? true }] : []; })),
     wets: Object.fromEntries(plan.surfaces.flatMap(({ key }) => { const share = Math.min(1, app.wets?.(key) ?? 0); return share > 0 ? [[key, share]] : []; })),
     ...("play" in app ? { play: app.play, cast: (app.cast ?? []).map(known) } : { walk: walk(app), cast: names }),
     /** From the world to the coordinates of the file, by columns. */

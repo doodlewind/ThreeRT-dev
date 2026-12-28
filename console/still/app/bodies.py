@@ -2,7 +2,7 @@
 still needs a light, and the light over the ground for the script.
 
 A model is one body in one pose: "2.5" is the sixth pose of the third body. Its meshes are itself, drawn by the program `body` of
-materials.ts, or by `mappedbody:<surface>` with the map of that, its panes, drawn by `glass`, and what it keeps from the ground,
+materials.ts, or by `mappedbody:<name>` with the map of that, its panes, drawn by `glass`, and what it keeps from the ground,
 drawn by `shade`. The last two blend, and come when everything else is there. A renderer that draws nodes needs nothing more:
 `bodies` for one with vertex and index buffers of its own (console/ps3/tools/title.py), and `write` for those that read a
 file (console/still/src/bodies.rs). `script` has the files of player.ts.
@@ -48,8 +48,8 @@ def look(scene, baked, part):
     """The columns `own`, `sends`, how much of a mirror it is, and `uv`."""
     of, metal = part["look"], part["look"]["metalness"]
     own, open_ = (scene.array(part["color"], 4)[:, :3] / 65535).astype("f4") * of["color"], scene.array(part["open"]).astype("f4")
-    if "painted" in part:
-        own = own * part["painted"]
+    # With a map it has the mean of that, and the map the rest.
+    own = own * (part["painted"] if "painted" in part else baked.mean(part["key"]))
     # A map repeats, so it may count from any of its corners.
     uv = scene.array(part["uv"], 2)
     uv = uv - np.rint((uv.min(0) + uv.max(0)) / 2)
@@ -143,11 +143,11 @@ def bodies(scene, baked, layouts, order="<"):
     for number, body in enumerate(scene.plan.get("bodies", [])):
         poses, panes = body["poses"], [p for p in body["parts"] if p["look"]["opacity"] < 1]
         parts = [p for p in body["parts"] if p["look"]["opacity"] >= 1]
-        maps = sorted({p["key"] for p in parts} & set(baked.app["maps"]))
-        mapped = {key: [p for p in parts if p["key"] == key] for key in maps}
+        name = lambda p: baked.app["maps"].get(p["key"], {}).get("name")
+        mapped = {of: [p for p in parts if name(p) == of] for of in sorted({name(p) for p in parts} - {None})}
         # Where a level does not keep to the seams of a map, its corners have the colours of that.
-        plain = [p for p in parts if p["key"] not in maps] + [painted(scene, baked, body, p) for some in mapped.values() for p in some]
-        drawn = {"body": plain, **{f"mappedbody:{key}": [levels(p, 0, p["pictured"]) for p in some] for key, some in mapped.items()}, "glass": panes}
+        plain = [p for p in parts if not name(p)] + [painted(scene, baked, body, p) for some in mapped.values() for p in some]
+        drawn = {"body": plain, **{f"mappedbody:{of}": [levels(p, 0, p["pictured"]) for p in some] for of, some in mapped.items()}, "glass": panes}
         drawn = {name: [p for p in some if any(p["ranges"][1::2])] for name, some in drawn.items()}
         shapes = [shape(scene, baked, body, material, some, layouts, order) for material, some in drawn.items() if some]
         ground = shade({**body, "net": (scene.array(body["shade"]["data"]).astype("f4"), body["shade"]["size"][0])}, layouts["shade"], order)

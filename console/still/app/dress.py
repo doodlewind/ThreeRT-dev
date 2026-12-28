@@ -5,7 +5,7 @@ out, and the film. For one whose lights change apart from each other it has its 
 the GPU does the rest. materials.ts draws them.
 
     python console/still/app/dress.py pack <share> <app.json> <layouts.json> <out> [bytes of a portion] [what look found]
-        also writes the files of the script (player.ts), sky.bin, and <surface>.raw for each map: its size, the count of its levels and
+        also writes the files of the script (player.ts), sky.bin, and <name>.raw for each map: its size, the count of its levels and
         their texels, four bytes each; and what moves, if there is anything (bodies.py)
     python console/still/app/dress.py views <share> <app.json> <views.json> <radians> <half the width at a metre> <height> <triangles> [in the mirror]
 
@@ -38,6 +38,7 @@ COARSER = 3                         # how many times larger an error may be in a
 class Baked(share.Dress):
     def __init__(self, plan, app):
         self.plan, self.app, channels = plan, app, plan["channels"]
+        self.means = {}
         # The moments that a vertex knows its look at, or the lights that it has a share of.
         self.moments, self.lights = app.get("moments", []), app.get("lights", [])
         self.worth = self.priced(channels)
@@ -114,6 +115,12 @@ class Baked(share.Dress):
     def texels(self, key, size):
         return texels(self.app, key, size)
 
+    def mean(self, key):
+        """What a vertex has of the map of its surface: `mean`. 1 for one without a map."""
+        if key not in self.means:
+            self.means[key] = mean(self.texels(key, MAP)) if key in self.app["maps"] else np.ones(3)
+        return self.means[key]
+
     def solid(self, surface):
         return surface["look"]["opacity"] >= CLEAR
 
@@ -133,11 +140,11 @@ class Baked(share.Dress):
         if not self.solid(surface):
             return None
         program = self.program(surface)
-        return f"{program}:{surface['key']}" if program.startswith("mapped") else program
+        return f"{program}:{self.app['maps'][surface['key']]['name']}" if program.startswith("mapped") else program
 
     def columns(self, surface, v, lamps=()):
         look, metal = surface["look"], surface["look"]["metalness"]
-        own, open_ = v["color"] * look["color"], (v["light"][:, self.sky].sum(1) * 1.7).clip(0, 1)
+        own, open_ = v["color"] * look["color"] * self.mean(surface["key"]), (v["light"][:, self.sky].sum(1) * 1.7).clip(0, 1)
         out, program = {}, self.program(surface)
         # Rain gets to what is open to the sky and faces it.
         soaks = self.wets(surface)
@@ -197,8 +204,8 @@ def pools(size):
 
 def pictures(app, materials):
     """By name, what the programs of these materials sample: maps, and the pools where something gets wet."""
-    maps = sorted({m.partition(":")[2] for m in materials} - {""})
-    out = {key: picture(app, key, MAP) for key in maps}
+    of = {given["name"]: key for key, given in app["maps"].items()}
+    out = {name: picture(app, of[name], MAP) for name in sorted({m.partition(":")[2] for m in materials} - {""})}
     return {**out, "pools": pools(MAP)} if any(m.partition(":")[0].endswith("wet") for m in materials) else out
 
 
@@ -213,9 +220,16 @@ def texels(app, key, size):
     return light[:: -1 if given.get("flipY", True) else 1]
 
 
+def mean(some):
+    """What of a map goes to its surface's own colour: the light of a vertex goes onto the film with that, and film makes less of
+    what is bright. All of its mean, or more where a map is mostly dark: the rest has to fit into its bytes."""
+    return np.maximum(some.mean((0, 1)), np.percentile(some, 99.9, (0, 1)) * FULL**2.2).clip(1e-3)
+
+
 def picture(app, key, size):
-    """The same as its program takes it, in bytes: how much more or less than the surface's own colour the display shows."""
-    return np.rint((texels(app, key, size) ** (1 / 2.2) * FULL).clip(0, 1) * 255).astype("u1")
+    """The rest of it as its program takes it, in bytes: how much more or less than a vertex says the display shows."""
+    some = texels(app, key, size)
+    return np.rint(((some / mean(some)) ** (1 / 2.2) * FULL).clip(0, 1) * 255).astype("u1")
 
 
 def dome(app):

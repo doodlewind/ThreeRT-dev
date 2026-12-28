@@ -11,7 +11,7 @@
 // changes, such as the names of places, is not in the row: `state.ts` may export it as `facts`, and Rust has it as constants.
 import { build, type Plugin } from "esbuild";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 import { constants, layout, rust, script, type Layout } from "./layout.ts";
@@ -30,6 +30,8 @@ export interface BundleOptions {
 }
 export interface Bundle { code: string; modules: string[] }
 
+const PLAY = join(import.meta.dirname, "../../packages/three/src/prepare/play.ts");
+
 export async function bundle(entry: string, { state, format = "esm", host = ["node:wasi"], made = {}, banner = "" }: BundleOptions = {}): Promise<Bundle> {
   const own: Record<string, string> = { ...made, ...(state ? { "threert:state": script(state) } : {}) };
   const alone: Plugin = {
@@ -39,6 +41,8 @@ export async function bundle(entry: string, { state, format = "esm", host = ["no
         if (kind === "entry-point") return;
         if (host.includes(path)) return { path, external: true };
         if (path in own) return { path, namespace: "made" };
+        // What a script says to whoever draws it has nothing that draws in it.
+        if (path === "@threert/three/play") return { path: PLAY };
         const by = relative(process.cwd(), importer);
         if (path === "threert:state") return { errors: [{ text: `${by} writes a state, and nobody said which: --state` }] };
         return { errors: [{ text: `${by} imports ${path}. A console's script has only the game's own modules: keep what draws apart from what happens` }] };

@@ -18,7 +18,7 @@ const app: ByHours & Walk & StillApp = {
   route: [[0, 1.6, 0], [10, 1.6, 0], [10, 1.6, 10], [0, 1.6, 10]],
   speed: 2, hours: [8, 20],
 };
-const plan = { surfaces: [{ key: "wall" }, { key: "sign" }] as never, world: [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 100, 0, 5, 1], sky: ["all"], groups: ["street"], suns: [8, 20].map((at) => ({ at, towards: [1, 0, 0] as [number, number, number] })) };
+const plan = { surfaces: [{ key: "wall", look: {} }, { key: "sign", look: {} }] as never, world: [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 100, 0, 5, 1], sky: ["all"], groups: ["street"], suns: [8, 20].map((at) => ({ at, towards: [1, 0, 0] as [number, number, number] })) };
 /** What an app says that goes by the hour, and that has no script. */
 const asked = (app: StillApp, of = plan) => { const made = declared(app, of); if (!("moments" in made && "walk" in made && made.walk && made.moments)) throw new Error("another kind of app"); return { ...made, ...made.walk, moments: made.moments }; };
 
@@ -35,6 +35,7 @@ test("an app is asked once for each moment", () => {
   const made = asked(app);
   assert.deepEqual(made.moments.map((m) => m.glow), [{ wall: 1, sign: 2 }, { wall: 1, sign: 2 }, { wall: 1, sign: 2 }]);
   assert.deepEqual(Object.keys(made.maps), ["wall"]);
+  assert.equal(made.maps.wall!.name, "wall");
   assert.ok(made.band === 2 || made.band === 3, `${made.band}`);
   const [bright, dark] = [2, 1].map((f) => filmed([0.1 * f, 0.2 * f, 0.4 * f]));
   made.moments[0]!.horizon.forEach((v, k) => assert.ok(Math.abs(v - bright![k]!) < 0.03));
@@ -125,6 +126,14 @@ const near = (got: ArrayLike<number>, want: number[], what: string, by = 1e-3) =
 const root = (v: number) => Math.round(255 * Math.sqrt(v));
 /** A square of the air: what faces +x, -x, +y, -y, +z and -z gets of its light, how much of the sun is seen, and of the sky. */
 const square = (faces: number[], sun: number, sky: number) => [...faces, ...plan.suns.map(() => sun), sky].map(root);
+test("surfaces with one picture share it, and names of files may be alike", () => {
+  const files: Record<string, string> = { a: "one/brick.jpg", "b/0.4": "one/brick.jpg", c: "two/brick.jpg", d: "one/tile floor.png" };
+  const surfaces = [...Object.keys(files), "e"].map((key) => ({ key, look: key === "a" ? { flipY: false } : {} }));
+  const { maps } = declared({ ...app, map: (key) => (files[key] ? { file: files[key], scale: 2 } : undefined) }, { ...plan, surfaces: surfaces as never });
+  assert.deepEqual(Object.entries(maps).map(([key, { name, flipY, scale }]) => [key, name, flipY, scale]), [["a", "brick", false, 2], ["b/0.4", "brick-2", true, 2], ["c", "brick-3", true, 2], ["d", "tile_floor", true, 2]]);
+  const { maps: same } = declared({ ...app, map: () => ({ file: "one/brick.jpg" }) }, { ...plan, surfaces: surfaces.slice(1) as never });
+  assert.deepEqual(new Set(Object.values(same).map(({ name }) => name)), new Set(["brick"]));
+});
 test("the walk follows its route, and a stick takes over", async () => {
   const { sent, frame } = await walk(scene()), view = () => sent.get(1) as Float32Array, params = () => sent.get(2) as Float32Array;
   assert.equal(new TextDecoder().decode(sent.get(0)!), "p_moments\0p_haze\0p_zenith\0p_horizon\0p_up\0p_air\0p_band\0p_sun\0p_water\0p_east\0p_south\0\0");

@@ -19,6 +19,7 @@
     "./nodes": "./src/nodes.ts",
     "./start": "./src/start.ts", "./controls": "./src/controls.ts",
     "./prepare": "./src/prepare/prepare.ts",
+    "./play": "./src/prepare/play.ts",
     "./still": "./src/prepare/still.ts"
   }
 }
