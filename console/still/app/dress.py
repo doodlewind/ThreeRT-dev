@@ -5,7 +5,7 @@ film. materials.ts draws them.
 
     python console/still/app/dress.py pack <share> <app.json> <layouts.json> <out> [bytes of a portion] [what look found]
         also writes walk.bin for the script, sky.bin, and <surface>.raw for each map: its size, the count of its levels and
-        their texels, four bytes each
+        their texels, four bytes each; and what moves, if there is anything (bodies.py)
     python console/still/app/dress.py views <share> <app.json> <views.json> <radians> <half the width at a metre> <height> <triangles>
 
 A console with a packer of its own takes `Baked` from here (console/ps3/tools/title.py), and one with maps of its own `cook`
@@ -18,7 +18,8 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
+import bodies  # noqa: E402
 import pack  # noqa: E402
 import share  # noqa: E402
 
@@ -30,21 +31,37 @@ FLAT = 0.2                          # surfaces less rough than this show the sky
 
 class Baked(share.Dress):
     def __init__(self, plan, app):
-        self.app, channels = app, plan["channels"]
-        hours = [s["at"] for s in plan["suns"]]
-        # What each channel is worth at each moment, in the colours of light: StillLight.set.
-        self.worth = np.zeros((len(app["moments"]), len(channels), 3))
-        for k, now in enumerate(app["moments"]):
+        self.plan, self.app, channels = plan, app, plan["channels"]
+        self.worth = self.priced(channels)
+        self.sky = [i for i, c in enumerate(channels) if c["kind"] == "sky"]
+
+    def priced(self, channels):
+        """What each channel is worth at each moment, in the colours of light: StillLight.set."""
+        plan, hours = self.plan, [s["at"] for s in self.plan["suns"]]
+        worth = np.zeros((len(self.app["moments"]), len(channels), 3))
+        for k, now in enumerate(self.app["moments"]):
             path = np.interp(now["at"], hours, np.arange(len(hours))) if hours else 0
             for c, channel in enumerate(channels):
                 kind, of = channel["kind"], channel["of"]
                 if kind == "sky":
-                    self.worth[k, c] = now["sky"][plan["sky"][of]]
+                    worth[k, c] = now["sky"][plan["sky"][of]]
                 elif kind in ("sun", "sun-sent"):
-                    self.worth[k, c] = np.array(now["sun"]) * max(0, 1 - abs(path - of))
+                    worth[k, c] = np.array(now["sun"]) * max(0, 1 - abs(path - of))
                 elif kind in ("lamps", "lamps-sent"):
-                    self.worth[k, c] = now["lamps"][plan["groups"][of]]
-        self.sky = [i for i, c in enumerate(channels) if c["kind"] == "sky"]
+                    worth[k, c] = now["lamps"][plan["groups"][of]]
+        return worth
+
+    def lit(self, k, light, channels=None):
+        """What a white surface sends back at a moment, for its shares of all channels: StillLight and `price` of
+        packages/three/src/prepare/still-light.ts. Light that a surface has sent on has the colour of those."""
+        worth, sent = self.worth[k] if channels is None else self.priced(channels)[k], self.plan.get("sent")
+        channels = self.plan["channels"] if channels is None else channels
+        if not sent:
+            return light @ worth
+        colour, kinds = np.array(sent["colour"]), np.array([c["kind"] for c in channels])
+        sky, on = kinds == "sky", np.char.endswith(kinds, "-sent")
+        by = np.clip(sent["sky"][0] - light[:, sky].sum(1) * sent["sky"][1], 0, 1)[:, None]
+        return light[:, ~sky] @ (worth * np.where(on[:, None], colour, 1))[~sky] + light[:, sky] @ worth[sky] * (1 + (colour - 1) * by)
 
     def film(self, light):
         film = self.app["film"]
@@ -53,13 +70,19 @@ class Baked(share.Dress):
         y = np.maximum((x * (a * x + b) - less) / (x * (c * x + d) + 1), 0)
         return (y @ np.array(film["out"]).reshape(3, 3).T).clip(0, 1)
 
+    def texels(self, key, size):
+        return texels(self.app, key, size)
+
+    def solid(self, surface):
+        return surface["look"]["opacity"] >= CLEAR
+
     def program(self, surface):
         if surface["key"] in self.app["maps"]:
             return "mapped"
         return "gloss" if surface["look"]["roughness"] < FLAT else "plain"
 
     def material(self, surface):
-        if surface["look"]["opacity"] < CLEAR:
+        if not self.solid(surface):
             return None
         program = self.program(surface)
         return f"mapped:{surface['key']}" if program == "mapped" else program
@@ -69,7 +92,7 @@ class Baked(share.Dress):
         own, open_ = v["color"] * look["color"], (v["light"][:, self.sky].sum(1) * 1.7).clip(0, 1)
         out = {}
         for k, now in enumerate(self.app["moments"]):
-            light = v["light"] @ self.worth[k]
+            light = self.lit(k, v["light"])
             # Metal has no colour of its own but what it mirrors: less than half of what falls on it.
             seen = own * light * (1 - metal + 0.42 * metal) + own * look["emissive"] * (look["intensity"] * now["glow"][surface["key"]])
             out[f"moment{k}"] = np.column_stack([self.film(seen * now["exposure"]), open_])
@@ -83,16 +106,20 @@ class Baked(share.Dress):
         return out
 
 
-def picture(app, key, size):
-    """The map of a surface as its program takes it, [size, size, 3] in bytes: how much more or less than the surface's own
-    colour the display shows."""
+def texels(app, key, size):
+    """The map of a surface, [size, size, 3]: what its own colour is multiplied by. The first row is where v is 0."""
     from PIL import Image
 
     given = app["maps"][key]
     s = np.asarray(Image.open(given["file"]).convert("RGB").resize((size, size), Image.Resampling.LANCZOS), "f4") / 255
     light = np.where(s <= 0.04045, s / 12.92, ((s + 0.055) / 1.055) ** 2.4) * given["scale"]
-    # uv starts at the lowest row.
-    return np.rint((light ** (1 / 2.2) * FULL).clip(0, 1) * 255).astype("u1")[::-1]
+    # That is the lowest row of a picture, or with three's `flipY` off the highest.
+    return light[:: -1 if given.get("flipY", True) else 1]
+
+
+def picture(app, key, size):
+    """The same as its program takes it, in bytes: how much more or less than the surface's own colour the display shows."""
+    return np.rint((texels(app, key, size) ** (1 / 2.2) * FULL).clip(0, 1) * 255).astype("u1")
 
 
 def dome(app):
@@ -161,7 +188,10 @@ def cook(out, scene, baked, layout, portion=None, shown=None, squeeze=lambda lev
     beside = Path(out).parent
     (beside / "walk.bin").write_bytes(walk(baked.app, scene))
     (beside / "sky.bin").write_bytes(around(baked.app, layout["plain"]))
-    for key in sorted(m.partition(":")[2] for m in told["materials"] if ":" in m):
+    models = bodies.bodies(scene, baked, layout)
+    bodies.write(beside / "bodies.bin", models)
+    bodies.script(beside, scene, baked, models)
+    for key in sorted({m.partition(":")[2] for m in [*told["materials"], *(mesh.material for m in models for mesh in m.meshes)]} - {""}):
         made = levels(picture(baked.app, key, MAP))
         (beside / f"{key}.{ending}").write_bytes(struct.pack("<3I", MAP, MAP, len(made)) + b"".join(squeeze(l) for l in made))
     return told

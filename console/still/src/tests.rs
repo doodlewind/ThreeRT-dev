@@ -395,3 +395,90 @@ fn a_scripts_numbers_arrive() {
     app.submit(255, &[]);
     assert!(app.leave);
 }
+
+/// bodies.bin with one model: two levels of a triangle and its shade.
+fn body() -> Vec<u8> {
+    let mut out = b"BOD1".to_vec();
+    let word = |out: &mut Vec<u8>, n: u32| out.extend(n.to_le_bytes());
+    let text = |out: &mut Vec<u8>, s: &str| {
+        out.extend((s.len() as u32).to_le_bytes());
+        out.extend(s.as_bytes());
+        out.resize(out.len().next_multiple_of(4), 0);
+    };
+    word(&mut out, 1);
+    text(&mut out, "0.0");
+    [0.0f32, 1.0, 0.0, 2.0].iter().for_each(|v| out.extend(v.to_le_bytes()));
+    word(&mut out, 2);
+    [0.0f32, 0.05].iter().for_each(|v| out.extend(v.to_le_bytes()));
+    word(&mut out, 2);
+    for (material, levels) in [("body", [[36, 6], [48, 3]]), ("shade", [[48, 3], [48, 3]])] {
+        text(&mut out, material);
+        [0.5f32, 0.0, 0.0, 0.25].iter().for_each(|v| out.extend(v.to_le_bytes()));
+        [12, 0, 3].iter().for_each(|&n| word(&mut out, n));
+        levels.as_flattened().iter().for_each(|&n| word(&mut out, n));
+    }
+    word(&mut out, 54);
+    out.extend([0; 36]);
+    [0u16, 1, 2, 2, 1, 0, 0, 1, 2].iter().for_each(|i| out.extend(i.to_le_bytes()));
+    out
+}
+/// A quarter turn about y, and 10 m along x.
+const TURNED: [[f32; 4]; 3] = [[0.0, 0.0, 1.0, 10.0], [0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0]];
+fn moving(place: f32, hidden: bool) -> App {
+    let mut app = App::default();
+    app.models = vec!["0.0".into()];
+    app.nodes = vec![Node { model: 0, hidden, matrix: TURNED, value: [[0.0; 4]; 4] }];
+    app.nodes[0].matrix[0][3] = place;
+    app
+}
+#[test]
+fn a_body_has_the_level_that_its_distance_asks_for() {
+    let bytes = body();
+    let (bodies, data) = Bodies::read(&bytes).unwrap();
+    assert_eq!((bodies.meshes.len(), data.len(), bodies.meshes[1].blends), (2, 54, true));
+    let mut out = Vec::new();
+    // 5 cm are 1/1000 of 50 m, from the nearest of it: its radius is 2.
+    for (place, count) in [(10.0, 6), (51.0, 6), (53.0, 3), (900.0, 3)] {
+        bodies.choose(&moving(place, false), [0.0, 1.0, 0.0], &[], 0.001, &mut out);
+        assert_eq!(out.iter().map(|m| (m.mesh, m.count)).collect::<Vec<_>>(), [(0, count), (1, 3)], "at {place}");
+        assert!((out[0].near - (place - 2.0)).abs() < 1e-3);
+    }
+    // Behind a plane that only x beyond 5 is before.
+    let planes = [[1.0, 0.0, 0.0, -5.0]];
+    bodies.choose(&moving(2.9, false), [0.0; 3], &planes, 0.001, &mut out);
+    assert!(out.is_empty());
+    bodies.choose(&moving(3.1, false), [0.0; 3], &planes, 0.001, &mut out);
+    assert_eq!(out.len(), 2);
+    bodies.choose(&moving(10.0, true), [0.0; 3], &[], 0.001, &mut out);
+    assert!(out.is_empty());
+}
+#[test]
+fn what_blends_comes_last_and_from_the_back() {
+    let bytes = body();
+    let (bodies, mut app, mut out) = (Bodies::read(&bytes).unwrap().0, moving(20.0, false), Vec::new());
+    app.nodes.push(moving(10.0, false).nodes[0]);
+    bodies.choose(&app, [0.0; 3], &[], 0.001, &mut out);
+    assert_eq!(out.iter().map(|m| (m.node, m.mesh)).collect::<Vec<_>>(), [(1, 0), (0, 0), (0, 1), (1, 1)]);
+}
+#[test]
+fn a_camera_goes_round_a_body_as_that_turns_before_it() {
+    let node = moving(10.0, false).nodes[0];
+    let shot = Shot { right: [0.6, 0.0, 0.8], up: [0.0, 1.0, 0.0], forward: [0.8, 0.0, -0.6], eye: [1.0, 1.6, -3.0], fov: 50.0, near: 0.1, far: 100.0 };
+    let tan = shot.tan(1.6);
+    let clip = |m: [f32; 16], p: Vec3| -> [f32; 4] { std::array::from_fn(|r| m[4 * r] * p[0] + m[4 * r + 1] * p[1] + m[4 * r + 2] * p[2] + m[4 * r + 3]) };
+    for p in [[0.0, 0.0, 0.0], [1.0, 0.5, -2.0], [-0.3, 1.7, 0.4]] {
+        let (own, there) = (clip(shot.about(&node).matrix(tan, [0.0; 3], 1.0), p), clip(shot.matrix(tan, [0.0; 3], 1.0), node.place(p)));
+        own.iter().zip(there).for_each(|(a, b)| assert!((a - b).abs() < 1e-4, "{own:?} {there:?}"));
+    }
+}
+#[test]
+fn bodies_that_lead_nowhere_are_refused() {
+    let good = body();
+    assert!(Bodies::read(&good[..good.len() - 1]).is_err());
+    // An index of a fourth vertex.
+    let mut bad = good.clone();
+    let last = bad.len() - 2;
+    bad[last] = 3;
+    assert!(Bodies::read(&bad).is_err());
+    assert!(Bodies::read(b"BOD1\0\0\0\0\0\0\0\0").unwrap().0.meshes.is_empty());
+}

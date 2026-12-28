@@ -24,8 +24,8 @@ export interface StillApp {
   reach: number;
   /** How many times its own `emissiveIntensity` a surface sends out. 1 if there is nothing to say. */
   glow?(surface: string, now: Instant): number;
-  /** A picture for a surface, its lowest row first in uv, and what its linear colours are multiplied by. The surface's own
-   *  colour times that is what one sees: they are one on average. Paths count from the app's file. */
+  /** The picture of a surface's `map`, and what its linear colours are multiplied by. The surface's own colour times that is
+   *  what one sees: in what stands still they are one on average. Paths count from the app's file. */
   map?(surface: string): { file: string; scale: number } | undefined;
   /** Where the camera goes by itself: places of the eye in the world, y up, joined to a smooth closed line. */
   route: readonly (readonly [number, number, number])[];
@@ -36,6 +36,10 @@ export interface StillApp {
   fov?: number;
   /** The time at the start of the walk and at its end. */
   hours: readonly [number, number];
+  /** What goes its way by itself: `count` of a body of the scene (`describe(object, { body })`), evenly along a line for the
+   *  place that its coordinates count from, at so many metres a second. The line is smooth and closed, or with `open` they
+   *  come in at its start and leave at its end. */
+  movers?: { body: string; route: readonly (readonly [number, number, number])[]; speed: number; count?: number; open?: boolean }[];
 }
 
 /** Rings and spokes of the sky's dome: closer together near the horizon, where it changes most. */
@@ -46,7 +50,7 @@ const STEP = 0.5;
 const three = ({ r, g, b }: Color) => [r, g, b], short = (v: number) => Number(v.toPrecision(6));
 
 /** All that a packer has to know, in plain numbers. */
-export function declared(app: StillApp, plan: Pick<Plan, "surfaces" | "world" | "sky" | "groups">) {
+export function declared(app: StillApp, plan: Pick<Plan, "surfaces" | "world" | "sky" | "groups" | "bodies">) {
   const { moments, reach, route, speed, hours, ahead = 7, lift = 0.75, fov = 49 } = app;
   if (moments.length < 1 || moments.length > 4 || moments.some((m, i) => i && !(m.at > moments[i - 1]!.at))) throw new Error("one to four moments, in order");
   const colours = moments.map((now) => (way: Vector3) => filmed(three(app.sky(way, now)).map((v) => v * now.exposure)));
@@ -66,7 +70,12 @@ export function declared(app: StillApp, plan: Pick<Plan, "surfaces" | "world" | 
     });
     return { band, off, ends };
   }).sort((a, b) => a.off - b.off)[0]!;
-  const line = new CatmullRomCurve3(route.map((p) => new Vector3(...p)), true, "centripetal"), long = line.getLength(), places = Math.round(long / STEP), at = new Vector3();
+  const path = (route: StillApp["route"], closed: boolean) => {
+    const line = new CatmullRomCurve3(route.map((p) => new Vector3(...p)), closed, "centripetal"), long = line.getLength(), steps = Math.max(1, Math.round(long / STEP)), at = new Vector3();
+    return { step: long / steps, route: Array.from({ length: closed ? steps : steps + 1 }, (_, i) => { line.getPointAt(i / steps, at); return [at.x, at.y, at.z].map(short); }) };
+  };
+  // Of what stands and what moves: both can send out light.
+  const looks = new Map([...plan.surfaces, ...(plan.bodies ?? []).flatMap(({ parts }) => parts)].map(({ key, look }) => [key, look])), keys = [...looks.keys()];
   return {
     film: FILM, reach, speed, ahead, lift, fov, hours, band: fits.band,
     moments: moments.map((now, i) => {
@@ -74,7 +83,7 @@ export function declared(app: StillApp, plan: Pick<Plan, "surfaces" | "world" | 
       return {
         at: now.at, exposure: now.exposure, sun: three(now.sun), sky: Object.fromEntries(plan.sky.map((name) => [name, three(now.sky[name]!)])), lamps: Object.fromEntries(plan.groups.map((name) => [name, three(now.lamps![name]!)])),
         haze: filmed(three(app.haze(now)).map((v) => v * now.exposure)), ...fits.ends[i]!,
-        glow: Object.fromEntries(plan.surfaces.map(({ key }) => [key, app.glow?.(key, now) ?? 1])),
+        glow: Object.fromEntries(keys.map((key) => [key, app.glow?.(key, now) ?? 1])),
       };
     }),
     dome: {
@@ -85,9 +94,12 @@ export function declared(app: StillApp, plan: Pick<Plan, "surfaces" | "world" | 
         return colours.map((of) => of(new Vector3(Math.cos(a) * Math.cos(e), Math.sin(e), Math.sin(a) * Math.cos(e))).map(short));
       })),
     },
-    maps: Object.fromEntries(plan.surfaces.flatMap(({ key }) => { const map = app.map?.(key); return map ? [[key, map]] : []; })),
-    step: long / places,
-    route: Array.from({ length: places }, (_, i) => { line.getPointAt(i / places, at); return [at.x, at.y, at.z].map(short); }),
+    maps: Object.fromEntries(keys.flatMap((key) => { const map = app.map?.(key); return map ? [[key, { ...map, flipY: looks.get(key)?.flipY ?? true }]] : []; })),
+    ...path(route, true),
+    movers: (app.movers ?? []).map(({ body, route, speed, count = 1, open = false }) => {
+      if (!plan.bodies?.some(({ name }) => name === body)) throw new Error(`the scene has no body ${body}`);
+      return { body, speed, count, open, ...path(route, !open) };
+    }),
     /** From the world to the coordinates of the file, by columns. */
     inside: new Matrix4().fromArray(plan.world).invert().toArray(),
   };
@@ -99,6 +111,6 @@ if (import.meta.main) {
   const app = (await import(pathToFileURL(resolve(path!)).href)).default as StillApp, plan = JSON.parse(readFileSync(`${scene}.json`, "utf8")) as Plan;
   const made = declared(app, plan), from = dirname(resolve(path!));
   mkdirSync(out, { recursive: true });
-  writeFileSync(join(out, "app.json"), JSON.stringify({ ...made, maps: Object.fromEntries(Object.entries(made.maps).map(([key, { file, scale }]) => [key, { file: resolve(from, file), scale }])) }));
+  writeFileSync(join(out, "app.json"), JSON.stringify({ ...made, maps: Object.fromEntries(Object.entries(made.maps).map(([key, map]) => [key, { ...map, file: resolve(from, map.file) }])) }));
   console.log(`${made.moments.length} moments, ${Object.keys(made.maps).length} maps, a walk of ${(made.route.length * made.step).toFixed(0)} m; the sky fits exp(-${made.band} y)`);
 }

@@ -7,8 +7,12 @@ use crate::Vec3;
 const NAMES: i32 = 0;
 const VIEW: i32 = 1;
 const PARAMS: i32 = 2;
+const NODES: i32 = 4;
+const MODELS: i32 = 6;
 /// Numbers of a view.
 const RECORD: usize = 40;
+/// Numbers of a node.
+const NODE: usize = 32;
 
 /// A camera, in the coordinates of the scene.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -52,10 +56,24 @@ impl Shot {
     }
 }
 
+/// Something that moves: which model, where it is, and what its material makes of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Node {
+    /// A number in `App::models`.
+    pub model: usize,
+    pub hidden: bool,
+    /// From its own coordinates to those of the scene, by rows.
+    pub matrix: [[f32; 4]; 3],
+    pub value: [[f32; 4]; 4],
+}
+
 /// The last of everything that the script submitted.
 #[derive(Default)]
 pub struct App {
     pub shot: Shot,
+    /// The names of the models that the nodes are of.
+    pub models: Vec<String>,
+    pub nodes: Vec<Node>,
     names: Vec<String>,
     values: Vec<[f32; 4]>,
     /// It wants to end.
@@ -83,6 +101,15 @@ impl App {
                 self.shot = Shot { right: three(0), up: three(3), forward: three(6), eye: three(9), fov: number(12), near: number(13), far: number(14) };
             }
             PARAMS => self.values.iter_mut().enumerate().for_each(|(n, row)| *row = std::array::from_fn(|k| number(n * 4 + k))),
+            MODELS => self.models = data.split(|&b| b == 0).take_while(|t| !t.is_empty()).map(|t| String::from_utf8_lossy(t).into_owned()).collect(),
+            NODES => {
+                self.nodes.clear();
+                self.nodes.extend((0..data.len() / (NODE * 4)).map(|i| {
+                    let at = |n: usize| number(i * NODE + n);
+                    let rows = |first: usize, r: usize| std::array::from_fn(|k| at(first + r * 4 + k));
+                    Node { model: at(0) as usize, hidden: at(2) as u32 & 1 == 1, matrix: std::array::from_fn(|r| rows(4, r)), value: std::array::from_fn(|r| rows(16, r)) }
+                }));
+            }
             255 => self.leave = true,
             _ => {}
         }

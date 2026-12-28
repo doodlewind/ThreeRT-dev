@@ -8,8 +8,8 @@ use pocket_vita_gxm::{
     patcher::Patcher,
     target::Msaa,
 };
-use std::{ptr, sync::Arc};
-use threert_still::{App, Choice, Eye, Key, List, Lists, Shot, Still, Vec3, View};
+use std::{collections::HashMap, ptr, sync::Arc};
+use threert_still::{App, Bodies, Choice, Eye, Key, List, Lists, Moving, Shot, Still, Vec3, View};
 use vita2d_sys as g;
 
 pub const COVERAGE: Msaa = Msaa::X2;
@@ -31,6 +31,9 @@ unsafe fn put(arena: &mut Arena, bytes: &[u8]) -> Result<*const u8, String> {
     Ok(at)
 }
 
+/// A program, and its map.
+type Dress = (usize, Option<g::SceGxmTexture>);
+
 pub struct Scene {
     _patcher: Patcher,
     _vram: Arena,
@@ -41,10 +44,16 @@ pub struct Scene {
     clip: Slot<16>,
     pub still: Arc<Still>,
     /// By the scene's materials: the program of each, and its map.
-    materials: Vec<(usize, Option<g::SceGxmTexture>)>,
+    materials: Vec<Dress>,
     /// The vertices and the indices of each block.
     blocks: Vec<[*const u8; 2]>,
     sky: (usize, Mesh),
+    /// What moves: its models, how each mesh is drawn, and where all of it is for the GPU.
+    bodies: Bodies,
+    dressed: Vec<Dress>,
+    models: *const u8,
+    node: [Slot<4>; 4],
+    moving: Vec<Moving>,
     lists: Lists,
     indices: Vec<*const u8>,
     /// The list of this place, and where it was right.
@@ -69,17 +78,25 @@ impl Scene {
         if still.portions || still.parts.len() > 16 || still.views.is_empty() {
             return Err("a scene for another console".into());
         }
+        let bytes = asset("bodies.bin")?;
+        let (bodies, data) = Bodies::read(&bytes)?;
+        let models = put(&mut vram, data)?;
         // "mapped:wall" is the program `mapped` with the map of `wall`.
         let mut staging = maps::staging(1 << 20)?;
-        let mut materials = Vec::new();
-        for name in &still.materials {
-            let (name, key) = name.split_once(':').map_or((name.as_str(), None), |(name, key)| (name, Some(key)));
-            let map = match key {
-                Some(key) => Some(maps::load(&asset(&format!("{key}.map"))?, &mut vram, &mut staging).map_err(|e| format!("{key}: {e}"))?),
-                None => None,
-            };
-            materials.push((paint.bundle.material(name)?, map));
-        }
+        let mut known: HashMap<String, g::SceGxmTexture> = HashMap::new();
+        let mut dress = |name: &str| -> Result<Dress, String> {
+            let (program, key) = name.split_once(':').unwrap_or((name, ""));
+            let program = paint.bundle.material(program)?;
+            if key.is_empty() {
+                return Ok((program, None));
+            }
+            if !known.contains_key(key) {
+                known.insert(key.to_string(), maps::load(&asset(&format!("{key}.map"))?, &mut vram, &mut staging).map_err(|e| format!("{key}: {e}"))?);
+            }
+            Ok((program, known.get(key).copied()))
+        };
+        let materials = still.materials.iter().map(|name| dress(name)).collect::<Result<Vec<_>, _>>()?;
+        let dressed = bodies.meshes.iter().map(|m| dress(&m.material)).collect::<Result<Vec<_>, _>>()?;
         staging.free();
         let sky = asset("sky.bin")?;
         let word = |n: usize| u32::from_le_bytes(sky[n * 4..n * 4 + 4].try_into().unwrap());
@@ -89,6 +106,9 @@ impl Scene {
             if b.stride != stride as u32 {
                 return Err("vertices for other programs".into());
             }
+        }
+        if bodies.meshes.iter().zip(&dressed).any(|(m, d)| m.stride != paint.bundle.materials[d.0].strides[0] as u32) {
+            return Err("bodies for other programs".into());
         }
 
         // What is seen the most gets the fast memory.
@@ -126,6 +146,11 @@ impl Scene {
             unit: Slot::new(&paint.bundle, "unit"),
             offset: Slot::new(&paint.bundle, "offset"),
             clip: Slot::new(&paint.bundle, "clip"),
+            node: ["node0", "node1", "node2", "node3"].map(|name| Slot::new(&paint.bundle, name)),
+            bodies,
+            dressed,
+            models,
+            moving: Vec::new(),
             lists: Lists::new(still.clone(), files, corners, slots).map_err(|e| e.to_string())?,
             eye: still.eye(),
             still,
@@ -212,6 +237,9 @@ impl Scene {
             }
             p.draw(*program, &mesh)?;
         }
+        self.bodies.choose(app, shot.eye, &shot.planes(tan), self.still.radians, &mut self.moving);
+        self.moves(app, |blends| !blends)?;
+        let p = &mut self.paint;
         g::sceGxmSetCullMode(ctx, g::SceGxmCullMode_SCE_GXM_CULL_NONE);
         // The dome sits before the far plane, by more than rounding.
         let mut clip = shot.matrix(tan, shot.eye, 1.);
@@ -221,9 +249,32 @@ impl Scene {
         self.clip.put(&mut p.values, clip);
         p.begin(self.sky.0, None)?;
         p.draw(self.sky.0, &self.sky.1)?;
+        // What lies in the shade of a body, once everything is there.
+        g::sceGxmSetCullMode(ctx, g::SceGxmCullMode_SCE_GXM_CULL_CW);
+        self.moves(app, |blends| blends)?;
+        g::sceGxmSetCullMode(ctx, g::SceGxmCullMode_SCE_GXM_CULL_NONE);
         // What libvita2d expects of the depth.
         g::sceGxmSetFrontDepthFunc(ctx, g::SceGxmDepthFunc_SCE_GXM_DEPTH_FUNC_ALWAYS);
         g::sceGxmSetFrontDepthWriteEnable(ctx, g::SceGxmDepthWriteMode_SCE_GXM_DEPTH_WRITE_DISABLED);
+        Ok(())
+    }
+    /// The meshes of what moves, those that blend or the others.
+    unsafe fn moves(&mut self, app: &App, which: impl Fn(bool) -> bool) -> Result<(), String> {
+        let (p, tan) = (&mut self.paint, app.shot.tan(SCREEN[0] / SCREEN[1]));
+        for m in &self.moving {
+            let (mesh, node, (program, map)) = (&self.bodies.meshes[m.mesh], &app.nodes[m.node], &self.dressed[m.mesh]);
+            if !which(mesh.blends) {
+                continue;
+            }
+            let shot = app.shot.about(node);
+            self.unit.put(&mut p.values, [mesh.unit]);
+            self.offset.put(&mut p.values, sub(mesh.origin, shot.eye));
+            self.clip.put(&mut p.values, shot.matrix(tan, mesh.origin, mesh.unit));
+            self.node.iter().zip(node.value).for_each(|(slot, value)| slot.put(&mut p.values, value));
+            p.begin(*program, map.as_ref())?;
+            let [vertices, indices] = [mesh.vertices, m.indices].map(|at| self.models.add(at as usize));
+            p.draw(*program, &Mesh { vertices, indices, count: m.count })?;
+        }
         Ok(())
     }
     /// Whether this picture is of a list.

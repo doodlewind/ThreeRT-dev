@@ -18,19 +18,22 @@
 //! has a `Stream` instead: it reads those lists too, and the vertices they need.
 //! `Still::around` says which places to ask it for.
 //!
-//! `App` has what a script says of a picture: the camera and what the materials
-//! read. `app/` has a script and materials for any scene.
+//! `App` has what a script says of a picture: the camera, what the materials
+//! read, and what moves, which `Bodies` has the models of. `app/` has a script
+//! and materials for any scene.
 #![deny(unsafe_code)]
 
 mod app;
 mod around;
+mod bodies;
 mod lists;
 mod meter;
 /// The one place that calls C.
 #[allow(unsafe_code)]
 pub mod script;
 mod stream;
-pub use app::{App, Shot};
+pub use app::{App, Node, Shot};
+pub use bodies::{Bodies, Mesh, Moving};
 pub use lists::{Key, List, Lists};
 pub use meter::{Meter, Metering, GLANCE};
 pub use stream::{Memory, Place, Stream};

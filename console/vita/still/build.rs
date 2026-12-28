@@ -10,8 +10,9 @@ fn main() {
         println!("cargo:rerun-if-env-changed={name}");
         env::var(name).unwrap_or_else(|_| panic!("{name} is not set: build with tools/still.ts"))
     };
-    // The time of a picture is when libvita2d's display callback has waited for the panel.
-    for name in ["sceDisplayWaitVblankStart", "vita2d_init_advanced", "sceGxmInitialize"] {
+    // The time of a picture is when libvita2d's display callback has waited for the panel (play.rs). The compiler has none.
+    let own: &[&str] = if env::var_os("CARGO_FEATURE_COMPILER").is_some() { &[] } else { &["sceDisplayWaitVblankStart", "vita2d_init_advanced", "sceGxmInitialize"] };
+    for name in own {
         println!("cargo:rustc-link-arg=-Wl,--wrap={name}");
     }
     let app = get("AOT_APP");

@@ -24,6 +24,11 @@ float3 node_point(float3 p) {
   float4 q = float4(p, 1);
   return float3(dot(q, o[1]), dot(q, o[2]), dot(q, o[3]));
 }
+// Where something in the world is for a node that is as large as in its model.
+float3 node_own(float3 p) {
+  float3 d = p - float3(o[1].w, o[2].w, o[3].w);
+  return d.x * o[1].xyz + d.y * o[2].xyz + d.z * o[3].xyz;
+}
 // Up to four bones a vertex. The pack numbers a bone by its first row.
 uniform float4 e_bones[180] : register(c60);
 float3 bone_point(float3 at, float4 weight, float4 bone) {

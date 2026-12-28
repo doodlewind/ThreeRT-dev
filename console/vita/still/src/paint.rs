@@ -11,7 +11,7 @@ use std::ptr;
 use vita2d_sys as g;
 
 /// Values that every draw changes.
-const MOVING: [&str; 3] = ["unit", "offset", "clip"];
+const MOVING: [&str; 7] = ["unit", "offset", "clip", "node0", "node1", "node2", "node3"];
 
 /// Where the components of a named value are.
 pub struct Slot<const N: usize>([Option<usize>; N]);

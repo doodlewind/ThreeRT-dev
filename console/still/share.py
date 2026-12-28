@@ -202,6 +202,8 @@ def blocks(runs, places, limits):
 
 def order(count, triangles):
     out = np.zeros(triangles.size, "u4")
+    if not triangles.size:
+        return out
     mo.optimize_vertex_cache_fifo(out, np.ascontiguousarray(triangles.ravel(), "u4"), vertex_count=count, cache_size=20)
     return out
 

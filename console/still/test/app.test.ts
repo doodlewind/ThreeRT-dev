@@ -41,31 +41,36 @@ test("an app is asked once for each moment", () => {
 });
 
 /** Runs the script that all consoles compile, on a host of this test's. */
-async function walk(words: Float32Array) {
+async function walk(files: Record<string, Float32Array | Uint8Array>) {
   const sent = new Map<number, Float32Array | Uint8Array>();
   let step: ((...n: number[]) => void) | undefined;
   Object.assign(globalThis, { host: {
-    size: () => words.byteLength, load: (_: string, into: Float32Array) => { into.set(words); return words.byteLength; },
+    size: (name: string) => files[name]?.byteLength ?? -1, load: (name: string, into: Float32Array) => { into.set(files[name]!); return into.byteLength; },
     submit: (channel: number, data: Float32Array | Uint8Array) => { sent.set(channel, data.slice() as never); }, frame: (fn: typeof step) => { step = fn; }, receive: () => 0, log() {},
   } });
+  const it = `host:${Math.random()}`;
   const hooks = registerHooks({
-    resolve: (name, context, next) => (name === "node:wasi" ? { url: "host:it", format: "module", shortCircuit: true } : next(name, context)),
-    load: (url, context, next) => (url === "host:it" ? { format: "module", shortCircuit: true, source: `const h = globalThis.host; export const { ${["size", "load", "submit", "frame", "receive", "log"].join(", ")} } = h` } : next(url, context)),
+    resolve: (name, context, next) => (name === "node:wasi" ? { url: it, format: "module", shortCircuit: true } : next(name, context)),
+    load: (url, context, next) => (url === it ? { format: "module", shortCircuit: true, source: `const h = globalThis.host; export const { ${["size", "load", "submit", "frame", "receive", "log"].join(", ")} } = h` } : next(url, context)),
   });
-  await import(`../app/walk.ts?${Math.random()}`);
+  await import(`../app/walk.ts?${it}`);
   hooks.deregister();
   return { sent, frame: (...n: number[]) => step!(...n) };
 }
-test("the walk follows its route, and a stick takes over", async () => {
-  const made = declared(app, plan), wide = 8, deep = 8;
-  const at = (p: number[]) => [0, 1, 2].map((k) => made.inside[k]! * p[0]! + made.inside[k + 4]! * p[1]! + made.inside[k + 8]! * p[2]! + made.inside[k + 12]!);
+const made = declared(app, plan), wide = 8, deep = 8;
+/** A place of the world along the axes of the file. */
+const at = (p: number[]) => [0, 1, 2].map((k) => made.inside[k]! * p[0]! + made.inside[k + 4]! * p[1]! + made.inside[k + 8]! * p[2]! + made.inside[k + 12]!);
+/** The numbers of walk.bin, as dress.py writes them. */
+function numbers() {
   const now = made.moments, ground = Array.from({ length: wide * deep }, (_, i) => (i % wide > 6 ? -1e6 : 0.5));
-  const words = Float32Array.from([
+  return Float32Array.from([
     now.length, made.route.length, made.step, made.speed, made.ahead, made.lift, made.fov, ...made.hours, Math.log2(Math.E) / made.reach, made.band, 2, -3, -3, wide, deep,
     ...[0, 1, 2, 3].flatMap((c) => made.inside.slice(4 * c, 4 * c + 3)), ...now.map((m) => m.at), ...now.flatMap((m) => m.haze), ...now.flatMap((m) => m.zenith), ...now.flatMap((m) => m.horizon), ...made.route.flat(), ...ground,
   ]);
-  const { sent, frame } = await walk(words), view = () => sent.get(1) as Float32Array, params = () => sent.get(2) as Float32Array;
-  assert.equal(new TextDecoder().decode(sent.get(0)!), "p_moments\0p_haze\0p_zenith\0p_horizon\0p_up\0p_air\0p_band\0\0");
+}
+test("the walk follows its route, and a stick takes over", async () => {
+  const { sent, frame } = await walk({ "walk.bin": numbers() }), view = () => sent.get(1) as Float32Array, params = () => sent.get(2) as Float32Array;
+  assert.equal(new TextDecoder().decode(sent.get(0)!), "p_moments\0p_haze\0p_zenith\0p_horizon\0p_up\0p_air\0p_band\0p_sun\0\0");
   frame(0, 0, 0, 0, 0, 0);
   at(made.route[0]!).forEach((v, k) => assert.ok(Math.abs(v - view()[9 + k]!) < 1e-3, "it starts on the route"));
   assert.equal(view().length, 40);
@@ -86,4 +91,45 @@ test("the walk follows its route, and a stick takes over", async () => {
   assert.ok(Math.abs(Math.abs(inWorld[2]!) - 2.15) < 0.01, `${inWorld}`);
   frame(1 / 30, 0x4000, 0, 0, 0, 0);
   assert.ok(Math.abs(view()[9 + 2]! - at([0, 1.6, 0])[2]!) < 1e-3, "back on the route");
+});
+test("what moves goes along its line, in the light of where it is", async () => {
+  // Two cars on a line of 40 m along x, 2 m a step, and one walker of three poses who stands. White light of 2 from above in
+  // the west and of 1 in the east, and the sun only there: it comes from +x.
+  const line = Array.from({ length: 21 }, (_, i) => [2 * i, 0, 4]), most = 2;
+  const movers = Float32Array.from([
+    2, 20, 0, 0, 2, 1, 0, most,
+    ...app.moments.flatMap(() => [3, 2, 1, 1, 0, 0]),
+    0, 1, 0, 2, 4, 2, line.length, 1, 1, 3, 1.5, 1, 0, 1, 2, 1,
+    ...line.flat(), 10, 0, 0, 10, 0, 1,
+  ]);
+  const root = (v: number) => Math.round(255 * Math.sqrt(v)), square = (up: number, sun: number) => [...Array(6).fill(0), ...Array(3).fill(root(up / most)), ...Array(9).fill(0), root(sun), root(1)];
+  const air = Uint8Array.from([square(2, 0), square(1, 1)].flatMap((s) => app.moments.flatMap(() => s)));
+  const { sent, frame } = await walk({ "walk.bin": numbers(), "movers.bin": movers, "air.bin": air, "models.bin": new TextEncoder().encode("0.0\x001.0\x001.1\x001.2\0\0") });
+  assert.equal(new TextDecoder().decode(sent.get(6)!), "0.0\x001.0\x001.1\x001.2\0\0");
+  const node = (n: number) => (sent.get(4) as Float32Array).subarray(32 * n, 32 * n + 32);
+  const near = (got: ArrayLike<number>, want: number[], what: string, by = 1e-3) => want.forEach((v, k) => assert.ok(Math.abs(got[k]! - v) < by, `${what}: ${Array.from(got)}, not ${want}`));
+  const place = (n: number) => [node(n)[7]!, node(n)[11]!, node(n)[15]!];
+  frame(0, 0, 0, 0, 0, 0);
+  assert.equal((sent.get(4) as Float32Array).length, 3 * 32);
+  assert.deepEqual([0, 1, 2].map((n) => [node(n)[0], node(n)[1]]), [[0, -1], [0, -1], [1, -1]]);
+  near(place(0), at([0, 0, 4]), "the first car, where its line begins");
+  near(place(1), at([20, 0, 4]), "the second, halfway along");
+  // Its own z leads: a metre before the first car is a metre on along x. Its y is up.
+  const before = [0, 1, 2].map((k) => place(0)[k]! + node(0)[4 + 4 * k + 2]!), over = [0, 1, 2].map((k) => place(0)[k]! + node(0)[4 + 4 * k + 1]!);
+  near(before, at([1, 0, 4]), "ahead");
+  near(over, at([0, 1, 4]), "above");
+  // Two metres a second, five seconds: 20 m at 4 m/s.
+  for (let i = 0; i < 100; i++) frame(0.05, 0, 0, 0, 0, 0);
+  near(place(0), at([20, 0, 4]), "after five seconds", 0.02);
+  // Light: a sixth of all six sides, and what a surface that faces up gets more than one that faces down. In the middle of
+  // the two squares both are half of each.
+  const [mean, more] = [1.5 / 6, 1.5 / 2];
+  near(node(0).subarray(16, 20), [0, more, 0, mean], "light", 0.02);
+  // Where the sun is, along its own axes: before it. How much of it is seen, and how open the sky is, come with it.
+  near(node(0).subarray(28, 31).map((v) => Math.sign(v) * +(Math.abs(v) > 0.05)), [0, 0, 1], "the sun");
+  // One who walks on the spot goes through three poses in a second and a half.
+  const seen = new Set<number>();
+  for (let i = 0; i < 40; i++) { frame(0.05, 0, 0, 0, 0, 0); seen.add(node(2)[0]!); }
+  assert.deepEqual([...seen].sort(), [1, 2, 3]);
+  near((sent.get(2) as Float32Array).subarray(28, 31), [3, 2, 1], "the sun's own light");
 });
