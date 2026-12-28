@@ -28,6 +28,7 @@ MAP = 512                           # pixels of a map's side
 CLEAR = 0.5                         # a pane that lets more through than this is as good as not there
 FLAT = 0.2                          # surfaces less rough than this show the sky
 DARKER = 0.5                        # what water takes from the colour of ground
+COARSER = 3                         # how many times larger an error may be in a mirror, as src/look.rs has it for what moves
 
 
 class Baked(share.Dress):
@@ -251,8 +252,12 @@ if __name__ == "__main__":
         views = [{"name": "all", "budget": int(numbers[2]), "without": without}]
         wet = [i for i, s in enumerate(scene.plan["surfaces"]) if baked.wets(s)]
         if wet:
-            # What wet ground mirrors, for a smaller picture that nobody sees clearly. It does not mirror itself.
-            views.append({"name": "mirror", "budget": int(numbers[3]) if numbers[3:] else int(numbers[2]) // 4, "without": sorted({*without, *wet}), "mirror": True, "radians": 3 * float(radians)})
+            # What wet ground mirrors, for a smaller picture that nobody sees clearly. It does not mirror itself. All of a frame
+            # has one budget: with that picture, and with ground whose pixels cost more, less is left for the view.
+            most = int(numbers[2])
+            mirror = int(numbers[3]) if numbers[3:] else most // 6
+            views += [{"name": "wet", "budget": most - 2 * mirror, "without": without},
+                      {"name": "mirror", "budget": mirror, "without": sorted({*without, *wet}), "mirror": True, "radians": COARSER * float(radians)}]
         Path(out).write_text(json.dumps({"radians": float(radians), "tan": [float(v) for v in numbers[:2]], "views": views}))
     elif task == "pack":
         layout, out, *more = rest

@@ -90,11 +90,11 @@ function gather(x: number, z: number) {
     const now = params[m]!
     if (now <= 0) continue
     for (let k = 0; k < 4; k++) {
-      const w = now * (k & 1 ? s : 1 - s) * (k >> 1 ? t : 1 - t)
+      const w = (now * (k & 1 ? s : 1 - s) * (k >> 1 ? t : 1 - t)) / (255 * 255)
       // The last square has none after it.
       if (w <= 0) continue
       const from = LIGHT * (((j + (k >> 1)) * along0 + i + (k & 1)) * moments! + m)
-      for (let n = 0; n < LIGHT; n++) { const root = light[from + n]! / 255; got[n]! += w * root * root }
+      for (let n = 0; n < LIGHT; n++) { const root = light[from + n]!; got[n]! += w * root * root }
     }
   }
 }
@@ -152,32 +152,39 @@ function move(time: number) {
     }
   }
 }
-/** Rain falls in blocks that stand where they are in the world, so that one under a roof has none, wherever the eye goes. */
+/** Rain falls in blocks that stand where they are in the world, so that one under a roof has none, wherever the eye goes. A
+ *  block keeps its node for as long as it is one of those around the eye. For each: its place, how much of it has sky above,
+ *  and how bright it is there. That is worked out for blocks that are new, and for one of the others in each picture, since
+ *  hours go by slowly. */
+const blocks = new Float32Array(4 * wet)
+let again = 0, falls = false
 function fall(time: number, hard: number) {
   const i0 = Math.round(eye[0]! / cell) - BLOCKS / 2, j0 = Math.round(eye[2]! / cell) - BLOCKS / 2, low = eye[1]! - high / 2
-  const far = time * fast + low, y = low - (far - Math.floor(far / high) * high)
-  for (let k = 0; k < wet; k++) {
-    const n = NODE * (count + k), x = (i0 + (k % BLOCKS)) * cell, z = (j0 + Math.floor(k / BLOCKS)) * cell
-    // What of it has sky above, and how bright it is there.
-    let open = light.length ? 0 : 9, bright = 0
-    if (hard > 0 && light.length) for (let s = 0; s < 9; s++) {
-      gather(x + ((s % 3) + 0.5) * cell / 3, z + (Math.floor(s / 3) + 0.5) * cell / 3)
-      if (got[19]! > 0.2) open += 1
-      for (let c = 0; c < 18; c++) bright += (got[c]! * most) / (9 * 18)
+  const far = time * fast + low, y = low - (far - Math.floor(far / high) * high), first = hard > 0 && !falls
+  falls = hard > 0
+  again = (again + 1) % wet
+  for (let a = 0; a < 3; a++) turn(a === 0 ? 1 : 0, a === 1 ? 1 : 0, a === 2 ? 1 : 0, axes, 3 * a)
+  for (let j = j0; j < j0 + BLOCKS; j++) for (let i = i0; i < i0 + BLOCKS; i++) {
+    const k = i - Math.floor(i / BLOCKS) * BLOCKS + BLOCKS * (j - Math.floor(j / BLOCKS) * BLOCKS), n = NODE * (count + k), b = 4 * k, x = i * cell, z = j * cell
+    if (falls && (first || k === again || blocks[b] !== i || blocks[b + 1] !== j)) {
+      let open = light.length ? 0 : 9, bright = 0
+      if (light.length) for (let s = 0; s < 9; s++) {
+        gather(x + ((s % 3) + 0.5) * cell / 3, z + (Math.floor(s / 3) + 0.5) * cell / 3)
+        if (got[19]! > 0.2) open += 1
+        for (let c = 0; c < 18; c++) bright += (got[c]! * most) / (9 * 18)
+      }
+      blocks[b] = i; blocks[b + 1] = j; blocks[b + 2] = open; blocks[b + 3] = bright
     }
     nodes[n] = drops
     nodes[n + 1] = -1
     // Nothing of it in the mirror, and none of it at all where there is no more than a corner.
-    nodes[n + 2] = hard > 0 && open > 4 ? 6 : 7
-    for (let a = 0; a < 3; a++) {
-      turn(a === 0 ? 1 : 0, a === 1 ? 1 : 0, a === 2 ? 1 : 0, front, 0)
-      for (let c = 0; c < 3; c++) nodes[n + 4 + 4 * c + a] = front[c]!
-    }
+    nodes[n + 2] = falls && blocks[b + 2]! > 4 ? 6 : 7
+    for (let a = 0; a < 3; a++) for (let c = 0; c < 3; c++) nodes[n + 4 + 4 * c + a] = axes[3 * a + c]!
     turn(x, y, z, front, 0)
     for (let c = 0; c < 3; c++) {
       nodes[n + 7 + 4 * c] = front[c]! + inside[9 + c]!
       // Water shows what is behind it and around it: the sky, and what light there is.
-      nodes[n + 16 + c] = Math.min(1, 0.6 * params[12 + c]! + 0.5 * Math.sqrt(bright) + 0.05)
+      nodes[n + 16 + c] = Math.min(1, 0.6 * params[12 + c]! + 0.5 * Math.sqrt(blocks[b + 3]!) + 0.05)
     }
     nodes[n + 19] = 0.6 * hard
   }

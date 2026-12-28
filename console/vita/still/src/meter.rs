@@ -21,7 +21,8 @@ pub struct Report {
     pub blanks: u32,
     pub over: u32,
     pub early: u32,
-    pub stages: [u64; 5],
+    /// Script and choice, lists, the swap, the wait, what the script leaves; and of the first the script alone.
+    pub stages: [u64; 6],
     pub busiest: u64,
     pub p50: u32,
     pub p95: u32,
@@ -58,7 +59,7 @@ impl Meter {
         flipped: bool,
         blank: u32,
         end: u64,
-        stages: [u64; 5],
+        stages: [u64; 6],
     ) -> Option<Report> {
         // The first swap after loading or a staged input is only a time origin.
         let (prev_blank, prev_end) = self.last.replace((blank, end))?;
@@ -79,9 +80,7 @@ impl Meter {
         if self.n != WINDOW {
             return None;
         }
-            {
-            r.intervals = self.times.to_vec();
-        }
+        r.intervals = self.times.to_vec();
         self.times.sort_unstable();
         r.p50 = self.times[WINDOW / 2 - 1];
         r.p95 = self.times[WINDOW * 95 / 100 - 1];
@@ -103,7 +102,7 @@ mod tests {
             let count = 65_310 + i as u32 * 2;
             let tick = v.observe(count as u16);
             assert_eq!(tick, count);
-            report = meter.swap(true, tick, i as u64 * 33_367, [0; 5]);
+            report = meter.swap(true, tick, i as u64 * 33_367, [0; 6]);
         }
         let r = report.unwrap();
         assert_eq!((r.flips, r.blanks, r.early, r.over), (120, 240, 0, 0));
@@ -119,15 +118,15 @@ mod tests {
         let mut m = Meter::new();
         let mut tick = u32::MAX - 1;
         let mut time = 90_000_000;
-        assert!(m.swap(true, tick, time, [0; 5]).is_none());
+        assert!(m.swap(true, tick, time, [0; 6]).is_none());
         for n in 0..WINDOW * 2 {
             let gap = if n == 1 { 3 } else { 2 };
             tick = tick.wrapping_add(gap);
             time += gap as u64 * 16683;
-            let report = m.swap(n != 2, tick, time, [1, 2, 3, 4, 5]);
+            let report = m.swap(n != 2, tick, time, [1, 2, 3, 4, 5, 6]);
             if (n + 1) % WINDOW == 0 {
                 let r = report.unwrap();
-                assert_eq!(r.stages, [120, 240, 360, 480, 600]);
+                assert_eq!(r.stages, [120, 240, 360, 480, 600, 720]);
                 assert_eq!(r.busiest, 11);
                 assert_eq!(r.p95, 33366);
                 if n < WINDOW {

@@ -504,12 +504,13 @@ fn a_mirror_has_no_panes_and_nothing_that_hides_from_it() {
     let bytes = body();
     let (bodies, mut app, mut out) = (Bodies::read(&bytes).unwrap().0, moving(20.0, false), Vec::new());
     bodies.choose(&app, [0.0; 3], &[], 0.001, true, &mut out);
-    assert_eq!(out.iter().map(|m| m.mesh).collect::<Vec<_>>(), [0]);
+    // The coarser level, which the view has from three times as far.
+    assert_eq!(out.iter().map(|m| (m.mesh, m.count)).collect::<Vec<_>>(), [(0, 3)]);
     app.nodes[0].hidden = [false, true];
     bodies.choose(&app, [0.0; 3], &[], 0.001, true, &mut out);
     assert!(out.is_empty());
     bodies.choose(&app, [0.0; 3], &[], 0.001, false, &mut out);
-    assert_eq!(out.len(), 2);
+    assert_eq!(out.iter().map(|m| m.count).collect::<Vec<_>>(), [6, 3]);
 }
 #[test]
 fn a_material_says_which_programs_draw_it() {

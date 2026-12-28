@@ -2,7 +2,7 @@
 //! place and a light of its own, and all of it is of one level, so there is little to choose. A renderer draws it as if
 //! it stood still at its origin and the camera went round it: with `Shot::about` a mesh is drawn like any block of the
 //! scene. Its four values go to the program as `node0` to `node3`.
-use crate::{App, Node, Reader, Shot, Vec3};
+use crate::{look::COARSER, App, Node, Reader, Shot, Vec3};
 
 /// Indices that count from the first of some vertices, a number of them for each level.
 #[derive(Clone, Debug)]
@@ -76,9 +76,10 @@ impl Bodies {
     }
     /// What of the script's nodes is in front of all `planes`, as fine as an error of `radians` asks for, in the order in which
     /// it is drawn: the solid, the nearest first, then what blends, the farthest first and a body's shade before its panes.
-    /// For a mirror only what is solid.
+    /// For a mirror only what is solid, and coarser.
     pub fn choose(&self, app: &App, eye: Vec3, planes: &[[f32; 4]], radians: f32, mirror: bool, out: &mut Vec<Moving>) {
         out.clear();
+        let radians = if mirror { radians * COARSER } else { radians };
         for (node, n) in app.nodes.iter().enumerate() {
             let Some(model) = app.models.get(n.model).and_then(|name| self.models.iter().find(|m| m.name == *name)) else { continue };
             let at = n.place(model.middle);

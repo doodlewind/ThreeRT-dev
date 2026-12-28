@@ -9,7 +9,7 @@ use pocket_vita_gxm::{
     target::{ColorFormat, Depth, Msaa, Target},
 };
 use std::{collections::HashMap, ptr, sync::Arc};
-use threert_still::{App, Bodies, Choice, Eye, Key, List, Lists, Look, Moving, Shot, Still, Vec3, View};
+use threert_still::{App, Bodies, Choice, Eye, Key, List, Lists, Look, Moving, Shot, Still, Vec3, View, VIEWS};
 use vita2d_sys as g;
 
 pub const COVERAGE: Msaa = Msaa::X2;
@@ -121,7 +121,7 @@ impl Scene {
         };
         let materials = still.materials.iter().map(|name| dress(name)).collect::<Result<Vec<_>, _>>()?;
         let dressed = bodies.meshes.iter().map(|m| dress(&m.material)).collect::<Result<Vec<_>, _>>()?;
-        let wet = still.views.len() > 1 && still.materials.iter().any(|name| Look::of(name).mirrored.is_none());
+        let wet = still.views.len() > VIEWS[1][1] && still.materials.iter().any(|name| Look::of(name).mirrored.is_none());
         let pools = if wet { Some(map("pools")?) } else { None };
         staging.free();
         let mirror = if let Some(pools) = pools {
@@ -215,9 +215,10 @@ impl Scene {
             shown.before[0] = shown.now.as_ref().map(|(list, _)| list.clone());
         }
         let mirrored = shot.mirrored().filter(|_| self.mirror.is_some());
-        let views = 1 + mirrored.is_some() as usize;
+        let set = VIEWS[mirrored.is_some() as usize];
+        let views = set.len();
         let around = self.still.around(eye, self.speed);
-        let keys: Vec<Key> = around.iter().take(PLACES).flat_map(|(row, _)| (0..views).map(|view| (*row, view))).collect();
+        let keys: Vec<Key> = around.iter().take(PLACES).flat_map(|(row, _)| set.iter().map(|view| (*row, *view))).collect();
         self.lists.want(&keys)?;
         while wait && keys[..views].iter().any(|key| self.lists.get(*key).is_none()) {
             std::thread::sleep(std::time::Duration::from_millis(2));

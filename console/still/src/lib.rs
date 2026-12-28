@@ -36,7 +36,7 @@ mod stream;
 pub use app::{App, Node, Shot};
 pub use bodies::{Bodies, Mesh, Moving};
 pub use lists::{Key, List, Lists};
-pub use look::Look;
+pub use look::{Look, COARSER, VIEWS};
 pub use meter::{Meter, Metering, GLANCE};
 pub use stream::{Memory, Place, Stream};
 

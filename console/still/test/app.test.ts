@@ -172,11 +172,11 @@ test("wet ground mirrors in the plane that it has before the eye", async () => {
   assert.ok(Math.abs(later - here[0]! - Math.round(later - here[0]!)) < 1e-4);
 });
 test("rain falls around the eye, and not under a roof", async () => {
-  // Sky over the west of x = 20 alone, in squares of 20 m; model 0 is the rain, in blocks of 5 m that repeat every 8.
+  // Sky over the west of x = 0 alone, in squares of 20 m: between their middles, a fifth of it is there up to x = 6; model 0 is the rain, in blocks of 5 m that repeat every 8.
   const root = (v: number) => Math.round(255 * Math.sqrt(v)), square = (sky: number) => [...Array(18).fill(root(0.5)), 0, root(sky)];
   const files = { "movers.bin": Float32Array.from([0, 20, -20, -20, 4, 2, 3, 1, 0, 5, 8, 9, ...app.moments.flatMap(() => [0, 0, 0, 0, 1, 0])]), "models.bin": new TextEncoder().encode("rain\0\0") };
   const over = (sky: number[]) => Uint8Array.from([0, 1].flatMap(() => sky.flatMap((s) => app.moments.flatMap(() => square(s)))));
-  const { sent, frame } = await walk({ "walk.bin": numbers([0, 0, 0, 0.5, 0.5, 0.5]), ...files, "air.bin": over([1, 1, 0, 0]) });
+  const { sent, frame } = await walk({ "walk.bin": numbers([0, 0, 0, 0.5, 0.5, 0.5]), ...files, "air.bin": over([1, 0, 0, 0]) });
   const nodes = () => Array.from({ length: 16 }, (_, n) => (sent.get(4) as Float32Array).slice(32 * n, 32 * n + 32));
   /** Where a node is in the world: the file has the world's z as its y, turned round (`plan.world`). */
   const place = (n: Float32Array) => { const p = [n[7]!, n[11]!, n[15]!], o = at([0, 0, 0]); return [0, 1, 2].map((a) => { const e = at([0, 1, 2].map((k) => +(k === a))); return [0, 1, 2].reduce((s, k) => s + (p[k]! - o[k]!) * (e[k]! - o[k]!), 0); }); };
@@ -189,10 +189,22 @@ test("rain falls around the eye, and not under a roof", async () => {
     assert.ok(y! <= eye[1]! - 4 + 1e-3 && y! + 16 >= eye[1]! + 4 - 1e-3, `${y}`);
   }
   // Those with no sky above are hidden, and none is in the mirror.
-  nodes().forEach((n, k) => assert.equal(n[2], first[k]![0]! + 2.5 < 10 ? 6 : 7, `${first[k]}`));
+  nodes().forEach((n, k) => assert.equal(n[2], first[k]![0]! + 2.5 < 6 ? 6 : 7, `${first[k]}`));
+  assert.deepEqual([6, 7].map((h) => nodes().filter((n) => n[2] === h).length), [12, 4]);
   assert.ok(nodes()[0]![19]! > 0.2);
   // It falls: nine metres a second, and begins again after eight.
   frame(0.1, 0, 0, 0, 0, 0);
   const fell = (first[0]![1]! - place(nodes()[0]!)[1]! + 8) % 8;
   assert.ok(Math.abs(fell - 0.9) < 0.05, `${fell}`);
+  // Wherever the eye goes: sixteen blocks around it, and those that are new know their own sky.
+  for (let i = 0; i < 40; i++) {
+    frame(made.route.length * made.step / made.speed / 40, 0, 0, 0, 0, 0);
+    const now = nodes().map(place), [x, , z] = [0, 1, 2].map((k) => (sent.get(1) as Float32Array)[9 + k]!);
+    assert.equal(new Set(now.map(([x, , z]) => `${Math.round(x!)},${Math.round(z!)}`)).size, 16);
+    const eye = place(Float32Array.from({ length: 32 }, (_, k) => (k === 7 ? x! : k === 15 ? z! : k === 11 ? (sent.get(1) as Float32Array)[10]! : 0)));
+    nodes().forEach((n, k) => {
+      assert.equal(n[2], now[k]![0]! + 2.5 < 6 ? 6 : 7, `${now[k]}`);
+      for (const a of [0, 2]) assert.ok(now[k]![a]! - eye[a]! > -12.6 && now[k]![a]! - eye[a]! < 7.6, `${now[k]} around ${eye}`);
+    });
+  }
 });

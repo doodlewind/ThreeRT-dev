@@ -144,7 +144,9 @@ pub unsafe fn run() {
             pad = control.input(dt, pad);
         }
         let app = script.app.clone();
-        let ready = told.and_then(|()| script.frame(dt, pad)).map_err(|e| e.to_string()).and_then(|()| scene.look(&app.borrow().shot, dt, still));
+        let ready = told.and_then(|()| script.frame(dt, pad)).map_err(|e| e.to_string());
+        let scripted = now_us();
+        let ready = ready.and_then(|()| scene.look(&app.borrow().shot, dt, still));
         let advanced = now_us();
         let menu = host.menu.visible;
         let ready = ready.and_then(|()| scene.reflect(&app.borrow()));
@@ -191,13 +193,13 @@ pub unsafe fn run() {
         frame_timing::add(1, submitted - paced);
         frame_timing::add(2, recorded - advanced);
         frame_timing::end_frame();
-        let stages = [advanced - start, recorded - advanced, submitted - paced, paced - rested, rested - recorded];
+        let stages = [advanced - start, recorded - advanced, submitted - paced, paced - rested, rested - recorded, scripted - start];
         if let Some(r) = meter.swap(flipped, refresh, end, stages) {
-            let [cpu, record, present, wait, gc] = r.stages.map(|v| v / WINDOW as u64);
+            let [cpu, record, present, wait, gc, script] = r.stages.map(|v| v / WINDOW as u64);
             host.engine["window"] = json!({
                 "frame": frame, "frames": WINDOW, "us": r.us, "fps": r.fps(), "flips": r.flips, "vblanks": r.blanks, "intervals": r.intervals,
                 "over2": r.over, "early": r.early, "p50": r.p50, "p95": r.p95, "max": r.max, "workMaxUs": r.busiest,
-                "cpuUs": cpu, "recordUs": record, "presentUs": present, "waitUs": wait, "gcUs": gc,
+                "cpuUs": cpu, "scriptUs": script, "recordUs": record, "presentUs": present, "waitUs": wait, "gcUs": gc,
             });
         }
         if frame < 4 || frame % 10 == 0 {
