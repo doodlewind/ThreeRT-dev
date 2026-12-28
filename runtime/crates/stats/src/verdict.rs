@@ -65,8 +65,10 @@ pub struct Verdict {
     pub inferred: bool,
 }
 
-/// Bytes left below which the system may end the game.
+/// Bytes left below which the system may end the game, and as a share of those and what the game has: a small device never has
+/// so many left.
 const SHORT: f32 = 160.0 * 1048576.0;
+const SHARE: f32 = 0.1;
 
 /// What a stage takes, by the game's thread or by one of its own.
 pub fn cost(s: &Summary, stage: Limit) -> Option<f32> {
@@ -94,7 +96,7 @@ pub fn judge(s: &Summary, target: f32) -> Verdict {
     let (stage, cost) = stages.into_iter().fold((Limit::Unknown, 0.0), |a, b| if b.1 > a.1 { b } else { a });
     let hot = known(Metric::Thermal) >= 2.0;
     let mut v = Verdict { limit: Limit::None, stage, cost, budget, hot, inferred: false };
-    if s.get(Metric::MemoryFree).is_some_and(|free| free < SHORT) {
+    if s.get(Metric::MemoryFree).is_some_and(|free| free < s.get(Metric::Memory).map_or(SHORT, |own| SHORT.min(SHARE * (own + free)))) {
         v.limit = Limit::Memory;
         return v;
     }
@@ -117,4 +119,24 @@ pub fn judge(s: &Summary, target: f32) -> Verdict {
         Limit::Elsewhere
     };
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Frame;
+    #[test]
+    fn memory_is_short_by_what_a_device_has() {
+        const MB: f32 = 1048576.0;
+        let told = |own: Option<f32>, free: f32| {
+            let mut f = Frame::new();
+            f.set(Metric::Interval, 33.3).set(Metric::Gpu, 20.0).set(Metric::MemoryFree, free * MB);
+            if let Some(own) = own {
+                f.set(Metric::Memory, own * MB);
+            }
+            judge(&Summary::of([f.clone(), f].iter()), 30.0).limit
+        };
+        // A phone, one whose game nobody measured, and a board with 243 MB in all.
+        assert_eq!([(Some(2000.0), 150.0), (Some(2000.0), 170.0), (None, 150.0), (None, 170.0), (Some(204.0), 39.0), (Some(225.0), 18.0)].map(|(own, free)| told(own, free)), [Limit::Memory, Limit::None, Limit::Memory, Limit::None, Limit::None, Limit::Memory]);
+    }
 }
