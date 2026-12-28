@@ -8,6 +8,12 @@ pub const VIEWS: [&[usize]; 2] = [&[0], &[1, 2]];
 /// has the same number for what stands.
 pub const COARSER: f32 = 3.0;
 
+/// What the name of a program ends in that has all lights, no lamps, or no sun: `App::hours` says which will do. An app whose
+/// lights do not change apart from each other has the first alone.
+pub const HOURS: [&str; 3] = ["", ".d", ".e"];
+/// And that of a sky without the sun: `Dome`.
+pub const FAR: &str = ".f";
+
 /// The programs of one material.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Look<'a> {

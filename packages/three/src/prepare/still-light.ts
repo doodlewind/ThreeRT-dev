@@ -3,7 +3,7 @@
 // app's to say (facts.ts); here they are priced for the hour and added up, once for each vertex. And a material for it:
 // everything at once onto the display, for a GPU that has no time for passes over the screen.
 import * as T from "three/webgpu";
-import { attribute, cameraPosition, diffuseColor, dot, float, mat3, mix, normalLocal, modelWorldMatrix, positionWorld, renderGroup, smoothstep, texture, uniform, uniformArray, uv, varying, vec2, vec3, vec4, vertexColor } from "three/tsl";
+import { attribute, cameraPosition, diffuseColor, dot, float, mix, normalLocal, modelWorldMatrix, positionWorld, renderGroup, smoothstep, texture, uniform, uniformArray, uv, varying, vec2, vec3, vec4, vertexColor } from "three/tsl";
 import type { Channel, Plan } from "./file.ts";
 import { FILM } from "./film.ts";
 import type { StillSun } from "./still-sun.ts";
@@ -106,9 +106,9 @@ export function between(places: readonly number[], at: number) {
 
 /** `FILM` as a node. */
 export const film = (light: Vector): Vector => {
-  const [a, b, c, d, less] = FILM.curve, nine = mat3 as unknown as (...n: readonly number[]) => ReturnType<typeof mat3>, x = nine(...FILM.into).mul(light).toVar() as unknown as Vector;
-  const y = x.mul(x.mul(a).add(b)).sub(less).div(x.mul(x.mul(c).add(d)).add(1)).max(0) as unknown as Vector;
-  return nine(...FILM.out).mul(y).clamp(0, 1) as unknown as Vector;
+  const { grey, a, b, less, much, off } = FILM, three = (of: readonly [number, number, number]) => vec3(...of) as unknown as Vector;
+  const x = light.add(light.dot(three(grey))).toVar() as unknown as Vector, y = x.sub(less).mul(x.mul(x.add(a)).add(b).inverseSqrt()).toVar() as unknown as Vector;
+  return y.mul(much).sub(y.dot(three(off))).clamp(0, 1) as unknown as Vector;
 };
 export type Surroundings = {
   light: StillLight;

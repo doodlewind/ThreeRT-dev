@@ -161,6 +161,11 @@ impl Paint {
             self.values[n] = value[0];
         }
     }
+    /// How large a pixel is of what is drawn next.
+    pub fn pixels(&mut self, size: [f32; 2]) {
+        self.set("screen.invX", [1. / size[0]; 4]);
+        self.set("screen.invY", [1. / size[1]; 4]);
+    }
     unsafe fn send(&mut self, material: usize, stage: usize) -> Result<*const c_void, String> {
         let m = &self.bundle.materials[material];
         let numbers = if stage == 0 { &m.vertex.numbers } else { &m.fragment.numbers };

@@ -206,7 +206,7 @@ function byLight(app: ByLight, plan: Asked) {
   const lights = [...plan.sky.map((name) => ({ of: sky.indexOf(name) })), ...plan.groups.map((name) => ({ of: at(name) })), ...plan.suns.map((_, sun) => ({ of: sky.length + lamps.length, sun })), ...standing.filter((name) => !plan.groups.includes(name)).map((name) => ({ of: at(name) }))];
   const clouds = app.clouds && clouded(app.clouds()), most = clouds?.reduce((a, b) => Math.max(a, b), 0);
   return {
-    light: { shares: lights.length, ...(app.squared && { squared: true }), ...(most && { clouds: short(most) }), ...(app.sun && { sun: { across: (app.sun.across * Math.PI) / 180, glare: app.sun.glare } }) } as Lit, clouds, values: { sky, lamps }, lights, band, rains: !!app.rains,
+    light: { shares: lights.length, skies: plan.sky.length, suns: [plan.sky.length + plan.groups.length, plan.suns.length], ...(app.squared && { squared: true }), ...(most && { clouds: short(most) }), ...(app.sun && { sun: { across: (app.sun.across * Math.PI) / 180, glare: app.sun.glare } }) } as Lit, clouds, values: { sky, lamps }, lights, band, rains: !!app.rains,
     lamps: Object.fromEntries(lamps.map((name) => [name, three(app.lamps[name]!)])), switches: moving, ...(app.adapts && { adapts: exposureSettings(app.adapts) }), ends: ends.map(({ zenith, horizon }) => [zenith[0]!, horizon[0]!]),
     /** How bright each part of the sky is. */
     dome: dome((way) => seen.map((of) => short(of(way)))),

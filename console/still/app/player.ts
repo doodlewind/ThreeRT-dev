@@ -14,9 +14,9 @@ import { BUTTONS, NOWHERE, type Picture, type Play, type Shown } from '../../../
 const POOL = 12
 
 // Its light (dress.py, `light`): parts of the sky, groups of lamps, places of the sun on its path, what a vertex has a share
-// of, what the air has, and lamps on bodies.
+// of, what the air has, and lamps on bodies. `fades`: the glare around the sun goes by this power of a cosine.
 const told = reader('light.bin')
-const [moments, skies, lamps, path, lights, airs, switches, band, squared, thick] = told(10) as unknown as number[]
+const [moments, skies, lamps, path, lights, airs, switches, band, squared, thick, fades] = told(11) as unknown as number[]
 /** Of each place of the sun: when, and towards where. */
 const suns = told(4 * path!)
 /** Of each light: which value it goes by, which place of the sun or -1, and what it has of that in red, green and blue. */
@@ -38,13 +38,15 @@ let opened = 1
 
 /** What a dark stone sends back of light. */
 const DARK = 0.12
+/** Light that nobody sees, even at night. */
+const NOTHING = 0.0003
 const names = ['p_moments', 'p_haze', 'p_zenith', 'p_horizon', 'p_up', 'p_air', 'p_band', 'p_sun', 'p_water', 'p_east', 'p_south']
 const WET = 44, PART = 48, WORTH = 60
 const words = Math.ceil(lights! / 4), SUNNY = WORTH + 12 * words, SEEN = SUNNY + 4 * words
 if (lights) names.push('p_wetness', 'p_part0', 'p_part1', 'p_part2')
 for (let k = 0; k < 3 * words; k++) names.push('p_worth' + k)
 for (let k = 0; k < words; k++) names.push('p_sunny' + k)
-if (lights) names.push('p_towards', 'p_glare', 'p_disc')
+if (lights) names.push('p_towards', 'p_glare', 'p_disc', 'p_sunlight', 'p_lit')
 const OVER = 4 * names.length
 names.push('p_over0', 'p_over1', 'p_over2')
 host.submit(0, Uint8Array.from([...names.join('\0') + '\0\0'].map((c) => c.charCodeAt(0))), 0)
@@ -109,10 +111,25 @@ function shine({ at, light }: Picture) {
     price(shares, lights!, params, WORTH)
     // What one sees of the sun itself. And where wet ground has as much of its light as a dark stone that is all in it, all of it
     // shows there.
-    for (let i = 0; i < lights!; i++) { const s = shares[LIT * i + 1]!; params[SUNNY + i] = s < 0 ? 0 : (passed[s]! * shares[LIT * i + 2]!) / (DARK * Math.max(0.1, towards.y)) }
+    const all = DARK * Math.max(0.1, towards.y)
+    for (let i = 0; i < lights!; i++) { const s = shares[LIT * i + 1]!; params[SUNNY + i] = s < 0 ? 0 : (passed[s]! * shares[LIT * i + 2]!) / all }
     turn(towards.x, towards.y, towards.z, params, SEEN)
+    for (let c = 0; c < 3; c++) params[SEEN + 12 + c] = all * values[3 * SUN + c]!
+    // Of what stands: whether the sun and the lamps are both on, or no lamp is, or the sun is not.
+    let sunny = 0, lamplit = 0
+    for (let i = 0; i < lights!; i++) {
+      const s = shares[LIT * i + 1]!, v = shares[LIT * i]!
+      let most = 0
+      for (let c = 0; c < 3; c++) most = Math.max(most, values[3 * v + c]! * shares[LIT * i + 2 + c]!)
+      if (s >= 0) sunny = Math.max(sunny, most * passed[s]!)
+      else if (v >= skies!) lamplit = Math.max(lamplit, most)
+    }
+    params[SEEN + 16] = lamplit < NOTHING ? 1 : sunny < NOTHING ? 2 : 0
     const { glare, disc } = light
     if (glare) { params[SEEN + 4] = exposure * glare.r; params[SEEN + 5] = exposure * glare.g; params[SEEN + 6] = exposure * glare.b }
+    // Farther from the sun than this cosine there is nothing of it.
+    const most = glare ? exposure * Math.max(glare.r, glare.g, glare.b) : 0
+    params[SEEN + 3] = most > NOTHING ? Math.pow(NOTHING / most, 1 / fades!) : disc ? 0.999 : 2
     if (disc) { params[SEEN + 8] = exposure * disc.r; params[SEEN + 9] = exposure * disc.g; params[SEEN + 10] = exposure * disc.b }
   } else {
     // Between two of the app's moments: a vertex knows its look at each.
@@ -215,6 +232,29 @@ function bend({ body, clip, phase, into, then, share }: Shown, poses: Float32Arr
 }
 /** Numbers of where a body is: its axes, its place in the world, and how high the ground is below it. */
 const FRAME = 13
+/** The light where a body is changes little from one picture to the next, and to find it takes the longest of all: a body has its
+ *  turn at that in one of so many pictures, and in between it goes from the light it was in to that of its last turn. */
+const TURNS = 4
+/** Of each body: how much its light changes in a picture, and for how many more. Below zero: it has none yet. */
+let glides = new Float32Array(0), gliding = new Int32Array(0), turning = 0
+/** The light of the one at `i` for this picture. */
+function lighten(i: number, x: number, z: number, lights: Float32Array) {
+  const n = 20 * i
+  if (gliding[i]! < 0) {
+    gather(x, z)
+    lights.set(got, n)
+    gliding[i] = 0
+    return
+  }
+  if (gliding[i]! > 0) {
+    for (let k = 0; k < 20; k++) lights[n + k]! += glides[n + k]!
+    gliding[i] = gliding[i]! - 1
+  }
+  if ((i + turning) % TURNS !== 0) return
+  gather(x, z)
+  for (let k = 0; k < 20; k++) glides[n + k] = (got[k]! - lights[n + k]!) / TURNS
+  gliding[i] = TURNS
+}
 /** Finds that for the one at `i`, and the light there. What hangs on something goes along with that and is in its light. */
 function hang(shown: Shown[], i: number, frames: Float32Array, poses: Float32Array, pose: Int32Array, lights: Float32Array) {
   const o = shown[i]!, n = FRAME * i, on = FRAME * o.on
@@ -226,8 +266,7 @@ function hang(shown: Shown[], i: number, frames: Float32Array, poses: Float32Arr
     frames[n + 11] = o.z
     const below = floor(o.x, o.z)
     frames[n + 12] = below !== NOWHERE && below < o.y && below > o.y - 3 ? below : o.y
-    gather(o.x, o.z)
-    lights.set(got, 20 * i)
+    lighten(i, o.x, o.z, lights)
     return
   }
   let x = o.x, y = o.y, z = o.z
@@ -290,6 +329,14 @@ function stand(o: Shown, i: number, frames: Float32Array, pose: number, lights: 
   }
   for (let a = 0; a < 3; a++) nodes[n + 28 + a] = got[18]! * (sun[0]! * axes[3 * a]! + sun[1]! * axes[3 * a + 1]! + sun[2]! * axes[3 * a + 2]!)
   nodes[n + 31] = got[19]!
+}
+
+/** Metres around a body that it may show in, with all that hangs on it and its shadow. */
+const REACH = 12
+/** Whether one at a place shows in the picture: which way that looks along the ground, and how wide it is at a metre. */
+const sees = (x: number, z: number, c: number, s: number, wide: number) => {
+  const dx = x - eye[0]!, dz = z - eye[2]!, on = dx * c + dz * s
+  return on > -REACH && Math.abs(dz * c - dx * s) < wide * Math.max(0, on) + REACH * (1 + wide)
 }
 
 const eye = new Float32Array(3)
@@ -391,6 +438,8 @@ const pad = hand()
 export function run(play: Play) {
   const { picture, advance } = play(world), { shown } = picture, count = some ? shown.length : 0, nodes = new Float32Array(NODE * (count + wet))
   const frames = new Float32Array(FRAME * count), lights = new Float32Array(20 * count), poses = new Float32Array(POSE * count), pose = new Int32Array(count), gone = new Uint8Array(count)
+  glides = new Float32Array(20 * count)
+  gliding = new Int32Array(count).fill(-1)
   let time = 0
   host.frame((dt: number, buttons: number, lx: number, ly: number, rx: number, ry: number) => {
     let held = standard(buttons)
@@ -437,11 +486,15 @@ export function run(play: Play) {
     time += dt
     if (some) price(over, airs!, worth, 0)
     let bent = 0
+    // Wider than any picture is high, and looking up or down it sees more to its sides.
+    const wide = (2 * Math.tan(picture.fov * Math.PI / 360) + Math.abs(sp)) / Math.max(0.2, cp)
+    turning = (turning + 1) % TURNS
     for (let i = 0; i < count; i++) {
       const o = shown[i]!
-      gone[i] = o.hidden || (o.on >= 0 && gone[o.on]! > 0) ? 1 : 0
+      gone[i] = o.hidden || (o.on >= 0 ? gone[o.on]! > 0 : !sees(o.x, o.z, c, s, wide)) ? 1 : 0
       pose[i] = -1
-      if (gone[i]! > 0) continue
+      // Once it is there again its light is new.
+      if (gone[i]! > 0) { gliding[i] = -1; continue }
       if (models[BODY * o.body + 1]! > 1) { bend(o, poses, POSE * bent); pose[i] = bent++ }
       hang(shown, i, frames, poses, pose, lights)
     }

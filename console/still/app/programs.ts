@@ -7,23 +7,28 @@
 //   bun console/still/app/programs.ts qpu <light> <programs.qpu>         code for VideoCore IV
 //
 // <light> is what a vertex knows of it: the app.json that declare.ts wrote, or just how many moments.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpus } from "node:os";
 import { join, resolve } from "node:path";
-import { BODIES, bodies, hud, layouts, LETTERS, letters, materials, MIRRORED, SHADOW, type Lit } from "./materials.ts";
+import { BODIES, bodies, hud, layouts, LETTERS, letters, materials, MIRRORED, SHADOW, softened, type Lit } from "./materials.ts";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 const VC4 = resolve(process.env.THREERT_VC4 ?? [join(ROOT, "../threert-vc4"), join(ROOT, "../../threert-vc4")].find((d) => existsSync(join(d, "compiler/src/tsl.ts"))) ?? "../threert-vc4");
-const [target, light = "", out] = process.argv.slice(2);
+/** For the QPUs a search finds the order of a program's instructions: TRIALS of it, each program in a process of its own, which gets
+ *  the name of that alone. */
+const [target, light = "", out, only] = process.argv.slice(2);
 if (!out) throw new Error("programs.ts <layouts | rsx | sgx | qpu> <app.json, or how many moments> <out>");
-const app = (Number(light) ? { light: { moments: Number(light) } } : JSON.parse(readFileSync(light, "utf8"))) as { light: Lit; hud?: string }, lit = app.light;
+const app = (Number(light) ? { light: { moments: Number(light) } } : JSON.parse(readFileSync(light, "utf8"))) as { light: Lit }, lit = app.light;
 
 if (target === "layouts") writeFileSync(out, JSON.stringify({ ...layouts(lit), ...BODIES, letters: LETTERS }, null, 1));
 else {
   const { adopt, material } = await import(join(VC4, "compiler/src/tsl.ts"));
   // These nodes come from this repository's copy of three.
   adopt(await import("three/tsl"));
-  // The PS3's renderer has a program of its own for words. The Pi has no pad but a touch screen, and there the app's HUD.
-  const all = [...materials(lit), ...bodies(lit), ...(target === "sgx" ? [letters()] : target === "qpu" && app.hud ? [hud()] : [])];
+  // The PS3's renderer has programs of its own for words and for the soft mirror, and one for all hours: its RSX has eight units for
+  // vertices. The Pi has a touch screen and no pad: there it is the app's HUD, and the statistics.
+  const all = [...materials(lit, target !== "rsx"), ...bodies(lit), ...(target === "rsx" ? [] : [...softened(), target === "sgx" ? letters() : hud()])];
   // On the Pi a program writes the depth itself, and one that blends leaves it. That reads what is there: of the picture's four
   // samples, or as `.one` in a picture that has one.
   const made = (target === "qpu" ? all.flatMap((m) => {
@@ -45,7 +50,19 @@ else {
     writeFileSync(out, JSON.stringify(made.map((m) => compileCg(m))));
   } else if (target === "qpu") {
     const { bundle, compileMaterial } = await import(join(VC4, "compiler/src/material.ts"));
-    const programs = made.map((m) => compileMaterial(m, { trials: Number(process.env.TRIALS ?? 300) }));
+    if (only) {
+      writeFileSync(out, JSON.stringify(compileMaterial(made.find(({ name }) => name === only), { trials: Number(process.env.TRIALS ?? 1000) })));
+      process.exit(0);
+    }
+    const waiting = made.map(({ name }) => name), at = new Map(waiting.map((name) => [name, `${out}.${name}.json`]));
+    await Promise.all(Array.from({ length: Math.max(1, cpus().length - 2) }, async () => {
+      for (let name = waiting.shift(); name; name = waiting.shift()) {
+        const code = await new Promise((done) => spawn(process.execPath, [import.meta.filename, target, light, at.get(name)!, name!], { stdio: "inherit" }).on("exit", done));
+        if (code) throw new Error(`${name} does not compile`);
+      }
+    }));
+    const programs = [...at.values()].map((file) => JSON.parse(readFileSync(file, "utf8")));
+    for (const file of at.values()) rmSync(file);
     writeFileSync(out, bundle(programs));
     for (const p of programs) console.log(`${p.name.padEnd(12)} fragment ${p.fs.length} (${p.fs.estimate} cycles, ${p.fs.threaded ? 2 : 1} threads, ${p.fs.varyings.length} varyings), vertex ${p.vs.length}, coordinate ${p.cs.length}`);
   } else throw new Error(`no console ${target}`);

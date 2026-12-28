@@ -628,3 +628,42 @@ fn a_game_that_runs_apart_says_what_the_script_asks_for() {
     assert_eq!((app.receive(2, &mut into[..2]), into), (2, [1, 2, 0, 0, 0]));
     assert_eq!((app.receive(2, &mut into), into), (5, [1, 2, 3, 4, 5]));
 }
+/// A ring of the sky at the horizon: `count` cells of two triangles, seen from inside.
+fn horizon(count: usize) -> Vec<u8> {
+    let mut out: Vec<u8> = [2 * count as u32, 8, 6 * count as u32].iter().flat_map(|v| v.to_le_bytes()).collect();
+    for n in 0..count {
+        let (s, c) = (n as f32 / count as f32 * std::f32::consts::TAU).sin_cos();
+        for y in [0i16, 3200] {
+            out.extend([(c * 32000.0) as i16, y, (s * 32000.0) as i16, 0].iter().flat_map(|v| v.to_le_bytes()));
+        }
+    }
+    let at = |n: usize, up: usize| (2 * (n % count) + up) as u16;
+    out.extend((0..count).flat_map(|n| [at(n, 0), at(n, 1), at(n + 1, 0), at(n + 1, 0), at(n, 1), at(n + 1, 1)]).flat_map(|n| n.to_le_bytes()));
+    out
+}
+#[test]
+fn only_the_sky_near_the_sun_has_its_program() {
+    let bytes = horizon(48);
+    let dome = Dome::read(&bytes).unwrap();
+    assert_eq!((dome.vertices.len(), dome.stride, dome.count, dome.indices.end), (96 * 8, 8, 288, bytes.len()));
+    let all = |lists: &[Vec<(u32, u32)>; 2]| lists.iter().flatten().map(|(_, n)| n).sum::<u32>();
+    // Twelve triangles are 45 degrees of it. The sun is in the middle of the first of those, and its glare 10 degrees wide.
+    let (s, c) = 22.5f32.to_radians().sin_cos();
+    let near = dome.split([c, 0.0, s], 10f32.to_radians().cos());
+    assert_eq!((&near[0][..], all(&near)), (&[(0, 36)][..], 288));
+    // Where it is close to a neighbour that has it too, and all around it when it is as wide as the sky.
+    assert_eq!(dome.split([1.0, 0.0, 0.0], 0.99)[0], [(0, 36), (252, 36)]);
+    assert_eq!(dome.split([c, 0.0, s], -1.0), [vec![(0, 288)], vec![]]);
+    // A sun of which one sees nothing, and one that is on the other side of the world.
+    assert_eq!(dome.split([c, 0.0, s], 2.0), [vec![], vec![(0, 288)]]);
+    assert_eq!(dome.split([0.0, -1.0, 0.0], 0.99)[0], []);
+    assert!(Dome::read(&bytes[..bytes.len() - 1]).is_err());
+}
+#[test]
+fn the_script_says_which_lights_are_on() {
+    let mut app = App::default();
+    assert_eq!((app.hours(), app.sun()), (0, None));
+    app.submit(0, b"p_lit\0p_towards\0\0");
+    app.submit(2, &[2.0f32, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.9].iter().flat_map(|v| v.to_ne_bytes()).collect::<Vec<_>>());
+    assert_eq!((app.hours(), app.sun()), (2, Some(([0.0, 1.0, 0.0], 0.9))));
+}

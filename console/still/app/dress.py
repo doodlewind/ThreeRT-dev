@@ -112,11 +112,11 @@ class Baked(share.Dress):
         return np.sqrt(own / most), np.sqrt((part * most / self.full).clip(0, 1))
 
     def film(self, light):
-        film = self.app["film"]
-        a, b, c, d, less = film["curve"]
-        x = np.asarray(light) @ np.array(film["into"]).reshape(3, 3).T
-        y = np.maximum((x * (a * x + b) - less) / (x * (c * x + d) + 1), 0)
-        return (y @ np.array(film["out"]).reshape(3, 3).T).clip(0, 1)
+        # `filmed` in packages/three/src/prepare/film.ts.
+        light, film = np.asarray(light), {key: np.array(value) for key, value in self.app["film"].items()}
+        x = light + (light @ film["grey"])[..., None]
+        y = (x - film["less"]) / np.sqrt(x * (x + film["a"]) + film["b"])
+        return (y * film["much"] - (y @ film["off"])[..., None]).clip(0, 1)
 
     def texels(self, key, size):
         return texels(self.app, key, size)
@@ -269,7 +269,9 @@ def dome(app):
     inside = np.array(app["inside"]).reshape(4, 4).T[:3, :3]
     i, j = np.mgrid[: len(rings) - 1, :spokes].reshape(2, -1)
     at, on = i * spokes + j, i * spokes + (j + 1) % spokes
-    t = np.concatenate([np.stack([at, at + spokes, on], 1), np.stack([on, at + spokes, on + spokes], 1)])
+    t = np.stack([at, at + spokes, on, on, at + spokes, on + spokes], 1)
+    # What is close together comes one after the other: a renderer has another program for where the sun is (../src/dome.rs).
+    t = t[np.lexsort([j, i, j // 6, i // 3])].reshape(-1, 3)
     seen = np.array(app["dome"]["colours"]).reshape(len(p), len(app["dome"]["colours"][0][0]), -1)
     if "lights" in app:
         # Its own parts in the place of the first lights, as shares of the most that each has anywhere.
@@ -333,7 +335,7 @@ def light(baked, scene, order):
     app, plan, now, air = baked.app, scene.plan, baked.moments, lights.airs(scene.plan, baked.app)
     sky, lamps, inverse = app["values"]["sky"], app["values"]["lamps"], lambda of: 1 / lights.lamp(app, of).max()
     switches = [(of, inverse(of)) for of in (lights.group(app, name) for name in app.get("switches", []))]
-    head = [len(now), len(sky), len(lamps), len(plan["suns"]), len(baked.lights), len(air), len(switches), app["band"], app["light"].get("squared", False), np.log2(np.e) / app.get("reach", 1)]
+    head = [len(now), len(sky), len(lamps), len(plan["suns"]), len(baked.lights), len(air), len(switches), app["band"], app["light"].get("squared", False), np.log2(np.e) / app.get("reach", 1), app["light"].get("sun", {}).get("glare", 1)]
     known = lambda of, sun, colour: [of, -1 if sun is None else sun, *colour]
     if now:
         # What it is worth has the opening of the eye in it already.

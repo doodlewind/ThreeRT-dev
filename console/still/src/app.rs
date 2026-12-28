@@ -193,6 +193,17 @@ impl App {
         into[..n].copy_from_slice(&from[..n]);
         n
     }
+    /// What is on of the lights of what stands: a number in `HOURS`.
+    pub fn hours(&self) -> usize {
+        self.param("lit").map_or(0, |v| (v[0] as usize).min(2))
+    }
+    /// Towards the sun, and the cosine of the angle from there up to which one sees something of it.
+    pub fn sun(&self) -> Option<(Vec3, f32)> {
+        self.param("towards").map(|[x, y, z, cosine]| ([x, y, z], cosine))
+    }
+    fn param(&self, name: &str) -> Option<[f32; 4]> {
+        self.names.iter().position(|n| n == name).map(|n| self.values[n])
+    }
     /// What the materials read, by the names they have there.
     pub fn params(&self) -> impl Iterator<Item = (&str, [f32; 4])> {
         self.names.iter().map(String::as_str).zip(self.values.iter().copied())
