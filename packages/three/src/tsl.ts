@@ -165,14 +165,15 @@ const NO_SLOT = [
 
 /** The slots that say the colour a material shows, whatever lights it: the first that is set is the material's. */
 const FINAL = ["fragmentNode", "outputNode"];
+const WHITE = new THREE.Color(0xffffff);
 
 /**
  * What a material that shows its colour writes: the colour as emission, in the unit the engine gives an unlit
  * material's own colour (which the renderer sends as 1) and only where it shows one (the camera's ray, a mirror's),
  * and nothing for light to fall on.
  */
-const shows = (v: string) =>
-  `o.emissive = (${v}).rgb * base.emissive;\n    o.base = vec3<f32>(0.0);\n    o.metallic = 0.0;\n    o.specular = 0.0;`;
+const shows = (v: string, unit = " * base.emissive") =>
+  `o.emissive = (${v}).rgb${unit};\n    o.base = vec3<f32>(0.0);\n    o.metallic = 0.0;\n    o.specular = 0.0;`;
 
 // Direct-only lighting models consume the shaded surface and one light
 // at a time. Keep their uniforms, texture slots and helper functions on
@@ -267,7 +268,10 @@ export interface TSLMaterial extends CompiledNodeMaterial {
     readonly instanceIndex: boolean;
     readonly time: boolean;
     readonly particleDepth: boolean;
+    readonly tint: boolean;
   };
+  /** The program multiplies by the material's color itself, so that the record of a hit only has that of the copy. */
+  readonly ownColor?: boolean;
   /** Visibility runs the surface body without direct or post-lighting code. */
   readonly bindings?: Readonly<BindingReads>;
   vertex: TSLVertex | null;
@@ -343,6 +347,9 @@ function surfaceAttributes(builder: HitBuilder, on: NodeMaterialContext) {
   return { instanced, named, getAttribute };
 }
 
+/** What `dropped` has for a slot that leaves out pixels and is none of those that say what a material covers. */
+export const LATE_DISCARD = "discard outside a candidate coverage graph";
+
 // A failed graph must release every resource it reserved before another slot is compiled.
 function buildSlot(
   builder: HitBuilder,
@@ -371,7 +378,7 @@ function buildSlot(
         const reject = slot === "colorNode" ? "fx.drop = true; fx.shadowDrop = true;" : "fx.drop = true;";
         flow.code = flow.code.replace(/\bdiscard\s*;/g, reject);
       }
-      if (/\bdiscard\b/.test(flow.code)) builder.missing("discard outside a candidate coverage graph");
+      if (/\bdiscard\b/.test(flow.code)) builder.missing(LATE_DISCARD);
     }
   } catch (err) {
     builder.missing(buildFailure(err));
@@ -632,7 +639,10 @@ function compileSurface(
       afterLighting = lines.pop() + "\n    return " + v + ";";
     } else if (v !== null) {
       shown = true;
-      write(`${shows(v)}${final === "fragmentNode" || replacesAlpha ? `\n    o.opacity = (${v}).a;` : ""}`);
+      // It replaces all that the material shows, the colors of vertices and copies as well, which a hybrid hit has in the
+      // unit. That is one otherwise.
+      const alpha = final === "fragmentNode" || replacesAlpha ? `\n    o.opacity = (${v}).a;` : "";
+      write(shows(v, on.hybrid ? "" : undefined) + alpha);
     }
   }
   if (combined.length <= 1) {
@@ -700,6 +710,14 @@ function compileSurface(
     if (on.hybrid && (slot === "lightsNode" || slots.some(([name]) => name === slot))) continue;
     if (source[slot] !== null && source[slot] !== undefined)
       dropped.push({ slot, needs: ["a slot a material function does not have"] });
+  }
+  const ownColor = builder.inputs.tint && !shown && !used.includes("colorNode");
+  if (ownColor) {
+    const color = T.uniform(new THREE.Color()).onObjectUpdate(
+      ({ material: m }: { material: THREE.MeshStandardMaterial }) => m.color ?? WHITE
+    );
+    const { result } = builder.flowAs(color, "vec3", [], getAttribute);
+    lines.push(`    // color\n    o.${unlitType ? "emissive" : "base"} *= ${result};`);
   }
   const tints = pointColors(builder, on, tinted, final, named, lines, dropped);
   // positionNode: the mesh's vertices moved in its own space, by a vertex function of the engine's skinning pass.
@@ -787,7 +805,7 @@ function compileSurface(
   // A later opacity or shadow graph can read a variable assigned in RGB.
   // Reject the entire approximation if that dependency was discovered.
   if (builder.colorCheck?.footprint && !builder.colorCheck.safe) {
-    return compileSurface(material, { ...on, hybrid: { ...on.hybrid, surfaceFootprint: false } }, false, inline);
+    return compileSurface(material, { ...on, hybrid: { ...on.hybrid, surfaceFootprint: "levels" } }, false, inline);
   }
   const rgbFallback =
     builder.colorCheck?.safe &&
@@ -803,11 +821,12 @@ function compileSurface(
     !instanced.length &&
     !unsupportedCall.test(code + helpers + afterLighting + directLighting) &&
     !unsupportedHit.test(code + afterLighting + directLighting);
-  const { uv, tangentFrame, normal, instanceIndex, time, particleDepth } = builder.inputs;
+  const { uv, tangentFrame, normal, instanceIndex, time, particleDepth, tint } = builder.inputs;
   return {
     name,
     hybridSurface,
-    inputs: { uv, tangentFrame, normal, instanceIndex, time, particleDepth },
+    inputs: { uv, tangentFrame, normal, instanceIndex, time, particleDepth, tint },
+    ...(ownColor && { ownColor: true }),
     ...(builder.bindingsUsed && { bindings: builder.bindingsUsed }),
     code,
     helpers,

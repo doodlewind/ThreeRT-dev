@@ -7,7 +7,7 @@ import { viewShaders } from "../src/hybrid/view-shaders.ts";
 export const shadowView: ViewProgram = {
   denoiser: "spatial", sampling: "sobol", radianceCache: false, screenProbes: false, filterIrradiance: false, reflectionDenoising: false, emitterFeedback: false,
   materialBinning: false, guide: false, thinReflections: false, lightVolume: false, volumetricFog: false,
-  colored: false, tinted: false, lightSlots: 0, origins: false, deformed: false, occlusion: false, interleavedAO: false,
+  colored: false, shadowTint: "none", lightSlots: 0, origins: false, deformed: false, occlusion: false, interleavedAO: false,
   interleavedGI: false, cutoutPass: false, library: "", oneSided: true, radianceLibrary: "", grid: planRayGrid({}),
   signals: { shadows: { source: "0 slots", denoiser: "spatial" } }, bounces: 1, motion: false, coverage: "",
 };

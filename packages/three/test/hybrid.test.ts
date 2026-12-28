@@ -446,12 +446,35 @@ test("a triangle's record has its corners' uv, the tangent, how dense the uv is,
   table.upload(device);
   // (webgpu/src/ray/pack.rs has the same triangles and words.)
   assert.deepEqual([...data], [
-    0x00000000, 0x00003c00, 0x3c000000, 0x20407ffe, 0x00000000, 0x00003800, 0xc8000000, 0x6238fe7f,
-    0x38003400, 0x30004000, 0x3b003a00, 0x1e44ef29, 0x38003800, 0x38003800, 0x38003800, 0x00007f7f,
+    0x00000000, 0x00003c00, 0x3c000000, 0x20407ffe, 0x00000000, 0x00003800, 0xc8000000, 0x7244fe7f,
+    0x38003400, 0x30004000, 0x3b003a00, 0x1444ef29, 0x38003800, 0x38003800, 0x38003800, 0x00007f7f,
     0x00000000, 0x00003c00, 0x3c000000, 0x00007ffe,
   ]);
-  // Quarters of an octave from 2^-16 on: a quarter of the texture for a unit along u, and two of it along v.
-  assert.deepEqual([data[7] >>> 16 & 127, data[7] >>> 23 & 127, data[7] >>> 30], [4 * (16 - 2), 4 * (16 + 1), 1]);
+  // A quarter of the texture for a unit along u, and two of it along v: the larger one in quarters of an octave from 2^-16
+  // on, and three octaves from u to v in twelfths, with 64 in the middle.
+  assert.deepEqual([data[7] >>> 16 & 127, data[7] >>> 23 & 127, data[7] >>> 30], [4 * (16 + 1), 64 + 12 * 3, 1]);
+  // The last bit tells that the mesh has tangents of its own.
+  const words = data.slice();
+  geometry.setAttribute("tangent", new THREE.Float32BufferAttribute(new Float32Array(60), 4));
+  geometry.getAttribute("uv").needsUpdate = true;
+  table.begin();
+  table.add(geometry, true, false);
+  table.layout(4096);
+  table.upload(device);
+  assert.deepEqual([...data], [...words].map((w, i) => i % 4 === 3 ? (w | 1 << 31) >>> 0 : w));
+  // The largest and the smallest density stand for those beyond them. Without uv there is none, and so no tangent.
+  const place = geometry.getAttribute("position"), code = (scale: number) => {
+    for (const [i, v] of [0,0,0, scale,0,0, 0,scale,0].entries()) place.array[i] = v;
+    place.needsUpdate = true;
+    table.begin();
+    table.add(geometry, true, false, 1);
+    table.layout(4096);
+    table.upload(device);
+    return data[3] >>> 16 & 0x3fff;
+  };
+  assert.deepEqual([1e-9, 1e-5, 1, 1e5, 1e9].map(code), [127, 127, 64, 1, 1].map(k => 64 << 7 | k));
+  geometry.setAttribute("uv1", geometry.getAttribute("uv")).deleteAttribute("uv");
+  assert.equal(code(1), 0);
   table.dispose();
 });
 
@@ -942,18 +965,19 @@ test("edited normals do not re-upload distant clean geometry after a reorder", (
 test("the HDR raster draw isolates its pass and preserves application hooks and errors", () => {
   type Hook = (...args: unknown[]) => void;
   const target = new THREE.RenderTarget(16, 16);
-  let hook: Hook | null = null;
+  let hook: Hook | null = null, canvas = true;
   const ids: unknown[] = [];
   const get = () => hook;
   const renderer = {
-    getRenderTarget: () => target,
+    getRenderTarget: () => canvas ? null : target,
     getRenderObjectFunction: get,
     setRenderObjectFunction: (fn: Hook | null) => { hook = fn; },
     renderObject: (...args: unknown[]) => { ids.push(args.at(-1)); },
   } as unknown as THREE.WebGPURenderer;
-  renderRasterView(renderer,() => assert.equal(get(),null));
-  target.texture.userData.threeRTMainView = true;
-  assert.throws(() => renderRasterView(renderer, () => {
+  const scene = new THREE.Scene();
+  renderRasterView(renderer, scene, () => assert.equal(get(),null));
+  canvas = false;
+  assert.throws(() => renderRasterView(renderer, scene, () => {
     get()!(...new Array(8));
     get()!(...new Array(8), "depth");
     throw new Error("canceled draw");
@@ -962,7 +986,7 @@ test("the HDR raster draw isolates its pass and preserves application hooks and 
   assert.equal(get(), null);
   const custom = () => {};
   hook = custom;
-  renderRasterView(renderer,() => assert.equal(get(), custom));
+  renderRasterView(renderer, scene, () => assert.equal(get(), custom));
   assert.equal(get(), custom);
   target.dispose();
 });

@@ -130,7 +130,7 @@ async function main() {
   pixels[0] = 255;
   height.needsUpdate = true;
   await heightShot("",2);
-  function bakeHeight() {
+  function bakeHeight(lean = 0) {
     for (const o of pair) {
       const g = input.clone();
       const pos = g.attributes.position;
@@ -138,7 +138,7 @@ async function main() {
       for(let i=0;i<pos.count;i++) {
         const texel = (u.getX(i) > 0.5 ? 1 : 0) + (u.getY(i) > 0.5 ? 2 : 0);
         const dx = Math.fround(Math.fround(o.userData.offset)+Math.fround(amplitude.value*pixels[texel*4]/255));
-        pos.setXYZ(i,pos.getX(i)+dx,pos.getY(i)+i%2*Math.fround(0.05),0);
+        pos.setXYZ(i,pos.getX(i)+dx,pos.getY(i)+i%2*Math.fround(0.05),lean*u.getX(i));
       }
       o.geometry = g;
       o.material = fixed;
@@ -163,6 +163,11 @@ async function main() {
   await heightShot("-fold",2);
   bakeHeight();
   await heightShot("-fold-baked",0);
+  // Apart by a millimetre at most, so that the one or the other is in front.
+  bakeHeight(0.001);
+  await heightShot("-fold-left",0);
+  bakeHeight(-0.001);
+  await heightShot("-fold-right",0);
   const relief = new THREE.MeshStandardMaterial({color:0x44ccee,emissive:0x267b8e,roughness:0.75,
     displacementMap:height,displacementScale:0,displacementBias:-0.0625});
   const solid = new THREE.MeshStandardMaterial({color:relief.color,emissive:relief.emissive,roughness:0.75});

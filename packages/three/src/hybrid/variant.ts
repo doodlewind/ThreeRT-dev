@@ -20,7 +20,7 @@ export interface VariantSetup {
 
 /** What a view brings with it. */
 export interface VariantView {
-  hits: Pick<BounceMaterials, "paths" | "coverage" | "materialBinning" | "tintedShadows">;
+  hits: Pick<BounceMaterials, "paths" | "coverage" | "materialBinning" | "shadowTint">;
   /** The features that it gets. */
   features: FeatureSwitches;
   /** Storage buffers of the rays, before any of the optional ones. */
@@ -39,8 +39,7 @@ export interface VariantView {
 export function visibilityVariant(setup: VariantSetup, view: VariantView): VisibilityVariant {
   const { limits, plan } = setup, { hits, rays, lights, lightSlots, features } = view;
   const indirect = !!hits.paths, history = rays.denoiser === "temporal";
-  const { materialBinning, tintedShadows: tinted } = hits;
-  const colored = tinted && lights > 0;
+  const { materialBinning, shadowTint } = hits;
   const buffers = view.buffers + featureTables(features);
   return {
     ...features,
@@ -52,14 +51,14 @@ export function visibilityVariant(setup: VariantSetup, view: VariantView): Visib
       supportsEmitterFeedback(limits, buffers + (materialBinning ? queueTables : 0)),
     materialBinning,
     guide: view.guide && indirect,
-    colored,
-    tinted,
+    colored: shadowTint === "color" && lights > 0,
+    shadowTint,
     lightSlots,
     origins: view.origins,
     deformed: view.deformed,
     occlusion: setup.occlusion && !features.interleavedAO,
     interleavedGI: features.interleavedAO && plan.interleavedGI && view.sky,
-    cutoutPass: setup.cutouts && !!hits.coverage && !indirect && !tinted,
+    cutoutPass: setup.cutouts && !!hits.coverage && !indirect && shadowTint === "none",
   };
 }
 
@@ -72,7 +71,7 @@ export function reportVariant(stats: HybridStats, variant: VisibilityVariant) {
   reportFeatures(stats, variant);
   stats.raySampling = variant.sampling;
   stats.materialBinning = variant.materialBinning;
-  stats.coloredShadows = variant.tinted && stats.lights > 0;
+  stats.coloredShadows = variant.colored;
   stats.interleavedGI = variant.interleavedGI;
   stats.cutoutPass = variant.cutoutPass;
 }

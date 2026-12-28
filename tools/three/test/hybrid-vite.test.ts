@@ -381,7 +381,7 @@ test(
     assert.equal(readFileSync(join(root, "dist/keep.txt"), "utf8"), "original");
     assert.deepEqual(readdirSync(out), ["_assets"]);
 
-    // The existing ThreeRT manifest and --prewarm travel through the same
+    // The existing ThreeRT manifest and the options travel through the same
     // native linker. A browser build manifest never replaces the asset map.
     save(
       "threert.json",
@@ -407,7 +407,8 @@ test(
         out,
         "--bundler",
         "vite",
-        "--prewarm",
+        "--target-fps",
+        "48",
         "--js-only",
       ])
     );
@@ -415,7 +416,7 @@ test(
     assert.equal(result.status, 0, result.stdout + result.stderr);
     const rebuilt = readFileSync(join(out, "sample.js"), "utf8");
     assert.equal(rebuilt.split("\n", 1)[0], manifestLine);
-    assert.ok(rebuilt.includes("prewarm:!0"));
+    assert.ok(rebuilt.includes("targetFps:48"));
     assert.match(rebuilt, /Meshlet draw/);
     assert.deepEqual(JSON.parse(readFileSync(join(out, "app.json"), "utf8")).renderer, { requiredFeatures: ["meshlet"] });
     assert.ok(existsSync(join(out, "runtime.js")));

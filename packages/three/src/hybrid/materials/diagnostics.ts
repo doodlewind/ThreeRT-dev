@@ -72,6 +72,7 @@ function action(reason: string) {
   if (reason === "effect-coverage") return "二次射线在交点处计算透明度和裁剪。主视图的 MSAA 多采样边缘不会复制到倒影。";
   if (reason === "effect-input") return "检查粒子槽位和缓冲区。每个面片读取同一粒子的属性，支持直接按实例索引的浮点存储缓冲。依赖屏幕或任意跨粒子寻址的效果保留光栅结果。";
   if (reason === "effect-range") return "检查粒子 drawRange 和索引。每个效果对象最多可寻址 1,048,576 个实例。";
+  if (reason === "effect-count") return "未声明的特效超过 32768 个粒子，不进入光线。用 threeRTEffect 声明后没有这个上限。";
   if (reason === "effect-visibility") return "开启反射或间接光后，光线才会采样特效。";
   if (reason === "effect-blend") return "特效需要深度测试。支持普通、加法及预乘的乘法与减法混合。屏幕叠加请用 threeRTComposite。";
   if (reason === "blend") return "主视图保留原透明排序。光线按命中距离合成，层数可用 maxTransparentLayers 设置。彩色阴影使用薄片透光近似。";
@@ -112,7 +113,7 @@ export function problem(reason: string, slot?: string, needs?: string[]): Hybrid
   return { reason, slot, needs, action: action(reason) };
 }
 
-const safeRaster = new Set(["transparent", "depthWrite", "custom-blend", "wireframe", "lines", "transmission", "decal-visibility","effect-visibility","effect-blend"]);
+const safeRaster = new Set(["transparent", "depthWrite", "custom-blend", "wireframe", "lines", "transmission", "decal-visibility","effect-visibility","effect-blend","effect-count"]);
 
 function objectPath(object: THREE.Object3D) {
   const path: string[] = [];

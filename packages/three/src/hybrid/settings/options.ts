@@ -26,11 +26,6 @@ export interface HybridOptions {
    * surface. The image is the same. Worth it with many lights of a limited range, up to 256 of them: with more, only
    * lights out of the camera's view are left out. Default false. */
   nearLights?: boolean;
-  /** Opt in to preparing hidden and offscreen node materials on first use of a view. */
-  prewarm?: boolean;
-  /** Amortized milliseconds per view for staging off-camera deformation
-   * node builds. Defaults to 2 with prewarm enabled, otherwise 0. */
-  materialWarmupMs?: number;
   /** Keep rendering during background compilation. Compatible surfaces
    * can still be traced. Explicit compileAsync waits for the full view. */
   backgroundCompile?: boolean;
@@ -40,16 +35,18 @@ export interface HybridOptions {
   /** Total scratch budget in MiB per pass, including instance transforms.
    * Defaults to 64. Smaller budgets split the work or select inline tracing. */
   materialBinBudgetMiB?: number;
-  /** Include depth-tested world effects or only those marked with threeRTEffect. */
-  effects?: "marked" | "world";
+  /** The rays that meet particles, lines and other effects without a `userData.threeRTEffect`: those for reflections
+   * (the default), none ("marked") or all of them ("world"). `true` lets all rays meet one effect, `false` none. */
+  effects?: "marked" | "reflections" | "world";
   /** Collect a JSON-compatible report for the last main view. Off by default. */
   diagnostics?: boolean;
   /** Replace main-view surface colors with the coverage legend. Implies diagnostics. */
   debugView?: "coverage";
   /** Trace shadows for directional, point and spot lights with castShadow enabled. */
   shadows?: boolean;
-  /** Transparent surfaces dim and tint the traced shadows. False lets the light through them unchanged. Costs less
-   * memory and filtering, and lets cutoutPass work. Default true. */
+  /** Light that passes transparent surfaces gets darker. It takes on their color too while Three's
+   * `renderer.shadowMap.transmitted` is on, which costs more memory and filtering. False lets the light through
+   * unchanged, and cutoutPass work. Default true. */
   tintedShadows?: boolean;
   /** Test cut-out materials (alphaTest, maskNode, discard) in a pass of their own, only where a shadow ray meets one.
    * The shadows are the same, and four to five times as fast on an Adreno 740. Occlusion rays skip cut-outs. Not used
@@ -304,11 +301,11 @@ export interface HybridStats {
   /** Number of distinct active secondary TSL programs and the records using them. */
   materialPrograms: number;
   programmedMaterials: number;
-  /** Zero-vertex warmup submissions in the main color view this frame. */
-  prewarmedDraws: number;
-  /** Deformation stages prepared this frame and time spent building them. */
-  prewarmedStages: number;
-  materialWarmupMs: number;
+  /** Objects outside the picture that this frame has made ready, counted once for each pass of the camera, and the time it took. */
+  earlyDraws: number;
+  earlyMs: number;
+  /** The draw of the camera began with the depth of the G-buffer, so that hidden pixels were not shaded. */
+  depthReused: boolean;
   /** The fog of the scene is lit by its lights. */
   volumetricFog: boolean;
   volumetricFogBytes: number;
@@ -421,9 +418,9 @@ export const emptyStats = (): HybridStats => ({
   partialMaterials: 0,
   materialPrograms: 0,
   programmedMaterials: 0,
-  prewarmedDraws: 0,
-  prewarmedStages: 0,
-  materialWarmupMs: 0,
+  earlyDraws: 0,
+  earlyMs: 0,
+  depthReused: false,
   volumetricFog: false,
   volumetricFogBytes: 0,
   thinReflections: false,
@@ -484,11 +481,9 @@ export function checkHybridOptions(options: RayTracingOptions) {
     const error = hybridSettingError(key, value);
     if (error) throw new RangeError(error);
   }
-  for (const name of ["materialWarmupMs", "materialBinBudgetMiB"] as const) {
-    const budget = options[name];
-    if (budget !== undefined && (!Number.isFinite(budget) || budget < 0))
-      throw new RangeError(name + " must be a finite nonnegative number");
-  }
+  const { materialBinBudgetMiB: budget } = options;
+  if (budget !== undefined && (!Number.isFinite(budget) || budget < 0))
+    throw new RangeError("materialBinBudgetMiB must be a finite nonnegative number");
   if (options.minRenderPixels !== undefined && !(Number.isInteger(options.minRenderPixels) && options.minRenderPixels > 0))
     throw new RangeError("minRenderPixels must be a positive integer");
   if (options.reservedGpuMs !== undefined && !(options.reservedGpuMs >= 0 && options.reservedGpuMs < Infinity))

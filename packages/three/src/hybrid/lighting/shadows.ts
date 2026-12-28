@@ -69,11 +69,11 @@ fn rayOrigin(pixel: vec2i, size: vec2u, z: f32, pos: vec3f, normal: vec3f, bias:
 
 /** With a pass for cut-outs, the first one finds the cells behind them and the second one tests those again. */
 export function shadowsWGSL(view: ViewProgram, cutouts?: "find" | "test") {
-  const { colored, lightSlots, origins, occlusion, counters, tinted } = view;
+  const { colored, lightSlots, origins, occlusion, counters, shadowTint } = view;
   const adaptive = view.sampling === "adaptive", counted = !!counters?.sampling;
   const coverage = cutouts === "find" ? "" : view.coverage;
   return /* wgsl */ `
-${raysWGSL(coverage, cutouts === "find" ? findCutoutsWGSL : shadowQuery(!!coverage, tinted))}
+${raysWGSL(coverage, cutouts === "find" ? findCutoutsWGSL : shadowQuery(!!coverage, shadowTint))}
 ${pixelsWGSL(view)}
 ${counters ? counterWGSL : ""}
 ${cutouts === "test" ? cutoutCellsWGSL : ""}

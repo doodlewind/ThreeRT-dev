@@ -200,8 +200,7 @@ for (const trial of [0, 1]) {
       assert.ok(points.some(s => s.js.views > 0));
     }
     const sampled = times.slice(warmup, -1);
-    // Retain initial work separately. An opt-in prewarm may improve the tail
-    // by moving node and pipeline creation to the first rendered frame.
+    // The first frame makes the shaders of the whole scene. Keep it apart.
     runs.push({scene, mode, trial, profile, firstUs:times[0], firstBuilds:points[0]?.js.nodeBuilds,
       controlUs: profile ? [] : sampled, points: points.slice(warmup, -1)});
     console.log("[cpu]", trial + 1, scene, mode, profile ? "profile" : "normal", quantiles(sampled).p50 / 1000,

@@ -1,5 +1,5 @@
-// What a page is told of the user's languages and of its own memory, and what its `crypto` does, over a stand-in for the host
-// (runtime/crates/system has the host's own tests).
+// What a page is told of the user's languages, of its own memory and of the clipboard, and what its `crypto` does, over a
+// stand-in for the host (runtime/crates/system and runtime/crates/net have the host's own tests).
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
@@ -87,4 +87,25 @@ test("crypto.subtle has digests, and says so of what it has not", async () => {
   assert.equal(await refused(crypto.subtle.digest({}, text)), "NotSupportedError");
   assert.equal(await refused(crypto.subtle.importKey("raw", text, "HMAC", false, ["sign"])), "NotSupportedError");
   await assert.rejects(crypto.subtle.digest("SHA-256", "abc"), /ArrayBuffer/);
+});
+
+test("a page is told whether its text is on the clipboard", async () => {
+  const refused = { name: "NotAllowedError" };
+  const { navigator, __native, DOMException } = page();
+  // A host without a clipboard.
+  await assert.rejects(navigator.clipboard.writeText("a"), (e: any) => e instanceof DOMException && e.name === refused.name);
+  await assert.rejects(navigator.clipboard.readText(), refused);
+
+  let held: string | null = "";
+  let open = true;
+  __native.net = { clipboardWrite: (s: string) => open && ((held = s), true), clipboardRead: () => open ? held : null };
+  assert.equal(await navigator.clipboard.readText(), "", "an empty one is no failure");
+  assert.equal(await navigator.clipboard.writeText("room 7"), undefined);
+  assert.equal(await navigator.clipboard.readText(), "room 7");
+  await navigator.clipboard.writeText(42);
+  assert.equal(held, "42");
+  open = false;
+  await assert.rejects(navigator.clipboard.writeText("b"), refused);
+  await assert.rejects(navigator.clipboard.readText(), refused);
+  assert.equal(held, "42");
 });

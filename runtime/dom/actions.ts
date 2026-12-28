@@ -16,12 +16,6 @@ const above = (el: any) => el.parentElement ?? el.getRootNode?.().host;
 /** Whether an element is this one or in it, also in a shadow tree. */
 export const within = (top: any, el: any): boolean => { while (el && el !== top) el = above(el); return !!el; };
 
-/** What has the focus in a document. (Its `activeElement` is the body also when nothing has it.) */
-export function holder(doc: any): any {
-  const at = doc.activeElement;
-  return at === doc.body && !at?.matches(":focus") ? null : at;
-}
-
 /** The element that a click on this one sets off: a link, the button of a form or the summary of details. */
 export function target(clicked: any): any {
   let control = false;
@@ -55,10 +49,8 @@ export interface Actions {
 const g = globalThis as any;
 const refused = (call: string, why: string) => new DOMException(`Failed to execute '${call}' on 'HTMLDialogElement': ${why}`, "InvalidStateError");
 
-/** `gone` says whether an element has the focus only in the page, because its styles hide it. */
-export function installActions(doc: any, classes: Map<string, { prototype: any }>, controls: Controls, gone: (el: any) => boolean): Actions {
-  /** What has the focus, also inside a shadow tree. */
-  const focused = () => { let el = holder(doc); while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement; return el; };
+/** `focused` is what has the focus, also in a shadow tree. `gone` says whether it has it only in the page, because its styles hide it. */
+export function installActions(doc: any, classes: Map<string, { prototype: any }>, controls: Controls, gone: (el: any) => boolean, focused: () => any): Actions {
 
   // Changes of one turn are told together, with the state before the first of them.
   const telling = new WeakMap<object, { from: string; timer: any }>();

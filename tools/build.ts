@@ -55,8 +55,6 @@ function parseArgs(argv: string[]) {
       const dir = argv[++i];
       if (!dir || dir.startsWith("-")) throw new Error("--project requires a project directory");
       project = resolve(dir);
-    } else if (a === "--prewarm") {
-      opts.defaults.prewarm = true;
     } else if (a === "--entry" || a.startsWith("--entry=")) {
       opts.entry = a === "--entry" ? argv[++i] : a.slice(8);
       if (!opts.entry || opts.entry.startsWith("-")) throw new Error("--entry requires an application source file");
@@ -101,7 +99,7 @@ function parseArgs(argv: string[]) {
     } else if (a === "--js-only") {
       jsOnly = true;
     } else if (a === "-h" || a === "--help") {
-      console.log("Usage: node tools/build.ts --renderer <path|webgpu|hybrid> [--entry app.ts|index.html] [--html index.html] [--bundler auto|vite|esbuild] [--analyze] [--analyze-frame N | --analyze-frames N] [--assets dir] [--out dir] [--quality low|medium|high|ultra] [--upscaler auto|off|temporal|fsr|dlss|metalfx] [--denoiser auto|off|spatial|temporal|oidn|dlss-rr|metalfx-denoised] [--effects marked|world] [--ray-sampling sobol|adaptive] [--reflection-samples 0..64] [--diffuse-bounces 1..4] [--shadow-lights 1..11] [--bounces 1..4] [--transparent-layers 1..16] [--transmission-crossings 1..16] [--reflection-mode hardware|screen-first|hit-reuse] [--render-scale value] [--target-fps N] [--max-render-pixels N] [--ray-scale 0.5|1] [--shadow-ray-scale 0.5|1] [--diffuse-ray-scale 0.5|1] [--reflection-ray-scale 0.5|1] [--prewarm] [--with-dlss] [--with-fsr] [--with-oidn] [--debug] [--js-only]");
+      console.log("Usage: node tools/build.ts --renderer <path|webgpu|hybrid> [--entry app.ts|index.html] [--html index.html] [--bundler auto|vite|esbuild] [--analyze] [--analyze-frame N | --analyze-frames N] [--assets dir] [--out dir] [--quality low|medium|high|ultra] [--upscaler auto|off|temporal|fsr|dlss|metalfx] [--denoiser auto|off|spatial|temporal|oidn|dlss-rr|metalfx-denoised] [--effects reflections|marked|world] [--ray-sampling sobol|adaptive] [--reflection-samples 0..64] [--diffuse-bounces 1..4] [--shadow-lights 1..11] [--bounces 1..4] [--transparent-layers 1..16] [--transmission-crossings 1..16] [--reflection-mode hardware|screen-first|hit-reuse] [--render-scale value] [--target-fps N] [--max-render-pixels N] [--ray-scale 0.5|1] [--shadow-ray-scale 0.5|1] [--diffuse-ray-scale 0.5|1] [--reflection-ray-scale 0.5|1] [--with-dlss] [--with-fsr] [--with-oidn] [--debug] [--js-only]");
       console.log("--bundler auto|vite|esbuild runs project Vite config and plugins for declared Vite projects by default. Select esbuild to bypass them.");
       process.exit(0);
     } else {

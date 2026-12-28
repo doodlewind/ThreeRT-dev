@@ -6,7 +6,6 @@ import {
   texture3D, uniform, userData, vec2, vec3,
 } from "three/tsl";
 import { compileNodeMaterial } from "../src/tsl.ts";
-import { MaterialWarmup, renderRasterView } from "../src/hybrid.ts";
 import { HitAttributes, inputShape, resolver, type Dependency } from "../src/hybrid/scene/attributes.ts";
 import { HitMedia } from "../src/hybrid/materials/media.ts";
 import { ViewParams, volumeCapacity } from "../src/hybrid/view/view.ts";
@@ -91,7 +90,7 @@ test("storage and 3D texture layouts consider only programs reached by this pass
   m.colorNode = read;
   const shared = compile();
   assert.equal(shared.bindings?.storage, "surface");
-  assert.deepEqual(shared.storage, [values]);
+  assert.deepEqual(shared.storage?.map(b => b.node.value), [values]);
   p.begin();
   p.use(shared);
   assert.throws(() => p.use({ ...shared, bindings: { storage: "lighting" } }), /same program name/);
@@ -513,89 +512,4 @@ test("dynamic node and view-dependent physical layers reject stale reflection co
     }
   }
   motion.dispose();
-});
-
-type Hook = NonNullable<ReturnType<T.WebGPURenderer["getRenderObjectFunction"]>>;
-const invoke = (hook: Hook, mesh: T.Mesh, scene:T.Scene, camera:T.Camera) => {
-  hook(mesh,scene,camera,mesh.geometry,mesh.material as T.Material,null,null!,null!);
-};
-
-test("prewarm prepares a hidden draw once per view, without mutating mesh visibility, ranges or callbacks",()=>{
-  const warm = new MaterialWarmup();
-  const scene = new T.Scene(), camera = new T.PerspectiveCamera();
-  const live = new T.Mesh(new T.BoxGeometry(),new T.MeshBasicNodeMaterial());
-  const hidden = live.clone(), custom = live.clone(), skipped = live.clone(), other = live.clone();
-  const subtree = new T.Group();
-  skipped.userData.threeRTPrewarm = false;
-  subtree.userData.threeRTPrewarm = false;
-  subtree.add(live.clone());
-  hidden.geometry = new T.BoxGeometry();
-  hidden.geometry.setDrawRange(3,12);
-  hidden.visible=false;
-  other.layers.set(2);
-  custom.onBeforeRender = () => { throw new Error("game callback"); };
-  const changed = new T.Mesh(new T.BoxGeometry(),new T.MeshBasicNodeMaterial());
-  changed.material.positionNode=positionGeometry.add(1);
-  scene.add(live,hidden,custom,skipped,other,subtree,changed,
-    new T.InstancedMesh(live.geometry,live.material,3));
-  const seen:T.Object3D[]=[];
-  let draws=0;
-  const draw:Hook=(mesh)=>{ assert.equal(mesh,live); draws++; };
-  const prepare:Hook=(m,_s,_c,g,mat,group)=>{
-    assert.equal(warm.receives(m,mat),true);
-    assert.equal(group?.count,0);
-    assert.equal(group?.start,g.drawRange.start);
-    seen.push(m);
-  };
-  const wrapped = warm.wrap(scene,camera,draw,true,prepare);
-  invoke(wrapped,live,scene,camera);
-  invoke(wrapped,live,scene,camera);
-  assert.equal(warm.wrap(scene,camera,draw,true,prepare),draw);
-  assert.equal(draws,2);
-  assert.equal(seen.length,1);
-  assert.equal(seen[0],hidden);
-  assert.deepEqual(hidden.geometry.drawRange,{start:3,count:12});
-  assert.equal(hidden.visible,false);
-  assert.equal(warm.receives(hidden,hidden.material),false);
-  camera.layers.enable(2);
-  invoke(warm.wrap(scene,camera,draw,true,prepare),live,scene,camera);
-  assert.equal(seen.length,2);
-  assert.equal(seen[1],other);
-  assert.equal(warm.prepared,2);
-  camera.layers.set(0);
-  assert.equal(warm.wrap(scene,camera,draw,true,prepare),draw);
-  warm.reset();
-  assert.notEqual(warm.wrap(scene,camera,draw,true,prepare),draw);
-});
-
-test("auxiliary prewarm restores the application hook after cancellation and retries failed variants",()=>{
-  const warm = new MaterialWarmup();
-  const scene = new T.Scene(), camera = new T.PerspectiveCamera();
-  const live = new T.Mesh(new T.BoxGeometry(),new T.MeshBasicNodeMaterial());
-  const hidden = live.clone();
-  hidden.visible = false;
-  scene.add(live,hidden);
-  let submitted = 0, real = 0;
-  const original: Hook = o=>{assert.equal(o,live); real++;};
-  let current:Hook = original;
-  const submit:Hook=(o,_s,_c,_g,_m,group)=>{
-    assert.equal(o,hidden);
-    assert.equal(group?.count,0);
-    if(++submitted===1) throw new Error("cancelled");
-  };
-  const renderer = {
-    getRenderTarget:()=>new T.RenderTarget(12,12),
-    getRenderObjectFunction:()=>current,
-    setRenderObjectFunction:(fn:Hook)=>{current=fn;},
-    renderObject: submit,
-  } as unknown as T.WebGPURenderer;
-  const run = () => renderRasterView(renderer,()=>invoke(current,live,scene,camera),warm,scene,camera);
-  assert.throws(run,/cancelled/);
-  assert.equal(current,original);
-  run();
-  run();
-  assert.equal(current,original);
-  assert.equal(real,2);
-  assert.equal(submitted,2);
-  assert.equal(warm.prepared,1);
 });

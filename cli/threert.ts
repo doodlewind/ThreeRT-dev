@@ -50,7 +50,7 @@ Options
   --bounces <n>             Specular segments (1 to 4)
   --transparent-layers <n>  Ordered surface layers (1 to 16)
   --transmission-crossings <n>  Refraction and internal reflection events (1 to 16)
-  --effects <name>   marked (default), world
+  --effects <name>   rays that meet unmarked particles: reflections (default), marked (none), world (all)
   --reflection-mode <name>  hardware, screen-first, hit-reuse
   --quality <name>   low, medium, high (default), ultra
   --upscaler <name>  auto, off, temporal, fsr, dlss, metalfx
@@ -62,7 +62,6 @@ Options
   --shadow-ray-scale <n>     shadow and AO resolution, 0.5 or 1
   --diffuse-ray-scale <n>    diffuse resolution, 0.5 or 1
   --reflection-ray-scale <n> reflection resolution, 0.5 or 1
-  --prewarm          prepare node materials during the first draw of each view
   --with-dlss        build with the NVIDIA SDK
   --with-fsr         build with the AMD FSR SDK for Vulkan
   --with-oidn        build with Open Image Denoise

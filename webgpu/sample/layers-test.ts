@@ -69,7 +69,10 @@ async function main() {
   await draw(mirrors,"node-clear",2);
   red.material = shade;
   shade.blending = T.AdditiveBlending;
+  red.userData.threeRTEffect = false;
   await draw(mirrors,"ignored",1);
+  delete red.userData.threeRTEffect;
+  await draw(mirrors,"add-unmarked",2);
   red.userData.threeRTEffect = true;
   await draw(mirrors,"add",2);
   red.userData.threeRTEffect = false;
@@ -92,7 +95,10 @@ async function main() {
   spark.scale.set(3,2,1);
   spark.position.set(0,1.15,0);
   scene.add(spark);
+  spark.userData.threeRTEffect = false;
   await draw(mirrors,"sprite-screen",0);
+  delete spark.userData.threeRTEffect;
+  await draw(mirrors,"sprite-unmarked",1);
   spark.userData.threeRTEffect = true;
   await draw(mirrors,"sprite",1);
   check(mirrors.stats.effectInstances === 1 && mirrors.diagnostics?.draws.some(d => d.objectId === spark.id &&
@@ -148,24 +154,33 @@ async function main() {
   shade.opacity = 1;
   shade.needsUpdate = true;
   const t = 128/255;
-  async function shadow(name: string, options: HybridOptions) {
+  async function shadow(name: string, options: HybridOptions, colored = true) {
+    renderer.shadowMap.transmitted = colored;
+    // Without color, as much of the luminance passes.
+    const passes = (r: number, g: number, b: number) => colored ? source.color.setRGB(r,g,b) :
+      source.color.setScalar(0.2126*r+0.7152*g+0.0722*b);
     const pass = createHybridPass(renderer,{ lightRadius:0,aoSamples:0,diagnostics:true,...options });
     red.visible = green.visible = true;
     await draw(pass,name,2);
-    check(pass.stats.coloredShadows,"missing per-light colored shadows");
+    check(pass.stats.coloredShadows===colored,"per-light colored shadows");
+    // Panes that cast no shadow, under as much less light. They stay in place for the floor, which may reflect them.
+    const seen = options.reflectionSamples ? 1 : 0;
+    red.castShadow = green.castShadow = false;
+    passes((1-t)*0.25,(1-t)**2*0.5,(1-t)**2*0.25);
+    await draw(pass,name+"-ref",2*seen);
     green.visible = false;
+    passes(1-t,(1-t)**2,(1-t)**2);
+    await draw(pass,name+"-one-ref",seen);
+    red.castShadow = green.castShadow = true;
+    source.color.setRGB(1,1,1);
     await draw(pass,name+"-one",1);
     red.visible = false;
-    source.color.setRGB(1-t,(1-t)**2,(1-t)**2);
-    await draw(pass,name+"-one-ref",0);
-    source.color.multiply(new T.Color(0.25,0.5,0.25));
-    await draw(pass,name+"-ref",0);
-    source.color.setRGB(1,1,1);
     await draw(pass,name+"-open",0);
     pass.dispose();
   }
   await shadow("shadow",{denoiser:"off"});
   await shadow("half",{denoiser:"temporal",rayScale:0.5,reflectionSamples:2});
+  await shadow("gray",{denoiser:"off"},false);
   await next();
   console.log("layer checks passed");
   __native.sys.exit(0);

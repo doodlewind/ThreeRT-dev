@@ -111,7 +111,7 @@ function key(code: string, down: boolean) {
   const doc = dom();
   const target = doc ? (doc.activeElement && doc.activeElement !== doc.body ? doc.activeElement : doc.body) : g;
   const mods = modifiers();
-  const init = { key: keyOf(code, mods.shiftKey), code, bubbles: true, cancelable: true, view: g, ...mods };
+  const init = { key: keyOf(code, mods.shiftKey), code, bubbles: true, cancelable: true, composed: true, view: g, ...mods };
   const event = new g.KeyboardEvent(down ? 'keydown' : 'keyup', init);
   target.dispatchEvent(event);
   bridge()?.keyed(event);
@@ -143,7 +143,7 @@ function fire(target: any, type: string, x: number, y: number, extra: Record<str
   const init = {
     clientX: x, clientY: y, screenX: x, screenY: y, pageX: x, pageY: y,
     bubbles: type !== 'pointerenter' && type !== 'pointerleave' && type !== 'mouseenter' && type !== 'mouseleave',
-    cancelable: true, view: g, buttons, pointerId: MOUSE, pointerType: 'mouse', isPrimary: true,
+    cancelable: true, composed: true, view: g, buttons, pointerId: MOUSE, pointerType: 'mouse', isPrimary: true,
     ...modifiers(), ...extra,
   };
   const event = new Kind(type, init);

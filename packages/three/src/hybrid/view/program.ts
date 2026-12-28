@@ -1,5 +1,6 @@
 /// <reference types="@webgpu/types" />
 import type { RayProbe } from "./counters.ts";
+import type { ShadowTint } from "../materials/alpha.ts";
 import type { RayGrid, RaySampling } from "../settings/options.ts";
 import type { Kernel } from "../graph/shader.ts";
 import type { Denoiser, SignalPlan } from "./signals.ts";
@@ -38,8 +39,8 @@ export interface VisibilityVariant extends FeatureSwitches {
   guide: boolean;
   /** Shadows have a layer with the color for each light. */
   colored: boolean;
-  /** Transparent surfaces tint the shadow rays. */
-  tinted: boolean;
+  /** What transparent surfaces do to the shadow rays. */
+  shadowTint: ShadowTint;
   /** The slots that every pixel has for the lights that reach it, or zero where up to three lights have a channel each. */
   lightSlots: number;
   /** Shadow rays start from a surface of their own. */

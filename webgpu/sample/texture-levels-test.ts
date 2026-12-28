@@ -83,6 +83,13 @@ const nodes = new T.MeshBasicNodeMaterial();
 nodes.colorNode = texture(tiles(1), uv().mul(12)).rgb;
 const secondNodes = new T.MeshBasicNodeMaterial();
 secondNodes.colorNode = texture(tiles(1), uv(1).mul(12)).rgb;
+/** Cut out or blended by the alpha of its color or by an opacity of its own. */
+const holes = (settings: T.NodeMaterialParameters, own = false) => {
+  const m = new T.MeshBasicNodeMaterial(settings), read = texture(tiles(1), uv().mul(12));
+  m.colorNode = own ? read.rgb : read;
+  if (own) m.opacityNode = read.a;
+  return m;
+};
 const other = { channel: 1 }, dented = tiles(12, other);
 
 /** A particle in place of a panel. */
@@ -107,6 +114,11 @@ const kinds: Record<string, Kind> = {
   cutout: [basic({ map: tiles(12), alphaTest: 0.5 })],
   sheet: [basic({ map: tiles(12), transparent: true })],
   nodes: [nodes],
+  "nodes-cutout": [holes({ alphaTest: 0.5 })],
+  "nodes-cutout-own": [holes({ alphaTest: 0.5 }, true)],
+  "nodes-cutout-leaning": [holes({ alphaTest: 0.5 }), plane, 1.2],
+  "nodes-sheet": [holes({ transparent: true })],
+  "nodes-sheet-own": [holes({ transparent: true }, true)],
   uneven: [basic({ map: tiles(1) }), uneven],
   posed: [basic({ map: tiles(12) }), growing],
   second: [basic({ map: tiles(12, other) }), second],

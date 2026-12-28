@@ -38,7 +38,6 @@ export function physicalProperties(m: Surface, p: Float32Array, textures: Maps, 
   const film = m.iridescence ?? 0;
   const glass = m.transmission || used?.includes("transmissionNode");
   const bump = !m.normalMap && !used?.includes("normalNode") ? m.bumpMap : null;
-  const image = bump?.image as { width?: number; height?: number } | undefined;
   storeVec4(p, 56, m.specularColor?.r ?? 1, m.specularColor?.g ?? 1, m.specularColor?.b ?? 1, m.diffuseRoughness ?? 0);
   storeVec4(p, 60,
     mapSlot(textures, used, m.specularIntensityMap, "specularIntensityNode"),
@@ -83,7 +82,7 @@ export function physicalProperties(m: Surface, p: Float32Array, textures: Maps, 
     m.thickness ?? 0,
     m.dispersion ?? 0
   );
-  storeVec4(p, 92, 1 / (image?.width || 1), 1 / (image?.height || 1), m.bumpScale ?? 1,
+  storeVec4(p, 92, 0, 0, m.bumpScale ?? 1,
     // Then twice the side that nobody sees: one for the back, two for the front.
     Number(m.fog === false) + (m.side === THREE.DoubleSide ? 0 : m.side === THREE.BackSide ? 4 : 2));
   return (p[60] || p[61] || p[62] || p[70] || p[71] || p[76] || p[77] || p[78] ? finishMaps : 0) |
@@ -117,9 +116,7 @@ fn unitOr(v: vec3f, fallback: vec3f) -> vec3f {
 }
 `;
 
-// Derivatives in screen space are unavailable at a secondary hit. Estimate
-// the slope of a height map in its local UV frame, over a texel or what a pixel covers.
-export const physicalSurface = (flags: number, fades = false, channels = false) => /* wgsl */ `
+export const physicalSurface = (flags: number, fades = false) => /* wgsl */ `
   var fx = PhysicalHit(m.model, vec4f(0,0,0,0.1), vec4f(0,0.1,2,10),
     m.spec.rgb, m.spec.w, m.specMaps.w,
     m.sheen.rgb, m.sheen.a, m.grain.xy, m.film.xyw, i.n, 1.0, vec3f(0), vec4f(0), true, m.coverage.y, false, true, false, vec4f(0),
@@ -142,15 +139,15 @@ export const physicalSurface = (flags: number, fades = false, channels = false) 
   ${flags & detailMaps ? `
   if (m.relief.z > 0.0) {
     let tn = mapAt(m.relief.z,coords,true).rgb * 2.0 - 1.0;
-    fx.coatNormal = tangent_normal(i, tn * vec3f(m.relief.xy,1.0));
+    fx.coatNormal = mappedNormal(i, row, tn * vec3f(m.relief.xy,1.0));
   }
   if (m.relief.w > 0.0) {
-    ${channels ? `let sides = mapPixel(m.relief.w);
-    let delta = max(m.bump.xy, abs(sides[0]) + abs(sides[1]));` : "let delta = max(m.bump.xy, abs(uvPixel[0]) + abs(uvPixel[1]));"}
-    let h = mapAt(m.relief.w,coords,true).r;
-    let slope = vec2f(mapGrad(m.relief.w,coords,true,uvPixel,vec2f(delta.x,0)).r-h,
-                      mapGrad(m.relief.w,coords,true,uvPixel,vec2f(0,delta.y)).r-h) / delta;
-    base.normal = tangent_normal(i, vec3f(-slope*m.bump.z, 1.0));
+    // Three.js takes how much higher the next pixel is, not the slope of the map.
+    let rise = mapRise(m.relief.w,coords) * m.bump.z;
+    let x = unitOr(rtPixelDelta(i,0u),vec3f(0));
+    let y = unitOr(rtPixelDelta(i,1u),vec3f(0));
+    let area = dot(x,cross(y,i.n));
+    base.normal = unitOr(abs(area)*i.n - (cross(y,i.n)*rise.x + cross(i.n,x)*rise.y) * sign(area) * select(1.0,-1.0,fromBehind(i)), i.n);
   }
   if (m.baked.x > 0.0) { fx.ao = mix(1.0, mapAt(m.baked.x,coords,true).r, m.baked.y); }
   if (m.baked.z > 0.0) { fx.irradiance = mapAt(m.baked.z,coords,true).rgb * m.baked.w; }` : ""}
@@ -181,13 +178,18 @@ fn reflectedColor(f0: vec3f, f90: f32, cosine: f32, film: vec3f) -> vec3f {
   return mix(regular,saturate(response),saturate(film.x)*smoothstep(0.0,5.0,film.z));
 }
 
+// Masking and shadowing of the facets, correlated by height, divided by 4 (n.v)(n.l).
+fn smithVisibility(a2: f32, nov: f32, nol: f32) -> f32 {
+  return 0.5 / max(nol*sqrt(mix(nov*nov,1.0,a2)) + nov*sqrt(mix(nol*nol,1.0,a2)),1e-6);
+}
+
 fn specularBRDF(f0: vec3f, f90: f32, fx: PhysicalHit, n: vec3f, tangent: vec3f,
     v: vec3f, l: vec3f, h: vec3f, a: f32, nov: f32, nol: f32) -> vec3f {
   let F = reflectedColor(f0, f90, saturate(dot(v,h)), fx.film);
   let noh = saturate(dot(n,h));
   let strength2 = saturate(dot(fx.grain,fx.grain));
   if (strength2 < 1e-6) {
-    return F * d_ggx(a*a, noh) * vis_smith_joint_approx(a*a,nov,nol);
+    return F * d_ggx(a*a,noh) * smithVisibility(a*a,nov,nol);
   }
   // Elliptical GGX in the rotated tangent frame, with height-correlated Smith visibility.
   let t = unitOr(tangent - n*dot(n,tangent),basis(n)[0]);
@@ -222,9 +224,23 @@ fn roughDiffuse(r: f32, nov: f32, nol: f32, vol: f32) -> f32 {
   return A + B*max(0.0,vol-nov*nol)/max(nov,nol);
 }
 
-fn specularBase(m: MatOut, fx: PhysicalHit) -> vec3f {
+fn dielectricBase(m: MatOut, fx: PhysicalHit) -> vec3f {
   let r = (fx.ior-1.0)/(fx.ior+1.0);
-  return mix(saturate(r*r*fx.specular)*m.specular,m.base,saturate(m.metallic));
+  return saturate(r*r*fx.specular)*m.specular;
+}
+
+fn specularBase(m: MatOut, fx: PhysicalHit) -> vec3f {
+  return mix(dielectricBase(m,fx),m.base,saturate(m.metallic));
+}
+
+// Light can bounce between the facets of a rough surface several times before it leaves. For f0 = 1 this is what the
+// later bounces add, as a share of the first. A fit to the energy of the GGX lobe: 1 + this is within 1.6% on average
+// and 3.6% at most.
+fn laterBounces(rough: f32, nov: f32) -> f32 {
+  let r = saturate(rough);
+  let v = saturate(nov);
+  let fit = mat3x3f(0.6984,-1.2787,0.5815, -2.184,5.8716,-1.0402, 1.5421,-6.1015,3.9112);
+  return max(0.0, dot(r*vec3f(1.0,r,r*r), fit*vec3f(1.0,v,v*v)));
 }
 `;
 
@@ -233,33 +249,37 @@ fn specularBase(m: MatOut, fx: PhysicalHit) -> vec3f {
 export const indirectLighting = (models: boolean) => /* wgsl */ `
 struct IndirectSample { direction: vec3f, weight: vec3f }
 
-// The share of evenly spread light that a GGX lobe reflects: the analytic
-// split-sum fit from bsdf_lighting.wgsl. Both native path presets use
-// single-scattering GGX (energyCompensation = 0).
-fn glossShare(f0: vec3f, rough: f32, nv: f32) -> vec3f {
-  let r = rough*vec4f(-1,-0.0275,-0.572,0.022) + vec4f(1,0.0425,1.04,-0.04);
-  let a004 = min(r.x*r.x,exp2(-9.28*nv))*r.x + r.y;
-  let e = saturate(vec2f(-1.04,1.04)*a004+r.zw);
+// The share of evenly spread light that a GGX lobe reflects, with all bounces between its facets: first the parts of it
+// that do not depend on the material.
+fn glossEnergy(rough: f32, nv: f32) -> vec2f {
+  let a004 = min((1.0-rough)*(1.0-rough),exp2(-9.28*nv))*(1.0-rough) + 0.0425-0.0275*rough;
+  let later = laterBounces(rough,nv);
+  return vec2f(saturate((1.04*a004 + 0.022*rough - 0.04)*(1.0+later)),later);
+}
+fn glossShare(f0: vec3f, energy: vec2f) -> vec3f {
   let f90 = vec3f(saturate(dot(f0,vec3f(50.0/3.0))));
-  return saturate(f0*e.x+f90*e.y);
+  // A bounce meets a facet at any angle: 1/21 is the mean of (1 - cosine)^5.
+  return saturate(mix(f0,f90,energy.x) / (1.0 + energy.y*(1.0-mix(f0,vec3f(1),1.0/21.0))));
 }
 
 // What a surface sends back of light that arrives evenly from all sides.
 // open = 1 for each layer that no ray follows: diffuse, base and coat.
-fn evenResponse(m: MatOut, fx: PhysicalHit, f0: vec3f, coatF: f32, nov: f32, transmit: f32, open: vec3f) -> vec3f {
+fn evenResponse(m: MatOut, fx: PhysicalHit, coatF: f32, nov: f32, transmit: f32, open: vec3f) -> vec3f {
   ${models ? `let model = u32(fx.model.x);
   if (model == MATCAP || model == NORMAL_VIEW || model == SHADOW_MASK || model == DIRECT_MODEL) { return vec3f(0); }
   let physical = model == 0u || model == SSS;` : "let physical = true;"}
   let body = open.x * m.base * (1.0-m.metallic) * (1.0-transmit) * (1.0-fx.backdrop.a);
   if (!physical) { return body * saturate(fx.ao); }
-  let gloss = glossShare(saturate(f0),clamp(m.roughness,0.02,1.0),clamp(nov,1e-4,1.0));
+  let energy = glossEnergy(clamp(m.roughness,0.02,1.0),clamp(nov,1e-4,1.0));
+  let clear = glossShare(dielectricBase(m,fx),energy);
+  let gloss = mix(clear,glossShare(saturate(m.base),energy),saturate(m.metallic));
   let sheen = max(fx.sheen.r,max(fx.sheen.g,fx.sheen.b));
   let sheenV = clothAlbedo(fx.sheenRoughness,nov);
-  let base = (body*(1.0-gloss) + open.y*gloss) * (1.0-saturate(sheen*sheenV)) + open.x*fx.sheen*sheenV;
+  let base = (body*(1.0-clear) + open.y*gloss) * (1.0-saturate(sheen*sheenV)) + open.x*fx.sheen*sheenV;
   return ((1.0-coatF)*base + open.z*coatF) * saturate(fx.ao);
 }
 
-fn indirectSample(m: MatOut, f0: vec3f, view: vec3f, pair: vec2f) -> IndirectSample {
+fn indirectSample(m: MatOut, fx: PhysicalHit, f0: vec3f, view: vec3f, pair: vec2f) -> IndirectSample {
   let n = m.normal;
   let nv = clamp(dot(n,view),1e-4,1.0);
   let rough = clamp(m.roughness,0.02,1.0);
@@ -267,8 +287,9 @@ fn indirectSample(m: MatOut, f0: vec3f, view: vec3f, pair: vec2f) -> IndirectSam
   let a2 = alpha*alpha;
 
   let f90 = vec3f(saturate(dot(f0,vec3f(50.0/3.0))));
-  let albedo = glossShare(f0,rough,nv);
-  let diffuse = saturate(m.base)*(1.0-m.metallic)*(1.0-albedo);
+  let energy = glossEnergy(rough,nv);
+  let albedo = glossShare(f0,energy);
+  let diffuse = saturate(m.base)*(1.0-m.metallic)*(1.0-glossShare(dielectricBase(m,fx),energy));
   let ws = dot(albedo,vec3f(0.3,0.6,0.1));
   let wd = dot(diffuse,vec3f(0.3,0.6,0.1));
   let p = select(clamp(ws/max(ws+wd,1e-6),0.05,1.0),1.0,wd <= 0.0);
@@ -291,7 +312,7 @@ fn indirectSample(m: MatOut, f0: vec3f, view: vec3f, pair: vec2f) -> IndirectSam
   // VNDF reflection PDF is D*G1/(4*N.V).
   let pdf = mix(nl/PI,distribution/(2.0*(nv+sqrt(mix(nv*nv,1.0,a2)))),p);
   let fresnel = f_schlick(f0,f90,saturate(dot(view,h)));
-  let specular = distribution*vis_smith_joint_approx(a2,nv,nl)*fresnel;
+  let specular = distribution*smithVisibility(a2,nv,nl)*fresnel*(1.0+f0*energy.y);
   return IndirectSample(d,(diffuse/PI+specular)*(nl/max(pdf,1e-7)));
 }
 `;

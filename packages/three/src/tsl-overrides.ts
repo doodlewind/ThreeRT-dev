@@ -1,6 +1,7 @@
 // Node substitutions and synthetic Three nodes for a material flow.
 import * as THREE from "three/webgpu";
 import { surfaceDifferential } from "./hybrid/materials/footprint.ts";
+import { isStorageElement, isStorageMember } from "./tsl-buffers.ts";
 import { OverrideContext, T, type Node, type Override } from "./tsl-compat.ts";
 import { fromFloats } from "./tsl-inputs.ts";
 import { isFlat } from "./tsl-textures.ts";
@@ -30,7 +31,6 @@ export class UniformRead extends THREE.Node {
 
 // r188 uses the same ArrayElementNode for vectors, uniform arrays and
 // storage buffers. Only intercept a read if its source is a bound resource.
-export const isStorageElement = (n: Node): boolean => n.isArrayElementNode === true && n.node?.isStorageBufferNode === true;
 export const isUniformElement = (n: Node): boolean => n.isArrayElementNode === true && n.node?.isArrayBufferNode === true;
 
 /** Whether a node is that of a buffer attribute (`bufferAttribute`, `instancedBufferAttribute` and their kin). */
@@ -62,30 +62,6 @@ function sceneDepthGap(node: Node, builder: THREE.NodeBuilder) {
     sample?.uvNode === T.screenUV &&
     sample.constructor === (depthClass ??= T.viewportDepthTexture().constructor)
   );
-}
-
-export class StorageRead extends THREE.Node {
-  readonly indexNode: Node;
-  private readonly binding: () => number;
-  private readonly width: number;
-  private readonly element: string;
-  constructor(index: Node, binding: () => number, width: number, element: string) {
-    super(element);
-    this.indexNode = index;
-    this.binding = binding;
-    this.width = width;
-    this.element = element;
-  }
-  override generate(builder: THREE.NodeBuilder) {
-    // Setup and analysis also visit inputs an optimized graph never
-    // emits. Allocate only when generating an actual read.
-    const binding = this.binding();
-    const index = this.indexNode.build(builder, "uint");
-    const words = `rtStorage(m,${binding}u,${index},${this.width}u).${"xyzw".slice(0, this.width)}`;
-    const type = this.element.startsWith("u") ? "u32" : this.element.startsWith("i") ? "i32" : "f32";
-    if (type === "u32") return words;
-    return `bitcast<${this.width === 1 ? type : "vec" + this.width + "<" + type + ">"}>(${words})`;
-  }
 }
 
 export class Overrides extends Map<Node, Override> {
@@ -123,11 +99,13 @@ export class Overrides extends Map<Node, Override> {
         return callback;
       }
     }
-    if (known !== undefined || (!isAttributeBuffer(node) && !isStorageElement(node) && !isUniformElement(node)))
-      return known;
+    const stored = isStorageElement(node) || isStorageMember(node);
+    if (known !== undefined || (!isAttributeBuffer(node) && !stored && !isUniformElement(node))) return known;
     let f = this.made.get(node);
     if (!f) {
-      f = () => this.attribute(node);
+      // (One read of a buffer for all uses of a value.)
+      let read: Node;
+      f = stored ? () => (read ??= this.attribute(node)) : () => this.attribute(node);
       this.made.set(node, f);
     }
     return f;

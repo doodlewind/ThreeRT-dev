@@ -82,7 +82,7 @@ test("custom draw submission and indirect geometry never become phantom triangle
   const renderer={drawingPipeline:new Custom(),backend:{},getRenderTarget:()=>new T.RenderTarget(1,1),
     getRenderObjectFunction:()=>null,setRenderObjectFunction:()=>assert.fail("custom pipeline received a hook"),
     render:()=>{renders++;}} as unknown as T.WebGPURenderer;
-  renderRasterView(renderer,()=>{renders++;},undefined,undefined,undefined,true);
+  renderRasterView(renderer,new T.Scene(),()=>{renders++;});
   const pass=createHybridPass(renderer,{debugView:"coverage"});
   const scene=new T.Scene().add(new T.Mesh(new T.PlaneGeometry(),new T.MeshBasicMaterial()));
   pass.render(scene,new T.PerspectiveCamera());
@@ -167,10 +167,10 @@ test("front-to-back blend descriptors preserve RGB factors, alpha representation
           const code=customBlendCode(m)!;
           assert.ok(code>=17 && code%3===2 && !unique.has(code));
           unique.add(code);
-          assert.ok(blendLayer(o,m,false,true));
+          assert.ok(blendLayer(o,m,false,Infinity));
         }
   m.blendDst=T.DstAlphaFactor;
-  assert.equal(blendLayer(o,m,false,true),undefined);
+  assert.equal(blendLayer(o,m,false,Infinity),undefined);
   assert.equal(materialIssue(m,true),"custom-blend");
   m.blendDst=T.OneFactor;
   m.blendEquation=T.MaxEquation;

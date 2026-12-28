@@ -148,7 +148,7 @@ export function transmits(material: THREE.Material) {
   return m.transmission > 0 || !!m.transmissionNode;
 }
 
-export function blendLayer(object: THREE.Object3D, material: THREE.Material, proxy = false, world = false): BlendLayer | undefined {
+export function blendLayer(object: THREE.Object3D, material: THREE.Material, proxy = false, unmarked = 0): BlendLayer | undefined {
   const m = material as Surface;
   if ((!m.transparent && !proxy && m.blending !== THREE.CustomBlending) || !m.depthTest || !m.colorWrite || m.stencilWrite || m.polygonOffset ||
       transmits(m) || (m.premultipliedAlpha && m.outputNode)) return;
@@ -159,12 +159,12 @@ export function blendLayer(object: THREE.Object3D, material: THREE.Material, pro
   // alpha test at that sample. MSAA smoothing belongs to the camera pass.
   if (m.alphaToCoverage && !proxy && !(object instanceof THREE.Mesh)) return;
   // Blended copies that a vertexNode places are particles, a million of them in a cloud of splats.
-  if (m.vertexNode && !proxy && object instanceof THREE.Mesh && drawInstances(object) > 1 && !effectSettings(object,m,world)) return;
+  if (m.vertexNode && !proxy && object instanceof THREE.Mesh && drawInstances(object) > 1 && !effectSettings(object,m,unmarked)) return;
   // Three premultiplies the output itself, then switches the source
   // factor to One. Here the hit still contains straight radiance.
   const normal = m.opacityNode || m.colorNode || m.fragmentNode || m.outputNode ? "node" : "normal";
   if (m.blending === THREE.NormalBlending) return normal;
-  if (!proxy && !effectSettings(object,m,world)) return;
+  if (!proxy && !effectSettings(object,m,unmarked)) return;
   if (m.blending === THREE.AdditiveBlending) return "additive";
   if (m.premultipliedAlpha && m.blending === THREE.MultiplyBlending) return "multiply";
   if (m.premultipliedAlpha && m.blending === THREE.SubtractiveBlending) return "subtract";

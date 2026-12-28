@@ -129,7 +129,7 @@ export class HitMedia {
     params.fogStart = linear ? f.near : 0;
     params.fogEnd = linear ? Math.max(f.near+1e-5,f.far) : 0;
     params.fogDensity = exponential ? Math.max(0,f.density) : 0;
-    params.mediaCount = 0;
+    params.mediaCount = params.mirroredMedia = 0;
   }
 
   add(o: THREE.Object3D, volume: HybridVolume, params: ViewParams) {
@@ -151,10 +151,11 @@ export class HitMedia {
 
   // A nonzero signed scattering.w describes homogeneous media. A zero
   // marks a bounded material program. Keep the camera's own ray marcher.
-  addProgram(inverse: THREE.Matrix4, params: ViewParams, index: number, slot: number, steps: number) {
+  addProgram(inverse: THREE.Matrix4, params: ViewParams, index: number, slot: number, steps: number, mirrored: boolean) {
     const { worldToLocal, scattering } = params.media[this.count];
     inverse.toArray(worldToLocal);
     scattering.set([index,slot,steps,0]);
+    if (mirrored) params.mirroredMedia |= 1 << this.count;
     params.mediaCount = ++this.count;
   }
 
@@ -183,7 +184,7 @@ function singleMedium(program:boolean) {
   let field = params.media[0];
   let source = field.scattering;
   let span = mediumInterval(a,b,field.worldToLocal,${program ? "source.z" : "source.w"});
-  if (span.y > span.x) {
+  if (span.y > span.x${program ? " && (mirror || params.mirroredMedia == 0u)" : ""}) {
     let pathLength = length(b-a);
     let width = span.y-span.x;
     ${program ? `
@@ -217,7 +218,7 @@ fn sceneTransmission(distance: f32) -> f32 {
   let optical = params.fogDensity*distance;
   return exp(-optical*optical);
 }` : ""}
-fn mediumSegment(a: vec3f, b: vec3f, distance: f32, sceneFog: bool) -> Air {
+fn mediumSegment(a: vec3f, b: vec3f, distance: f32, sceneFog: bool${cases && ", mirror: bool"}) -> Air {
   var medium = Air(vec3f(0),vec3f(1));
   ${local === 1 ? singleMedium(!!cases) : local ? `
   let count = params.mediaCount;
@@ -230,6 +231,7 @@ fn mediumSegment(a: vec3f, b: vec3f, distance: f32, sceneFog: bool) -> Air {
     let field = params.media[j];
     let source = field.scattering;
     sources[j] = source;
+    ${cases && "if (!mirror && (params.mirroredMedia & (1u << j)) != 0u) { continue; }"}
     let shape = select(source.w,source.z,source.w == 0.0);
     let span = mediumInterval(a,b,field.worldToLocal,shape);
     spans[j] = span;

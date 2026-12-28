@@ -105,6 +105,8 @@ export const ViewParams = struct("ViewParams", {
   /** The depth where the cells in the air begin: the near plane of an orthographic camera. */
   cellStart: f32,
   mediaCount: u32,
+  /** A bit for each volume that only the rays for reflections meet. */
+  mirroredMedia: u32,
   media: array(LocalMedium, volumeCapacity),
 
   emitterCount: u32,

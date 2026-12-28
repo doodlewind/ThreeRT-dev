@@ -4,7 +4,7 @@
 import { installDrawingPipeline } from "../js/admission.ts";
 import { StandardDrawingPipeline, Scene, type Object3D, type Camera } from "three/webgpu";
 import { type ReflectionDebugView, createExposureMeter, createMotionResolve, createWhiteBalance, HybridRenderer, type HybridRendererParameters, createHybridPass, drawLamps, renderRasterView } from "@threert/three/hybrid";
-import { lightingOptions, prewarm } from "./lighting.ts";
+import { lightingOptions } from "./lighting.ts";
 import { bindWindow, unbindWindow, sys } from "./platform.ts";
 import { CoverageTimeline } from "./timeline.ts";
 export * from "three/webgpu";
@@ -31,7 +31,7 @@ export class WebGPURenderer extends HybridRenderer {
 
   constructor(parameters: HybridRendererParameters = {}) {
     if (parameters.forceWebGL) throw new Error("The native entry requires WebGPURenderer with WebGPU");
-    super({ ...parameters, hybrid: parameters.hybrid ?? {prewarm}, canvas: bindWindow(parameters.canvas) });
+    super({ ...parameters, canvas: bindWindow(parameters.canvas) });
     this.explicit = parameters.hybrid !== undefined;
     sys.profileRenderer?.(this);
   }
@@ -92,16 +92,12 @@ export class WebGPURenderer extends HybridRenderer {
   }
 
   protected override preparePass() {
-    if (!this.rayTracingEnabled) return;
-    // Prewarming explicitly waits for the full view. Running loaders can
-    // still compile a partial scene before all its materials are present.
-    if (sys.backgroundCompile && !this.warmup && this.getAnimationLoop() && this.pass?.stats.rasterReason !== "pipeline-error") return;
-    return this.ensurePass();
+    return this.rayTracingEnabled ? this.ensurePass() : undefined;
   }
 
   override render(scene: Object3D, camera: Camera) {
     if (this.drawing || this.released || !this.initialized) return super.render(scene,camera);
-    if (sys.mode === "raster" && !this.warmup) {
+    if (sys.mode === "raster") {
       this.skipped = true;
       if (!(scene instanceof Scene)) return this.renderBase(scene, camera);
       const target = this.getRenderTarget();
@@ -110,7 +106,7 @@ export class WebGPURenderer extends HybridRenderer {
         if (target) {
           if (target.texture?.userData?.threeRTMainView === true) {
             if (this.auxScenes?.has(scene)) {
-              return renderRasterView(this, () => this.renderBase(scene, camera), undefined, scene, camera, true);
+              return renderRasterView(this, scene, () => this.renderBase(scene, camera));
             }
           } else {
             (this.auxScenes ??= new WeakSet()).add(scene);
@@ -136,7 +132,7 @@ export class WebGPURenderer extends HybridRenderer {
         // the reconstruction provider no longer describe the previous frame.
         this.skipped = true;
         if (mode === "maps") this.shadowMap.enabled = true;
-        renderRasterView(this, () => this.renderBase(scene, camera),this.warmup,scene,camera,true);
+        renderRasterView(this, scene, () => this.renderBase(scene, camera));
       } else {
         const analyze = !!sys.analyze && (sys.frameIndex ?? 0) === sys.frames - 1;
         const changed = this.changed();

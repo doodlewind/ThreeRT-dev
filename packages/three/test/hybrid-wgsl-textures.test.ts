@@ -6,7 +6,7 @@ import { compileNodeMaterial } from "../src/tsl.ts";
 import { numberedTextures } from "../src/tsl-textures.ts";
 
 // (The types of three.js do not have a texture as a parameter of a function.)
-const { Fn, positionLocal, sampler, texture, uv, wgslFn } = TSL as any;
+const { Fn, int, positionLocal, sampler, texture, uv, viewportDepthTexture, wgslFn } = TSL as any;
 const options = { hybrid: { extraParameters: true, extraResources: true } };
 const read = "fn read(p: vec2f, map: texture_2d<f32>, s: sampler) -> vec3f { return textureSampleLevel(map, s, p, 0.0).xyz; }";
 const compact = (code: string) => code.replace(/\s+/g, " ").trim();
@@ -33,17 +33,44 @@ test("a function's reads of a texture become reads of the table, whatever stands
   );
 });
 
-test("a function without textures, or with a read that the table does not have, stays as it is", () => {
+test("a function without textures, or with a read that no hit has, stays as it is", () => {
   for (const code of [
     "fn plain(x: f32) -> f32 { return x; } // a note",
-    "fn four(map: texture_2d<f32>, s: sampler, p: vec2f) -> vec4f { return textureGather(0, map, s, p); }",
-    "fn layer(map: texture_2d_array<f32>, s: sampler, p: vec2f) -> vec4f { return textureSampleLevel(map, s, p, 1, 0.0); }",
-    "fn steep(map: texture_3d<f32>, s: sampler, p: vec3f) -> vec4f { return textureSampleGrad(map, s, p, p, p); }",
+    "fn four(map: texture_2d<f32>, s: sampler, p: vec2f, c: i32) -> vec4f { return textureGather(c, map, s, p); }",
+    "fn whole(map: texture_2d<u32>, s: sampler, p: vec2f) -> vec4u { return textureGather(0, map, s, p); }",
+    "fn samples(map: texture_multisampled_2d<f32>, p: vec2f) -> vec4f { return textureLoad(map, vec2i(p), 1); }",
+    "fn store(map: texture_storage_2d<rgba8unorm, write>, p: vec2f) -> vec4f { textureStore(map, vec2i(p), vec4f(1)); return vec4f(1); }",
+    "fn video(map: texture_external, s: sampler, p: vec2f) -> vec4f { return textureSampleBaseClampToEdge(map, s, p); }",
   ]) assert.equal(numberedTextures(code), code);
   assert.match(
     numberedTextures("fn beside(map: texture_3d<f32>, s: sampler, p: vec3f) -> vec4f { return textureSampleLevel(map, s, p, 1.0, vec3i(1)); }"),
     /sampleField\(map, p \+ vec3f\(vec3i\(1\)\) \/ vec3f\(fieldSize\(map, u32\(1\.0\)\)\), 1\.0\)/
   );
+});
+
+test("a function's reads of layers, integers and depths become calls for their kind", () => {
+  for (const [type, code, read] of [
+    ["texture_2d<f32>", "textureGather(2, map, s, p.xy)", "gatherAt2(map, p.xy)"],
+    ["texture_2d_array<f32>", "textureSample(map, s, p.xy, 1)", "rtSampleLevel_2d_array_f32(map, p.xy, i32(1), 0.0)"],
+    ["texture_2d_array<f32>", "textureSampleLevel(map, s, p.xy, u32(p.z), 2.0, vec2i(1, 0))",
+      "rtSampleLevel_2d_array_f32(map, p.xy + vec2f(vec2i(1, 0)) / vec2f(rtDimensions_2d_array_f32(map, i32(2.0))), i32(u32(p.z)), f32(2.0))"],
+    ["texture_2d_array<f32>", "textureSampleGrad(map, s, p.xy, 1, a, b)", "rtSampleGrad_2d_array_f32(map, p.xy, i32(1), a, b)"],
+    ["texture_2d_array<f32>", "textureNumLayers(map)", "rtNumLayers_2d_array_f32(map)"],
+    ["texture_2d_array<f32>", "textureGather(0, map, s, p.xy, 1)", "rtGather0_2d_array_f32(map, p.xy, i32(1))"],
+    ["texture_2d_array<i32>", "textureLoad(map, vec2i(p.xy), 1, 0)", "rtLoad_2d_array_i32(map, vec2i(vec2i(p.xy)), i32(1), i32(0))"],
+    ["texture_2d<u32>", "textureLoad(map, vec2u(p.xy), 0)", "rtLoad_2d_u32(map, vec2i(vec2u(p.xy)), i32(0))"],
+    ["texture_3d<f32>", "textureLoad(map, vec3u(p), textureNumLevels(map) - 1)", "rtLoad_3d_f32(map, vec3i(vec3u(p)), i32(rtNumLevels_3d_f32(map) - 1))"],
+    ["texture_3d<f32>", "textureSampleGrad(map, s, p, p, p)", "rtSampleGrad_3d_f32(map, p, p, p)"],
+    ["texture_depth_2d", "textureLoad(map, vec2i(p.xy), 0)", "rtLoad_depth_2d(map, vec2i(vec2i(p.xy)), i32(0))"],
+    ["texture_depth_2d", "textureSampleCompare(map, s, p.xy, 0.5)", "rtSampleCompareLevel_depth_2d(map, p.xy, 0.5)"],
+    ["texture_depth_2d", "textureGather(map, s, p.xy)", "rtGather_depth_2d(map, p.xy)"],
+    ["texture_depth_2d_array", "textureGatherCompare(map, s, p.xy, 1, 0.5)", "rtGatherCompare_depth_2d_array(map, p.xy, i32(1), 0.5)"],
+    ["texture_depth_cube", "textureSampleCompareLevel(map, s, p, 0.5)", "rtSampleCompareLevel_depth_cube(map, p, 0.5)"],
+  ]) {
+    const wrap = (type: string, s: string, body: string) => `fn f(map: ${type}, s: ${s}, p: vec3f) { let x = ${body}; }`;
+    const sampler = /Compare/.test(code!) ? "sampler_comparison" : "sampler";
+    assert.equal(numberedTextures(wrap(type!, sampler, code!)), wrap("f32", "f32", read!));
+  }
 });
 
 test("a hit hands over the slot of a texture, and a vertex program its binding", () => {
@@ -81,13 +108,14 @@ test("a function with a layout takes a texture, and hands one over", () => {
 });
 
 test("a read that a hit does not have costs its own slot, and says so", () => {
-  const map = texture(new T.Texture()), layers = texture(new T.DataArrayTexture(new Uint8Array(8), 1, 1, 2));
-  const gather = wgslFn("fn four(p: vec2f, map: texture_2d<f32>, s: sampler) -> vec3f { return textureGather(0, map, s, p).xyz; }");
-  const layer = wgslFn("fn layer(p: vec2f, map: texture_2d_array<f32>, s: sampler) -> vec3f { return textureSampleLevel(map, s, p, 1, 0.0).xyz; }");
+  const map = texture(new T.Texture()), plain = texture(new T.DataArrayTexture(new Uint8Array(8), 1, 1, 2));
+  plain.value.minFilter = plain.value.magFilter = T.LinearFilter;
+  const channel = wgslFn("fn four(p: vec2f, c: i32, map: texture_2d<f32>, s: sampler) -> vec3f { return textureGather(c, map, s, p).xyz; }");
   for (const [node, reason] of [
-    [gather(uv(), map, sampler(map)), /texture_2d/],
-    [layer(uv(), layers, sampler(layers)), /texture_2d_array|array or depth/],
-    [map.sample(uv()).gather(0).xyz, /four texels/],
+    [channel(uv(), int(1), map, sampler(map)), /texture_2d/],
+    // (WGSL has no such read either.)
+    [plain.sample(uv()).xyz, /a read of a texture/],
+    [viewportDepthTexture().x, /screen/],
   ]) {
     const m = new T.MeshStandardNodeMaterial();
     m.colorNode = node;
@@ -96,6 +124,6 @@ test("a read that a hit does not have costs its own slot, and says so", () => {
     assert.deepEqual(surface.used, ["roughnessNode"]);
     assert.deepEqual(surface.dropped.map(d => d.slot), ["colorNode"]);
     assert.match(surface.dropped[0]!.needs.join(), reason as RegExp);
-    assert.doesNotMatch(surface.code, /_four|_layer|textureGather/);
+    assert.doesNotMatch(surface.code, /_four|textureGather/);
   }
 });

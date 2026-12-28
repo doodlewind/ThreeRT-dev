@@ -1,18 +1,19 @@
 // What a ray finds: the tables of the materials at its hits, their shading, and the paths that go on from there. The
 // types, tangent normals and BSDF math come from the native GPU library.
-import { traceQuery, softParticleGap } from "../materials/alpha.ts";
+import { mirrorMask, traceQuery, softParticleGap } from "../materials/alpha.ts";
 import { attributesWGSL, channelsWGSL, columnPixelWGSL } from "../scene/attributes.ts";
 import { decalsWGSL } from "../scene/decals.ts";
 import { gradientWGSL } from "../lights/environment.ts";
-import { fieldsWGSL } from "../scene/fields.ts";
+import { fieldsWGSL, loadedMap, type Field } from "../scene/fields.ts";
 import { textureTable } from "../scene/surface.ts";
 import { diskWGSL } from "../lights/highlights.ts";
-import { hitRowsWGSL } from "../materials/hit-rows.ts";
+import { type Groups, hitRowsWGSL } from "../materials/hit-rows.ts";
 import { lightWalkWGSL } from "../lights/light-grid.ts";
 import { lightListsWGSL } from "../lights/light-table.ts";
 import { mediaWGSL } from "../materials/media.ts";
 import { modelFunctions, modelLighting } from "../materials/models.ts";
 import { indirectLighting, physicalFields, physicalLighting, spectral } from "../materials/physical.ts";
+import { sharpGloss } from "../view/receiver.ts";
 import { reflectionWGSL, screenLightWGSL } from "./reflections.ts";
 import type { PathUse } from "../view/program.ts";
 
@@ -31,14 +32,19 @@ fn cubeAt(slot: f32, direction: vec3f, level: f32) -> vec4f {
 `;
 }
 
-function mapsWGSL(count: number | "table", packed: boolean, channels: boolean) {
+// `bare`: floats without a filter, which have a binding of their own and negative numbers. `gathers`: the channels of
+// which a program takes four texels at once.
+function mapsWGSL(count: number | "table", packed: boolean, channels: boolean, bare: boolean, gathers: readonly string[]) {
+  const size = bare ? "rtDimensions_2d_f32(slot,i32(level))" : "vec2u(1)", texel = bare ? "rtLoad_2d_f32(slot,pos,i32(level))" : "vec4f(0)";
   if (!count && !packed) return `
 fn mapLevel(slot: f32, uv: vec2f, transform: bool, level: f32) -> vec4f { return vec4f(1.0); }
 fn mapGrad(slot: f32, uv: vec2f, transform: bool, pixel: mat2x2f, offset: vec2f) -> vec4f { return vec4f(1.0); }
-fn mapSize(slot: f32, level: u32) -> vec2u { return vec2u(1); }
+fn mapRise(slot: f32, uv: vec2f) -> vec2f { return vec2f(0); }
+fn mapSize(slot: f32, level: u32) -> vec2u { return ${size}; }
 fn modelTexture(model: vec4f, uv: vec2f, meshUV: bool) -> vec4f { return vec4f(1); }
-fn loadAt(slot: f32, pos: vec2i, level: u32) -> vec4f { return vec4f(0); }
-`;
+fn loadAt(slot: f32, pos: vec2i, level: u32) -> vec4f { return ${texel}; }
+${gathers.map(c => `fn gatherAt${c}(slot: f32, uv: vec2f) -> vec4f { return vec4f(0); }
+`).join("")}`;
   const names = Array.from({ length: count === "table" ? 0 : count }, (_, i) => i);
   // One read of the texture with this number: straight from the table, or with a case for each binding.
   const read = (of: (image: string, filter: string) => string, other: string) => count === "table" ? `if (slot <= 0.0) { return ${other}; }
@@ -56,10 +62,10 @@ ${count === "table" ? `@group(1) var images: binding_array<texture_2d<f32>, ${te
 ${packed ? `@group(0) var compactMaps: texture_2d_array<f32>;` : ""}
 
 fn mapSize(slot: f32, level: u32) -> vec2u {
-  ${read(image => `textureDimensions(${image},min(level,textureNumLevels(${image})-1u))`, packed ? "textureDimensions(compactMaps,0)" : "vec2u(1)")}
+  ${read(image => `textureDimensions(${image},min(level,textureNumLevels(${image})-1u))`, packed ? "textureDimensions(compactMaps,0)" : size)}
 }
 fn loadAt(slot: f32, pos: vec2i, level: u32) -> vec4f {
-  ${read(image => `textureLoad(${image},pos,level)`, packed ? "textureLoad(compactMaps,pos,i32(transforms[u32(slot)-1u].y.w),0)" : "vec4f(0)")}
+  ${read(image => `textureLoad(${image},pos,level)`, packed ? "textureLoad(compactMaps,pos,i32(transforms[u32(slot)-1u].y.w),0)" : texel)}
 }
 fn wrapUV(x: f32, mode: u32) -> f32 {
   if (mode == 2u) { return 1.0 - abs(fract(x * 0.5) * 2.0 - 1.0); }
@@ -81,17 +87,26 @@ fn modelTexture(model: vec4f, uv: vec2f, meshUV: bool) -> vec4f {
   let dims = mapSize(slot,0u);
   return loadAt(slot,vec2i(min(vec2u(st*vec2f(dims)),dims-1u)),0u);
 }
-${packed ? `fn packedMap(slot: f32, uv: vec2f) -> vec4f {
-  let t = transforms[u32(slot)-1u];
-  let flags = u32(t.x.w);
+${packed ? `fn packedUV(slot: f32, uv: vec2f, filtered: bool) -> vec2f {
+  let flags = u32(transforms[u32(slot)-1u].x.w);
   let modes = vec2u(flags, flags >> 2u) & vec2u(3u);
   let st = vec2f(wrapUV(uv.x, modes.x), wrapUV(uv.y, modes.y));
-  let size = textureDimensions(compactMaps,0);
-  if ((flags & 64u) != 0u) { return textureLoad(compactMaps,vec2i(min(vec2u(st*vec2f(size)),size-1u)),i32(t.y.w),0); }
   // The sampler repeats for all of them. Other maps end half a texel before the border.
-  let rim = select(vec2f(0.5) / vec2f(size), vec2f(0), modes == vec2u(1u));
-  return textureSampleLevel(compactMaps, linearSampler, clamp(st, rim, 1.0 - rim), i32(t.y.w), 0.0);
+  let rim = select(vec2f(0.5) / vec2f(textureDimensions(compactMaps,0)), vec2f(0), (modes == vec2u(1u)) | vec2<bool>(!filtered));
+  return clamp(st, rim, 1.0 - rim);
+}
+fn packedMap(slot: f32, uv: vec2f) -> vec4f {
+  let t = transforms[u32(slot)-1u];
+  let size = textureDimensions(compactMaps,0);
+  let nearest = (u32(t.x.w) & 64u) != 0u;
+  let st = packedUV(slot, uv, !nearest);
+  if (nearest) { return textureLoad(compactMaps,vec2i(min(vec2u(st*vec2f(size)),size-1u)),i32(t.y.w),0); }
+  return textureSampleLevel(compactMaps, linearSampler, st, i32(t.y.w), 0.0);
 }` : ""}
+${gathers.map(c => `fn gatherAt${c}(slot: f32, uv: vec2f) -> vec4f {
+  ${read((image, filter) => `textureGather(${c}, ${image}, ${filter}, uv)`,
+    packed ? `textureGather(${c}, compactMaps, linearSampler, packedUV(slot, uv, true), i32(transforms[u32(slot)-1u].y.w))` : "vec4f(0)")}
+}`).join("\n")}
 // Select the map only once. Repeated dynamic mapSize/loadAt switches for
 // nearest and mip interpolation blow up when inlined into every TSL sample.
 fn mapLevel(slot: f32, uv: vec2f, transform: bool, level: f32) -> vec4f {
@@ -119,12 +134,19 @@ fn mapGrad(slot: f32, uv: vec2f, transform: bool, pixel: mat2x2f, offset: vec2f)
   axes = axes * exp2(params.textureBias);
   ${read((image, filter) => `textureSampleGrad(${image}, ${filter}, xy, axes[0], axes[1])`, packed ? "packedMap(slot, xy)" : "vec4f(1)")}
 }
-${channels ? `fn mapPixel(slot: f32) -> mat2x2f { return channelPixel((u32(transforms[u32(slot)-1u].x.w) >> 4u)&3u, uvPixel); }` : ""}
+// How much higher a bump map is at the next two pixels. Three.js reads it at "uv", whatever channel the texture names.
+fn mapRise(slot: f32, uv: vec2f) -> vec2f {
+  let t = transforms[u32(slot)-1u];
+  let m = mat2x2f(t.x.x, t.y.x, t.x.y, t.y.y);
+  let xy = m * uv + vec2f(t.x.z, t.y.z);
+  let next = m * uvPixel;
+  return vec2f(mapGrad(slot,xy,false,next,next[0]).r, mapGrad(slot,xy,false,next,next[1]).r) - mapGrad(slot,xy,false,next,vec2f(0)).r;
+}
 `;
 }
 
-/** The tables of the materials, for whatever a ray hits. */
-export const tablesWGSL = (textures: number | "table", packed: boolean, cubes: number, fieldLevels: readonly number[], uv: boolean, groups: boolean, extra: boolean, channels: boolean, sides: boolean, fades: boolean) => /* wgsl */ `
+/** The tables of the materials, for whatever a ray hits. `code` is that of the programs. */
+export const tablesWGSL = (code: string, textures: number | "table", packed: boolean, cubes: number, own: readonly Field[], uv: boolean, groups: Groups, extra: boolean, channels: boolean, sides: boolean, fades: boolean) => /* wgsl */ `
 ${hitRowsWGSL(groups, fades)}
 struct Material { mp: array<vec4f,8>, mt: array<vec4f,2>, detail: vec4f, attenuation: vec4f, coverage: vec4f, coat: vec4f, ${physicalFields}, spill: vec4f }
 ${uv ? "@group(0) var<storage, read> corners: array<vec4u>;" : ""}
@@ -133,13 +155,14 @@ ${packed || cubes ? "@group(0) var linearSampler: sampler;" : ""}
 ${extra ? attributesWGSL : ""}
 ${sides ? columnPixelWGSL(extra) : ""}
 ${channels ? channelsWGSL : "fn setChannels(row: MaterialRow, tri: u32, b: vec2f) {}"}
-${mapsWGSL(textures, packed, channels)}
+${mapsWGSL(textures, packed, channels, own.some(({ type }) => type === loadedMap), [..."0123"].filter(c => code.includes(`gatherAt${c}(`)))}
 ${cubeWGSL(cubes)}
-${fieldsWGSL(fieldLevels)}
+${fieldsWGSL(own, code)}
 ${uv ? `// How much of uv0 a unit of length of the object has, along u and along v (surface.ts).
 fn uvDensity(word: u32) -> vec2f {
-  let code = (vec2u(word) >> vec2u(16u,23u)) & vec2u(127u);
-  return select(exp2(0.25*vec2f(code)-16.0), vec2f(0), code == vec2u(0u));
+  let code = vec2f((vec2u(word) >> vec2u(16u,23u)) & vec2u(127u));
+  let ratio = exp2((code.y-64.0)/12.0);
+  return select(exp2(0.25*code.x-16.0)*min(vec2f(1),vec2f(1.0/ratio,ratio)), vec2f(0), code.x == 0.0);
 }` : ""}
 // The two sides of a pixel of the view for each unit of the way from the eye, first to this point and from there along d.
 // They turn with the ray, like the picture in a mirror.
@@ -176,10 +199,9 @@ fn ${name}(i: MatIn, row: MaterialRow, m: Material) -> HitMaterial {
     ${cases}
     default: {}
   }
-  // Generated normalMap nodes and classic tangent maps agree at the
-  // geometric horizon, including degenerate or reversed tangent frames.
-  if (!(dot(o.normal,i.ng) > 0.0)) { o.normal = i.n; }
-  if (!(dot(fx.coatNormal,i.ng) > 0.0)) { fx.coatNormal = i.n; }
+  // (A program can also bring no direction at all.)
+  if (!(dot(o.normal,o.normal) > 0.0)) { o.normal = i.n; }
+  if (!(dot(fx.coatNormal,fx.coatNormal) > 0.0)) { fx.coatNormal = i.n; }
   return HitMaterial(o, saturate(coat), localEnv, fx);` : "return layer;"}
 }`;
 
@@ -276,6 +298,10 @@ fn lighting(p: vec3f, m: MatOut, ng: vec3f, view: vec3f, f0: vec3f, coat: vec2f,
   let nov = max(1e-4, dot(view, n));
   let diffuse = m.base * (1.0-m.metallic) * (1.0-transmit) / PI;
   let f90 = mix(m.specular,1.0,m.metallic);
+  // Later bounces take on the color of a metal. What the surface of a dielectric reflects does not reach its diffuse
+  // layer.
+  let bounced = 1.0 + f0*laterBounces(m.roughness,nov);
+  let clear = dielectricBase(m,fx);
   let sheen = max(fx.sheen.r,max(fx.sheen.g,fx.sheen.b));
   let sheenV = clothAlbedo(fx.sheenRoughness,nov);
   let ownLights = flags >> 10u;
@@ -286,6 +312,10 @@ fn lighting(p: vec3f, m: MatOut, ng: vec3f, view: vec3f, f0: vec3f, coat: vec2f,
   let diffuseWeight = 1.0-fx.backdrop.a;
   let irradianceWeight = baseWeight * indirectDiffuse * (saturate(fx.ao)*diffuseWeight);
   var light = irradianceWeight * (fx.irradiance + ambient) + baseWeight * fx.backdrop.rgb * fx.backdrop.a;
+  // Some models take light from behind the triangle too.
+  let wraps = ${physicalFlags & modelLighting ? `model == TOON || model == SSS || model == SHADOW_MASK${directCases ? " || model == DIRECT_MODEL" : ""}` : "false"};
+  // A mesh that receives no shadows does not get its own either.
+  let receives = f32((flags >> 9u) & 1u);
   var walk = walkLights(list,p);
   for (var at = nextLight(&walk); at != NO_LIGHT; at = nextLight(&walk)) {
     ${lightCases ? "var" : "let"} lamp = lightAt(at);
@@ -323,22 +353,26 @@ fn lighting(p: vec3f, m: MatOut, ng: vec3f, view: vec3f, f0: vec3f, coat: vec2f,
     }
     let nol = max(0.0, dot(n,l));
     let col = saturate(dot(fx.coatNormal,l));
-    let frontLit = max(nol,coat.x*col) > 0.0 && dot(ng,l) > 0.0;
-    if (attenuation > 0.0 && (frontLit${physicalFlags & modelLighting ? " || model == TOON || model == SSS || model == SHADOW_MASK" : ""}${directCases ? " || model == DIRECT_MODEL" : ""})) {
+    // A triangle that faces away from a light lies in its own shadow. Without shadows only the shading normal counts.
+    let shade = lamp.shadow * receives;
+    let behind = dot(ng,l) <= 0.0;
+    let frontLit = max(nol,coat.x*col) > 0.0 && !(behind && shade >= 1.0);
+    if (attenuation > 0.0 && (frontLit || wraps)) {
       let limit = select(params.shadowDistance, lampDistance(dist, radius, vec2f(0)), kind != DISTANT_LIGHT);
       var visibility = vec3f(1);
-      if (lamp.shadow > 0.0) {
-        let side = select(-ng,ng,dot(ng,l)>=0.0);
-        visibility = lightVisibility(p + side * params.normalBias, l, limit, lightCasters(lamp));
+      if (behind && !wraps) {
+        visibility = vec3f(0);
+      } else if (shade > 0.0) {
+        visibility = lightVisibility(p + select(ng,-ng,behind) * params.normalBias, l, limit, lightCasters(lamp));
       }
       ${physicalFlags & modelLighting ? `if (model == SHADOW_MASK) {
         // ShadowMaskModel keeps the receiver color and multiplies the
         // per-light shadow masks. No BRDF, irradiance or ambient fill.
-        unshadowed *= mix(1.0,visibility.r,saturate(lamp.shadow));
+        unshadowed *= mix(1.0,visibility.r,saturate(shade));
         continue;
       }` : ""}
       ${directCases ? `if (model == DIRECT_MODEL) {
-        let color = lamp.color * attenuation * mix(vec3f(1), visibility, lamp.shadow);
+        let color = lamp.color * attenuation * mix(vec3f(1), visibility, shade);
         custom = directModel(point,props,program,m,l,color,custom);
         continue;
       }` : ""}
@@ -363,7 +397,8 @@ fn lighting(p: vec3f, m: MatOut, ng: vec3f, view: vec3f, f0: vec3f, coat: vec2f,
           let retro = specularBRDF(f0,f90,fx,n,tangent,v,l,unitOr(v+l,n),a,nov,nol);
           spec = mix(spec,retro,saturate(fx.retro));
         }
-        response = diffuse * diffuseWeight * roughDiffuse(fx.diffuseRoughness,nov,nol,dot(view,l)) + spec;
+        response = diffuse * diffuseWeight * roughDiffuse(fx.diffuseRoughness,nov,nol,dot(view,l)) *
+          (1.0-f_schlick(clear,vec3f(f90),saturate(dot(view,h)))) + spec*bounced;
         if (sheen > 0.0) {
           let energy = max(sheenV,clothAlbedo(fx.sheenRoughness,nol));
           response = response*(1.0-saturate(sheen*energy)) + cloth(fx,saturate(dot(n,h)),nov,nol);
@@ -380,7 +415,7 @@ fn lighting(p: vec3f, m: MatOut, ng: vec3f, view: vec3f, f0: vec3f, coat: vec2f,
         ${finiteLightSpecular ? "let weight = diskSpecularWeight(ca,cnh,vh,dot(fx.coatNormal,view),dist*dist,select(0.0,radius,disk));" : ""}
         response += vec3f(col * coat.x * lobe${finiteLightSpecular ? " * weight" : ""});
       }
-      light += response * lamp.color * attenuation * mix(vec3f(1), visibility, lamp.shadow);
+      light += response * lamp.color * attenuation * mix(vec3f(1), visibility, shade);
     }
   }
   ${physicalFlags & modelLighting ? "if (model == SHADOW_MASK) { return vec4f(m.base,1.0-unshadowed); }" : ""}
@@ -445,7 +480,7 @@ fn sharedAtHit(resolved: ResolvedHit, bary: vec2f, t: f32, origin: vec3f, d: vec
   let air = mediumSegment(origin + d * rayStart, p, 0.0, (u32(props.bump.w) & 1u) == 0u);
   return vec4f(air.rgb + air.w * light.rgb, light.w);` : "return light;"}
 }` : ""}
-fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, band: f32) -> vec4f {${reflection.before}
+fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, sharp: bool, band: f32) -> vec4f {${reflection.before}
   var result = vec3f(0);
   var throughput = vec3f(1);
   var origin = start;
@@ -471,7 +506,8 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, band
     var q: ray_query;
     ${reflection.event("pathQueries")}
     ${layers ? `let pathMask = select(select(4u,16u,crossings>=crossingBudget),
-      select(32u,2u,crossings>=crossingBudget),sheets>=layerBudget);` :
+      select(32u,2u,crossings>=crossingBudget),sheets>=layerBudget);
+    let mirrored = select(0u,${mirrorMask}u,sharp && sheets < layerBudget);` :
       "let pathMask = select(4u,16u,crossings>=crossingBudget);"}
     ${layers ? `// A blended sheet does not bend the ray. Advance tMin on the
     // original ray instead of nudging a rounded world position, which
@@ -479,7 +515,7 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, band
     let advance = max(max(1e-5,params.normalBias*0.05),passed*2.3841858e-7);
     let lower = select(begin,min(passed + advance,reach),lastSheet>=0.0);
     lastSheet = -1.0;` : ""}
-    ${traceQuery("q", "pathMask", "reach", "d", candidates, false, layers, "pathMask", layers ? "lower" : "begin", "pixelFrom(start,d) * pixelGrowth(walked + c.t)",
+    ${traceQuery("q", layers ? "pathMask | mirrored" : "pathMask", "reach", "d", candidates, false, layers, "pathMask", layers ? "lower" : "begin", "pixelFrom(start,d) * pixelGrowth(walked + c.t)",
       receivers ? "DRAWN_SIDES" : use === "probes" ? "pathSides" : "")}
     ${queued ? `let next = rayQueryGetCommittedIntersection(&q);
     hit = SurfaceIntersection(next.kind,next.t,next.instance_custom_data,next.geometry_index,next.primitive_index,
@@ -493,7 +529,7 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, band
       inFog = (u32(properties[u32(select(opt.y,-1.0-opt.y,opt.y<0.0))].bump.w) & 1u) == 0u;
     }` : ""}
     let endpoint = origin+d*select(hit.t,reach,hit.kind==0u);
-    let air = mediumSegment(origin+d*${layers ? "passed" : "begin"},endpoint,travelled,${sceneFog ? "inFog" : "false"});
+    let air = mediumSegment(origin+d*${layers ? "passed" : "begin"},endpoint,travelled,${sceneFog ? "inFog" : "false"}${volumes && ",sharp"});
     result += throughput * air.rgb;
     throughput *= air.w;` : ""}
     if (hit.kind == 0u) {
@@ -568,8 +604,10 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, band
     // Rays from all directions read a cell. Spread the gloss over all of them,
     // or it keeps the highlight that one direction happens to see.
     if (stores${physicalFlags & modelLighting ? " && fx.model.x == 0.0" : ""}) {
-      let gloss = glossShare(saturate(f0),clamp(m.roughness,0.02,1.0),clamp(nov,1e-4,1.0));
-      m.base = m.base * (1.0-m.metallic) * (1.0-gloss) + gloss;
+      let energy = glossEnergy(clamp(m.roughness,0.02,1.0),clamp(nov,1e-4,1.0));
+      let clear = glossShare(dielectricBase(m,fx),energy);
+      let metal = glossShare(saturate(m.base),energy);
+      m.base = mix(m.base * (1.0-clear) + clear,metal,saturate(m.metallic));
       m.metallic = 0.0;
       m.specular = 0.0;
       f0 = vec3f(0);
@@ -607,7 +645,7 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, band
         // Rays and a material's own environment bring the light of a lobe too.
         let gloss = finish.localEnv.w == 0.0;
         let continues = step + 1u < segments && !onward && transmission <= 0.0 && coverage >= 1.0;
-        response = evenResponse(m,fx,f0,coatF,nov,transmission,
+        response = evenResponse(m,fx,coatF,nov,transmission,
           vec3f(select(1.0,0.0,onward),
             select(0.0,1.0,gloss && !(continues && m.roughness <= 0.22)),
             select(0.0,1.0,gloss && !(continues && coat.x > 0.0 && coat.y <= 0.22))));
@@ -691,7 +729,7 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, band
     ${continued ? `if (onward) {
       let pair = sobol_pair(params.frame, hash_hp(diffuseSeed ^ step));
       if (standard) {
-        let bounce = indirectSample(m,saturate(f0),-d,pair);
+        let bounce = indirectSample(m,fx,saturate(f0),-d,pair);
         throughput *= bounce.weight * saturate(fx.ao);
         if (dot(ng,bounce.direction) <= 0.0 || all(abs(throughput) < vec3f(0.001))) { break; }
         ${reflected ? reflection.event("reflectedSegments") : ""}
@@ -739,14 +777,18 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, band
   return vec4f(result, firstHit);
 }
 
+// Whether a ray shows a sharp reflection, with the effects that belong in one. A rougher surface shares the light of
+// these rays with its diffuse lobe, which is not to have any from there.
+fn isSharp(mirror: bool, spread: f32) -> bool { return mirror && spread < ${sharpGloss * sharpGloss}; }
+
 // One ordinary path for all non-dispersive hits, even in a scene that
 // contains glass. Split only a specular path that actually crossed a prism.
-fn incoming(start: vec3f, dir: vec3f, segments: u32, specularRay: bool) -> vec4f {
+fn incoming(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, sharp: bool) -> vec4f {
   ${physicalFlags & spectral ? `splitSpectrum = false;
   var rgb = vec4f(0);
   for (var lane = 0u; lane < 3u; lane++) {
     let band = select(0.0,select(-1.0,1.0,lane==2u),lane!=0u);
-    let color = spectralPath(start,dir,segments,specularRay,band);
+    let color = spectralPath(start,dir,segments,specularRay,sharp,band);
     if (lane == 0u) {
       if (!splitSpectrum) { return color; }
       rgb = color;
@@ -759,7 +801,7 @@ fn incoming(start: vec3f, dir: vec3f, segments: u32, specularRay: bool) -> vec4f
       rgb.b = color.b;
     }
   }
-  return rgb;` : "return spectralPath(start,dir,segments,specularRay,0.0);"}
+  return rgb;` : "return spectralPath(start,dir,segments,specularRay,sharp,0.0);"}
 }
 `;
 }

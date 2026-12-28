@@ -8,6 +8,7 @@ import {
   packNormal,
   createReceiver,
   hasCoat,
+  ownGloss,
   packReceiver,
   receiverRoughness,
   reflectionSurface,
@@ -35,17 +36,27 @@ type Entry = {
   release?: () => void;
 };
 
-/** Variants for single materials that are kept while nothing in the picture uses them. */
+/** Variants that are kept for materials without an object in the scene. */
 const IDLE_MATERIALS = 64;
+/** Frames until those are looked for again, as objects can leave the scene. */
+const RECHECK = 60;
 
 // Three invokes these callbacks for every renderer.render/renderObject.
 // The geometry pass is internal: a second call can advance simulation,
 // render a portal recursively, or hand a game's uniforms a normal material.
 // Restore even inherited properties and their exact descriptors on failure.
 export function mutePrepassCallbacks(object: THREE.Object3D) {
-  // A batch notes in one of its own that the list of its draws changes.
-  const proto = (object as THREE.BatchedMesh).isBatchedMesh ? THREE.BatchedMesh.prototype : THREE.Object3D.prototype;
-  if (object.onBeforeRender !== proto.onBeforeRender || object.onAfterRender !== proto.onAfterRender) return mute(object, proto);
+  if (callsBack(object)) return mute(object, prototypeOf(object));
+}
+
+// A batch notes in a callback of its own that the list of its draws changes.
+const prototypeOf = (object: THREE.Object3D) =>
+  (object as THREE.BatchedMesh).isBatchedMesh ? THREE.BatchedMesh.prototype : THREE.Object3D.prototype;
+
+/** Whether the application has a render callback on the object. */
+export function callsBack(object: THREE.Object3D) {
+  const proto = prototypeOf(object);
+  return object.onBeforeRender !== proto.onBeforeRender || object.onAfterRender !== proto.onAfterRender;
 }
 
 function mute(object: THREE.Object3D, proto: THREE.Object3D) {
@@ -133,6 +144,11 @@ export class NormalMaterials {
   readonly pane: boolean;
   constructor(pane = false) { this.pane = pane; }
   private readonly entries = new Map<number | string, Entry>();
+  /** What the materials of one kind write. Three.js builds one shader for all that have the same nodes. */
+  private readonly outputs = new Map<string, THREE.Node>();
+  /** How many entries `end` last left idle, and when it looks at them again. */
+  private idle = IDLE_MATERIALS;
+  private recheck = 0;
   private frame = 0;
   private view = 0;
   private origins = false;
@@ -209,18 +225,15 @@ export class NormalMaterials {
     entry.placed = placed;
     if (entry.origin !== origin) {
       entry.origin = origin;
-      normal.mrtNode =
-        origin || id || delta || (shaded && !this.pane)
-          ? mrt({
-              ...(origin
-                ? { shadowDelta: vec4(vec3(sourceGraph(source, origin) as THREE.Node<"vec3">).sub(positionWorld), 0) }
-                : {}),
-              ...(id ? { shadowDelta: meshletSurface(id, this.scalar, mat.side === THREE.BackSide && !grouped) } : {}),
-              ...(delta ? { vertexDelta: vec4(delta, 1) } : {}),
-              ...(surface ? { reflectionSurface: reflectionSurface(source, apart) } : {}),
-              ...(albedo ? { materialAlbedo: materialAlbedo(source) } : {}),
-            })
-          : null;
+      const outputs = () => mrt({
+        ...(origin && { shadowDelta: vec4(vec3(sourceGraph(source, origin) as THREE.Node<"vec3">).sub(positionWorld), 0) }),
+        ...(id && { shadowDelta: meshletSurface(id, this.scalar, mat.side === THREE.BackSide && !grouped) }),
+        ...(delta && { vertexDelta: vec4(delta, 1) }),
+        ...(surface && { reflectionSurface: reflectionSurface(source, apart) }),
+        ...(albedo && { materialAlbedo: materialAlbedo(source) }),
+      });
+      normal.mrtNode = origin || id || delta || (shaded && ownGloss(source)) ? outputs()
+        : shaded && !this.pane ? this.share("mrt" + flags, outputs) : null;
       normal.needsUpdate = true;
     }
     if (cutout) {
@@ -257,6 +270,12 @@ export class NormalMaterials {
     return normal;
   }
 
+  private share<N extends THREE.Node>(key: string, make: () => N) {
+    let node = this.outputs.get(key) as N | undefined;
+    if (!node) this.outputs.set(key, node = make());
+    return node;
+  }
+
   private create(key: number | string, source: THREE.Material, { flat, grouped, shaded, position, pulled, motion, output, own }: {
     flat: boolean; grouped: boolean; shaded: boolean; output: boolean;
     /** It goes with the source material. */
@@ -279,13 +298,20 @@ export class NormalMaterials {
     normal.lights = false;
     Object.assign(normal, { flatShading: flat });
     const group = grouped ? mat : undefined;
-    const width = uniform(1).onObjectUpdate(({ object }) => {
-      const m = group ?? ((object as THREE.Mesh).material as THREE.MeshStandardMaterial);
-      return this.pane ? receiverRoughness(m) : packReceiver(m, object ?? undefined);
-    });
-    const n = flat ? normalWorldGeometry : negateOnBackSide(normalWorldGeometry);
-    const data = motion ? motion.pack(n, group, pulled?.row) : !this.pane ? vec4(n, width) :
-      shaded ? sharpPixels(source) : vec4(packNormal(n), width, 1);
+    const write = () => {
+      const n = flat ? normalWorldGeometry : negateOnBackSide(normalWorldGeometry);
+      if (motion) return motion.pack(n, group, pulled?.row);
+      if (this.pane && shaded) return sharpPixels(source);
+      const width = uniform(1).onObjectUpdate(({ object }) => {
+        const m = group ?? ((object as THREE.Mesh).material as THREE.MeshStandardMaterial);
+        return this.pane ? receiverRoughness(m) : packReceiver(m, object ?? undefined);
+      });
+      return this.pane ? vec4(packNormal(n), width, 1) : vec4(n, width);
+    };
+    // A group has its own row in the motion data, and a draw of many objects has one for each.
+    const sharp = this.pane && shaded;
+    const data = group || pulled || (sharp && ownGloss(source)) ? write()
+      : this.share(["data", flat, !!motion, sharp, sharp && hasCoat(source)].join(), write);
     if (output) normal.outputNode = data;
     else normal.fragmentNode = data;
     const entry: Entry = { frame: -1, view: -1, version: source.version, material: normal };
@@ -298,19 +324,23 @@ export class NormalMaterials {
     return entry;
   }
 
-  end(retained?: ReadonlySet<THREE.Material>) {
+  /** `inScene` finds the materials of all receivers, in the picture or not. */
+  end(inScene: () => ReadonlySet<THREE.Material> = () => new Set()) {
     this.cachePerFrame = false;
-    const idle: [number | string, Entry][] = [];
+    let idle: [number | string, Entry][] = [];
     for (const item of this.entries) {
       const [key, entry] = item;
-      if ((typeof key === "string" || key >= 48) && this.frame - entry.frame > 1 && !retained?.has(entry.material)) {
-        idle.push(item);
-      }
+      if ((typeof key === "string" || key >= 48) && this.frame - entry.frame > 1) idle.push(item);
     }
     // Whoever left the picture often comes back, and building the material again takes longer than a frame has left.
-    if (idle.length <= IDLE_MATERIALS) return;
-    idle.sort((a, b) => a[1].frame - b[1].frame);
-    for (const [key] of idle.slice(0, idle.length - IDLE_MATERIALS)) this.drop(key);
+    if (idle.length > this.idle || (idle.length > IDLE_MATERIALS && this.frame >= this.recheck)) {
+      this.recheck = this.frame + RECHECK;
+      const materials = inScene(), { length } = idle;
+      idle = idle.filter(([, { source }]) => !source || !materials.has(source)).sort((a, b) => a[1].frame - b[1].frame);
+      const old = idle.slice(0, Math.max(0, idle.length - IDLE_MATERIALS));
+      for (const [key] of old) this.drop(key);
+      this.idle = length - old.length;
+    } else this.idle = Math.max(IDLE_MATERIALS, idle.length);
   }
 
   private drop(key: number | string) {
@@ -323,6 +353,7 @@ export class NormalMaterials {
 
   dispose() {
     for (const key of [...this.entries.keys()]) this.drop(key);
+    this.outputs.clear();
   }
 }
 
@@ -351,6 +382,8 @@ export class SurfaceContext {
     this.version = original.version;
     return this.node = context({
       ...coordinates,
+      // The camera's draw has it too, see depth-seed.ts.
+      invariant: true,
       ...(this.textures && { getTextureBias: this.textures.getTextureBias }),
       ...(aa && {
         // The unlit material writes its guide after getOutput.

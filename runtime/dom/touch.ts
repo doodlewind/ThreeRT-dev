@@ -43,7 +43,7 @@ export function installTouch(host:any, hit:(e:Contact)=>any, captures:Map<number
       clientX:x,clientY:y,screenX:x,screenY:y,pointerId:id,pointerType:e.pointerType||'touch',
       isPrimary:finger.primary,button:phase==='move'?-1:0,buttons:end?0:1,
       movementX:old?x-old.touch.clientX:0,movementY:old?y-old.touch.clientY:0,
-      pressure:end?0:e.pressure??.5,bubbles:true,cancelable:true,view:host
+      pressure:end?0:e.pressure??.5,bubbles:true,cancelable:true,composed:true,view:host
     };
     const contact=Object.assign(new TouchPoint({target,identifier:id,clientX:x,clientY:y,force:p.pressure}),
       {target,identifier:id,clientX:x,clientY:y,force:p.pressure,pageX:x,pageY:y,screenX:x,screenY:y,radiusX:1,radiusY:1,rotationAngle:0});
@@ -60,7 +60,7 @@ export function installTouch(host:any, hit:(e:Contact)=>any, captures:Map<number
     const all=Array.from(fingers.values(),f=>f.touch);
     const name=down?'start':phase==='up'?'end':phase;
     const touch=new TouchEvent('touch'+name,{
-      bubbles:true,cancelable:true,view:host,touches:list(all),changedTouches:list([contact]),
+      bubbles:true,cancelable:true,composed:true,view:host,touches:list(all),changedTouches:list([contact]),
       targetTouches:list(all.filter(pt=>pt.target===target))
     });
     if(!target.dispatchEvent(touch))finger.mouse=false;

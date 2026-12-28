@@ -2,8 +2,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as T from "three/webgpu";
-import { attribute, billboarding, float, instanceIndex, instancedArray, instancedBufferAttribute, positionGeometry, positionLocal, range,
-  screenUV, shapeCircle, spritesheetUV, texture, texture3D, time, uniform, uv, vec2, vec3, vec4,
+import { Fn, attribute, billboarding, float, instanceIndex, instancedArray, instancedBufferAttribute, materialOpacity, modelWorldMatrix, positionGeometry,
+  positionLocal, range, screenUV, shapeCircle, spritesheetUV, texture, texture3D, time, uniform, userData, uv, vec2, vec3, vec4,
   vertexIndex } from "three/tsl";
 import { softParticles } from "three/addons/tsl/utils/SoftParticles.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
@@ -24,19 +24,123 @@ function ok<A extends object>(value:A) {
   return value as Exclude<A,{reason:string}>;
 }
 
-test("VFX inclusion is opt-in. Object selections take precedence over shared materials",()=>{
+test("Object selections of an effect take precedence over shared materials, and a large one needs a selection",()=>{
   const m=new T.SpriteNodeMaterial();
   const a=new T.Sprite(m),b=new T.Sprite(m);
   assert.equal(effectSettings(a,m),undefined);
-  assert.deepEqual(effectSettings(a,m,true),{});
+  assert.deepEqual(effectSettings(a,m,Infinity),{});
   m.userData.threeRTEffect={batch:true};
   a.userData.threeRTEffect=false;
-  assert.equal(effectSettings(a,m,true),undefined);
+  assert.equal(effectSettings(a,m,Infinity),undefined);
   assert.deepEqual(effectSettings(b,m),{batch:true});
   a.userData.threeRTEffect={diameter:.1};
   assert.deepEqual(effectSettings(a,m),{diameter:.1});
   assert.ok(particleDraw(a,m));
   assert.ok(!particleDraw(new T.Mesh(),new T.MeshBasicMaterial()));
+  delete m.userData.threeRTEffect;
+  b.count=5;
+  assert.deepEqual(effectSettings(b,m,5),{});
+  assert.equal(effectSettings(b,m,4),undefined);
+  const cloud=new T.Points(new T.BufferGeometry().setAttribute("position",new T.Float32BufferAttribute(30,3)),new T.PointsMaterial());
+  assert.equal(effectSettings(cloud,cloud.material,9),undefined);
+  cloud.geometry.setDrawRange(0,9);
+  assert.deepEqual(effectSettings(cloud,cloud.material,9),{});
+  cloud.userData.threeRTEffect=true;
+  assert.deepEqual(effectSettings(cloud,cloud.material,1),{});
+});
+
+test("single sprites with a material are one batch, unless their color asks for the sprite", () => {
+  const p = preview(), scene = new T.Scene();
+  const plain = new T.SpriteMaterial(), placed = new T.SpriteNodeMaterial(), own = new T.SpriteNodeMaterial(), matrix = new T.SpriteNodeMaterial();
+  placed.scaleNode = userData("size", "float") as unknown as T.Node<"float">;
+  placed.colorNode = vec3(materialOpacity);
+  let compiled = 0;
+  own.colorNode = Fn(() => {
+    compiled++;
+    return vec3(userData("glow", "float") as unknown as T.Node<"float">);
+  })();
+  matrix.colorNode = modelWorldMatrix.mul(vec4(0)).xyz;
+  const sprite = (m: T.Material) => {
+    const o = new T.Sprite(m as T.SpriteMaterial);
+    o.userData = { size: 1, glow: 1 };
+    scene.add(o);
+    return o;
+  };
+  const all = [plain, placed, plain, placed, plain].map(sprite);
+  const batches = () => [...p.joined()].map(({ sprite, batch }) => [sprite, ok(batch).count]);
+  for (const [i, o] of all.entries()) assert.ok(p.join(o, o.material, i === 4));
+  assert.deepEqual(batches(), [[all[0], 2], [all[4], 1], [all[1], 2]], "the last one is met by other rays");
+  for (const { batch } of p.joined()) ok(batch).block = {} as never;
+  p.end();
+  assert.deepEqual(batches(), []);
+  const lone = [own, matrix].map(sprite);
+  const counts = [0, 1, 2].map(() => {
+    p.begin(scene, new T.PerspectiveCamera(), 0, 800, 480);
+    for (const o of lone) assert.equal(p.join(o, o.material, false), false);
+    p.end();
+    return compiled;
+  });
+  assert.ok(counts[0] && counts[2] === counts[0], "compiled once, not in every frame");
+  // Each is a batch where diagnostics ask for a row of each.
+  p.begin(scene, new T.PerspectiveCamera(), 0, 800, 480);
+  for (const o of all) assert.ok(p.join(o, o.material, false, o));
+  assert.equal(batches().length, 5);
+  const reads = new T.SpriteNodeMaterial();
+  reads.positionNode = screenUV.xyx;
+  const failed = p.join(sprite(reads), reads, false);
+  assert.ok(failed && !Array.isArray(failed) && failed.slot === "positionNode");
+  p.dispose();
+});
+
+test("a sprite is uploaded with what its placement reads of it, and only after a change", () => {
+  const written: Float32Array[] = [];
+  const device = {
+    limits: { maxStorageBufferBindingSize: 1 << 27, maxBufferSize: 1 << 28, maxStorageBuffersPerShaderStage: 8, maxComputeWorkgroupsPerDimension: 65535 },
+    createBuffer: ({ size }: GPUBufferDescriptor) => ({ size, destroy() {} }),
+    createShaderModule: () => ({}),
+    queue: { writeBuffer: (_: GPUBuffer, at: number, data: Float32Array, from: number, length: number) => { written.push(data.slice(from, from + length)); } },
+  } as unknown as GPUDevice;
+  Object.assign(globalThis, { GPUBufferUsage: { STORAGE: 1, COPY_DST: 2, UNIFORM: 4 } });
+  const p = new ParticlePass({} as T.WebGPURenderer, device, () => ({}) as GPUBuffer), camera = new T.PerspectiveCamera();
+  const material = new T.SpriteMaterial({ rotation: 0.5 }), sprites = [0, 1, 2].map(() => new T.Sprite(material));
+  sprites[1].position.set(3, 4, 5);
+  sprites[1].scale.set(2, 3, 1);
+  sprites[1].center.set(0.25, 1);
+  const frame = (seen = sprites) => {
+    p.begin(new T.Scene(), camera, 0, 800, 480);
+    written.length = 0;
+    for (const o of seen) {
+      o.updateMatrixWorld();
+      p.join(o, material, false);
+    }
+    const [{ batch }] = p.joined();
+    ok(batch).block = {} as never;
+    p.end();
+    return [ok(batch).count, written.length];
+  };
+  assert.deepEqual(frame(), [3, 1]);
+  const [rows] = written, own = rows.length / 3 - 12;
+  assert.deepEqual([...rows.subarray(12 + own, 24 + own)], [2, 0, 0, 3, 0, 3, 0, 4, 0, 0, 1, 5], "three rows of its matrix");
+  assert.deepEqual([...rows.subarray(24 + own, 24 + 2 * own)].filter(Boolean).sort(), [0.25, 0.5, 1], "its center and the rotation");
+  assert.deepEqual(frame(), [3, 0]);
+  sprites[2].position.x = 1;
+  assert.deepEqual(frame(), [3, 1]);
+  sprites[0].center.x = 0;
+  assert.deepEqual(frame(), [3, 1]);
+  material.rotation = 1;
+  assert.deepEqual(frame(), [3, 1]);
+  // Each has values of its own next to those of the material.
+  sprites[2].center.set(0, 0.75);
+  assert.deepEqual(frame(), [3, 1]);
+  for (const [i, { center }] of sprites.entries()) {
+    const to = (i + 1) * (12 + own), values = written[0].slice(to - own, to).filter(Boolean).sort();
+    assert.deepEqual([...values], [center.x, center.y, material.rotation].filter(Boolean).sort());
+  }
+  // The rows of the others stay as they are if the last one leaves.
+  assert.deepEqual(frame(sprites.slice(0, 2)), [2, 0]);
+  assert.deepEqual(frame(), [3, 0]);
+  assert.deepEqual(frame(sprites.slice(1)), [2, 1]);
+  p.dispose();
 });
 
 test("coverage and blend mode of a billboard stay independent of ordinary mesh policy",()=>{
@@ -50,7 +154,7 @@ test("coverage and blend mode of a billboard stay independent of ordinary mesh p
   m.alphaToCoverage=false;
   m.blending=T.AdditiveBlending;
   assert.equal(blendLayer(o,m),undefined);
-  assert.equal(blendLayer(o,m,false,true),"additive");
+  assert.equal(blendLayer(o,m,false,Infinity),"additive");
   for (const [mode,result] of [[T.MultiplyBlending,"multiply"],[T.SubtractiveBlending,"subtract"]] as const) {
     m.blending=mode;
     m.premultipliedAlpha=false;
@@ -97,13 +201,16 @@ test("GPU attributes can feed both placement and shading without per-particle ho
   p.dispose();
 });
 
-test("a gather from another invocation and an arbitrary screen-space vertex fail with the input slot",()=>{
+test("a particle has its color from any element of a buffer, its place only from its own, and no screen-space vertex",()=>{
   const m=new T.SpriteNodeMaterial();
   const o=new T.Sprite(m);
-  m.colorNode=instancedArray(8,"vec4").element(instanceIndex.add(1));
+  const other=instancedArray(8,"vec4").element(instanceIndex.add(1));
+  m.colorNode=other;
+  assert.equal(ok(compileParticles(o,m)).program.storage?.length,1);
+  m.positionNode=other.xyz;
   const bad=compileParticles(o,m);
-  assert.ok("reason" in bad && bad.slot==="colorNode" && bad.needs?.some(n=>n.includes("storage")));
-  m.colorNode=null;
+  assert.ok("reason" in bad && bad.slot==="positionNode" && bad.needs?.some(n=>n.includes("storage")));
+  m.colorNode=m.positionNode=null;
   m.vertexNode=vec4(screenUV,0,1);
   assert.deepEqual(compileParticles(o,m),{reason:"effect-input",slot:"vertexNode",needs:[]});
   m.vertexNode=billboarding({horizontalRotation:true});

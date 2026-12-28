@@ -59,6 +59,9 @@ export function inlineText(el:Element):Inline|undefined {
   return result;
 }
 
+/** The numbers of the two that every page has. */
+export const BODY=-1,ROOT=-2;
+
 function tag(run:Inline[number]){return typeof run==='string'?'':run[0];}
 
 export class OverlayChanges {
@@ -67,7 +70,9 @@ export class OverlayChanges {
   // a node lives and never route a stale click to its replacement.
   private nextId=0;
   private nodes?:Map<number,Element>;
-  node(id:number){return this.nodes?.get(id);}
+  node(id:number):Element|undefined{return id===BODY?this.root.ownerDocument.body:id===ROOT?this.root:this.nodes?.get(id);}
+  /** Its number, once the view has it. */
+  id(el:Element){return el===this.root?ROOT:el===this.root.ownerDocument.body?BODY:this.ids.get(el)??0;}
   private owners=new WeakMap<Node,Element>();
   private changes=new Map<Element,Set<string>>();
   private previous=new WeakMap<Element,Map<string,string|null>>();
@@ -121,6 +126,13 @@ export class OverlayChanges {
     const attr=el.getAttributeNode('style');
     if(attr)this.styles.set(el,{attr,value:attr.value});
     else this.styles.delete(el);
+  }
+  /** Whether the view has to hear of something, with what has happened in this very turn. */
+  settle(){
+    // (Linkedom gathers these for its observer, and has no takeRecords().)
+    const records:MutationRecord[]=(this.observer as any).records;
+    if(records.length)this.collect(records.splice(0));
+    return this.dirty;
   }
   get dirty(){if(!this.changes.size)this.pollStyles();return this.full||this.changes.size>0;}
   invalidate(){this.full=true;this.generation++;}

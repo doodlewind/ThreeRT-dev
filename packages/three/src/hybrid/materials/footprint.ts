@@ -1,4 +1,5 @@
 import * as Three from "three/webgpu";
+import { isStorageElement, isStorageMember } from "../../tsl-buffers.ts";
 import { T, type Node } from "../../tsl-compat.ts";
 
 // Raster derivatives have no neighboring invocation at a secondary hit.
@@ -33,6 +34,14 @@ const math = new Set([
   "reciprocal",
 ]);
 const operators = new Set(["+", "-", "*", "/", "%"]);
+
+/** Whether a value is the same all over an instance. */
+function steady(v: Node): boolean {
+  if (v.isConstNode || (v.isUniformNode && !v.isTextureNode) || v === T.time || v === T.instanceIndex) return true;
+  if (v instanceof Three.SplitNode || v instanceof Three.ConvertNode) return steady(v.node);
+  if (v.isOperatorNode) return steady(v.aNode) && steady(v.bNode);
+  return isStorageElement(v) ? steady(v.indexNode) : isStorageMember(v) && steady(v.structNode);
+}
 
 export function surfaceDifferential(
   node: Node,
@@ -80,6 +89,9 @@ export function surfaceDifferential(
       if (!inner) return;
       pair = inner;
     } else if (v.isConstNode || (v.isUniformNode && !v.isTextureNode) || v === T.time || v === T.cameraPosition || v === T.instanceIndex) {
+      pair = [v, v];
+    } else if (isStorageElement(v) || isStorageMember(v)) {
+      if (!steady(v)) return;
       pair = [v, v];
     } else if (v instanceof Three.SplitNode || v instanceof Three.ConvertNode) {
       const a = shifted(v.node);

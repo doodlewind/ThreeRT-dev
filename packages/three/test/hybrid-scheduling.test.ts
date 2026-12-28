@@ -2,8 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
-import { positionLocal, texture, uv, vec3 } from "three/tsl";
-import { DeformationWarmup } from "../src/hybrid/deformation-warmup.ts";
+import { texture, uv } from "three/tsl";
 import { RenderGraph } from "../src/hybrid/graph/graph.ts";
 import { HitQueue, planTiles, rayCapacity, type RayCells } from "../src/hybrid/tracing/hit-queue.ts";
 import { frameBytes, headerBytes, maxBinHits, originValues, rayBytes, shadeWidth, valueBytes } from "../src/hybrid/tracing/hit-queue-wgsl.ts";
@@ -14,122 +13,11 @@ import { type Kernel, Shader } from "../src/hybrid/graph/shader.ts";
 import { compileNodeMaterial } from "../src/tsl.ts";
 
 test("scheduling options accept zero and reject invalid budgets and switches", () => {
-  checkHybridOptions({ materialWarmupMs: 0, materialBinning: true, materialBinBudgetMiB: 0 });
-  for (const key of ["materialWarmupMs", "materialBinBudgetMiB"]) {
-    for (const value of [-1, NaN, Infinity, "4"]) {
-      assert.throws(() => checkHybridOptions({ [key]: value }), new RegExp(key));
-    }
+  checkHybridOptions({ materialBinning: true, materialBinBudgetMiB: 0 });
+  for (const value of [-1, NaN, Infinity, "4" as never]) {
+    assert.throws(() => checkHybridOptions({ materialBinBudgetMiB: value }), /materialBinBudgetMiB/);
   }
   assert.throws(() => checkHybridOptions({ materialBinning: 1 as never }), /materialBinning/);
-});
-
-function warmup(budget = 1000) {
-  const scene = new T.Scene();
-  const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
-  camera.position.z = 3;
-  camera.updateMatrixWorld();
-  const material = new T.MeshBasicNodeMaterial();
-  material.positionNode = positionLocal.add(vec3(0.01));
-  const mesh = new T.Mesh(new T.PlaneGeometry(0.2, 0.2), material);
-  mesh.position.x = 1.2;
-  mesh.geometry.computeBoundingSphere();
-  const visible = new T.Mesh(new T.PlaneGeometry(), new T.MeshBasicMaterial());
-  const normal = new T.MeshBasicNodeMaterial();
-  const buffer = new T.StorageBufferAttribute(4, 3);
-  scene.add(mesh, visible);
-  const work = new DeformationWarmup(budget);
-  const frame = (options: {
-    key?: string;
-    skip?: boolean;
-    storage?: T.StorageBufferAttribute;
-    before?: () => void;
-    build?: () => void;
-  } = {}) => {
-    const stats = emptyStats();
-    const stages: boolean[] = [];
-    let draws = 0;
-    scene.updateMatrixWorld();
-    work.begin(scene, camera, options.key ?? "view");
-    if (!options.skip) work.consider(scene, mesh, options.storage ?? buffer);
-    const retained = work.retained.has(normal);
-    options.before?.();
-    for (const lit of [false, true]) {
-      const draw = work.wrap(scene, camera, () => { draws++; }, lit, stats, (object, source) => {
-        assert.equal(object, mesh);
-        assert.equal(source, material);
-        options.build?.();
-        stages.push(lit);
-        return lit ? material : normal;
-      });
-      // The first view provides the real context. Another draw in that
-      // view must never consume a second stage in the same frame.
-      for (let i = 0; i < 2; i++)
-        draw(visible, scene, camera, visible.geometry, visible.material, null, null!, null!);
-    }
-    work.end();
-    assert.equal(draws, 4);
-    assert.equal(stats.prewarmedStages, stages.length);
-    assert.ok(stages.length <= 1);
-    assert.equal(work.retained.size, 0);
-    return { stage: stages[0], ms: stats.materialWarmupMs, retained };
-  };
-  return { frame, mesh, camera, work, scene, normal, material };
-}
-
-test("a single graph can overrun the warmup budget and charges subsequent frames", t => {
-  const { frame } = warmup(2);
-  let clock = 0;
-  t.mock.method(performance, "now", () => clock);
-  assert.deepEqual(frame({ build: () => { clock += 5; } }), { stage: false, ms: 5, retained: false });
-  for (let i = 0; i < 2; i++) assert.deepEqual(frame(), { stage: undefined, ms: 0, retained: true });
-  assert.equal(frame().stage, true);
-  assert.equal(frame().stage, undefined);
-});
-
-test("staged draws track view, geometry, buffer and node replacement, and drop absent objects", () => {
-  const { frame, mesh, material, work, normal } = warmup();
-  assert.equal(frame().stage, false);
-  assert.equal(frame().stage, true);
-  assert.equal(frame().stage, undefined);
-  material.needsUpdate = true;
-  assert.equal(frame().stage, false);
-  material.positionNode = positionLocal.add(vec3(0.02));
-  assert.equal(frame().stage, false);
-  mesh.geometry = mesh.geometry.clone();
-  assert.equal(frame().stage, false);
-  assert.equal(frame({ storage: new T.StorageBufferAttribute(4, 3) }).stage, false);
-  assert.equal(frame({ key: "other" }).stage, false);
-  assert.equal(frame({ key: "other", skip: true }).retained, false);
-  assert.equal(frame({ key: "other" }).stage, false);
-  assert.equal(frame({ before: () => work.drawn(mesh, normal) }).stage, undefined);
-  assert.equal(frame().stage, undefined);
-  work.clear();
-  assert.equal(frame().stage, false);
-});
-
-test("preparation respects live visibility, layers, render hooks and late edits", () => {
-  const { frame, mesh, camera, scene, material } = warmup();
-  mesh.geometry.boundingSphere = null;
-  assert.equal(frame().stage, undefined);
-  assert.equal(mesh.geometry.boundingSphere, null);
-  mesh.geometry.computeBoundingSphere();
-  mesh.position.x = 0;
-  assert.equal(frame().stage, undefined);
-  mesh.position.x = 1.2;
-  scene.userData.threeRTPrewarm = false;
-  assert.equal(frame().stage, undefined);
-  delete scene.userData.threeRTPrewarm;
-  camera.layers.set(3);
-  assert.equal(frame().stage, undefined);
-  camera.layers.set(0);
-  mesh.onBeforeRender = () => assert.fail("unexpected render hook");
-  assert.equal(frame().stage, undefined);
-  mesh.onBeforeRender = T.Object3D.prototype.onBeforeRender;
-  assert.equal(frame({ before: () => { material.visible = false; } }).stage, undefined);
-  material.visible = true;
-  assert.equal(frame({ before: () => { scene.remove(mesh); } }).stage, undefined);
-  scene.add(mesh);
-  assert.equal(frame().stage, false);
 });
 
 test("map specialization keeps shadow reads separate and shares only identical ORM lookups", () => {

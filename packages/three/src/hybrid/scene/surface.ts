@@ -1,7 +1,8 @@
 import { TriangleTable, type TriangleBlock } from "./triangles.ts";
 import * as THREE from "three/webgpu";
 import type { Resources } from "../graph/graph.ts";
-import { FieldTextures, isField } from "./fields.ts";
+import { FieldTextures } from "./fields.ts";
+import { ownType } from "../../tsl-textures.ts";
 import { ObjectCorners } from "./instance-vertices.ts";
 import { HitTextureArray } from "./textures.ts";
 import { floats, indices, type HitRecords } from "./records.ts";
@@ -15,26 +16,37 @@ function halfPair(uv: UV, i: number) {
 }
 
 const float = new Float32Array(1), bits = new Uint32Array(float.buffer);
-/** How much of the texture a unit of length has where it changes fastest, in quarters of an octave from 2^-16 on: 1..127.
- * Zero is unknown. `q` is its square. (The exponent of a float has no rounding that another packer could do differently.) */
-function densityCode(q: number) {
-  float[0] = q * q * Math.SQRT2;
-  const k = (bits[0] >>> 23) - 63;
-  return k > 0 && k < 128 ? k : 0;
+/** The exponent of a float has no rounding that another packer could do differently. */
+function octaves(q: number) {
+  float[0] = q * Math.SQRT2;
+  return (bits[0] >>> 23) - 63;
+}
+/** How much of the texture a unit of length has, from the squares of that along u and v. The larger one is in quarters of an
+ * octave from 2^-16 on: 1..127, or zero if both are. Above it v for u is in twelfths of an octave, 64 where they are equal. */
+function densityCode(u: number, v: number) {
+  const peak = Math.max(u, v);
+  if (!(peak > 0 && peak < Infinity)) return 0;
+  const k = Math.min(Math.max(octaves(peak * peak), 1), 127);
+  const ratio = Math.min(Math.max(v / u, Math.SQRT1_2 / 1024), Math.SQRT2 * 1024), cube = ratio * ratio * ratio;
+  return k | octaves(cube * cube) << 7;
 }
 
 // 16 bytes per triangle only for textured or UV-driven surfaces: UV0 of the corners as half floats, then the tangent in
-// object space (octahedral, 8 bits each), the density of UV0 along u and v (7 bits each) and bit 30 for mirrored UV islands.
-// The deformation of a posed mesh (deform.ts) and native code (webgpu/src/ray/pack.rs) write the same word.
+// object space (octahedral, 8 bits each), the density of UV0 (14 bits), bit 30 for mirrored UV islands and bit 31 for a mesh
+// with tangents of its own. The deformation of a posed mesh (deform.ts) and native code (webgpu/src/ray/pack.rs) write the
+// same word, apart from the last bit.
 function encodeUV(g: THREE.BufferGeometry, uv: UV, base: UV | undefined, data: Uint32Array, at: number, step: number,
     records?: HitRecords) {
   const p = g.getAttribute("position");
   const index = g.index?.array;
-  const count = index?.length ?? p.count;
+  const count = index?.length ?? p.count, own = g.hasAttribute("tangent") ? 1 << 31 : 0;
   if (records) {
     const position = floats(p), map = floats(uv), first = base ? floats(base) : null, ids = indices(g);
     if (position && map && first !== undefined && ids !== undefined &&
-        records.uv(...position, ...map, first?.[0] ?? null, first?.[1] ?? 0, first?.[2] ?? 0, ids, count, data, at, step)) return;
+        records.uv(...position, ...map, first?.[0] ?? null, first?.[1] ?? 0, first?.[2] ?? 0, ids, count, data, at, step)) {
+      if (own) for (let i = 0; i < count; i += 3, at += step) data[at + 3] |= own;
+      return;
+    }
   }
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
   for (let i = 0; i < count; i += 3) {
@@ -51,7 +63,7 @@ function encodeUV(g: THREE.BufferGeometry, uv: UV, base: UV | undefined, data: U
       const area = nx*nx + ny*ny + nz*nz;
       const s = base.getX(x), t = base.getY(x);
       const s1 = base.getX(y) - s, s2 = base.getX(z) - s, t1 = base.getY(y) - t, t2 = base.getY(z) - t;
-      density = densityCode((G*s1*s1 - 2*F*s1*s2 + E*s2*s2) / area) << 16 | densityCode((G*t1*t1 - 2*F*t1*t2 + E*t2*t2) / area) << 23;
+      density = densityCode((G*s1*s1 - 2*F*s1*s2 + E*s2*s2) / area, (G*t1*t1 - 2*F*t1*t2 + E*t2*t2) / area) << 16;
     }
     b.multiplyScalar(dz).addScaledVector(c, -dy).multiplyScalar(Math.sign(det));
     const length = Math.abs(b.x) + Math.abs(b.y) + Math.abs(b.z) || 1;
@@ -64,7 +76,7 @@ function encodeUV(g: THREE.BufferGeometry, uv: UV, base: UV | undefined, data: U
     data[at++] = base ? halfPair(base, x) : 0;
     data[at++] = base ? halfPair(base, y) : 0;
     data[at++] = base ? halfPair(base, z) : 0;
-    data[at++] = Math.round(127 * (ox + 1)) | Math.round(127 * (oy + 1)) << 8 | density | (det < 0 ? 1 << 30 : 0);
+    data[at++] = Math.round(127 * (ox + 1)) | Math.round(127 * (oy + 1)) << 8 | density | (det < 0 ? 1 << 30 : 0) | own;
     at += step - 4;
   }
 }
@@ -183,11 +195,11 @@ export class HitCorners extends TriangleTable<CornerSlot> {
     const p = g.getAttribute("position"), index = g.index;
     const st = texture ? g.getAttribute("uv") : undefined;
     const rgb = tint && !morphed ? g.getAttribute("color") : undefined;
-    // The tangent follows the normal or bump map. Other maps can still read
-    // UV0, including when UV0 is missing and the only source is UV1..3.
+    // Three.js derives tangents from UV0, whatever channel the map reads. Those of the mesh fit the normal map. A
+    // record without UV0 has no density, so nothing leans there.
     const base = st && st.itemSize >= 2 && st.count >= p.count ? st : undefined;
     const map = texture && tangentChannel >= 1 && tangentChannel <= 3 ? g.getAttribute("uv"+tangentChannel) : undefined;
-    const uv = map && map.itemSize === 2 && map.count >= p.count ? map : base;
+    const uv = map && map.itemSize === 2 && map.count >= p.count && (!base || g.hasAttribute("tangent")) ? map : base;
     const color = rgb && rgb.itemSize >= 3 && rgb.count >= p.count &&
       !(rgb instanceof THREE.InstancedBufferAttribute) && !g.morphAttributes.color?.length ? rgb : undefined;
     // Color targets can start from implicit white. The face compute pass
@@ -264,21 +276,23 @@ export class HitTextures {
   private readonly limit: number;
   private reserved = 0;
   private get samplerLimit() { return this.device.limits.maxSamplersPerShaderStage ?? 16; }
-  private budget(cubes = this.cubes, volumes = this.volumes, reserved = this.reserved) {
+  private get filtersFloats() { return !!this.device.features?.has("float32-filterable"); }
+  private budget(cubes = this.cubes, own = this.own.length, reserved = this.reserved) {
     // Direct textures and fields each use a sampler. Cubes share a single
     // sampler with the overflow bank, independent of their texture count.
-    const textures = this.device.limits.maxSampledTexturesPerShaderStage - 4 - reserved - cubes - volumes;
+    const textures = this.device.limits.maxSampledTexturesPerShaderStage - 4 - reserved - cubes - own;
     if (this.tabled) return textures < 0 ? 0 : this.limit;
-    return Math.max(0, Math.min(this.limit, textures, this.samplerLimit - volumes));
+    return Math.max(0, Math.min(this.limit, textures, this.samplerLimit - own));
   }
-  get volumes() { return this.fields.count; }
-  get volumeLevels(): readonly number[] { return this.fields.levels; }
+  /** Textures with a binding of their own, and the volumes among them. */
+  get own() { return this.fields.fields; }
+  get volumes() { return this.own.filter(({ type }) => type.startsWith("texture_3d")).length; }
   discardFields() { this.fields.begin(); }
   // Reserve any extra sampled views only after accounting for the texture
   // bank. Never evict an existing secondary map to enable a camera guide.
   reserveOrigin() { return this.reserveGuides(1); }
   reserveGuides(extra: number) {
-    const n = this.budget(this.cubes, this.volumes, extra);
+    const n = this.budget(this.cubes, this.own.length, extra);
     if (n < 1 || this.count > n + this.spare) return false;
     this.reserved = extra;
     return true;
@@ -309,7 +323,7 @@ export class HitTextures {
       mipmapFilter: bits & 4 ? "linear" : "nearest",
     });
   }
-  private get directLimit() { return this.samplerLimit - this.volumes - Number(this.cubes > 0); }
+  private get directLimit() { return this.samplerLimit - this.own.length - Number(this.cubes > 0); }
   /** How many layers the array for the rest can have. A table has no rest. */
   private get spare() { return this.tabled ? 0 : Math.max(0, this.bank.limit - 1); }
   get direct() {
@@ -338,11 +352,19 @@ export class HitTextures {
     this.probes.length = this.count = this.skipped = 0;
     this.fields.begin();
   }
-  private filterable(gpu: GPUTexture | undefined, layers: number | "3d"): gpu is GPUTexture {
-    return !!gpu && gpu.sampleCount === 1 && (layers === "3d" ? gpu.dimension === "3d" :
-      gpu.dimension === "2d" && gpu.depthOrArrayLayers === layers) &&
+  /** Whether a texture can have a binding of this type. (One that nothing has drawn into yet is not there.) */
+  private fits(gpu: GPUTexture | undefined, type: string): gpu is GPUTexture {
+    const { sampleCount, dimension, depthOrArrayLayers: layers, usage, format } = gpu ?? {} as Partial<GPUTexture>;
+    return sampleCount === 1 && !!(usage! & GPUTextureUsage.TEXTURE_BINDING) &&
+      dimension === (type.startsWith("texture_3d") ? "3d" : "2d") && (/array|3d/.test(type) || layers === (type.includes("cube") ? 6 : 1)) &&
+      // (Samplers of volumes filter.)
+      (type !== "texture_3d<f32>" || !format!.includes("32float") || this.filtersFloats) &&
+      (type.includes("depth") ? /^depth/ : type.includes("u32") ? /uint$/ : type.includes("i32") ? /sint$/ : /float$|norm(-srgb)?$|^rgb9/).test(format!);
+  }
+  private filterable(gpu: GPUTexture | undefined, layers: number): gpu is GPUTexture {
+    return !!gpu && gpu.sampleCount === 1 && gpu.dimension === "2d" && gpu.depthOrArrayLayers === layers &&
       !!(gpu.usage & GPUTextureUsage.TEXTURE_BINDING) && !unfilterable.test(gpu.format) &&
-      (!gpu.format.includes("32float") || this.device.features.has("float32-filterable"));
+      (!gpu.format.includes("32float") || this.filtersFloats);
   }
   add(t?: THREE.Texture | null) {
     return t ? this.seen.get(t) ?? this.place(t) : 0;
@@ -357,33 +379,34 @@ export class HitTextures {
     // A previously rendered atlas is a regular queue-ordered input. Borrow
     // its resolved view, never initialize a target or sample our own output.
     if ((t as THREE.FramebufferTexture).isFramebufferTexture) return this.skip(t);
+    const current = this.renderer.getRenderTarget?.(), depth = (t as THREE.DepthTexture).isDepthTexture;
+    if (depth && current && (current.depthTexture === t || t.renderTarget === current)) return this.skip(t);
     if (t.isRenderTargetTexture) {
       // CubeRenderTarget in r187 replaces its default texture without
       // populating texture.renderTarget. Check the actual output attachments
       // for feedback even when the reverse link is missing.
-      const current = this.renderer.getRenderTarget?.();
       if (current?.textures.includes(t) || (current && t.renderTarget === current)) return this.skip(t);
       if (!(t as THREE.CubeTexture).isCubeTexture && !t.renderTarget?.textures.includes(t)) return this.skip(t);
     }
-    if (isField(t)) {
-      const remaining = this.budget(this.cubes, this.volumes + 1);
-      const image = t.image as {width?:number;height?:number;depth?:number} | null;
-      if (this.volumes >= 8 || this.volumes + 3 > this.device.limits.maxSamplersPerShaderStage ||
-          remaining < 1 || this.count > remaining + this.spare || t.isRenderTargetTexture ||
-          !image?.width || !image.height || !image.depth) return this.skip(t);
-      this.renderer.initTexture(t);
+    const type = ownType(t, this.filtersFloats);
+    if (type) {
+      const remaining = this.budget(this.cubes, this.own.length + 1);
+      const image = t.image as { width?: number; height?: number; depth?: number } | null;
+      const drawn = t.isRenderTargetTexture || depth;
+      if (this.own.length >= 8 || this.own.length + 3 > this.samplerLimit || remaining < 1 || this.count > remaining + this.spare ||
+          !drawn && !(image?.width && image.height && (image.depth || type.startsWith("texture_2d<")))) return this.skip(t);
+      if (!drawn) this.renderer.initTexture(t);
       const gpu = this.view(t);
-      if (!this.filterable(gpu,"3d")) return this.skip(t);
-      const slot = this.fields.add(this.device,t,gpu);
-      this.seen.set(t,slot);
+      if (!this.fits(gpu, type)) return this.skip(t);
+      const slot = this.fields.add(this.device, t, gpu, type);
+      this.seen.set(t, slot);
       return slot;
     }
     // Negative slots are native cube views. A CubeCamera updates the same
     // resource in the GPU queue. Never upload it again or read it back.
     if ((t as THREE.CubeTexture).isCubeTexture) {
       const remaining = this.budget(this.cubes + 1);
-      if (this.cubes >= 8 || remaining < 1 || this.count > remaining + this.spare ||
-          (t as THREE.DepthTexture).isDepthTexture) return this.skip(t);
+      if (this.cubes >= 8 || remaining < 1 || this.count > remaining + this.spare) return this.skip(t);
       if (!t.isRenderTargetTexture) {
         if (!Array.isArray(t.image) || t.image.length !== 6 || t.image.some(face => !face)) return this.skip(t);
         this.renderer.initTexture(t);
@@ -396,8 +419,7 @@ export class HitTextures {
     }
     const image = t.image as { width?: number; height?: number } | null;
     if (!this.max || this.count >= this.max + this.spare || (!Number.isInteger(t.channel) || t.channel < 0 || t.channel > 3) ||
-        (t as THREE.VideoTexture).isVideoTexture ||
-        (t as THREE.DepthTexture).isDepthTexture || !image?.width || !image?.height) return this.skip(t);
+        (t as THREE.VideoTexture).isVideoTexture || !image?.width || !image?.height) return this.skip(t);
     if (!t.isRenderTargetTexture) this.renderer.initTexture(t);
     const gpu = this.view(t);
     if (!this.filterable(gpu, 1)) return this.skip(t);

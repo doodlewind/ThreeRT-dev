@@ -20,7 +20,7 @@ export function installFullscreen(doc: any, element: any, host: FullscreenHost, 
   let changed: Element | undefined;
   let activation = -Infinity;
   const tell = (type: string, target: Element) =>
-    (target.isConnected && target.ownerDocument === doc ? target : doc).dispatchEvent(new Event(type, { bubbles: true }));
+    (target.isConnected && target.ownerDocument === doc ? target : doc).dispatchEvent(new Event(type, { bubbles: true, composed: true }));
   // Pages expect their promise first, then the window's new size, then the event.
   const later = (target: Element) => setTimeout(() => tell("fullscreenchange", target), 0);
   function refuse(target: Element, message: string) {

@@ -56,10 +56,14 @@ export function inputShape(g: T.BufferGeometry, instances: number, name: string,
 }
 
 /** What a program asks of the mesh that it is on, and the answers. */
-export type MeshTrait = "pose" | "instances";
+export type MeshTrait = "pose" | "instances" | "instanceColor" | "batchColor";
 export type MeshTraits = Partial<Record<MeshTrait, boolean>>;
 export function hasTrait(o: T.Object3D | undefined, trait: MeshTrait) {
   if (trait === "instances") return o instanceof T.InstancedMesh;
+  // To rays the objects of a batch are copies.
+  const batch = (o as { batch?: T.BatchedMesh & { _colorsTexture?: T.Texture | null } } | undefined)?.batch;
+  if (trait === "batchColor") return !!batch?._colorsTexture;
+  if (trait === "instanceColor") return !batch && o instanceof T.InstancedMesh && !!o.instanceColor;
   const morphs = (o as T.Mesh | undefined)?.geometry?.morphAttributes;
   return o instanceof T.SkinnedMesh || !!morphs?.position || !!morphs?.normal;
 }

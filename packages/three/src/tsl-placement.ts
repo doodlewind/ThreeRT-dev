@@ -31,7 +31,11 @@ export type TSLVertex = NonNullable<CompiledNodeMaterial["vertex"]> & {
   };
 };
 
-export type TSLParticle = CompiledParticleFunction & { readonly inputs: { readonly time: boolean } };
+export type TSLParticle = CompiledParticleFunction & {
+  readonly inputs: { readonly time: boolean };
+  /** How many vec4s of the parameters it reads. */
+  readonly slots: number;
+};
 
 type MeshNodes = THREE.Material & { normalNode?: Node; positionNode?: Node; vertexNode?: Node };
 
@@ -487,6 +491,7 @@ export function compileParticle(
     code: body,
     helpers,
     params: paramsOf(builder),
+    slots: builder.hit.slots.length,
     inputs: { time: builder.inputs.time },
     ...(hybrid && { attributes: builder.attributes }),
     rows: count,

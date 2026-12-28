@@ -51,6 +51,8 @@ export type SampledTexture = THREE.Texture & {
   isData3DTexture?: boolean;
   isDepthTexture?: boolean;
   isArrayTexture?: boolean;
+  isDataArrayTexture?: boolean;
+  isCompressedArrayTexture?: boolean;
   isVideoTexture?: boolean;
   isStorageTexture?: boolean;
   isFramebufferTexture?: boolean;
@@ -86,6 +88,9 @@ interface BuilderContract extends THREE.NodeBuilder {
   generateTextureLoad(texture: SampledTexture, property: string, texel: string, level?: string | null, depth?: string, offset?: string): string;
   generateTextureSize(texture: SampledTexture, property: string, level: string): string;
   generateTextureGather(texture: SampledTexture, ...args: string[]): string;
+  generateTextureGrad(texture: SampledTexture, property: string, uv: string, gradients: [string, string], depth?: string, offset?: string, stage?: string): string;
+  generateTextureCompare(texture: SampledTexture, property: string, uv: string, compare: string, depth?: string, offset?: string, stage?: string): string;
+  generateTextureDimension(texture: SampledTexture, property: string, level: string): string;
   isAvailable(name: string): boolean;
   _getTextureBindingTypes(node: { value: SampledTexture }, stage: string): { textureType: string };
   _getBufferBindingTypes(node: Node, type: string, stage: string): { valueType: string; access: string | null };
@@ -148,7 +153,8 @@ export function buildFailure(err: unknown) {
   return `something three.js could not build outside a rasterizer (${message})`;
 }
 
-export const builderRenderer = (hybrid: boolean) => ({
+/** `compares`: whether samplers compare depths. */
+export const builderRenderer = (hybrid: boolean, compares: boolean) => ({
   ...(hybrid && { coordinateSystem: THREE.WebGPUCoordinateSystem }),
   backend: {
     utils: { getTextureSampleData: () => ({ primarySamples: 1 }) },
@@ -157,7 +163,7 @@ export const builderRenderer = (hybrid: boolean) => ({
   },
   debug: { diagnostics: { keywords: false } },
   hasFeature: () => false,
-  hasCompatibility: () => false,
+  hasCompatibility: () => compares,
   getRenderTarget: () => null,
   getCanvasTarget() {
     throw new RasterInput("the current viewport texture (screen space)");

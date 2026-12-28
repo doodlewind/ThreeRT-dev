@@ -2,7 +2,7 @@
 // types, tangent normals and BSDF math come from the native GPU library.
 import * as THREE from "three/webgpu";
 import { SkyMap } from "../lights/environment.ts";
-import { compileNodeMaterial, type TSLMaterial } from "../../tsl.ts";
+import { compileNodeMaterial, LATE_DISCARD, type TSLMaterial } from "../../tsl.ts";
 import { directLighting, hitModel, modelMap, modelMapNames, modelProperties, type HitModel } from "../materials/models.ts";
 import type { NodeMaterialFrame } from "../../types.ts";
 import { reflectionWGSL } from "./reflections.ts";
@@ -11,7 +11,7 @@ import { pathsWGSL, shadeWGSL, tablesWGSL, type PathLayout } from "./paths.ts";
 import type { PathUse } from "../view/program.ts";
 import type { Decal } from "../scene/decals.ts";
 import { customBlendCode } from "../scene/blend.ts";
-import { coverageWGSL } from "../materials/alpha.ts";
+import { coverageWGSL, type ShadowTint } from "../materials/alpha.ts";
 import { transmits, nodeCoverage, cutout as hasCutout, type BlendLayer } from "../scene/sections.ts";
 import { problem, type HybridDraw, type HybridInspector, type HybridIssue } from "../materials/diagnostics.ts";
 import { physicalCoordinates, physicalMaps, physicalProperties, propertyFloats, spectral, storeVec4 } from "../materials/physical.ts";
@@ -89,7 +89,8 @@ const surfaceMaps = [
 function mapChannels(m: Surface) {
   let mask = 0;
   for (const slot of surfaceMaps) {
-    const channel = m[slot]?.channel;
+    // (A bump map reads the first one, whatever it says.)
+    const channel = slot === "bumpMap" ? 0 : m[slot]?.channel;
     if (channel && channel < 4) mask |= 1 << channel;
   }
   const specular = (m as unknown as THREE.MeshPhongMaterial).specularMap;
@@ -98,12 +99,17 @@ function mapChannels(m: Surface) {
 }
 
 // A secondary ray may estimate a surface footprint for shading. The same
-// estimate cannot safely decide whether a ray passes through a cutout.
+// estimate cannot safely decide whether a ray passes through a cutout,
+// which only gets the levels of its textures from it, like in the view.
+/** The buffers that a program reads now. An application can put another one into a node or a geometry. */
+const buffersOf = (fn: TSLMaterial, geometry: THREE.BufferGeometry) => (fn.storage ?? []).map(({ node, attribute }) =>
+  (attribute ? geometry.getAttribute(attribute) : node.value) as THREE.BufferAttribute);
+
 function hitOptions(m:Surface, visibilityOnly:boolean) {
   const opaque = !hasCutout(m) && !m.transparent && !m.maskNode && !m.maskShadowNode &&
     !m.opacityNode && !m.alphaToCoverage && m.blending !== THREE.CustomBlending;
   return {extraParameters:true, extraResources:true,
-    surfaceFootprint:opaque || (!visibilityOnly && m.opacityNode ? "rgb" as const : false)};
+    surfaceFootprint:opaque || (!visibilityOnly && (m.opacityNode ? "rgb" as const : "levels" as const))};
 }
 
 export function missingCoverage(fn?:TSLMaterial) {
@@ -146,6 +152,8 @@ export class BounceMaterials {
   private customBlending = false;
   /** The colours of a batch count as opacity too. Without one, the shaders are as if there were none. */
   fades = false;
+  /** Objects with one section can have a record each (`addRuns`). */
+  runs = false;
   private readonly seen = new Map<object,MaterialInfo>();
   /** For rays that shade what they hit. */
   private readonly lightLists?: LightLists;
@@ -169,6 +177,11 @@ export class BounceMaterials {
   solidCandidates = false;
   layers = false;
   tintedShadows = false;
+  /** Shadows have a color where Three gives them one. */
+  get shadowTint(): ShadowTint {
+    if (!this.tintedShadows) return "none";
+    return (this.frame.renderer as THREE.WebGPURenderer).shadowMap.transmitted ? "color" : "gray";
+  }
   /** The rays read the environment even though they shade nothing (lighting/occlusion.ts). */
   sky = false;
   decals = false;
@@ -184,6 +197,8 @@ export class BounceMaterials {
   private nextRecord = 0;
   private readonly storage: THREE.BufferAttribute[] = [];
   private readonly bindings: GPUBuffer[] = [];
+  /** How many buffers of materials all shaders can have next to at most eight tables here and three of the passes. */
+  private readonly buffers: number;
   private nextProperty = 0;
   private readonly frame: NodeMaterialFrame;
   private readonly reflection: ReturnType<typeof reflectionWGSL>;
@@ -195,6 +210,8 @@ export class BounceMaterials {
   /** The same with the shading of what it hits. Shadows and occlusion alone have none. */
   paths?: (use: PathUse, queued?: boolean) => string;
   shaderKey = "";
+  /** Rays that miss everything meet an environment. */
+  seesSky = false;
   // Rays read the radiance cache and fill it.
   sharesRadiance = false;
   private program = "";
@@ -224,6 +241,7 @@ export class BounceMaterials {
     }
     this.renderer = renderer;
     this.float32Filterable = device.features?.has("float32-filterable");
+    this.buffers = Math.max(4, device.limits.maxStorageBuffersPerShaderStage - 11);
     this.functions = new SurfacePrograms(previous?.functions);
     this.visibilityOnly = previous?.visibilityOnly ?? visibilityOnly;
     this.lightWriter = previous?.lightWriter ?? new LightWriter();
@@ -262,7 +280,7 @@ export class BounceMaterials {
     this.coverageSlots.clear();
     this.coveragePrograms.clear();
     this.discards.clear();
-    this.solidCoverage = this.spatialCoverage = this.customBlending = this.fades = false;
+    this.solidCoverage = this.spatialCoverage = this.customBlending = this.fades = this.runs = false;
     this.volumeSlots.clear();
     this.volumeRows = 0;
     this.seen.clear();
@@ -277,13 +295,14 @@ export class BounceMaterials {
     } else params.environment = !this.visibilityOnly && env && ((env as THREE.CubeTexture).isCubeTexture ||
       env.mapping === THREE.EquirectangularReflectionMapping ||
       env.mapping === THREE.EquirectangularRefractionMapping) ? this.textures.add(env) : 0;
+    this.seesSky = params.environment !== 0;
     params.environmentIntensity = scene.environmentIntensity;
     params.time = time;
     const { elements } = this.rotation.makeRotationFromEuler(scene.environmentRotation).transpose();
     for (let i = 0; i < 12; i++) params.environmentRotation[i] = elements[i];
   }
 
-  volume(o: THREE.Mesh, m: THREE.VolumeNodeMaterial, params: ViewParams, row?: HybridDraw) {
+  volume(o: THREE.Mesh, m: THREE.VolumeNodeMaterial, params: ViewParams, mirrored: boolean, row?: HybridDraw) {
     const bad = (needs: string) => {
       this.media.skipped++;
       if (row) {
@@ -336,7 +355,7 @@ export class BounceMaterials {
     const index = this.nextProperty++;
     this.volumeRows++;
     this.materials.set(index,props);
-    this.media.addProgram(inverse,params,index,slot,Math.min(64,steps)*(shape.sphere ? 1 : -1));
+    this.media.addProgram(inverse,params,index,slot,Math.min(64,steps)*(shape.sphere ? 1 : -1),mirrored);
     this.partial++;
     if (row) {
       row.role = "volume";
@@ -416,6 +435,7 @@ export class BounceMaterials {
       const fn = particles.plan.program;
       if (!fn.hybridSurface || this.functions.refused.has(fn.name)) return "effect-input";
       if (fn.textures.some(t => !this.textures.add(t))) return "alpha-map";
+      if (buffersOf(fn, geometry).some(b => this.words(b) < 0)) return "effect-input";
     } else if (nodeCoverage(m) || discards) {
       const fn = (program ?? this.compileMaterial(m,geometry,count,object)).fn;
       if (!fn) return "custom-alpha";
@@ -424,6 +444,7 @@ export class BounceMaterials {
       if (!this.coveragePrograms.has(fn)) {
         if (missingCoverage(fn)) return "custom-alpha";
         if (fn.textures.some(t => !this.textures.add(t))) return "alpha-map";
+        if (buffersOf(fn, geometry).some(b => this.words(b) < 0)) return "custom-alpha";
         this.coveragePrograms.add(fn);
       }
     }
@@ -446,6 +467,14 @@ export class BounceMaterials {
       entry.failure = error;
     }
     return entry;
+  }
+
+  /** Whether a slot of a material beside those of its coverage may leave out pixels. What an `outputNode` does is only
+   * known if a hit can run it. */
+  discardsLate(mat: Surface) {
+    const programs = this.cache.get(mat)?.entries ?? [];
+    return programs.some(({ result }) => result?.dropped.some(d => d.needs.includes(LATE_DISCARD))) ||
+      (!!mat.outputNode && !programs.some(({ result }) => result?.used.includes("outputNode")));
   }
 
   private findProgram(mat: Surface, geometry: THREE.BufferGeometry, count: number, object?: THREE.Object3D) {
@@ -505,20 +534,21 @@ export class BounceMaterials {
 
   // The common layout is unchanged. Only a surface with additional
   // textures or storage nodes needs a row of indirect resource IDs.
-  private resources(props:Float32Array, maps:number[], buffers:THREE.BufferAttribute[] = []) {
+  private resources(props:Float32Array, maps:number[], buffers:number[]) {
     if (maps.length<=8 && !buffers.length) return props.set(maps,32);
     props.set(maps.slice(0,8),32);
     const extra=this.overflow;
     extra.fill(0,0,32);
     extra.set(maps.slice(8));
-    for (let k=0;k<buffers.length;k++) {
-      const source=buffers[k]!;
-      let id=this.storage.indexOf(source);
-      if (id<0) id=this.storage.push(source)-1;
-      extra[8+k]=id;
-    }
+    extra.set(buffers,8);
     props[103]=this.nextProperty;
     this.materials.set(this.nextProperty++,extra);
+  }
+
+  /** The number of a buffer in the shaders, or -1 if there is no room for another. */
+  private words(source: THREE.BufferAttribute) {
+    const id=this.storage.indexOf(source);
+    return id>=0 || this.storage.length>=this.buffers ? id : this.storage.push(source)-1;
   }
 
   private allocInfo(entry: Program, uvMask: number) {
@@ -541,7 +571,6 @@ export class BounceMaterials {
     record.values = values;
     record.info = info;
     record.normal = record.copies = record.extra = record.attr = undefined;
-    record.shadowReceiver = false;
     return record;
   }
 
@@ -553,20 +582,22 @@ export class BounceMaterials {
     this.frame.material = mat;
     this.frame.object = particles?.plan.object ?? object;
     try {
+      const buffers = buffersOf(fn, geometry), words = buffers.map(b => this.words(b));
       const maps = fn.textures.map(t => this.textures.add(t));
-      const mask = maps.reduce((bits, slot, i) => slot ? bits : bits | (1 << i), 0);
+      const mask = [...maps, ...words.map(id => id + 1)].reduce((bits, slot, i) => slot ? bits : bits | (1 << i), 0);
       if (mask) {
-        // A temporarily missing probe or a full texture table should only
-        // drop slots using that texture. Retry the full program next frame.
+        // A temporarily missing probe, a full texture table or too many
+        // buffers should only drop slots using them. Retry the full program next frame.
         if (entry.reduced?.mask !== mask) {
-          const unavailable = new Set(fn.textures.filter((_, i) => !maps[i]));
-          entry.reduced = { mask, fn: compileNodeMaterial(mat, { hybrid: { unavailable, float32Filterable: this.float32Filterable, ...hitOptions(mat,this.visibilityOnly), attribute: resolver(geometry,drawInstances(object),entry.reads), mesh: trait => hasTrait(object, trait) } }) }
+          const unavailable = new Set([...fn.textures.filter((_, i) => !maps[i]), ...buffers.filter((_, i) => words[i]! < 0)]);
+          const context = particles?.plan.context ?? { hybrid: { float32Filterable: this.float32Filterable, ...hitOptions(mat,this.visibilityOnly), attribute: resolver(geometry,drawInstances(object),entry.reads), mesh: trait => hasTrait(object, trait) } };
+          entry.reduced = { mask, fn: compileNodeMaterial(mat, { ...context, hybrid: { ...context.hybrid, unavailable } }) };
         }
         fn = entry.reduced.fn.hybridSurface && !this.functions.refused.has(entry.reduced.fn.name) ? entry.reduced.fn : undefined;
       }
       if (fn) {
         this.parameters(props,fn.params(this.frame));
-        this.resources(props,mask ? fn.textures.map(t => this.textures.add(t)) : maps,fn.storage);
+        this.resources(props,mask ? fn.textures.map(t => this.textures.add(t)) : maps,mask ? buffersOf(fn, geometry).map(b => this.words(b)) : words);
       }
       return fn;
     } catch (error) {
@@ -678,9 +709,10 @@ export class BounceMaterials {
         row[12] = -Math.max(0,this.textures.add(mat.map));
       }
     }
+    if (fn?.ownColor) row.fill(1, unlit ? 4 : 0, unlit ? 7 : 3);
     if (customBlend !== undefined) row[18] = customBlend;
     row[23] = spatial;
-    if (fn && (coverage || particles)) row[23] |= 1;
+    if (fn && (coverage || particles || (fn.ownColor && (mat.transparent || customBlend !== undefined)))) row[23] |= 1;
     if (fn?.used.includes("maskShadowNode")) row[23] |= 8;
     if (fn?.used.includes("castShadowNode")) {
       row[23] |= 32;
@@ -742,8 +774,9 @@ export class BounceMaterials {
     const mat = material as Surface;
     const decal = section?.decal, layer = section?.layer;
     const info = this.material(mat, geometry, object, particles, section?.program);
-    const tangentChannel = (mat.normalMap ?? mat.bumpMap ?? mat.clearcoatNormalMap ?? mat.anisotropyMap)?.channel;
+    const tangentChannel = (mat.normalMap ?? mat.clearcoatNormalMap ?? mat.anisotropyMap)?.channel;
     const { values, uv, uvMask, fn } = info, record = this.allocRecord(info);
+    record.shadowReceiver = object.receiveShadow;
     if (particles) {
       this.particles = true;
       const normal = this.normals.particles(geometry,particles.count*particles.stride);
@@ -782,7 +815,6 @@ export class BounceMaterials {
       if (!layer) this.solidCoverage = true;
     }
     const tint = material.vertexColors || values[11] < 0 || values[11] > 1;
-    record.shadowReceiver = info.model === "shadow" && object.receiveShadow;
     if (!this.visibilityOnly || clipped || mat.wireframe) record.normal = this.normals.add(geometry,copies);
     if (uv || tint || mat.wireframe) record.attr = this.corners.add(corners, uv, tint, tangentChannel, !!mat.wireframe,copies,colorMorph && material.vertexColors);
     return record;
@@ -906,6 +938,17 @@ export class BounceMaterials {
     this.rows.set(slot, this.pointer);
   }
 
+  /** After `startGroup`, for sections with triangles of several records: `runs` has for each section the number of its first
+   * record and how many triangles a record has. The records follow. */
+  addRuns(runs: Uint32Array) {
+    const first = this.parts + runs.length / 2;
+    for (let i = 0; i < runs.length; i += 2) {
+      this.pointer[8] = -1 - first - runs[i];
+      this.pointer[9] = runs[i + 1];
+      this.groups.set(this.parts++, this.pointer);
+    }
+  }
+
   /** Where the next record of a group goes. */
   get groupRow() { return this.parts; }
 
@@ -1020,7 +1063,7 @@ export class BounceMaterials {
     const { textures, corners, attributes } = this;
     // Texture allocation also runs when probing a node that can still fail.
     // An inferred pipeline layout only binds 3D views for reachable programs.
-    if (textures.volumes && !this.functions.usesFields(this.visibilityOnly ? this.coverageSlots : undefined)) {
+    if (textures.own.length && !this.functions.usesFields(this.visibilityOnly ? this.coverageSlots : undefined)) {
       textures.discardFields();
     }
     const mediumLayout = Math.min(2,this.media.count);
@@ -1030,7 +1073,7 @@ export class BounceMaterials {
       // With the radiance cache most rays need no shading, and the others would hold them up. Without it every hit is
       // shaded, which only pays off apart if the materials have programs.
       this.materialBinning = chooseBinning(this.sharesRadiance || this.functions.size > 0);
-    let layout = `${this.lightWriter.finiteLightSpecular},${this.materialBinning},${diffuseBounces},${reflected},${this.sharesRadiance},${textures.bindings},${!!textures.packed},${textures.cubes},${textures.volumeLevels.join("/")},${!!corners.bytes},${groups},${this.candidates},${this.decals},${this.layers},${this.tintedShadows},${this.physicalFlags},${this.mapFlags},${!!attributes.bytes},${this.channels},${this.particles},${this.soft},${this.soft && this.solidCandidates},${this.media.fog},${mediumLayout},vol`;
+    let layout = `${this.lightWriter.finiteLightSpecular},${this.materialBinning},${diffuseBounces},${reflected},${this.sharesRadiance},${textures.bindings},${!!textures.packed},${textures.cubes},${textures.own.map(({ type, levels }) => type === "texture_3d<f32>" ? levels : type + levels).join("/")},${!!corners.bytes},${groups && this.runs ? "runs" : groups},${this.candidates},${this.decals},${this.layers},${this.tintedShadows},${this.physicalFlags},${this.mapFlags},${!!attributes.bytes},${this.channels},${this.particles},${this.soft},${this.soft && this.solidCandidates},${this.media.fog},${mediumLayout},vol`;
     if (this.volumeSlots.size === 1) {
       for (const s of this.volumeSlots) layout += "," + s;
     } else if (this.volumeSlots.size > 1) {
@@ -1059,11 +1102,11 @@ export class BounceMaterials {
     this.dispatch = new SurfaceDispatch(layout, this.functions, this.coverageSlots);
     const { functions, physicalFlags } = this;
     // Programs ask by themselves what a pixel covers of uv1 to uv3. (Some may belong to meshes out of view.)
-    const sides = this.channels || Array.from(functions.programs).some(fn =>
-      [fn.code, fn.helpers, fn.afterLighting].some(text => text?.includes("attributePixel(")));
-    const tables = tablesWGSL(textures.bindings, !!textures.packed, textures.cubes, textures.volumeLevels, !!corners.bytes, groups, !!attributes.bytes, this.channels, sides, this.fades);
+    const code = Array.from(functions.programs).flatMap(fn => [fn.code, fn.helpers, fn.afterLighting, fn.directLighting]).join("\n");
+    const sides = this.channels || code.includes("attributePixel("), tints = /\brayTint\b/.test(code);
+    const tables = tablesWGSL(code, textures.bindings, !!textures.packed, textures.cubes, textures.own, !!corners.bytes, groups && this.runs ? "runs" : groups, !!attributes.bytes, this.channels, sides, this.fades);
     const inputs = (programs: { helpers: string }[]) => storageWGSL(this.storage.length) + inputsWGSL(
-      programs.map(fn => fn.helpers).join("\n"), !!corners.bytes, physicalFlags, !!attributes.bytes, this.particles, this.mapFlags, this.fades, this.channels, sides);
+      programs.map(fn => fn.helpers).join("\n"), !!corners.bytes, physicalFlags, !!attributes.bytes, this.particles, this.mapFlags, this.fades, this.channels, sides, tints);
     const masked = Array.from(functions.programs).filter(fn => this.coverageSlots.has(fn.slot));
     const custom = this.coverageSlots.size > 0;
     // Tinted shadows consume RGB too. The visibility-only entry has no

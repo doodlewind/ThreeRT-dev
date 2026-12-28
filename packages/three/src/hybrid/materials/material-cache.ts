@@ -3,9 +3,20 @@
 // alone misses in-place edits. A WGSL hash misses the bindings captured by
 // the compiled program. Only reuse expressions with known, explicit inputs.
 import * as T from "three/webgpu";
-import { instanceIndex, normalView, normalWorld, positionViewDirection, positionWorld, time } from "three/tsl";
+import {
+  batchColor,
+  batchIndirectIndex,
+  instanceColor,
+  instanceIndex,
+  normalView,
+  normalWorld,
+  positionViewDirection,
+  positionWorld,
+  time,
+} from "three/tsl";
 import type { Surface } from "../scene/sections.ts";
 import type { Node } from "../../tsl-compat.ts";
+import type { SurfaceFootprint } from "../../types.ts";
 import { inactiveScatterSlot } from "../../tsl.ts";
 import { customLighting } from "./models.ts";
 
@@ -28,7 +39,17 @@ const maps = new Set([T.Texture, T.DataTexture, T.CanvasTexture].map(type => typ
 
 // hitInputs substitutes these exact Three singletons with ray inputs.
 // Their raster implementations can contain functions or update callbacks.
-const rayInputs = new Set<Node>([positionWorld, normalWorld, normalView, positionViewDirection, time, instanceIndex]);
+const rayInputs = new Set<Node>([
+  positionWorld,
+  normalWorld,
+  normalView,
+  positionViewDirection,
+  time,
+  instanceIndex,
+  instanceColor,
+  batchColor,
+  batchIndirectIndex,
+]);
 
 // Receiving shadows and writing extra attachments belong to the camera.
 // Light lists are evaluated separately for every draw. For plain NodeMaterial
@@ -48,7 +69,7 @@ const dynamic: Revision = { nodes: true };
 
 // Inspect the material only on a cache miss or version change. Most draws
 // don't need a node compiler. An unknown graph always takes the full path.
-export function surfaceRevision(material: Surface, footprint: boolean | "rgb"): Revision {
+export function surfaceRevision(material: Surface, footprint: SurfaceFootprint): Revision {
   if (!material.isNodeMaterial) return plain;
   if (customLighting(material)) return dynamic;
   const fields = material as unknown as Record<string, Node>;
@@ -77,7 +98,7 @@ export function surfaceRevision(material: Surface, footprint: boolean | "rgb"): 
 }
 
 // Keep exact values and references local to the material's weak cache entry.
-function snapshot(material: Surface, footprint: boolean | "rgb") {
+function snapshot(material: Surface, footprint: SurfaceFootprint) {
   const proto = Object.getPrototypeOf(material);
   if (
     !materials.has(proto) ||

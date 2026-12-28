@@ -22,8 +22,10 @@ interface NativeNet {
   wsBuffered(id: number): number;
   utf8Decode(b: ArrayBuffer | ArrayBufferView): string;
   utf8Encode(s: string): Uint8Array;
+  /** Whether the system has taken the text. */
   clipboardWrite(s: string): boolean;
-  clipboardRead(): string;
+  /** Null where it could not be read; absent where the host does not let its pages. */
+  clipboardRead?(): string | null;
 }
 
 const native = __native.net as NativeNet;

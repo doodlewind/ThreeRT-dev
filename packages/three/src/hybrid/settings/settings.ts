@@ -4,7 +4,7 @@ import { qualityNames } from "./quality.ts";
 
 export const hybridChoices = {
   quality: qualityNames,
-  effects: ["marked", "world"],
+  effects: ["marked", "reflections", "world"],
   raySampling: ["sobol", "adaptive"],
   reflectionMode: ["hardware", "screen-first", "hit-reuse"],
   upscaler: ["auto", "off", "temporal", "fsr", "dlss", "metalfx"],
@@ -20,7 +20,7 @@ const integers = {
 
 const switches = [
   "shadows", "ambientOcclusion", "reflections", "globalIllumination",
-  "prewarm", "nearLights",
+  "nearLights",
 ] as const;
 const grids = ["rayScale", "shadowRayScale", "diffuseRayScale", "reflectionRayScale"] as const;
 

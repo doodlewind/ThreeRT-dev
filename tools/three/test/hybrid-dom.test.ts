@@ -396,12 +396,12 @@ test("an idle page can add controls after the first draw, patch them and resync 
   sys.hudEvent({ type: "pointer", node, event: "click", init: { clientX: 34, clientY: 34 } });
   assert.deepEqual(events, ["span", "window"]);
   await Promise.resolve();
-  sys.hudFlush(150, false);
+  assert.equal(sys.hudFlush(150, false), undefined);
   button.firstChild.textContent = "second";
   await Promise.resolve();
   const patch = sys.hudFlush(200, false);
   assert.equal(patch.body, undefined);
-  assert.equal(patch.patches[0].text, "second");
+  assert.equal(JSON.stringify(patch.patches[0].inline), '[["span",null,"second"]]');
   assert.equal(sys.hudFlush(300, false), undefined);
   const again = sys.hudFlush(400, true);
   assert.match(again.body, /second/);

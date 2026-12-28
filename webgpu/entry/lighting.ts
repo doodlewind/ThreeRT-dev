@@ -20,7 +20,6 @@ declare const __THREERT_HYBRID_OPTIONS__: RayTracingOptions;
 declare const __native: { sys: NativeFlags };
 
 const defaults = typeof __THREERT_HYBRID_OPTIONS__ === "undefined" ? {} : __THREERT_HYBRID_OPTIONS__;
-export const prewarm = !!defaults.prewarm;
 
 export function resolveLighting(sys: NativeFlags, build: RayTracingOptions, scene?: SceneDefaults): HybridOptions {
   const request = { ...build };

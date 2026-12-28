@@ -100,6 +100,25 @@ test("a read has its offset in texels of the level that it reads", () => {
   assert.match(field.code, /sampleField\([^;]*vec3f\(vec3<i32>\( 1, 0, 0 \)\) \/ vec3f\(fieldSize\(/);
 });
 
+test("a cutout gets the levels of its textures, and no derivatives", () => {
+  const programOf = (slots: Record<string, unknown>, visibilityOnly = false) => {
+    const hits = new BounceMaterials({} as T.WebGPURenderer, { limits: { maxTextureArrayLayers: 256 } } as GPUDevice,
+      () => assert.fail("unexpected upload"), "hardware", false, visibilityOnly);
+    return hits.compileMaterial(Object.assign(new T.MeshBasicNodeMaterial(), slots) as never, geometry, 1, meshes.plain).fn!;
+  };
+  const read = texture(image, uv()), level = /msample_grad\([^;]*uvPixel\[0\]/g;
+  for (const slots of [{ alphaTest: 0.5 }, { transparent: true }, { blending: T.CustomBlending }]) {
+    const { code, dropped } = programOf({ ...slots, colorNode: read });
+    assert.match(code, level);
+    assert.deepEqual(dropped, []);
+    // Its own opacity as well.
+    assert.equal(programOf({ ...slots, colorNode: read.rgb, opacityNode: texture(image, uv().mul(2)).a }).code.match(level)?.length, 2);
+    // Rays that only ask what is in the way have no pixel.
+    assert.doesNotMatch(programOf({ ...slots, colorNode: read }, true).code, level);
+    assert.equal(programOf({ ...slots, colorNode: TSL.fwidth(uv().x) }), undefined);
+  }
+});
+
 test("gradients say which level a read has, and a bias comes on top of the surface's own", () => {
   const read = texture(image, uv());
   const given = compile({ colorNode: read.grad(vec2(0.5, 0), vec2(0, 0.25)).rgb });

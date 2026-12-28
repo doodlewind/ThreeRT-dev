@@ -4,6 +4,7 @@
 //! host's: the Android, iOS and Windows clients answer requests in their shells, under their own rules, and feed the
 //! results into the same handler, `handler(kind, id, ...)`.
 
+#[cfg_attr(not(feature = "transport"), allow(dead_code))]
 mod clipboard;
 #[cfg(feature = "transport")]
 mod transport;
@@ -160,5 +161,7 @@ pub fn install(c: Ctx, native: Value) {
         let s = utf8(c, arg(a, 0, c));
         Ok(c.bool(clipboard::write(&s)))
     }));
-    def("clipboardRead", c.function(|c, _, _| Ok(c.str(&clipboard::read()))));
+    // A client runs the pages of others: they are not told what the user has copied elsewhere.
+    #[cfg(feature = "transport")]
+    def("clipboardRead", c.function(|c, _, _| Ok(clipboard::read().map_or(c.null(), |s| c.str(&s)))));
 }

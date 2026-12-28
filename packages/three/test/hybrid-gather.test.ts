@@ -2,7 +2,7 @@ import { surfaceLayout } from "../src/hybrid/view/gbuffer.ts";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import * as T from "three/webgpu";
-import { batchIndirectIndex, float, positionLocal, uniform } from "three/tsl";
+import { batchColor, batchIndirectIndex, float, positionLocal, uniform } from "three/tsl";
 import { RayUpdates } from "../../../webgpu/js/ray-updates.ts";
 import { BounceMaterials } from "../src/hybrid/tracing/bounce.ts";
 import { DeformationPass } from "../src/hybrid/scene/deform.ts";
@@ -107,7 +107,7 @@ function fixture(gpu?: GPUDevice) {
     traceReflections: true,
     materialGuides: false,
     fixedLights: 3,
-    worldEffects: true,
+    effects: "world" as const,
     bounce: true,
     occlusion: true,
   };
@@ -193,7 +193,7 @@ test("retained scalar draws follow visibility, parents, layers, buffer replaceme
   assert.equal(motion.moving, 0);
   mesh.layers.set(2);
   assert.equal(frame().instances, 0);
-  assert.equal(draws.receives(mesh, mesh.material), false);
+  assert.equal(draws.camera.receives(mesh, mesh.material), false);
   camera.layers.enable(2);
   assert.equal(frame().reusedInstances, 0);
   assert.equal(frame().reusedInstances, 1);
@@ -323,7 +323,7 @@ test("group changes invalidate the slot and each material retains its own histor
   b.visible = false;
   assert.equal(frame().reusedInstances, 0);
   assert.deepEqual([...submitted[0][10]!], [0, 3, 0]);
-  assert.equal(draws.receives(mesh, b), false);
+  assert.equal(draws.camera.receives(mesh, b), false);
   b.visible = true;
   assert.equal(frame().reusedInstances, 0);
   assert.equal(frame().reusedInstances, 1);
@@ -647,19 +647,19 @@ test("albedo demand survives cached draws independently of reflection eligibilit
   scene.add(mesh);
   input.traceReflections = false;
   frame();
-  assert.equal(draws.albedoSurfaces.size, 0);
+  assert.equal(draws.camera.albedoSurfaces.size, 0);
   input.materialGuides = true;
   assert.equal(frame().reflectionGuide, false);
-  assert.ok(draws.albedoSurfaces.has(material));
+  assert.ok(draws.camera.albedoSurfaces.has(material));
   material.transparent = true;
   frame();
-  assert.equal(draws.albedoSurfaces.size, 0);
+  assert.equal(draws.camera.albedoSurfaces.size, 0);
   material.transparent = false;
   frame();
-  assert.ok(draws.albedoSurfaces.has(material));
+  assert.ok(draws.camera.albedoSurfaces.has(material));
   mesh.onBeforeRender = () => {};
   frame();
-  assert.equal(draws.albedoSurfaces.size, 0);
+  assert.equal(draws.camera.albedoSurfaces.size, 0);
   draws.dispose();
   mesh.geometry.dispose();
   material.dispose();
@@ -678,7 +678,7 @@ test("retained opaque classification cache invalidates immediately on unversione
 
   // Frame 1 populates opaqueCache; Frame 2 hits cache.
   assert.equal(frame().instances, 1);
-  assert.equal(draws.receives(mesh, mat), true);
+  assert.equal(draws.camera.receives(mesh, mat), true);
   assert.equal(frame().reusedInstances, 1);
 
   // Unversioned alphaTest edit must invalidate cache and mark maskedGroups / candidates.
@@ -692,10 +692,10 @@ test("retained opaque classification cache invalidates immediately on unversione
   // Unversioned transparent edit must bypass opaque cache.
   mat.transparent = true;
   assert.equal(frame().transparentGroups, 1);
-  assert.equal(draws.receives(mesh, mat), false);
+  assert.equal(draws.camera.receives(mesh, mat), false);
   mat.transparent = false;
   assert.equal(frame().transparentGroups, 0);
-  assert.equal(draws.receives(mesh, mat), true);
+  assert.equal(draws.camera.receives(mesh, mat), true);
 
   // Unversioned compositeOnly userData edit must drop the mesh from ray gather.
   mesh.userData.threeRTComposite = true;
@@ -704,14 +704,14 @@ test("retained opaque classification cache invalidates immediately on unversione
   assert.equal(frame().instances, 1);
 
   // Unversioned roughnessMap toggle must update reflectionSurfaces immediately.
-  assert.equal(draws.reflectionSurfaces.has(mat), false);
+  assert.equal(draws.camera.reflectionSurfaces.has(mat), false);
   mat.roughnessMap = new T.Texture();
   frame();
-  assert.equal(draws.reflectionSurfaces.has(mat), true);
+  assert.equal(draws.camera.reflectionSurfaces.has(mat), true);
   mat.roughnessMap.dispose();
   mat.roughnessMap = null;
   frame();
-  assert.equal(draws.reflectionSurfaces.has(mat), false);
+  assert.equal(draws.camera.reflectionSurfaces.has(mat), false);
 
   // Unversioned castShadow toggle must update submitted mask.
   mesh.castShadow = false;
@@ -730,13 +730,13 @@ test("opaque reuse respects live feature toggles and attribute layouts", () => {
   scene.add(mesh);
   assert.equal(frame().instances, 1);
   assert.equal(frame().reusedInstances, 1);
-  assert.ok(draws.reflectionSurfaces.has(mat));
+  assert.ok(draws.camera.reflectionSurfaces.has(mat));
   input.traceReflections = false;
   input.bounce = false;
   assert.equal(frame().instances, 1);
   // The front only, see the next test.
   assert.equal(submitted[0][8], 0x102);
-  assert.ok(!draws.reflectionSurfaces.has(mat));
+  assert.ok(!draws.camera.reflectionSurfaces.has(mat));
   input.occlusion = false;
   assert.equal(frame().instances, 0);
   mesh.castShadow = true;
@@ -759,6 +759,80 @@ test("opaque reuse respects live feature toggles and attribute layouts", () => {
   mat.roughnessMap!.dispose();
   mesh.geometry.dispose();
   mat.dispose();
+});
+
+test("only rays for sharp reflections meet an effect that nobody marked", () => {
+  const { scene, frame, submitted, input, draws } = fixture(), options: { effects: "marked" | "reflections" | "world" } = input;
+  const mat = new T.MeshBasicMaterial({ transparent: true, blending: T.AdditiveBlending });
+  const mesh = new T.Mesh(new T.PlaneGeometry(), mat);
+  scene.add(mesh);
+  /** The bits that rays ask for, or nothing if the mesh is not in their scene. */
+  const mask = (effects: typeof options.effects) => {
+    options.effects = effects;
+    // Another matrix, so that the instance is sent again.
+    mesh.position.x++;
+    submitted.length = 0;
+    const { instances, skippedMeshes } = frame();
+    assert.equal(instances + skippedMeshes, 1);
+    return submitted[0]?.[8];
+  };
+  const ALL = 4 | 16, SHARP = 64;
+  assert.deepEqual([mask("reflections"), mask("world"), mask("marked")], [SHARP, ALL, undefined]);
+  mat.userData.threeRTEffect = true;
+  assert.deepEqual([mask("reflections"), mask("world"), mask("marked")], [ALL, ALL, ALL]);
+  mesh.userData.threeRTEffect = false;
+  assert.deepEqual([mask("reflections"), mask("world"), mask("marked")], [undefined, undefined, undefined]);
+  delete mesh.userData.threeRTEffect;
+  delete mat.userData.threeRTEffect;
+  // Ordinary blending is no effect, and one mask is for the whole mesh.
+  mat.blending = T.NormalBlending;
+  assert.deepEqual([mask("reflections"), mask("marked")], [ALL, ALL]);
+  mesh.geometry.addGroup(0, 3, 0);
+  mesh.geometry.addGroup(3, 3, 1);
+  (mesh as T.Mesh).material = [mat, new T.MeshBasicMaterial({ transparent: true, blending: T.AdditiveBlending })];
+  assert.equal(mask("reflections"), ALL);
+  draws.dispose();
+  mesh.geometry.dispose();
+});
+
+test("sprites with one material join each other, except for those with a setting of their own", t => {
+  const { scene, frame, input, draws } = fixture(), options: { effects: "marked" | "reflections" | "world" } = input;
+  const material = new T.SpriteMaterial(), sprites = Array.from({ length: 6 }, () => new T.Sprite(material));
+  scene.add(...sprites);
+  // (The batches are looked at in place of being computed.)
+  const { joined } = ParticlePass.prototype;
+  let found: number[] = [];
+  t.mock.method(ParticlePass.prototype, "joined", function (this: ParticlePass) {
+    found = [...joined.call(this)].map(({ batch }) => "reason" in batch ? -1 : batch.count);
+    return [];
+  });
+  /** How many sprites each batch has. */
+  const batches = () => {
+    assert.equal(frame().skippedMeshes, 0);
+    return found.sort();
+  };
+  options.effects = "reflections";
+  assert.deepEqual(batches(), [6]);
+  // Whether it is the first one or a later one that says so.
+  for (const i of [0, 3]) {
+    sprites[i].userData.threeRTEffect = true;
+    assert.deepEqual(batches(), [1, 5], `other rays meet sprite ${i}`);
+    sprites[i].userData.threeRTEffect = false;
+    assert.deepEqual(batches(), [5], `no ray meets sprite ${i}`);
+    sprites[i].userData = { threeRTComposite: true };
+    assert.deepEqual(batches(), [5], `sprite ${i} is an overlay`);
+    sprites[i].userData = {};
+  }
+  sprites[1].visible = false;
+  sprites[2].layers.set(3);
+  assert.deepEqual(batches(), [4]);
+  sprites[4].material = new T.SpriteMaterial();
+  assert.deepEqual(batches(), [1, 3]);
+  material.visible = false;
+  assert.deepEqual(batches(), [1]);
+  options.effects = "marked";
+  assert.deepEqual(batches(), []);
+  draws.dispose();
 });
 
 test("rays that cull are told which side of a mesh is drawn, whenever it changes", () => {
@@ -830,7 +904,7 @@ test("what only rays meet, and nodes of a hit material, are classified once unti
   assert.ok(first);
   assert.equal(frame().reusedInstances, 1);
   assert.equal(plan(shell), first);
-  assert.equal(draws.receives(shell, lit), false);
+  assert.equal(draws.camera.receives(shell, lit), false);
 
   // Every edit is seen, with or without a new version.
   lit.alphaTest = 0.5;
@@ -849,10 +923,10 @@ test("what only rays meet, and nodes of a hit material, are classified once unti
   // On the camera's layer it is a surface like any other.
   shell.layers.enable(0);
   assert.equal(frame().instances, 1);
-  assert.equal(draws.receives(shell, lit), true);
+  assert.equal(draws.camera.receives(shell, lit), true);
   shell.layers.disable(0);
   assert.equal(frame().instances, 1);
-  assert.equal(draws.receives(shell, lit), false);
+  assert.equal(draws.camera.receives(shell, lit), false);
 
   // Drawn with one graph and hit with another: both have nodes.
   const shown = new T.MeshStandardNodeMaterial();
@@ -863,7 +937,7 @@ test("what only rays meet, and nodes of a hit material, are classified once unti
   assert.equal(frame().instances, 2);
   assert.ok(plan(wall));
   assert.equal(frame().reusedInstances, 2);
-  assert.equal(draws.receives(wall, shown), true);
+  assert.equal(draws.camera.receives(wall, shown), true);
   // A graph that is drawn and hit can ask for the camera once it is compiled. It is looked at each time.
   shown.userData.threeRTHitMaterial = undefined;
   shown.needsUpdate = true;
@@ -1054,7 +1128,7 @@ test("a cached mesh with zero draws leaves the ray scene and can rejoin", () => 
     assert.equal(frame().reusedInstances, 1);
     setCount(0);
     assert.equal(frame().instances, 0);
-    assert.equal(draws.receives(mesh, mesh.material), false);
+    assert.equal(draws.camera.receives(mesh, mesh.material), false);
     setCount(1);
     assert.equal(frame().instances, 1);
     draws.dispose();
@@ -1853,7 +1927,7 @@ for (const [way, make] of [["native", nativeFixture], ["script", fixture]] as co
     assert.deepEqual(sent(), [[0, parts[0], 0], [1, parts[1], 1], [2, parts[0], 2], [3, parts[1], 3]]);
     // A hit looks its triangle up from where the shape begins.
     assert.deepEqual(starts.slice(-4), [0, parts[1][0] / 3, 0, parts[1][0] / 3]);
-    assert.equal(f.draws.receives(batch, batch.material as T.Material), true);
+    assert.equal(f.draws.camera.receives(batch, batch.material as T.Material), true);
     assert.equal(f.frame().reusedInstances, 4);
 
     put(2, 7);
@@ -1971,6 +2045,27 @@ test("a batch with a material for each group is left to the camera", () => {
   assert.equal(f.frame().instances, 4);
 });
 
+test("the opacity of an object goes along to a program that reads it, on an opaque batch too", () => {
+  const f = fixture(), { batch } = batchOf(f), material = new T.MeshStandardNodeMaterial({ color: 0x336699 });
+  const alphas: (number | undefined)[] = [], colors: number[][] = [], { add } = f.hits;
+  f.hits.add = (...args) => {
+    colors.push([...args[0].subarray(0, 3)]);
+    alphas.push((args[2] as T.InstancedBufferAttribute & { alphas?: number[] } | undefined)?.alphas?.[args[3]!]);
+    return add.apply(f.hits, args);
+  };
+  batch.setColorAt(1, new T.Vector4(1, 0, 0, 0.25));
+  batch.material = material;
+  const own = material.color.toArray().map(Math.fround);
+  f.frame();
+  assert.deepEqual([f.hits.fades, alphas[1], colors[1]], [false, 1, own]);
+  // The program has the color of the material, so that of the object stands alone.
+  material.emissiveNode = batchColor.rgb.mul(batchColor.a);
+  material.needsUpdate = true;
+  colors.length = alphas.length = 0;
+  f.frame();
+  assert.deepEqual([f.hits.fades, alphas[1], colors[1]], [true, 0.25, [1, 1, 1]]);
+});
+
 /** A batch with a program, and the objects that the rays have of it. */
 function programOf(t: TestContext, make: (gpu: GPUDevice) => ReturnType<typeof fixture> = fixture) {
   const gpu = vertexDevice(t), f = make(gpu.device), of = batchOf(f), material = new T.MeshStandardNodeMaterial();
@@ -1992,15 +2087,15 @@ function programOf(t: TestContext, make: (gpu: GPUDevice) => ReturnType<typeof f
   return { ...f, ...of, ...gpu, material, frame, rows, sections, box, ball };
 }
 
-test("the objects of a batch with a vertex program are sections of one ray structure", t => {
+test("the objects of a batch with a vertex program are one ray structure, with a section for each size", t => {
   const f = programOf(t), { batch, box, ball, frame, rows, sections, motion } = f;
-  const places = [[0, box], [box, ball], [box + ball, box], [2 * box + ball, ball]];
+  const places = [[0, 2 * box], [2 * box, 2 * ball]];
   const first = frame();
   assert.equal(first.skippedMeshes, 0);
   assert.equal(first.triangles, 2 * (box + ball) / 3);
   assert.equal(f.submitted.length, 1);
   assert.deepEqual(sections(), places);
-  assert.deepEqual(rows.map(row => row[1]), [0, 1, 2, 3]);
+  assert.deepEqual(rows.map(row => row[1]), [0, 2, 1, 3]);
   // It moves with every change of the program, and may not be taken for the shared geometry.
   assert.equal(f.submitted[0][11], true);
   assert.ok(f.shaders.some(code => code.includes("fn objectOf(") && code.includes("vert.copy")));
@@ -2015,7 +2110,7 @@ test("the objects of a batch with a vertex program are sections of one ray struc
   const indices = () => [f.submitted[0][4], f.submitted[0][7]], before = indices();
   batch.setVisibleAt(1, false);
   assert.equal(frame().triangles, (2 * box + ball) / 3);
-  assert.deepEqual(sections(), places.filter((_, i) => i !== 1));
+  assert.deepEqual(sections(), [places[0], [2 * box + ball, ball]]);
   assert.deepEqual(rows.map(row => row[1]), [0, 2, 3]);
   assert.deepEqual(indices(), before);
   batch.setVisibleAt(1, true);
@@ -2025,11 +2120,11 @@ test("the objects of a batch with a vertex program are sections of one ray struc
   // Another shape moves the ones behind it.
   batch.setGeometryIdAt(0, f.shapes[1]);
   frame();
-  assert.deepEqual(sections(), [[0, ball], [ball, ball], [2 * ball, box], [2 * ball + box, ball]]);
+  assert.deepEqual(sections(), [[0, 3 * ball], [3 * ball, box]]);
   assert.ok(indices().some((v, i) => v !== before[i]));
   batch.deleteInstance(0);
   frame();
-  assert.deepEqual(sections(), [[0, ball], [ball, box], [ball + box, ball]]);
+  assert.deepEqual(sections(), [[0, 2 * ball], [2 * ball, box]]);
   assert.equal(motion.moving, 0);
 });
 

@@ -34,6 +34,7 @@ function describe(space: string, type: string): Omit<Binding, "name" | "group" |
     : { access: read, layout: { buffer: { type: "read-only-storage" } } };
   if (type === "acceleration_structure") return { access: read, layout: { accelerationStructure: {} } };
   if (type === "sampler") return { access: read, layout: { sampler: {} } };
+  if (type === "sampler_comparison") return { access: read, layout: { sampler: { type: "comparison" } } };
   const depth = /^texture_depth_(\w+)$/.exec(type)?.[1];
   if (depth && depth in dimensions) {
     const viewDimension = dimensions[depth];

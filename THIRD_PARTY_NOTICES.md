@@ -139,6 +139,16 @@ have it, with Benjamin Wrensch's polynomial; the Khronos PBR Neutral tone mapper
 
     The MIT License. Copyright (c) 2010-2026 three.js authors. https://github.com/mrdoob/three.js
 
+## Upscaler of the hybrid renderer (`packages/three/src/hybrid/upscaling/superres.ts`)
+
+### AMD FidelityFX Super Resolution 3.1.6
+
+The second pass, and the count of a surface's frames, the thin lines and the diverging motion of the first one, are a
+WGSL port of the upscaler's accumulation. The notice and the license stand in the shader itself.
+
+    The MIT License. Copyright (C) 2026 Advanced Micro Devices, Inc.
+    https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/v2.4.0/Kits/FidelityFX/upscalers/fsr3
+
 ## Elements of a page (`runtime/dom/standard.ts`, `tools/three/test/browser/reflection/`)
 
 ### The HTML, SVG and WAI-ARIA standards, as W3C publishes them for programs

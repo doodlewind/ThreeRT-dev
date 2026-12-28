@@ -210,6 +210,19 @@ export class ObjectCorners extends T.BufferAttribute {
   }
 }
 
+/** What rays meet of the objects with vertices of their own. */
+export interface ObjectRuns {
+  /** One for all objects with as many triangles that lie next to each other. */
+  sections: Uint32Array;
+  /** For each section the place in `objects` of its first one, and how many triangles each has. */
+  runs: Uint32Array;
+  /** The numbers of the objects, in the order of their triangles. */
+  objects: Uint32Array;
+  /** What it was made of. */
+  edits: number;
+  version: number;
+}
+
 /** The same for the objects of a batch, which have different numbers of vertices and triangles. */
 export class ObjectVertices extends InstanceVertices {
   private readonly layout: ObjectLayout;
@@ -217,8 +230,7 @@ export class ObjectVertices extends InstanceVertices {
   /** What the objects had in the last frame: their places in the motion table, and their records of a hit. */
   readonly motion = new Settled();
   readonly records = new Settled();
-  private sections = new Uint32Array(0);
-  private next = new Uint32Array(0);
+  private runs: ObjectRuns = { sections: new Uint32Array(0), runs: new Uint32Array(0), objects: new Uint32Array(0), edits: -1, version: -1 };
   private version = 0;
   get indexCount() { return this.corners.count; }
 
@@ -228,7 +240,7 @@ export class ObjectVertices extends InstanceVertices {
   }
 
   protected override updateIndex(g: T.BufferGeometry) {
-    const { version, parts, blocks, vertices, corners: count } = this.layout;
+    const { version, parts, blocks, starts, vertices, corners: count } = this.layout;
     if (version === this.version) return;
     this.version = version;
     if (this.corners.count < count) {
@@ -238,38 +250,43 @@ export class ObjectVertices extends InstanceVertices {
       this.corners = new ObjectCorners(own);
     }
     const from = g.index?.array, { array, own } = this.corners;
-    let k = 0;
     for (const [i, part] of parts.entries()) {
       if (!part) continue;
       const shift = blocks[2*i] - part.first;
+      let k = starts[i];
       for (let j=part.start; j<part.start+part.count; j++) {
         const vertex = from ? from[j] : j;
         array[k] = vertex;
         own[k++] = vertex + shift;
       }
     }
-    array.fill(0,k);
-    own.fill(0,k);
+    array.fill(0,count);
+    own.fill(0,count);
     this.corners.vertices = vertices;
     this.corners.needsUpdate = this.index!.needsUpdate = true;
   }
 
-  /** One section for each object that rays meet. The list is another one after a change. */
-  packets(shapes: readonly (Shape | undefined)[]) {
-    const { layout: { starts }, sections: old } = this;
-    if (this.next.length < 3*shapes.length) this.next = new Uint32Array(6*shapes.length);
-    const { next } = this;
-    let k = 0, same = true;
-    for (let i=0;i<shapes.length;i++) {
-      const shape = shapes[i];
+  /** `edits` is another number after every change of `shapes`. */
+  packets(shapes: readonly (Shape | undefined)[], edits: number): ObjectRuns {
+    const { version, starts, order, parts } = this.layout;
+    if (this.runs.edits === edits && this.runs.version === version) return this.runs;
+    const sections: number[] = [], runs: number[] = [], objects: number[] = [];
+    let end = -1, size = 0, flags = -1;
+    for (let k=0;k<parts.length;k++) {
+      const i = order[k], shape = shapes[i];
       if (!shape) continue;
-      next[k] = starts[i];
-      next[k+1] = shape.count;
-      next[k+2] = shape.sections![2];
-      same &&= next[k] === old[k] && next[k+1] === old[k+1] && next[k+2] === old[k+2];
-      k += 3;
+      const start = starts[i], count = shape.count, flag = shape.sections![2];
+      if (start !== end || count !== size || flag !== flags) {
+        sections.push(start,0,flag);
+        runs.push(objects.length,count/3);
+        size = count;
+        flags = flag;
+      }
+      sections[sections.length-2] += count;
+      end = start+count;
+      objects.push(i);
     }
-    return same && k === old.length ? old : this.sections = next.slice(0,k);
+    return this.runs = { sections: Uint32Array.from(sections), runs: Uint32Array.from(runs), objects: Uint32Array.from(objects), edits, version };
   }
 }
 

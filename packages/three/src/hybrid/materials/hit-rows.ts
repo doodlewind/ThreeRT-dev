@@ -1,5 +1,8 @@
+/** Whether instances have a record for each section or copy, and whether one also has sections with records of their own
+ * (`HitRecords.addRuns`). */
+export type Groups = boolean | "runs";
 // Shared by committed hits, candidate coverage and projected decals.
-export const hitRowsWGSL = (groups: boolean, fades = false) => /* wgsl */ `
+export const hitRowsWGSL = (groups: Groups, fades = false) => /* wgsl */ `
 struct MaterialRow { albedo: vec4f, emission: vec4f, geometry: vec4f, maps: vec4f, optics: vec4f, inputs: vec4f }
 ${fades ? `// optics.w is the index of refraction. Below zero it also has the opacity of the instance (HitRecords.add):
 // for an unlit one, which does not refract, that alone.
@@ -17,23 +20,27 @@ ${groups ? "@group(0) var<storage,read> groupMaterials: array<MaterialRow>;" : "
 // normals, UVs and coverage also need the offset into the deformed stream.
 // A shared batch can span more triangles than f32 can index exactly.
 struct ResolvedHit { row: MaterialRow, group: u32, triangle: u32, copyOffset: u32, instance: u32 }
+${groups ? `// Without a branch: with one, rays next to those that take it lost color channels on Apple GPUs, whole blocks at a time.
 fn resolveHit(slot: u32, part: u32, primitive: u32) -> ResolvedHit {
+  let own = materials[slot];
+  let grouped = own.geometry.x < 0.0;
+  let stride = select(0u, u32(abs(own.geometry.y)), grouped);
+  let single = grouped && own.geometry.y < 0.0;
+  let copy = primitive / max(stride, 1u);
+  let group = select(part, copy, stride != 0u);
+  let triangle = select(primitive, primitive - copy * stride, stride != 0u);
+  ${groups === "runs" ? `let first = select(0u, u32(-1.0 - own.geometry.x) + select(group, 0u, single), grouped);
+  let run = groupMaterials[first].geometry.xy;
+  let runs = grouped && run.x < 0.0;
+  let span = select(1u, u32(run.y), runs);
+  let at = select(first, u32(-1.0 - run.x) + primitive / span, runs);
+  let member = groupMaterials[at];` : "let member = groupMaterials[select(0u, u32(-1.0 - own.geometry.x) + select(group, 0u, single), grouped)];"}
+  let row = MaterialRow(select(own.albedo, member.albedo, grouped), select(own.emission, member.emission, grouped),
+    select(own.geometry, member.geometry, grouped), select(own.maps, member.maps, grouped),
+    select(own.optics, member.optics, grouped), select(own.inputs, member.inputs, grouped));
+  return ResolvedHit(row, ${groups === "runs" ? "select(group, at, runs), select(triangle, primitive % span, runs)" : "group, triangle"}, select(0u, primitive - triangle, single), select(u32(row.inputs.z), group, single));
+}` : `fn resolveHit(slot: u32, part: u32, primitive: u32) -> ResolvedHit {
   let row = materials[slot];
-  ${groups ? `if (row.geometry.x < 0.0) {
-    let base = u32(-1.0 - row.geometry.x);
-    let stride = u32(abs(row.geometry.y));
-    var group = part;
-    var triangle = primitive;
-    if (stride != 0u) {
-      group = primitive / stride;
-      triangle = primitive - group * stride;
-    }
-    let single = row.geometry.y < 0.0;
-    let surface = groupMaterials[base + select(group, 0u, single)];
-    let offset = select(0u, primitive - triangle, single);
-    let instance = select(u32(surface.inputs.z), group, single);
-    return ResolvedHit(surface, group, triangle, offset, instance);
-  }` : ""}
   return ResolvedHit(row, part, primitive, 0u, u32(row.inputs.z));
-}
+}`}
 `;

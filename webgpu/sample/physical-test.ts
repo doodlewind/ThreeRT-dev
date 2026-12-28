@@ -157,7 +157,8 @@ async function main() {
     });
     await render(kind);
   }
-  // UV1 can be the only channel (UV0 might have been stripped on import).
+  // UV1 can be the only channel (UV0 might have been stripped on import). Then a normal map has no tangents and a bump map
+  // no coordinates, so both do nothing, as in front of the camera.
   // Use representable half-floats so CPU packing precision is not the test.
   const st = geometry.getAttribute("uv");
   for (let v=0;v<st.count;v++) st.setXY(v,Math.round(st.getX(v)*512)/512,Math.round(st.getY(v)*512)/512);
@@ -178,7 +179,21 @@ async function main() {
   geometry.setAttribute("uv1",st);
   geometry.deleteAttribute("uv");
   await render("relief-uv1");
-  geometry.setAttribute("uv",new THREE.Float32BufferAttribute(new Float32Array(2*st.count),2));
+  const flat = (on: boolean) => balls.forEach((mesh,i)=>{
+    const m = mesh.material as THREE.MeshPhysicalMaterial;
+    if (i%3 === 0) m.bumpMap = on ? null : height;
+    if (i%3 === 1) m.normalMap = on ? null : normal;
+    if (i%3 === 2) m.clearcoatNormalMap = on ? null : normal;
+    m.needsUpdate = true;
+  });
+  flat(true);
+  await render("relief-flat");
+  flat(false);
+  // The normal maps still read UV1. Their tangents come from UV0, which leads the same way, and so do the places in the bump map.
+  const half = new THREE.Float32BufferAttribute(new Float32Array(2*st.count),2);
+  for (let v=0;v<st.count;v++) half.setXY(v,st.getX(v)/2,st.getY(v)/2);
+  geometry.setAttribute("uv",half);
+  height.repeat.set(2,2);
   await render("relief-both");
   // colorNode overrides a nonwhite material color, then both tints apply.
   const tint = new THREE.MeshPhysicalNodeMaterial({color:0x2200bb, vertexColors:true, roughness:0.3});

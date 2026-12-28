@@ -1,19 +1,26 @@
 // A transparent CSS view with no game script or Java interface. Only styles,
 // text, inert presentation elements and input geometry cross this boundary.
-import {SHEETS,rootSelector,allowedAttribute,patchKey,type Patch} from './changes.ts';
+import {BODY,ROOT,SHEETS,rootSelector,allowedAttribute,patchKey,type Patch} from './changes.ts';
 import {target} from './actions.ts';
-interface HUD {pointer?:'coarse'|'fine';shadows?:Array<[number,string]>;bodyAttrs?:Record<string,string>;htmlAttrs?:Record<string,string>;patches?:Patch[];images?:Array<[number,string]>;head?:string;body?:string;cls?:string;style?:string;htmlClass?:string;htmlStyle?:string;focus?:number;asked?:number;modals?:number[];}
+import {installMeasures} from './measure.ts';
+import {installPlays} from './plays.ts';
+import {toView} from './address.ts';
+import type {Asked} from './layout.ts';
+interface HUD extends Asked {pointer?:'coarse'|'fine';shadows?:Array<[number,string]>;bodyAttrs?:Record<string,string>;htmlAttrs?:Record<string,string>;patches?:Patch[];images?:Array<[number,string]>;head?:string;body?:string;cls?:string;style?:string;htmlClass?:string;htmlStyle?:string;focus?:number;asked?:number;still?:boolean;modals?:number[];exact?:boolean;}
 // Only the handheld uses a fixed stage. Desktop CSS coordinates follow
 // the window, including changes to the monitor backing scale.
 export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:number}){
   const sheet=document.createElement('style');
   sheet.textContent=[
-    'html,body{background:transparent!important;overflow:hidden!important;margin:0;touch-action:none}',
+    'html,body{background:transparent!important;touch-action:none}',
+    stage?'html,body{overflow:hidden!important;margin:0}':
+      'html[data-trt-still],html:not([data-trt-still])>body{overflow:hidden!important}',
     'canvas[data-trt-surface]{background:transparent!important;opacity:0!important}',
     stage?'*{-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}':''
   ].join('\n');
   document.head.appendChild(sheet);
   const denied='script,iframe,frame,object,embed,base,meta,portal,source,track,audio,video,foreignObject,template,link:not([rel~="stylesheet" i])';
+  const files=stage?(said:string)=>said:toView;
   function inert(markup:string){
     const t=document.createElement('template');
     t.innerHTML=markup;
@@ -24,11 +31,9 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
         if(/^on|^(?:nonce|srcdoc|target|action|formaction|contenteditable|autofocus|ping)$/i.test(attr.name)||
           /href$/i.test(attr.name)&&!['link','use'].includes(el.localName)||
           /^\s*(javascript|vbscript):/i.test(attr.value))el.removeAttribute(attr.name);
-        // new URL(relative, import.meta.url) in the guest resolves to the
-        // asset host. Resolve the same path against the private view origin.
-        else if(!stage&&/^(?:src|href)$/i.test(attr.name)&&attr.value.startsWith('http://localhost/'))
-          attr.value=attr.value.slice('http://localhost'.length);
+        else if(/^(?:src|srcset|(?:xlink:)?href|style)$/i.test(attr.name))attr.value=files(attr.value);
       }
+      if(el.localName==='style')el.textContent=files(el.textContent!);
     }
     return t.content;
   }
@@ -147,6 +152,46 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
   function index(root:Element|ShadowRoot){
     for(const el of root.querySelectorAll('['+patchKey+']'))nodes.set(Number(el.getAttribute(patchKey)),el);
   }
+  // What the page's own styles say of an element that this view shows in another way.
+  const quiet=document.createElement('style');
+  quiet.textContent='html,body,canvas[data-trt-surface]{transition:none!important}';
+  const own=new Map<Element,string>();
+  /** The window shows through these, and none of them scrolls. */
+  function show(el:Element&ElementCSSInlineStyle){
+    own.set(el,el.getAttribute('style')??'');
+    if(el.localName==='canvas')el.style.setProperty('opacity','0','important');
+    else el.style.setProperty('background','transparent','important');
+  }
+  function plain<T>(el:Element,read:()=>T):T{
+    if(!own.has(el))return read();
+    // (Without a transition from one to the other.)
+    const settle=()=>{for(const one of own.keys())void getComputedStyle(one).opacity;};
+    document.head.appendChild(quiet);
+    settle();
+    sheet.disabled=true;
+    const given=Array.from(own.keys(),one=>[one,one.getAttribute('style')??''] as const);
+    for(const [one,css] of own)one.setAttribute('style',css);
+    try{return read();}
+    finally{
+      sheet.disabled=false;
+      for(const [one,css] of given)one.setAttribute('style',css);
+      settle();
+      quiet.remove();
+    }
+  }
+  // The window does not scroll. What counts for a window is what its root has, or else what the body has, which then
+  // has nothing itself. So this has to be on the same one, or the body would be laid out in another way.
+  function hold(){
+    const html=document.documentElement;
+    html.removeAttribute('data-trt-still');
+    html.toggleAttribute('data-trt-still',getComputedStyle(html).overflow!=='visible');
+  }
+  const node=(id:number)=>id===BODY?document.body:id===ROOT?document.documentElement:nodes.get(id);
+  const id=(el:Element|null)=>el===document.body?BODY:el===document.documentElement?ROOT:Number(el?.getAttribute(patchKey)??0);
+  const plays=installPlays({node,id,send,files});
+  const measures=stage?undefined:installMeasures({node,id,send,plain,animations:plays.found});
+  // The page asks when it wants to know. It does not have to be told of every place.
+  let exact=false;
   let head='',last='',layout=false,lastPatchMeasure=-1e3;
   let styles:Node[]=[];
   // A sheet that is as it was stays in place. A link that is taken out and put
@@ -190,7 +235,7 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
   let reflow=false;
   function measure(stylesChanged=false){
     reflow ||= stylesChanged;
-    if(layout)return;
+    if(layout||exact)return;
     layout=true;
     requestAnimationFrame(()=>{
       layout=false;
@@ -275,6 +320,7 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
   function apply(msg:HUD){
     const known=msg.body===undefined?undefined:new Set(all('input,textarea'));
     if(msg.body!==undefined){
+      exact=!!msg.exact;
       const newStyles=msg.head!==undefined&&head!==msg.head;
       if(newStyles&&msg.head!==undefined){
         head=msg.head;
@@ -283,9 +329,9 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
       syncRoot(document.body,msg.bodyAttrs);
       syncRoot(document.documentElement,msg.htmlAttrs);
       document.body.className=msg.cls??'';
-      document.body.style.cssText=msg.style??'';
+      document.body.style.cssText=files(msg.style??'');
       document.documentElement.className=msg.htmlClass??'';
-      document.documentElement.style.cssText=msg.htmlStyle??'';
+      document.documentElement.style.cssText=files(msg.htmlStyle??'');
       const at=focused();
       closeModals(msg.modals??[]);
       sync(document.body,inert(msg.body));
@@ -297,7 +343,9 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
         const host=nodes.get(id);
         if(!host||typeof markup!=='string'||!(host instanceof HTMLElement))continue;
         let shadow:ShadowRoot;
-        try{shadow=host.shadowRoot??host.attachShadow({mode:'open'});}catch{continue;}
+        const known=host.shadowRoot;
+        try{shadow=known??host.attachShadow({mode:'open'});}catch{continue;}
+        if(!known)plays.watch(shadow);
         // Apply identical sanitization at every shadow boundary. The page
         // cannot execute scripts or register event handlers in the HUD.
         sync(shadow,inert(markup));
@@ -317,10 +365,9 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
       if(stage&&msg.pointer)applyPointer(msg.pointer);
       for(const el of all<HTMLSelectElement>('select[data-trt-unselected]'))el.selectedIndex=-1;
       if(!stage){
-        for(const el of [document.documentElement,document.body])
-          el.style.setProperty('background','transparent','important');
-        for(const el of document.querySelectorAll<HTMLElement>('canvas[data-trt-surface]'))
-          el.style.setProperty('opacity','0','important');
+        own.clear();
+        hold();
+        for(const el of [document.documentElement,document.body,...document.querySelectorAll<HTMLElement>('canvas[data-trt-surface]')])show(el);
       }
       if(trailingMeasure!==null&&typeof clearTimeout==='function'){clearTimeout(trailingMeasure);trailingMeasure=null;}
       lastPatchMeasure=Date.now();
@@ -368,25 +415,31 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
         }
         if(el.hasAttribute('data-trt-range'))needMeasure=true;
       }
-      for(const [name,value] of Object.entries(patch.attrs??{})){
+      for(const [name,said] of Object.entries(patch.attrs??{})){
+        const value=name==='style'&&said?files(said):said;
         if(!allowedAttribute(name)||el.getAttribute(name)===value)continue;
         if(value===null)el.removeAttribute(name);
         else el.setAttribute(name,value);
         if(!stage&&name==='style'&&el instanceof HTMLCanvasElement&&el.hasAttribute('data-trt-surface'))
-          el.style.setProperty('opacity','0','important');
+          show(el);
         if(name==='class'||name==='hidden'||name==='aria-hidden'){needMeasure=true;urgentMeasure=true;}
         else if(name==='style'||name==='transform')needMeasure=true;
       }
     }
     if(!stage&&msg.focus!==undefined){
       asked=msg.asked??0;
-      if(msg.focus)first<HTMLElement>('[data-trt-id="'+Number(msg.focus)+'"]')?.focus();
+      const to=msg.focus?first<HTMLElement>('[data-trt-id="'+Number(msg.focus)+'"]'):undefined;
+      // (The page took it away and gave it back.)
+      if(to&&to===focused()&&!msg.still)to.blur();
+      if(msg.focus)to?.focus({preventScroll:msg.still});
       else if(document.activeElement instanceof HTMLElement)document.activeElement.blur();
       // The page does not see what its styles hide. Such an element does not take the focus.
       const at=focused();
       if(!at||at===document.body){if(msg.focus)send({type:'focus',target:msg.focus,node:0,focused:false,asked});}
       else if(idOf(at)!==msg.focus)send({type:'focus',target:idOf(at),node:Number(at.getAttribute(patchKey)??0),focused:true,asked});
     }
+    plays.heed(msg,msg.body!==undefined);
+    measures?.heed(msg,msg.body!==undefined);
     if(needMeasure){
       const now=Date.now();
       const elapsed=now-lastPatchMeasure;
@@ -421,7 +474,7 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
       img.src=src;
     }
   }
-  const remeasure=()=>measure(true);
+  const remeasure=()=>{if(!stage)hold();measure(true);};
   addEventListener('resize',remeasure);
   // The page's own load is told to the window. That of a sheet or a picture comes as far as the document.
   addEventListener('load',remeasure);
@@ -464,5 +517,6 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
     applying:()=>applying,
     /** Which of the page's requests for the focus was the last to arrive. */
     asked:()=>asked,
+    answer:measures?.answer,
   };
 }

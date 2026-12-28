@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as T from "three/webgpu";
-import { cubeTexture, float, instanceIndex, positionGeometry, screenUV, texture, vec3 } from "three/tsl";
+import { batchColor, cubeTexture, float, instanceColor, instanceIndex, positionGeometry, screenUV, texture, vec3, vec4 } from "three/tsl";
 import { createHybridPass, coverageColors } from "@threert/three/hybrid";
 import { compileNodeMaterial } from "../src/tsl.ts";
+import type { NodeMaterialFrame } from "../src/types.ts";
 import { RayGeometry } from "../src/hybrid/scene/geometry.ts";
 import { drawSections, geometryIssue, materialIssue, sectionPacket, type DrawSection } from "../src/hybrid/scene/sections.ts";
 import { decalSettings } from "../src/hybrid/scene/decals.ts";
@@ -139,6 +140,38 @@ test("hybrid compiles shared TSL expressions once, including the instance index 
   assert.deepEqual(partial.used, ["colorNode", "clearcoatNode"]);
   assert.deepEqual(partial.dropped.map(d => d.slot), ["roughnessNode"]);
   assert.doesNotMatch(partial.code, /object_copy_index|hit\.inst/);
+});
+
+test("a program reads the color of the instance, and has that of the material itself where no node says it", () => {
+  const has = (...traits: string[]) => ({ hybrid: { mesh: (trait: string) => traits.includes(trait) } });
+  const m = new T.MeshStandardNodeMaterial({ color: 0xff0000 }), frame = { material: m } as unknown as NodeMaterialFrame;
+  for (const [node, trait, value] of [[instanceColor, "instanceColor", "rayTint.rgb"], [batchColor.rgb, "batchColor", "rayTint"]] as const) {
+    m.colorNode = vec3(node).mul(0.5);
+    m.emissiveNode = null;
+    const colored = compileNodeMaterial(m, has("instances", trait));
+    assert.deepEqual([colored.dropped, colored.hybridSurface, colored.inputs.tint, colored.ownColor], [[], true, true, undefined]);
+    assert.ok(colored.code.includes(value));
+    // Three.js has black for a mesh without such colors.
+    const plain = compileNodeMaterial(m, has("instances"));
+    assert.deepEqual([plain.dropped, plain.inputs.tint], [[], false]);
+    assert.doesNotMatch(plain.code, /rayTint/);
+    m.colorNode = null;
+    m.emissiveNode = vec3(node);
+    const glows = compileNodeMaterial(m, has("instances", trait));
+    assert.deepEqual([glows.used, glows.ownColor], [["emissiveNode"], true]);
+    assert.match(glows.code, /o\.base \*= m\.mp\[0\]\.xyz;/);
+    assert.deepEqual(glows.params(frame).slice(0, 3), [1, 0, 0]);
+  }
+});
+
+test("a final color is not multiplied by the colors of vertices or instances, which stand in the unit of a hit", () => {
+  const m = new T.MeshBasicNodeMaterial();
+  m.fragmentNode = vec4(0, 1, 0, 1);
+  assert.doesNotMatch(compileNodeMaterial(m, { hybrid: {} }).code, /base\.emissive/);
+  assert.match(compileNodeMaterial(m).code, /\* base\.emissive;/);
+  m.fragmentNode = null;
+  m.colorNode = vec3(0, 1, 0);
+  assert.match(compileNodeMaterial(m, { hybrid: {} }).code, /\* base\.emissive;/);
 });
 
 test("new material shaders fall back cleanly on older desktop hosts", () => {

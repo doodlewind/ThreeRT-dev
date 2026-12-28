@@ -1,5 +1,8 @@
 import { customBlendWGSL } from "../scene/blend.ts";
 
+/** An effect that only the rays for reflections meet. It has none of the other bits for paths. */
+export const mirrorMask = 64;
+
 // A fully opaque frame still uses one Proceed with ForceOpaque. Mixed
 // frames visit only the BLAS geometries marked non-opaque at build time.
 // `pixel` is that at the candidate c, for the level of its maps. Without it a cutout keeps its full detail.
@@ -234,9 +237,6 @@ fn nextOpaqueDistance(origin: vec3f, d: vec3f) -> f32 {
 }
 `;
 
-// Thin sheets have no volumetric path length. Multiply the colored
-// transmittance of every accepted candidate. The product is independent of
-// BVH traversal order. Any opaque blocker still terminates the ray early.
 export const lampDistanceWGSL = /* wgsl */ `
 // A lamp is a ball that shines from its surface. A ray towards a point of the disk through its centre ends there,
 // so that nothing within the ball, like the glass of a bulb, stands in the way. At the lamp it keeps the same
@@ -248,12 +248,19 @@ fn lampDistance(distance: f32, radius: f32, offset: vec2f) -> f32 {
 }
 `;
 
-export function shadowQuery(candidates: boolean, tinted: boolean) {
+/** What transparent surfaces do to the light that passes them: nothing, dim it, or dim and color it. */
+export type ShadowTint = "none" | "gray" | "color";
+
+// Thin sheets have no volumetric path length. Multiply the colored
+// transmittance of every accepted candidate. The product is independent of
+// BVH traversal order. Any opaque blocker still terminates the ray early.
+export function shadowQuery(candidates: boolean, tint: ShadowTint) {
+  const through = { none: "vec3f(1)", gray: "vec3f(dot(through, vec3f(0.2126, 0.7152, 0.0722)))", color: "through" }[tint];
   return /* wgsl */ `
 ${lampDistanceWGSL}
 fn lightVisibility(origin: vec3f, direction: vec3f, distance: f32, casterMask: u32) -> vec3f {
   var query: ray_query;
-  ${tinted ? `
+  ${tint !== "none" ? `
   var through = vec3f(1);
   rayQueryInitialize(&query, scene, RayDesc(4u,casterMask,0.0,distance,origin,direction));
   while (rayQueryProceed(&query)) {
@@ -278,7 +285,7 @@ fn lightVisibility(origin: vec3f, direction: vec3f, distance: f32, casterMask: u
       rayQueryConfirmIntersection(&query);
     }
   }` : traceQuery("query", "casterMask", "distance", "direction", candidates, true, false, "1u")}
-  return select(${tinted ? "through" : "vec3f(1)"}, vec3f(0), rayQueryGetCommittedIntersection(&query).kind != 0u);
+  return select(${through}, vec3f(0), rayQueryGetCommittedIntersection(&query).kind != 0u);
 }
 `;
 }

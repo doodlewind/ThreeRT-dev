@@ -40,6 +40,7 @@ brotli-decompressor = "6"
 libc = { version = "0.2", optional = true }
 
 [target.'cfg(windows)'.dependencies]
+clipboard-win = "5.4"
 windows-sys = { version = "0.61", optional = true, features = [
     "Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Networking_WinSock", "Win32_System_IO",
 ] }
@@ -47,3 +48,8 @@ windows-sys = { version = "0.61", optional = true, features = [
 [dev-dependencies]
 jsc = { package = "threert-jsc", path = "../jsc", features = ["jsc"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_StationsAndDesktops", "Win32_UI_WindowsAndMessaging",
+] }

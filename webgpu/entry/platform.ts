@@ -1,7 +1,8 @@
 // The application runs in JavaScriptCore. Only inert UI updates cross into
 // the system view. The presentation canvas always uses the native swapchain.
-import { holder } from "../../runtime/dom/actions.ts";
+import { CSS_EVENTS } from "../../runtime/dom/animations.ts";
 import { installDocument } from "../../runtime/dom/document.ts";
+import type { View } from "../../runtime/dom/layout.ts";
 import { installFullscreen, type FullscreenHost } from "../../runtime/dom/fullscreen.ts";
 import { installGamepads, type GamepadHost } from "../../runtime/dom/gamepad.ts";
 import { runScripts } from "../../runtime/dom/scripts.ts";
@@ -25,6 +26,10 @@ declare const __native: { sys: PointerLockHost & FullscreenHost & GamepadHost & 
   check(): void;
   hudFlush(now: number, reset: boolean): object | undefined;
   hudEvent(event: any): void;
+  /** Where the host can wait for the view. Opens it if it is not there yet, and says whether it is ready. */
+  hudOpen?(): boolean;
+  /** Tells the view something at once. With a number it waits for the answers, which come under that number. */
+  hudSend?(message: string, turn?: number): string | undefined;
   key(code: string, key: string, down: number, repeat: number, modifiers: number): void;
   pointerMotion(dx: number, dy: number): void;
   pointer(type: string, x: number, y: number, button: number, buttons: number,
@@ -44,8 +49,23 @@ function read(url: URL) {
   const file = url.origin === location.origin ? sys.files?.[decodeURIComponent(url.pathname)] : undefined;
   return file && new TextDecoder().decode(sys.readAsset(file[0]));
 }
+let turns = 0;
+// (The host has these where it can wait.)
+const view: View | undefined = sys.hudOpen && sys.hudSend && {
+  open() {
+    if (viewReady) return true;
+    if (!sys.hudOpen!()) return false;
+    begin();
+    return true;
+  },
+  ask(message) {
+    const said = sys.hudSend!(JSON.stringify({ ...focused(message), turn: ++turns }), turns);
+    return said === undefined ? undefined : JSON.parse(said);
+  },
+  tell(message) { sys.hudSend!(JSON.stringify(focused(message))); },
+};
 const dom = installDocument(sys.html ?? "<html><head></head><body></body></html>", {
-  surfaces: sys.surfaces, desktop: true, read, post(message) { update = message; },
+  surfaces: sys.surfaces, desktop: true, read, view, post(message) { update = message; },
 });
 const lock = installPointerLock(sys, dom.primary, dom.captures);
 const fullscreen = installFullscreen(dom.doc, Element.prototype, sys);
@@ -61,10 +81,9 @@ Object.assign(navigator, { keyboard: {
   unlock() { sys.keepEscape?.(false); },
 } });
 sys.defineHandlers(document, ["pointerlockchange", "pointerlockerror", "fullscreenchange", "fullscreenerror", "visibilitychange", "readystatechange",
-  "pointermove", "mousemove", "wheel"]);
-sys.defineHandlers(Element.prototype, ["fullscreenchange", "fullscreenerror", "wheel", "beforetoggle"]);
+  "pointermove", "mousemove", "wheel", ...CSS_EVENTS]);
+sys.defineHandlers(Element.prototype, ["fullscreenchange", "fullscreenerror", "wheel", "beforetoggle", ...CSS_EVENTS]);
 dom.doc.hasFocus = () => hostDocument.hasFocus();
-dom.doc.activeElement = null;
 if (sys.css) {
   const sheet = document.createElement("style");
   sheet.textContent = sys.css;
@@ -95,37 +114,54 @@ export function unbindWindow(canvas: HTMLCanvasElement | OffscreenCanvas) {
 // focus() must reach the native control so that editing, selection and IME
 // stay with the browser. A native focus notification must never echo back.
 // `asked` counts the requests. What the view says of the focus before it has heard the last of them is out of date.
-let focusRequest: Element | null | undefined, asked = 0;
+let focusRequest: Element | null | undefined, asked = 0, still = false;
 let viewReady = false;
 /** Has the view show it. In the view the body always stands for nothing, also when it has the focus in the page. */
-function ask(element: Element | null) {
+function ask(element: Element | null, stay = false) {
   focusRequest = element === document.body ? null : element;
+  still = stay;
   if (focusRequest) dom.track(focusRequest);
+  dom.forget();
 }
-function focus(element: HTMLElement | null, request: boolean) {
-  const before = holder(document);
+/** The message, with what the view does not know of the focus. */
+function focused(message: object | undefined) {
+  if (focusRequest === undefined || !viewReady && !message) return message;
+  const said = { ...message, focus: Number(focusRequest?.getAttribute("data-trt-id") ?? 0), asked, still };
+  focusRequest = undefined;
+  return said;
+}
+/** There is a new view. */
+function begin() {
+  viewReady = true;
+  dom.reset();
+  ask(dom.focused, true);
+}
+function focus(element: HTMLElement | null, request: boolean, stay = false) {
+  const before: HTMLElement | null = dom.focused;
   const refused = (to: HTMLElement) => !to.isConnected || request && dom.barred(to);
   if (before === element || element && refused(element)) return;
   // Nothing has it while the listeners of the last element run. If one of them gives it to another, it stays there.
-  dom.doc.activeElement = null;
+  dom.focused = null;
   if (before) {
     if (request) dom.leave(before);
-    before.dispatchEvent(new FocusEvent("blur", { relatedTarget: element }));
-    before.dispatchEvent(new FocusEvent("focusout", { relatedTarget: holder(document) ? null : element, bubbles: true }));
-    if (holder(document)) return;
+    before.dispatchEvent(new FocusEvent("blur", { relatedTarget: element, composed: true }));
+    before.dispatchEvent(new FocusEvent("focusout", { relatedTarget: dom.focused ? null : element, bubbles: true, composed: true }));
+    if (dom.focused) return;
   }
   const after = element && !refused(element) ? element : null;
   if (request) {
-    ask(after);
+    ask(after, stay);
     asked++;
   }
   if (!after) return;
-  dom.doc.activeElement = after;
-  after.dispatchEvent(new FocusEvent("focus", { relatedTarget: before }));
-  if (document.activeElement === after) after.dispatchEvent(new FocusEvent("focusin", { relatedTarget: before, bubbles: true }));
+  dom.focused = after;
+  after.dispatchEvent(new FocusEvent("focus", { relatedTarget: before, composed: true }));
+  if (dom.focused === after) after.dispatchEvent(new FocusEvent("focusin", { relatedTarget: before, bubbles: true, composed: true }));
 }
-HTMLElement.prototype.focus = function () { focus(this, true); };
-HTMLElement.prototype.blur = function () { if (document.activeElement === this) focus(null, true); };
+HTMLElement.prototype.focus = function (options?: FocusOptions) { focus(this, true, !!options?.preventScroll); };
+HTMLElement.prototype.blur = function () { if ((this.getRootNode() as Document | ShadowRoot).activeElement === this) focus(null, true); };
+/** Where a key goes. */
+const typing = () => dom.focused?.isConnected ? dom.focused : document.activeElement ?? document;
 
 // An entry that is a page brings its own scripts. (The page of a script entry is only markup.)
 sys.loadPage = modules => runScripts(dom.doc, {
@@ -152,23 +188,16 @@ sys.check = () => {
 // loaded or recreated view always gets a full snapshot, never a late patch.
 sys.hudFlush = (now, reset) => {
   update = undefined;
-  if (document.activeElement && !document.activeElement.isConnected) focus(null, false);
-  if (reset) {
-    viewReady = true;
-    dom.input({ type: "hud-ready" });
-    ask(holder(document));
-  } else dom.flush(now);
+  if (dom.focused && !dom.focused.isConnected) focus(null, false);
+  if (reset) begin();
+  dom.flush(now);
   // Focusing a canvas for keyboard input must keep a canvas-only window
   // on its direct path. The first real view will request focus on reset.
-  if (focusRequest !== undefined && (viewReady || update)) {
-    update = Object.assign({}, update, { focus: Number(focusRequest?.getAttribute("data-trt-id") ?? 0), asked });
-    focusRequest = undefined;
-  }
-  return update;
+  return update = focused(update);
 };
 
 function flags(mask: number) {
-  return { bubbles: true, cancelable: true, shiftKey: !!(mask & 1), ctrlKey: !!(mask & 2),
+  return { bubbles: true, cancelable: true, composed: true, shiftKey: !!(mask & 1), ctrlKey: !!(mask & 2),
     altKey: !!(mask & 4), metaKey: !!(mask & 8) };
 }
 
@@ -184,7 +213,7 @@ sys.key = (code, key, down, repeat, modifiers) => {
   if (down && !repeat) activate();
   const event = new KeyboardEvent(type, { ...flags(modifiers), code, key, repeat: !!repeat });
   rememberKeys(event);
-  (document.activeElement ?? document).dispatchEvent(event);
+  typing().dispatchEvent(event);
   dom.keyed(event);
 };
 
@@ -207,9 +236,13 @@ function mouse(target: Element, type: string, init: PointerEventInit & WheelEven
   if (type.startsWith("pointer")) buttons = init.buttons ?? 0;
   const { pointerId = 1, clientX = 0, clientY = 0 } = init;
   const hit = locked ?? dom.captures.get(pointerId) ?? target;
-  const box = hit.getBoundingClientRect();
   const fire = (event: MouseEvent) => {
-    Object.assign(event, { offsetX: clientX - box.left, offsetY: clientY - box.top });
+    // (From inside its border, and only looked for if the page reads it.)
+    const offset = (from: () => number) => ({ configurable: true, get: from });
+    Object.defineProperties(event, {
+      offsetX: offset(() => clientX - hit.getBoundingClientRect().left - hit.clientLeft),
+      offsetY: offset(() => clientY - hit.getBoundingClientRect().top - hit.clientTop),
+    });
     return hit.dispatchEvent(event);
   };
   if (type === "wheel") return fire(new WheelEvent(type, init));
@@ -227,7 +260,7 @@ function mouse(target: Element, type: string, init: PointerEventInit & WheelEven
 
 sys.pointerMotion = (movementX, movementY) => {
   const hit = document.pointerLockElement;
-  if (hit) mouse(hit, "pointermove", { ...motionKeys, bubbles: true, cancelable: true, view: window,
+  if (hit) mouse(hit, "pointermove", { ...motionKeys, bubbles: true, cancelable: true, composed: true, view: window,
     pointerType: "mouse", isPrimary: true, button: -1, buttons, movementX, movementY });
 };
 addEventListener("blur", () => {
@@ -257,18 +290,18 @@ sys.hudEvent = e => {
   if ((e.target || e.node) && !node?.isConnected && node !== locked) return;
   if (e.type === "pointer") {
     if (e.trusted && ["pointerdown", "pointerup", "click"].includes(e.event)) activate();
-    mouse(node ?? dom.primary() ?? stage, e.event, { ...e.init, view: window, bubbles: true, cancelable: true });
+    mouse(node ?? dom.primary() ?? stage, e.event, { ...e.init, view: window, bubbles: true, cancelable: true, composed: true });
   } else if (e.type === "key") {
     if (e.trusted && e.event === "keydown" && !e.init.repeat) activate();
     rememberKeys(e.init);
-    const event = new KeyboardEvent(e.event, { ...e.init, bubbles: true, cancelable: true });
+    const event = new KeyboardEvent(e.event, { ...e.init, bubbles: true, cancelable: true, composed: true });
     // (The focus is where the page has put it, also when the view does not know yet.)
-    (document.activeElement ?? document).dispatchEvent(event);
+    typing().dispatchEvent(event);
     dom.keyed(event);
   } else if (e.type === "composition" && node) {
-    node.dispatchEvent(new CompositionEvent(e.event, { data: e.data, bubbles: true }));
+    node.dispatchEvent(new CompositionEvent(e.event, { data: e.data, bubbles: true, composed: true }));
   } else if (e.type === "focus" && node && (e.asked ?? 0) >= asked) {
     if (e.focused) focus(node, false);
-    else if (node === document.activeElement) focus(null, false);
+    else if (node === dom.focused) focus(null, false);
   }
 };

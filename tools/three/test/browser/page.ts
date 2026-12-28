@@ -8,8 +8,8 @@ const bundle = (entry: string) => buildSync({
   entryPoints: [join(root, entry)], bundle: true, format: "iife", globalName: "api", platform: "browser", write: false, target: "es2022", minify: true,
 }).outputFiles[0].text;
 const scripts = new Map<string, string>();
-function realm(html: string, entry: string, width: number, height: number) {
-  const sys: any = { now: () => 0, log() {}, wakeAt() {}, requestFrame() {}, readAsset() {}, html, files: {} };
+function realm(html: string, entry: string, width: number, height: number, more: object = {}) {
+  const sys: any = { now: () => 0, log() {}, wakeAt() {}, requestFrame() {}, readAsset() {}, html, files: {}, ...more };
   const gpu = { windowInfo: () => [width, height], windowCanvas: () => 1, canvasResize() {}, canvasCreate: () => 2, };
   const g: any = { __boot: { url: "http://localhost/", width, height, dpr: 1 }, __native: { sys, gpu, c2d: {} } };
   for (const file of ["webgpu/js/index.ts", entry]) {
@@ -19,8 +19,8 @@ function realm(html: string, entry: string, width: number, height: number) {
   return { g, sys };
 }
 
-export function page(html = "<!doctype html><html><head></head><body></body></html>") {
-  const { g, sys } = realm(html, "webgpu/entry/platform.ts", 1280, 720);
+export function page(html = "<!doctype html><html><head></head><body></body></html>", more?: object) {
+  const { g, sys } = realm(html, "webgpu/entry/platform.ts", 1280, 720, more);
   let time = 0;
   return {
     g, sys, doc: g.document,

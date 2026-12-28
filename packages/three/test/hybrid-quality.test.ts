@@ -47,7 +47,7 @@ test("screen fractions and GPU feedback never select a different lighting profil
 test("explicit fields survive a profile change and only matching host flags replace them", () => {
   const build: RayTracingOptions = {
     quality: "ultra", targetFps: 60, upscaler: "fsr", renderScale: 0.6,
-    shadowRayScale: 1, reflectionSamples: 0, prewarm: true, globalIllumination: false,
+    shadowRayScale: 1, reflectionSamples: 0, globalIllumination: false,
   };
   const runtime = { quality: "high", renderScale: 0.5, maxShadowLights: 3, raySampling: "sobol" } as const;
   const settings = resolveLighting({ ...host, ...runtime }, build);
