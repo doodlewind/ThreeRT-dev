@@ -154,6 +154,18 @@ export async function world(canvas,w,h){
     /** Metres to it, or a little less. */
     domeAt:37000,
     body:name=>name==='car'||name==='cabin'?car(name==='cabin'):visitor(name),
+    /** Half a second of the game's own pictures, for its meter and its haze: the last is what one sees. */
+    async picture(s,view){
+      const n=16,speed=18,dt=1/24,cockpit=view===1
+      let url
+      await lab.stream(s-speed*(n-1)*dt)
+      for(let i=0;i<n;i++){
+        const at=s+speed*(1+i-n)*dt,p=lab.render({...still(at),speed,time:at/18,cockpit},cockpit?{cockpit}:{},dt,!i,!i,1)
+        if(i===n-1)url=canvas.toDataURL('image/png')
+        await p
+      }
+      return url
+    },
     /** What the game's own exposure meter reads there, for the views that light.ts tells apart. */
     async meter(s,view){
       const cockpit=view===1,v={s,speed:18,travel:s,time:s/18,offset:LANE,open:false,color:0,wheel:0,brake:0,cockpit},device=renderer.backend.device

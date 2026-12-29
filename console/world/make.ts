@@ -4,6 +4,7 @@
 //     node console/world/make.ts pack    --port DIR --game DIR --out DIR --device D  that in pieces, as fine as the console can have it
 //     node console/world/make.ts program --port DIR --game DIR --out DIR --device D  the script and the programs
 //     node console/world/make.ts send    --port DIR --game DIR --out DIR --device D [--host H]   all of it to the machine
+//     node console/world/make.ts still   --port DIR --game DIR --out DIR --at 100,2000 [--views 0,1]   what the game itself shows there, to compare
 //
 // --device is the name of a directory beside this one that has a world.mjs: what that console has room and time for, and the
 // commands that only it needs. --from and --to do only those pieces, --only ground,sky only that of a bake.
@@ -15,7 +16,7 @@ import { bundle } from './bundle.ts'
 import { facts } from './facts.mjs'
 
 const HERE = import.meta.dirname
-const { positionals: [step], values: v } = parseArgs({ allowPositionals: true, options: Object.fromEntries(['port', 'game', 'out', 'device', 'host', 'from', 'to', 'only'].map((k) => [k, { type: 'string' as const }])) }) as { positionals: string[]; values: Record<string, string | undefined> }
+const { positionals: [step], values: v } = parseArgs({ allowPositionals: true, options: Object.fromEntries(['port', 'game', 'out', 'device', 'host', 'from', 'to', 'only', 'at', 'views'].map((k) => [k, { type: 'string' as const }])) }) as { positionals: string[]; values: Record<string, string | undefined> }
 const wanted = (name: string) => { const x = v[name]; if (!x) throw new Error(`--${name}?`); return x }
 
 /** python with what the scripts of pack/ need. */
@@ -31,6 +32,11 @@ async function main() {
   if (step === 'bake') {
     const { bake } = await import('./bake/run.mjs')
     await bake({ only: v.only?.split(','), port: resolve(wanted('port')), game: resolve(wanted('game')), baked, from: +(v.from ?? 0), to: +(v.to ?? 1e9), run, python })
+    return
+  }
+  if (step === 'still') {
+    const { stills } = await import('./bake/still.mjs'), list = (text: string) => text.split(',').map(Number)
+    await stills({ port: resolve(wanted('port')), game: resolve(wanted('game')), baked, out: join(out, 'stills'), at: list(wanted('at')), views: list(v.views ?? '0') })
     return
   }
   const name = wanted('device'), file = resolve(HERE, '..', name, 'world.mjs')
@@ -60,6 +66,6 @@ async function main() {
     for (const command of device.program({ ...context, app, id: world.id, title: world.title, shaders: [dirs.data, join(HERE, 'shaders')] })) await run(command)
     return
   }
-  throw new Error('bake, pack, program or send')
+  throw new Error('bake, pack, program, send or still')
 }
 await main()

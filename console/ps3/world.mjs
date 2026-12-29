@@ -23,9 +23,13 @@ export default {
 
   /** The commands for its programs: a script through tsn, and the shaders through Cg. */
   program: ({ out, files, app, id, title, shaders }) => [
-    ['python3', join(HERE, 'tools/native.py'), '--out', join(out, 'exe'), '--app', app, '--appid', TITLE(id), '--title', title],
+    ['python3', join(HERE, 'tools/native.py'), '--out', join(out, 'exe'), '--app', app, '--appid', TITLE(id), '--title', title, '--pkg'],
     ['cp', join(out, 'exe/EBOOT.BIN'), files],
     ['python3', join(HERE, 'tools/shaders.py'), join(files, 'shaders'), join(HERE, 'native/shaders'), ...shaders],
   ],
-  send: ({ files, host, id }) => [['python3', join(HERE, 'tools/device.py'), host, 'push', TITLE(id), files]],
+  /** By its package the console knows it, once; what a package holds is replaced after that. */
+  send: ({ out, files, host, id }) => [
+    ['python3', join(HERE, 'tools/device.py'), host, 'ensure', join(out, 'exe', TITLE(id) + '.pkg')],
+    ['python3', join(HERE, 'tools/device.py'), host, 'push', TITLE(id), files],
+  ],
 }

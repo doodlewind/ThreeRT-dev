@@ -2,7 +2,7 @@
 """Talk to a PS3 running webMAN and a native title.
 
     device.py HOST push APPID LOCAL [REMOTE]     files or folders into USRDIR: those that changed
-    device.py HOST install FILE.pkg | launch APPID | running | where
+    device.py HOST install FILE.pkg | ensure FILE.pkg (if it is not there) | launch APPID | running | where
     device.py HOST status | log [APPID] | exit | get | set NAME VALUE | reload | where
     device.py HOST input BUTTONS_HEX [lx ly rx ry frames]
     device.py HOST shot OUT.png [WIDTH]
@@ -143,8 +143,10 @@ def main():
     host, command, *rest = sys.argv[1:]
     if command == "push":
         push(host, *rest)
-    elif command == "install":
+    elif command in ("install", "ensure"):
         pkg = pathlib.Path(rest[0])
+        if command == "ensure" and pkg.stem in ftp(host).nlst("/dev_hdd0/game"):
+            return
         base = f"/dev_hdd0/game/{pkg.stem}/USRDIR"
         f = ftp(host)
         old = written(f, base)

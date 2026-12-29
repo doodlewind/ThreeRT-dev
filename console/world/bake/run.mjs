@@ -1,32 +1,14 @@
 // Everything that stands still in a world, drawn by the game's own materials in Chrome and written down: what is there stays, so
 // that a bake goes on where it stopped. See ./baker.js for how, and ../README.md for the files.
-import { fork } from 'node:child_process'
 import fs from 'node:fs'
 import { join } from 'node:path'
-import { chromium } from 'playwright-core'
 import { facts } from '../facts.mjs'
+import { pages } from './browser.mjs'
 
 const three = (n) => String(n).padStart(3, '0'), five = (n) => String(n).padStart(5, '0')
 export async function bake({ port, game, baked, from, to, run, python, only }) {
   const world = await facts(port, game), pieces = world.way.length / world.piece, last = Math.min(to, pieces), named = from > 0 || to < pieces
-  const servers = [], start = async (plain) => {
-    const child = fork(join(import.meta.dirname, 'serve.mjs'), [game, port, baked, ...(plain ? ['plain'] : [])])
-    servers.push(child)
-    return new Promise((done, fail) => child.once('message', done).once('exit', () => fail(new Error('the game cannot be served'))))
-  }
-  // Only what a page has to know of the facts: numbers.
-  const told = JSON.stringify({ piece: world.piece, tile: world.way.tile, length: world.way.length, bands: world.ground.bands, water: world.water.bands, rows: world.ranges.rows, sunny: world.sunny })
-  async function open(number, plain) {
-    const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--enable-dawn-features=allow_unsafe_apis'] })
-    const [w, h] = plain ? [640, 360] : [1280, 720], page = await browser.newPage({ viewport: { width: w, height: h } })
-    let n = 0
-    page.on('console', (m) => { if (m.type() !== 'debug' && !/favicon/.test(m.location().url) && n++ < 8) console.log(`[${m.type()}]`, m.text().slice(0, 900)) })
-    page.on('pageerror', (e) => console.log('[pageerror]', e.stack))
-    await page.goto(`http://localhost:${number}/bake.html?w=${w}&h=${h}${plain ? '&plain' : '&facts=' + encodeURIComponent(told)}`)
-    await page.waitForFunction(() => window.ready != null, null, { timeout: 60000 })
-    await page.evaluate(() => window.ready)
-    return { browser, page }
-  }
+  const { start, open, close } = pages({ port, game, baked, world })
   /** Pages at work on a list, `most` of them side by side. */
   async function work(kind, list, most, number, plain, one) {
     if (only && !only.includes(kind) || !list.length) return
@@ -121,5 +103,5 @@ export async function bake({ port, game, baked, from, to, run, python, only }) {
       })
       fs.writeFileSync(join(baked, 'meter.json'), JSON.stringify(rows))
     }
-  } finally { for (const s of servers) s.kill() }
+  } finally { close() }
 }
