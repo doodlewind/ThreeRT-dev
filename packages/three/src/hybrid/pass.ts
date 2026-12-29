@@ -48,6 +48,7 @@ import { RetainedPrepass, rigidReceiver } from "./raster/retained-prepass.ts";
 import { RayChunks } from "./scene/chunks.ts";
 import { DepthSeed } from "./raster/depth-seed.ts";
 import { VisibleTriangles } from "./raster/visible.ts";
+import { CopiesInView } from "./raster/copies.ts";
 import { CoveredTriangles } from "./raster/covered.ts";
 import { RenderGraph, type Handle, type Resources } from "./graph/graph.ts";
 import type { Kernel, Shader } from "./graph/shader.ts";
@@ -179,6 +180,7 @@ export class VisibilityPass {
   private readonly solidPaths: boolean;
   private readonly visible?: VisibleTriangles;
   private readonly covered?: CoveredTriangles;
+  private readonly copies: CopiesInView;
   private readonly chunks?: RayChunks;
   private readonly mask: ShadowMask;
   private readonly skyTint = new SkyTint();
@@ -321,6 +323,7 @@ export class VisibilityPass {
     const { lightWriter } = this.hits;
     if (options.nearLights) this.loops = new LightLoops(renderer, this.graph, lightWriter);
     if (options.rayChunks && RayChunks.supported(rays) && !this.bounce) this.chunks = new RayChunks(device, rays);
+    this.copies = new CopiesInView(renderer, device);
     if (options.visibleTriangles === "covered") {
       const covered = new CoveredTriangles(renderer, device);
       if (covered.supported) this.covered = covered;
@@ -768,7 +771,7 @@ export class VisibilityPass {
     const normal = this.normalFor(object, geometry, material, deformed);
     const retained = this.retainedPrepass;
     if (retained?.active) {
-      if (!deformed && !group && !this.draws.camera.discards.has(material) && rigidReceiver(object, geometry, material)) {
+      if (!deformed && !group && !this.draws.camera.discards.has(material) && !this.copies.has(object) && rigidReceiver(object, geometry, material)) {
         retained.draw(object as THREE.Mesh, scene, camera, geometry, normal, lights, clipping, id, this.temporal?.motion);
         return;
       }
@@ -864,6 +867,8 @@ export class VisibilityPass {
     const specularAA = this.activeSpecularAA(view);
     stats.specularAA = !!specularAA;
     const surfaces = this.surfaceContext.update(contextNode, specularAA);
+    // An application's context can move vertices.
+    if (!this.surfaceContext.standard) this.copies.end();
     this.seed.begin(scene);
     const restore = mutePrepassCallbacks(scene);
     try {
@@ -1129,6 +1134,7 @@ export class VisibilityPass {
       }
       return reason;
     } finally {
+      this.copies.end();
       this.draws.abort();
     }
   }
@@ -1188,6 +1194,8 @@ export class VisibilityPass {
     stats.bounce = !!this.bounce;
     stats.diffuseBounces = this.samplingPlan.bounces;
     stats.tracedSky = (!!this.bounce || !!this.features.parts.interleavedAO?.sky) && this.hits.seesSky;
+    // Before the GPU builds the ray scene, which the G-buffer does not need. After it the draws would wait for both.
+    stats.askedCopies = this.projection() ? 0 : this.copies.run(camera);
     if (this.particles.active) {
       this.particles.dispatch(this.hits.prepareParticles(this.device));
       stats.computedParticles = this.particles.dispatched;
@@ -1403,6 +1411,7 @@ export class VisibilityPass {
     this.draws.dispose();
     this.visible?.dispose();
     this.covered?.dispose();
+    this.copies.dispose();
     this.chunks?.dispose();
     this.rays.destroy();
     this.gbuffer.dispose();

@@ -1242,6 +1242,8 @@ if (!log.includes("hardware ray queries: true")) {
   await runFixture("visible-triangles", /visible triangles checks passed/);
   // A ray and the raster can disagree about a pixel on an edge.
   for (const name of ["seen", "chunks"]) equivalent("visible-all", "visible-" + name, 0.02, 255);
+  await runFixture("copies-in-view", /copies in view checks passed/);
+  equivalent("copies-whole", "copies-view");
   await runFixture("one-sided", /one-sided checks passed/);
   for (const name of ["mirror", "queue", "occlusion", "coarse", "probes"]) {
     const probes = name === "probes", none = `sides-${name === "queue" ? "mirror" : name}-none`;

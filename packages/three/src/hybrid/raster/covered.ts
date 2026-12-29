@@ -7,13 +7,12 @@
 import * as T from "three/webgpu";
 import { Shader, type Kernel } from "../graph/shader.ts";
 import { f32, mat4x4f, struct, u32, vec2f, type View } from "../graph/struct.ts";
+import { BUCKET, GROUP, keptWGSL } from "./kept.ts";
 import { ListedTriangles } from "./listed.ts";
 
 /** Smaller meshes cost less as one direct draw. */
 const MIN_TRIANGLES = 512;
-const GROUP = 64, DRAW_WORDS = 5;
-/** Groups that are counted together. */
-const BUCKET = 32;
+const DRAW_WORDS = 5;
 /** What of an index is drawn, where that is not one range: pairs of where a piece begins and how many triangles it has, up to
  * this many. The index stays on the GPU as it is, with every level of detail there may be, and a choice among them is a few
  * bytes. Such a mesh is drawn with this view alone, so its geometry carries the pieces (PIECES). */
@@ -52,12 +51,7 @@ ${Mesh.wgsl}
 @group(0) var<storage, read> pieces: array<vec2u>;
 @group(0) var<storage, read_write> draws: array<atomic<u32>>;
 @group(0) var<storage, read_write> list: array<u32>;
-// A bit for every triangle of a group that is drawn, and how many those are in every ${BUCKET} groups.
-@group(0) var<storage, read_write> kept: array<vec2u>;
-@group(0) var<storage, read_write> buckets: array<atomic<u32>>;
-var<workgroup> low: atomic<u32>;
-var<workgroup> high: atomic<u32>;
-var<workgroup> start: atomic<u32>;
+${keptWGSL}
 
 fn corner(i: u32) -> vec4f { return mesh.clip * vec4f(position[3u*i], position[3u*i+1u], position[3u*i+2u], 1.0); }
 
@@ -79,7 +73,6 @@ fn covers(a: vec4f, b: vec4f, c: vec4f) -> bool {
   return twice * mesh.back <= (span.x + span.y) * ${MARGIN};
 }
 
-const NONE = 0xffffffffu;
 // Where the corners of a triangle are in the index.
 fn placeOf(group: u32, local: u32) -> u32 {
   if (mesh.pieces != 0u) {
@@ -96,41 +89,19 @@ fn ask(@builtin(local_invocation_index) local: u32, @builtin(workgroup_id) group
   let at = placeOf(group.x, local);
   if (at != NONE) {
     let c = corners(at);
-    if (covers(corner(c.x), corner(c.y), corner(c.z))) {
-      if (local < 32u) { atomicOr(&low, 1u << local); } else { atomicOr(&high, 1u << (local - 32u)); }
-    }
+    if (covers(corner(c.x), corner(c.y), corner(c.z))) { keep(local); }
   }
   workgroupBarrier();
   if (local == 0u) {
-    let bits = vec2u(atomicLoad(&low), atomicLoad(&high));
-    let count = countOneBits(bits.x) + countOneBits(bits.y);
-    kept[mesh.group + group.x] = bits;
-    if (count > 0u) {
-      atomicAdd(&buckets[mesh.bucket + group.x / ${BUCKET}u], count);
-      atomicAdd(&draws[mesh.draw], 3u * count);
-    }
+    let count = countKept(group.x, mesh.group, mesh.bucket);
+    if (count > 0u) { atomicAdd(&draws[mesh.draw], 3u * count); }
   }
 }
 
-// They stay in their order: of two that lie in one plane the same one is in front in every picture.
 @compute @workgroup_size(${GROUP})
 fn write(@builtin(local_invocation_index) local: u32, @builtin(workgroup_id) group: vec3u) {
-  let bits = kept[mesh.group + group.x];
-  let bucket = group.x / ${BUCKET}u;
-  // What is before the group: all of them count together, since a single one would wait for each number it reads.
-  if (any(bits != vec2u(0u))) {
-    var before = 0u;
-    for (var i = local; i < bucket; i += ${GROUP}u) { before += atomicLoad(&buckets[mesh.bucket + i]); }
-    let i = bucket * ${BUCKET}u + local;
-    if (i < group.x) { let b = countOneBits(kept[mesh.group + i]); before += b.x + b.y; }
-    if (before > 0u) { atomicAdd(&start, before); }
-  }
-  workgroupBarrier();
-  let base = atomicLoad(&start);
-  let word = select(bits.x, bits.y, local >= 32u);
-  let bit = 1u << (local & 31u);
-  if ((word & bit) == 0u) { return; }
-  let place = base + countOneBits(word & (bit - 1u)) + select(0u, countOneBits(bits.x), local >= 32u);
+  let place = placeKept(local, group.x, mesh.group, mesh.bucket);
+  if (place == NONE) { return; }
   let c = corners(placeOf(group.x, local));
   let at = mesh.to + 3u * place;
   list[at] = c.x;

@@ -399,6 +399,16 @@ An object with `stencilWrite` that is not traced and a `BundleGroup` have the sa
 
 This makes the first frame of a scene longer. Use `compileAsync` to prepare it behind a loading screen. Another set of lights, another environment or another effect can need new shaders for everything. What is in the picture then gets them at once and the rest as time allows. An object that is added inside the picture is drawn right away and can hold up that frame. Objects with `visible = false` and those on layers that the camera does not show are not prepared. Neither are auxiliary cameras or views without rays.
 
+Three draws an `InstancedMesh` as a whole: when one tree of a forest is in the picture, the vertex stage runs for all of them, in the G-buffer and again in the camera pass. Here the GPU asks every copy first and both passes draw only those whose sphere is in the picture. Rays still meet every copy, so shadows, reflections and indirect light do not change, and neither does the image. There is nothing to set. `stats.askedCopies` counts the copies that were asked. A mesh is drawn whole when
+
+- all of its copies together have fewer than 4,096 triangles
+- `frustumCulled` is `false`, as for every other object
+- something other than the matrices places its vertices: `positionNode`, `vertexNode`, a displacement map, a morph target, or positions that change or are only on the GPU
+- its material reads `instanceIndex`, which would be another number. A value for every copy in an `InstancedBufferAttribute` has no such limit
+- it has several materials, a render callback, an indirect draw, or more than eight values for each copy
+
+A mesh that is new, or that comes back after it was out of the picture, is drawn whole for a frame or two.
+
 Try [Spectral Bloom](sample/spectral-bloom.ts) with `node cli/threert.ts build webgpu/sample/spectral-bloom.ts --renderer hybrid --out out/bloom --quality medium --ray-sampling sobol --render-scale 1 --analyze-frames 120`. Run the executable with `--window --mode hybrid --size 1280x720`. Use 1–3 for wide, macro and mirror views, 4 for the tour, M for selected material layers, V for local media, arrow keys to orbit and Space to pause.
 
 ### Changing visibility

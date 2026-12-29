@@ -294,9 +294,35 @@ class Appearance extends HistoryInputs {
   }
 }
 
+/** The numbers from zero on, one for each copy, by how many there are at least. */
+const numbers = new Map<number, THREE.InstancedBufferAttribute>();
+function numbersFor(copies: number) {
+  const size = THREE.MathUtils.ceilPowerOfTwo(Math.max(1, copies));
+  let row = numbers.get(size);
+  if (!row) numbers.set(size, row = new THREE.InstancedBufferAttribute(Uint32Array.from({ length: size }, (_, i) => i), 1));
+  return row;
+}
+/** The number of a copy as one of its values. That of the vertex stage counts the copies of a draw, which can leave out some
+ * (raster/copies.ts). */
+class CopyNumber extends THREE.ReferenceAttributeNode {
+  static get type() { return "CopyNumber"; }
+  constructor() { super("copyNumber", "uint"); }
+  override getValueFromReference(mesh: object) { return numbersFor((mesh as THREE.InstancedMesh).instanceMatrix.count); }
+}
+const VERTEX_BUFFERS = 8;
+/** Beside the matrices, the color and the attributes of the geometry there has to be a vertex buffer left. */
+function numbered(object: THREE.Object3D | null, builder: THREE.NodeBuilder) {
+  const mesh = object as THREE.InstancedMesh | null;
+  return !!mesh?.isInstancedMesh && Object.keys(mesh.geometry.attributes).length + 2 + Number(!!mesh.instanceColor) +
+    Number((builder as unknown as { needsPreviousData(): boolean }).needsPreviousData()) <= VERTEX_BUFFERS;
+}
+
 /** The number of the copy a pixel is on. The draws of a BatchedMesh are in another order for every camera. */
-const copyIndex = Fn((_: [], { object }: THREE.NodeBuilder) =>
-  ((object as THREE.BatchedMesh).isBatchedMesh ? batchIndirectIndex : instanceIndex).toFloat());
+const copyIndex = Fn((_: [], builder: THREE.NodeBuilder) => {
+  const { object } = builder;
+  return ((object as THREE.BatchedMesh).isBatchedMesh ? batchIndirectIndex : numbered(object, builder)
+    ? new CopyNumber() as unknown as THREE.Node<"uint"> : instanceIndex).toFloat();
+});
 
 const byte = (x: number) => Math.round(Math.max(0, Math.min(1, x)) * 255);
 

@@ -299,6 +299,8 @@ export interface HybridStats {
   prepassReusedDraws: number;
   /** The view drew only triangles a camera ray had met, or that get a sample of the picture. */
   visibleTriangles: boolean;
+  /** Copies of instanced meshes of which only those in the picture are drawn. */
+  askedCopies: number;
   /** Chunks standing in for static meshes in the ray scene. */
   rayChunks: number;
   tlasBuilt: boolean;
@@ -469,6 +471,7 @@ export const emptyStats = (): HybridStats => ({
   prepassBundleBuilds: 0,
   prepassReusedDraws: 0,
   visibleTriangles: false,
+  askedCopies: 0,
   rayChunks: 0,
   tlasBuilt: false,
   triangles: 0,
