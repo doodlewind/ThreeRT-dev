@@ -198,7 +198,7 @@ export function materialIssue(material: THREE.Material, bounce: boolean, decal?:
   }
 }
 
-export function needsSections(g: THREE.BufferGeometry, start: number, count: number, material: THREE.Material) {
+function needsSections(g: THREE.BufferGeometry, start: number, count: number, material: THREE.Material) {
   return start !== 0 || count !== (g.index?.count ?? g.getAttribute("position").count) || rayCutout(material);
 }
 

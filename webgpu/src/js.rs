@@ -292,8 +292,6 @@ pub fn install(c: Ctx, native: Value) {
     if let Some(g) = gpu::get().filter(|g| g.device.features().contains(crate::ray::FEATURES)) {
         o.set(c, "rayLibrary", c.str(crate::ray::SHADER_LIBRARY));
         o.set(c, "rayRadianceLibrary", c.str(crate::ray::RADIANCE_LIBRARY));
-        o.set(c, "raySections", c.num(1.0));
-        o.set(c, "raySides", c.num(1.0));
         // Triangles of static meshes regrouped in space (ray/chunks.rs): add each mesh, sort, take every chunk, sort 0.
         o.set(c, "rayChunkAdd", c.function(|c, _, a| {
             use crate::ray::chunks::{Indices, with};
@@ -329,8 +327,6 @@ pub fn install(c: Ctx, native: Value) {
             let taken = crate::ray::chunks::with(|s| s.take(u(c, a, 0) as usize, positions.as_chunks_mut::<9>().0, origins));
             Ok(args::int_val(c, taken as i32))
         }));
-        o.set(c, "rayRefit", c.num(1.0));
-        o.set(c, "rayWorldBatches", c.num(1.0));
         // Copies placed by the GPU: `world/placed.rs`.
         o.set(c, "worldPlaces", c.function(|c, _, _| Ok(args::int_val(c, crate::ray::can_place(&gpu()?.device) as i32))));
         // (scene, batch, balls, regions): how many copies have moved. `regions` begins with their number, or `!` of it if there
@@ -387,7 +383,7 @@ pub fn install(c: Ctx, native: Value) {
                 let g = gpu()?;
                 let id = u(c, a, 0);
                 let n = u(c, a, 2) as usize;
-                let count = u(c, a, 7) as usize;
+                let count = u(c, a, 6) as usize;
                 if count > crate::ray::MAX_INSTANCES {
                     return Err("buildRayScene: too many retained batches".into());
                 }
@@ -395,7 +391,7 @@ pub fn install(c: Ctx, native: Value) {
                     crate::ray::validate_len(n)?;
                 }
                 let batches = if count != 0 {
-                    ids(c, arg(a, 6), count)
+                    ids(c, arg(a, 5), count)
                 } else {
                     Vec::new()
                 };
@@ -442,20 +438,13 @@ pub fn install(c: Ctx, native: Value) {
                     }
                     result
                 })?;
-                let commands = c.num(built.commands as f64);
-                Ok(if u(c, a, 5) != 0 {
-                    c.array(&[
-                        commands,
-                        c.num(built.refits as f64),
-                        c.num(built.live as f64),
-                        c.num(0.), // of values that are gone: the page finds the next ones by their place
-                        c.num(built.quality_rebuilds as f64),
-                        c.num(0.),
-                        c.num(built.retained_updates as f64),
-                    ])
-                } else {
-                    commands
-                })
+                Ok(c.array(&[
+                    c.num(built.commands as f64),
+                    c.num(built.refits as f64),
+                    c.num(built.live as f64),
+                    c.num(built.quality_rebuilds as f64),
+                    c.num(built.retained_updates as f64),
+                ]))
             }),
         );
     }
@@ -482,9 +471,7 @@ pub fn install(c: Ctx, native: Value) {
         ("createRenderPipeline", create_render_pipeline),
         ("queuePipeline", queue_pipeline),
         ("queueShaderModule", queue_shader_module),
-        ("createRenderPipelineAsync", create_render_pipeline_async),
         ("createComputePipeline", create_compute_pipeline),
-        ("createComputePipelineAsync", create_compute_pipeline_async),
         ("getBindGroupLayout", get_bind_group_layout),
         ("createQuerySet", create_query_set),
         ("querySetDestroy", query_set_destroy),
@@ -521,11 +508,6 @@ pub fn install(c: Ctx, native: Value) {
         ("worldRemovePrimitive", world_remove_primitive),
         ("stats", stats),
     ];
-    o.set(
-        c,
-        "worldParentMatrixBytes",
-        c.num(WORLD_PARENT_BYTES as f64),
-    );
     let trace = rt::call_trace();
     let bind = |name: &'static str, f: F| {
         let value = if let Some(trace) = trace {
@@ -1586,17 +1568,6 @@ fn create_compute_pipeline(c: Ctx, a: &[Value]) -> NativeResult {
     }
 }
 
-/// → [id, errorMessage | null]: async creation rejects instead of reporting to error scopes.
-fn async_result(c: Ctx, r: (Result<Result<u32, String>, String>, Option<String>)) -> NativeResult {
-    let (r, err) = r;
-    let r = r?;
-    let (id, err) = match r {
-        Ok(id) => (id, err),
-        Err(e) => (0, Some(e)),
-    };
-    Ok(c.array(&[id_val(c, id), err.map(|e| c.str(&e)).unwrap_or_else(|| c.null())]))
-}
-
 /// Resolve resource IDs on the page and send owned inputs to the compiler.
 fn queue_pipeline(c: Ctx, a: &[Value]) -> NativeResult {
     use crate::pipelines::Spec;
@@ -1632,15 +1603,6 @@ fn queue_compile(c: Ctx, spec: crate::pipelines::Spec) -> NativeResult {
             Err(error) => Ok(c.array(&[id_val(c, 0), c.str(&error), c.str("validation")])),
         }
     })
-}
-
-/// Older bundles accept immediate [id, error] results from both async factories.
-fn create_render_pipeline_async(c: Ctx, a: &[Value]) -> NativeResult {
-    async_result(c, gpu::capture(|| render_pipeline(c, a)))
-}
-
-fn create_compute_pipeline_async(c: Ctx, a: &[Value]) -> NativeResult {
-    async_result(c, gpu::capture(|| compute_pipeline(c, a)))
 }
 
 fn get_bind_group_layout(c: Ctx, a: &[Value]) -> NativeResult {
@@ -3045,7 +3007,6 @@ fn world_bridge_preserves_parent_precision_and_rejects_incompatible_views() {
         parent[12] = 1000000.025;
         local[12] = -1000000;
         const sync = (p, o) => g.worldSyncInstanced(id, 0, p, local, null, 1, o);
-        if (g.worldParentMatrixBytes !== parent.byteLength) throw Error("parent format");
         g.worldBeginFrame();
         if (sync(new Float32Array(16), out) !== 0xffffffff) throw Error("old format");
         if (sync(parent, new Uint32Array(buffer, 112, 26)) !== 0xffffffff) throw Error("overlap");

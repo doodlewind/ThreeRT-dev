@@ -151,21 +151,18 @@ function toJSON(d: any, refs?: GPUObjectBase[]) {
 // Capture the generational handle. A late call after destroy must keep
 // addressing that retired generation, never the legacy unscoped world.
 function sceneWorld(scene: number, updates: RayUpdates) {
-  const bindings = N.worldBindSlots && N.worldDiscardBindings && N.worldCommitFrame;
-  const direct = bindings && N.rayWorldBatches === 1;
-  return scene && N.worldSyncInstanced ? {
-    parentMatrixBytes: N.worldParentMatrixBytes,
+  return {
     beginFrame: (): number => N.worldBeginFrame(scene),
-    commitFrame: N.worldCommitFrame ? () => { N.worldCommitFrame(scene); } : undefined,
-    discardBindings: N.worldDiscardBindings ? () => { N.worldDiscardBindings(scene); } : undefined,
-    bindSlots: bindings ? (id: number, slots: Int32Array, count: number) =>
-      !!N.worldBindSlots(scene, id, slots, count) && (!direct || updates.bindBatch(id, slots, count)) : undefined,
-    holds: direct ? (id: number, slots: Int32Array) => updates.holds(id, slots) : undefined,
-    retainBatch: direct ? (id: number, slots: Int32Array, moved: boolean) => updates.retainBatch(id, slots, moved) : undefined,
-    leave: direct ? (slot: number) => { updates.leave(slot); } : undefined,
-    places: direct && !!N.worldPlaces?.(),
+    commitFrame: () => { N.worldCommitFrame(scene); },
+    discardBindings: () => { N.worldDiscardBindings(scene); },
+    bindSlots: (id: number, slots: Int32Array, count: number) =>
+      !!N.worldBindSlots(scene, id, slots, count) && updates.bindBatch(id, slots, count),
+    holds: (id: number, slots: Int32Array) => updates.holds(id, slots),
+    retainBatch: (id: number, slots: Int32Array, moved: boolean) => updates.retainBatch(id, slots, moved),
+    leave: (slot: number) => { updates.leave(slot); },
+    places: !!N.worldPlaces(),
     moved: (id: number, balls: Float32Array, regions: Float64Array): number => N.worldMoved(scene, id, balls, regions),
-    poses: (id: number, out: Float32Array): boolean => !!N.worldPoses?.(scene, id, out),
+    poses: (id: number, out: Float32Array): boolean => !!N.worldPoses(scene, id, out),
     writeMotion: (movement: GPUBuffer, movers: GPUBuffer | undefined, rows: Uint32Array, length: number): void => {
       if (wbOps) flushWriteBatch();
       N.worldWriteMotion(scene, movement._id, movers?._id ?? 0, rows, length);
@@ -181,7 +178,7 @@ function sceneWorld(scene: number, updates: RayUpdates) {
     removePrimitive: (id: number): void => { N.worldRemovePrimitive(id, scene); },
     syncInstanced: (primId: number, syncFlags: number, worldMat: Float64Array, localMats: Float32Array, localCols: Float32Array | null, count: number, outWords: Uint32Array): number =>
       N.worldSyncInstanced(primId, syncFlags, worldMat, localMats, localCols, count, outWords, scene),
-  } : undefined;
+  };
 }
 
 /** Native extension. Each geometry borrows the page actual draw buffers. */
@@ -198,10 +195,10 @@ class GPURayScene extends GPUObjectBase {
   readonly profileHybrid = N.profileHybrid;
   // Ray-scene preparation can wait for a validated module without blocking
   // a draw. The standard GPUDevice factories keep their usual semantics.
-  readonly prepareShader = N.queueShaderModule ? async ({ code, label }: { code: string; label: string }) => {
+  readonly prepareShader = async ({ code, label }: { code: string; label: string }) => {
     const id = await compilationResult(N.queueShaderModule(code, label));
     return new GPUShaderModule(id, label);
-  } : undefined;
+  };
   /** What is wrong with what `make` creates, or null. The device answers at once, where an error scope has a promise. */
   errorOf(make: () => void): string | null {
     if (wbOps) flushWriteBatch();
@@ -234,7 +231,7 @@ class GPURayScene extends GPUObjectBase {
   get changes() { return this.updates.changes; }
   get blasRefits() { return this.updates.refits; }
   get blasQualityRebuilds() { return this.updates.qualityRebuilds; }
-  get blasCount() { return N.rayRefit ? this.updates.live : undefined; }
+  get blasCount() { return this.updates.live; }
 
   constructor() {
     super(N.createRayScene(), "ThreeRT scene", false);
@@ -251,8 +248,6 @@ class GPURayScene extends GPUObjectBase {
     N.profileScene?.(false);
   }
 
-  get supportsSections(): boolean { return !!N.raySections; }
-  get supportsSides(): boolean { return !!N.raySides; }
   retain(slot: number) { this.updates.retain(slot); }
   retainRange(slots: Int32Array, start: number, end: number) {
     return this.updates.retainRange(slots, start, end);
@@ -262,33 +257,33 @@ class GPURayScene extends GPUObjectBase {
       index: GPUBuffer | null, indices: number, indexSize: number, indexVersion: number,
       mask: number, world: ArrayLike<number>, sections?: Uint32Array, deforming: Deforming = false) {
     return this.updates.add(key, position._id, vertices, positionVersion,
-      index?._id ?? 0, indices, indexSize, indexVersion, mask, world, sections, !!N.rayRefit && deforming);
+      index?._id ?? 0, indices, indexSize, indexVersion, mask, world, sections, deforming);
   }
 
   addRowMajor(key: number, position: GPUBuffer, vertices: number, positionVersion: number,
       index: GPUBuffer | null, indices: number, indexSize: number, indexVersion: number,
       mask: number, world3x4: Float32Array, offset: number, sections?: Uint32Array, deforming: Deforming = false) {
     return this.updates.addRowMajor(key, position._id, vertices, positionVersion,
-      index?._id ?? 0, indices, indexSize, indexVersion, mask, world3x4, offset, sections, !!N.rayRefit && deforming);
+      index?._id ?? 0, indices, indexSize, indexVersion, mask, world3x4, offset, sections, deforming);
   }
 
   /** Regroups the triangles of static meshes in space, natively (webgpu/src/ray/chunks.rs). */
-  readonly chunks = N.rayChunkSort ? {
+  readonly chunks = {
     add: (positions: Float32Array, index: Uint16Array | Uint32Array | null) =>
       !!N.rayChunkAdd(positions, index, index?.BYTES_PER_ELEMENT ?? 0),
     sort: (limit: number): number => N.rayChunkSort(limit),
     size: (chunk: number): number => N.rayChunkSize(chunk),
     take: (chunk: number, positions: Float32Array, origins: Uint32Array) => !!N.rayChunkTake(chunk, positions, origins),
     end: () => { N.rayChunkSort(0); },
-  } : undefined;
+  };
 
-  readonly prepassBundles = N.raster === 1 && !!N.finishBundle;
+  readonly prepassBundles = N.raster === 1;
   readonly world = sceneWorld(this._id, this.updates);
 
   build(): number {
     if (wbOps) flushWriteBatch();
     const result = this.updates.build((words, used, sections, batches) =>
-      N.buildRayScene(this._id, words, used, sections, sections?.length ?? 0, N.rayRefit, batches, batches?.length ?? 0));
+      N.buildRayScene(this._id, words, used, sections, sections?.length ?? 0, batches, batches?.length ?? 0));
     N.profileScene?.(false);
     return result;
   }
@@ -351,8 +346,6 @@ class Stream {
     u.set(this.u.subarray(0, this.n));
     this.u = u; this.f = new Float32Array(u.buffer);
   }
-  /** append raw words (bundles) */
-  append(w: Uint32Array) { if (this.n + w.length > this.u.length) this.grow(w.length); this.u.set(w, this.n); this.n += w.length; }
 }
 const streamPool: Stream[] = [];
 const takeStream = () => streamPool.pop() ?? new Stream();
@@ -550,11 +543,6 @@ export class GPURenderPassEncoder extends RenderCommands {
       const refs = this._enc._bundles ??= [];
       for (const bundle of list) refs.push(bundle);
     }
-    // JS-only updates may still run in a host with the original stream format.
-    if (!N.finishBundle) {
-      for (const b of list) this._s.append(b._words!);
-      return;
-    }
     const s = this._s;
     if (s.n + 2 + list.length > s.u.length) s.grow(2 + list.length);
     s.u[s.n++] = OP.EXECUTE_BUNDLES;
@@ -649,10 +637,7 @@ export class GPUComputePassEncoder {
   }
 }
 
-export class GPURenderBundle extends GPUObjectBase {
-  /** @internal Only for hosts predating native bundles. */
-  declare _words?: Uint32Array;
-}
+export class GPURenderBundle extends GPUObjectBase {}
 
 export class GPURenderBundleEncoder extends RenderCommands {
   private id: number;
@@ -692,17 +677,11 @@ export class GPURenderBundleEncoder extends RenderCommands {
     const label = desc?.label ?? "";
     if (!this.open()) return new GPURenderBundle(0, label);
     this._ended = true;
-    let bundle: GPURenderBundle;
-    if (N.finishBundle) {
-      const id = N.finishBundle(this.id, this._s.u, this._s.n, label);
-      registry?.unregister(this);
-      bundle = new GPURenderBundle(id, label);
-    } else {
-      bundle = new GPURenderBundle(0, label);
-      bundle._words = this._s.u.slice(0, this._s.n);
-    }
+    const id = N.finishBundle(this.id, this._s.u, this._s.n, label);
+    registry?.unregister(this);
+    const bundle = new GPURenderBundle(id, label);
     // Native handles alone cannot prevent host reclamation of a dropped texture.
-    if (bundle._id || bundle._words) dependencies.set(bundle, this.refs);
+    if (id) dependencies.set(bundle, this.refs);
     this.refs = [];
     this._s = new Stream(0);
     return bundle;
@@ -1401,15 +1380,15 @@ export class GPUDevice extends EventTarget {
   createShaderModule(desc: any) { return new GPUShaderModule(N.createShaderModule(String(desc.code ?? ""), desc.label ?? null), desc.label); }
   createRenderPipeline(desc: any) { return new GPURenderPipeline(this._create("createRenderPipeline", desc), desc.label); }
   createComputePipeline(desc: any) { return new GPUComputePipeline(this._create("createComputePipeline", desc), desc.label); }
-  createRenderPipelineAsync(desc: any) { return this._async("createRenderPipelineAsync", desc, GPURenderPipeline); }
-  createComputePipelineAsync(desc: any) { return this._async("createComputePipelineAsync", desc, GPUComputePipeline); }
+  createRenderPipelineAsync(desc: any) { return this._async(desc, GPURenderPipeline); }
+  createComputePipelineAsync(desc: any) { return this._async(desc, GPUComputePipeline); }
   createCommandEncoder(desc?: any) { return new GPUCommandEncoder(desc); }
   createRenderBundleEncoder(desc: any) {
     if (!desc?.colorFormats?.[Symbol.iterator]) throw new TypeError("colorFormats is required");
-    const id = N.finishBundle ? this._create("createRenderBundleEncoder", {
+    const id = this._create("createRenderBundleEncoder", {
       label: desc.label, colorFormats: Array.from(desc.colorFormats), depthStencilFormat: desc.depthStencilFormat,
       sampleCount: desc.sampleCount, depthReadOnly: desc.depthReadOnly, stencilReadOnly: desc.stencilReadOnly,
-    }) : 0;
+    });
     return new GPURenderBundleEncoder(id, desc.label);
   }
   createQuerySet(desc: any) {
@@ -1433,21 +1412,11 @@ export class GPUDevice extends EventTarget {
   /** @internal */ _create(fn: string, desc: any, refs?: GPUObjectBase[]): number {
     try { return N[fn](toJSON(desc, refs)); } catch (e) { throw new TypeError(String((e as any)?.message ?? e)); }
   }
-  /** @internal */ async _async(fn: string, desc: any, C: any) {
+  /** @internal */ async _async(desc: any, C: any) {
     const label = desc?.label;
     let request: number | PipelineResult;
     try {
-      const spec = toJSON(desc);
-      // An updated JS-only bundle may still run in an older host.
-      if (N.queuePipeline) {
-        request = N.queuePipeline(spec, fn === "createComputePipelineAsync" ? 1 : 0);
-      } else {
-        // Older hosts either invoke a callback or return [id, error] directly.
-        request = await new Promise<PipelineResult>(resolve => {
-          const result = N[fn](spec, (id: number, error: string | null) => resolve([id, error]));
-          if (result != null) resolve(result);
-        });
-      }
+      request = N.queuePipeline(toJSON(desc), C === GPUComputePipeline ? 1 : 0);
     } catch (e) {
       throw new TypeError(String((e as Error)?.message ?? e));
     }

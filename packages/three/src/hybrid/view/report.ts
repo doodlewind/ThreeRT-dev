@@ -40,10 +40,10 @@ export function reportSizes(stats: HybridStats, width: number, height: number, g
 /** `builds` is negative without a scene to build. */
 export function reportBuilds(stats: HybridStats, rays: RayScene, builds: number) {
   stats.blasBuilds = Math.max(0, builds);
-  stats.blasRefits = rays.blasRefits ?? 0;
-  stats.blasQualityRebuilds = rays.blasQualityRebuilds ?? 0;
+  stats.blasRefits = rays.blasRefits;
+  stats.blasQualityRebuilds = rays.blasQualityRebuilds;
   stats.blasRebuilds = stats.blasBuilds - stats.blasRefits;
-  stats.blasReused = (rays.blasCount ?? stats.blasBuilds) - stats.blasBuilds;
+  stats.blasReused = rays.blasCount - stats.blasBuilds;
   stats.instanceUpdates = rays.changes;
   stats.tlasBuilt = builds >= 0 && rays.blasCount !== 0;
 }

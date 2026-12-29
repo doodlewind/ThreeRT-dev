@@ -4,48 +4,50 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { buildSync } from "esbuild";
 
-// A JS-only update can run on either generation of the native pipeline API.
 const script = buildSync({
   entryPoints: [join(import.meta.dirname, "../../../webgpu/js/webgpu.ts")],
   format: "iife", globalName: "bridge", bundle: true, write: false,
 }).outputFiles[0].text;
 
 for (const kind of ["Render", "Compute"]) {
-  test(`create${kind}PipelineAsync preserves results on older native hosts`, { timeout: 3000 }, async () => {
-    const native: Record<string, unknown> = {};
-    const api = runInNewContext(script + "\nbridge", { __native: { gpu: native } });
+  test(`create${kind}PipelineAsync has the result of the compiler queue`, { timeout: 3000 }, async () => {
+    const results: unknown[] = [], asked: [unknown, number][] = [];
+    const native: Record<string, unknown> = { takeErrors: () => null, poll: () => results.splice(0) };
+    const api = runInNewContext(script + "\nbridge", { __native: { gpu: native }, setTimeout });
     api.installWebGPU();
     const device = new api.GPUDevice(new Set(), {}, {});
-    const method = `create${kind}PipelineAsync`;
-    const desc = { label: "original" };
-
-    native[method] = () => [17, null];
-    const direct = await device[method](desc);
-    assert.ok(direct instanceof api[`GPU${kind}Pipeline`]);
-    assert.equal(direct._id, 17);
-
-    native[method] = (_spec: string, done: (id: number, error: string | null) => void) => {
-      queueMicrotask(() => done(23, null));
-      return null;
+    const make = (desc: object) => device[`create${kind}PipelineAsync`](desc);
+    const queue = (...answer: unknown[]) => native.queuePipeline = (spec: string, compute: number) => {
+      asked.push([JSON.parse(spec).label, compute]);
+      results.push(asked.length, answer);
+      return asked.length;
     };
-    const pending = device[method](desc);
-    desc.label = "changed after submission";
-    const callback = await pending;
-    assert.equal(callback._id, 23);
-    assert.equal(callback.label, "original");
 
-    native[method] = (_spec: string, done: (id: number, error: string) => void) =>
-      queueMicrotask(() => done(0, "invalid descriptor"));
-    await assert.rejects(device[method](desc), { name: "GPUPipelineError", reason: "validation" });
-    native[method] = () => { throw new Error("invalid type"); };
-    await assert.rejects(device[method](desc), { name: "TypeError", message: "invalid type" });
+    const desc = { label: "original" };
+    queue(23, null);
+    const pending = make(desc);
+    desc.label = "changed after submission";
+    const pipeline = await pending;
+    assert.ok(pipeline instanceof api[`GPU${kind}Pipeline`]);
+    assert.equal(pipeline._id, 23);
+    assert.equal(pipeline.label, "original");
+    assert.deepEqual(asked, [["original", kind === "Compute" ? 1 : 0]]);
+
+    queue(0, "invalid descriptor", "validation");
+    await assert.rejects(make(desc), { name: "GPUPipelineError", reason: "validation" });
+    // What is known at once needs no queue.
+    native.queuePipeline = () => [0, "internal error", "internal"];
+    await assert.rejects(make(desc), { name: "GPUPipelineError", reason: "internal" });
+    native.queuePipeline = () => { throw new Error("invalid type"); };
+    await assert.rejects(make(desc), { name: "TypeError", message: "invalid type" });
   });
 }
 
-test("ray-scene preparation uses the compiler queue only when supplied by the host", async () => {
+test("a ray scene prepares its shaders in the compiler queue", async () => {
   const results: unknown[] = [];
   const native: Record<string, unknown> = {
     createRayScene: () => 1,
+    worldPlaces: () => 0,
     createShaderModule: () => 7,
     takeErrors: () => null,
     poll: () => results.splice(0),
@@ -53,7 +55,6 @@ test("ray-scene preparation uses the compiler queue only when supplied by the ho
   const api = runInNewContext(script + "\nbridge", { __native: { gpu: native }, setTimeout });
   api.installWebGPU();
   const device = new api.GPUDevice(new Set(), {}, {});
-  assert.equal(device.createRayScene().prepareShader, undefined);
   native.queueShaderModule = (code: string) => {
     results.push(41, code === "ok" ? [11, null] : [0, "shader error", "validation"]);
     return 41;
@@ -73,6 +74,7 @@ test("a ray scene says at once what is wrong with what is made, and leaves the e
   const scopes: { filter: string; error: [number, string] | null }[] = [];
   const native = {
     createRayScene: () => 1,
+    worldPlaces: () => 0,
     takeErrors: () => null,
     pushErrorScope: (filter: string) => scopes.push({ filter, error: null }),
     popErrorScope: () => scopes.pop()!.error,

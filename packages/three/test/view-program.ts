@@ -8,7 +8,7 @@ export const shadowView: ViewProgram = {
   denoiser: "spatial", sampling: "sobol", radianceCache: false, screenProbes: false, diffuseRays: true, filterIrradiance: false, reflectionDenoising: false, emitterFeedback: false,
   materialBinning: false, guide: false, thinReflections: false, lightVolume: false, volumetricFog: false,
   colored: false, shadowTint: "none", lightSlots: 0, origins: false, deformed: false, occlusion: false, stillOcclusion: false, interleavedAO: false,
-  interleavedGI: false, cutoutPass: false, solidReflections: false, library: "", oneSided: true, radianceLibrary: "", grid: planRayGrid({}), probeSpacing: 16,
+  interleavedGI: false, cutoutPass: false, solidReflections: false, library: "", radianceLibrary: "", grid: planRayGrid({}), probeSpacing: 16,
   signals: { shadows: { source: "0 slots", denoiser: "spatial" } }, bounces: 1, motion: false, coverage: "",
 };
 

@@ -2,7 +2,7 @@
 
 import type { PipelineSource } from "../settings/options.ts";
 import type { Batch, EffectShader } from "../shared/program.ts";
-import { Shader, unchecked, type ErrorOf, type Kernel } from "../graph/shader.ts";
+import { Shader, type ErrorOf, type Kernel } from "../graph/shader.ts";
 import type { RayScene } from "../../three-compat.ts";
 
 type Source = () => EffectShader[];
@@ -25,7 +25,7 @@ export class VisibilityPipelines {
   private pendingView?: {key:string; first:number; since:number};
   private readonly recent = new Map<string,Program>();
 
-  constructor(device: GPUDevice, prepareShader?: RayScene["prepareShader"], errorOf: ErrorOf = unchecked) {
+  constructor(device: GPUDevice, prepareShader: RayScene["prepareShader"], errorOf: ErrorOf) {
     this.device = device;
     this.prepareShader = prepareShader;
     this.errorOf = errorOf;
@@ -52,12 +52,10 @@ export class VisibilityPipelines {
     // every input table while the worker validates these modules.
     const program = this.program(code());
     const build = async () => {
-      if (this.prepareShader) {
-        const fresh = [...program.shaders.values()].filter(shader => !shader.hasModule(this.device));
-        const modules = await Promise.all(fresh.map(({ label, code }) => this.prepareShader!({ label, code })));
-        if (this.next !== job) return;
-        for (const [i, shader] of fresh.entries()) shader.useModule(this.device, modules[i]);
-      }
+      const fresh = [...program.shaders.values()].filter(shader => !shader.hasModule(this.device));
+      const modules = await Promise.all(fresh.map(({ label, code }) => this.prepareShader({ label, code })));
+      if (this.next !== job) return;
+      for (const [i, shader] of fresh.entries()) shader.useModule(this.device, modules[i]);
       await Promise.all(Object.values(program.batch).map(kernel => kernel.compileAsync(this.device)));
       // An intervening draw, disposal or newer compile request wins.
       if (this.next === job) job.result = program;

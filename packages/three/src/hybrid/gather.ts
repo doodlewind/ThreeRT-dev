@@ -30,7 +30,6 @@ import {
   drawSections,
   geometryIssue,
   materialIssue,
-  needsSections,
   sectionPacket,
   transmits,
   PositionGroups,
@@ -389,7 +388,7 @@ export class SceneDraws {
       this.geometry.begin();
       this.input.visible?.begin();
       rays.begin();
-      rays.world?.beginFrame();
+      rays.world.beginFrame();
       this.currentFrame++;
     }
     this.camera.clear();
@@ -601,7 +600,7 @@ export class SceneDraws {
 
   private readonly visitSection: Parameters<typeof drawSections>[1] = (material, group, start, count) => {
     const s = this.sectionState;
-    const { renderer, rays } = this.input;
+    const { renderer } = this.input;
     const { view, o, effect, batch, batched, shadowOnly, copies, issue, animated, colorMorph, parts } = s;
     const { hits, params, inspector, stats } = view;
     if (batch) count = batch.vertices;
@@ -628,17 +627,12 @@ export class SceneDraws {
       ? "overlay"
       : (issue ??
         (batched && group >= 0 ? "batched-mesh" : undefined) ??
-        (vertex && placedVertex(o, vertex) && !rays.supportsSections ? "native-sections" : undefined) ??
         (program || m.displacementMap || animated ? deformationIssue(o, traced, vertex) : undefined) ??
         materialIssue(traced, this.input.bounce, decal, !!vertex || !!batch, layer) ??
         (layer && !this.input.bounce && !(layer !== "additive" && o.castShadow && this.input.shadows)
           ? "transparent"
           : undefined) ??
-        (layer && !rays.supportsSections ? "native-sections" : undefined) ??
         (!Number.isInteger(start) ? "draw-range" : undefined) ??
-        (!rays.supportsSections && (discards || group >= 0 || needsSections(o.geometry, start, count, traced))
-          ? "native-sections"
-          : undefined) ??
         hits.alphaIssue(traced, o.geometry, layer, copies, batch, discards, colorMorph, surface, o));
     const diagnostic = inspector?.record(effect ?? batched?.source ?? o, material, group, start, count, reason);
     if (diagnostic && batched) diagnostic.instances = copies;
@@ -908,7 +902,7 @@ export class SceneDraws {
   /** The shapes of a group: those that are as they were keep their places. */
   private submitShapes({ hits, stats }: View, { group, parts: [part] }: Drawn, mask: number) {
     const { rays, renderer, visible: seen } = this.input, { frame, lastBuild } = this;
-    const { shapes, id } = group!, kept = this.shapes.get(group!)!, follows = !!rays.retain && this.instances.follows(frame);
+    const { shapes, id } = group!, kept = this.shapes.get(group!)!, follows = this.instances.follows(frame);
     const same = this.sameRow(group!, part, follows);
     if (this.steady.length < shapes.length) this.steady = new Int32Array(shapes.length * 2);
     const { steady } = this;
@@ -953,10 +947,7 @@ export class SceneDraws {
       triangles += k.triangles;
     }
     if (highest < 0) return;
-    if (still) {
-      if (rays.retainRange) rays.retainRange(steady, 0, still);
-      else for (let i = 0; i < still; i++) rays.retain!(steady[i]);
-    }
+    if (still) rays.retainRange(steady, 0, still);
     if (part.hit) hits.retain(highest);
     // They are nothing to a camera ray, as every slot is until something says otherwise.
     seen?.occupy(highest, 0);
@@ -1153,7 +1144,7 @@ export class SceneDraws {
       const issue = deformationIssue(o, first, projection);
       const placed = !!projection && placedVertex(o, projection);
       if (placed && batched) hits.runs = true;
-      if (!same && !issue && projection && (!placed || rays.supportsSections)) {
+      if (!same && !issue && projection) {
         shadowVertex = projection;
         if (preview) {
           (view.projections ??= []).push({ mesh: o, grouped: placed || parts.length > 1 });
@@ -1280,7 +1271,7 @@ export class SceneDraws {
     const solid = opaque && !(layers || glass || decals || masked || tinted || effect || batch || shadowOnly);
     // Shadow rays that cull pass the backs of the proxies only: what moves among them may be open below, as a car is.
     const culled = this.input.closedProxies ? o.userData.threeRTTraced === "only" : mask & 2 || still;
-    const faces = mask && culled && rays.supportsSides ? facesOf(parts, parts.length > 1 || !!deformed?.instances) : 0;
+    const faces = mask && culled ? facesOf(parts, parts.length > 1 || !!deformed?.instances) : 0;
     if (parts[0].side === THREE.BackSide) this.backs.push(visible.length);
     visible.push({ o, owner, geometry, mask, faces, parts, sections, triangles, deformed, batch, batched, shadowOnly, solid });
     if (
@@ -1557,9 +1548,6 @@ export class SceneDraws {
         owner === o &&
         o.count === count &&
         positions &&
-        rays.retain &&
-        rays.addRowMajor &&
-        rays.world &&
         !instances.morphTexture
           ? this.instances.syncNative(
               instances,
@@ -1626,7 +1614,7 @@ export class SceneDraws {
           } else if (history) motion!.retain(history, i);
           if (transformChanged && !(direct && slot >= 0)) {
             const shape = batched?.shapes[i];
-            slot = rays.addRowMajor!(
+            slot = rays.addRowMajor(
               base + i,
               positions!,
               p.count,
@@ -1643,7 +1631,7 @@ export class SceneDraws {
             );
             batch.setSlot(i, slot);
           } else if (!transformChanged) {
-            if (!direct) rays.retain!(slot);
+            if (!direct) rays.retain(slot);
             stats.reusedInstances++;
           }
           if (moved && pose) motion!.place(pose, i, slot);
@@ -1669,7 +1657,7 @@ export class SceneDraws {
       }
       const batch =
         !moving && !deformed && owner === o && o.count === count &&
-        (positions ? rays.retain : history && !instances?.morphTexture)
+        (positions ? !instances : history && !instances?.morphTexture)
           ? this.instances.begin(o, this.frame, geometry, positions, indices, met, history, sections, tracks)
           : undefined;
       if (batch?.steady && !positions && !tracks) {
@@ -1740,9 +1728,6 @@ export class SceneDraws {
       // Compare the shared surface before applying a per-instance tint.
       // Group rows, unlike ordinary hit rows, are packed in traversal order.
       const sameSurface = surface && batch?.sameSurface(surface) && !(history?.recolored && reuse);
-      // Short pools cost less to visit directly than to scan for runs.
-      const runs = count >= 32 && !tracks && (!first.hit || sameSurface) && rays.retainRange
-        ? batch?.slots : undefined;
       for (let i = 0; i < count; i++) {
         let slot = batch ? batch.slots[i] : CHANGED;
         const retained = slot !== CHANGED;
@@ -1757,23 +1742,7 @@ export class SceneDraws {
             i = end - 1;
             continue;
           }
-          if (runs && i + 1 < count && runs[i + 1] >= 0) {
-            // Split at edited copies and singular transforms. Retained slot
-            // IDs may still be sparse after removals or a pool resize.
-            let end = i + 2;
-            while (end < count && runs[end] >= 0) end++;
-            const highest = rays.retainRange!(runs, i, end);
-            if (rayIds) for (let j = i; j < end; j++) rayIds[j] = runs[j] + 1;
-            if (seen) for (let j = i; j < end; j++) seen.occupy(runs[j], kind);
-            if (emitter) emitters!.retainRange(emitter, o, runs, i, end);
-            if (history) motion!.retainRange(history, i, end);
-            if (first.hit) hits.retain(highest);
-            stats.reusedInstances += end - i;
-            stats.instances += end - i;
-            i = end - 1;
-            continue;
-          }
-          rays.retain!(slot);
+          rays.retain(slot);
           if (emitter) emitters!.retainRange(emitter, o, batch!.slots, i, i + 1);
           if (tracks) {
             for (const track of tracks.values()) motion!.retain(track, i);
@@ -1831,7 +1800,6 @@ export class SceneDraws {
         }
         stats.instances++;
       }
-      if (glow && batch) emitters!.placeObjects(batched!, geometry, glow, batch.slots);
       stats.triangles += batched ? batched.triangles : triangles * (stats.instances - start);
     }
     for (const set of particles.sets.arrange(this.input.device)) this.addParticles(view, set);
@@ -1913,13 +1881,13 @@ export class SceneDraws {
     const { motion } = this.input;
     for (const slot of gone) if (slot >= 0) this.leave(world, slot);
     if (!moved && !stopped) return;
-    const moving = !moved ? 0 : motion ? motion.bounds.placed(geometry, world, id, batched?.balls()) : world.moved!(id, nowhere.balls, nowhere.regions);
+    const moving = !moved ? 0 : motion ? motion.bounds.placed(geometry, world, id, batched?.balls()) : world.moved(id, nowhere.balls, nowhere.regions);
     stats.reusedInstances -= moving;
     for (const track of tracks?.values() ?? (history ? [history] : [])) motion!.follow(track, count, world, id, moving, batch.rayHighest!);
   }
 
   private leave(world: NativeWorld, slot: number) {
-    world.leave!(slot);
+    world.leave(slot);
     this.input.motion?.leave(slot);
   }
 
@@ -1931,18 +1899,18 @@ export class SceneDraws {
     const { slots, rayHighest } = batch;
     const [first] = parts, { history } = first;
     const direct = rayHighest !== undefined;
-    const fast = !tracks && (!first.hit || sameSurface) && !!rays.retainRange;
+    const fast = !tracks && (!first.hit || sameSurface);
     const length = end - start;
     if (length <= 0) return;
     if (emitter) emitters!.retainRange(emitter, o, slots, start, end);
     if (fast && batch.singularCount === 0) {
       if (length === 1) {
         const s = slots[start];
-        if (!direct) rays.retain!(s);
+        if (!direct) rays.retain(s);
         if (history) motion!.retain(history, start);
         if (first.hit) hits.retain(s);
       } else {
-        const highest = rayHighest ?? rays.retainRange!(slots, start, end);
+        const highest = rayHighest ?? rays.retainRange(slots, start, end);
         if (history) motion!.retainRange(history, start, end);
         if (first.hit) hits.retain(highest);
       }
@@ -1956,7 +1924,7 @@ export class SceneDraws {
       if (fast && j + 1 < end && slots[j + 1] >= 0) {
         let e = j + 2;
         while (e < end && slots[e] >= 0) e++;
-        const highest = rayHighest ?? rays.retainRange!(slots, j, e);
+        const highest = rayHighest ?? rays.retainRange(slots, j, e);
         if (history) motion!.retainRange(history, j, e);
         if (first.hit) hits.retain(highest);
         stats.reusedInstances += e - j;
@@ -1964,7 +1932,7 @@ export class SceneDraws {
         j = e - 1;
         continue;
       }
-      if (!direct) rays.retain!(s);
+      if (!direct) rays.retain(s);
       if (tracks) {
         for (const track of tracks.values()) motion!.retain(track, j);
       } else if (history) motion!.retain(history, j);
@@ -2005,7 +1973,7 @@ export class SceneDraws {
     this.invalidateHistory();
     this.instances.abort();
     this.regrouped.abort();
-    this.input.rays.abort?.();
+    this.input.rays.abort();
   }
 
   dispose() {

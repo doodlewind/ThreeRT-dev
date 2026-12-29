@@ -111,7 +111,7 @@ class MotionRegions {
       items[i].center.toArray(balls, 4 * i + 1);
       balls[4 * i + 4] = items[i].radius;
     }
-    const moved = world.moved!(id, own ?? around, balls);
+    const moved = world.moved(id, own ?? around, balls);
     if (balls[0] < 0) this.incomplete = true;
     this.count = balls[0] < 0 ? ~balls[0] : balls[0];
     for (let i = 0; i < this.count; i++) {
@@ -590,7 +590,7 @@ export class MotionTable {
       bytes += movers.upload(device);
       this.moversWritten = this.written.length ? frame : 0;
     }
-    if (followed.length) this.world!.writeMotion!(rows.buffer!, hits ? movers.buffer : undefined, new Uint32Array(followed), followed.length);
+    if (followed.length) this.world!.writeMotion(rows.buffer!, hits ? movers.buffer : undefined, new Uint32Array(followed), followed.length);
     return bytes;
   }
 

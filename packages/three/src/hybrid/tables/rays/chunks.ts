@@ -76,8 +76,6 @@ export class RayChunks {
   /** The table's buffer changed. */
   version = 0;
 
-  static supported(rays: RayScene) { return !!rays.chunks; }
-
   constructor(device: GPUDevice, rays: RayScene) {
     this.device = device;
     this.rays = rays;

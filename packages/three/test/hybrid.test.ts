@@ -374,6 +374,7 @@ test("failed pass initialization releases the native scene and preserves the ori
   const device = {
     createRayScene() {
       return {
+        errorOf() {},
         profileHybrid() { throw error; },
         destroy() { destroyed++; },
       };

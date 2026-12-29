@@ -49,32 +49,30 @@ export function invalidatePassSamples(renderer: T.WebGPURenderer, pass: T.PassNo
 }
 
 export interface NativeWorld {
-  /** Older hosts take f32 parents and cannot preserve the precision of Matrix4.elements. */
-  readonly parentMatrixBytes?: number;
   beginFrame(): number;
   /** Publish after a successful ray build, including empty and unchanged frames. */
-  commitFrame?(): void;
+  commitFrame(): void;
   /** Physical instance-buffer offsets can move independently of ray slots. */
-  bindSlots?(id: number, slots: Int32Array, count: number): boolean;
+  bindSlots(id: number, slots: Int32Array, count: number): boolean;
   /** Whether the committed slots are still those of the batch alone. */
-  holds?(id: number, slots: Int32Array): boolean;
+  holds(id: number, slots: Int32Array): boolean;
   /** Visit the committed slots as one group. Undefined requests individual submission. */
-  retainBatch?(id: number, slots: Int32Array, moved: boolean): number | undefined;
+  retainBatch(id: number, slots: Int32Array, moved: boolean): number | undefined;
   /** One copy of a group visited in this frame is gone. */
-  leave?(slot: number): void;
+  leave(slot: number): void;
   /** The GPU can place the copies of a batch (`SYNC_PLACE`). */
-  readonly places?: boolean;
+  readonly places: boolean;
   /** How many copies have moved of a batch that the GPU places. Adds where they are and were to `regions`, which begins
    * with the number of balls in it, four numbers each, or gets `~` of that if there was no room for all. `balls` has the
    * one around the shape, or one for each copy. */
-  moved?(id: number, balls: Float32Array, regions: Float64Array): number;
+  moved(id: number, balls: Float32Array, regions: Float64Array): number;
   /** Where the copies stood when the batch was last synchronized, as matrices. Leaves out those that were not there. */
-  poses?(id: number, out: Float32Array): boolean;
+  poses(id: number, out: Float32Array): boolean;
   /** Has the GPU write how far the copies came since the last frame. `rows` has pairs of a batch and its first row, and
    * `movers` for each slot one more than the row while the copy moves, or zero. */
-  writeMotion?(movement: GPUBuffer, movers: GPUBuffer | undefined, rows: Uint32Array, length: number): void;
+  writeMotion(movement: GPUBuffer, movers: GPUBuffer | undefined, rows: Uint32Array, length: number): void;
   /** Discard incomplete membership without changing the already built ray scene. */
-  discardBindings?(): void;
+  discardBindings(): void;
   upsertMesh(
     id: number,
     pos: GPUBuffer,
@@ -138,23 +136,19 @@ export interface RayScene extends ReconstructionAPI {
   readonly radianceLibrary: string;
   readonly version: number;
   readonly prepassBundles?: boolean;
-  readonly world?: NativeWorld;
+  readonly world: NativeWorld;
   begin(): void;
-  abort?(): void;
+  abort(): void;
   readonly changes: number;
-  readonly blasCount?: number;
-  readonly blasRefits?: number;
-  readonly blasQualityRebuilds?: number;
-  readonly supportsSections?: boolean;
-  /** An instance can keep to one side for rays that cull. Above the eight bits of its mask, one says so, and the next
-   * one that it is the back. */
-  readonly supportsSides?: boolean;
+  readonly blasCount: number;
+  readonly blasRefits: number;
+  readonly blasQualityRebuilds: number;
   profileHybrid?(pass: object): void;
-  prepareShader?(descriptor: { code: string; label: string }): Promise<GPUShaderModule>;
+  prepareShader(descriptor: { code: string; label: string }): Promise<GPUShaderModule>;
   /** What is wrong with what `make` creates, or null, without waiting. */
-  errorOf?(make: () => void): string | null;
+  errorOf(make: () => void): string | null;
   /** The triangles of several meshes, split into chunks that lie apart in space. */
-  readonly chunks?: {
+  readonly chunks: {
     add(positions: Float32Array, index: Uint16Array | Uint32Array | null): boolean;
     sort(limit: number): number;
     size(chunk: number): number;
@@ -162,9 +156,11 @@ export interface RayScene extends ReconstructionAPI {
     take(chunk: number, positions: Float32Array, origins: Uint32Array): boolean;
     end(): void;
   };
-  retain?(slot: number): void;
+  retain(slot: number): void;
   /** Mark a run of unchanged copies and return the highest slot visited. */
-  retainRange?(slots: Int32Array, start: number, end: number): number;
+  retainRange(slots: Int32Array, start: number, end: number): number;
+  /** An instance can keep to one side for rays that cull. Above the eight bits of its mask, one says so, and the next
+   * one that it is the back. */
   add(
     key: number,
     position: GPUBuffer,
@@ -179,7 +175,7 @@ export interface RayScene extends ReconstructionAPI {
     sections?: Uint32Array,
     deforming?: boolean | "skin"
   ): number;
-  addRowMajor?(
+  addRowMajor(
     key: number,
     position: GPUBuffer,
     vertices: number,

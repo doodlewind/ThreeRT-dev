@@ -6,6 +6,7 @@ import { attribute, context, instanceIndex, lights, positionLocal, storage, text
 import { createHybridPass, type HybridOptions } from "../src/hybrid.ts";
 import { Shader } from "../src/hybrid/graph/shader.ts";
 import { worldBytes } from "../src/hybrid/passes/indirect/world-probes.ts";
+import { rayScene } from "./run-passes.ts";
 import { shadersOf } from "./view-program.ts";
 
 // Exercise the real preview and draw gathers, stopping at the first
@@ -69,7 +70,7 @@ function fixture(limit: number, options: HybridOptions = {}, cutout = false,
       return { getBindGroupLayout: () => ({}) };
     },
     createRayScene: () => ({
-      supportsSections: true,
+      ...rayScene(device),
       library: "fn clearcoat_ggx( // fn radiance_history( is not a capability",
       radianceLibrary: "// shared cell helpers",
       begin() {

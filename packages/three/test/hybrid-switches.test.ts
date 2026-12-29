@@ -7,6 +7,7 @@ import { context } from "three/tsl";
 import { createHybridPass, type HybridOptions } from "../src/hybrid.ts";
 import { ViewParams } from "../src/hybrid/shared/view.ts";
 import { type Context, flow } from "../src/three-compat.ts";
+import { rayScene } from "./run-passes.ts";
 
 // A view that switches something while it runs has to arrive where a new view with these settings begins: the same shaders
 // and passes, and in every pass the same resources, last written by the same pass at the same time. On the way only what is
@@ -107,8 +108,8 @@ function host(options: HybridOptions, settings: Settings) {
     createBuffer: ({ label = "buffer", size }: GPUBufferDescriptor) => ({ kind: size === ViewParams.size ? "view" : label, size, destroy() {} }),
     createBindGroupLayout: ({ entries }: any) => entries, createPipelineLayout: ({ bindGroupLayouts }: any) => bindGroupLayouts.flat(), createBindGroup: ({ entries }: any) => entries,
     createRayScene: () => ({
-      supportsSections: true, library: "fn clearcoat_ggx(", radianceLibrary: "", changes: 0,
-      begin() { slot = 0; }, add: () => slot++, retain() {}, build() {}, update() {}, trace() {}, destroy() {},
+      ...rayScene(device), library: "fn clearcoat_ggx(", radianceLibrary: "",
+      begin() { slot = 0; }, add: () => slot++, update() {}, trace() {},
       prepareReconstruction: (_: string, width: number, height: number) => ({ method: settings.provider, reason: null, input: [width, height] }),
       reconstruct(color: Resource & GPUTexture, ...inputs: (Resource | undefined)[]) {
         commands.push("reconstruct", ...[color, ...inputs].map(one => "  " + (one?.kind ? from(one) : typeof one)));

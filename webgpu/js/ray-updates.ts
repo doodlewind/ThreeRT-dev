@@ -7,11 +7,7 @@ const DEFORMING = 1 << 29;
 const POSED = 1 << 28;
 /** `skin`: it bends, and its triangles stay beside each other. Its tree is built again less often. */
 export type Deforming = boolean | "skin";
-// Older runtimes return only commands. Newer ones include per-scene counters.
-type BuildResult = number | readonly [
-  commands: number, refits: number, live: number, unused?: unknown,
-  qualityRebuilds?: number, alsoUnused?: unknown, retainedUpdates?: number,
-];
+type BuildResult = readonly [commands: number, refits: number, live: number, qualityRebuilds: number, retainedUpdates: number];
 const MAX = 1 << 20;
 
 // Ownership is established after a successful build. A batch visit covers
@@ -294,10 +290,10 @@ export class RayUpdates {
       this.count += RAY_STRIDE;
     }
     const pending = this.count > 0 || this.moving.length > 0;
-    let report: BuildResult;
+    let report: BuildResult | undefined;
     try {
       const batches = this.moving.length ? this.batchIds.subarray(0, this.moving.length) : undefined;
-      report = pending ? send(this.words, this.count, this.sections(), batches) : 0;
+      if (pending) report = send(this.words, this.count, this.sections(), batches);
     } catch (error) {
       // A direct retry regenerates removal records. A fresh begin instead
       // rolls the new keys back and recollects the whole scene.
@@ -309,11 +305,11 @@ export class RayUpdates {
     this.left.clear();
     for (const group of this.moving) group.stale = true;
     this.moving.length = 0;
-    this.changes = this.count / RAY_STRIDE + (typeof report === "number" ? 0 : report[6] ?? 0);
-    const result = typeof report === "number" ? report : report[0];
-    this.refits = typeof report === "number" ? 0 : report[1];
-    this.qualityRebuilds = typeof report === "number" ? 0 : report[4] ?? 0;
-    if (typeof report !== "number") this.live = report[2];
+    const [result, refits, live, qualityRebuilds, retainedUpdates] = report ?? [0, 0, this.live, 0, 0];
+    this.changes = this.count / RAY_STRIDE + retainedUpdates;
+    this.refits = refits;
+    this.qualityRebuilds = qualityRebuilds;
+    this.live = live;
     for (let i = 0; i < this.count; i += RAY_STRIDE) {
       const slot = this.words[i] & (MAX - 1);
       const base = slot * RAY_STRIDE;

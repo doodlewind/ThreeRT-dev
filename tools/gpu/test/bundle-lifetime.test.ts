@@ -6,12 +6,12 @@ import { buildSync } from "esbuild";
 
 // Run with an explicit GC in an isolated process. Only check liveness, never
 // rely on a finalizer running or a dead object being collected by a deadline.
-async function probe(api: any, native: boolean) {
+async function probe(api: any) {
   let next = 1;
   const id = () => next++;
   (globalThis as any).__native = { gpu: {
     createTexture: id, createView: id, createBindGroup: id,
-    createRenderBundleEncoder: id, finishBundle: native ? id : undefined,
+    createRenderBundleEncoder: id, finishBundle: id,
     finish: id, submit() {}, release() {}, takeErrors() { return null; },
   } };
   api.installWebGPU();
@@ -64,12 +64,10 @@ const bridge = buildSync({
   format: "iife", globalName: "bridge", bundle: true, write: false,
 }).outputFiles[0].text;
 
-for (const native of [true, false]) {
-  test("captured resources survive nested submits with " + (native ? "native" : "stream") + " bundles", () => {
-    const input = bridge + "\n(" + probe.toString() + ")(bridge, " + native + ");";
-    const p = spawnSync(process.execPath, ["--expose-gc", "--input-type=commonjs", "-"], {
-      input, encoding: "utf8", timeout: 15000, windowsHide: true,
-    });
-    assert.equal(p.status, 0, p.stderr || p.error?.message);
+test("captured resources survive nested submits with bundles", () => {
+  const input = bridge + "\n(" + probe.toString() + ")(bridge);";
+  const p = spawnSync(process.execPath, ["--expose-gc", "--input-type=commonjs", "-"], {
+    input, encoding: "utf8", timeout: 15000, windowsHide: true,
   });
-}
+  assert.equal(p.status, 0, p.stderr || p.error?.message);
+});

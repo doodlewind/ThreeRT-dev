@@ -7,7 +7,7 @@ export const SYNC_FORCE_ALL = 1 << 0;
 export const SYNC_RESET_HISTORY = 1 << 1;
 export const SYNC_WORLD_UNCHANGED = 1 << 2;
 export const SYNC_HAS_COLORS = 1 << 3;
-// Paired with world.rs. Only opt-in hosts return flags alongside the count.
+// Paired with world.rs. The count comes back with flags.
 export const SYNC_RAY_BATCH = 1 << 4;
 export const SYNC_PLACE = 1 << 5;
 export const SYNC_POSES = 1 << 6;
@@ -251,7 +251,7 @@ class Batch {
     this.slots.fill(CHANGED, reuse ? this.count : 0, mesh.count);
     this.count = mesh.count;
     this.singularCount = 0;
-    if (same && !positions && !instances.instanceColor) this.follow(instances.instanceMatrix, mesh.count);
+    if (same && !instances.instanceColor) this.follow(instances.instanceMatrix, mesh.count);
     else {
       this.revision = instances.instanceMatrix.version;
       this.present = undefined;
@@ -341,12 +341,12 @@ class Batch {
     for (let k = 0; k < 16; k++) worldMatF64[k] = elems[k];
 
     // The ray scene still has all of the copies that were there in the last frame.
-    const kept = continuous && met && h.committed && !h.pendingSlots && !reshaped && !!world.holds?.(h.primId, this.slots);
-    const before = this.count, places = kept && !!world.places;
+    const kept = continuous && met && h.committed && !h.pendingSlots && !reshaped && world.holds(h.primId, this.slots);
+    const before = this.count, places = kept && world.places;
     const direct = kept && !places && reuse && mesh.count === before;
     // No slot transfer on ordinary movement, stops or tint changes. Keep
     // the array local until the matching build actually succeeds.
-    if (!(places || direct || reuse && !world.holds) || mesh.count !== before) h.pendingSlots = this.slots;
+    if (!(places || direct) || mesh.count !== before) h.pendingSlots = this.slots;
     if (!reuse && !places) {
       this.slots.fill(CHANGED, 0, mesh.count);
       this.singularCount = 0;
@@ -384,7 +384,7 @@ class Batch {
       return;
     }
     h.seen = frame;
-    if (dirty & RAY_BATCH_READY) this.rayHighest = world.retainBatch!(h.primId, this.slots, (dirty & RAY_BATCH_MOVED) !== 0);
+    if (dirty & RAY_BATCH_READY) this.rayHighest = world.retainBatch(h.primId, this.slots, (dirty & RAY_BATCH_MOVED) !== 0);
     return {
       dirty: dirty & ENTRIES,
       placed: dirty & RAY_BATCH_PLACED ? {
@@ -488,7 +488,6 @@ export class InstanceTracker {
     reshaped = false,
     poses = false
   ): NativeSyncResult | undefined {
-    if (world.parentMatrixBytes !== this.worldMatF64.byteLength) return;
     if (!comparable(mesh) || mesh.morphTexture) return;
     const p = geometry.getAttribute("position") as THREE.BufferAttribute;
     const idx = geometry.index;
@@ -531,20 +530,20 @@ export class InstanceTracker {
   /** Before a mesh is synchronized: where its copies stood in the last frame, as far as the host knows. */
   poses(mesh: THREE.Mesh, frame: number, out: Float32Array) {
     const batch = this.batches.get(mesh), h = batch?.native;
-    if (h?.committed && this.nativeHandles.has(h) && this.follows(frame) && batch!.frame === frame - 1) h.world.poses?.(h.primId, out);
+    if (h?.committed && this.nativeHandles.has(h) && this.follows(frame) && batch!.frame === frame - 1) h.world.poses(h.primId, out);
   }
 
   // The TLAS is authoritative. Only successfully synchronized batches
   // belong to its retained subset, regardless of JS reachability.
   commit(frame: number, world?: NativeWorld) {
-    world?.commitFrame?.();
+    world?.commitFrame();
     this.committed = frame;
     for (const h of this.nativeHandles) {
       if (h.seen !== frame) {
         releaseNative(this.nativeHandles, h);
         continue;
       }
-      if (h.pendingSlots && this.committed === frame && h.world.bindSlots) {
+      if (h.pendingSlots && this.committed === frame) {
         let bound = false;
         try {
           bound = h.world.bindSlots(h.primId, h.pendingSlots, h.count);
@@ -554,7 +553,7 @@ export class InstanceTracker {
             // this handle so its surviving slots cannot appear as removals.
             // The next gather republishes every batch, including unchanged ones.
             this.invalidate();
-            h.world.discardBindings?.();
+            h.world.discardBindings();
             releaseNative(this.nativeHandles, h);
           }
         }

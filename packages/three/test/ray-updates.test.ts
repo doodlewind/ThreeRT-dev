@@ -3,6 +3,8 @@ import { test } from "node:test";
 import { RayUpdates, RAY_STRIDE, RAY_REBOUND } from "../../../webgpu/js/ray-updates.ts";
 
 const matrix = [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
+/** The host's answer to a build with so many commands. */
+const built = (commands: number) => [commands, 0, 0, 0, 0] as const;
 
 test("row-major and column-major transforms share slots, layouts and retry semantics", () => {
   const updates = new RayUpdates();
@@ -13,7 +15,7 @@ test("row-major and column-major transforms share slots, layouts and retry seman
   const add = () => updates.add(7, 3, 3, 0, 0, 0, 0, 0, 7, world, sections, true);
   updates.begin();
   const slot = add();
-  updates.build(() => 1);
+  updates.build(() => built(1));
   updates.begin();
   assert.equal(addPacked(), slot);
   assert.throws(add, /Duplicate/);
@@ -29,7 +31,7 @@ test("row-major and column-major transforms share slots, layouts and retry seman
     assert.equal(length, RAY_STRIDE);
     assert.equal(new Float32Array(data.buffer, data.byteOffset)[12], 42);
     assert.deepEqual(layout, new Uint32Array([slot, 1, 0, 3, 2]));
-    return 0;
+    return built(0);
   });
   updates.begin();
   world[12] = 42;
@@ -43,7 +45,7 @@ test("retained slots participate in removals, duplicate checks and failed transa
   u.begin();
   const a = add(1), b = add(2);
   assert.throws(() => u.retain(b), /Uncommitted/);
-  u.build(() => 1);
+  u.build(() => built(1));
   u.begin();
   u.retain(b);
   assert.throws(() => add(2), /Duplicate/);
@@ -58,13 +60,13 @@ test("retained slots participate in removals, duplicate checks and failed transa
   u.build((data, count) => {
     assert.equal(count, RAY_STRIDE);
     assert.equal(data[0], 0x80000000 + b);
-    return 0;
+    return built(0);
   });
   u.begin();
   assert.throws(() => u.retain(b), /Uncommitted/);
   u.retain(a);
   assert.equal(add(3), b);
-  u.build(() => 0);
+  u.build(() => built(0));
   assert.equal(u.changes, 1);
 });
 
@@ -74,7 +76,7 @@ test("retained runs use actual slot ids and respect holes, duplicates and rollba
   u.begin();
   const slots = new Int32Array([add(1), add(2), add(3), add(4), add(5)]);
   assert.throws(() => u.retainRange(slots, 0, 5), /Uncommitted/);
-  u.build(() => 1);
+  u.build(() => built(1));
   u.begin();
   const shuffled = new Int32Array([0, 4, 1, 3, 2]);
   assert.equal(u.retainRange(shuffled, 1, 4), 4);
@@ -87,7 +89,7 @@ test("retained runs use actual slot ids and respect holes, duplicates and rollba
   assert.equal(u.build(() => assert.fail("unchanged retry")), -1);
   u.begin();
   u.retainRange(shuffled, 0, 4);
-  u.build(() => 1);
+  u.build(() => built(1));
   assert.equal(u.changes, 1);
   u.begin();
   assert.throws(() => u.retainRange(slots, 2, 3), /Uncommitted/);
@@ -96,7 +98,7 @@ test("retained runs use actual slot ids and respect holes, duplicates and rollba
   assert.throws(() => u.retainRange(slots, 0, 0), RangeError);
   assert.equal(add(6), 2);
   u.retainRange(shuffled, 0, 4);
-  u.build(() => 0);
+  u.build(() => built(0));
   assert.equal(u.changes, 1);
 });
 
@@ -105,7 +107,7 @@ test("one moved instance out of 100,000 sends just its slot despite reordering",
   const add = (i: number) => u.add(i, 6, 3, 1, 0, 0, 0, 0, 5, matrix);
   u.begin();
   for (let i = 0; i < 100_000; i++) add(i);
-  u.build((_, len) => { assert.equal(len, RAY_STRIDE * 100_000); return RAY_REBOUND | 1; });
+  u.build((_, len) => { assert.equal(len, RAY_STRIDE * 100_000); return built(RAY_REBOUND | 1); });
   assert.equal(u.version, 1);
   u.begin();
   for (let i = 99_999; i >= 0; i--) {
@@ -116,7 +118,7 @@ test("one moved instance out of 100,000 sends just its slot despite reordering",
     assert.equal(len, RAY_STRIDE);
     assert.equal(words[0], 773);
     assert.equal(new Float32Array(words.buffer)[12], 42);
-    return 0;
+    return built(0);
   }), 0);
   assert.equal(u.version, 1);
   assert.equal(u.changes, 1);
@@ -130,7 +132,7 @@ test("failed or abandoned gathers keep pending writes and removals", () => {
   const add = (key: number, version = 0) => u.add(key, 19, 3, version, 0, 0, 0, 0, 1, matrix);
   u.begin();
   add(123); add(456);
-  u.build(() => RAY_REBOUND | 1);
+  u.build(() => built(RAY_REBOUND | 1));
   u.begin(); add(123, 1);
   u.begin(); add(123, 1);
   assert.throws(() => u.build(() => { throw Error("rejected"); }), /rejected/);
@@ -139,12 +141,12 @@ test("failed or abandoned gathers keep pending writes and removals", () => {
     assert.equal(count, 2 * RAY_STRIDE);
     assert.equal(data[0], 0);
     assert.equal(data[RAY_STRIDE], 0x80000001);
-    return 1;
+    return built(1);
   });
   u.begin(); add(123, 1);
   assert.equal(add(789), 1);
   assert.throws(() => add(789), /Duplicate/);
-  u.build(() => 0);
+  u.build(() => built(0));
   assert.equal(u.changes, 1);
   assert.equal(u.version, 1);
 });
@@ -154,10 +156,10 @@ test("abandoned additions return new and recycled slots without publishing remov
   const add = (key: number) => u.add(key, 3, 3, 0, 0, 0, 0, 0, 1, matrix);
   u.begin();
   const live = add(10), recycled = add(20);
-  u.build(() => 1);
+  u.build(() => built(1));
   u.begin();
   u.retain(live);
-  u.build(() => 0);
+  u.build(() => built(0));
   for (let k = 1; k <= 12; k++) {
     u.begin();
     assert.equal(add(100 + k), recycled);
@@ -173,7 +175,7 @@ test("abandoned additions return new and recycled slots without publishing remov
   u.build((rows, words) => {
     assert.equal(words, 2 * RAY_STRIDE);
     assert.deepEqual([rows[0], rows[RAY_STRIDE]], [recycled, 2]);
-    return 0;
+    return built(0);
   });
 });
 
@@ -182,14 +184,14 @@ test("retrying a rejected build in place sends each removal once", () => {
   const add = (key: number) => u.add(key, 3, 3, 0, 0, 0, 0, 0, 1, matrix);
   u.begin();
   add(1);
-  u.build(() => 1);
+  u.build(() => built(1));
   u.begin();
   const replacement = add(2);
   assert.throws(() => u.build(() => { throw Error("rejected"); }), /rejected/);
   u.build((rows, used) => {
     assert.equal(used, 2 * RAY_STRIDE);
     assert.deepEqual([rows[0], rows[RAY_STRIDE]], [replacement, 0x80000000]);
-    return 0;
+    return built(0);
   });
   u.begin();
   u.retain(replacement);
@@ -208,7 +210,7 @@ test("only edited layouts join ray updates and rejected ranges never replace the
   u.build((_, count, ranges) => {
     assert.equal(count, 2 * RAY_STRIDE);
     assert.deepEqual([...ranges!], [1, 2, ...groups]);
-    return 2;
+    return built(2);
   });
   frame(groups.slice());
   assert.equal(u.build(() => assert.fail()), -1);
@@ -219,13 +221,13 @@ test("only edited layouts join ray updates and rejected ranges never replace the
   u.build((_, count, ranges) => {
     assert.equal(count, RAY_STRIDE);
     assert.deepEqual([...ranges!], [1, 2, ...groups]);
-    return 1;
+    return built(1);
   });
   frame();
   u.build((_, count, ranges) => {
     assert.equal(count, RAY_STRIDE);
     assert.equal(ranges, undefined);
-    return 0;
+    return built(0);
   });
   frame();
   assert.equal(u.build(() => assert.fail()), -1);
@@ -236,7 +238,7 @@ test("deforming is an instance hint, preserves masks and commits only after succ
   const add = (hint: boolean, revision = 1) => u.add(7, 3, 3, revision, 0, 0, 0, 0, 0xff, matrix, undefined, hint);
   u.begin();
   assert.equal(add(false), 0);
-  assert.equal(u.build(() => RAY_REBOUND | 1), 1);
+  assert.equal(u.build(() => built(RAY_REBOUND | 1)), 1);
   assert.equal(u.version, 1);
   u.begin();
   add(true);
@@ -247,17 +249,17 @@ test("deforming is an instance hint, preserves masks and commits only after succ
     assert.equal(length, 21);
     assert.equal(data[0], 1 << 29);
     assert.equal(data[8], 255);
-    return [1, 0, 1, false];
+    return [1, 0, 1, 0, 0];
   }), 1);
   u.begin();
   add(true, 2);
-  assert.equal(u.build(() => [1, 1, 1, true]), 1);
+  assert.equal(u.build(() => [1, 1, 1, 0, 0]), 1);
   assert.equal(u.refits, 1);
   assert.equal(u.qualityRebuilds, 0);
   assert.equal(u.version, 1);
   u.begin();
   add(true, 3);
-  assert.equal(u.build(() => [1, 0, 1, false, 1, 0]), 1);
+  assert.equal(u.build(() => [1, 0, 1, 1, 0]), 1);
   assert.equal(u.qualityRebuilds, 1);
   u.begin();
   add(true, 3);
@@ -267,7 +269,7 @@ test("deforming is an instance hint, preserves masks and commits only after succ
   assert.equal(u.qualityRebuilds, 0);
   u.begin();
   add(false, 3);
-  u.build((data) => { assert.equal(data[0], 0); return 1; });
+  u.build((data) => { assert.equal(data[0], 0); return built(1); });
   assert.equal(u.changes, 1);
 });
 
@@ -277,7 +279,7 @@ test("a retained batch visits non-contiguous live slots once and sends one ID on
   u.begin();
   const a = add(1), other = add(2), b = add(3);
   const slots = new Int32Array([b, -1, a]);
-  u.build(() => 1);
+  u.build(() => built(1));
   assert.ok(u.bindBatch(8, slots, 3));
   u.begin();
   assert.equal(u.retainBatch(9, slots, true), undefined);
@@ -300,7 +302,7 @@ test("a retained batch visits non-contiguous live slots once and sends one ID on
     assert.equal(words[0], 0x8000_0000 + other);
     assert.equal(sections, undefined);
     assert.deepEqual(ids, new Uint32Array([8]));
-    return [0, 0, 2, true, 0, 0, 2];
+    return [0, 0, 2, 0, 2];
   });
   assert.equal(u.changes, 3);
   u.begin();
@@ -309,7 +311,7 @@ test("a retained batch visits non-contiguous live slots once and sends one ID on
     assert.equal(count, 0);
     assert.equal(sections, undefined);
     assert.deepEqual(ids, new Uint32Array([8]));
-    return [RAY_REBOUND, 0, 2, true, 0, 0, 1];
+    return [RAY_REBOUND, 0, 2, 0, 1];
   }), 0);
   assert.equal(u.version, 1);
   assert.equal(u.changes, 1);
@@ -323,7 +325,7 @@ test("a retained batch visits non-contiguous live slots once and sends one ID on
     assert.equal(count, RAY_STRIDE);
     assert.equal(words[0], a);
     assert.equal(ids, undefined);
-    return 0;
+    return built(0);
   });
   u.begin();
   assert.equal(u.holds(8, slots), false);
@@ -333,7 +335,7 @@ test("a retained batch visits non-contiguous live slots once and sends one ID on
   u.build((words, count) => {
     assert.equal(count, RAY_STRIDE);
     assert.equal(words[0], b);
-    return 0;
+    return built(0);
   });
 });
 
@@ -342,7 +344,7 @@ test("copies come to a retained batch and go from it, while the others are visit
   const add = (key: number) => u.add(key, 3, 3, 0, 0, 0, 0, 0, 1, matrix);
   u.begin();
   const slots = new Int32Array([add(1), add(2), add(3), -1]);
-  u.build(() => 1);
+  u.build(() => built(1));
   assert.ok(u.bindBatch(8, slots, 4));
   const next = () => {
     u.begin();
@@ -365,7 +367,7 @@ test("copies come to a retained batch and go from it, while the others are visit
   u.build((words, count, _, ids) => {
     assert.deepEqual(ids, new Uint32Array([8]));
     for (let i = 0; i < count; i += RAY_STRIDE) sent.push([words[i], words[i + 1]]);
-    return 1;
+    return built(1);
   });
   assert.deepEqual(sent, [[came, 3], [0x8000_0000 + 1, 0]]);
   // Bound again, it has the slots of those that are there.
@@ -379,7 +381,7 @@ test("copies come to a retained batch and go from it, while the others are visit
   u.begin();
   u.retainBatch(8, slots, false);
   assert.equal(add(2), 1);
-  assert.equal(u.build(() => 0), 0);
+  assert.equal(u.build(() => built(0)), 0);
 });
 
 test("aborted retained moves leave the JS shadow intact and slot reuse retires the old owner", () => {
@@ -387,7 +389,7 @@ test("aborted retained moves leave the JS shadow intact and slot reuse retires t
   const add = (key: number) => u.add(key, 3, 3, 0, 0, 0, 0, 0, 1, matrix);
   u.begin();
   const slots = new Int32Array([add(1)]);
-  u.build(() => 1);
+  u.build(() => built(1));
   assert.ok(u.bindBatch(2, slots, 1));
   u.begin();
   u.retainBatch(2, slots, true);
@@ -397,7 +399,7 @@ test("aborted retained moves leave the JS shadow intact and slot reuse retires t
   add(1);
   assert.equal(u.build(() => assert.fail("aborted move was published")), -1);
   u.begin();
-  u.build(() => 1);
+  u.build(() => built(1));
   u.begin();
   assert.equal(add(3), slots[0]);
   assert.equal(u.retainBatch(2, slots, false), undefined);
@@ -423,7 +425,7 @@ test("whatever comes, goes and is given up, the scene has what the last frame ha
         // A slot that is let go of has its number and no geometry.
         if (data[i + 1]) scene.set(slot, data[i + 1]); else { scene.delete(slot); left++; }
       }
-      return 1;
+      return built(1);
     });
     if (refuse) { try { build(); } catch { refused++; } continue; }
     build();

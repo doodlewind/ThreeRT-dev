@@ -82,7 +82,6 @@ function action(reason: string) {
   if (reason === "wireframe" || reason === "lines") return "保留光栅线条。对普通线条和 Line2 可启用世界特效。依赖自定义顶点程序的拖尾可使用带宽度的网格。";
   if (reason.startsWith("alpha") || reason === "custom-alpha" || reason === "maskNode" || reason === "opacityNode")
     return "检查贴图的 UV 通道和遮罩节点。使用可采样的二维图、局部属性或数值 alphaTest，避免依赖屏幕导数。";
-  if (reason === "native-sections") return "更新原生宿主及 runtime.js，使两端都支持几何分段。";
   if (reason === "native-library") return "宿主着色器库较旧。去掉 --js-only，重新构建原生程序和脚本。";
   if (reason === "ray-query-unavailable") return "本次设备未提供 ray query，使用支持硬件光追的宿主复测。";
   if (reason === "storage-limit") return "检查设备每阶段的存储缓冲数量和单个缓冲的绑定大小。前者可尝试关闭诊断计数或减少独立材质灯光，后者可减少几何或实例。";

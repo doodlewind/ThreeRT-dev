@@ -193,7 +193,7 @@ export class VisibilityPass {
     this.renderer = renderer;
     this.device = device;
     this.rays = rays;
-    const errorOf = rays.errorOf?.bind(rays);
+    const errorOf = rays.errorOf.bind(rays);
     this.particles = new ParticlePass(renderer, device, a => attributeBuffer(renderer, a, 3), errorOf);
     this.deformations = new DeformationPass(
       device,
@@ -208,7 +208,7 @@ export class VisibilityPass {
     this.backend = backend;
     this.shadows = options.shadows ?? true;
     this.proxyTolerance = options.proxyTolerance ?? 0;
-    this.closedProxies = !!options.closedProxies && !!rays.supportsSides;
+    this.closedProxies = !!options.closedProxies;
     this.raySpread = options.raySpread;
     this.reflectionRoughness = options.reflectionRoughness;
     const { maxShadowLights = 7 } = options;
@@ -245,7 +245,7 @@ export class VisibilityPass {
       );
       this.temporal.motion.classifyReflections = plan.classifyReflections;
     }
-    this.pipelines = new VisibilityPipelines(device, rays.prepareShader?.bind(rays), errorOf);
+    this.pipelines = new VisibilityPipelines(device, rays.prepareShader.bind(rays), errorOf);
     if ((options.diffuseSamples ?? 0) >= 1 || (options.reflectionSamples ?? 0) >= 1) {
       this.bounce = new BounceMaterials(
         renderer,
@@ -311,7 +311,7 @@ export class VisibilityPass {
     };
     const { lightWriter } = this.hits;
     if (options.nearLights) this.loops = new LightLoops(renderer, device, lightWriter);
-    if (options.rayChunks && RayChunks.supported(rays) && !this.bounce) this.chunks = new RayChunks(device, rays);
+    if (options.rayChunks && !this.bounce) this.chunks = new RayChunks(device, rays);
     this.meshes = new MeshDraws(renderer, device, {
       rays,
       chunks: this.chunks,
@@ -425,7 +425,6 @@ export class VisibilityPass {
     const code = () => viewShaders({
       ...variant,
       library: this.rays.library,
-      oneSided: !!this.rays.supportsSides,
       radianceLibrary: this.rays.radianceLibrary,
       grid: plan.rays.grid,
       probeSpacing: probeSpacing(this.samplingPlan),
