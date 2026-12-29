@@ -24,7 +24,10 @@ const changes=process.env.BAKE?{
     ['const occ=texture(a.contact,local.div(vec2(4.4,6.8)).add(.5)).r','const occ=float(0)'],
     ['road.outputNode=vec4(output.rgb.mul(through).add(varying(scatterIn)),output.a)','road.outputNode=output']],
   // What the water mirrors is the console's to draw: the bake asks for the rest with none of it, and with all.
-  '/src/water.js':[['const reflected=mirrored(','const reflected=vec3(window.waterMirrors=uniform(0)),drawnThere=mirrored(']],
+  '/src/water.js':[['const reflected=mirrored(','const reflected=vec3(window.waterMirrors=uniform(0)),drawnThere=mirrored('],
+    // How much water a pixel covers, for the eye on the road and not for the picture that is baked.
+    ['let area=max(length(dpdx(p.xz)),.32*length(dpdy(p.xz)));','let area=.00075*distance*max(1.,.32*distance/max(.7,eye.y-p.y));'],
+    ['let footprint=max(length(dpdx(q)),.46*length(dpdy(q)));','let footprint=.00075*d*max(1.,.46*d/max(.7,eye.y-p.y));']],
   '/src/massif.js':[
     ['return mix(shore,aerial(shore,p,eye,sun,gold),atmosphere);','return shore;'],
     ['mat.colorNode=mat.colorNode.mul(weights.x).add(scatter.rgb.mul(weights.y))',''],

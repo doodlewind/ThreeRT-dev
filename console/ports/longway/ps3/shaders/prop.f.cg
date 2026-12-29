@@ -2,6 +2,6 @@
 #include "air.cg"
 uniform sampler2D grain : TEXUNIT13;
 half4 main(float3 st : TEXCOORD0, float4 haze : TEXCOORD1, float3 color : TEXCOORD2) : COLOR {
-  half rough = tex2D(grain, st.xy * 0.45).g * 2;
+  half rough = tex2D(grain, st.xy * 0.171).g * tex2D(grain, st.yx * 0.322).b * 4;
   return half4(encode((half3)(color * rough + haze.rgb)), NEAR(st.z));
 }

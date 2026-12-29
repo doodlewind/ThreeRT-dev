@@ -20,7 +20,7 @@ export async function baker(lab){
   const camera=new T.PerspectiveCamera(50,1,.1,50000)
   camera.layers.set(LAYER)
   scene.traverse(o=>{if(o.isLight)o.layers.enable(LAYER)})
-  const flat=new Map(),whole_=new Map()
+  const flat=new Map(),whole_=new Map(),fade=TSL.uniform(new T.Vector2(-2,1))
   // The game's material, drawn where the attribute `bake` says.
   // Without what depends on where the eye is, unless it is `whole`.
   function flattened(material,whole=false){
@@ -32,7 +32,10 @@ export async function baker(lab){
     m.positionNode=material.positionNode
     m.vertexNode=vec4(attribute('bake','vec2').mul(vec2(2,-2)).add(vec2(-1,1)),.5,1)
     m.depthTest=m.depthWrite=false
-    m.blending=T.NoBlending
+    // The light around it is that of one place for each slice: one goes over into the next.
+    const base=material.outputNode??TSL.output
+    m.outputNode=vec4(base.rgb,base.a.mul(attribute('bake','vec2').y.sub(fade.x).div(fade.y).clamp(0,1)))
+    m.transparent=true;m.blending=T.NormalBlending
     m.side=T.FrontSide
     ;(whole?whole_:flat).set(material,m)
     return m
@@ -60,9 +63,15 @@ export async function baker(lab){
     camera.position.set(r.x+LANE,r.h+1.45,12)
     camera.updateMatrixWorld()
   }
-  // Columns of a strip of ground between two distances on one side.
+  // Columns of a strip of ground between two distances on one side. No column need be where a strip begins:
+  // it begins with the last one of the strip before.
   function columns(uv,cols,from,to,side){
     const list=[]
+    if(from>5){
+      let last=0
+      for(let c=0;c<cols;c++){const x=uv[2*c]*side;if(x<=from+.0001)last=Math.max(last,x)}
+      from=last
+    }
     for(let c=0;c<cols;c++){
       const x=uv[2*c]*side
       if(x>=from-.0001&&x<=to+.0001)list.push(c)
@@ -157,6 +166,7 @@ export async function baker(lab){
     for(let i=0;i<turned.length;i+=3){const a=turned[i];turned[i]=turned[i+1];turned[i+1]=a}
     g.setIndex(new T.BufferAttribute(turned,1))
     const m=new T.Mesh(g,flattened(source.material,whole))
+    m.receiveShadow=source.receiveShadow??true
     m.frustumCulled=false
     m.layers.set(LAYER)
     if(source.parent!==scene)m.position.copy(source.parent.position)
@@ -207,8 +217,10 @@ export async function baker(lab){
         // What the road mirrors hardly changes with the way one looks along it (`sheen`), so it is part of its picture.
         const m=j.mesh??=flatMesh(j.source,j.part,true)
         m.visible=true;m.position.copy(j.source.parent.position);m.updateMatrixWorld(true)
-        const {from=0,to=1}=j.part
-        draw(m,j.to,(k/slices-from)/(to-from),((k+1)/slices-from)/(to-from),false)
+        const {from=0,to=1}=j.part,at=x=>(x/slices-from)/(to-from)
+        if(k)fade.value.set(at(k-.3),at(k+.3)-at(k-.3))
+        draw(m,j.to,at(k?k-.3:0),at(k+1+(k+1<slices?.3:0)),false)
+        fade.value.set(-2,1)
         m.visible=false
       }
     }
@@ -397,7 +409,7 @@ export async function baker(lab){
       for(const [name,a] of Object.entries(attributes)){const d=new Float32Array(c.from.length*a.itemSize);c.from.forEach((v,j)=>{for(let k=0;k<a.itemSize;k++)d[j*a.itemSize+k]=a.array[v*a.itemSize+k]});picked[name]=new T.BufferAttribute(d,a.itemSize)}
       for(const turn of [false,true]){
         const idx=turn?c.index.map((_,k)=>c.index[k-k%3+[1,0,2][k%3]]):c.index
-        const m=meshOf({geometry:{attributes:picked},material:o.material,parent:scene},{bake:Float32Array.from(c.uv),idx},0,c.from.length,true)
+        const m=meshOf({geometry:{attributes:picked},material:o.material,parent:scene,receiveShadow:o.receiveShadow},{bake:Float32Array.from(c.uv),idx},0,c.from.length,true)
         m.visible=true;m.updateMatrixWorld(true);draw(m,to,0,1,false);m.removeFromParent();m.geometry.dispose()
       }
     }

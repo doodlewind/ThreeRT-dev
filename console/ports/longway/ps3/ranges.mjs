@@ -33,7 +33,7 @@ for(const u of used){
   const at=view(m.place,Float32Array)
   const origin=[box[0],box[1],box[2]].map(x=>Math.round(x)),reach=Math.max(box[4],box[5],box[6])+2
   const p=shape(at,view(m.uv,Float32Array),view(m.index,Uint32Array),{fine:2**Math.floor(Math.log2(32767/reach)),origin,
-    error:m.texel*2**level,wide:[m.w*m.texel,m.h*m.texel]})
+    error:m.texel*2**level*1.7,wide:[m.w*m.texel,m.h*m.texel]})
   const l=m.levels[level]
   const size=file.area(u,[{...p,material:ground,value:[1/m.gain],texture:[0]}],[{format:'dxt1',w:l.w,h:l.h,mips:m.levels.length-level,srgb:true,aniso:2,
     bytes:b.subarray(m.texels[0]+l.first*8,m.texels[0]+m.texels[1])}])

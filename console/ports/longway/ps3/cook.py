@@ -192,19 +192,26 @@ def main():
         cube = np.full((n, n, n, 4), 255, "u1")                # z, y, x: blue, green, red
         cube[..., 1:] = np.rint(grade(shoulder(np.stack([r, g, b], -1), strength)) * 255)
         pack.texture(name, sp.swizzle3(cube).tobytes(), n, n, sp.ARGB8, repeat=False, dimension=3, depth=n)
-    # Film grain in red; in green what the game's rock is over its own mean, half for one.
+    # Film grain in red; in green and blue what the game's cracks and its shale do to the light on a rock, half for one.
     size = 512
-    rock = np.asarray(Image.open(pathlib.Path(sys.argv[3]) / "public/textures/rock.webp").convert("RGB").resize((size, size), Image.LANCZOS), "f4") / 255
-    rock = (rock ** 2.2) @ np.array([0.25, 0.6, 0.15], "f4")
-    f = np.fft.fft2(np.log(rock + 0.01))
-    k = np.hypot(np.fft.fftfreq(size)[:, None], np.fft.fftfreq(size)[None]) * size
-    rock = np.exp(np.fft.ifft2(f * (1 - np.exp(-(k / 5) ** 2))).real * 0.9)
+    def rock(name, normals, tint, across, light):
+        """The light over its own mean about it: how bright the stone is, and how far its face turns to the light."""
+        read = lambda n: np.asarray(Image.open(pathlib.Path(sys.argv[3]) / f"public/textures/{n}.webp").convert("RGB").resize((size, size), Image.LANCZOS), "f4") / 255
+        value, n = read(name), read(normals)[..., across] - 0.5
+        logs = np.log(np.clip(tint(value), 0.02, None)) + np.log(np.clip(1 + n @ np.array(light, "f4"), 0.2, None))
+        k = np.hypot(np.fft.fftfreq(size)[:, None], np.fft.fftfreq(size)[None]) * size
+        logs = np.fft.ifft2(np.fft.fft2(logs) * (1 - np.exp(-((k / 4) ** 2)))).real
+        return np.exp(np.clip(logs, -1.6, 0.9))
+    cracks = rock("splits", "splits", lambda v: np.clip(1 + 2.156 * (v[..., 0] - 0.496), 0.236, 1.837), [1, 2], (0.9, 1.3))
+    shale = rock("shale", "shale-n", lambda v: (v ** 2.2) @ np.array([0.25, 0.6, 0.15], "f4"), [0, 1], (0.7, 1.1))
     levels, grain = [], np.random.default_rng(1).triangular(0, 0.5, 1, (size, size))
     while size >= 1:
         image = np.full((size, size, 4), 255, "u1")
-        image[..., 1], image[..., 2] = np.rint(grain[:size, :size] * 255), np.rint(np.clip(rock * 0.5, 0, 1) * 255)
+        image[..., 1] = np.rint(grain[:size, :size] * 255)
+        image[..., 2], image[..., 3] = (np.rint(np.clip(v * 0.5, 0, 1) * 255) for v in (cracks, shale))
         levels.append(sp.swizzle(image).tobytes())
-        rock = (rock[::2, ::2] + rock[1::2, ::2] + rock[::2, 1::2] + rock[1::2, 1::2]) / 4 if size > 1 else rock
+        if size > 1:
+            cracks, shale = ((v[::2, ::2] + v[1::2, ::2] + v[::2, 1::2] + v[1::2, 1::2]) / 4 for v in (cracks, shale))
         size //= 2
     pack.texture("@13 noise", b"".join(levels), 512, 512, sp.ARGB8, len(levels), aniso=2)
     levels = json.loads((baked / "stuff/atlas.json").read_text())

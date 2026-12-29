@@ -56,6 +56,9 @@ def finished(p):
         p["color"] = p["color"] + 0.62
     elif not p["path"] and p["finish"][:, 1].mean() > 0.8:                       # its brass
         p["color"] = p["color"] + np.array([0.522, 0.321, 0.117])
+    if name == "ivory":
+        # The game darkens it at its own, much finer vertices, by what is over them; here `fitted` does that.
+        p["color"] = np.percentile(p["color"], 95, axis=0) * np.clip(p["normal"][:, 1:2] * 0.38 + 0.904, 0.51, 1.06) / 1.06
     if name in ("grille", "grilleSilver") and p["path"].startswith("shell"):
         # From where one stands the slats over the engine are one dusty plate (`oxidised` there).
         over = (p["at"][:, 2] > 1.44) & (np.abs(p["at"][:, 0]) < 0.41)

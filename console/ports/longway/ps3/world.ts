@@ -152,6 +152,9 @@ export function show(r: { s: number; x: number; h: number; d: number; yaw: numbe
     for (let i = table[2 + row]!; i < table[3 + row]!; i++) level[entries[i]! >> 2] = entries[i]! & 3
   }
   for (let i = table[2 + row]!; i < table[3 + row]!; i++) mountain(entries[i]!, 0, d, x, h)
+  // A few come into sight with the next row, and have nothing coarser to stand in for them.
+  const next = (row + 1) % rows
+  for (let i = table[2 + next]!; i < table[3 + next]!; i++) if (level[entries[i]! >> 2]! < 0) mountain(entries[i]!, 1, d, x, h)
   for (let k = 0; k < 20; k++) ground(6, s, here + k, 0, -1, x, h)
   for (let k = 1; k < 7; k++) ground(6, s, here - k, 0, -1, x, h)
   for (let i = 0; i < built.length; i++) {
@@ -163,8 +166,7 @@ export function show(r: { s: number; x: number; h: number; d: number; yaw: numbe
   ground(4, s, here, 0, -1, x, h)
   ground(4, s, here + 1, 0, -1, x, h)
   ground(4, s, here - 1, 0, -1, x, h)
-  const next = (row + 1) % rows
   for (let i = table[2 + next]!; i < table[3 + next]!; i++)
-    if (level[entries[i]! >> 2] !== (entries[i]! & 3)) mountain(entries[i]!, 1, d, x, h)
+    if (level[entries[i]! >> 2]! >= 0 && level[entries[i]! >> 2] !== (entries[i]! & 3)) mountain(entries[i]!, 1, d, x, h)
   host.submit(9, areas, count)
 }

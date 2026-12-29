@@ -18,8 +18,8 @@ half4 main(float4 st : TEXCOORD0, float4 haze : TEXCOORD1, float4 eye : TEXCOORD
   r.y = abs(r.y) + 0.01h;
   half3 sky = decode(lerp(texCUBE(here, r).rgb, texCUBE(next, r).rgb, (half)p_ahead.x));
   half s = saturate(dot(r, (half3)p_sun.xyz));
-  s *= s; s *= s; s *= s; s *= s; s *= s; s *= s;
+  s *= s; s *= s; s *= s; s *= s; s *= s; s *= s; s *= s; s *= s;
   half mirrors = tex2D(gloss, st.xy).g;
-  float3 c = tex2D(light, st.xy).rgb * eye.w + (sky + (half3)p_beam.rgb * (s * 14)) * mirrors;
+  float3 c = tex2D(light, st.xy).rgb * eye.w + (sky + (half3)p_beam.rgb * (s * 5)) * mirrors;
   return half4(encode((half3)(c * haze.w + haze.rgb)), NEAR(more.z));
 }
