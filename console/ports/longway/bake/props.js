@@ -6,7 +6,7 @@ import {LANE,TILE,route} from '@game/route.js'
 import {prober} from './probe.js'
 
 // Radians of a pixel, and the smallest that is worth a triangle, in pixels.
-const PIXEL=.0008,SMALL=4
+const PIXEL=.0008,SMALL=6
 export const NEAREST=[3,60,360]       // metres from the eye that each level of the pieces is for
 export function props(lab,baker){
   const {world}=lab,{camera,LAYER,stand}=baker,probe=prober(world,camera,LAYER)
@@ -55,7 +55,7 @@ export function props(lab,baker){
   function form(s,token,size,off,level){
     const d=Math.max(NEAREST[level],Math.abs(off)-2),px=size/(PIXEL*d)
     if(px<SMALL)return -1
-    if(s.stone){const want=px>260?0:px>90?1:px>28?2:3;return Math.min(want,s.list.length-1)}
+    if(s.stone){const want=px>320?0:px>140?1:px>45?2:3;return Math.min(want,s.list.length-1)}
     if(token==='scrub')return level||px<12||Math.abs(off)>22?-1:0          // cards stand for those that are farther
     if(token.startsWith('pine'))return level===0&&Math.abs(off)<26?0:level<2?1:-1
     if(token.startsWith('fla')||token.startsWith('flo'))return level?-1:0
@@ -111,7 +111,7 @@ export function props(lab,baker){
             if(s.leaf)o.uv.push(U.getX(i),U.getY(i))
             else{
               // Across the side it faces, in metres, elsewhere for every stone.
-              const n=[0,1,2].map(k=>Math.abs(N.getComponent(i,k))),q=[v.x*sx[0],v.y*sx[1],v.z*sx[2]],t=row*.37
+              const n=[0,1,2].map(k=>Math.abs(N.getComponent(i,k))),q=[v.x*sx[0],v.y*sx[1],v.z*sx[2]],t=row*.37%4
               n[0]>n[1]&&n[0]>n[2]?o.uv.push(q[2]+t,q[1]):n[1]>n[2]?o.uv.push(q[0]+t,q[2]):o.uv.push(q[0]+t,q[1])
             }
             v.applyMatrix4(m);o.place.push(v.x,v.y,v.z)

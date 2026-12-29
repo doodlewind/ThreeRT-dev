@@ -8,10 +8,10 @@
 
 | | |
 | --- | --- |
-| Seen on a real PS3 | The start of Tasman Valley from the chase camera and the driver's seat: ground, road, ranges, sky, stones, plants, car, gauges, both mirrors. The game's own drive cruises, and its cameras change |
-| Its time there | 30 frames a second held, in both views. RSX 25.4 ms at 1440 by 808 in the chase view, 30.7 ms at 1184 by 664 in the cabin; the game's own code 3.7 ms on the PPU |
-| Built and running, not judged yet | Sound: the output opens and plays, nobody has compared it |
-| Baked and packed, not seen on the console yet | The rest of the 32 km, with lakes, sea, forest and tunnels; the other car and the sheep. **There is no frame rate for them** |
+| Seen on a real PS3 | Tasman Valley from the chase camera and the driver's seat, with gauges and both mirrors. From the chase camera also single places at the lake (6970 m), in the first tunnel (12160 m), in the snow of the pass, in the forest (16900 m) and on the coast at dusk (23300 m) |
+| Its time | 30 frames a second held at all of them: the picture gets smaller instead. Valley, tunnel and pass at 1440 by 808; cabin 1184 by 664; forest 1104 by 624; coast 960 by 544; lake 864 by 488, with 0.8 million triangles in view. Single frames are later: the longest there took 35 to 39 ms. The game's own code takes 2 to 5 ms on the PPU |
+| Known to be wrong | Tufts of grass near the car are solid shapes. The walls of the tunnels are blurred |
+| Not done yet | **Nobody has driven the 32 km in one go**: only parts of the road have been on the console so far. Sound plays and has not been compared. The other car and the sheep have not been seen there
 
 [Longway](https://github.com/handcraftedsoft/longway) is a drive of 32 km through New Zealand's Southern Alps in a 1969 Targa,
 for Three.js on WebGPU. It knows nothing of this directory. This port follows it at `a0c2bad`. **The game has no licence: what

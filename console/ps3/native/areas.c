@@ -14,6 +14,8 @@ typedef struct held {
   int area, state;
   u32 at, bytes;                       // in the room
   u32 used;                            // the last frame that drew it or wanted it
+  int rank;                            // how far down the list of what is wanted, this frame
+  bool dropped;                        // it is to go, for something nearer the top
   u8 *head;
   const areas_part *parts;
   const areas_texture *textures;
@@ -42,7 +44,9 @@ static seen draws[4096];
 static u32 draw_count, solid_count;
 
 // One piece at a time goes to the thread and comes back.
-static volatile int job = -1;                    // index in `all`
+#define QUEUE 32
+static volatile int queue[QUEUE];                 // indices in `all`
+static volatile u32 queue_in, queue_out;
 static volatile bool failed;
 static float fetch_ms, fetch_mib;
 static u8 *stage;
@@ -58,8 +62,9 @@ static s16 *where(int area) { return &files[area / AREAS_STEP].where[area % AREA
 static void fetch(void *unused) {
   (void)unused;
   for (;;) {
-    int i = job;
-    if (i < 0) { usleep(1000); continue; }
+    if (queue_out == queue_in) { usleep(1000); continue; }
+    host_sync();
+    int i = queue[queue_out % QUEUE];
     held *h = &all[i];
     const areas_entry *e = entry(h->area);
     const s32 file = files[h->area / AREAS_STEP].file;
@@ -77,7 +82,7 @@ static void fetch(void *unused) {
     host_sync();
     h->state = HERE;
     host_sync();
-    job = -1;
+    queue_out++;
   }
 }
 
@@ -162,7 +167,7 @@ static bool gap(u32 bytes, u32 *at, int *place) {
   return false;
 }
 // Whether `area` is here or on its way now.
-static bool hold(int area) {
+static bool hold(int area, int rank) {
   const areas_entry *e = entry(area);
   u32 bytes = (e->video + 4095) & ~4095u, at;
   int place;
@@ -174,13 +179,24 @@ static bool hold(int area) {
       const held *h = &all[order[k]];
       if (h->state == HERE && gpu.frame - h->used > GPU_SLOTS + 1 && (oldest < 0 || h->used < all[oldest].used)) oldest = order[k];
     }
-    if (oldest < 0) return false;
+    if (oldest < 0) {
+      // All of it is wanted, and more than there is room for: the last of them gives way, when no picture has it any more.
+      held *last = NULL;
+      u32 leaving = 0;
+      for (int k = 0; k < held_count; k++) {
+        held *h = &all[order[k]];
+        if (h->dropped) leaving += h->bytes;
+        else if (h->state == HERE && h->rank > rank + 8 && (!last || h->rank > last->rank)) last = h;
+      }
+      if (last && leaving < bytes * 2) last->dropped = true;
+      return false;
+    }
     give_up(oldest);
   }
   int i = 0;
   while (all[i].state != EMPTY) i++;
   held *h = &all[i];
-  *h = (held){ .area = area, .state = COMING, .at = at, .bytes = bytes, .used = gpu.frame, .head = memalign(128, e->head + 128) };
+  *h = (held){ .area = area, .state = COMING, .at = at, .bytes = bytes, .used = gpu.frame, .rank = rank, .head = memalign(128, e->head + 128) };
   if (!h->head) { h->state = EMPTY; return false; }
   h->parts = (const areas_part *)h->head;
   h->textures = (const areas_texture *)(h->head + e->parts * sizeof(areas_part));
@@ -189,8 +205,9 @@ static bool hold(int area) {
   held_count++;
   room_used += bytes;
   *where(area) = (s16)i;
+  queue[queue_in % QUEUE] = i;
   host_sync();
-  job = i;
+  queue_in++;
   return true;
 }
 static void bind(int unit, const held *h, const areas_texture *p);
@@ -203,10 +220,10 @@ void areas_step(void) {
   if (failed) { host_log("areas: a piece could not be read"); failed = false; }
   for (int i = 0; i < wanted_count; i++) {
     held *h = find_held(wanted[i].area);
-    if (h) h->used = gpu.frame;
-    if (h && h->state == HERE) continue;
+    if (h && !h->dropped) { h->used = gpu.frame; h->rank = i; }
+    if (h && h->state == HERE && !h->dropped) continue;
     h = find_held(wanted[i].instead);
-    if (h) h->used = gpu.frame;
+    if (h && !h->dropped) { h->used = gpu.frame; h->rank = i; }
   }
   static struct { int area; const held *from; } units[16];
   for (int i = 0; i < wanted_count; i++) {
@@ -221,13 +238,15 @@ void areas_step(void) {
   for (int i = 0; i < wanted_count; i++) {
     int area = (int)wanted[i].area;
     if (!known(area) || !entry(area)->head || *where(area) >= 0) continue;
-    if (!areas_missing++ && job < 0) hold(area);
+    // What is after the first that finds no room may never come: nobody should wait for it.
+    if (queue_in - queue_out < QUEUE - 1 && !hold(area, i)) break;
+    areas_missing++;
   }
 }
 
 static const held *ready(float area) {
   const held *h = find_held(area);
-  return h && h->state == HERE ? h : NULL;
+  return h && h->state == HERE && !h->dropped ? h : NULL;
 }
 static bool within(const areas_seen *v, const float *c, const float *half, const float *at) {
   for (int i = 0; i < v->planes; i++) {

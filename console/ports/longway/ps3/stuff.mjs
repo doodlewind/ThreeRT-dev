@@ -51,9 +51,10 @@ function split(o,centre,kind,level){
       for(let k=0;k<3;k++){const v=o.place[3*i+k]-centre[k];b.writeInt16BE(s16(v/unit),q+2*k);low[k]=Math.min(low[k],v+centre[k]);high[k]=Math.max(high[k],v+centre[k])}
       for(let k=0;k<3;k++)b[q+8+k]=paint(o.light[3*i+k],LIGHT)
       b[q+11]=255
-      b.writeInt16BE(s16(o.uv[2*i]*4096),q+12);b.writeInt16BE(s16(o.uv[2*i+1]*4096),q+14)
+      const step=kind==='scrub'||kind==='sprays'?4096:1024
+      b.writeInt16BE(s16(o.uv[2*i]*step),q+12);b.writeInt16BE(s16(o.uv[2*i+1]*step),q+14)
     })
-    parts.push({origin:centre,unit,low,high,vertices:b,index:order,material:MATERIAL[level>>1][kind],value:[kind==='solid'||kind==='sheet'?LIGHT:LIGHT*atlas[kind],1/4096]})
+    parts.push({origin:centre,unit,low,high,vertices:b,index:order,material:MATERIAL[level>>1][kind],value:kind==='solid'||kind==='sheet'?[LIGHT,1/1024]:[LIGHT*atlas[kind],1/4096]})
   }
   return parts
 }

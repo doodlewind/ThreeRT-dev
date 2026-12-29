@@ -1,6 +1,6 @@
 #include "air.cg"
 uniform sampler2D leaves : TEXUNIT7;
-half4 main(float2 st : TEXCOORD0, float4 haze : TEXCOORD1, float3 color : TEXCOORD2) : COLOR {
+half4 main(float2 st : TEXCOORD0, float4 haze : TEXCOORD1, float4 color : TEXCOORD2) : COLOR {
   half4 leaf = tex2Dbias(leaves, float4(st, 0, -0.6));
-  return half4(encode((half3)(leaf.rgb * color + haze.rgb)), leaf.a);
+  return half4(encode((half3)(leaf.rgb * color.rgb + haze.rgb)), leaf.a);
 }
