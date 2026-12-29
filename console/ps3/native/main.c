@@ -52,7 +52,7 @@ int main(void) {
   }
   u64 t0 = host_ticks();
   const char *error = aot_boot(&(aot_config){ .root = HOST_DIR "/", .submit = submit, .receive = receive, .nursery_kib = 512 });
-  host_log("app started in %.0f ms%s%s", (double)host_ms(host_ticks() - t0), error ? ": " : "", error ? error : "");
+  host_log("app started in %.0f ms, %u MiB of main memory left%s%s", (double)host_ms(host_ticks() - t0), host_memory_left() >> 20, error ? ": " : "", error ? error : "");
 
   average game = { 0, 0 }, draw = { 0, 0 }, frame = { 0, 0 }, rsx = { 0, 0 }, idle = { 0, 0 };
   static float fixed_step;

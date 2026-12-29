@@ -1,5 +1,5 @@
 //! What shows from each place, as `look/` found it.
-use crate::{Choice, Still, Vec3};
+use crate::{Choice, Still, Vec3, BEHIND};
 use std::{
     io::{self, Read, Seek, SeekFrom},
     sync::{Arc, Condvar, Mutex},
@@ -16,7 +16,8 @@ pub struct List {
     /// The buffer that has the indices.
     pub slot: usize,
     pub triangles: u32,
-    /// Runs, by block, with their first index in the buffer and how many.
+    /// Runs, by block, with their first index in the buffer and how many. Those
+    /// with BEHIND come after all others.
     runs: Vec<(u32, u32, u32)>,
 }
 
@@ -57,7 +58,7 @@ impl Still {
         let mut list = List { key, slot, triangles: e.triangles, runs: Vec::with_capacity(e.runs as usize) };
         for n in numbers.chunks_exact(4) {
             let n = u32::from_le_bytes(n.try_into().unwrap());
-            let r = self.runs.get(n as usize).ok_or_else(bad)?;
+            let r = self.runs.get((n & !BEHIND) as usize).ok_or_else(bad)?;
             let (mask, rest) = masks.split_at_checked(r.shown.div_ceil(8) as usize).ok_or_else(bad)?;
             masks = rest;
             let own = corners(r.block).ok_or_else(bad)?.get(r.first as usize..(r.first + r.shown * 3) as usize).ok_or_else(bad)?;
@@ -88,9 +89,9 @@ impl Still {
         out.draws.clear();
         out.triangles = 0;
         for &(n, first, count) in &list.runs {
-            let r = &self.runs[n as usize];
+            let r = &self.runs[(n & !BEHIND) as usize];
             if r.shows(planes) {
-                out.add(r, first, count, r.away(at));
+                out.add(r, first, count, r.away(at), n & BEHIND != 0);
             }
         }
     }

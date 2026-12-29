@@ -4,7 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct range { u32 from, to, stride, still, place, rest; } range;
+typedef struct range { u32 from, to, stride, still, place, rest, main; } range;
+// Bytes of video memory that stay free.
+enum { SPARE = 10 << 20 };
 
 stream *streams;
 
@@ -29,27 +31,34 @@ bool streams_read(FILE *f, u32 bytes, const pack_part *parts, u32 count, u32 fir
     if (n && ranges[i].from == ranges[n - 1].from) { ranges[n - 1].still &= ranges[i].still; continue; }
     ranges[n++] = ranges[i];
   }
-  u32 places = 0, rest = 0;
+  u32 places = 0, rest = 0, moving = 0;
   for (u32 i = 0; i < n; i++) {
     range *r = &ranges[i];
     r->to = i + 1 < n ? ranges[i + 1].from : bytes;
     u32 many = (r->to - r->from) / r->stride;
-    if (!r->still) rest = (rest + 15) & ~15u;
     r->place = places;
     r->rest = rest;
     // An even number of places, so that the SPUs can fetch any. A part that
     // begins among the vertices of another begins at an even one.
     if (r->still) { places += (many * STREAM_PLACE + 15) & ~15u; rest += many * (r->stride - STREAM_PLACE); }
-    else rest += r->to - r->from;
   }
-  u32 place_offset = 0, rest_offset = 0;
-  u8 *place_at = places ? gpu_main(places, &place_offset) : NULL, *rest_at = gpu_vram(rest + 128, 128, &rest_offset);
-  if ((places && !place_at) || !rest_at) return false;
+  for (u32 i = 0; i < n; i++) {
+    range *r = &ranges[i];
+    if (r->still) continue;
+    const u32 size = (r->to - r->from + 15) & ~15u, from = (rest + 15) & ~15u;
+    r->main = from + size + SPARE > gpu.vram_free;
+    r->rest = r->main ? moving : from;
+    if (r->main) moving += size; else rest = from + size;
+  }
+  u32 place_offset = 0, rest_offset = 0, moving_offset = 0;
+  u8 *place_at = places ? gpu_main(places, &place_offset) : NULL, *rest_at = gpu_vram(rest + 128, 128, &rest_offset), *moving_at = moving ? gpu_main(moving, &moving_offset) : NULL;
+  if ((places && !place_at) || !rest_at || (moving && !moving_at)) return false;
   for (u32 i = 0; i < count; i++) {
     u32 lo = 0, hi = n;
     while (hi - lo > 1) { u32 mid = (lo + hi) / 2; if (ranges[mid].from <= parts[i].vertices) lo = mid; else hi = mid; }
     const range *r = &ranges[lo];
-    streams[i] = (stream){ r->still ? (void *)(place_at + r->place) : NULL, place_offset + r->place, rest_offset + r->rest };
+    streams[i] = (stream){ r->still ? (void *)(place_at + r->place) : NULL, place_offset + r->place, (r->main ? moving_offset : rest_offset) + r->rest,
+                           r->main ? GCM_LOCATION_CELL : GCM_LOCATION_RSX };
   }
 
   // The window holds what is in the file from `at` to `end`.
@@ -78,12 +87,12 @@ bool streams_read(FILE *f, u32 bytes, const pack_part *parts, u32 count, u32 fir
         }
         memcpy(rest_at + r->rest + k * keep, stage, many * keep);
         k += many;
-      } else memcpy(rest_at + r->rest + (from - r->from), data, size);
+      } else memcpy((r->main ? moving_at : rest_at) + r->rest + (from - r->from), data, size);
       from += size;
     }
   }
   host_sync();
-  host_log("streams: %u KiB of places in main memory, %u KiB in video memory", places >> 10, rest >> 10);
+  host_log("streams: %u KiB of places and %u of what moves in main memory, %u KiB in video memory", places >> 10, moving >> 10, rest >> 10);
   free(stage);
   free(window);
   free(ranges);

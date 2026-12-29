@@ -13,7 +13,7 @@ fn strip() -> Still {
         for pair in pieces.chunks(2) {
             let into = if pair.len() == 2 { groups.len() as u32 } else { NONE };
             for &(a, b, made) in pair {
-                runs.push(Run { made, into, block: 0, material: 0, first, count, center: [(a + b) / 2.0, 0.0, 0.0], half: [(b - a) / 2.0, 0.0, 0.0], under: 0, shown: count / 3 });
+                runs.push(Run { made, into, block: 0, material: 0, first, count, center: [(a + b) / 2.0, 0.0, 0.0], half: [(b - a) / 2.0, 0.0, 0.0], shown: count / 3 });
                 first += count;
                 if made != NONE && into != NONE {
                     links.push([made, into]);
@@ -137,7 +137,7 @@ fn neighbours_are_one_draw() {
     still.stand(&mut eye, [8.0, 0.0, 0.0]);
     let mut choice = Choice::default();
     still.choose(&eye, &View { planes: ALL, radians: 1e-9, budget: u32::MAX, without: &[] }, &mut choice);
-    assert_eq!(choice.draws, [Draw { block: 0, first: 0, count: 16 * 192, near: 0.0, buried: false }]);
+    assert_eq!(choice.draws, [Draw { block: 0, first: 0, count: 16 * 192, near: 0.0, behind: false }]);
 }
 #[test]
 fn gets_finer_slowly() {
@@ -213,9 +213,19 @@ fn a_list_has_the_triangles_that_show() {
     still.pick(&list, ALL, [0.0; 3], &mut choice);
     assert_eq!((choice.triangles, choice.draws.len()), (12, 1));
     still.pick(&list, &[[1.0, 0.0, 0.0, -2.0]], [0.0; 3], &mut choice);
-    assert_eq!(choice.draws, [Draw { block: 0, first: 0, count: 33, near: 9.0, buried: false }]);
+    assert_eq!(choice.draws, [Draw { block: 0, first: 0, count: 33, near: 9.0, behind: false }]);
     still.pick(&list, &[[1.0, 0.0, 0.0, -5.0]], [0.0; 3], &mut choice);
     assert!(choice.draws.is_empty());
+    // One triangle of the first run is mostly behind others from there: it comes after all the rest, in a draw of its own.
+    let (mut still, mask) = (still, |bits: u64| bits.to_le_bytes());
+    let told = [[3, 0, 3 | BEHIND].iter().flat_map(|r: &u32| r.to_le_bytes()).collect(), [0b111_1111_1101, 0b100, 0b10].into_iter().flat_map(mask).collect::<Vec<u8>>()].concat();
+    (still.entries[2].runs, still.entries[2].bytes) = (3, told.len() as u32);
+    let own = |block: u32| corners.get(block as usize).map(Vec::as_slice);
+    let list = still.unpack((1, 0), 5, &told, own, &mut out, 0).unwrap();
+    assert_eq!(out[33..36], [579, 580, 581]);
+    still.pick(&list, ALL, [0.0; 3], &mut choice);
+    assert_eq!(choice.draws, [Draw { block: 0, first: 0, count: 33, near: 0.0, behind: false }, Draw { block: 0, first: 33, count: 3, near: 9.0, behind: true }]);
+    let (still, file) = listed();
     // What is cut off or too long says so.
     assert!(still.unpack((1, 0), 0, &file[48..70], own, &mut out, 0).is_err());
     assert!(still.unpack((1, 0), 0, &file[48..72], own, &mut out[..30], 0).is_err());
@@ -273,7 +283,7 @@ fn row() -> (Still, Vec<u8>, Vec<u8>) {
         file.extend((0..9u16).flat_map(|k| (k % (vertices as u16 / 16)).to_le_bytes()));
         still.parts.push(vertices as u32 + 18);
         still.blocks.push(Block { origin: [n as f32 * 4.0, 0.0, 0.0], unit: 1.0, material: 0, stride: 16, part: n, vertices: 0, indices: vertices as u32, count: vertices as u32 / 16 });
-        still.runs.push(Run { made: NONE, into: NONE, block: n, material: 0, first: 0, count: 9, center: [n as f32 * 4.0 + 2.0, 0.0, 0.0], half: [2.0; 3], under: 0, shown: 3 });
+        still.runs.push(Run { made: NONE, into: NONE, block: n, material: 0, first: 0, count: 9, center: [n as f32 * 4.0 + 2.0, 0.0, 0.0], half: [2.0; 3], shown: 3 });
     }
     (still.from, still.size, still.table, still.seen) = ([0.0; 2], [6, 1], (1..7).collect(), vec![63; 6]);
     still.views = vec!["view".into(), "mirror".into()];

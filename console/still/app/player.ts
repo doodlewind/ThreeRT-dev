@@ -23,6 +23,9 @@ const suns = told(4 * path!)
 const LIT = 5, over = told(LIT * airs!)
 /** Of each switch: which value, and one over the most of it. */
 const lit = told(2 * switches!)
+/** What scatters in the lens (declare.ts, `glows`). A renderer has colours of the display to work with. There `BRIGHT` and so on are
+ *  as in materials.ts, and three.js's five blurred pictures, of light far over white, come to about VEIL times its strength. */
+const [glowing, , dazzling] = told(3) as unknown as number[], VEIL = 2.4, BRIGHT = 1.08, HALF = 0.64
 /** What there is in red, green and blue: parts of the sky, groups of lamps, the sun, and what always is worth 1. All of it with
  *  the opening of the eye. */
 const SUN = skies! + lamps!, values = new Float32Array(3 * (SUN + 2))
@@ -466,10 +469,16 @@ export function run(play: Play) {
     for (let k = 0; k < 3; k++) view[9 + k]! += inside[9 + k]!
 
     shine(picture)
-    // fov, near, far, detail; where the sun is, and whether it throws shadows, as far as the renderer likes; the first pass; no
-    // mirror; the scene, 31 ms for a picture; the lens; up.
+    // fov, near, far, detail; where the sun is, and whether it throws shadows, as far as the renderer likes; no pass of depths alone,
+    // for what is near comes first anyway; no mirror; the scene, 31 ms for a picture; the lens; up.
     const sunny = !!picture.light && params[SEEN + 16] !== 2
-    view.set([picture.fov, 0.1, 1200, 1, sunny ? params[SEEN]! : up[0]!, sunny ? params[SEEN + 1]! : up[1]!, sunny ? params[SEEN + 2]! : up[2]!, sunny ? 1 : 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 31, sight ? sight.number : 0, 0, 0.03, 1, 0, up[0]!, up[1]!, up[2]!, 0], 12)
+    view.set([picture.fov, 0.1, 1200, 1, sunny ? params[SEEN]! : up[0]!, sunny ? params[SEEN + 1]! : up[1]!, sunny ? params[SEEN + 2]! : up[2]!, sunny ? 1 : 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 31, sight ? sight.number : 0, 0, 0, 1, 0, up[0]!, up[1]!, up[2]!, 0], 12)
+    if (glowing! > 0) {
+      const from = dazzling! * (picture.light ? picture.light.exposure * opened : 1), white = Math.min(0.97, Math.sqrt((BRIGHT * from) / (HALF + from)))
+      view[32] = VEIL * glowing!
+      view[34] = white
+      view[35] = 1 / (1 - white)
+    }
     if (wetness > 0 || count) lay(yaw, dt)
     if (count && known) above(yaw)
     if (wetness > 0.01 && known) {

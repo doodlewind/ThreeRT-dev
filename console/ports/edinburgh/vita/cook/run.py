@@ -57,7 +57,7 @@ def manifest():
         at += 8 + (struct.unpack_from("<I", data, at)[0] + 3 & ~3)
     # All of it is in memory here, not portions of it.
     portions, parts = struct.unpack_from("<2I", data, at)
-    if version != b"STL4" or portions or not 0 < parts <= 16:
+    if version != b"STL5" or portions or not 0 < parts <= 16:
         raise ValueError("Bad header in edrt-still.bin")
     files.append("edrt-still.bin")
     files.extend(f"edrt-still{i}.bin" for i in range(parts))

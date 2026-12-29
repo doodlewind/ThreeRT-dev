@@ -26,6 +26,8 @@ PART = 16 * 1024 * 1024 - 65536     # bytes of a file: some loaders take no more
 FORMATS = {"f32": ("<f4", None), "f16": ("<f2", None), "i16": ("<i2", (1, -32768, 32767)), "i16n": ("<i2", (32767, -32767, 32767)),
            "u8": ("u1", (1, 0, 255)), "u8n": ("u1", (255, 0, 255))}
 NONE = 0xFFFFFFFF
+BEHIND = 1 << 31                   # with the number of a run in a list
+WORTH = 0.04                       # of what one sees a metre away, in square metres: so much must be behind others for a draw more
 
 
 def vertices(layout, columns, count, order="<"):
@@ -75,7 +77,8 @@ def block(surface, lamps, parts):
     g = state["surfaces"][surface]
     v, dress, layout, shown = g["v"], state["dress"], own(state["layout"], g["material"]), state["shown"]
     ids, back = np.unique(np.concatenate([g["runs"][r][rows].ravel() for r, rows in parts]), return_inverse=True)
-    q, unit, origin = share.places(v["position"][ids])
+    made = min(state["error"][g["made"][r]] if g["made"][r] >= 0 else 0 for r, _ in parts)
+    q, unit, origin = share.places(v["position"][ids], made)
     columns = dress.columns(g["record"], {k: a[ids] for k, a in v.items()}, lamps)
     raw = vertices(layout, {**columns, "position": q}, len(ids))
     # Corners that look alike are one.
@@ -105,32 +108,88 @@ def block(surface, lamps, parts):
     runs, at = [], 0
     for r, i, rows in lists:
         low, high = p[i].min(0), p[i].max(0)
-        runs.append((r, at, len(i), (low + high) / 2, (high - low) / 2, rows.astype("u4")))
+        runs.append((surface, r, at, len(i), (low + high) / 2, (high - low) / 2, rows.astype("u4")))
         at += len(i)
-    return surface, unit, origin, len(keep), raw[keep].tobytes(), place[np.concatenate([i for _, i, _ in lists])].astype("<u2").tobytes(), runs
+    return g["material"], unit, origin, len(keep), raw[keep].tobytes(), place[np.concatenate([i for _, i, _ in lists])].astype("<u2").tobytes(), runs
+
+
+def joined(made, layout, limits):
+    """What blocks become if those of one material that are close to each other are one: each takes a draw, and a GPU spends as
+    long on that as on many pixels. The steps of the finest of them do for all, and nothing moves."""
+    groups = []
+    for one in made:
+        material, unit, _, count, _, _, runs = one
+        low, high = (np.array([r[4] + way * r[5] for r in runs]) for way in (-1, 1))
+        low, high, best = low.min(0), high.max(0), None
+        for g in groups:
+            if g["material"] == material and g["count"] + count <= min(limits.vertices, 65535):
+                wide = (np.maximum(g["high"], high) - np.minimum(g["low"], low)).max()
+                if wide <= share.REACH * min(g["unit"], unit) and (best is None or wide < best[0]):
+                    best = wide, g
+        if best is None:
+            groups.append(dict(material=material, unit=unit, low=low, high=high, count=count, all=[one]))
+            continue
+        g = best[1]
+        g.update(unit=min(g["unit"], unit), low=np.minimum(g["low"], low), high=np.maximum(g["high"], high), count=g["count"] + count)
+        g["all"].append(one)
+    return [g["all"][0] if len(g["all"]) == 1 else one_of(g, own(layout, g["material"])["attributes"]["position"]["word"] * 4) for g in groups]
+
+
+def one_of(group, at):
+    """The block that they are together. `at`: the byte of a vertex where its place begins."""
+    unit = group["unit"]
+    origin = share.middle(group["low"], group["high"], unit)
+    raws, corners, runs, count, many = [], [], [], 0, 0
+    for _, step, before, own_count, raw, indices, own_runs in group["all"]:
+        rows = np.frombuffer(raw, "u1").reshape(own_count, -1).copy()
+        place = np.ascontiguousarray(rows[:, at: at + 6]).view("<i2").astype("i4") * round(step / unit) + np.rint((before - origin) / unit).astype("i4")
+        assert abs(place).max() < 32768
+        rows[:, at: at + 6] = place.astype("<i2").view("u1").reshape(-1, 6)
+        raws.append(rows.tobytes())
+        corners.append((np.frombuffer(indices, "<u2") + count).astype("<u2").tobytes())
+        runs += [(surface, r, first + many, *rest) for surface, r, first, *rest in own_runs]
+        count, many = count + own_count, many + len(indices) // 2
+    return group["material"], unit, origin, count, b"".join(raws), b"".join(corners), runs
 
 
 def listed(n):
-    """The list of one place and view: numbers of runs, and a bit for each of their triangles that can show."""
-    shown, runs, first, many, order = (state[k] for k in ("shown", "of", "first", "many", "order"))
+    """The list of one place and view: numbers of runs, and a bit for each of their triangles that can show. What is mostly
+    behind others comes in runs of its own after all that is not, whose numbers have BEHIND, if that is worth a draw."""
+    shown, runs, block, first, many, order = (state[k] for k in ("shown", "of", "block", "first", "many", "order"))
     some, bits, into = shown.list(n)
     if not len(some):
         return b"", 0, 0
-    now = np.zeros(len(state["used"]) // 8, "u1")
-    now[into] = bits
-    here = np.zeros(len(shown.count), bool)
-    here[some] = True
-    mine = np.flatnonzero(here[runs] & (many > 0))
-    size, wide = many[mine], (many[mine] + 7) // 8 * 8
-    step = np.arange(size.sum()) - np.repeat(np.cumsum(size) - size, size)
-    item = np.repeat(shown.first[runs[mine]], size) + order[np.repeat(first[mine], size) + step]
-    out = np.zeros(wide.sum(), "u1")
-    start = np.cumsum(wide) - wide
-    out[np.repeat(start, size) + step] = now[item >> 3] >> (item & 7) & 1
-    masks = np.packbits(out, bitorder="little")
-    # Pieces of a run may have nothing to show.
-    alive = np.add.reduceat(out, start) > 0
-    return mine[alive].astype("<u4").tobytes() + masks[np.repeat(alive, wide // 8)].tobytes(), int(alive.sum()), int(out.sum())
+    row = np.full(len(shown.count), -1)
+    row[some] = np.arange(len(some))
+    mine = np.flatnonzero((row[runs] >= 0) & (many > 0))
+    row, size, wide = row[runs[mine]], many[mine], (many[mine] + 7) // 8 * 8
+    start, step = np.cumsum(wide) - wide, np.arange(size.sum()) - np.repeat(np.cumsum(size) - size, size)
+    item, to = np.repeat(shown.first[runs[mine]], size) + order[np.repeat(first[mine], size) + step], np.repeat(start, size) + step
+
+    def marked(bits):
+        now, out = np.zeros(len(state["used"]) // 8, "u1"), np.zeros(wide.sum(), "u1")
+        now[into] = bits
+        out[to] = now[item >> 3] >> (item & 7) & 1
+        return out
+
+    halves = [marked(bits)]
+    if shown.behind is not None:
+        behind, saves = shown.hidden(n)
+        later = marked(bits & behind)
+        all, much = (np.add.reduceat(half, start, dtype="i8") for half in (halves[0], later))
+        # What a run saves, by its pieces, and what that comes to for a block.
+        saves = saves[row] * much / np.bincount(row, much)[row].clip(1)
+        total = lambda of: np.bincount(block[mine], of)[block[mine]]
+        later &= np.repeat((total(saves) >= WORTH) | (total(all - much) == 0), wide)
+        halves = [halves[0] ^ later, later]
+    numbers, masks, count = [], [], 0
+    for half, mark in zip(halves, (0, BEHIND)):
+        # Pieces of a run may have nothing to show.
+        alive = np.add.reduceat(half, start, dtype="i8") > 0
+        numbers.append(mine[alive].astype("<u4") | np.uint32(mark))
+        masks.append(np.packbits(half, bitorder="little")[np.repeat(alive, wide // 8)].tobytes())
+        count += int(half.sum())
+    return b"".join(a.tobytes() for a in numbers) + b"".join(masks), sum(map(len, numbers)), count
 
 
 def around(surfaces, job, error):
@@ -157,44 +216,45 @@ def write(name, scene, dress, layout, limits=share.Limits(vertices=32768), shown
         middle = np.array([m for _, m in places])
         near = share.morton(((middle - middle.min(0)) / share.CELL).astype("i8").clip(0, 4095))
         jobs = [jobs[n] for n in np.lexsort((near, [level for level, _ in places]))]
-    files, blocks, runs, of, orders = [], [], bytearray(), [], []
-    # Of the file or portion that is being filled: its vertices, and its indices with their blocks.
-    now, held, slot = [bytearray(), bytearray()], [], [0]
+    files, blocks, runs, of, orders, slot = [], [], bytearray(), [], [], 0
+    room, held, full = min(portion or PART, PART), [], 0
+    total = dict(vertices=0, triangles=0, blocks=0, runs=0)
+    size = lambda one: sum(len(b) + -len(b) % 16 for b in one[4:6])
 
     def close():
-        slot[0] = max(slot[0], len(now[0]) + 4095 & ~4095)
-        for block, at in held:
-            blocks[block][-2] = len(now[0]) + at if portion else at
-        files.append(bytes(now[0] + now[1]))
-        now[:], held[:] = [bytearray(), bytearray()], []
-
-    room = min(portion or PART, PART)
-    total = dict(vertices=0, triangles=0, blocks=0, runs=0)
-    with mp.get_context("fork").Pool(workers) as pool:
-        for made in (block for blocks in pool.imap(shape, jobs, chunksize=4) for block in blocks):
-            n, unit, origin, count, raw, indices, lists = made
-            g = surfaces[n]
-            raw += bytes(-len(raw) % 16)
-            indices += bytes(-len(indices) % 16)
-            assert len(raw) + len(indices) <= PART
-            if held and len(now[0]) + len(now[1]) + len(raw) + len(indices) > room:
-                close()
-            at = len(now[0])
-            if portion:
-                held.append((len(blocks), len(now[1])))
-                now[1] += indices
-            else:
-                held.append((len(blocks), at + len(raw)))
-            now[0] += raw if portion else raw + indices
-            blocks.append([*origin, unit, materials.index(g["material"]), len(files), at, 0, count])
-            for r, first, many, center, half, rows in lists:
+        """Writes a file or portion: its vertices, and its indices with their blocks or, in a portion, after them all."""
+        nonlocal slot
+        now, after = bytearray(), bytearray()
+        begins = []
+        for material, unit, origin, count, raw, indices, lists in joined(held, layout, limits):
+            raw, indices = (b + bytes(-len(b) % 16) for b in (raw, indices))
+            begins.append((len(now), len(after) if portion else len(now) + len(raw)))
+            now += raw if portion else raw + indices
+            after += indices if portion else b""
+            blocks.append([*origin, unit, materials.index(material), len(files), *begins[-1], count])
+            for surface, r, first, many, center, half, rows in lists:
+                g = surfaces[surface]
                 group = lambda k: g[k][r] if g[k][r] >= 0 else NONE
-                runs += struct.pack("<5I6f2I", group("made"), group("into"), total["blocks"], first, many, *center, *half, int(g["under"][r]), len(rows))
+                runs.extend(struct.pack("<5I6fI", group("made"), group("into"), total["blocks"], first, many, *center, *half, len(rows)))
                 of.append(g["first"] + r)
                 orders.append(rows)
                 total["triangles"] += many // 3
             total["vertices"] += count
             total["blocks"] += 1
+        for b in blocks[len(blocks) - len(begins):] if portion else []:
+            b[-2] += len(now)
+        slot = max(slot, len(now) + 4095 & ~4095)
+        files.append(bytes(now + after))
+        held.clear()
+
+    with mp.get_context("fork").Pool(workers) as pool:
+        for one in (block for blocks in pool.imap(shape, jobs, chunksize=4) for block in blocks):
+            assert size(one) <= PART
+            if held and full + size(one) > room:
+                close()
+                full = 0
+            held.append(one)
+            full += size(one)
     close()
     total["runs"] = len(of)
     of = np.array(of, "i8")
@@ -202,7 +262,7 @@ def write(name, scene, dress, layout, limits=share.Limits(vertices=32768), shown
     lists, views, told = [], shown.views if shown else [], [bytearray()]
     if shown:
         many = np.array([len(o) for o in orders], "i8")
-        state.update(of=of, many=many, first=np.cumsum(many) - many, order=np.concatenate(orders).astype("i8"))
+        state.update(of=of, block=np.frombuffer(bytes(runs), "<u4").reshape(len(of), -1)[:, 2].astype("i8"), many=many, first=np.cumsum(many) - many, order=np.concatenate(orders).astype("i8"))
         with mp.get_context("fork").Pool(workers) as pool:
             for data, count, triangles in pool.imap(listed, range(len(shown)), chunksize=8):
                 if len(told[-1]) + len(data) > PART:
@@ -218,7 +278,7 @@ def write(name, scene, dress, layout, limits=share.Limits(vertices=32768), shown
     table[rows] = np.arange(len(rows)) + 1
     m, sight = np.array(scene.plan["world"]).reshape(4, 4).T, scene.plan["sight"]
     with open(f"{name}.bin", "wb") as f:
-        f.write(struct.pack("<4sfI", b"STL4", scene.plan.get("radians", share.PIXEL), len(materials)))
+        f.write(struct.pack("<4sfI", b"STL5", scene.plan.get("radians", share.PIXEL), len(materials)))
         f.write(b"".join(text(m) + struct.pack("<I", own(layout, m)["words"] * 4) for m in materials))
         f.write(struct.pack(f"<{len(files) + 2}I", int(portion is not None), len(files), *map(len, files)))
         f.write(struct.pack("<I", len(blocks)) + b"".join(struct.pack("<4f5I", *b) for b in blocks) + struct.pack("<I", len(of)) + runs)
@@ -229,14 +289,14 @@ def write(name, scene, dress, layout, limits=share.Limits(vertices=32768), shown
     total.update(files=len(files), bytes=sum(map(len, files)))
     if portion:
         # What each list needs of them.
-        block, size = np.frombuffer(bytes(runs), "<u4").reshape(-1, 13)[:, 2], np.array([len(f) for f in files])
+        block, size = np.frombuffer(bytes(runs), "<u4").reshape(len(of), -1)[:, 2], np.array([len(f) for f in files])
         part = np.array([b[5] for b in blocks])[block]
-        read = [np.frombuffer(told[file], "<u4", count, at) for file, at, count, _, _ in lists]
+        read = [np.frombuffer(told[file], "<u4", count, at) & ~np.uint32(BEHIND) for file, at, count, _, _ in lists]
         # A device keeps the vertices of each in a slot, all as large as the largest.
         slots = max((len(np.unique(part[np.concatenate(read[n: n + len(views)])])) for n in range(0, len(read), len(views))), default=0)
-        if memory and slots * slot[0] > memory:
-            raise ValueError(f"one place needs {slots} portions of up to {slot[0]} bytes, and the device keeps {memory} bytes")
-        total.update(portions=int(size.max()), slot=slot[0], slots=slots, needs=[int(max((size[np.unique(part[r])].sum() for r in read[k:: len(views)]), default=0)) for k in range(len(views))])
+        if memory and slots * slot > memory:
+            raise ValueError(f"one place needs {slots} portions of up to {slot} bytes, and the device keeps {memory} bytes")
+        total.update(portions=int(size.max()), slot=slot, slots=slots, needs=[int(max((size[np.unique(part[r])].sum() for r in read[k:: len(views)]), default=0)) for k in range(len(views))])
         files = [b"".join(f + bytes(-len(f) % 4096) for f in files)]
     for between, some in (("", files), ("-lists", told if shown else [])):
         for k, data in enumerate(some):

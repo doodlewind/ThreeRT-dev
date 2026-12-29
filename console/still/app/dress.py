@@ -7,7 +7,7 @@ the GPU does the rest. materials.ts draws them.
     python console/still/app/dress.py pack <share> <app.json> <layouts.json> <out> [bytes of a portion] [what look found]
         also writes the files of the script (player.ts), sky.bin, and <name>.raw for each map: its size, the count of its levels and
         their texels, four bytes each; and what moves, if there is anything (bodies.py)
-    python console/still/app/dress.py views <share> <app.json> <views.json> <radians> <half the width at a metre> <height> <triangles> [in the mirror [and with ground that mirrors]]
+    python console/still/app/dress.py views <share> <app.json> <views.json> <radians> <half the width at a metre> <height> <triangles> [in the mirror [and with ground that mirrors]] [behind=share]
 
 A console with a packer of its own takes `Baked` from here (console/ps3/tools/title.py), and one with maps of its own `cook`
 (console/vita/tools/still.py).
@@ -39,10 +39,12 @@ class Baked(share.Dress):
     def __init__(self, plan, app):
         self.plan, self.app, channels = plan, app, plan["channels"]
         self.means = {}
+        # Whether the console has programs for the relief of maps, and then what those have to know of a surface.
+        self.reliefs, self.lies = False, {}
         # The moments that a vertex knows its look at, or the lights that it has a share of.
         self.moments, self.lights = app.get("moments", []), app.get("lights", [])
         self.worth = self.priced(channels)
-        self.up = np.array(app["inside"]).reshape(4, 4).T[:3, 1]
+        self.up, self.south = np.array(app["inside"]).reshape(4, 4).T[:3, 1:3].T
         self.sky = [i for i, c in enumerate(channels) if c["kind"] == "sky"]
         # Channels by the light they are a share of, straight and sent on by something else, and the most of each that there is.
         self.of = {of: [i for i, c in enumerate(channels) if (lights.value(plan, app, c), lights.sun(c)) == of] for of in ((l["of"], l.get("sun")) for l in self.lights)}
@@ -141,7 +143,8 @@ class Baked(share.Dress):
         if surface["key"] in self.app.get("waters", []):
             return "water"
         if surface["key"] in self.app["maps"]:
-            return "mappedwet" if wet else "mapped"
+            carved = self.reliefs and self.app["maps"][surface["key"]].get("relief")
+            return ("carvedwet" if wet else "carved") if carved else "mappedwet" if wet else "mapped"
         if wet:
             return "wet"
         return "gloss" if surface["look"]["roughness"] < FLAT else "plain"
@@ -150,7 +153,34 @@ class Baked(share.Dress):
         if not self.solid(surface):
             return None
         program = self.program(surface)
-        return f"{program}:{self.app['maps'][surface['key']]['name']}" if program.startswith("mapped") else program
+        return f"{program}:{self.app['maps'][surface['key']]['name']}" if program.startswith(MAPPED) else program
+
+    def corners(self, surface, v, t):
+        """Where a map has a relief, each corner is told which way that lies: how far `u` is turned from what is level there, and
+        whether `v` goes the other way round. Its ground has that once, from the south, for what soaks has no byte to spare."""
+        if not self.program(surface).startswith("carved") or not len(t):
+            return v, t
+        p, uv, n = v["position"][t], v["uv"][t], v["normal"]
+        (a, b), ((c, d), (e, f)) = (p[:, k] - p[:, 0] for k in (1, 2)), ((uv[:, k] - uv[:, 0]).T for k in (1, 2))
+        # What is large counts for more, however often it has the map.
+        side = np.sign(c * f - d * e)[:, None]
+        ways = [np.zeros_like(n) for _ in range(2)]
+        for way, own in zip(ways, ((a * f[:, None] - b * d[:, None]) * side, (b * c[:, None] - a * e[:, None]) * side)):
+            own = own * (np.linalg.norm(np.cross(a, b), axis=1) / np.linalg.norm(own, axis=1).clip(1e-12))[:, None]
+            for k in range(3):
+                np.add.at(way, t[:, k], own)
+        ground = self.wets(surface) > 0
+        level = np.cross(self.south if ground else self.up, n)
+        turned = np.arctan2((ways[0] * np.cross(n, level)).sum(1), (ways[0] * level).sum(1))
+        other = (np.cross(n, ways[0]) * ways[1]).sum(1) < 0
+        depth = self.app["maps"][surface["key"]]["relief"]["depth"]
+        if ground:
+            much = np.linalg.norm(ways[0], axis=1)
+            self.lies[surface["first"]] = depth, np.arctan2(np.sin(turned) @ much, np.cos(turned) @ much), -1 if other @ much > much.sum() / 2 else 1, 0
+        else:
+            self.lies[surface["first"]] = depth, 0, 0, 0
+            v = {**v, "turned": (np.rint(turned / (2 * np.pi) * TURNS).astype(int) % TURNS + TURNS * other) / 255}
+        return v, t
 
     def columns(self, surface, v, lamps=()):
         look, metal = surface["look"], surface["look"]["metalness"]
@@ -165,7 +195,7 @@ class Baked(share.Dress):
         dull = 1 - metal + 0.42 * metal
         if self.lights:
             tint, shares, much = self.shared(surface, v, own * dull)
-            out = {"tint": np.column_stack([tint, takes if soaks else open_]), **split(shares)}
+            out = {"tint": np.column_stack([tint, takes if soaks else v.get("turned", open_)]), **split(shares)}
         for k, now in enumerate(self.moments):
             light = self.lit(k, v["light"])
             seen = own * light * dull + self.sent(surface, v["color"]) * now["glow"][surface["key"]]
@@ -176,7 +206,7 @@ class Baked(share.Dress):
             out[f"moment{k}"] = np.column_stack([self.film(seen * now["exposure"]), wet])
         # For panes, and for a console that has the sun in every pixel: that needs to know what of a share is the surface's.
         out["facing"] = np.column_stack([v["normal"] * 0.5 + 0.5, much])
-        if program.startswith("mapped"):
+        if program.startswith(MAPPED):
             # A map repeats, so a block may count from any of its corners.
             uv = v["uv"] - np.rint((v["uv"].min(0) + v["uv"].max(0)) / 2)
             # One that has it more often than there are steps for is so large that nobody sees more than its mean.
@@ -200,6 +230,10 @@ def smooth(low, high, x):
 
 # What goes over a surface many metres wide, or is taken as a slope: the blocks of a compressed picture would show.
 SMOOTH = {"pools", "clouds"}
+# Programs with a picture on the surface. Those that are `carved` have its relief too.
+MAPPED = ("mapped", "carved")
+# Steps of a turn, in half a byte's worth: the other half goes round the other way.
+TURNS = 128
 # With the count of levels in the file of such a picture.
 PLAIN = 1 << 16
 
@@ -225,7 +259,10 @@ def pictures(app, materials, size=MAP):
     the sky samples, under `sky`."""
     of, programs = {given["name"]: key for key, given in app["maps"].items()}, {m.partition(":")[0] for m in materials}
     out = {name: picture(app, of[name], size) for name in sorted({m.partition(":")[2] for m in materials} - {""})}
-    if programs & {"wet", "mappedwet", "water"}:
+    for key, given in app["maps"].items():
+        if any(m.startswith("carved") and m.endswith(":" + given["name"]) for m in materials):
+            out["relief:" + given["name"]] = relief(given, size // 2)
+    if programs & {"wet", "mappedwet", "carvedwet", "water"}:
         out["pools"] = pools(MAP)
     if "sky" in programs and "clouds" in app:
         out["clouds"] = clouds(app)
@@ -248,6 +285,14 @@ def texels(app, key, size):
     light = np.where(s <= 0.04045, s / 12.92, ((s + 0.055) / 1.055) ** 2.4) * given["scale"]
     # That is the lowest row of a picture, or with three's `flipY` off the highest.
     return light[:: -1 if given.get("flipY", True) else 1]
+
+
+def relief(given, size):
+    """The normal map of a surface as its program takes it, in bytes. Its rows go as those of `texels`."""
+    from PIL import Image
+
+    n = np.asarray(Image.open(given["relief"]["file"]).convert("RGB").resize((size, size), Image.Resampling.LANCZOS), "u1")
+    return n[:: -1 if given.get("flipY", True) else 1]
 
 
 def mean(some):
@@ -338,7 +383,7 @@ def light(baked, scene, order):
     sky, lamps, inverse = app["values"]["sky"], app["values"]["lamps"], lambda of: 1 / lights.lamp(app, of).max()
     switches = [(of, inverse(of)) for of in (lights.group(app, name) for name in app.get("switches", []))]
     head = [len(now), len(sky), len(lamps), len(plan["suns"]), len(baked.lights), len(air), len(switches), app["band"], app["light"].get("squared", False), np.log2(np.e) / app.get("reach", 1), app["light"].get("sun", {}).get("glare", 1)]
-    known = lambda of, sun, colour: [of, -1 if sun is None else sun, *colour]
+    known, glow = lambda of, sun, colour: [of, -1 if sun is None else sun, *colour], app.get("glows", {})
     if now:
         # What it is worth has the opening of the eye in it already.
         values = [[*(np.array([*(m["sky"][s] for s in sky), *(m["lamps"][l] for l in lamps), m["sun"]]) * m["exposure"]).ravel(), *(v for name in ("haze", "zenith", "horizon") for v in m[name]), m["wetness"], m["rain"]] for m in now]
@@ -347,7 +392,7 @@ def light(baked, scene, order):
         like = app.get("adapts")
         more = [[known(of, sun, [full] * 3) for (of, sun), full in zip(baked.of, baked.full)], np.column_stack([bright(app), app["ends"]]),
                 [*np.log2([like["middleGrey"], like["minimum"], like["maximum"]]), like["brighten"], like["dim"]] if like else [0] * 5]
-    return bodies.numbers(order, head, [[s["at"], *s["towards"]] for s in plan["suns"]], [known(*a) for a in air], switches, *more)
+    return bodies.numbers(order, head, [[s["at"], *s["towards"]] for s in plan["suns"]], [known(*a) for a in air], switches, [glow.get(name, 0) for name in ("strength", "radius", "threshold")], *more)
 
 
 def route(app, scene, order):
@@ -411,7 +456,9 @@ if __name__ == "__main__":
     scene, app = share.Scene(name), json.loads(Path(declared).read_text())
     baked = Baked(scene.plan, app)
     if task == "views":
-        out, radians, *numbers = rest
+        # For a GPU that shades what turns out to be behind something: which triangles show less than that share (look/).
+        behind = [float(a.partition("=")[2]) for a in rest if a.startswith("behind=")]
+        out, radians, *numbers = (a for a in rest if "=" not in a)
         without = [i for i, s in enumerate(scene.plan["surfaces"]) if baked.material(s) is None]
         dry = {i for i, s in enumerate(scene.plan["surfaces"]) if baked.program(s) == "water"}
         views = [{"name": "all", "budget": int(numbers[2]), "without": sorted({*without, *dry})}]
@@ -422,7 +469,7 @@ if __name__ == "__main__":
             most, mirror, view = map(int, [*numbers[2:], *[int(numbers[2]) // 6, int(numbers[2]) * 2 // 3][len(numbers) - 3:]])
             views += [{"name": "wet", "budget": view, "without": without},
                       {"name": "mirror", "budget": mirror, "without": sorted({*without, *wet}), "mirror": True, "radians": COARSER * float(radians)}]
-        Path(out).write_text(json.dumps({"radians": float(radians), "tan": [float(v) for v in numbers[:2]], "views": views}))
+        Path(out).write_text(json.dumps({"radians": float(radians), "tan": [float(v) for v in numbers[:2]], **({"behind": behind[0]} if behind else {}), "views": views}))
     elif task == "pack":
         layout, out, *more = rest
         portion, shown = int(more[0]) if more else None, share.Shown(more[1], scene) if more[1:] else None

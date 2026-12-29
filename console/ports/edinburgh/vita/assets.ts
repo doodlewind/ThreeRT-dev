@@ -35,7 +35,7 @@ export function assets() {
   for (let n = still.readUInt32LE(8); n > 0; n--) at += 8 + ((still.readUInt32LE(at) + 3) & ~3)
   // All of it is in memory here, not portions of it.
   const [portions, parts] = [still.readUInt32LE(at), still.readUInt32LE(at + 4)]
-  if (still.toString('ascii', 0, 4) !== 'STL4' || portions || parts < 1 || parts > 16) throw Error('Bad header in edrt-still.bin')
+  if (still.toString('ascii', 0, 4) !== 'STL5' || portions || parts < 1 || parts > 16) throw Error('Bad header in edrt-still.bin')
   files.push('edrt-still.bin')
   for (let i = 0; i < parts; i++) files.push('edrt-still' + i + '.bin')
   for (let i = 0; existsSync(join(out, 'edrt-still-lists' + i + '.bin')); i++) files.push('edrt-still-lists' + i + '.bin')

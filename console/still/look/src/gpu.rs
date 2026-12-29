@@ -7,7 +7,7 @@ const FACES: usize = 6;
 /// Bytes from one eye's numbers to the next.
 const STEP: usize = 256;
 /// Forward and up on the faces of the cube around an eye.
-const AXES: [(Vec3, Vec3); FACES] =
+pub const AXES: [(Vec3, Vec3); FACES] =
     [([1., 0., 0.], [0., 0., 1.]), ([0., 1., 0.], [0., 0., 1.]), ([-1., 0., 0.], [0., 0., 1.]), ([0., -1., 0.], [0., 0., 1.]), ([0., 0., 1.], [1., 0., 0.]), ([0., 0., -1.], [1., 0., 0.])];
 
 /// Items next to each other, and the box around them.

@@ -18,6 +18,8 @@ NONE = 0xFFFFFFFF
 KINDS = {"f32": "<f4", "u32": "<u4", "i32": "<i4", "u16": "<u2", "i16": "<i2", "u8": "u1"}
 UNIT = 2.0 ** -11                   # metres a step of a place where 64 of them suffice, twice as much for twice as far
 CELL = 4.0                          # runs this close share their vertices
+REACH = 60000                       # steps from one side of a block to the other
+ROUND = 16                          # an error is at least so many of them
 
 
 class Limits(NamedTuple):
@@ -67,6 +69,8 @@ class Shown(Scene):
         self.views = [v["name"] for v in self.plan["views"]]
         self.starts, self.runs, self.bits = (self.array(self.plan[k]) for k in ("starts", "runs", "bits"))
         self.at = np.concatenate([[0], np.cumsum(self.bytes[self.runs])])
+        # Of the triangles that show, those of which most is behind others. And for each run how much of what one sees that is.
+        self.behind, self.saves = (self.array(self.plan[k]) if k in self.plan else None for k in ("behind", "saves"))
 
     @staticmethod
     def items(scene, s):
@@ -78,12 +82,17 @@ class Shown(Scene):
         return len(self.starts) - 1
 
     def list(self, n):
-        """The runs of one place and view, and the bytes of all of them in a row."""
+        """The runs of one place and view, the bytes of all of them in a row, and where those go among the bytes of all runs."""
         a, b = self.starts[n], self.starts[n + 1]
         runs, bits = self.runs[a:b], self.bits[self.at[a]: self.at[b]]
         size = self.bytes[runs]
         into = np.repeat(self.first[runs] // 8 - (np.cumsum(size) - size), size) + np.arange(len(bits))
         return runs, bits, into
+
+    def hidden(self, n):
+        """Of the bytes of a list, those that say what is behind others, and what each run saves."""
+        a, b = self.starts[n], self.starts[n + 1]
+        return self.behind[self.at[a]: self.at[b]], self.saves[a:b]
 
     def used(self):
         """Whether each triangle shows from anywhere."""
@@ -173,7 +182,7 @@ def blocks(runs, places, limits):
         now, have, heap, touched, one = [], 0, [], [], around[at]
         lo, hi = low[one], high[one]
         fits = lambda r: (have + size[r] - shared[r] <= limits.vertices
-                          and (np.maximum(hi, high[r]) - np.minimum(lo, low[r])).max() <= max(60000 * UNIT, wide[r]))
+                          and (np.maximum(hi, high[r]) - np.minimum(lo, low[r])).max() <= max(REACH * UNIT, wide[r]))
         while one is not None:
             left[one] = False
             now.append(one)
@@ -280,13 +289,18 @@ def gather(scene, dress, limits):
     return surfaces, jobs, np.concatenate(groups), np.concatenate(links)
 
 
-def places(p):
+def places(p, error=0):
     """Positions of a block as whole numbers, their step and where they count from. Neighbouring blocks round to the same
-    places, so no gap opens between them."""
+    places, so no gap opens between them. What is off by `error` metres at least, and so only seen from afar, may have larger
+    steps, and a block of it reaches farther."""
     lo, hi = p.min(0), p.max(0)
-    unit = UNIT * 2.0 ** max(0, np.ceil(np.log2(max((hi - lo).max(), 1e-3) / (65000 * UNIT))))
-    origin = np.rint((lo + hi) / 2 / (64 * unit)) * 64 * unit
+    unit = UNIT * 2.0 ** max(0, np.floor(np.log2(max(error, 1e-6) / (ROUND * UNIT))), np.ceil(np.log2(max((hi - lo).max(), 1e-3) / (65000 * UNIT))))
+    origin = middle(lo, hi, unit)
     return np.rint((p - origin) / unit).astype("i4"), unit, origin
+
+
+def middle(lo, hi, unit):
+    return np.rint((lo + hi) / 2 / (64 * unit)) * 64 * unit
 
 
 def solid(q, t):

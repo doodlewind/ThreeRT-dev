@@ -48,11 +48,11 @@ pub use words::{corners, letters, FLAT, LETTER, WORDS};
 
 pub type Vec3 = [f32; 3];
 
-const MAGIC: [u8; 4] = *b"STL4";
+const MAGIC: [u8; 4] = *b"STL5";
 /// No group.
 const NONE: u32 = u32::MAX;
-/// A run of which something right over it hides so much, of 255, is `buried`.
-const BURIED: u8 = 192;
+/// With the number of a run in a list: these triangles are mostly behind others from there.
+const BEHIND: u32 = 1 << 31;
 
 /// Vertices with one origin, and the indices that count from their first.
 #[derive(Clone, Debug)]
@@ -81,7 +81,6 @@ struct Run {
     count: u32,
     center: Vec3,
     half: Vec3,
-    under: u8,
     /// Of its triangles, so many can show from somewhere: the first ones.
     shown: u32,
 }
@@ -172,9 +171,9 @@ pub struct Draw {
     pub count: u32,
     /// Square of the distance to the nearest of it.
     pub near: f32,
-    /// Something right over it hides the most of it. A GPU that shades what it
-    /// does not show had better draw these last.
-    pub buried: bool,
+    /// Others hide the most of it. A GPU that shades what it does not show had
+    /// better draw these last. Only lists know that.
+    pub behind: bool,
 }
 #[derive(Default)]
 pub struct Choice {
@@ -226,7 +225,7 @@ impl Still {
         for _ in 0..count {
             let [made, into, block, first, many] = [r.word()?, r.word()?, r.word()?, r.word()?, r.word()?];
             let material = blocks.get(block as usize).ok_or("a run in no block")?.material;
-            runs.push(Run { made, into, block, material, first, count: many, center: r.vec3()?, half: r.vec3()?, under: r.word()? as u8, shown: r.word()? });
+            runs.push(Run { made, into, block, material, first, count: many, center: r.vec3()?, half: r.vec3()?, shown: r.word()? });
         }
         let count = r.list(28, 0)?;
         let mut groups = Vec::with_capacity(count);
@@ -275,7 +274,7 @@ impl Still {
             && self.table.iter().all(|&n| n as usize * words <= self.seen.len())
             && self.runs.iter().all(|r| r.shown <= r.count / 3)
             && (self.entries.is_empty() || self.entries.len() * words == self.seen.len() * self.views.len())
-            && self.entries.iter().all(|e| e.runs as usize <= self.runs.len() && e.runs <= e.bytes / 4 && e.at.checked_add(e.bytes).is_some())
+            && self.entries.iter().all(|e| e.runs as usize <= 2 * self.runs.len() && e.runs <= e.bytes / 4 && e.at.checked_add(e.bytes).is_some())
     }
     /// Whether all indices of a file stay inside their blocks. For a loader that
     /// does not trust its card.
@@ -433,7 +432,7 @@ impl Still {
                 continue;
             }
             let r = &self.runs[n as usize];
-            out.add(r, r.first, r.count, near);
+            out.add(r, r.first, r.count, near, false);
         }
         out.found = found;
     }
@@ -455,15 +454,14 @@ impl Run {
 }
 impl Choice {
     /// Draws next to each other are one.
-    fn add(&mut self, r: &Run, first: u32, count: u32, near: f32) {
-        let buried = r.under >= BURIED;
+    fn add(&mut self, r: &Run, first: u32, count: u32, near: f32, behind: bool) {
         self.triangles += count / 3;
         match self.draws.last_mut() {
-            Some(d) if d.block == r.block && d.first + d.count == first && d.buried == buried => {
+            Some(d) if d.block == r.block && d.first + d.count == first && d.behind == behind => {
                 d.count += count;
                 d.near = d.near.min(near);
             }
-            _ => self.draws.push(Draw { block: r.block, first, count, near, buried }),
+            _ => self.draws.push(Draw { block: r.block, first, count, near, behind }),
         }
     }
 }

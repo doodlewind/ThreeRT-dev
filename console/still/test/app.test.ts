@@ -137,7 +137,7 @@ function scene(weather = [0, 0, 0, 0, 0, 0], high = (_x: number, _z: number) => 
     "place.bin": Float32Array.from([2, -2, -2, wide, deep, -100, 0.01, ...[0, 1, 2, 3].flatMap((c) => made.inside.slice(4 * c, 4 * c + 3))]),
     "ground.bin": Uint16Array.from(ground, (h) => (h === NOWHERE ? 0 : 3 + 2 * Math.round((h + 100) / 0.01))),
     "light.bin": Float32Array.from([
-      n, 1, 1, plan.suns.length, 0, 1, 0, made.band, 0, Math.log2(Math.E) / made.reach, 1, ...plan.suns.flatMap(({ at, towards }) => [at, ...towards]), 0, -1, 1, 1, 1,
+      n, 1, 1, plan.suns.length, 0, 1, 0, made.band, 0, Math.log2(Math.E) / made.reach, 1, ...plan.suns.flatMap(({ at, towards }) => [at, ...towards]), 0, -1, 1, 1, 1, 0, 0, 0,
       ...now.map((m) => m.at), ...now.flatMap((m, i) => [1, 1, 1, ...m.lamps.street!, 3, 2, 1, ...m.haze, ...m.zenith, ...m.horizon, weather[i]!, weather[n + i]!]),
     ]),
     "route.bin": Float32Array.from([made.route.length, made.step, made.speed, made.ahead, made.lift, made.fov, ...made.hours, now[0]!.at, now.at(-1)!.at, movers.length / 7, ...made.route.flat(), ...movers, ...lines]),
@@ -383,7 +383,7 @@ test("a body goes from one way to move into another, and carries something in it
 });
 test("the eye gets used to how bright a picture is, however late the glance at it comes", async () => {
   // A wall of one light fills the picture. The mean is to be 0.1, with a gain from 0.75 to 3.
-  const files = { ...scene(), "light.bin": Float32Array.from([0, 1, 0, 1, 1, 1, 0, 3, 1, 0, 1, 8, 0, 1, 0, 0, -1, 1, 1, 1, 0, -1, 1, 1, 1, 1, 0.5, 6, ...[0.1, 0.75, 3].map(Math.log2), 0.4, 0.16]), "cast.bin": Float32Array.from([0, 1, 0, 0, 0, 0, -1, 1, 1, 0, 1]) };
+  const files = { ...scene(), "light.bin": Float32Array.from([0, 1, 0, 1, 1, 1, 0, 3, 1, 0, 1, 8, 0, 1, 0, 0, -1, 1, 1, 1, 0.02, 0.4, 0.5, 0, -1, 1, 1, 1, 1, 0.5, 6, ...[0.1, 0.75, 3].map(Math.log2), 0.4, 0.16]), "cast.bin": Float32Array.from([0, 1, 0, 0, 0, 0, -1, 1, 1, 0, 1]) };
   const white = { r: 1, g: 1, b: 1 }, light: Light = { exposure: 2, towards: { x: 0, y: 1, z: 0 }, sun: white, sky: [white], lamps: [], haze: white, reach: 50, wetness: 0, rain: 0 };
   for (const late of [1, 2, 4]) {
     const picture: Picture = { eye: { x: 2, y: 3, z: 4 }, yaw: 0, pitch: 0, fov: 60, at: 11, light, shown: [] }, shown: { number: number; grey: number }[] = [];
@@ -415,6 +415,9 @@ test("the eye gets used to how bright a picture is, however late the glance at i
     picture.eye = { x: 9, y: 3, z: 4 };
     about(look(0.05, late + 1), 2, "at another place at once");
     about(look(0.1, late + 1, 0), 1, "and in a picture that stands");
+    // Light that is half of what white is counts as bright, times what the eye makes of it. A renderer has it on the display.
+    const [strong, , from, steep] = (sent.get(1) as Float32Array).slice(32), white = filmed([0, 0, 0].fill(0.5 * light.exposure) as [number, number, number])[1];
+    assert.ok(Math.abs(strong! - 0.048) < 1e-6 && Math.abs(from! - white) < 0.05 && Math.abs(steep! * (1 - from!) - 1) < 1e-4, `${[strong, from, steep, white]}`);
     // Their numbers begin again.
     about(look(0.05, 4200), 2, "for hours");
   }
@@ -424,7 +427,7 @@ test("a game says what its lights are worth", async () => {
   // the second lamps, the sun at both places, and what always shines: five lights. The air has the sky and the first lamps.
   const sun = [[8, 1, 0, 0], [20, 0, 0, 1]], lights = [[0, -1, 2], [2, -1, 3], [3, 0, 1], [3, 1, 1], [4, -1, 5]], airs = [[0, -1, 1, 1, 1], [1, -1, 1, 0.5, 0]];
   const files = {
-    ...scene(), "light.bin": Float32Array.from([0, 1, 2, 2, lights.length, airs.length, 1, 3, 1, 0, 2, ...sun.flat(), ...airs.flat(), 1, 1 / 4, ...lights.flatMap(([of, at, full]) => [of!, at!, full!, full!, full!]), 8, 0.5, 6]),
+    ...scene(), "light.bin": Float32Array.from([0, 1, 2, 2, lights.length, airs.length, 1, 3, 1, 0, 2, ...sun.flat(), ...airs.flat(), 1, 1 / 4, 0, 0, 0, ...lights.flatMap(([of, at, full]) => [of!, at!, full!, full!, full!]), 8, 0.5, 6]),
     // In the air half of the sky from above, and a tenth of what the lamps can send there, which is 10, from +x.
     "cast.bin": Float32Array.from([1, 20, 0, 0, 1, 1, -1, 1, 1, 0, 1, 10, 0, 1, 1, 0, 0, 1, 0]), "models.bin": new TextEncoder().encode("0\0\0"),
     "air.bin": Uint8Array.from([0, 0.1, 0, 0, 0.5, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0.5].map(root)),
@@ -473,7 +476,7 @@ test("a game in an engine of its own shows what it shows in the player", async (
   };
   const sun = [[8, 1, 0, 0], [20, 0, 0, 1]], lights = [[0, -1, 2], [2, -1, 3], [3, 0, 1], [3, 1, 1], [4, -1, 5]], airs = [[0, -1, 1, 1, 1], [1, -1, 1, 0.5, 0]];
   const files = {
-    ...scene(), "light.bin": Float32Array.from([0, 1, 2, 2, lights.length, airs.length, 1, 3, 1, 0, 2, ...sun.flat(), ...airs.flat(), 1, 1 / 4, ...lights.flatMap(([of, at, full]) => [of!, at!, full!, full!, full!]), 8, 0.5, 6]),
+    ...scene(), "light.bin": Float32Array.from([0, 1, 2, 2, lights.length, airs.length, 1, 3, 1, 0, 2, ...sun.flat(), ...airs.flat(), 1, 1 / 4, 0, 0, 0, ...lights.flatMap(([of, at, full]) => [of!, at!, full!, full!, full!]), 8, 0.5, 6]),
     "cast.bin": Float32Array.from([1, 20, 0, 0, 1, 1, -1, 1, 1, 0, 1, 10, 0, 1, 1, 0, 0, 1, 0]), "models.bin": new TextEncoder().encode("0\0\0"), "air.bin": Uint8Array.from([0, 0.1, 0, 0, 0.5, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0.5].map(root)),
   };
   const whole = await walk(files, game), levels = [0, 0], engine = await walk(files, game, (channel, into) => { if (channel !== 9) return 0; into.set(levels); return into.byteLength; }, true), row = () => engine.sent.get(8)!;

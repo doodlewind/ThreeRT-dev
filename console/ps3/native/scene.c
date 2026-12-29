@@ -75,7 +75,9 @@ static gpu_param *app_param[SCENE_MOST_PARAMS];
 static int app_rows[SCENE_MOST_PARAMS], app_params;
 static u32 model_ids[SCENE_MOST_MODELS];
 // For finding what the GPU trips over: which passes run, and which parts.
-static float tune_passes = 63, tune_scale, tune_detail = 1, tune_still = 1, tune_trim = 1, tune_rays = 1;
+static float tune_passes = 63, tune_scale, tune_detail = 1, tune_trim = 1, tune_rays = 1;
+// Of a prepared scene: two pixels of error in a picture this fine look the same on a television as one, for a quarter less to do.
+static float tune_still = 0.5f, tune_relief = PACK_RELIEF;
 static u32 wide = WIDTH, high = HEIGHT;           // of this frame
 static float fine = 1;                            // how much of the packed detail so many lines show
 
@@ -343,6 +345,7 @@ bool scene_open(const char *directory) {
   host_tune_add("rays", &tune_rays);
   host_tune_add("detail", &tune_detail);
   host_tune_add("still", &tune_still);   // of a prepared scene alone
+  host_tune_add("relief", &tune_relief);
   camera_list.d = malloc(MOST_DRAWS * sizeof(draw));
   mirror_list.d = malloc(MOST_DRAWS * sizeof(draw));
   near_list.d = malloc(MOST_DRAWS * sizeof(draw));
@@ -578,7 +581,7 @@ static float sun_order(const float *at) {
 // From a place as seen from the eye into the picture of the sun's depths: `cast0` to `cast4` of a program (threert-vc4's
 // compiler/src/cg.ts, `compileRsx`). Of a node the first three are along its own axes.
 static float cast_row[5][4];
-// Which groups are good enough for a view: their error is under a pixel there.
+// Which groups are good enough for a view: their error is under two pixels there (`tune_still`).
 static void decide(const camera *c) {
   vector float eye[3] = { splat(c->eye[0]), splat(c->eye[1]), splat(c->eye[2]) }, scale = splat(c->scale * tune_still), zero = splat(0);
   for (u32 i = 0; i < group_count; i++) {
@@ -608,11 +611,17 @@ static bool near_shadow(const pack_part *p) {
     if (fabsf(spots[i].at[0] - at[0]) < reach[0] + spots[i].far && fabsf(spots[i].at[1] - at[1]) < reach[1] + spots[i].far) return true;
   return false;
 }
+// Whether all of a part is on the far side of the plane that the picture is mirrored in: there one looks under the ground.
+static bool under_plane(const pack_part *p) {
+  const float *n = view.plane;
+  return dot3(n, p->center) + n[3] + fabsf(n[0]) * p->half[0] + fabsf(n[1]) * p->half[1] + fabsf(n[2]) * p->half[2] < 0;
+}
 static void gather_world(list *l, const camera *c, const u8 *bits, bool sun) {
+  const bool upside = l == &mirror_list;
   const pack_model *m = &models[0];
   const u32 *good = (const u32 *)coarse;
   // The eye's own picture has other programs under shadows from above, and where the sun's have ended (`e_cast`).
-  const int near = l != &camera_list ? 0 : mirrored ? PACK_NEAR : PACK_NEAR_DRY, beyond = l != &camera_list ? 0 : mirrored ? PACK_BEYOND : PACK_BEYOND_DRY;
+  const int near = l != &camera_list ? 0 : mirrored ? PACK_NEAR : PACK_NEAR_DRY, beyond = l != &camera_list ? 0 : mirrored ? PACK_BEYOND : PACK_BEYOND_DRY, flat = l != &camera_list ? 0 : mirrored ? PACK_FLAT : PACK_FLAT_DRY;
   const float ends = view.shadows > 0 ? view.shadow_far * 1.3f : 0;
   if (group_count && !sun) decide(c);
   for (u32 i = 0; i < m->count; i++) {
@@ -624,6 +633,8 @@ static void gather_world(list *l, const camera *c, const u8 *bits, bool sun) {
     u32 flags = materials[p->material].flags;
     if (sun ? flags & (PACK_NO_SHADOW | PACK_BLEND | PACK_ADD) : !linked[p->material].v[PACK_FORWARD]) continue;
     if (flags & PACK_WET && !mirrored) continue;
+    // Ground that mirrors is not in the mirror.
+    if (upside && (!linked[p->material].v[PACK_MIRROR] || under_plane(p))) continue;
     if (!inside(c, p->center, p->half)) continue;
     float d = part_distance(c, p->center, p);
     int level = level_at(d / c->scale);
@@ -634,6 +645,7 @@ static void gather_world(list *l, const camera *c, const u8 *bits, bool sun) {
     // All of a material's together: a change of programs puts the whole vertex program into the list.
     if (made && near && linked[p->material].v[near] && near_shadow(p)) { made->takes = (u8)near; made->key |= 3u << 18; }
     else if (made && beyond && d >= ends && linked[p->material].v[beyond]) { made->takes = (u8)beyond; made->key |= 2u << 18; }
+    else if (made && flat && d >= tune_relief && linked[p->material].v[flat]) { made->takes = (u8)flat; made->key |= 1u << 18; }
   }
 }
 static void gather_nodes(list *l, const camera *c, u32 hidden, bool sun) {
@@ -732,8 +744,8 @@ static u32 *emit_streams(u32 *p, const pack_layout *l, u32 mask, const stream *s
   for (u32 i = 0; i < l->count; i++) {
     const pack_attribute *a = &l->attribute[i];
     if (!(mask >> a->index & 1)) continue;
-    if (a->key) p = gpu_emit_attribute(p, a->index, s->rest + part->poses + (u32)pose->frame[a->key - 1] * part->pose + a->offset, GCM_LOCATION_RSX);
-    else if (!s->places) p = gpu_emit_attribute(p, a->index, s->rest + a->offset, GCM_LOCATION_RSX);
+    if (a->key) p = gpu_emit_attribute(p, a->index, s->rest + part->poses + (u32)pose->frame[a->key - 1] * part->pose + a->offset, s->where);
+    else if (!s->places) p = gpu_emit_attribute(p, a->index, s->rest + a->offset, s->where);
     else if (a->offset < STREAM_PLACE) p = gpu_emit_attribute(p, a->index, s->place + a->offset, GCM_LOCATION_CELL);
     else p = gpu_emit_attribute(p, a->index, s->rest + a->offset - STREAM_PLACE, GCM_LOCATION_RSX);
   }

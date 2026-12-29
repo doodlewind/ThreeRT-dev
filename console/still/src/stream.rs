@@ -2,7 +2,7 @@
 //! portions then. A thread reads the lists of the places the renderer asks for,
 //! and those portions of vertices that they need. What nobody needs any more
 //! makes room.
-use crate::{Key, List, Still};
+use crate::{Key, List, Still, BEHIND};
 use std::{
     collections::HashMap,
     io::{self, Read, Seek, SeekFrom},
@@ -164,7 +164,7 @@ impl<M: Memory, F: Source> Loader<M, F> {
             let mut bytes = Vec::new();
             load(self.lists.get_mut(entry.file as usize).ok_or("a file of lists is missing")?, entry.at as u64, entry.bytes as usize, &mut bytes)?;
             for n in bytes[..entry.runs as usize * 4].chunks_exact(4) {
-                let run = still.runs.get(u32::from_le_bytes(n.try_into().unwrap()) as usize).ok_or("a list with a run that is not there")?;
+                let run = still.runs.get((u32::from_le_bytes(n.try_into().unwrap()) & !BEHIND) as usize).ok_or("a list with a run that is not there")?;
                 let part = still.blocks[run.block as usize].part;
                 if held.contains_key(&part) {
                     continue;

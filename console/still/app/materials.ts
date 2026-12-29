@@ -20,8 +20,8 @@ const { attribute, cross, dot, max, mix, normalize, positionLocal, screenUV, tex
  *  `sun`: one sees it, as wide as so many radians, with a glare around it that fades as this power of the angle's cosine.
  *  `suns`: which of the shares are of the sun, at places of its path: the first and how many. `skies`: how many shares before all
  *  others are of parts of the sky. `local`: how much of what a part of the picture is brighter or darker than the `middle` the eye
- *  makes up for, and the most of that, in powers of two. */
-export type Lit = ({ moments: number } | { shares: number; skies?: number; suns?: readonly [first: number, count: number] }) & { squared?: boolean; clouds?: number; sun?: { across: number; glare: number }; local?: { strength: number; shadows: number; highlights: number; middle: number } };
+ *  makes up for, and the most of that, in powers of two. `relief`: some maps have that. */
+export type Lit = ({ moments: number } | { shares: number; skies?: number; suns?: readonly [first: number, count: number] }) & { squared?: boolean; clouds?: number; sun?: { across: number; glare: number }; local?: { strength: number; shadows: number; highlights: number; middle: number }; relief?: boolean };
 /** Moments that a vertex can hold: a uniform has a weight for each. And lights: four to a word, and two beside its place. */
 export const MOST = 4, LIGHTS = 10;
 /** How many lights each of its attributes `share0`, `share1`... has. */
@@ -32,6 +32,8 @@ export const DARKER = 0.4;
 export const REPEAT = 512;
 /** The most that a corner of a body sends out by itself, times the light of the picture's white: dress.py. */
 export const GLOW = 16;
+/** Steps of a turn that a corner's byte has for the way its map lies: twice, once for each side it is seen from. */
+export const TURNS = 128;
 /** What a map holds of the surface's own colour: half is all of it, and the rest goes by the display's curve. */
 export const FULL = 0.5;
 
@@ -43,7 +45,7 @@ const map = (name = "map") => Object.assign(new THREE.Texture(), { name });
 /** Whether this light can be worked out in every pixel where it is the sun's: a vertex has its shares of that apart from all others. */
 export const exact = (lit: Lit): lit is Extract<Lit, { shares: number }> => "shares" in lit && !!lit.suns?.[1];
 /** The vertices. All of them begin alike, so one renderer's buffers do for all materials. `fine`: with where they face. */
-export function layouts(lit: Lit, fine = false): Record<"plain" | "mapped" | "gloss" | "wet" | "mappedwet" | "water" | "sky", Layout> {
+export function layouts(lit: Lit, fine = false): Record<"plain" | "mapped" | "gloss" | "wet" | "mappedwet" | "water" | "sky" | "carved" | "carvedwet" | "carveddry", Layout> {
   const attributes: Layout["attributes"] = { position: { word: 0, format: "i16", size: 3 } };
   let word = 2;
   if ("shares" in lit) {
@@ -59,7 +61,7 @@ export function layouts(lit: Lit, fine = false): Record<"plain" | "mapped" | "gl
   const least: Layout = { words: word, attributes }, most: Layout = { words: word + 1, attributes: { ...attributes, uv: { word, format: "i16", size: 2 } } };
   const [plain, mapped] = fine && exact(lit) ? [facing(least), facing(most)] : [least, most];
   // What gets wet has the same vertices, so that it can be drawn as if it were dry.
-  return { plain, mapped, wet: plain, mappedwet: mapped, water: plain, sky: lit.clouds ? most : least, gloss: facing(least) };
+  return { plain, mapped, wet: plain, mappedwet: mapped, carved: mapped, carvedwet: mapped, carveddry: mapped, water: plain, sky: lit.clouds ? most : least, gloss: facing(least) };
 }
 
 /** Rain (bodies.py): which way it falls, half as wide as a streak is, and as a pixel is at a metre. */
@@ -257,11 +259,12 @@ const opened = (light: N, { local }: Lit): N => local ? brightness(light).mul(1 
 const squared = (texel: N): N => texel.mul(texel).mul(1 / FULL ** 2);
 /** Light in a pixel, before the film: `rest` is that of all but the sun, and `sun` that of the sun where nothing is before it, of which
  *  corners have `kept`. What bodies keep from the ground is of `rest` alone, as they are in the picture of depths too. */
-const daylight = (way: N, { rest, sun, kept, gain }: { rest: N; sun: N; kept: N; gain: N }, { marked, texel }: { marked?: boolean; texel?: N } = {}): { light: N; lit: N; gain: N } => {
+const daylight = (way: N, { rest, sun, kept, gain }: { rest: N; sun: N; kept: N; gain: N }, { marked, texel, leans, opens }: { marked?: boolean; texel?: N; leans?: N; opens?: N } = {}): { light: N; lit: N; gain: N } => {
   const vec4 = TSL.vec4 as N, some = varying(vec4(rest, kept), "rest").toVar(), all = varying(vec4(sun, beyond(way)), "sunny").toVar(), { lit: seen, more } = reached(way, gain), lit = mix(seen, some.w, all.w).toVar();
   let light = some.xyz;
   if (marked) { const much = left(way); light = light.mul(much.mul(much)); }
-  light = light.add(all.xyz.mul(lit));
+  if (opens) light = light.mul(opens);
+  light = light.add(all.xyz.mul(leans ? lit.mul(leans) : lit));
   if (texel) light = light.mul(squared(texel));
   return { light: light.toVar(), lit, gain: more };
 };
@@ -287,14 +290,29 @@ function sunlit(lit: Extract<Lit, { shares: number }>): Nodes[] {
   // What the corners have of the sun, that is seen from there and what the ground sends on of it, and what they would have in all of it.
   const baked = summed(parted(sizes, first, first + many), (k) => `sunny${k}`).mul((uniform(new THREE.Vector4()).setName("sunlight") as N).w).toVar(), facing: N = attribute("facing"), full = dot(facing.xyz.mul(2).sub(1), sunwards()).max(0).mul(facing.w.mul(facing.w)).toVar();
   const sent = max(baked.sub(full), baked.min(full.mul(0.15))).toVar(), kept = baked.sub(sent).div(full.max(0.004)).clamp(0, 1);
-  const light = (soaks: boolean) => {
+  const light = (soaks: boolean, up?: N) => {
     const own = tint.xyz.mul(tint.xyz).mul(soaks ? clear.mul(float(1).sub(wet.mul(DARKER))) : clear).toVar(), rest = own.mul(others.add(colour("sun").mul(sent))).toVar(), sun = own.mul(colour("sun")).mul(full).toVar();
-    const gain = opened(rest.add(sun.mul(kept)).add(veil), lit), beside: N = varying(TSL.vec4(veil.mul(gain), wet.mul(clear).mul(clear)), "haze").toVar();
+    const gain = opened(rest.add(sun.mul(kept)).add(veil), lit), beside: N = varying(TSL.vec4(veil.mul(gain), up ?? wet.mul(clear).mul(clear)), "haze").toVar();
     return { light: { rest: rest.mul(gain), sun: sun.mul(gain), kept, gain }, beside };
   };
+  /** What the packer says of a surface's relief (`corners` of dress.py): how deep it is, and how its picture is turned from what is
+   *  level there. Walls have that in their corners, as turns and for which side; ground once, from the south. This is how much of
+   *  the sun, over that on a flat one, comes from where the picture has its right and its up, and how much of the sky from there. */
+  const laid = (ground: boolean): { sun: N; up: N } => {
+    const part: N = uniform(new THREE.Vector4()).setName("part"), n = facing.xyz.mul(2).sub(1).toVar(), from: N = ground ? axes()[2]!.xyz.mul(POOL) : colour("up");
+    const falls = dot(n, sunwards()).toVar(), high = dot(n, from).toVar(), over = float(1.0004).sub(high.mul(high)).max(4e-4).inverseSqrt().toVar();
+    const along = dot(n, cross(sunwards(), from)).mul(over).toVar(), up = dot(sunwards(), from).sub(high.mul(falls)).mul(over).toVar();
+    const turned: N = ground ? part.y : tint.w.mul((255 / TURNS) * 2 * Math.PI), side: N = ground ? part.z : (TSL as N).select(tint.w.lessThan(0.5), 1, -1), c = turned.cos().toVar(), s = turned.sin().toVar();
+    return { sun: vec2(c.mul(along).add(s.mul(up)), c.mul(up).sub(s.mul(along)).mul(side)).mul(part.x.div(falls.max(0.08))), up: c.mul(side).mul(part.x).mul(float(1).sub(high.mul(high))).mul(over) };
+  };
+  const relief = (sun: N, up?: N): { texel: N; leans: N; opens?: N } => {
+    const at = varying(TSL.vec4(attribute("uv").mul(1 / REPEAT), sun), "at").toVar(), n = texture(map("relief"), at.xy).rg.mul(2).sub(1).toVar();
+    return { texel: texture(map(), at.xy).rgb.toVar(), leans: dot(n, at.zw).add(1).clamp(0, 3), opens: up && n.y.mul(up).add(1) };
+  };
   const texel = (): N => texture(map(), varying(attribute("uv").mul(1 / REPEAT), "at")).rgb.toVar();
-  const program = (name: string, layout: Layout, marked: boolean, water?: { all?: boolean }): Nodes => {
-    const { light: corner, beside } = light(!!water), { light: own, lit, gain } = daylight(way, corner, { marked, texel: layout === mapped ? texel() : undefined });
+  const program = (name: string, layout: Layout, marked: boolean, water?: { all?: boolean }, carved?: "wall" | "ground"): Nodes => {
+    const lies = carved && laid(carved === "ground"), up = carved === "wall";
+    const { light: corner, beside } = light(!!water, up ? lies!.up.mul(0.7) : undefined), { light: own, lit, gain } = daylight(way, corner, { marked, ...(lies ? relief(lies.sun, up ? beside.w : undefined) : { texel: layout === mapped ? texel() : undefined }) });
     let sum = own.add(beside.xyz);
     if (water) { const film = pooled(way, beside.w, { ...water, sunny: true }); sum = sum.add(unfilmed(film.seen).mul(film.much.mul(gain))).add(sparkle(film, lit.mul(gain))); }
     return { name: marked ? name + NEAR : name, layout, perspective: true, color: film(water ? sum.min(MOST_FILMED) : sum) };
@@ -316,7 +334,7 @@ function sunlit(lit: Extract<Lit, { shares: number }>): Nodes[] {
     return { name: name + FAR, layout, perspective: true, color: film(water ? sum.add(more).min(MOST_FILMED) : sum.add(more)) };
   };
   const far = [distant("plain", plain), distant("mapped", mapped), distant("wet", plain, {}), distant("mappedwet", mapped, {}), distant("water", plain, { all: true })];
-  return [...far, ...[false, true].flatMap((marked) => [program("plain", plain, marked), program("mapped", mapped, marked), program("wet", plain, marked, {}), program("mappedwet", mapped, marked, {}), program("water", plain, marked, { all: true })])];
+  return [...far, ...[false, true].flatMap((marked) => [program("plain", plain, marked), program("mapped", mapped, marked), program("wet", plain, marked, {}), program("mappedwet", mapped, marked, {}), program("water", plain, marked, { all: true }), ...(lit.relief ? [program("carved", mapped, marked, undefined, "wall"), program("carvedwet", mapped, marked, {}, "ground"), program("carveddry", mapped, marked, undefined, "ground")] : [])])];
 }
 
 /** What moves, with a place and a light of its own. It is drawn as if it stood still at its origin and the camera went round it,

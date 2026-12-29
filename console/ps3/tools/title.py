@@ -45,26 +45,31 @@ def pictures(pack, app, names):
 
 def picture(pack, key, image):
     levels = [np.rint(l).astype("u1") for l in sp.mips(image.astype("f4")) if min(l.shape[:2]) >= 4]
-    how, kind = (lambda l: sp.swizzle(np.insert(l, 0, 255, 2)).tobytes(), sp.ARGB8) if key in dress.SMOOTH else (dress.dxt1, sp.DXT1)
+    how, kind = (lambda l: sp.swizzle(np.insert(l, 0, 255, 2)).tobytes(), sp.ARGB8) if key in dress.SMOOTH or key.startswith("relief:") else (dress.dxt1, sp.DXT1)
     pack.texture(key, b"".join(map(how, levels)), len(image), len(image), kind, len(levels), aniso=4)
 
 
 def material(pack, name, programs, how, flags):
-    """One by its name (console/still/app/dress.py): "mapped:wall" is the program `mapped` with the map of `wall`. Its texture units
-    are in the program's order. While nothing mirrors, wet ground is drawn as if it were dry."""
+    """One by its name (console/still/app/dress.py): "mapped:wall" is the program `mapped` with the map of `wall`. While nothing mirrors, wet ground is drawn as if it were dry."""
     program, _, key = name.partition(":")
-    passes, dry = {"forward": (program, program), **how}, {"wet": "plain", "mappedwet": "mapped"}.get(program)
+    passes, dry = {"forward": (program, program), **how}, {"wet": "plain", "mappedwet": "mapped", "carvedwet": "carveddry"}.get(program)
+    # Nobody sees the relief of a map in a mirror, or from afar.
+    flat, plain = (p and p.replace("carveddry", "mapped").replace("carved", "mapped") for p in (program, dry))
     if dry:
         passes["matte"] = (dry, dry)
-    elif f"{program}.m" in programs:
-        passes["mirror"] = (f"{program}.m", f"{program}.m")
-    # What bodies keep from the ground, ground with that on it, and what is farther than the sun's own picture goes.
+    elif f"{flat}.m" in programs:
+        passes["mirror"] = (f"{flat}.m", f"{flat}.m")
+    # What bodies keep from the ground, ground with that on it, and what is farther than the sun's own picture or a relief goes.
     if program == "shade":
         passes = {"above": (program, program)}
-    for kind, of in (("above", f"{program}.s"), ("near", f"{program}.n"), ("neardry", f"{dry or program}.n"), ("beyond", f"{program}.f"), ("beyonddry", f"{dry or program}.f")):
+    for kind, of in (("above", f"{program}.s"), ("near", f"{program}.n"), ("neardry", f"{dry or program}.n"), ("beyond", f"{flat}.f"), ("beyonddry", f"{plain or flat}.f"), *((("flat", flat), ("flatdry", plain or flat)) if flat != program else ())):
         if of in programs:
             passes[kind] = (of, of)
-    units = {unit: key if name == "map" else name for unit, name in enumerate(programs[program]["samplers"])}
+    units = {}
+    for used in {used for both in passes.values() for used in both if used in programs}:
+        for picture, unit in programs[used]["samplers"].items():
+            of = {"map": key, "relief": f"relief:{key}"}.get(picture, picture)
+            assert units.setdefault(unit, of) == of, f"{used} has the pictures of {name} in other units"
     return pack.material(name[-23:], program, passes, units, flags)
 
 
@@ -116,6 +121,7 @@ def main():
         # The place is a row of four for every program of the renderer's own.
         pack.layout(name, p["stride"], [(a["register"], a["offset"], 4 if a["name"].startswith("position") else a["size"], KINDS[a["format"]], a["key"]) for a in p["attributes"]], p["posed"])
     baked = dress.Baked(scene.plan, app)
+    baked.reliefs = "carved" in programs
     names = sorted({baked.material(s) for s in scene.plan["surfaces"]} - {None})
     pictures(pack, app, [*names, "sky"])
     materials = {name: material(pack, name, programs, {"depth": ("depth_part", "depth")}, ["no_shadow", *(["wet"] if name == "water" else [])]) for name in names}

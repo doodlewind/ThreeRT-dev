@@ -50,6 +50,9 @@ export interface ByLight {
    *  multiplied with that. `local`: and to a part of it that is far brighter or darker than the whole, as `localGain` of that has
    *  it, where a console works the sun out in every pixel: there one sees what it does. */
   adapts?: ExposureOptions & { local?: LocalExposureOptions };
+  /** What is brighter than `threshold`, before the eye gets used to it, scatters light over the picture: the numbers of three.js's
+   *  `bloom`. A console with no time for that leaves it out. */
+  glows?: { strength: number; radius: number; threshold: number };
   /** Air hides the far by the square of the distance, as three.js's FogExp2 does. */
   squared?: boolean;
   /** Whether it ever rains. */
@@ -106,8 +109,9 @@ export type StillApp = (ByHours | ByLight) & (Walk | Game) & {
    *  for is none. */
   quality?: { rates?: readonly number[]; rateRank?: readonly number[]; axes: readonly Axis[] };
   /** The picture of a surface's `map`, and what its linear colours are multiplied by if not by 1. The surface's own colour times
-   *  that is what one sees. Paths count from the app's file. */
-  map?(surface: string, look: Look): { file: string; scale?: number } | undefined;
+   *  that is what one sees. Paths count from the app's file. `relief`: its `normalMap`, and what of that is on the surface, as
+   *  `normalScale` has it, for a console that has the sun in every pixel. */
+  map?(surface: string, look: Look): { file: string; scale?: number; relief?: { file: string; depth: number } } | undefined;
   /** Ground that gets wet where there is sky over it: it darkens then, and mirrors what is above it. How much of the moment's
    *  `wetness` it takes, 0 to 1. Without this nothing does. */
   wets?(surface: string): number;
@@ -210,22 +214,23 @@ function byLight(app: ByLight, plan: Asked) {
     light: { shares: lights.length, skies: plan.sky.length, suns: [plan.sky.length + plan.groups.length, plan.suns.length], ...(app.squared && { squared: true }), ...(most && { clouds: short(most) }), ...(app.sun && { sun: { across: (app.sun.across * Math.PI) / 180, glare: app.sun.glare } }),
       ...(app.adapts?.local && { local: { strength: 0.3, shadows: 1.25, highlights: 1.5, ...app.adapts.local, middle: exposureSettings(app.adapts).middleGrey } }),
     } as Lit, clouds, values: { sky, lamps }, lights, band, rains: !!app.rains,
-    lamps: Object.fromEntries(lamps.map((name) => [name, three(app.lamps[name]!)])), switches: moving, ...(app.adapts && { adapts: exposureSettings(app.adapts) }), ends: ends.map(({ zenith, horizon }) => [zenith[0]!, horizon[0]!]),
+    lamps: Object.fromEntries(lamps.map((name) => [name, three(app.lamps[name]!)])), switches: moving, ...(app.adapts && { adapts: exposureSettings(app.adapts) }), ...(app.glows && { glows: app.glows }), ends: ends.map(({ zenith, horizon }) => [zenith[0]!, horizon[0]!]),
     /** How bright each part of the sky is. */
     dome: dome((way) => seen.map((of) => short(of(way)))),
   };
 }
 /** Surfaces with one picture share it, under one name: that of its file, or of another one so called and a number. */
-function pictured(maps: { key: string; file: string; scale: number; flipY: boolean }[]) {
+function pictured(maps: { key: string; file: string; scale: number; flipY: boolean; relief?: { file: string; depth: number } }[]) {
   const names = new Map<string, string>(), taken = (name: string) => [...names.values()].includes(name);
   return Object.fromEntries(maps.map(({ key, ...map }) => {
-    const one = `${map.file} ${map.flipY}`, plain = basename(map.file, extname(map.file)).replace(/[^\w-]/g, "_");
+    const one = `${map.file} ${map.flipY} ${map.relief?.file}`, plain = basename(map.file, extname(map.file)).replace(/[^\w-]/g, "_");
     let name = names.get(one) ?? plain;
     for (let n = 2; !names.has(one) && taken(name); n++) name = `${plain}-${n}`;
     names.set(one, name);
     return [key, { name, ...map }];
   }));
 }
+const lies = <T extends { light: Lit }>(made: T, relief: boolean): T => (relief ? { ...made, light: { ...made.light, relief } } : made);
 /** All that a packer has to know, in plain numbers. */
 export function declared(app: StillApp, plan: Asked) {
   const bodies = plan.bodies ?? [], names = bodies.map(({ name }) => name), known = (name: string) => { if (!names.includes(name)) throw new Error(`the scene has no body ${name}`); return name; };
@@ -243,7 +248,7 @@ export function declared(app: StillApp, plan: Asked) {
   const words = app.words && { title: app.words.title, under: app.words.under ?? "", controls: app.words.controls.map(plainly), more: (app.words.more ?? []).map(plainly) };
   if (!("moments" in app) && !("play" in app)) throw new Error("light that does not go by the hour needs a script that says what it is worth: `play`");
   return {
-    film: FILM, ...("moments" in app ? byHours(app, plan, keys) : byLight(app, plan)),
+    film: FILM, ...("moments" in app ? byHours(app, plan, keys) : lies(byLight(app, plan), keys.some((key) => app.map?.(key, looks.get(key)!)?.relief))),
     maps: pictured(keys.flatMap((key) => { const look = looks.get(key)!, map = app.map?.(key, look); return map ? [{ key, scale: 1, ...map, flipY: look.flipY ?? true }] : []; })),
     wets: Object.fromEntries(plan.surfaces.flatMap(({ key }) => { const share = Math.min(1, app.wets?.(key) ?? 0); return share > 0 ? [[key, share]] : []; })),
     waters: plan.surfaces.map(({ key }) => key).filter((key, i, all) => all.indexOf(key) === i && app.water?.(key)),
@@ -262,7 +267,7 @@ if (import.meta.main) {
   const { clouds, ...made } = { clouds: undefined, ...declared(app, plan) } as ReturnType<typeof declared> & { clouds?: Float32Array }, from = (file: string) => resolve(dirname(resolve(path!)), file);
   mkdirSync(out, { recursive: true });
   if (clouds) writeFileSync(join(out, "clouds.f32"), clouds);
-  writeFileSync(join(out, "app.json"), JSON.stringify({ ...made, ...(clouds && { clouds: { file: resolve(out, "clouds.f32"), size: HEAVEN } }), ...("play" in made && { play: from(made.play!), ...(made.hud && { hud: from(made.hud) }) }), maps: Object.fromEntries(Object.entries(made.maps).map(([key, map]) => [key, { ...map, file: from(map.file) }])) }));
+  writeFileSync(join(out, "app.json"), JSON.stringify({ ...made, ...(clouds && { clouds: { file: resolve(out, "clouds.f32"), size: HEAVEN } }), ...("play" in made && { play: from(made.play!), ...(made.hud && { hud: from(made.hud) }) }), maps: Object.fromEntries(Object.entries(made.maps).map(([key, map]) => [key, { ...map, file: from(map.file), ...(map.relief && { relief: { ...map.relief, file: from(map.relief.file) } }) }])) }));
   const light = "moments" in made.light ? `${made.light.moments} moments` : `${made.light.shares} lights`;
   console.log(`${light}, ${Object.keys(made.maps).length} maps, ${"walk" in made && made.walk ? `a walk of ${(made.walk.route.length * made.walk.step).toFixed(0)} m` : "a script of its own"}; the sky fits exp(-${made.band} y)`);
 }

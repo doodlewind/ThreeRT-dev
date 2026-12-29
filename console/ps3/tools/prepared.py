@@ -62,7 +62,7 @@ class Columns(Dress):
     def write(self, surface, v, lamps):
         count = len(v["position"])
         columns = {**self.dress.columns(surface, v, lamps), "position": np.zeros((count, 3))}
-        return (0, 0, 0, 0), np.zeros(count), still.vertices(self.layout(surface), columns, count, ">")
+        return self.dress.lies.get(surface["first"], (0, 0, 0, 0)), np.zeros(count), still.vertices(self.layout(surface), columns, count, ">")
 
 
 state = {}
