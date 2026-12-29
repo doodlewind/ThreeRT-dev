@@ -234,7 +234,7 @@ And two for a processor that has little time for each draw:
 
 - **Blocks of one material are joined** as long as 65,536 vertices do for them, so what is near each other is one draw.
 - **What does not fit in memory comes in portions.** The packer writes blocks that are near each other into one portion of a file. The
-  crate's `Stream` brings those that a place needs, a second ahead of the eye.
+  crate's `Stream` brings those that a place needs before the eye gets there.
 
 ## An app for every console
 
