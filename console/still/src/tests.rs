@@ -315,9 +315,8 @@ fn a_stream_has_what_shows_from_a_place_and_no_more_than_fits() {
     assert_eq!((still.portion(), still.place(&[&[0, 1]]), still.place(&[&[1]])), (64, 24, 8));
     assert_eq!((still.nearest([9.0, 0.0, 0.0]), still.nearest([-50.0, 0.0, 9.0]), still.nearest([50.0, 0.0, 0.0])), (2, 0, 5));
     let (still, room) = (Arc::new(still), Room(Arc::new(std::sync::Mutex::new([vec![Vec::new(); 3], vec![Vec::new(); 2]]))));
-    let source = std::io::Cursor::new;
-    assert!(Stream::new(Arc::new(strip()), source(Vec::new()), vec![], &[&[0]], room.clone(), [1, 1]).is_err());
-    let stream = Stream::new(still.clone(), source(file), vec![source(told)], &[&[0, 1]], room.clone(), [3, 2]).unwrap();
+    assert!(Stream::new(Arc::new(strip()), Vec::new(), vec![], &[&[0]], room.clone(), [1, 1]).is_err());
+    let stream = Stream::new(still.clone(), file, vec![told], &[&[0, 1]], room.clone(), [3, 2]).unwrap();
     let mut choice = Choice::default();
     for n in [0usize, 1, 3, 5, 4, 0] {
         let place = stream.place(&[(n, 0), ((n + 1) % 6, 0)], |_| None).unwrap();
@@ -346,7 +345,7 @@ fn a_stream_has_what_shows_from_a_place_and_no_more_than_fits() {
     // Two portions for a place that needs two, but somebody has another one that needs one of them.
     let (still, file, told) = row();
     let still = Arc::new(still);
-    let stream = Stream::new(still.clone(), source(file), vec![source(told)], &[&[0, 1]], room, [1, 1]).unwrap();
+    let stream = Stream::new(still.clone(), file, vec![told], &[&[0, 1]], room, [1, 1]).unwrap();
     assert!(stream.place(&[(0, 0)], |_| None).is_err(), "two portions in the room of one");
 }
 

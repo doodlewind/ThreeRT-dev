@@ -28,6 +28,8 @@ pub struct Control {
     pub without: Vec<String>,
     /// What the pad does, in place of a hand.
     sequence: Vec<Segment>,
+    /// That begins again after so many seconds.
+    every: Option<f32>,
     pub tag: String,
     /// The next capture is of what the script said, not of the screen.
     log: bool,
@@ -37,10 +39,11 @@ pub struct Control {
 impl Control {
     pub fn input(&mut self, dt: f32, pad: Pad) -> Pad {
         self.elapsed += dt;
+        let now = self.every.map_or(self.elapsed, |all| self.elapsed % all);
         let mut end = 0.;
         for &Segment(seconds, buttons, sticks) in &self.sequence {
             end += seconds;
-            if self.elapsed < end {
+            if now < end {
                 return Pad { buttons, sticks };
             }
         }
@@ -50,7 +53,7 @@ impl Control {
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
         let c: Control = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         let fine = |Segment(t, _, sticks): &Segment| (0.0..=600.).contains(t) && sticks.iter().all(|s| s.abs() <= 1.);
-        if c.skip.is_some_and(|s| !(0.0..=3600.).contains(&s)) || c.sequence.len() > 400 || !c.sequence.iter().all(fine) || c.tag.len() > 48 {
+        if c.skip.is_some_and(|s| !(0.0..=3600.).contains(&s)) || c.every.is_some_and(|s| !(1.0..=3600.).contains(&s)) || c.sequence.len() > 400 || !c.sequence.iter().all(fine) || c.tag.len() > 48 {
             return Err("invalid test control".into());
         }
         Ok(c)

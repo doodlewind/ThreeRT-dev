@@ -13,13 +13,12 @@ console/
 ├── still/                  Prepared scenes, for every console ([`docs/PREPARE.md`](../docs/PREPARE.md))
 │   ├── src/                Rust crate without dependencies: reads a scene, chooses, streams it, runs a compiled script
 │   ├── look/               Rust tool: which triangles show from each place, found out on this computer's GPU
+│   ├── make.ts             A prepared scene for one console, from its share to its program
 │   ├── room.ts             A device's share for so many bytes and so many triangles a picture
 │   ├── share.py, pack.py   What a packer starts from, and one for renderers that draw ranges of an index buffer
 │   └── app/                One declaration, one set of TSL materials and one script that walk through any prepared scene
 ├── state/                  A game's own simulation on a console ([`docs/SIMULATION.md`](../docs/SIMULATION.md)): bundles its modules, makes
 │                           structs from its state, plays a recording on every engine and compares
-├── ports/                  Hand ports: one game on one console, outside the game ([`docs/PORTS.md`](../docs/PORTS.md)).
-│   └── edinburgh/          EdinburghRT on PS3 and PS Vita, with what they still do by hand
 ├── showcase/               Shared 6-scene Vanilla Three.js r188 Showcase (one codebase for PS3, Vita & 3DS)
 │   ├── assets/             Damaged Helmet glTF mesh + PBR maps, 3 HDRIs, 2K Blue/Black Marble Earth, Moon
 │   ├── demos.ts            6 demos: Chrome & Gold Showroom, Damaged Helmet, Liquid Metal + Mirror, Living Earth + Cosmos, Instanced Wave, PBR Material Grid (3×6)
@@ -113,15 +112,10 @@ bun console/vita/tools/deploy.ts all
 * Pictures are drawn at 960 × 544 with 2× MSAA. A modern city block of 40,000 to 84,000 triangles a picture stays at 60 fps with 1 to 2 ms of the processor for the script and choice, and up to 3.3 ms for recording.
 * The materials' Cg is compiled once, by the Vita's own `libshacccg.suprx`, in a second guest. The player loads the finished programs.
 
-It runs in the container of Pocket Devkit, with the console on USB:
+It runs in the container of Pocket Devkit, with the console on USB. `make.ts` prints the commands that come after it:
 
 ```bash
-python3 console/still/app/library.py --app console/still/app/walk.ts --vita --out out/still/lib
-bun console/still/app/programs.ts sgx 4 out/still/sgx.json      # 4 moments of the day in a vertex
-bun console/vita/tools/still.ts compiler out/still/compiler && bun console/vita/tools/still.ts boot out/still/compiler
-bun console/vita/tools/still.ts cg out/still/sgx.json out/still/files/programs.bin
-bun console/vita/tools/still.ts build out/still/lib out/still/player
-bun console/vita/tools/still.ts files out/still/files && bun console/vita/tools/still.ts boot out/still/player
+node console/still/make.ts vita out/city my/app.ts out/vita
 ```
 
 ### PlayStation 3 (PSL1GHT EBOOT / PKG)
@@ -137,7 +131,11 @@ See `console/ps3/compiler/` for building offline `.p3s` scenes (Bistro Night & Z
 
 ### PlayStation 3, compiled apps (`console/ps3/native`)
 
-For one large scene at a steady 30 fps, `native/` replaces QuickJS and the scene-graph bridge. [tsn 0.5.2](https://github.com/typenoon/tsn) compiles the app's TypeScript to C, and the app sends the renderer one frame of numbers at a time. [EdinburghRT](https://github.com/threert/EdinburghRT) uses it for its walk along the Royal Mile.
+For one large scene at a steady 30 fps, `native/` replaces QuickJS and the scene-graph bridge. [tsn 0.5.2](https://github.com/typenoon/tsn) compiles the app's TypeScript to C, and the app sends the renderer one frame of numbers at a time. It draws [prepared scenes](../docs/PREPARE.md) with the app in `console/still/app`, among them [EdinburghRT](https://github.com/threert/EdinburghRT)'s walk along the Royal Mile:
+
+```bash
+node console/still/make.ts ps3 out/city my/app.ts out/ps3
+```
 
 The host holds no game code. An app brings three things:
 
@@ -181,7 +179,7 @@ How the work is divided:
 | Measured on a console | Rays a frame | SPU time a frame, each of five | Rays a second |
 | --- | --- | --- | --- |
 | `apps/blocks`: 732 triangles, 60 fps | 209,000 | 6.3 ms | 6.7 million an SPU |
-| EdinburghRT, wet street: 267,642 triangles, 30 fps | 50,000–154,000 | 16–25 ms | 1.2 million an SPU at most |
+| EdinburghRT, wet street, as it was ported by hand in 2026: 267,642 triangles, 30 fps | 50,000–154,000 | 16–25 ms | 1.2 million an SPU at most |
 
 It needs Docker, Python 3, tsn 0.5.2 and NVIDIA's Cg 3.1 compiler, which runs in an x86 container:
 

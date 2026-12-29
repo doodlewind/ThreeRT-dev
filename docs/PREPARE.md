@@ -47,9 +47,13 @@ the objects:
 | A mesh | `crowd` | Many small loose parts seen as one: leaves, grass, gravel |
 | A mesh | `importance` | Errors in its shape count more: letters, faces |
 | A mesh | `surface` | What it can be drawn with as one. By default its material |
+| A mesh | `mapped` | How bright its picture is on average, for the light that it sends on. Pictures are not opened here |
 | A camera | `within: { area, floor, eyes }` | Where it can be |
+| | `within.ground: { step, height, area }` | What the game's own script asks of the ground, to the centimetre: where a kerb steps, where a wall begins |
 | Anything | `body` | It moves as one with all that hangs on it, and where to is not known: a car, a person |
 | A body | `poses: { count, seconds, set }` | It is not stiff. `set(n)` puts it into its nth pose, by bones or anything else |
+| | `poses.clips` | It has several ways to move, one after the other in the count: `{ idle: 8, walk: 24, run: 20 }` |
+| | `joints` | Places on it that something else can hang on: a hand that holds an umbrella |
 
 ```ts
 describe(sun, { moves: { at: [8, 11, 14, 16.8], towards: (hour) => directionOfTheSun(hour) } });
@@ -62,6 +66,7 @@ save(await prepare(city), "out/city");
 ```
 
 What is not said is taken to be able to do anything. That costs speed and is never wrong.
+[How to write a game](EVERY-DEVICE.md) so that all of this works out has a page of its own.
 
 ## What is in the file
 
@@ -223,44 +228,72 @@ Two things that a packer for the RSX does may serve others:
 
 ## An app for every console
 
-A scene that wants to be walked through and no more needs no code for a console at all. `console/still/app` has an app
-that takes any prepared scene:
+A prepared scene needs no code for a console at all, whether one only walks through it or it is a whole game.
+`console/still/app` has an app that takes any of them:
 
-- **One declaration** (`StillApp` in `declare.ts`): the moments of its day with their light, how thick the air is, which
-  surface has which picture, and the route of the camera. The game writes it once, with its own objects.
+- **One declaration** (`StillApp` in `declare.ts`): how bright the sky is towards each direction, what each group of lamps is worth,
+  how thick the air is, which surface has which picture. The game writes it once, with its own objects.
+- **One script.** Either a walk along a route that the declaration has, or the game's own: `play` names a module whose default
+  export is a `Play` ([`play.ts`](../packages/three/src/prepare/play.ts)). It says for each picture where the eye is, which bodies are
+  where and in which pose, and what the light is worth. [tsn](https://github.com/typenoon/tsn) compiles it to C for each console.
 - **One set of materials** (`materials.ts`), in three.js's shading language. `programs.ts` has them compiled: to Cg for the
-  RSX and for the Vita's own compiler, and to machine code for the QPUs of VideoCore IV. Light, colour and film of each
-  moment are worked out for every vertex beforehand (`dress.py`), so a pixel costs a few operations.
-- **What moves goes its way**: `movers` says which body goes along which line, how fast and how many of them. The script
-  places them, picks their pose and finds their light. Bodies have programs of their own in `materials.ts`: `body`,
-  `mappedbody` with a picture, `glass` for panes that hide some of what is behind them, and `shade` for the ground.
-- **Weather is said, not made**: a moment may have a `wetness` and a `rain`, 0 to 1 as in three.js scenes of ThreeRT, and
-  `wets` says how much of the water a surface takes. See below for what comes of it.
-- **One script** (`walk.ts`), in TypeScript. [tsn](https://github.com/typenoon/tsn) compiles it to C, and `library.py` or
-  `native.py` that for the console: 64 bits and big-endian, 64 bits, or 32 bits.
+  RSX and for the Vita's own compiler, and to machine code for the QPUs of VideoCore IV. Light, colour and film are worked out for every
+  vertex (`dress.py`), so a pixel costs a few operations. Where a console has the time, as the RSX has, a pixel works out the sun and
+  the film itself.
 - **A player on each console** that knows none of this: `console/ps3/native`, `console/vita/still`, and `vc4rt still` in the
   [`threert-vc4`](https://github.com/threert/threert-vc4) repository.
 
 ```sh
-node console/still/app/declare.ts my/app.ts out/city out/still          # app.json
-bun console/still/app/programs.ts sgx 4 out/still/sgx.json              # or rsx, qpu
-python console/vita/tools/still.py out/share out/shown out/still/app.json out/still/layouts.json out/still/files
-bun console/vita/tools/still.ts files out/still/files                   # then boot
+node packages/three/src/prepare/…        # the game's own tool calls prepare() and save(): out/city
+node console/still/make.ts ps3 out/city my/app.ts out/ps3
+node console/still/make.ts vita out/city my/app.ts out/vita
+node console/still/make.ts videocore out/city my/app.ts out/pi
 ```
 
-A game with more than that brings a script and materials of its own and keeps the rest.
+A device is a row of numbers in `make.ts`: how many bytes, how fine a pixel, how many triangles. That, a packer and a player are what a new
+console takes, and every game is there then.
+
+```ts
+export default {
+  sky: { zenith: ({ y }) => parts.zenith(y), horizon: ({ y }) => parts.horizon(y) },     // parts that the script switches apart
+  lamps: { street: new Color(0xffb576), beams: new Color(0xf4f8ff) },
+  map: (surface, { map }) => map ? { file: `scene/${map}.jpg`, relief: { file: `scene/${map}-n.jpg`, depth: 0.8 } } : undefined,
+  play: "shown.ts",
+  cast: ["player", "car", "umbrella"],
+} satisfies StillApp;
+```
+
+What else it may say, each a line, and each taken by those consoles that have the time for it:
+
+| | |
+| --- | --- |
+| `clouds`, `sun` | A picture of the sky; the disc of the sun and the glare around it |
+| `adapts` | The eye gets used to how bright a picture is, as `createExposureMeter` has it; `local` also to parts of it |
+| `glows` | What is bright scatters light over the picture: the numbers of three.js's `bloom` |
+| `wets`, `water` | How much of the rain a surface takes, and what is itself water ([below](#rain-and-wet-ground)) |
+| `map`'s `relief` | A `normalMap`, for the light of the sun |
+| `quality` | What it can do with less of, as in a browser ([`STATS.md`](STATS.md)). An axis with a `hand` is applied by the player: `detail`, `samples`, `mirror`. The game's own script applies those that it returns as `hands` |
+| `words` | What the buttons do. Somebody with a pad gets a line at the start, and a page behind Select |
+| `hud` | The game's HUD of components, for a device with a touch screen and an engine for scripts ([`HUD.md`](HUD.md)) |
+
+### Shadows
+
+The sun's shadows of what stands still are in the vertices, from every place of the sun's path. What moves throws one too: a small
+picture from above has what each body near the eye keeps from the ground, and it fades by itself with its height. A console that has the
+sun in every pixel draws two pictures of depths as well, from the triangles that `look` found to throw a shadow there (`cast`).
 
 ### Rain and wet ground
 
 ```ts
 wets: (surface) => (surface === "asphalt" ? 1 : surface === "paving" ? 0.7 : 0),
-moments: [{ at: 8, wetness: 0, rain: 0, … }, { at: 14, wetness: 0.9, rain: 0.7, … }],
 ```
+
+How wet it is and how hard it rains is said by the script (`light.wetness`, `light.rain`), or by the `moments` of a walk.
 
 - **Where it is wet** is worked out per vertex and moment (`dress.py`): what the surface takes, where the sky is open above it,
   and where it faces up. So the ground under a bridge or an arcade stays dry with nothing said about it. Wet ground is darker.
 - **Pools** are one picture for all scenes, that repeats every twelve metres: how deep the water stands, and its slopes.
-- **What it mirrors** is the scene once more, from under the ground. The script lays a plane through the ground before the
+- **What it mirrors** is the scene once more, from under the ground: sharp in puddles, and blurred where a film of water lies on something rough. The script lays a plane through the ground before the
   eye; a renderer draws the picture and brings it as the texture `mirror`, with the size of a pixel (`screen`) and how far down
   the picture a metre goes (`lowered`). In that picture nothing is wet and nothing falls, and the lists of what is seen have
   a view of their own for it with a sixth of the triangles. The view beside it has fewer too, so a frame has no more in
@@ -314,10 +347,10 @@ still.pieces = stats.active && stats.visibleTriangles;
 
 ## What it does not do
 
-- Bodies throw no shadow of the sun, only the dark right under them, and wet ground mirrors them but does not get their light. Between two poses there is
-  nothing: a figure goes from one to the next. What turns on a body, as a wheel, is a body of its own, and the app below does
-  not hang one on the other.
+- The headlights of a car shine and are mirrored, and light nothing: neither the ground nor who stands before it.
+- Between two poses there is nothing: a figure goes from one to the next, and only a change from one way to move to another is blended.
 - Wet ground mirrors in one plane, that of the ground before the eye. A stair or a second storey in sight is mirrored there
   too. What moves does not get wet itself, and drops make no rings.
+- A material's own shader is not recorded: the tool reads what a standard material has.
 - Worlds that do not fit on the device at once. The file is for one area; loading by areas is still to be done.
 - Each lamp has a channel of its own in the whole file. With hundreds of lamps that is most of its size.

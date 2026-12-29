@@ -9,8 +9,7 @@ const [square, x0, z0, wide, deep, low, unit] = place(7) as unknown as number[]
 /** From the world to the coordinates of the file, by columns. */
 export const inside = place(12)
 /** At each place of the ground twice its height over `low`, counted from 1, and one more where somebody can stand. Or 0. */
-const ground = new Uint16Array(wide! * deep!)
-host.load('ground.bin', ground)
+const ground = new Uint16Array(host.file('ground.bin'))
 
 /** Between four places of the ground. Those that nobody knows anything of count as high as the others. */
 export function floor(x: number, z: number): number {

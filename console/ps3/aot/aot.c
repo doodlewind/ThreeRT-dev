@@ -6,6 +6,10 @@
 #include "tsn2_console_host.h"
 #include "aot.h"
 
+#if defined(__linux__) || defined(__APPLE__)
+#include <sys/mman.h>
+#define PAGES 1
+#endif
 #ifdef __vita__
 #include <errno.h>
 #include <unistd.h>
@@ -74,6 +78,29 @@ TsnV __tsn2_host_load(TsnV name, TsnV into) {
   size_t n = fread(tsn2_ta_ptr(t), 1, tsn2_ta_bytes(t), f);
   fclose(f);
   return tsn2_num((double)n);
+}
+TsnV __tsn2_host_file(TsnV name) {
+  FILE *f = open_asset(name);
+  if (!f) return tsn2_abuf_new(NULL, 0);
+  fseek(f, 0, SEEK_END);
+  size_t n = (size_t)ftell(f);
+  TsnV v = TSN2_UNDEF;
+#ifdef PAGES
+  // For as long as the app runs: the collector leaves alone what is not its own.
+  void *pages = n ? mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_PRIVATE, fileno(f), 0) : MAP_FAILED;
+  if (pages != MAP_FAILED) {
+    v = tsn2_abuf_new(NULL, 0);
+    tsn2_abuf(v)->p = pages;
+    tsn2_abuf(v)->len = n;
+  }
+#endif
+  if (v == TSN2_UNDEF) {
+    v = tsn2_abuf_new(NULL, n);
+    rewind(f);
+    if (fread(tsn2_abuf(v)->p, 1, n, f) != n) v = tsn2_abuf_new(NULL, 0);
+  }
+  fclose(f);
+  return v;
 }
 TsnV __tsn2_host_log(TsnV text) {
   char *t = tsn2_node_cstr(text);

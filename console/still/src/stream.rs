@@ -2,10 +2,11 @@
 //! portions then. A thread reads the lists of the places the renderer asks for,
 //! and those portions of vertices that they need. What nobody needs any more
 //! makes room.
-use crate::{Key, List, Still, BEHIND};
+use crate::{Entry, Key, List, Still, BEHIND};
 use std::{
     collections::HashMap,
-    io::{self, Read, Seek, SeekFrom},
+    io,
+    ops::Deref,
     sync::{Arc, Condvar, Mutex},
     thread::JoinHandle,
     time::Duration,
@@ -14,9 +15,10 @@ use std::{
 /// Where a portion begins in the file: at multiples of this.
 const PAGE: u64 = 4096;
 
-/// A file.
-pub trait Source: Read + Seek + Send + 'static {}
-impl<T: Read + Seek + Send + 'static> Source for T {}
+/// A file in the address space, whose pages come as they are read and go when
+/// memory is short: the indices of the portions stay there.
+pub trait Source: Deref<Target = [u8]> + Send + 'static {}
+impl<T: Deref<Target = [u8]> + Send + 'static> Source for T {}
 
 /// Memory that the GPU reads, in slots of one size for each of the two.
 pub trait Memory: Send + 'static {
@@ -26,9 +28,7 @@ pub trait Memory: Send + 'static {
     fn indices(&mut self, slot: usize, indices: &[u16]);
 }
 struct Portion {
-    part: u32,
     slot: usize,
-    corners: Vec<u16>,
 }
 /// What shows from one place, with all it needs in memory. It stays there for as
 /// long as somebody has this.
@@ -93,15 +93,21 @@ struct Loader<M, F> {
     /// Where each begins in the file, and bytes of its vertices.
     starts: Vec<(u64, usize)>,
     clock: u64,
-    buffer: Vec<u8>,
     indices: Vec<u16>,
     read: usize,
     /// Places of the present wish that have no room beside those before them.
     full: Vec<Key>,
 }
-fn load(file: &mut impl Source, at: u64, size: usize, out: &mut Vec<u8>) -> Result<(), String> {
-    out.resize(size, 0);
-    file.seek(SeekFrom::Start(at)).and_then(|_| file.read_exact(out)).map_err(|e| e.to_string())
+fn piece(file: &[u8], at: u64, size: usize) -> Result<&[u8], String> {
+    file.get(at as usize..).and_then(|rest| rest.get(..size)).ok_or_else(|| "a file of the scene is too short".into())
+}
+/// Where they are. The files have the low byte first, as every device with this
+/// loader.
+#[allow(unsafe_code)]
+fn numbers(bytes: &[u8]) -> Option<&[u16]> {
+    // Any two bytes are a number.
+    let (odd, numbers, _) = unsafe { bytes.align_to() };
+    odd.is_empty().then_some(numbers)
 }
 impl Still {
     /// Where the vertices of each portion are, and how many bytes.
@@ -130,6 +136,9 @@ impl Still {
     }
 }
 impl<M: Memory, F: Source> Loader<M, F> {
+    fn list(&self, entry: &Entry) -> Result<&[u8], String> {
+        piece(self.lists.get(entry.file as usize).ok_or("a file of lists is missing")?, entry.at as u64, entry.bytes as usize)
+    }
     /// None when places in memory hold all there is.
     fn portion(&mut self, part: u32) -> Result<Option<Arc<Portion>>, String> {
         self.clock += 1;
@@ -146,10 +155,8 @@ impl<M: Memory, F: Source> Loader<M, F> {
             }
         };
         let ((at, vertices), size) = (self.starts[part as usize], self.still.parts[part as usize] as usize);
-        load(&mut self.file, at, size, &mut self.buffer)?;
-        self.memory.vertices(slot, &self.buffer[..vertices]);
-        let corners = self.buffer[vertices..].chunks_exact(2).map(|i| u16::from_le_bytes([i[0], i[1]])).collect();
-        let portion = Arc::new(Portion { part, slot, corners });
+        self.memory.vertices(slot, &piece(&self.file, at, size)?[..vertices]);
+        let portion = Arc::new(Portion { slot });
         self.portions.insert(part, (portion.clone(), self.clock));
         self.read += size;
         Ok(Some(portion))
@@ -161,9 +168,8 @@ impl<M: Memory, F: Source> Loader<M, F> {
         let (mut lists, mut held, mut at) = (Vec::new(), HashMap::<u32, Arc<Portion>>::new(), 0);
         for view in self.sets[key.1].clone() {
             let entry = still.entry((key.0, view)).ok_or("no such place")?;
-            let mut bytes = Vec::new();
-            load(self.lists.get_mut(entry.file as usize).ok_or("a file of lists is missing")?, entry.at as u64, entry.bytes as usize, &mut bytes)?;
-            for n in bytes[..entry.runs as usize * 4].chunks_exact(4) {
+            for k in 0..entry.runs as usize {
+                let n = &self.list(entry)?[k * 4..][..4];
                 let run = still.runs.get((u32::from_le_bytes(n.try_into().unwrap()) & !BEHIND) as usize).ok_or("a list with a run that is not there")?;
                 let part = still.blocks[run.block as usize].part;
                 if held.contains_key(&part) {
@@ -182,13 +188,16 @@ impl<M: Memory, F: Source> Loader<M, F> {
                 };
                 held.insert(part, portion);
             }
+            let size = entry.triangles as usize * 3;
+            let mut indices = std::mem::take(&mut self.indices);
+            indices.resize(at + size, 0);
             let corners = |block: u32| {
                 let b = &still.blocks[block as usize];
-                held.get(&b.part).and_then(|p| p.corners.get((b.indices as usize - self.starts[p.part as usize].1) / 2..))
+                let (at, size) = (self.starts[b.part as usize].0, still.parts[b.part as usize]);
+                numbers(piece(&self.file, at, size as usize).ok()?.get(b.indices as usize..)?)
             };
-            let size = entry.triangles as usize * 3;
-            self.indices.resize(at + size, 0);
-            lists.push(still.unpack((key.0, view), slot, &bytes, corners, &mut self.indices, at)?);
+            lists.push(still.unpack((key.0, view), slot, self.list(entry)?, corners, &mut indices, at)?);
+            self.indices = indices;
             at = (at + size).next_multiple_of(8);
         }
         self.memory.indices(slot, &self.indices);
@@ -257,7 +266,7 @@ impl Stream {
         let shared = Arc::new((Mutex::new(Shared::default()), Condvar::new()));
         let (starts, free) = (still.starts(), slots.map(|n| (0..n).rev().collect()));
         let sets = sets.iter().map(|s| s.to_vec()).collect();
-        let mut loader = Loader { still, sets, file, lists, memory, free, portions: HashMap::new(), starts, clock: 0, buffer: Vec::new(), indices: Vec::new(), read: 0, full: Vec::new() };
+        let mut loader = Loader { still, sets, file, lists, memory, free, portions: HashMap::new(), starts, clock: 0, indices: Vec::new(), read: 0, full: Vec::new() };
         let theirs = shared.clone();
         let worker = std::thread::Builder::new().name("scene".into()).spawn(move || {
             let (lock, bell) = &*theirs;

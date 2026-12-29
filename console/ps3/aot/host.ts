@@ -8,6 +8,7 @@ declare function __tsn2_host_submit(channel: number, data: ArrayBufferView, coun
 declare function __tsn2_host_receive(channel: number, into: ArrayBufferView): number
 declare function __tsn2_host_load(name: string, into: ArrayBufferView): number
 declare function __tsn2_host_size(name: string): number
+declare function __tsn2_host_file(name: string): ArrayBuffer
 declare function __tsn2_host_log(text: string): void
 
 /** Calls `fn` once per frame with the numbers the host collects. */
@@ -20,4 +21,7 @@ export const receive = (channel: number, into: ArrayBufferView): number => __tsn
 export const size = (name: string): number => __tsn2_host_size(name)
 /** Reads a file into `into`. Returns the bytes read. */
 export const load = (name: string, into: ArrayBufferView): number => __tsn2_host_load(name, into)
+/** The bytes of a file, or none without one. For what an app has for good and reads here and there: where a device can, they are
+ *  the pages of the file, which come as somebody looks and go when memory is short. */
+export const file = (name: string): ArrayBuffer => __tsn2_host_file(name)
 export const log = (text: string) => __tsn2_host_log(text)

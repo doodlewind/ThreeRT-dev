@@ -20,6 +20,8 @@ export function load(name: string, into: ArrayBufferView): number {
   const file = still.read(name)
   return file ? copy(file, into) : -1
 }
+/** Those that `still` has, not a copy. */
+export const file = (name: string): ArrayBuffer => still.read(name) ?? new ArrayBuffer(0)
 export const submit = (channel: number, data: ArrayBufferView, _: number) => still.submit(channel, bytes(data))
 export const frame = (fn: (...args: number[]) => void) => { Object.assign(globalThis, { tick: fn }) }
 export function receive(channel: number, into: ArrayBufferView): number {

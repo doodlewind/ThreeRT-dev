@@ -59,13 +59,11 @@ Rules for the table:
 - A piece that has no row is deleted, not documented.
 - A row that is done goes out of the table together with its files. When the table is empty, so is the port.
 
-The hand ports there are:
-
-| Game | Device | Where | Its list |
-| --- | --- | --- | --- |
-| EdinburghRT | PlayStation 3 | [`console/ports/edinburgh/ps3`](../console/ports/edinburgh/ps3) | [README](../console/ports/edinburgh/README.md#why-these-ports-still-exist) |
-| EdinburghRT | PlayStation Vita | [`console/ports/edinburgh/vita`](../console/ports/edinburgh/vita) | [the same](../console/ports/edinburgh/README.md#why-these-ports-still-exist) |
-| EdinburghRT | CardputerZero | [`threert-vc4`: `scenes/edinburgh`, `src/play`](https://github.com/threert/threert-vc4) | [README there](https://github.com/threert/threert-vc4#why-this-hand-port-still-exists) |
+**There is none now.** EdinburghRT had three: for the PlayStation 3 and the PlayStation Vita here, and for the CardputerZero
+in [`threert-vc4`](https://github.com/threert/threert-vc4). Together they were some 22,000 lines. They went at the end of 2026, all
+at once, when [the app for every console](PREPARE.md#an-app-for-every-console) drew the whole walk on all three. Whoever wants to
+see what they were finds them in the history: [`console/ports/edinburgh`](https://github.com/meshy-dev/ThreeRT/tree/1365e9869422cb75d20d8181a4ef36e49c415a0d/console/ports/edinburgh),
+[`scenes/edinburgh` and `src/play`](https://github.com/threert/threert-vc4/tree/film-2026-12-28).
 
 A new one is added here in the pull request that brings it, after it was talked about and agreed to.
 

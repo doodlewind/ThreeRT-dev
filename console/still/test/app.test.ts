@@ -106,7 +106,7 @@ async function walk(files: Record<string, Float32Array | Uint8Array | Uint16Arra
   const sent = new Map<number, Float32Array | Uint8Array>();
   let step: ((...n: number[]) => void) | undefined;
   Object.assign(globalThis, { host: {
-    size: (name: string) => files[name]?.byteLength ?? -1, load: (name: string, into: Float32Array) => { into.set(files[name]!); return into.byteLength; },
+    size: (name: string) => files[name]?.byteLength ?? -1, load: (name: string, into: Float32Array) => { into.set(files[name]!); return into.byteLength; }, file: (name: string) => files[name]!.slice().buffer,
     submit: (channel: number, data: Float32Array | Uint8Array) => { sent.set(channel, data.slice() as never); }, frame: (fn: typeof step) => { step = fn; }, receive: seen, log() {},
   } });
   const it = `host:${Math.random()}`;
@@ -117,7 +117,7 @@ async function walk(files: Record<string, Float32Array | Uint8Array | Uint16Arra
       const found = next(name, context);
       return name.startsWith(".") && context.parentURL?.endsWith(it) ? { ...found, url: `${found.url}?${it}` } : found;
     },
-    load: (url, context, next) => (url === it ? { format: "module", shortCircuit: true, source: `const h = globalThis.host; export const { ${["size", "load", "submit", "frame", "receive", "log"].join(", ")} } = h` } : next(url, context)),
+    load: (url, context, next) => (url === it ? { format: "module", shortCircuit: true, source: `const h = globalThis.host; export const { ${["size", "load", "file", "submit", "frame", "receive", "log"].join(", ")} } = h` } : next(url, context)),
   });
   const beside = async () => await import(`../app/apart.ts?${it}`) as typeof import("../app/apart.ts");
   if (apart) (await beside()).serve(play as Play);

@@ -458,11 +458,14 @@ diff --color -ruN a/tsn2_gc.h b/tsn2_gc.h
 diff --color -ruN a/tsn2_gc_impl.h b/tsn2_gc_impl.h
 --- a/tsn2_gc_impl.h	2026-12-26 10:33:46
 +++ b/tsn2_gc_impl.h	2026-12-26 10:33:46
-@@ -17,7 +17,13 @@
+@@ -17,7 +17,16 @@
  //   TSN2_GC=0          never collect (allocation only)
  #ifndef TSN2_GC_IMPL_H
  #define TSN2_GC_IMPL_H
 +#ifdef TSN2_CONSOLE
++#ifdef __linux__
++#include <sys/mman.h>
++#endif
 +#include <malloc.h>
 +#include <setjmp.h>
 +#include <unistd.h>
@@ -472,11 +475,11 @@ diff --color -ruN a/tsn2_gc_impl.h b/tsn2_gc_impl.h
  #ifdef __APPLE__
  #include <mach-o/getsect.h>
  #include <mach-o/ldsyms.h>
-@@ -40,6 +46,12 @@
+@@ -40,6 +49,12 @@
  TSN2_FN uint64_t tsn2_gc_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec; }
  
  TSN2_FN void *tsn2_gc_map(size_t n) {
-+#ifdef TSN2_CONSOLE
++#if defined(TSN2_CONSOLE) && !defined(__linux__)   // Linux has pages: what nobody has touched is none
 +  void *p = memalign(65536, n);
 +  if (!p) tsn2_gc_die("cannot reserve the heap");
 +  memset(p, 0, n);
@@ -485,7 +488,7 @@ diff --color -ruN a/tsn2_gc_impl.h b/tsn2_gc_impl.h
  #ifndef MAP_ANONYMOUS
  #define MAP_ANONYMOUS MAP_ANON
  #endif
-@@ -49,6 +61,7 @@
+@@ -49,6 +64,7 @@
    void *p = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
    if (p == MAP_FAILED) tsn2_gc_die("cannot reserve the heap");
    return p;
@@ -493,7 +496,7 @@ diff --color -ruN a/tsn2_gc_impl.h b/tsn2_gc_impl.h
  }
  // a size from the environment: bytes, or with a K / M / G suffix (KB, MiB, ... too: TSN2_GC_NURSERY=256MB is 256 MiB, not 256 bytes)
  TSN2_FN size_t tsn2_gc_envsize(const char *n, size_t def) {
-@@ -65,7 +78,12 @@
+@@ -65,7 +81,12 @@
  TSN2_VAR size_t tsn2_gc_mid_bytes;                      // free bytes in large-buffer bins [TSN2_MID_LO, TSN2_MID_HI) (32..256 KiB)
  #define TSN2_MID_LO 20u                                 // tsn2_bin(4096)  = 32 KiB
  #define TSN2_MID_HI 32u                                 // tsn2_bin(32768) = 256 KiB
@@ -507,7 +510,7 @@ diff --color -ruN a/tsn2_gc_impl.h b/tsn2_gc_impl.h
  // Transparent huge pages: reserve MADV_HUGEPAGE for the contiguous dedicated nursery so transient churn runs on 2 MiB
  // pages with minimal TLB/page-fault overhead; keep old space under MADV_NOHUGEPAGE so 4 KiB interior page releases
  // return RSS cleanly without khugepaged re-collapsing fragmented runs. While idle, nursery also switches to NOHUGEPAGE
-@@ -292,7 +310,8 @@
+@@ -292,7 +313,8 @@
  static inline char *tsn2_bin_take(size_t g, unsigned from) { return tsn2_bin_take_lim(g, from, TSN2_NBIN); }
  TSN2_FN char *tsn2_top_take(size_t g) {
    char *h = tsn2_gc.hi;
@@ -517,7 +520,7 @@ diff --color -ruN a/tsn2_gc_impl.h b/tsn2_gc_impl.h
    tsn2_gc.hi = h + g * 8;
    tsn2_start_set(h);
    return h;
-@@ -408,7 +427,7 @@
+@@ -408,7 +430,7 @@
  TSN2_FN char *tsn2_promo_chunk_take(size_t g, size_t *have) {
    size_t want = g > TSN2_PROMO_GRANULES ? g : TSN2_PROMO_GRANULES;
    char *h = NULL;
@@ -526,7 +529,7 @@ diff --color -ruN a/tsn2_gc_impl.h b/tsn2_gc_impl.h
    if (!h && g <= TSN2_HOLE_MAX) {
      unsigned b_4k = tsn2_bin(TSN2_HOLE_GRANULES / 8);   // bin 8 (4 KiB)
      if (g < TSN2_NBUCKET) {
-@@ -423,7 +442,7 @@
+@@ -423,7 +445,7 @@
        for (size_t f = TSN2_HOLE_GRANULES / 16; !h && f >= TSN2_NBUCKET; f /= 2) h = tsn2_bin_take_lim(g, tsn2_bin(f), b_4k);
      }
    }
@@ -535,7 +538,7 @@ diff --color -ruN a/tsn2_gc_impl.h b/tsn2_gc_impl.h
      char *bh = tsn2_promo_bucket_take(g > 16 ? g : 16, have);
      if (bh) return bh;
    }
-@@ -451,9 +470,9 @@
+@@ -451,9 +473,9 @@
    }
  }
  TSN2_FN char *tsn2_promo_alloc(size_t g) {
@@ -547,7 +550,7 @@ diff --color -ruN a/tsn2_gc_impl.h b/tsn2_gc_impl.h
        unsigned minb = (unsigned)(g + TSN2_HOLE_MIN);
        for (unsigned w = minb >> 6; w < TSN2_NBUCKET / 64; w++) {
          uint64_t m = tsn2_gc.bktmap[w];
-@@ -1051,6 +1070,10 @@
+@@ -1051,6 +1073,10 @@
    unsigned long dsz = 0;
    const char *dd = (const char *)getsegmentdata(&_mh_execute_header, "__DATA_DIRTY", &dsz);
    if (dd && dsz) tsn2_scan_statics_span(dd, dd + dsz);
@@ -558,7 +561,7 @@ diff --color -ruN a/tsn2_gc_impl.h b/tsn2_gc_impl.h
  #else
    if (!__data_start || !_end) return;
    tsn2_scan_statics_span(__data_start, _end);
-@@ -1260,7 +1283,10 @@
+@@ -1260,7 +1286,10 @@
  }
  // return the pages strictly inside [a, b) to the system (they read back as zero on Linux), when they are at least `min` bytes
  TSN2_FN void tsn2_gc_release_min(char *a, char *b, size_t min) {
@@ -570,7 +573,7 @@ diff --color -ruN a/tsn2_gc_impl.h b/tsn2_gc_impl.h
    uintptr_t pg = (uintptr_t)sysconf(_SC_PAGESIZE);
    if (pg < 4096) pg = 16384;
    uintptr_t pa = ((uintptr_t)a + pg - 1) & ~(pg - 1), pb = (uintptr_t)b & ~(pg - 1);
-@@ -1738,7 +1764,7 @@
+@@ -1738,7 +1767,7 @@
      tsn2_gc_next_pin_pages = np_next > np_min ? np_next : np_min;
      tsn2_gc_idle_pin_pages = tsn2_gc.npinned_pages + tsn2_gc.npinned_pages / 4 + ((4u << 20) >> TSN2_NPAGE_SHIFT);
    }
@@ -579,7 +582,7 @@ diff --color -ruN a/tsn2_gc_impl.h b/tsn2_gc_impl.h
    memset(tsn2_live, 0, ((size_t)(top - tsn2_gc.lo) >> 7) + 8);
  #endif
    tsn2_gc_release_min((char *)tsn2_live, (char *)tsn2_live + ((size_t)(top - tsn2_gc.lo) >> 7) + 4096, 0);
-@@ -1787,11 +1813,11 @@
+@@ -1787,11 +1816,11 @@
    }
    // Cap next_span to max(span_goal, live * 1.5 + young_budget + 12 MiB) instead of ratcheting span_after + next_major;
    // if span_after already exceeds the cap (pinned high-address survivor), give modest headroom so we don't thrash.
@@ -594,7 +597,7 @@ diff --color -ruN a/tsn2_gc_impl.h b/tsn2_gc_impl.h
    tsn2_gc_idle_span = span_after + idle_pad > span_goal ? span_after + idle_pad : span_goal;
    TSN2_PH(5, tp);
    tsn2_gc.phase = 0;
-@@ -2148,10 +2174,13 @@
+@@ -2148,10 +2177,13 @@
            (tsn2_gc.alloc_bytes + pending + 0.0) / 1048576, tsn2_gc.freed_minor / 1048576.0, tsn2_gc.peak / 1048576.0,
            (unsigned long long)tsn2_gc.stack_hits, (unsigned long long)tsn2_gc.n_cards, (unsigned long long)tsn2_gc.n_walk,
            (unsigned long long)tsn2_gc.n_promoted, (unsigned long long)tsn2_gc.n_pinned_evac, tsn2_gc.npinned_pages);

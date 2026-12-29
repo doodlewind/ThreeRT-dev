@@ -115,7 +115,7 @@ def main():
     scene, app = prepared.Scene(share), json.loads(Path(declared).read_text())
     programs = {p["name"]: p for p in json.loads((out / "cg/programs.json").read_text())}
     layouts = json.loads((out / "cg/layouts.json").read_text())
-    shaders = subprocess.Popen([sys.executable, HERE / "tools/shaders.py", out / "app/shaders", HERE / "native/shaders", out / "cg"])
+    shaders = subprocess.Popen([sys.executable, HERE / "tools/shaders.py", out / "files/shaders", HERE / "native/shaders", out / "cg"])
     pack = sp.Pack()
     for name, p in programs.items():
         # The place is a row of four for every program of the renderer's own.
@@ -143,11 +143,11 @@ def main():
     nodes = sum(m["count"] for m in app.get("walk", {}).get("movers", [])) + (bodies.BLOCKS**2 if app["rains"] else 0)
     if len(pack.models) > MODELS or nodes > NODES:
         sys.exit(f"{len(models)} models and {nodes} nodes: there is room for {MODELS - 1} and {NODES}")
-    ink = words.cook(out / "app/words.bin", app, BUTTONS, DISPLAY, dress.ground(scene), ">")
+    ink = words.cook(out / "files/words.bin", app, BUTTONS, DISPLAY, dress.ground(scene), ">")
     if ink is not None:
         pack.texture("hud", sp.swizzle(np.insert(np.full((*ink.shape, 3), 255, "u1"), 0, ink, 2)).tobytes(), len(ink), len(ink), sp.ARGB8, 1, repeat=False)
-    sizes = pack.write(out / "app/scene.pak")
-    dress.script(out / "app", scene, baked, models, ">")
+    sizes = pack.write(out / "files/scene.pak")
+    dress.script(out / "files", scene, baked, models, ">")
     if shaders.wait():
         sys.exit("the shaders do not compile")
     print({k: round(v / 1048576, 2) for k, v in sizes.items()}, "MiB in", round(time.monotonic() - began), "s")

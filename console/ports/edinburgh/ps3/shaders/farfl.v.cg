@@ -1,3 +1,0 @@
-#define FLOOR
-#define LAMPS
-#include "far.v.cg"

@@ -1,3 +1,0 @@
-// The mirror is one plane and the street is not. What lies above it finds its
-// image lower on the screen, by about this share of the height.
-float lifted(float3 p, float3 eye) { return clamp(over_mirror(p) * 1.6 * rsqrt(dot(eye, eye)), -0.05, 0.05); }

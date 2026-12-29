@@ -1,5 +1,0 @@
-{
-  "extends": "../../tsconfig.json",
-  "compilerOptions": { "skipLibCheck": true },
-  "include": ["game.ts", "host.d.ts", "../../../../state/script.d.ts"]
-}

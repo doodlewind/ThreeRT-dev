@@ -1,3 +1,0 @@
-#define GLOW
-#define LAMPS
-#include "wall.v.cg"
