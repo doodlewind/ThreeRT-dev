@@ -20,7 +20,17 @@ meets (`visits.js`), its controls (`input.js`) and its sound (`audio.js`, `engin
 | `play.ts` | The game's modules, called as `game.js` calls them for a page |
 | `bodies.ts`, `light.ts` | Where bodies are, and the sun and the air: what the game says in modules that draw as well |
 
-@@STAND@@
+## Where it stands (2026-12-29)
+
+| | |
+| --- | --- |
+| On a PS3, from this description | Valley, waterfall road, forest, both kinds of tunnel, coast at dusk, the driver's seat with gauges and both mirrors. Look around, next camera, pause and next chapter, by its buttons |
+| Its time there | 30 frames a second in 83 seconds of cruising through the forest and by the lake: no mean above 33.7 ms, single frames up to 41.3 ms in 3 of 115 samples. What gives way is the picture, 784 to 1392 wide. The game's own code takes 5 to 7 ms a frame |
+| Before this description, by hand | The whole lap of 32 km at 30 frames a second, 37 minutes in one go. That run has not been repeated since |
+| On a Vita | The same script and pieces are made for it, and it compiles. **It has not run on one since it became general.** The hand port before it took 33 to 44 ms a frame at nine places |
+| The same as by hand | Over 2,104 frames the script says the same camera, light, bodies and pieces as the two hand ports did, but for the size of the door's mirror, which is now the game's own |
+| Known to be wrong | Pines are coarser and brighter than the game's. Rails in the evening are less golden. The cabin is darker. The waterfalls and their spray stand still |
+| Not done yet | The sound plays by the game's own graph and has not been compared |
 
 ## What is left out
 
