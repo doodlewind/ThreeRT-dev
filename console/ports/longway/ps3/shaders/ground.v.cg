@@ -1,0 +1,11 @@
+// What stands still, its light in a picture. o[4].x is one over the picture's gain.
+#define VERTEX
+#include "engine.cg"
+#include "air.cg"
+void main(float4 at : ATTR0, float2 uv : ATTR8, out float4 position : POSITION, out float2 st : TEXCOORD0, out float4 haze : TEXCOORD1) {
+  float3 p = part_position(at.xyz);
+  position = project(p);
+  st = uv;
+  haze = air(p);
+  haze.w *= o[4].x;
+}

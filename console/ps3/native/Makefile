@@ -15,8 +15,8 @@ HOST_FLAGS := $(WARN) -O2 -std=gnu11 $(ARCH) -fno-math-errno -fno-trapping-math 
 # sums of addresses stay out of that.
 TSN_FLAGS := -w -O2 -std=gnu11 -mcpu=cell -mminimal-toc -mno-fp-in-toc -mno-sum-in-toc -fno-math-errno -fno-trapping-math -DTSN2_CONSOLE \
              -include $(AOT)/compat/console_compat.h -I$(AOT) -I$(RT) -I$(RT)/third_party/libregexp -I$(RT)/third_party/llhttp
-LIBS := $(LIBPSL1GHT_LIB) -lrsx -lgcm_sys -lio -lsysutil -lnet -lsysmodule -lrt -llv2 -lm
-SOURCES := main host shell gpu scene work streams trim trace
+LIBS := $(LIBPSL1GHT_LIB) -lrsx -lgcm_sys -lio -lsysutil -lnet -laudio -lsysmodule -lrt -llv2 -lm
+SOURCES := main host shell gpu scene work streams trim trace areas voices
 OBJECTS := $(SOURCES:%=$(OUT)/%.o) $(OUT)/work.spu.o $(OUT)/rt.o $(OUT)/app.o $(OUT)/aot.o $(OUT)/libc.o
 
 all: $(OUT)/EBOOT.BIN

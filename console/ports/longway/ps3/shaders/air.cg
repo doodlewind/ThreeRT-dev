@@ -1,0 +1,35 @@
+// Colours leave the programs multiplied with the exposure, as sqrt(c / (c + 1)).
+half3 encode(half3 c) { return sqrt(c / (c + 1)); }
+half3 decode(half3 e) { half3 q = e * e; return q / max(1.004h - q, 0.004h); }
+#ifdef VERTEX
+uniform float4 p_sun;      // where it is; how low, from 0 to 1
+uniform float4 p_look;     // exposure, height of the frame above the sea, seconds, how far along the road
+uniform float4 p_air[2];   // what the sun's height alone decides, from air() in app.ts
+uniform float4 p_near;     // the haze and how thick it is around the eye
+// The game's air (light.js, `aerial`): what comes through times the exposure in w, and what it adds.
+float4 air(float3 at) {
+  float3 ray = at - e_eye.xyz;
+  float d = length(ray);
+  float broad = pow(max(dot(ray, p_sun.xyz) / d, 0), 5), broad2 = broad * broad;
+  float glow = lerp(broad, broad2 * broad2, p_air[0].x);
+  float low = max(0, min(at.y, e_eye.y) + p_look.y), rise = abs(at.y - e_eye.y) + 0.01;
+  float2 deep = exp2(low * float2(-0.001337, -0.004453));             // 324 m, and three times 108 m
+  float altitude = deep.x / (1 + rise * 0.0005);
+  float inversion = exp2(-0.005338 * low) / (1 + 0.0024 * rise);
+  float layer = lerp(altitude * altitude, altitude, p_air[0].y);
+  float far = saturate((d - 990) * 0.00033);
+  float clear = (1 - far * far * (3 - 2 * far)) * p_air[0].z;
+  float marine = 0.000013 + (0.000001 + 0.000038 * layer + 0.000029 * inversion + 0.000027 * glow) * (1 - 0.821 * clear);
+  float dz = rise * 0.0030864, through = exp2(dz * -1.442695);
+  float column = deep.y * ((1 - through) / dz);
+  float dust = column * deep.y * deep.y * (1 + through * (1 + through)) * 0.33333;
+  float alpine = 0.0000081 + (0.00002 * column + 0.000028 * dust + 0.000011 * glow * column) * (1 - 0.662 * clear);
+  float left = exp2(max(d - 36, 0) * lerp(marine, alpine, p_air[0].w) * -1.442695);
+  return float4(p_air[1].rgb * ((0.624 + p_air[1].w * glow) * (1 - left)), left) * p_look.x;
+}
+// The same within a few hundred metres, where little of it is.
+float4 near_air(float3 at) {
+  float left = 1 - max(distance(at, e_eye.xyz) - 36, 0) * p_near.w;
+  return float4(p_near.rgb * (1 - left), left) * p_look.x;
+}
+#endif

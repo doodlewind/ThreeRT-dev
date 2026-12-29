@@ -1,0 +1,7 @@
+#include "air.cg"
+uniform sampler2D base : TEXUNIT0;     // what changes slowly, as sqrt(c / (c + 1))
+uniform sampler2D rest : TEXUNIT1;     // how much brighter each texel is
+half4 main(float2 st : TEXCOORD0, float2 scale : TEXCOORD1) : COLOR {
+  half3 c = decode(tex2D(base, st).rgb);
+  return half4(encode(c * (tex2D(rest, st).rgb * (half)scale.x)), scale.y);
+}

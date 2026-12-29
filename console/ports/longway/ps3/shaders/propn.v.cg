@@ -1,0 +1,3 @@
+// For what is near: prop.v.cg with less to do about the air.
+#define AIR near_air
+#include "prop.v.cg"

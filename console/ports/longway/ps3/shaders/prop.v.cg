@@ -1,0 +1,15 @@
+// Things with their light in their vertices, as a square root. o[4]: what 1 stands for, the scale of st.
+#define VERTEX
+#include "engine.cg"
+#include "air.cg"
+#ifndef AIR
+#define AIR air
+#endif
+void main(float4 at : ATTR0, float4 light : ATTR3, float2 uv : ATTR8, out float4 position : POSITION, out float2 st : TEXCOORD0,
+          out float4 haze : TEXCOORD1, out float3 color : TEXCOORD2) {
+  float3 p = part_position(at.xyz);
+  position = project(p);
+  st = uv * o[4].y;
+  haze = AIR(p);
+  color = light.rgb * light.rgb * (o[4].x * haze.w);
+}

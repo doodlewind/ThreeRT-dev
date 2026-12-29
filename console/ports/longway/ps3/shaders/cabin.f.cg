@@ -1,0 +1,13 @@
+// The car from inside, where it fills half of the picture: car.f.cg with one look at what it mirrors and no glints.
+#include "car.cg"
+half4 main(float4 diffuse : TEXCOORD0, float4 normal : TEXCOORD1, float4 eye : TEXCOORD2, float4 mirror : TEXCOORD3) : COLOR {
+  half3 n = normalize((half3)normal.xyz), v = normalize(eye.xyz);
+  half edge = 1 - saturate(dot(n, v)), rough = normal.w;
+  edge *= edge; edge *= edge;
+  half3 f = mirror.rgb + edge * (1 - rough) * 0.5h;
+  half3 c = decode(texCUBElod(here, float4(reflect(-v, n), rough * 5.5h)).rgb);
+  // Most of the sky is behind the roof for what is not metal, and what comes in is as warm as the seats.
+  half metal = saturate(mirror.r * 8 - 0.35h);
+  c = lerp(dot(c, half3(0.3h, 0.55h, 0.15h)) * half3(0.36h, 0.33h, 0.3h), c, metal);
+  return half4(encode(diffuse.rgb + c * f * (half)eye.w), 1);
+}

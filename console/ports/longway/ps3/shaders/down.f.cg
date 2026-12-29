@@ -1,0 +1,13 @@
+// What a lens scatters: `shine` in the game's stock.js, a quarter as large.
+#include "air.cg"
+uniform sampler2D from : TEXUNIT0;
+half3 shine(half3 e) {
+  half3 c = decode(e);
+  half most = max(c.r, max(c.g, c.b));
+  half soft = smoothstep(0.398h, 1.31h, most);
+  return c * ((0.027h + 0.5h * soft) * min(1, 6 / max(0.01h, most)));
+}
+half4 main(float4 a : TEXCOORD1, float4 b : TEXCOORD2) : COLOR {
+  half3 sum = shine(tex2D(from, a.xy).rgb) + shine(tex2D(from, a.zw).rgb) + shine(tex2D(from, b.xy).rgb) + shine(tex2D(from, b.zw).rgb);
+  return half4(encode(sum * 0.25h), 1);
+}

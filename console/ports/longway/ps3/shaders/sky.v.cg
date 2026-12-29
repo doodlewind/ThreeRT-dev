@@ -1,0 +1,10 @@
+// Around the eye, behind everything. The place it is asked for at has how much of it covers what is there.
+#define VERTEX
+#include "engine.cg"
+#include "air.cg"
+void main(float4 at : ATTR0, float2 uv : ATTR8, out float4 position : POSITION, out float2 st : TEXCOORD0, out float2 scale : TEXCOORD1) {
+  position = project(e_eye.xyz + at.xyz * O_UNIT * 1000);
+  position.z = position.w * 0.999999;
+  st = uv;
+  scale = float2(o[4].x * p_look.x, o[0].x);
+}

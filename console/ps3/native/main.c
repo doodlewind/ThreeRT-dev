@@ -3,6 +3,7 @@
 #include "../aot/aot.h"
 #include "gpu.h"
 #include "scene.h"
+#include "voices.h"
 #include <lv2/process.h>
 #include <math.h>
 #include <stdio.h>
@@ -30,6 +31,8 @@ static void track(average *a, float v) {
 static void submit(void *user, int channel, const void *data, size_t bytes, int count) {
   (void)user;
   if (channel == 255) quit = true;
+  else if (channel == SOUND_FRAME && bytes >= sizeof(sound_frame)) voices_frame(data);
+  else if (channel == SOUND_VOICES) voices_play(data, count < 0 || (size_t)count * sizeof(sound_voice) > bytes ? 0 : count);
   else scene_submit(channel, data, bytes, count);
 }
 
@@ -50,6 +53,7 @@ int main(void) {
     host_log("could not start the renderer");
     return 1;
   }
+  voices_open(HOST_DIR "/sounds.pak");             // a title may be silent
   u64 t0 = host_ticks();
   const char *error = aot_boot(&(aot_config){ .root = HOST_DIR "/", .submit = submit, .receive = receive, .nursery_kib = 512 });
   host_log("app started in %.0f ms, %u MiB of main memory left%s%s", (double)host_ms(host_ticks() - t0), host_memory_left() >> 20, error ? ": " : "", error ? error : "");
@@ -130,6 +134,7 @@ int main(void) {
   }
   host_log("closing after %u frames", gpu.frame);
   if (gpu.stuck) sysProcessExit(1);               // waiting for it would never end
+  voices_close();
   gpu_close();
   if (shell) shell_close();
   host_pad_close();

@@ -21,7 +21,7 @@ static int listener = -1;
 static volatile bool running, exit_wanted, reload_wanted;
 static volatile int shot_state;   // 0 idle, 1 wanted, 2 ready
 static host_shot shot;
-static char status[1024] = "{}";
+static char status[2048] = "{}";
 static volatile int inject_frames;
 const char *volatile host_stage = "start";
 static host_pad inject;

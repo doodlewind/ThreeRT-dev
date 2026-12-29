@@ -1,0 +1,225 @@
+"""The car's meshes from bake/car.mjs, simplified, with what each vertex sees of the sky and of the sun baked in.
+
+car(BAKED, name) gives {node: {kind: arrays}}; `python car.py BAKED` writes BAKED/car/NAME.npz for cook.py.
+"""
+import ctypes
+import json
+import pathlib
+import sys
+
+import numpy as np
+
+AZIMUTHS, HEIGHTS = 8, (0.5, 0.15)       # radians; from the car's front, clockwise from above
+rng = np.random.default_rng(5)
+
+
+def load(path):
+    meta, blob, at, parts = json.loads(path.with_suffix(".json").read_text()), path.with_suffix(".bin").read_bytes(), 0, []
+    for p in meta["parts"]:
+        r = dict(p)
+        for k in ("at", "normal", "uv", "color", "finish", "index"):
+            r[k] = np.frombuffer(blob, "<u4" if k == "index" else "<f4", p[k], at)
+            at += p[k] * 4
+        for k, n in (("at", 3), ("normal", 3), ("uv", 2), ("color", 3), ("finish", 3), ("index", 3)):
+            r[k] = r[k].reshape(-1, n).copy()
+        if r.get("mirrored"):
+            r["index"] = r["index"][:, ::-1]
+        parts.append(r)
+    return meta, parts
+
+
+def kind(p):
+    if "mirror" in p:
+        return f"mirror{p['mirror']}"
+    if p["transparent"] and not p["path"].startswith("shell"):
+        return "nothing"                                # the covers of the gauges, a twentieth of a reflection
+    if p["path"] in ("shell_windows",):
+        return "glass"
+    if p["path"] == "shell_headlamp":
+        return "lens"
+    if p.get("picture"):
+        return "picture:" + p["picture"]
+    if "Basic" in p["type"] and p["node"].startswith("hand"):
+        return "ink"
+    return "solid"
+
+
+def unit(v):
+    return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12)
+
+
+def sphere(n):
+    k = np.arange(n) + 0.5
+    y, a = 1 - 2 * k / n, k * 2.399963
+    r = np.sqrt(1 - y * y)
+    return np.stack([np.cos(a) * r, y, np.sin(a) * r], 1)
+
+
+class Scene:
+    def __init__(self, triangles):
+        import embreex.rtcore_scene as rtcs
+        from embreex.mesh_construction import TriangleMesh
+        self.scene = rtcs.EmbreeScene()
+        self.mesh = TriangleMesh(self.scene, triangles.astype("f4"))
+
+    def hit(self, origin, way, far=1e30):
+        return self.scene.run(origin.astype("f4"), way.astype("f4"), np.full(len(origin), far, "f4"), query="INTERSECT")
+
+    def open(self, origin, way, far=1e30):
+        out = np.empty(len(origin), bool)
+        for i in range(0, len(origin), 4_000_000):
+            out[i:i + 4_000_000] = self.hit(origin[i:i + 4_000_000], way[i:i + 4_000_000], far) < 0
+        return out
+
+
+def simplify(p, error):
+    import meshoptimizer as mo
+    from meshoptimizer._loader import lib
+    # The package leaves the types out, and past eight arguments that matters on ARM.
+    size_t, pointer = ctypes.c_size_t, ctypes.c_void_p
+    lib.meshopt_simplifyWithAttributes.argtypes = [pointer, pointer, size_t, pointer, size_t, size_t, pointer, size_t, pointer, size_t, pointer, size_t,
+                                                   ctypes.c_float, ctypes.c_uint, pointer]
+    lib.meshopt_simplifyWithAttributes.restype = size_t
+    at, idx = np.ascontiguousarray(p["at"], "f4"), np.ascontiguousarray(p["index"].ravel(), "u4")
+    extra = np.concatenate([p["normal"], np.sqrt(np.clip(p["color"], 0, 1)) * 0.6, p["finish"][:, :1] * 0.4], 1).astype("f4")
+    size = float((at.max(0) - at.min(0)).max()) or 1
+    out = np.empty_like(idx)
+    count = mo.simplify_with_attributes(out, idx, at, extra, np.array([0.02 / 1] * 3 + [0.03] * 4, "f4") * 0.5, target_index_count=0,
+                                        target_error=ctypes.c_float(error / size), options=8)
+    return out[:count].reshape(-1, 3)
+
+
+def seen(parts, matrices, eyes, count):
+    """Which triangles any of the rays from the eyes hit; glass lets them through."""
+    solid = [(i, p) for i, p in enumerate(parts) if kind(p) not in ("glass", "lens", "nothing")]
+    tri, owner = [], []
+    for i, p in solid:
+        m = matrices[p["node"]]
+        at = p["at"] @ m[:3, :3].T + m[:3, 3]
+        tri.append(at[p["index"]])
+        owner.append(np.stack([np.full(len(p["index"]), i), np.arange(len(p["index"]))], 1))
+    scene, owner = Scene(np.concatenate(tri)), np.concatenate(owner)
+    keep = np.zeros(len(owner), bool)
+    for origin, way in eyes(count):
+        h = scene.hit(origin, way)
+        keep[h[h >= 0]] = True
+    out = {}
+    for i, p in solid:
+        out[i] = keep[owner[:, 0] == i]
+    return out
+
+
+def outside(count):
+    # From all around at the height of the lens and above, towards points in the car.
+    for y in (0.5, 1.0, 1.8, 3.0, 6.0):
+        for a in np.arange(0, 2 * np.pi, np.pi / 12):
+            o = np.array([np.sin(a) * 8, y, np.cos(a) * 8])
+            to = rng.uniform([-0.95, 0.0, -2.2], [0.95, 1.75, 2.2], (count, 3))
+            yield np.broadcast_to(o, to.shape), unit(to - o)
+
+
+def inside(count):
+    # Where the driver's head goes, looking everywhere but far behind.
+    for _ in range(40):
+        o = np.array([-0.322, 1.126, 0.257]) + rng.uniform(-1, 1, 3) * [0.09, 0.05, 0.08]
+        way = unit(rng.normal(size=(count, 3)))
+        yield np.broadcast_to(o, way.shape), way
+
+
+def bake(baked, name):
+    meta, parts = load(baked / "car" / name)
+    matrices = {k: np.array(v, "f8").reshape(4, 4).T for k, v in meta["nodes"].items()}
+    cabin = name == "cabin"
+    if name == "flock":
+        # They stand at the side of a road somewhere: here each around the first one's feet.
+        low = min((p["at"] @ matrices[p["node"]][:3, :3].T + matrices[p["node"]][:3, 3])[:, 1].min() for p in parts)
+        middle = matrices["torso0"][:3, 3].copy()
+        for m in matrices.values():
+            m[:3, 3] -= [middle[0], low, middle[2]]
+    parts = [p for p in parts if kind(p) != "nothing"]
+    vis = {} if name == "flock" else seen(parts, matrices, inside if cabin else outside, 400_000)
+    before, after = 0, 0
+    for i, p in enumerate(parts):
+        before += len(p["index"])
+        if i in vis:
+            # Whole neighbourhoods stay: a triangle goes only if nothing at its corners was seen.
+            touched = np.zeros(len(p["at"]), bool)
+            touched[p["index"][vis[i]].ravel()] = True
+            p["index"] = p["index"][touched[p["index"]].any(1)]
+        if len(p["index"]):
+            p["index"] = simplify(p, {"cabin": 0.0009, "car": 0.0013, "other": 0.004, "flock": 0.003}[name] if not p.get("picture") else 0.001)
+        after += len(p["index"])
+    print(name, before, "triangles,", after, "left")
+    # The world the light is measured in: the simplified car on the ground.
+    tri = [(p["at"] @ matrices[p["node"]][:3, :3].T + matrices[p["node"]][:3, 3])[p["index"]] for p in parts if kind(p) not in ("glass", "lens", "nothing") and len(p["index"])]
+    ground = np.array([[[-9, 0, -9], [9, 0, 9], [9, 0, -9]], [[-9, 0, -9], [-9, 0, 9], [9, 0, 9]]], "f4")
+    ground[..., 1] = -0.0
+    car = Scene(np.concatenate(tri))
+    ways = sphere(192)
+    out = {}
+    for p in parts:
+        if not len(p["index"]):
+            continue
+        used, idx = np.unique(p["index"], return_inverse=True)
+        m = matrices[p["node"]]
+        at = p["at"][used] @ m[:3, :3].T + m[:3, 3]
+        n = unit(p["normal"][used] @ np.linalg.inv(m[:3, :3]))
+        o = at + n * 0.004
+        # Light from the sky and what is around, by the cosine.
+        dots = n @ ways.T
+        pick = dots > 0.05
+        i, k = np.nonzero(pick)
+        free = car.open(o[i], ways[k], 4.0)
+        weight = np.zeros(len(at))
+        np.add.at(weight, i, dots[i, k] * free)
+        total = (dots * pick).sum(1)
+        ao = weight / np.maximum(total, 1e-6)
+        sun = np.zeros((len(at), 2 * AZIMUTHS))
+        for h, height in enumerate(HEIGHTS):
+            for a in range(AZIMUTHS):
+                for da in (-0.13, 0, 0.13):
+                    b = (a / AZIMUTHS) * 2 * np.pi + da
+                    way = np.array([np.sin(b) * np.cos(height), np.sin(height), -np.cos(b) * np.cos(height)])
+                    sun[:, h * AZIMUTHS + a] += car.open(o, np.broadcast_to(way, o.shape), 6.0) / 3
+        group = out.setdefault((p["node"], kind(p)), [])
+        group.append(dict(at=p["at"][used], normal=unit(p["normal"][used]), uv=p["uv"][used], color=p["color"][used], finish=p["finish"][used],
+                          ao=ao, sun=sun, index=idx.reshape(-1, 3), shift=np.array(p.get("shift", [1, 1, 0, 0]))))
+    result = {"nodes": json.dumps(meta["nodes"])}
+    for (node, k), group in out.items():
+        base, idx = 0, []
+        for g in group:
+            idx.append(g["index"] + base)
+            base += len(g["at"])
+            g["uv"] = g["uv"] * g["shift"][:2] + g["shift"][2:]
+        key = f"{node}/{k}/"
+        for f in ("at", "normal", "uv", "color", "finish", "ao", "sun"):
+            result[key + f] = np.concatenate([g[f] for g in group]).astype("f4")
+        result[key + "index"] = np.concatenate(idx).astype("u4")
+        print("  ", key, base, "vertices", sum(map(len, idx)), "triangles")
+    if name == "car":
+        result["shadow"] = shadow(car)
+    np.savez_compressed(baked / "car" / f"{name}.npz", **result)
+
+
+def shadow(car, n=128, slices=32, size=5.0):
+    """What the car keeps from the ground around it: from the sun at 0.5 radians by azimuth, and in one more slice from the sky."""
+    x = (np.arange(n) + 0.5) / n * 2 * size - size
+    at = np.stack(np.meshgrid(x, [0.004], x, indexing="ij"), -1)[:, 0].transpose(1, 0, 2).reshape(-1, 3)     # rows are z
+    out = np.zeros((slices + 1, n, n), "f4")
+    for s in range(slices):
+        for j in range(12):
+            a, h = (s + rng.uniform(-0.15, 0.15)) / slices * 2 * np.pi, 0.5 + rng.uniform(-0.012, 0.012)
+            o = at + rng.uniform(-size / n, size / n, at.shape) * [1, 0, 1]
+            way = np.array([np.sin(a) * np.cos(h), np.sin(h), -np.cos(a) * np.cos(h)])
+            out[s] += car.open(o, np.broadcast_to(way, o.shape)).reshape(n, n) / 12
+    ways = sphere(400)
+    ways = ways[ways[:, 1] > 0.03]
+    for w in ways:
+        out[slices] += car.open(at, np.broadcast_to(w, at.shape)).reshape(n, n) * w[1]
+    out[slices] /= ways[:, 1].sum()
+    return out
+
+
+if __name__ == "__main__":
+    for which in sys.argv[2:] or ("car", "cabin"):
+        bake(pathlib.Path(sys.argv[1]), which)

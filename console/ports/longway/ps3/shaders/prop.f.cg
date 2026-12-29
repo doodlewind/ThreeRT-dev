@@ -1,0 +1,7 @@
+// What stands about: its light from its vertices, and the grain of rock from a picture that all share.
+#include "air.cg"
+uniform sampler2D grain : TEXUNIT13;
+half4 main(float2 st : TEXCOORD0, float4 haze : TEXCOORD1, float3 color : TEXCOORD2) : COLOR {
+  half rough = tex2D(grain, st * 0.45).g * 2;
+  return half4(encode((half3)(color * rough + haze.rgb)), 1);
+}

@@ -1,0 +1,3 @@
+// The car around the driver: car.v.cg with what the game adds in there.
+#define CABIN
+#include "car.v.cg"

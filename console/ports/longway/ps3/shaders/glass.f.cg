@@ -1,0 +1,10 @@
+#include "car.cg"
+half4 main(float4 diffuse : TEXCOORD0, float4 normal : TEXCOORD1, float4 eye : TEXCOORD2) : COLOR {
+  half3 n = normalize((half3)normal.xyz), v = normalize(eye.xyz);
+  n = dot(n, v) < 0 ? -n : n;
+  half edge = 1 - saturate(dot(n, v));
+  half f = 0.05h + 0.95h * edge * edge * edge * edge * edge;
+  half3 c = mirrored(reflect(-v, n), 0.02h) * (f * (half)eye.w);
+  // Added to a root: as much as it is on something that is neither dark nor bright.
+  return half4(min(encode(c), c * 1.7h), saturate(0.12h + f));
+}

@@ -1,0 +1,17 @@
+// The game's development of the negative (develop.js): glow, and then the
+// shoulder its meter chose, AgX and the dyes from two tables.
+uniform sampler2D from : TEXUNIT0;
+uniform sampler2D glow : TEXUNIT1;
+uniform sampler3D grade : TEXUNIT12;
+uniform sampler2D noise : TEXUNIT13;
+uniform sampler3D shoulder : TEXUNIT14;
+uniform float4 p_film;     // shoulder, of the most; amount of grain, and where in the noise
+half4 main(float4 uv : TEXCOORD0, float4 two : TEXCOORD1, float4 at : WPOS) : COLOR {
+  half3 e = tex2D(from, two.xy).rgb * 0.5h + tex2D(from, two.zw).rgb * 0.5h, g = tex2D(glow, uv.xy).rgb;
+  half r = dot(uv.zw, uv.zw) * 0.25h;
+  // With q = c / (c + 1), which is what e is the root of, light is added and multiplied without leaving it.
+  half3 left = 1 - e * e, a = (1 - left + g * g * half3(0.108h, 0.092h, 0.086h) * left) * ((1 - 1.11h * r * r) * half3(1.021h, 1.021h, 0.982h));
+  half3 c = sqrt(a / (left + a + 0.0005h)) * (31.0h / 32) + 0.5h / 32;
+  half3 q = lerp(tex3D(grade, c).rgb, tex3D(shoulder, c).rgb, (half)p_film.x);
+  return half4(q + (tex2D(noise, at.xy / 512 + p_film.zw).r - 0.5h) * (half)p_film.y, 1);
+}

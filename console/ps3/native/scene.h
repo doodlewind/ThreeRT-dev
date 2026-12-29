@@ -26,6 +26,10 @@ enum {
   SCENE_POSES = 7,
   // scene_baked, one record: what the baked light of rays.pak comes to now.
   SCENE_BAKED = 8,
+  // scene_area records (areas.h): pieces of a world too large for the memory, the most wanted first.
+  SCENE_AREAS = 9,
+  // scene_window records: pictures of the areas from elsewhere, such as what a car's mirrors show.
+  SCENE_WINDOWS = 10,
 };
 // What the app can read back.
 enum {
@@ -34,11 +38,15 @@ enum {
   SCENE_GLANCE = 0,
   // The `number` of the view that this picture was drawn from: one float.
   SCENE_GLANCED = 1,
+  // How many of the areas it wants are not there yet: one float.
+  SCENE_MISSING = 2,
+  // Four floats that device.py sets by the names a, b, c and d, for an app that wants to be told something.
+  SCENE_TOLD = 3,
 };
 // Records of each that count. What is over is left out, and the log says so.
 enum {
   SCENE_MOST_PARAMS = 64, SCENE_MOST_MODELS = 64, SCENE_MOST_LIGHTS = 64, SCENE_MOST_NODES = 96,
-  SCENE_MOST_POSES = 48, SCENE_MOST_QUADS = 512,
+  SCENE_MOST_WINDOWS = 2, WINDOW_W = 512, WINDOW_H = 256, SCENE_MOST_POSES = 48, SCENE_MOST_QUADS = 512,
 };
 #define GLANCE_W 32
 #define GLANCE_H 18
@@ -61,6 +69,8 @@ typedef struct scene_view {
   float lens[4];
   float zenith[3], pad2;                // the world's way up, whichever axis that is
 } scene_view;
+// Its picture is on `unit` for the programs that ask for it, and stays as it was while it is not `fresh`.
+typedef struct scene_window { float right[3], up[3], forward[3], eye[3], fov, near, width, height, unit, fresh, pad[2]; } scene_window;
 typedef struct scene_light { float at[3], radius, color[3], pad; } scene_light;   // black is off, and costs nothing
 typedef struct scene_node {
   // flags: 1 hides it from the camera, 2 from the mirror, 4 casts none. `high`: metres from its origin down to the ground that

@@ -10,6 +10,7 @@
 #include "trace.h"
 #include "streams.h"
 #include "trim.h"
+#include "areas.h"
 #include <altivec.h>
 #include <malloc.h>
 #include <math.h>
@@ -30,6 +31,7 @@
 // The soft picture of the mirror: for ground that is wet but not a puddle.
 #define SOFT_W 96
 #define SOFT_H 54
+#define AREAS_SPARE (12u << 20)
 
 enum { UNIT_SHADOW = 8, UNIT_MIRROR = 9, UNIT_MIRROR_SOFT = 10, UNIT_ABOVE = 11, UNIT_AROUND = 15 };
 // Rows of the per-draw constants, as shaders/engine.cg lists them.
@@ -75,7 +77,8 @@ static gpu_param *app_param[SCENE_MOST_PARAMS];
 static int app_rows[SCENE_MOST_PARAMS], app_params;
 static u32 model_ids[SCENE_MOST_MODELS];
 // For finding what the GPU trips over: which passes run, and which parts.
-static float tune_passes = 63, tune_scale, tune_detail = 1, tune_trim = 1, tune_rays = 1;
+static float tune_app[4];
+static float tune_passes = 127, tune_scale, tune_detail = 1, tune_trim = 1, tune_rays = 1;
 // Of a prepared scene: two pixels of error in a picture this fine look the same on a television as one, for a quarter less to do.
 static float tune_still = 0.5f, tune_relief = PACK_RELIEF;
 static u32 wide = WIDTH, high = HEIGHT;           // of this frame
@@ -107,7 +110,10 @@ static float over_row[3][4];                      // from the world: across, dow
 static struct { float at[2], far; } spots[SCENE_MOST_NODES];
 static int spot_count;
 static draw *sort_space;
-static char status[512] = "{}";
+static scene_window windows[SCENE_MOST_WINDOWS];
+static gpu_target panes[SCENE_MOST_WINDOWS];
+static int window_count;
+static char status[768] = "{}";
 
 static float dot3(const float *a, const float *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 static void cross(float *to, const float *a, const float *b) {
@@ -151,6 +157,10 @@ static program *find_program(const char *name, bool vertex) {
   p->vertex = vertex;
   p->ok = load_program(p);
   return p->ok ? p : NULL;
+}
+static program_pair find_pair(const char *vertex, const char *fragment) {
+  program *v = find_program(vertex, true), *f = find_program(fragment, false);
+  return (program_pair){ v ? &v->v : NULL, f ? &f->f : NULL };
 }
 void scene_reload(void) {
   gpu_idle();
@@ -211,7 +221,7 @@ static bool load_pack(const char *name, u32 *texels_offset) {
     bool video = s->tag == PACK_TEXELS;
     u32 offset = 0;
     // The RSX reads indices from main memory, which has the room.
-    u8 *to = video ? gpu_vram(s->bytes + 128, 128, &offset) : s->tag == PACK_INDICES ? gpu_main(s->bytes, &offset) : memalign(256, s->bytes + 16);
+    u8 *to = video ? gpu_vram(s->bytes + 128, 128, &offset) : s->tag == PACK_INDICES ? gpu_main(s->bytes + 128, &offset) : memalign(256, s->bytes + 16);
     if (!to) { host_log("scene: no room for section %u, %u KiB", i, s->bytes >> 10); return false; }
     for (u32 at = 0; at < s->bytes;) {
       u32 n = s->bytes - at < block ? s->bytes - at : block;
@@ -302,6 +312,8 @@ bool scene_open(const char *directory) {
       || !gpu_target_init(&shadow, SHADOW_SIZE * 2, SHADOW_SIZE, false, 0, true, false, true)
       || !gpu_target_init(&mirror, MIRROR_W, MIRROR_H, true, GCM_SURFACE_A8R8G8B8, true, false, true)
       || !gpu_target_init(&half, MIRROR_W / 4, MIRROR_H / 4, true, GCM_SURFACE_A8R8G8B8, false, false, false)
+      || !gpu_target_init(&panes[0], WINDOW_W, WINDOW_H, true, GCM_SURFACE_A8R8G8B8, true, false, false)
+      || !gpu_target_init(&panes[1], WINDOW_W, WINDOW_H, true, GCM_SURFACE_A8R8G8B8, true, false, false)
       || !gpu_target_init(&soft, SOFT_W, SOFT_H, true, GCM_SURFACE_A8R8G8B8, false, false, false)
       || !gpu_target_init(&bloom[0], WIDTH / 4, HEIGHT / 4, true, GCM_SURFACE_A8R8G8B8, false, false, false)
       || !gpu_target_init(&bloom[1], WIDTH / 8, HEIGHT / 8, true, GCM_SURFACE_A8R8G8B8, false, false, false)
@@ -339,6 +351,12 @@ bool scene_open(const char *directory) {
     if (!glances[i]) return false;
     memset(glances[i], 0, GLANCE_W * GLANCE_H * 4);
   }
+  // What the renderer has not taken, but for a little that programs read again may need.
+  areas_open(root, gpu.vram_free - AREAS_SPARE, find_pair);
+  host_tune_add("a", &tune_app[0]);
+  host_tune_add("b", &tune_app[1]);
+  host_tune_add("c", &tune_app[2]);
+  host_tune_add("d", &tune_app[3]);
   host_tune_add("passes", &tune_passes);
   host_tune_add("scale", &tune_scale);
   host_tune_add("trim", &tune_trim);
@@ -400,6 +418,8 @@ void scene_submit(int channel, const void *data, size_t bytes, int count) {
     case SCENE_NODES: node_count = copy(nodes, SCENE_MOST_NODES, sizeof nodes[0], data, bytes, count); break;
     case SCENE_POSES: pose_count = copy(poses, SCENE_MOST_POSES, sizeof poses[0], data, bytes, count); break;
     case SCENE_QUADS: quad_count = copy(quads, SCENE_MOST_QUADS, sizeof quads[0], data, bytes, count); break;
+    case SCENE_WINDOWS: window_count = copy(windows, SCENE_MOST_WINDOWS, sizeof windows[0], data, bytes, count); break;
+    case SCENE_AREAS: areas_want(data, count < 0 ? 0 : (size_t)count * sizeof(scene_area) > bytes ? (int)(bytes / sizeof(scene_area)) : count); break;
     case SCENE_BAKED: copy(&baked, 1, sizeof baked, data, bytes, 1); break;
     case SCENE_PARAMS: {
       const float *f = data;
@@ -424,9 +444,8 @@ static void side(camera *c, int a, float sign) {
   float n = 1 / sqrtf(dot3(p, p) + 1e-20f);
   for (int i = 0; i < 4; i++) p[i] *= n;
 }
-static void perspective(camera *c, const float *right, const float *up, const float *forward, const float *eye, float shows) {
-  const float aspect = (float)WIDTH / HEIGHT;
-  float t = 1 / tanf(view.fov * (float)M_PI / 360), n = view.near, f = view.far;
+static void look(camera *c, const float *right, const float *up, const float *forward, const float *eye, float fov, float aspect, float n, float f, float shows) {
+  float t = 1 / tanf(fov * (float)M_PI / 360);
   const float *axis[3] = { right, up, forward };
   float k[3] = { t / aspect, t, (f + n) / (f - n) };
   for (int i = 0; i < 3; i++) {
@@ -442,6 +461,9 @@ static void perspective(camera *c, const float *right, const float *up, const fl
   c->parallel = false;
   // Detail is packed for 720 lines and 49 degrees.
   c->scale = view.detail * tune_detail * t / 2.1943f * shows;
+}
+static void perspective(camera *c, const float *right, const float *up, const float *forward, const float *eye, float shows) {
+  look(c, right, up, forward, eye, view.fov, (float)WIDTH / HEIGHT, view.near, view.far, shows);
 }
 // Orthographic, along the sun, held to whole texels so edges stay still.
 static void sunlight(camera *c, float reach) {
@@ -912,6 +934,30 @@ static void opaque_state(void) {
   rsxSetPolygonOffsetFillEnable(g, GCM_FALSE);
 }
 static const u32 ALL_COLOURS = GCM_COLOR_MASK_A | GCM_COLOR_MASK_R | GCM_COLOR_MASK_G | GCM_COLOR_MASK_B;
+static void draw_windows(void) {
+  gcmContextData *g = gpu.list;
+  for (int i = 0; i < window_count; i++) {
+    const scene_window *w = &windows[i];
+    u16 across = (u16)fminf(w->width, WINDOW_W), down = (u16)fminf(w->height, WINDOW_H);
+    if (w->fresh > 0 && across && down) {
+      camera c;
+      look(&c, w->right, w->up, w->forward, w->eye, w->fov, (float)across / down, w->near, view.far, 1);
+      gpu_target_resize(&panes[i], across, down);
+      gpu_target_begin(&panes[i]);
+      opaque_state();
+      rsxSetColorMask(g, ALL_COLOURS);
+      rsxSetClearDepthStencil(g, 0xffffff00u);
+      rsxSetClearColor(g, 0);
+      rsxClearSurface(g, GCM_CLEAR_R | GCM_CLEAR_G | GCM_CLEAR_B | GCM_CLEAR_A | GCM_CLEAR_Z | GCM_CLEAR_S);
+      camera_params(&c);
+      areas_gather(&(areas_seen){ c.plane, c.planes, c.eye });
+      areas_draw(false);
+      areas_draw(true);
+    }
+    if (w->unit > 0 && panes[i].color.t.width) gpu_bind_texture((int)w->unit, &panes[i].color);
+  }
+  if (window_count) { rsxInvalidateTextureCache(g, GCM_INVALIDATE_TEXTURE); gpu_mark("windows"); }
+}
 
 // Where the sun's two maps are for this view: what follows needs that whether they are drawn or not.
 static camera sun_near, sun_far;
@@ -1276,6 +1322,7 @@ static void choose_rays(void) {
 
 void scene_draw(void) {
   gcmContextData *g = gpu.list;
+  areas_step();
   mirrored = view.mirror > 0 && dot3(view.plane, view.eye) + view.plane[3] > 0;
   choose_size();
   choose_rays();
@@ -1336,6 +1383,7 @@ void scene_draw(void) {
   gpu_bind_texture(UNIT_MIRROR, seen ? &mirror.color : &black);
   gpu_bind_texture(UNIT_MIRROR_SOFT, !seen ? &black : rough ? &soft.color : &mirror.color);
 
+  draw_windows();
   camera_list.count = 0;
   if (view.world > 0) gather_world(&camera_list, &c, bits, false);
   gather_nodes(&camera_list, &c, 1, false);
@@ -1359,6 +1407,10 @@ void scene_draw(void) {
   }
   if (run & 8) draw_list(&camera_list, &c, PACK_FORWARD, 0, opaque);
   gpu_mark("opaque");
+  areas_gather(&(areas_seen){ c.plane, c.planes, c.eye });
+  if (run & 64) areas_draw(false);
+  gpu_mark("areas");
+  if (run & 64) areas_draw(true);
   if (run & 16) draw_list(&camera_list, &c, PACK_FORWARD, opaque, camera_list.count);
   gpu_mark("blended");
   rsxInvalidateTextureCache(g, GCM_INVALIDATE_TEXTURE);
@@ -1389,8 +1441,10 @@ void scene_draw(void) {
   const list *all[4] = { &camera_list, &mirror_list, &near_list, &far_list };
   u32 triangles[4];
   for (int i = 0; i < 4; i++) triangles[i] = all[i]->count ? all[i]->triangles + trim_kept(all[i]->pass) : 0;
-  snprintf(status, sizeof status, "{\"size\":[%u,%u],\"draws\":%u,\"triangles\":%u,\"mirror\":[%u,%u],\"sun\":[%u,%u,%u,%u],\"words\":%u,\"spu\":[%.2f,%.2f,%.2f],\"rays\":%u,\"wait\":%.2f,\"free\":%.2f,\"share\":%.2f,\"eye\":[%.2f,%.2f,%.2f],\"forward\":[%.3f,%.3f,%.3f],\"fov\":%.1f}",
-           wide, high, camera_list.count, triangles[0], mirror_list.count, triangles[1], near_list.count, triangles[2],
+  char pieces[160];
+  areas_status(pieces, sizeof pieces);
+  snprintf(status, sizeof status, "{\"areas\":%s,\"size\":[%u,%u],\"draws\":%u,\"triangles\":%u,\"mirror\":[%u,%u],\"sun\":[%u,%u,%u,%u],\"words\":%u,\"spu\":[%.2f,%.2f,%.2f],\"rays\":%u,\"wait\":%.2f,\"free\":%.2f,\"share\":%.2f,\"eye\":[%.2f,%.2f,%.2f],\"forward\":[%.3f,%.3f,%.3f],\"fov\":%.1f}",
+           pieces, wide, high, camera_list.count, triangles[0], mirror_list.count, triangles[1], near_list.count, triangles[2],
            far_list.count, triangles[3], (u32)(g->current - g->begin),
            (double)(work_busy_ms[0] / WORK_SPUS), (double)(work_busy_ms[1] / WORK_SPUS), (double)(work_busy_ms[2] / WORK_SPUS), work_rays, (double)work_wait_ms,
            (double)gpu.wait_ms, (double)traced_share,
@@ -1399,6 +1453,8 @@ void scene_draw(void) {
 size_t scene_glance(int channel, void *into, size_t bytes) {
   // This slot's copy is rewritten only when the RSX reaches the newest frame.
   u32 slot = gpu.frame % GPU_SLOTS;
+  if (channel == SCENE_MISSING) { float left = (float)areas_missing; if (bytes >= sizeof left) memcpy(into, &left, sizeof left); return bytes >= sizeof left ? sizeof left : 0; }
+  if (channel == SCENE_TOLD) { size_t told = sizeof tune_app < bytes ? sizeof tune_app : bytes; memcpy(into, tune_app, told); return told; }
   size_t n = channel == SCENE_GLANCE ? GLANCE_W * GLANCE_H * 4 : channel == SCENE_GLANCED ? sizeof glanced[0] : 0;
   if (n > bytes) n = bytes;
   memcpy(into, channel == SCENE_GLANCE ? (const void *)glances[slot] : &glanced[slot], n);

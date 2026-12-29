@@ -1,0 +1,8 @@
+uniform sampler3D keeps : TEXUNIT0;    // the sun by azimuth
+uniform sampler2D sky : TEXUNIT1;
+uniform float4 p_cast;                 // the azimuth from 0 to 1, how much sun gets here, what is left of the light without it
+half4 main(float2 st : TEXCOORD0) : COLOR {
+  half sun = lerp(1, tex3D(keeps, float3(st, p_cast.x)).r, (half)p_cast.y);
+  half left = lerp((half)p_cast.z, 1, sun) * lerp(0.25h, 1, tex2D(sky, st).r);
+  return half4(0, 0, 0, 1 - sqrt(left));
+}

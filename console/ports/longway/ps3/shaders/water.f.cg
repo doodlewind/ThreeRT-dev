@@ -1,0 +1,25 @@
+// Lakes and the sea: their own light and how much they mirror from pictures (bake/water.mjs), what they mirror from the
+// cube around the car.
+#include "air.cg"
+uniform sampler2D light : TEXUNIT0;
+uniform sampler2D gloss : TEXUNIT1;
+uniform sampler2D waves : TEXUNIT2;
+uniform samplerCUBE here : TEXUNIT3;
+uniform samplerCUBE next : TEXUNIT4;
+uniform float4 p_ahead;
+uniform float4 p_sun;
+uniform float4 p_beam;
+half4 main(float4 st : TEXCOORD0, float4 haze : TEXCOORD1, float4 eye : TEXCOORD2, float2 more : TEXCOORD3) : COLOR {
+  half3 v = normalize(eye.xyz);
+  half2 slope = tex2D(waves, st.zw).gb + tex2D(waves, more).gb - 0.996h;
+  // Seen flat, a slope moves what is mirrored up and down far more than to the sides.
+  half3 n = normalize(half3(slope.x * 0.11h, 1, slope.y * 0.11h));
+  half3 r = reflect(-v, n);
+  r.y = abs(r.y) + 0.01h;
+  half3 sky = decode(lerp(texCUBE(here, r).rgb, texCUBE(next, r).rgb, (half)p_ahead.x));
+  half s = saturate(dot(r, (half3)p_sun.xyz));
+  s *= s; s *= s; s *= s; s *= s; s *= s; s *= s;
+  half mirrors = tex2D(gloss, st.xy).g;
+  float3 c = tex2D(light, st.xy).rgb * eye.w + (sky + (half3)p_beam.rgb * (s * 14)) * mirrors;
+  return half4(encode((half3)(c * haze.w + haze.rgb)), 1);
+}
