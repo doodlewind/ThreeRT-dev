@@ -3,7 +3,7 @@ import * as host from 'node:wasi'
 import daylight from '@game/daylight.json'
 import built from '@baked/built.json'
 import { route, smooth, mix, TILE, LENGTH } from '@game/route.js'
-import { params, SUN, LOOK, FILM, AIR, NEAR, SIDE, AROUND, BEAM, AHEAD, CAST } from './params.ts'
+import { params, SUN, LOOK, FILM, AIR, NEAR, SIDE, AROUND, BEAM, AHEAD, CAST, VEIL } from './params.ts'
 
 // Pieces by file: 0 the ground, 1 the mountains, 2 the sky, 3 what stands there, 4 grass, 5 what is mirrored, 6 water, 7 tunnels and the like.
 const STEP = 8192, MOST = 2048, areas = new Float32Array(MOST * 8)
@@ -65,6 +65,19 @@ function air(sun: number, gold: number, height: number) {
   const low = Math.max(0, height), altitude = Math.exp(-low * 0.000927), clear = params[AIR + 2]!
   const marine = 0.000013 + (0.000001 + 0.000038 * mix(altitude * altitude, altitude, params[AIR + 1]!) + 0.000029 * Math.exp(-0.0037 * low) + 0.000027 * glow) * (1 - 0.821 * clear)
   const below = Math.exp(-low / 324), alpine = 0.0000081 + (0.00002 * below + 0.000028 * below ** 3 + 0.000011 * glow * below) * (1 - 0.662 * clear)
+  // What of it changes with the height of what one looks at: a table for the vertices (air.cg), in powers of two a metre.
+  const { exp, min, max, abs } = Math, wet = 1 - params[AIR + 3]!, unit = -Math.LOG2E
+  for (let i = 0; i < 17; i++) {
+    const u = (i - 8) / 8, up = abs(u) === 1 ? u * 1e5 : 300 * u / (1 - abs(u)), rise = abs(up) + 0.01, bottom = max(0, min(height, height + up))
+    const deep = exp(-bottom * 0.000927), x = deep / (1 + rise * 0.0005), low = exp(-bottom / 324), dz = rise / 324, through = exp(-dz)
+    const inversion = exp(-0.0037 * bottom) / (1 + 0.0024 * rise), column = low * ((1 - through) / dz), dust = column * low * low * (1 + through * (1 + through)) / 3
+    const sea = wet * (0.000001 + 0.000038 * mix(x * x, x, params[AIR + 1]!) + 0.000029 * inversion), seaGlow = wet * 0.000027
+    const hill = (1 - wet) * (0.00002 * column + 0.000028 * dust), hillGlow = (1 - wet) * 0.000011 * column
+    params[VEIL + i * 4] = unit * (wet * 0.000013 + (1 - wet) * 0.0000081 + sea + hill)
+    params[VEIL + i * 4 + 1] = unit * (seaGlow + hillGlow)
+    params[VEIL + i * 4 + 2] = -unit * clear * (0.821 * sea + 0.662 * hill)
+    params[VEIL + i * 4 + 3] = -unit * clear * (0.821 * seaGlow + 0.662 * hillGlow)
+  }
   for (let k = 0; k < 3; k++) params[NEAR + k] = params[AIR + 4 + k]! * (0.624 + params[AIR + 7]! * glow)
   params[NEAR + 3] = mix(marine, alpine, params[AIR + 3]!)
 }
@@ -130,17 +143,7 @@ export function show(r: { s: number; x: number; h: number; d: number; yaw: numbe
   // No camera is more than 10 m behind the car: what it has passed is far soon.
   const passed = s % 90 < 25 ? 0 : 1
   for (let k = 1; k < 7; k++) ground(0, s, here - k, k < 2 ? passed : k < 3 ? 1 : 2, k < 2 ? 1 : 2, x, h)
-  for (let k = 0; k < 20; k++) ground(3, s, here + k, k < 2 ? 0 : k < 5 ? 1 : 2, k < 2 ? 1 : 2, x, h)
-  for (let k = 1; k < 7; k++) ground(3, s, here - k, k < 2 ? passed : k < 3 ? 1 : 2, k < 2 ? 1 : 2, x, h)
-  for (let k = 0; k < 20; k++) ground(6, s, here + k, 0, -1, x, h)
-  for (let k = 1; k < 7; k++) ground(6, s, here - k, 0, -1, x, h)
-  ground(4, s, here, 0, -1, x, h)
-  ground(4, s, here + 1, 0, -1, x, h)
-  ground(4, s, here - 1, 0, -1, x, h)
-  for (let i = 0; i < built.length; i++) {
-    const site = built[i]!, away = d - site[0]! - LENGTH * Math.round((d - site[0]!) / LENGTH)
-    if (Math.abs(away) < 1700) put(7 * STEP + i, -1, site[1]! - x, site[2]! - h, away, 0)
-  }
+  // Where a mountain or a lake is missing one sees the sky; the rest has something coarser instead.
   const row = Math.floor(d / 100) % rows
   if (row !== seenRow) {
     seenRow = row
@@ -149,6 +152,17 @@ export function show(r: { s: number; x: number; h: number; d: number; yaw: numbe
     for (let i = table[2 + row]!; i < table[3 + row]!; i++) level[entries[i]! >> 2] = entries[i]! & 3
   }
   for (let i = table[2 + row]!; i < table[3 + row]!; i++) mountain(entries[i]!, 0, d, x, h)
+  for (let k = 0; k < 20; k++) ground(6, s, here + k, 0, -1, x, h)
+  for (let k = 1; k < 7; k++) ground(6, s, here - k, 0, -1, x, h)
+  for (let i = 0; i < built.length; i++) {
+    const site = built[i]!, away = d - site[0]! - LENGTH * Math.round((d - site[0]!) / LENGTH)
+    if (Math.abs(away) < 1700) put(7 * STEP + i, -1, site[1]! - x, site[2]! - h, away, 0)
+  }
+  for (let k = 0; k < 20; k++) ground(3, s, here + k, k < 2 ? 0 : k < 5 ? 1 : 2, k < 2 ? 1 : 2, x, h)
+  for (let k = 1; k < 7; k++) ground(3, s, here - k, k < 2 ? passed : k < 3 ? 1 : 2, k < 2 ? 1 : 2, x, h)
+  ground(4, s, here, 0, -1, x, h)
+  ground(4, s, here + 1, 0, -1, x, h)
+  ground(4, s, here - 1, 0, -1, x, h)
   const next = (row + 1) % rows
   for (let i = table[2 + next]!; i < table[3 + next]!; i++)
     if (level[entries[i]! >> 2] !== (entries[i]! & 3)) mountain(entries[i]!, 1, d, x, h)

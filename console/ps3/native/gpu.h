@@ -27,7 +27,7 @@ typedef struct gpu_target {
 
 // A named set of vec4 registers. Programs read every parameter they declare
 // from here, so one write reaches all of them.
-#define GPU_PARAM_ROWS 16
+#define GPU_PARAM_ROWS 20
 typedef struct gpu_param { char name[28]; int rows; float v[GPU_PARAM_ROWS][4]; } gpu_param;
 gpu_param *gpu_param_named(const char *name);
 

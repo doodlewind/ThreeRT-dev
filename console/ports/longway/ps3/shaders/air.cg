@@ -8,25 +8,21 @@ uniform float4 p_sun;      // where it is; how low, from 0 to 1
 uniform float4 p_look;     // exposure, height of the frame above the sea, seconds, how far along the road
 uniform float4 p_air[2];   // what the sun's height alone decides, from air() in app.ts
 uniform float4 p_near;     // the haze and how thick it is around the eye
+uniform float4 p_veil[17];  // how thick the air is on the way to a height, from air() in world.ts: by itself, with
+                            // the glow around the sun, and what is taken off both where it is clear
 // The game's air (light.js, `aerial`): what comes through times the exposure in w, and what it adds.
 float4 air(float3 at) {
   float3 ray = at - e_eye.xyz;
-  float d = length(ray);
-  float broad = pow(max(dot(ray, p_sun.xyz) / d, 0), 5), broad2 = broad * broad;
-  float glow = lerp(broad, broad2 * broad2, p_air[0].x);
-  float low = max(0, min(at.y, e_eye.y) + p_look.y), rise = abs(at.y - e_eye.y) + 0.01;
-  float2 deep = exp2(low * float2(-0.001337, -0.004453));             // 324 m, and three times 108 m
-  float altitude = deep.x / (1 + rise * 0.0005);
-  float inversion = exp2(-0.005338 * low) / (1 + 0.0024 * rise);
-  float layer = lerp(altitude * altitude, altitude, p_air[0].y);
-  float far = saturate((d - 990) * 0.00033);
-  float clear = (1 - far * far * (3 - 2 * far)) * p_air[0].z;
-  float marine = 0.000013 + (0.000001 + 0.000038 * layer + 0.000029 * inversion + 0.000027 * glow) * (1 - 0.821 * clear);
-  float dz = rise * 0.0030864, through = exp2(dz * -1.442695);
-  float column = deep.y * ((1 - through) / dz);
-  float dust = column * deep.y * deep.y * (1 + through * (1 + through)) * 0.33333;
-  float alpine = 0.0000081 + (0.00002 * column + 0.000028 * dust + 0.000011 * glow * column) * (1 - 0.662 * clear);
-  float left = exp2(max(d - 36, 0) * lerp(marine, alpine, p_air[0].w) * -1.442695);
+  float over = 1 / sqrt(dot(ray, ray)), d = 1 / over;
+  float s = max(dot(ray, p_sun.xyz) * over, 0), s2 = s * s, broad = s2 * s2 * s, b2 = broad * broad, b4 = b2 * b2;
+  float glow = lerp(broad, b4 * b4, p_air[0].x);
+  // The eye's own height is the middle one of the seventeen, and the farther from it the wider they lie.
+  float t = 8 + 7.999 * ray.y / (abs(ray.y) + 300), i = floor(t);
+  t -= i;
+  float4 k = p_veil[i] * (1 - t) + p_veil[i + 1] * t;
+  float far = saturate((d - 990) * 0.00033), near = 1 - far * far * (3 - 2 * far);
+  float2 way = float2(1, glow);
+  float left = exp2(max(d - 36, 0) * (dot(k.xy, way) + near * dot(k.zw, way)));
   return float4(p_air[1].rgb * ((0.624 + p_air[1].w * glow) * (1 - left)), left) * p_look.x;
 }
 // The same within a few hundred metres, where little of it is.

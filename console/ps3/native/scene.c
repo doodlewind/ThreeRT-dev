@@ -31,7 +31,7 @@
 // The soft picture of the mirror: for ground that is wet but not a puddle.
 #define SOFT_W 96
 #define SOFT_H 54
-#define AREAS_SPARE (12u << 20)
+#define AREAS_SPARE (3u << 20)
 
 enum { UNIT_SHADOW = 8, UNIT_MIRROR = 9, UNIT_MIRROR_SOFT = 10, UNIT_ABOVE = 11, UNIT_AROUND = 15 };
 // Rows of the per-draw constants, as shaders/engine.cg lists them.

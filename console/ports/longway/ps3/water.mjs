@@ -54,7 +54,7 @@ for(let i=+from;i<+to;i++){
     let w=l.w,h=l.h,m=Float32Array.from(weight,v=>v/255),n=0
     for(;n<l.levels.length;n++){
       const rgb=new Float32Array(w*h*3);for(let k=0;k<w*h;k++)rgb.fill(m[k],3*k,3*k+3)
-      mirror.push(bc1(rgb,w,h))
+      if(n)mirror.push(bc1(rgb,w,h))                 // half as fine as its colours
       const a=w>>1,c=h>>1,next=new Float32Array(a*c);for(let y=0;y<c;y++)for(let x=0;x<a;x++)next[y*a+x]=(m[2*y*w+2*x]+m[2*y*w+2*x+1]+m[(2*y+1)*w+2*x]+m[(2*y+1)*w+2*x+1])/4
       w=a;h=c;m=next
     }
@@ -67,7 +67,7 @@ for(let i=+from;i<+to;i++){
       for(let c=0;c<2;c++)vertices.writeInt16BE(Math.round(Math.min(1,Math.max(0,uv[2*k+c]))*32767),k*12+8+2*c)
     }
     parts.push({origin,unit,low,high,vertices,index:Array.from(index),material:water,value:[1/l.gain,l.id],texture:[textures.length,textures.length+1,0]})
-    textures.push({format:'dxt1',w:l.w,h:l.h,mips:l.levels.length,srgb:true,aniso:4,bytes:texels},{format:'dxt1',w:l.w,h:l.h,mips:mirror.length,aniso:4,bytes:Buffer.concat(mirror)})
+    textures.push({format:'dxt1',w:l.w,h:l.h,mips:l.levels.length,srgb:true,aniso:4,bytes:texels},{format:'dxt1',w:l.w>>1,h:l.h>>1,mips:mirror.length,aniso:4,bytes:Buffer.concat(mirror)})
   }
   size+=file.area(i,parts,textures);pieces++
 }

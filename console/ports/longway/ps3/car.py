@@ -44,6 +44,27 @@ def kind(p):
     return "solid"
 
 
+# What metals mirror beside what their colour says: the emissive nodes of the game's finish.js.
+SHINE = {"chrome": 0.84, "mirror": 0.9, "grilleSilver": 0.36, "steel": 0.36, "rim": 0.33, "disc": 0.065}
+
+
+def finished(p):
+    name = p["path"].rsplit("_", 1)[-1]
+    if name in SHINE:
+        p["color"] = p["color"] + SHINE[name]
+    elif not p["path"] and p["finish"][:, 1].mean() > 0.9:                       # the rack's rails
+        p["color"] = p["color"] + 0.62
+    elif not p["path"] and p["finish"][:, 1].mean() > 0.8:                       # its brass
+        p["color"] = p["color"] + np.array([0.522, 0.321, 0.117])
+    if name in ("grille", "grilleSilver") and p["path"].startswith("shell"):
+        # From where one stands the slats over the engine are one dusty plate (`oxidised` there).
+        over = (p["at"][:, 2] > 1.44) & (np.abs(p["at"][:, 0]) < 0.41)
+        share = 1.0 if name == "grille" else 0.6
+        p["color"][over] = p["color"][over] * (1 - share) + 0.06 * share
+        p["finish"][over, 1] *= 1 - share
+        p["finish"][over, 0] = 0.8
+
+
 def unit(v):
     return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12)
 
@@ -126,9 +147,9 @@ def inside(count):
         yield np.broadcast_to(o, way.shape), way
 
 
-def light(car, at, n, ways):
+def light(car, at, n, ways, off=0.004):
     """How much of the sky, by the cosine, and of the sun from sixteen sides gets to these points."""
-    o = at + n * 0.004
+    o = at + n * off
     dots = n @ ways.T
     pick = dots > 0.05
     i, k = np.nonzero(pick)
@@ -145,7 +166,7 @@ def light(car, at, n, ways):
     return ao, sun
 
 
-def fitted(car, at, n, tri, ways, least):
+def fitted(car, at, n, tri, ways, least, off):
     """The values at the corners whose blend over the triangles is nearest to the light there. What a corner itself
     gets says little: under a letter on the lid it is dark, and all the paint around would be."""
     import scipy.sparse as ss
@@ -161,7 +182,7 @@ def fitted(car, at, n, tri, ways, least):
     r[r.sum(1) > 1] = 1 - r[r.sum(1) > 1]
     w = np.concatenate([1 - r.sum(1, keepdims=True), r], 1)
     p, q = (at[tri[which]] * w[..., None]).sum(1), unit((n[tri[which]] * w[..., None]).sum(1))
-    value = np.concatenate([np.column_stack(light(car, p[i:i + 100000], q[i:i + 100000], ways[::3])) for i in range(0, len(p), 100000)])
+    value = np.concatenate([np.column_stack(light(car, p[i:i + 100000], q[i:i + 100000], ways[::3], off)) for i in range(0, len(p), 100000)])
     each = np.maximum(area[which] / count[which], 1e-10)
     A = ss.csr_matrix((w.ravel(), (np.repeat(np.arange(len(p)), 3), t[which].ravel())), (len(p), m))
     W = ss.diags(each)
@@ -187,6 +208,8 @@ def bake(baked, name):
         for m in matrices.values():
             m[:3, 3] -= [middle[0], low, middle[2]]
     parts = [p for p in parts if kind(p) != "nothing"]
+    for p in parts:
+        finished(p)
     vis = {} if name == "flock" else seen(parts, matrices, inside if cabin else outside, 400_000)
     before, after = 0, 0
     for i, p in enumerate(parts):
@@ -214,7 +237,8 @@ def bake(baked, name):
         m = matrices[p["node"]]
         at = p["at"][used] @ m[:3, :3].T + m[:3, 3]
         n = unit(p["normal"][used] @ np.linalg.inv(m[:3, :3]))
-        ao, sun = fitted(car, at, n, idx.reshape(-1, 3), ways, 6 if len(idx) > 3000 else 24)
+        ao, sun = fitted(car, at, n, idx.reshape(-1, 3), ways, 6 if len(idx) > 3000 else 24,
+                         0.016 if p["finish"][:, 2].mean() > 0.5 else 0.004)        # over the letters on the paint
         group = out.setdefault((p["node"], kind(p)), [])
         group.append(dict(at=p["at"][used], normal=unit(p["normal"][used]), uv=p["uv"][used], color=p["color"][used], finish=p["finish"][used],
                           ao=ao, sun=sun, index=idx.reshape(-1, 3), shift=np.array(p.get("shift", [1, 1, 0, 0]))))

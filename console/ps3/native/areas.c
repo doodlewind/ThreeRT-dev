@@ -181,7 +181,8 @@ static bool gap(int area, u32 bytes, u32 *at, int *place) {
   return best != ~0u;
 }
 // Finds the stretch whose pieces are worth the least, and lets go of those.
-static bool clear_for(int area, u32 bytes, int rank) {
+enum { NEVER, LATER, NOW };
+static int clear_for(int area, u32 bytes, int rank) {
   float least = 1e30f;
   int first = -1, count = 0;
   for (int k = 0; k <= held_count; k++) {
@@ -199,12 +200,18 @@ static bool clear_for(int area, u32 bytes, int rank) {
     if (j < held_count ? all[order[j]].at - from < bytes : room_bytes - from < bytes) continue;
     if (cost < least) { least = cost; first = k; count = j - k; }
   }
-  if (first < 0) return false;
+  if (first < 0) return NEVER;
   plan.area = area;
   plan.at = first ? end_of(&all[order[first - 1]]) : 0;
   plan.bytes = bytes;
-  for (int k = 0; k < count; k++) all[order[first + k]].dropped = true;
-  return true;
+  // Those no picture has any more go at once, which is all of them most of the time.
+  int left = 0;
+  for (int k = count - 1; k >= 0; k--) {
+    int i = order[first + k];
+    all[i].dropped = true;
+    if (gone(&all[i])) give_up(i); else left++;
+  }
+  return left ? LATER : NOW;
 }
 // Once no picture has them any more. Those of a plan that was given up go too: they are not drawn, and would never come back.
 static void clear_step(void) {
@@ -214,7 +221,6 @@ static void clear_step(void) {
   }
 }
 // Whether `area` is on its way now, will be, or finds no room.
-enum { NEVER, LATER, NOW };
 static int hold(int area, int rank) {
   const areas_entry *e = entry(area);
   u32 bytes = (e->video + 4095) & ~4095u, at;
@@ -226,7 +232,11 @@ static int hold(int area, int rank) {
     if (oldest < 0) return NEVER;
     give_up(oldest);
   }
-  if (!gap(area, bytes, &at, &place)) return plan.area >= 0 || clear_for(area, bytes, rank) ? LATER : NEVER;
+  if (!gap(area, bytes, &at, &place)) {
+    if (plan.area >= 0) return LATER;
+    int when = clear_for(area, bytes, rank);
+    if (when != NOW || !gap(area, bytes, &at, &place)) return when;
+  }
   if (plan.area == area) plan.area = -1;
   int i = 0;
   while (all[i].state != EMPTY) i++;
