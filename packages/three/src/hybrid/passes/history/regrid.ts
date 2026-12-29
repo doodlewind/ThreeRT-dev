@@ -29,12 +29,7 @@ export function resizeHistory(device: GPUDevice, source: GPUTexture[], width: nu
   const textures = source.map(t => device.createTexture({
     size: [width, height, t.depthOrArrayLayers], format: t.format, usage: t.usage | GPUTextureUsage.STORAGE_BINDING,
   }));
-  const encoder = device.createCommandEncoder();
-  const compute = encoder.beginComputePass();
-  compute.setPipeline(pass.pipeline(device));
-  compute.setBindGroup(0, pass.group(device, source.flatMap((t, i) => [t, textures[i]])));
-  compute.dispatchWorkgroups(Math.ceil(width/8), Math.ceil(height/8));
-  compute.end();
-  device.queue.submit([encoder.finish()]);
+  const images = source.flatMap((t, i) => [[`src${i}`, t], [`dst${i}`, textures[i]]]);
+  pass.dispatch(device, Object.fromEntries(images), Math.ceil(width / 8), Math.ceil(height / 8));
   return textures;
 }

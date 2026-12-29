@@ -1,6 +1,7 @@
 // Local-space positionNode for the native hybrid pass. A single, tightly
 // packed GPU result drives the visible surface, depth/normal pass and BLAS.
 import * as T from "three/webgpu";
+import type { RenderGraph } from "../../graph/graph.ts";
 import { Kernels, Shader, type Bindable, type ErrorOf, type Kernel } from "../../graph/shader.ts";
 import { array, f32, struct, u32, vec4f, vec4u, type View } from "../../graph/struct.ts";
 import { InstanceVertices, ObjectVertices, instanceNormalWGSL, trianglesPerCopy } from "../../scene/instance-vertices.ts";
@@ -1029,32 +1030,24 @@ export class DeformationPass {
     } else this.draws.set(drawn,d);
   }
 
-  // Submit ahead of the BLAS build. The native bridge preserves GPU command
-  // order on the same encoder and never maps the output back into JS.
-  dispatch() {
-    let encoder: GPUCommandEncoder | undefined;
-    let pass: GPUComputePassEncoder | undefined;
-    for (const d of this.live) {
-      if (!d.changed) continue;
-      encoder ??= this.device.createCommandEncoder();
-      pass ??= encoder.beginComputePass();
-      const [first, end] = d.reads?.vertices ?? [0, d.total];
-      dispatch(pass,this.device,d.program!,d.group!,end-first);
-      this.dispatched += end-first;
-    }
-    if (encoder && pass) {
-      pass.end();
-      this.device.queue.submit([encoder.finish()]);
-      for (const d of this.live) d.changed = false;
-    }
+  /** Their vertices, for the camera and the ray scene. Nothing of it comes back to the script. */
+  record(graph: RenderGraph) {
+    const due = this.live.filter(d => d.changed), count = ({ reads, total }: Deformed) => reads ? reads.vertices[1]-reads.vertices[0] : total;
+    for (const d of due) this.dispatched += count(d);
+    if (due.length) graph.addComputePass("ThreeRT deformed vertices").allowPassCulling(false).setRenderFunc(({ compute }) => {
+      for (const d of due) {
+        dispatch(compute,this.device,d.program!,d.group!,count(d));
+        d.changed = false;
+      }
+    });
   }
 
   // Run after table growth / writes, before visibility. A global upload
   // may include a gap containing a live GPU-written triangle range.
-  updateFaces(encoder: GPUCommandEncoder, hits: { normals: HitNormals; corners: HitCorners }) {
+  recordFaces(graph: RenderGraph, hits: { normals: HitNormals; corners: HitCorners }) {
     const {device} = this;
     const original = this.bytes, before = this.inputs.bytes;
-    let pass: GPUComputePassEncoder | undefined;
+    const due: { d: Deformed; kernel: Kernel; faces: number }[] = [];
     for (const d of this.live) {
       if (!d.normal || !hits.normals.buffer) continue;
       // The BLAS needs rebased indices. The face pass can read a single
@@ -1110,11 +1103,15 @@ export class DeformationPass {
       if (cached?.kernel !== kernel || !same(buffers, cached.buffers)) {
         d.faceGroup = { kernel, buffers, group: kernel.group(device,buffers) };
       }
-      pass ??= encoder.beginComputePass();
-      dispatch(pass,device,kernel,d.faceGroup!.group,(end-first)/3);
-      d.facesDirty = false;
+      d.facesDirty = true;
+      due.push({ d, kernel, faces: (end-first)/3 });
     }
-    pass?.end();
+    if (due.length) graph.addComputePass("ThreeRT deformed faces").allowPassCulling(false).setRenderFunc(({ compute }) => {
+      for (const { d, kernel, faces } of due) {
+        dispatch(compute,device,kernel,d.faceGroup!.group,faces);
+        d.facesDirty = false;
+      }
+    });
     this.bytes += this.inputs.bytes-before;
     return this.bytes-original;
   }

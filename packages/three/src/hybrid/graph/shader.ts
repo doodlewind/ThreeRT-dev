@@ -272,6 +272,16 @@ export abstract class Program<P extends GPUPipelineBase = GPUPipelineBase> {
 export class Kernel extends Program<GPUComputePipeline> {
   protected get stage() { return GPUShaderStage.COMPUTE; }
 
+  /** At once, without a graph. */
+  dispatch(device: GPUDevice, resources: Readonly<Record<string, Bindable | undefined>>, x: number, y = 1) {
+    const encoder = device.createCommandEncoder(), compute = encoder.beginComputePass({ label: this.label });
+    compute.setPipeline(this.pipeline(device));
+    compute.setBindGroup(0, this.group(device, this.resources(resources)));
+    compute.dispatchWorkgroups(x, y);
+    compute.end();
+    device.queue.submit([encoder.finish()]);
+  }
+
   protected create(device: GPUDevice) { return device.createComputePipeline(this.descriptor(device)); }
 
   protected async createAsync(device: GPUDevice) {

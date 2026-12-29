@@ -84,7 +84,7 @@ export class LightLoop {
   }
 
   /** Before the picture is drawn, with its depth. */
-  tile(renderer: T.WebGPURenderer, device: GPUDevice, graph: RenderGraph, camera: T.Camera, depth: GPUTexture, width: number, height: number) {
+  tile(renderer: T.WebGPURenderer, device: GPUDevice, graph: RenderGraph | undefined, camera: T.Camera, depth: GPUTexture, width: number, height: number) {
     this.tiles?.run(renderer, device, graph, camera, depth, width, height, this.rows, ROWS, this.count.value);
   }
 
@@ -95,20 +95,20 @@ export class LightLoop {
 export class LightLoops {
   private readonly loops = new Map<T.LightsNode, LightLoop>();
   private readonly renderer: T.WebGPURenderer;
-  private readonly graph: RenderGraph;
+  private readonly device: GPUDevice;
   private readonly writer: LightWriter;
   private view!: { camera: T.Camera; traced: readonly T.Light[]; surfaces: T.RenderTarget };
 
-  constructor(renderer: T.WebGPURenderer, graph: RenderGraph, writer: LightWriter) {
+  constructor(renderer: T.WebGPURenderer, device: GPUDevice, writer: LightWriter) {
     this.renderer = renderer;
-    this.graph = graph;
+    this.device = device;
     this.writer = writer;
   }
 
   /** Before the camera pass, with the depth of its surfaces. */
-  update(camera: T.Camera, traced: readonly T.Light[], surfaces: T.RenderTarget) {
+  update(camera: T.Camera, traced: readonly T.Light[], surfaces: T.RenderTarget, graph?: RenderGraph) {
     this.view = { camera, traced, surfaces };
-    for (const loop of this.loops.values()) this.prepare(loop);
+    for (const loop of this.loops.values()) this.prepare(loop, graph);
   }
 
   of(list: T.LightsNode) {
@@ -117,16 +117,17 @@ export class LightLoops {
     if (!loop || loop.lights.length !== lights.length || lights.some((light, i) => light !== loop!.lights[i])) {
       loop?.dispose();
       this.loops.set(list, loop = new LightLoop(lights, true));
+      // Three.js asks in the middle of its draw, which comes too late for a pass.
       this.prepare(loop);
     }
     return loop;
   }
 
-  private prepare(loop: LightLoop) {
-    const { renderer, graph, writer, view: { camera, traced, surfaces } } = this, depth = surfaces.depthTexture!;
+  private prepare(loop: LightLoop, graph?: RenderGraph) {
+    const { renderer, device, writer, view: { camera, traced, surfaces } } = this, depth = surfaces.depthTexture!;
     loop.update(camera, traced, writer);
     renderer.initTexture(depth);
-    loop.tile(renderer, graph.device, graph, camera, nativeBackend(renderer).get(depth).texture, surfaces.width, surfaces.height);
+    loop.tile(renderer, device, graph, camera, nativeBackend(renderer).get(depth).texture, surfaces.width, surfaces.height);
   }
 
   dispose() {

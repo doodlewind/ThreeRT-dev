@@ -58,8 +58,9 @@ export class PaneReflections implements Feature {
     return limits.maxStorageTexturesPerShaderStage > outputs && textures.reserveGuides(guides);
   }
 
-  resize(width: number, height: number) {
+  resize(renderer: THREE.WebGPURenderer, width: number, height: number) {
     this.guide.setSize(width, height);
+    renderer.initRenderTarget(this.guide);
   }
 
   /** Changes the target and the outputs of the renderer, which the caller puts back. */

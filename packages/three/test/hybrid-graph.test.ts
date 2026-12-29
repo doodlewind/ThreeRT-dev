@@ -25,8 +25,11 @@ function fixture() {
     createComputePipeline: () => ({}),
     createRenderPipeline({ fragment }: GPURenderPipelineDescriptor) { formats.push([...fragment!.targets].map(t => t!.format)); return {}; },
     createBindGroup: () => { groups++; return {}; },
+    createCommandEncoder: () => encoder,
+    queue: { submit() { log.push("submit"); } },
   } as unknown as GPUDevice;
   const encoder = {
+    finish() {},
     beginComputePass({ label }: GPUComputePassDescriptor) {
       log.push(label!);
       return { setPipeline() {}, setBindGroup() {}, dispatchWorkgroups() {}, end() {} };
@@ -42,7 +45,7 @@ const external = () => ({ createView: () => ({}) }) as unknown as GPUTexture;
 const size = { width: 8, height: 8, format: "rgba16float" } as const;
 
 test("only the passes that something outside the graph depends on run", () => {
-  const { graph, encoder, log } = fixture();
+  const { graph, log } = fixture();
   graph.beginRecording(1);
   const out = graph.import("out", external());
   const used = graph.createTexture({ ...size, name: "used" }), unused = graph.createTexture({ ...size, name: "unused" });
@@ -52,12 +55,38 @@ test("only the passes that something outside the graph depends on run", () => {
   pass("after unused").useTexture(unused).useTexture(graph.createTexture({ ...size, name: "end" }), Access.writeAll);
   pass("visible").useTexture(used).useTexture(out, Access.write);
   graph.addUnsafePass("hidden effect").allowPassCulling(false).setRenderFunc(() => { log.push("hidden effect"); });
-  graph.endRecordingAndExecute(encoder);
-  assert.deepEqual(log, ["used", "visible", "hidden effect"]);
+  graph.endRecordingAndExecute();
+  assert.deepEqual(log, ["used", "visible", "hidden effect", "submit"]);
+});
+
+test("a pass that submits its own commands comes after those that were recorded before it", () => {
+  const { graph, log } = fixture(), out = external();
+  const pass = (name: string) => graph.addComputePass(name).useTexture(graph.import("out", out), Access.write).setRenderFunc(() => {});
+  const draw = (name: string) => graph.addExternalPass(name, () => { log.push(name); });
+  graph.beginRecording(1);
+  draw("ray scene");
+  pass("rays");
+  pass("filter");
+  draw("picture");
+  draw("interface");
+  pass("upscaler");
+  graph.endRecordingAndExecute();
+  assert.deepEqual(log, ["ray scene", "rays", "filter", "submit", "picture", "interface", "upscaler", "submit"]);
+  // A draw that fails ends the recording, and the next one works.
+  log.length = 0;
+  graph.beginRecording(2);
+  pass("rays");
+  graph.addExternalPass("broken", () => { throw new Error("lost"); });
+  pass("filter");
+  assert.throws(() => graph.endRecordingAndExecute(), /lost/);
+  graph.beginRecording(3);
+  pass("rays");
+  graph.endRecordingAndExecute();
+  assert.deepEqual(log, ["rays", "submit", "rays", "submit"]);
 });
 
 test("what a partial write keeps counts only if its result does", () => {
-  const { graph, encoder, log } = fixture();
+  const { graph, log } = fixture();
   for (const read of [false, true]) {
     log.length = 0;
     graph.beginRecording(1);
@@ -67,13 +96,13 @@ test("what a partial write keeps counts only if its result does", () => {
     // It has to run for its other output.
     pass("second half").useTexture(map, Access.write).useTexture(out, Access.write);
     if (read) pass("reader").useTexture(map).useTexture(out, Access.write);
-    graph.endRecordingAndExecute(encoder);
-    assert.deepEqual(log, read ? ["first half", "second half", "reader"] : ["second half"]);
+    graph.endRecordingAndExecute();
+    assert.deepEqual(log, read ? ["first half", "second half", "reader", "submit"] : ["second half", "submit"]);
   }
 });
 
 test("textures share memory once their last reader has run, and stay the same from frame to frame", () => {
-  const { graph, encoder, textures, device } = fixture();
+  const { graph, textures, device } = fixture();
   const seen: (GPUTexture | undefined)[][] = [];
   const out = external();
   const record = (frame: number) => {
@@ -84,7 +113,7 @@ test("textures share memory once their last reader has run, and stay the same fr
     graph.addComputePass("b").useTexture(a).useTexture(b, Access.writeAll).setRenderFunc(() => { now.push(b.resource); });
     graph.addComputePass("c").useTexture(b).useTexture(c, Access.writeAll).setRenderFunc(() => { now.push(c.resource); });
     graph.addComputePass("out").useTexture(c).useTexture(graph.import("out", out), Access.write).setRenderFunc(() => {});
-    graph.endRecordingAndExecute(encoder);
+    graph.endRecordingAndExecute();
     assert.equal(a.resource, undefined);
     seen.push(now);
   };
@@ -98,14 +127,14 @@ test("textures share memory once their last reader has run, and stay the same fr
   assert.equal(textures[0].usage, 4 | 8);
   for (const frame of [13, 14]) {
     graph.beginRecording(frame);
-    graph.endRecordingAndExecute(encoder);
+    graph.endRecordingAndExecute();
     assert.equal(textures.some(t => t.alive), frame === 13);
   }
   assert.ok(device);
 });
 
 test("a kernel takes only the resources that its functions reach, and binds again only for other ones", () => {
-  const { graph, encoder, shaders, layouts, groups, log } = fixture();
+  const { graph, shaders, layouts, groups, log } = fixture();
   const kernel = new Shader("reduce", `
 @group(0) var depth: texture_depth_2d;
 @group(0) var picture: texture_storage_2d<rgba16float, write>;
@@ -120,10 +149,10 @@ fn nearest() -> f32 { return textureLoad(depth, vec2u(), 0); }
     graph.addDispatch(kernel, {
       depth: graph.import("depth", depth), picture: graph.import("picture", sides[frame & 1]), ranges: graph.import("ranges", ranges),
     }, 1);
-    graph.endRecordingAndExecute(encoder);
+    graph.endRecordingAndExecute();
   };
   for (let frame = 0; frame < 6; frame++) run(frame);
-  assert.equal(log.length, 6);
+  assert.equal(log.length, 12);
   assert.equal(groups(), 2);
   assert.equal(shaders.length, 1);
   assert.deepEqual([...shaders[0].matchAll(/@group.*/g)].map(String), [
@@ -140,7 +169,7 @@ fn nearest() -> f32 { return textureLoad(depth, vec2u(), 0); }
 });
 
 test("a full-screen draw replaces its targets, and a raster pass can also keep them", () => {
-  const { graph, encoder, log, textures, layouts, formats } = fixture();
+  const { graph, log, textures, layouts, formats } = fixture();
   const shader = new Shader("resolve", `
 @group(0) var image: texture_2d<f32>;
 @group(0) var linear: sampler;
@@ -153,8 +182,8 @@ test("a full-screen draw replaces its targets, and a raster pass can also keep t
   graph.addBlit(shader.blit("corner", "motion", ["rgba16float"], "motion"), { image: graph.import("in", external()) }, motion);
   graph.addBlit(blend, { image: motion, linear }, out, graph.import("depth", external()));
   graph.addRasterPass("lines").setRenderAttachment(out, 0).setRenderFunc(({ raster }) => raster.draw(2));
-  graph.endRecordingAndExecute(encoder);
-  assert.deepEqual(log, ["motion clear", "resolve clear clear", "lines load"]);
+  graph.endRecordingAndExecute();
+  assert.deepEqual(log, ["motion clear", "resolve clear clear", "lines load", "submit"]);
   assert.deepEqual(formats, [["rgba16float"], ["rgba8unorm", "r32float"]]);
   assert.deepEqual(textures.map(({ usage }) => usage), [4 | 16]);
   assert.deepEqual(layouts, [
@@ -232,7 +261,7 @@ test("a table has a group of its own, which is made again for another list", () 
   const frame = (images: GPUTexture[]) => {
     graph.beginRecording(1);
     graph.addDispatch(kernel, { count, images, filters, sums: graph.import("sums", sums) }, 1);
-    graph.endRecordingAndExecute(encoder);
+    graph.endRecordingAndExecute();
     return groups();
   };
   const images = [external(), external()];
@@ -249,12 +278,12 @@ test("a table has a group of its own, which is made again for another list", () 
 });
 
 test("mistakes name the pass and the resource, and the next recording works", () => {
-  const { graph, encoder, log, textures } = fixture();
+  const { graph, log, textures } = fixture();
   graph.beginRecording(1);
   const old = graph.createTexture({ ...size, name: "rays" });
   assert.throws(() => graph.addComputePass("filter").useTexture(old), /"filter" reads what no pass has written, "rays"/);
   assert.throws(() => graph.addComputePass("twice").useTexture(old, Access.write).useTexture(old, Access.write), /"twice" writes twice to "rays"/);
-  assert.throws(() => graph.endRecordingAndExecute(encoder), /has no function/);
+  assert.throws(() => graph.endRecordingAndExecute(), /has no function/);
   const shader = new Shader("blur", "@group(0) var image: texture_2d<f32>;\n@compute @workgroup_size(1) fn main() { _ = textureLoad(image, vec2u(), 0); }");
   assert.throws(() => graph.addDispatch(shader.kernel("main"), { picture: old }, 1), /"blur" has no resource for "image"/);
   assert.throws(() => shader.kernel("mian"), /"blur" has no entry point "mian"/);
@@ -264,12 +293,12 @@ test("mistakes name the pass and the resource, and the next recording works", ()
   graph.beginRecording(1);
   graph.addComputePass("fails").allowPassCulling(false).useTexture(graph.createTexture({ ...size, name: "rays" }), Access.writeAll)
     .setRenderFunc(() => { throw new Error("lost"); });
-  assert.throws(() => graph.endRecordingAndExecute(encoder), /lost/);
+  assert.throws(() => graph.endRecordingAndExecute(), /lost/);
   graph.beginRecording(2);
   log.length = 0;
   graph.addComputePass("works").allowPassCulling(false).useTexture(graph.createTexture({ ...size, name: "rays" }), Access.writeAll).setRenderFunc(() => {});
-  graph.endRecordingAndExecute(encoder);
-  assert.deepEqual(log, ["works"]);
+  graph.endRecordingAndExecute();
+  assert.deepEqual(log, ["works", "submit"]);
   assert.equal(textures.length, 1);
 });
 
@@ -282,7 +311,7 @@ test("a texture of the graph can be copied", () => {
   graph.addComputePass("write").useTexture(now, Access.writeAll).setRenderFunc(() => {});
   graph.addTextureCopy(now, before);
   graph.addComputePass("read").useTexture(before).useTexture(graph.import("out", external()), Access.write).setRenderFunc(() => {});
-  graph.endRecordingAndExecute(encoder);
+  graph.endRecordingAndExecute();
   assert.deepEqual(copies, ["now to before"]);
   assert.deepEqual(textures.map(({ label, usage }) => [label, usage]), [
     ["now", GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC],

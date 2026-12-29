@@ -97,12 +97,13 @@ async function check(device: GPUDevice, scene: Scene) {
   const output = device.createBuffer({ size: data.byteLength, usage: STORAGE | COPY_SRC });
   const read = device.createBuffer({ size: data.byteLength, usage: MAP_READ | COPY_DST });
   device.queue.writeBuffer(input, 0, data);
-  const encoder = device.createCommandEncoder(), graph = new RenderGraph(device);
+  const graph = new RenderGraph(device);
   graph.beginRecording(0);
   lists.updateGrid(graph);
   graph.addDispatch(checkGrid, { points: input, results: graph.import("results", output),
     lightRows: graph.import("lights", lists.rows.buffer!) }, points / 64);
-  graph.endRecordingAndExecute(encoder);
+  graph.endRecordingAndExecute();
+  const encoder = device.createCommandEncoder();
   encoder.copyBufferToBuffer(output, 0, read, 0, data.byteLength);
   device.queue.submit([encoder.finish()]);
   await read.mapAsync(GPUMapMode.READ);

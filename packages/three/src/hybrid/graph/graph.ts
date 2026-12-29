@@ -4,6 +4,9 @@ import type { Bindable, Blit, Kernel, Program } from "./shader.ts";
 // The passes of a frame. They are recorded again for every frame, each with the resources it reads and writes, and run
 // in that order. A pass whose results nobody needs is left out, and a texture that only this graph uses exists from its
 // first pass to its last one. What outlives the graph, such as a history, belongs to its owner and is imported.
+//
+// Whoever records may send data to the GPU at once: that is there before the first pass. Everything else that a frame has
+// the GPU do is a pass.
 
 /** A plain write keeps the rest of the resource. Add `discard` if the pass replaces all of it. */
 export const Access = { read: 1, write: 2, readWrite: 3, discard: 4, writeAll: 6 } as const;
@@ -52,7 +55,7 @@ export class Handle<R extends Resource = Resource> {
 }
 
 type Commands = { compute: GPUComputePassEncoder } | { raster: GPURenderPassEncoder } | { encoder: GPUCommandEncoder };
-type Kind = "compute" | "raster" | "unsafe";
+type Kind = "compute" | "raster" | "unsafe" | "external";
 
 /** Later recordings use the same passes again, so that a frame leaves few objects behind. */
 class Pass {
@@ -172,6 +175,8 @@ export class RenderGraph {
   private readonly taken = new Map<Handle, { key: string; entry: Pooled }>();
   private created = 0;
   private readonly groups = new Map<Program, Bound[]>();
+  /** With the commands that are not submitted yet. */
+  private encoder?: GPUCommandEncoder;
 
   constructor(device: GPUDevice) {
     this.device = device;
@@ -205,6 +210,12 @@ export class RenderGraph {
   /** For copies, clears and code with passes of its own. */
   addUnsafePass(name: string) {
     return this.add<{ encoder: GPUCommandEncoder }>(name, "unsafe");
+  }
+
+  /** For what submits its commands itself, such as a draw of three.js. Everything before it is submitted by then. The graph
+   * does not see what it does, and never leaves it out. */
+  addExternalPass(name: string, run: () => void) {
+    this.add(name, "external").allowPassCulling(false).setRenderFunc(run);
   }
 
   /** One dispatch of a kernel, which takes the resources that it names. */
@@ -245,18 +256,20 @@ export class RenderGraph {
         [to.resource!.width, to.resource!.height, to.resource!.depthOrArrayLayers]));
   }
 
-  addBufferCopy(from: Handle<GPUBuffer>, offset: number, to: Handle<GPUBuffer>, size: number) {
+  addBufferCopy(from: Handle<GPUBuffer>, offset: number, to: Handle<GPUBuffer>, size: number, place = 0) {
     this.addUnsafePass(`Copy ${from.name}`).useBuffer(from).useBuffer(to, Access.write)
-      .setRenderFunc(({ encoder }) => encoder.copyBufferToBuffer(from.resource!, offset, to.resource!, 0, size));
+      .setRenderFunc(({ encoder }) => encoder.copyBufferToBuffer(from.resource!, offset, to.resource!, place, size));
   }
 
-  endRecordingAndExecute(encoder: GPUCommandEncoder) {
+  endRecordingAndExecute() {
     this.running = true;
     try {
       this.compile();
-      for (let i = 0; i < this.count; i++) if (this.builders[i].pass.kept) this.execute(this.builders[i].pass, encoder);
+      for (let i = 0; i < this.count; i++) if (this.builders[i].pass.kept) this.execute(this.builders[i].pass);
+      this.submit();
     } finally {
       // Only after an error is something left here.
+      this.encoder = undefined;
       for (const handle of this.taken.keys()) this.release(handle);
       this.running = false;
       this.clear();
@@ -270,7 +283,7 @@ export class RenderGraph {
     this.groups.clear();
   }
 
-  private add<C extends Commands>(name: string, kind: Kind) {
+  private add<C extends Commands = Commands>(name: string, kind: Kind) {
     if (this.running) throw new Error(`Pass "${name}" was added while the graph runs`);
     const builder = this.builders[this.count++] ??= new PassBuilder(), { pass } = builder;
     builder.recording = this.recording;
@@ -306,9 +319,23 @@ export class RenderGraph {
     }
   }
 
-  private execute(pass: Pass, encoder: GPUCommandEncoder) {
-    const { kernel, blit, size } = pass;
+  private submit() {
+    const { encoder } = this;
+    this.encoder = undefined;
+    if (encoder) this.device.queue.submit([encoder.finish()]);
+  }
+
+  private execute(pass: Pass) {
     for (const handle of pass.handles) if (handle.first === pass && !handle.resource) this.acquire(handle);
+    if (pass.kind === "external") {
+      this.submit();
+      pass.run!(undefined as never);
+    } else this.encode(pass, this.encoder ??= this.device.createCommandEncoder());
+    for (const handle of pass.handles) if (handle.last === pass && this.taken.has(handle)) this.release(handle);
+  }
+
+  private encode(pass: Pass, encoder: GPUCommandEncoder) {
+    const { kernel, blit, size } = pass;
     if (pass.kind === "compute") {
       const compute = encoder.beginComputePass({ label: pass.name });
       if (kernel) {
@@ -328,7 +355,6 @@ export class RenderGraph {
       } else pass.run!({ raster } as never);
       raster.end();
     } else pass.run!({ encoder } as never);
-    for (const handle of pass.handles) if (handle.last === pass && this.taken.has(handle)) this.release(handle);
   }
 
   private acquire(handle: Handle) {

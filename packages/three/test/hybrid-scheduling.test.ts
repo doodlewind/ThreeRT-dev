@@ -118,9 +118,12 @@ test("one allocation serves every grid, covers odd edge tiles and follows its vi
       writeBuffer(_buffer: GPUBuffer, _offset: number, data: Uint32Array) {
         offsets = data.slice();
       },
+      submit() {},
     },
+    createCommandEncoder: () => encoder,
   } as unknown as GPUDevice;
   const encoder = {
+    finish() {},
     clearBuffer() {},
     copyBufferToBuffer(src: GPUBuffer, _a: number, dst: GPUBuffer, _b: number, size: number) {
       assert.notEqual(src, dst);
@@ -150,7 +153,7 @@ ${names.map(name => `fn ${name}() { hitQueue[0] = rayTile; }`).join("\n")}`);
       whole += Number(all);
       graph.addDispatch(kernel, resources, w, h);
     });
-    graph.endRecordingAndExecute(encoder);
+    graph.endRecordingAndExecute();
   };
   const stats = emptyStats();
   const cells = { width: 641, height: 401, samples: 5 }, probes = { width: 300, height: 1, samples: 64 };

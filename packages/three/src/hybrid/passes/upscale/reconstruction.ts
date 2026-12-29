@@ -197,8 +197,9 @@ export class Reconstruction {
     return { target: input, dispose: () => input.dispose() };
   }
 
-  render(plan: DisplayPlan, camera: THREE.Camera, temporal: TemporalFilter | undefined,
-      outputs: GPUTexture[], stats: HybridStats, draw: (previousColor?: GPUTexture) => NormalTarget, medium: boolean) {
+  /** `draw` records the passes of the picture, then those that `finish` adds to them, and runs all of them. */
+  render(plan: DisplayPlan, camera: THREE.Camera, temporal: TemporalFilter | undefined, outputs: GPUTexture[], stats: HybridStats,
+      draw: (previousColor?: GPUTexture, finish?: (surfaces: NormalTarget) => void) => void, medium: boolean) {
     const { renderer, output, params, get, native } = this;
     const { target, view, resize, jitter: [dx, dy] } = plan, joint = plan.rays.denoiser === "provider";
     this.target = target;
@@ -245,16 +246,46 @@ export class Reconstruction {
       return;
     }
     const iw = input.width, ih = input.height;
-    if (camera.coordinateSystem !== renderer.coordinateSystem) {
-      camera.coordinateSystem = renderer.coordinateSystem;
-      (camera as THREE.PerspectiveCamera).updateProjectionMatrix();
-    }
     this.projection.copy(camera.projectionMatrix);
     this.inverse.copy(camera.projectionMatrixInverse);
     const projection = request?.projection ?? this.projection;
+    // The provider can give up. The next plan then has another method.
+    const dispatched = !!provider && provider.method !== "temporal", exposure = Math.max(renderer.toneMappingExposure, 1e-5);
+    let shown = provider, gbuffer: NormalTarget;
+    const { graph } = this;
+    const superResolve = () => {
+      this.superResolution ??= new SuperResolution(graph.device);
+      // The motion of the ray lighting is the way back to the last frame, in input pixels.
+      this.superResolution.record(graph, { color: get(source), depth: get(gbuffer.depthTexture!), velocity: temporal!.velocity!,
+        motionScale: [-1 / iw, -1 / ih], output: get(output), camera: camera as THREE.PerspectiveCamera, projection, dx, dy,
+        exposure, reset: dispatched || params[34] !== 0 });
+    };
+    const upscale = (surfaces: NormalTarget) => {
+      gbuffer = surfaces;
+      const color = get(source);
+      if (this.offline && native.hasOidn) graph.addExternalPass("Offline denoiser", () => {
+        if (native.denoiseHdr(color, exposure)) stats.denoiser = "oidn";
+        else stats.reconstructionFallback = "OIDN did not return an image";
+      });
+      if (!provider) return;
+      camera.matrixWorldInverse.toArray(params);
+      projection.toArray(params,16);
+      params[32] = dx;
+      params[33] = dy;
+      // Reset the display history only at a view discontinuity. Light
+      // edits invalidate radiance separately in the reprojection pass.
+      params[34] = (this.frame === 0 && !resize) || !temporal?.hasPreviousView ? 1 : 0;
+      if (!request || dispatched) renderer.initTexture(output);
+      if (dispatched) graph.addExternalPass("Upscaler", () => {
+        shown = this.prepared = native.reconstruct(color, get(output), get(gbuffer.depthTexture!), get(gbuffer.texture),
+          temporal?.velocity, temporal?.motion.rows.buffer, outputs[2], params,
+          joint && gbuffer.reflectionSurface ? get(gbuffer.reflectionSurface) : undefined,
+          joint && gbuffer.materialAlbedo ? get(gbuffer.materialAlbedo) : undefined);
+      });
+      else if (!request) superResolve();
+    };
     const measuring = this.timer?.begin(this.budget);
     let completed = false;
-    let gbuffer: NormalTarget;
     try {
       try {
         if (provider) {
@@ -264,47 +295,25 @@ export class Reconstruction {
           camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
         }
         renderer.setRenderTarget(input);
+        renderer.initRenderTarget(input);
         // The G-buffer and ray dispatch complete before the main draw clears
         // this target. Its last linear HDR color can be sampled in place.
-        gbuffer = draw(this.frame ? get(source) : undefined);
+        draw(this.frame ? get(source) : undefined, upscale);
       } finally {
         camera.projectionMatrix.copy(this.projection);
         camera.projectionMatrixInverse.copy(this.inverse);
         renderer.setRenderTarget(target);
       }
-      const color = get(source);
-      if (this.offline && native.hasOidn) {
-        if (native.denoiseHdr(color, Math.max(renderer.toneMappingExposure, 1e-5))) stats.denoiser = "oidn";
-        else stats.reconstructionFallback = "OIDN did not return an image";
-      }
-      if (provider) {
-        camera.matrixWorldInverse.toArray(params);
-        projection.toArray(params,16);
-        params[32] = dx;
-        params[33] = dy;
-        // Reset the display history only at a view discontinuity. Light
-        // edits invalidate radiance separately in the reprojection pass.
-        params[34] = (this.frame === 0 && !resize) || !temporal?.hasPreviousView ? 1 : 0;
-        const dispatched = provider.method !== "temporal";
-        if (!request || dispatched) renderer.initTexture(output);
-        // The provider can give up here. The next plan then has another method.
-        let shown = provider;
-        if (dispatched) {
-          shown = this.prepared = native.reconstruct(color, get(output), get(gbuffer.depthTexture!), get(gbuffer.texture),
-            temporal?.velocity, temporal?.motion.rows.buffer, outputs[2], params,
-            joint && gbuffer.reflectionSurface ? get(gbuffer.reflectionSurface) : undefined,
-            joint && gbuffer.materialAlbedo ? get(gbuffer.materialAlbedo) : undefined);
-        }
-        // A matched motion pass has the application's original velocity and
-        // depth even for surfaces which did not contribute to ray lighting.
-        if (request && shown.method === "temporal") {
-          request.resolve(renderer,input,dx,dy,dispatched || params[34] !== 0);
-        } else if (shown.method === "temporal") {
-          this.superResolution ??= new SuperResolution(this.graph.device);
-          // The motion of the ray lighting is the way back to the last frame, in input pixels.
-          this.superResolution.render({ frame: renderer.info.frame, color, depth: get(gbuffer.depthTexture!), velocity: temporal!.velocity!,
-            motionScale: [-1 / iw, -1 / ih], output: get(output), camera: camera as THREE.PerspectiveCamera, projection, dx, dy,
-            exposure: Math.max(renderer.toneMappingExposure, 1e-5), reset: dispatched || params[34] !== 0 });
+      if (shown) {
+        if (shown.method === "temporal") {
+          // A matched motion pass has the application's original velocity and
+          // depth even for surfaces which did not contribute to ray lighting.
+          if (request) request.resolve(renderer,input,dx,dy,dispatched || params[34] !== 0);
+          else if (dispatched) {
+            graph.beginRecording(renderer.info.frame);
+            superResolve();
+            graph.endRecordingAndExecute();
+          }
         }
         const { method, reason } = shown;
         stats.upscalerVersion = shown.version ?? null;

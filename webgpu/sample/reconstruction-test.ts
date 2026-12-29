@@ -2,6 +2,7 @@
 import { PerspectiveCamera, WebGPUCoordinateSystem } from "three/webgpu";
 import { reflectionPdfWGSL } from "../../packages/three/src/hybrid/passes/reflections/emitter-sampling.ts";
 import { lightRangeWGSL, reflectionBlend, reflectionState } from "../../packages/three/src/hybrid/passes/reflections/reflection-filter.ts";
+import { RenderGraph } from "../../packages/three/src/hybrid/graph/graph.ts";
 import { SuperResolution } from "../../packages/three/src/hybrid/passes/upscale/superres.ts";
 import type { ViewTiming } from "../../packages/three/src/three-compat.ts";
 
@@ -122,7 +123,7 @@ async function checkSuperResolution(device: GPUDevice) {
   const camera = new PerspectiveCamera(50, 1, 0.1, 100);
   camera.coordinateSystem = WebGPUCoordinateSystem;
   camera.updateProjectionMatrix();
-  const filter = new SuperResolution(device);
+  const filter = new SuperResolution(device), graph = new RenderGraph(device);
   const show = (frame: number, at: (x: number, y: number) => [number, number], input = usual) => {
     const { width } = input.color;
     const radical = (i: number, base: number) => { let f = 1, r = 0; for (; i; i = Math.floor(i / base)) r += (f /= base) * (i % base); return r - 0.5; };
@@ -133,7 +134,9 @@ async function checkSuperResolution(device: GPUDevice) {
       pixels.set([red * 0x3c00, green * 0x3c00, 0, 0x3c00], i);
     }
     device.queue.writeTexture({ texture: input.color }, pixels, { bytesPerRow: width * 8 }, [width, width]);
-    filter.render({ frame, ...input, motionScale: [1, 1], output, camera, projection: camera.projectionMatrix, dx, dy, exposure: 1, reset: frame === 0 });
+    graph.beginRecording(frame);
+    filter.record(graph, { ...input, motionScale: [1, 1], output, camera, projection: camera.projectionMatrix, dx, dy, exposure: 1, reset: frame === 0 });
+    graph.endRecordingAndExecute();
   };
   const half = (bits: number) => { const e = bits >> 10 & 31, m = bits & 1023; return e ? 2 ** (e - 15) * (1 + m / 1024) : m * 2 ** -24; };
   const pixels = async () => {
@@ -181,6 +184,7 @@ async function checkSuperResolution(device: GPUDevice) {
   console.log("another size changes the picture by", change.toFixed(3));
   if (change > 0.1) throw Error("another input size changes the picture by " + change);
   filter.dispose();
+  graph.dispose();
   for (const resource of [...Object.values(usual), ...Object.values(small), output, read]) resource.destroy();
 }
 

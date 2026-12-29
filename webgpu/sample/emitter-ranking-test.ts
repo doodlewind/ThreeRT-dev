@@ -46,10 +46,10 @@ async function main() {
       const { buffer } = feedback;
       if (!buffer) throw Error("missing feedback");
       if (scores) device.queue.writeBuffer(buffer, buffer.size - scores.byteLength, scores);
-      const encoder = device.createCommandEncoder();
       graph.beginRecording(recording++);
       feedback.record(graph, false);
-      graph.endRecordingAndExecute(encoder);
+      graph.endRecordingAndExecute();
+      const encoder = device.createCommandEncoder();
       const pass = encoder.beginComputePass();
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, device.createBindGroup({

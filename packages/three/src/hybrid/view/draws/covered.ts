@@ -5,6 +5,7 @@
 // change. Unlike with rays (visible.ts) the triangles stay that something hides. For it the scene that is drawn can be
 // another one than the one that is traced, and change its triangles in every frame.
 import * as T from "three/webgpu";
+import { Access, type RenderGraph } from "../../graph/graph.ts";
 import { Shader, type Kernel } from "../../graph/shader.ts";
 import { f32, mat4x4f, struct, u32, vec2f, type View } from "../../graph/struct.ts";
 import { BUCKET, GROUP, keptWGSL } from "../../shared/kept.ts";
@@ -187,7 +188,7 @@ export class CoveredTriangles extends ListedTriangles {
   }
 
   /** Between the choice of what is drawn and its G-buffer. False leaves every mesh to its own draw. */
-  run(shown: Shown, deformed: { has(o: T.Object3D): boolean }, camera: T.Camera, width: number, height: number) {
+  record(graph: RenderGraph, shown: Shown, deformed: { has(o: T.Object3D): boolean }, camera: T.Camera, width: number, height: number) {
     this.camera = undefined;
     const { _attributes: attributes } = this.renderer as unknown as { _attributes?: Attributes };
     if (!this.supported || !this.readable || !attributes || (camera as T.ArrayCamera).isArrayCamera) return false;
@@ -253,27 +254,27 @@ export class CoveredTriangles extends ListedTriangles {
     }
     device.queue.writeBuffer(this.meshes!, 0, this.memory, 0, STRIDE * this.used);
     device.queue.writeBuffer(this.draws!, 0, this.calls, 0, DRAW_WORDS * this.used);
-    const encoder = device.createCommandEncoder();
-    encoder.clearBuffer(this.buckets!, 0, 4 * bucket);
-    const pass = encoder.beginComputePass({ label: "ThreeRT covered triangles" });
-    for (const kernel of [this.ask, this.write]) {
-      pass.setPipeline(kernel.pipeline(device));
-      for (const [, e, index, position] of turn) {
-        const bound = [this.meshes!, index, position, this.draws!, this.list!, this.pieces!, e.id];
-        if (!e.ask || !e.write || bound.some((b, i) => b !== e.bound[i])) {
-          const table = { mesh: { buffer: this.meshes!, offset: STRIDE * e.id, size: Mesh.size }, index, position, draws: this.draws!, list: this.list!,
-            kept: this.kept!, buckets: this.buckets!, pieces: this.pieces! };
-          const group = (kernel: Kernel) => kernel.group(device, kernel.resources<GPUBindingResource | GPUBuffer>(table));
-          e.bound = bound;
-          e.ask = group(this.ask);
-          e.write = group(this.write);
+    const list = graph.import("covered list", this.list!), buckets = graph.import("covered buckets", this.buckets!);
+    graph.addClear(buckets, 0, 4 * bucket);
+    // One pass for all of them. Each has a group of its own.
+    graph.addComputePass("ThreeRT covered triangles").useBuffer(buckets, Access.readWrite).useBuffer(list, Access.write).setRenderFunc(({ compute }) => {
+      for (const kernel of [this.ask, this.write]) {
+        compute.setPipeline(kernel.pipeline(device));
+        for (const [, e, index, position] of turn) {
+          const bound = [this.meshes!, index, position, this.draws!, this.list!, this.pieces!, e.id];
+          if (!e.ask || !e.write || bound.some((b, i) => b !== e.bound[i])) {
+            const table = { mesh: { buffer: this.meshes!, offset: STRIDE * e.id, size: Mesh.size }, index, position, draws: this.draws!, list: this.list!,
+              kept: this.kept!, buckets: this.buckets!, pieces: this.pieces! };
+            const group = (kernel: Kernel) => kernel.group(device, kernel.resources<GPUBindingResource | GPUBuffer>(table));
+            e.bound = bound;
+            e.ask = group(this.ask);
+            e.write = group(this.write);
+          }
+          compute.setBindGroup(0, kernel === this.ask ? e.ask : e.write);
+          if (e.groups) compute.dispatchWorkgroups(e.groups);
         }
-        pass.setBindGroup(0, kernel === this.ask ? e.ask : e.write);
-        if (e.groups) pass.dispatchWorkgroups(e.groups);
       }
-    }
-    pass.end();
-    device.queue.submit([encoder.finish()]);
+    });
     this.camera = camera;
     return true;
   }

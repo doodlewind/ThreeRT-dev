@@ -24,8 +24,9 @@ const exceptions = [
   "view/draws/meshlet.ts -> passes/surfaces/prepass.ts",
 ];
 
+const files = readdirSync(root, { recursive: true, encoding: "utf8" }).map(file => file.replaceAll("\\", "/")).filter(file => file.endsWith(".ts"));
+
 test("a layer of the hybrid renderer uses only those below it", () => {
-  const files = readdirSync(root, { recursive: true, encoding: "utf8" }).map(file => file.replaceAll("\\", "/")).filter(file => file.endsWith(".ts"));
   const layer = (file: string) => {
     const level = layers.indexOf(file.includes("/") ? file.split("/")[0]! : ".");
     assert.ok(level >= 0, file + " is in no layer");
@@ -39,4 +40,19 @@ test("a layer of the hybrid renderer uses only those below it", () => {
     }
   }
   assert.deepEqual(upward.sort(), exceptions.sort());
+});
+
+/** Beside the graph only these give the GPU something to do. */
+const alone = [
+  // At once, for what three.js asks for in the middle of a draw, and for a history that gets another size.
+  "graph/shader.ts",
+  // Tables that move or arrive, and the textures that have no slot of their own.
+  "scene/triangles.ts", "tables/textures/textures.ts",
+  // Diagnostics that the script reads.
+  "passes/reflections/reflection-debug.ts", "shared/counters.ts",
+];
+
+test("the passes of a frame are in the graph", () => {
+  const submits = files.filter(file => readFileSync(join(root, file), "utf8").includes("queue.submit("));
+  assert.deepEqual(submits.sort(), ["graph/graph.ts", ...alone].sort());
 });

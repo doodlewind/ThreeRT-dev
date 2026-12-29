@@ -6,6 +6,7 @@ import { batchColor, batchIndirectIndex, float, positionLocal, uniform } from "t
 import { RayUpdates } from "../../../webgpu/js/ray-updates.ts";
 import { BounceMaterials } from "../src/hybrid/tables/bounce.ts";
 import { DeformationPass } from "../src/hybrid/passes/prepare/deform.ts";
+import { runPasses } from "./run-passes.ts";
 import { EmitterFeedback } from "../src/hybrid/passes/reflections/emitter-feedback.ts";
 import { emitterCapacity, ReflectionEmitters } from "../src/hybrid/passes/reflections/emitter-sampling.ts";
 import { RayEffects } from "../src/hybrid/scene/effects.ts";
@@ -397,11 +398,11 @@ function vertexFixture(t: TestContext) {
     }
   );
   t.after(() => pass.dispose());
-  return { pass, ...rest };
+  return { pass, compute: () => runPasses(device, graph => pass.record(graph)), ...rest };
 }
 
 test("vertex bindings refresh per view, retain object callbacks and rebind named inputs", t => {
-  const { pass, shaders, uniforms, uploads, state } = vertexFixture(t);
+  const { pass, compute, shaders, uniforms, uploads, state } = vertexFixture(t);
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera();
   const material = new T.MeshStandardNodeMaterial();
@@ -435,7 +436,7 @@ test("vertex bindings refresh per view, retain object callbacks and rebind named
     const first = pass.add(a, a.geometry, material, v)!;
     const second = pass.add(b, b.geometry, material, v)!;
     pass.end();
-    pass.dispatch();
+    compute();
     assert.deepEqual([first.stride, second.stride], [stride, stride]);
     return [first.revision, second.revision];
   };
@@ -475,7 +476,7 @@ test("vertex bindings refresh per view, retain object callbacks and rebind named
 });
 
 test("growing placement buffers retains the material view and distinguishes explicit transforms", t => {
-  const { pass } = vertexFixture(t);
+  const { pass, compute } = vertexFixture(t);
   const scene = new T.Scene();
   const camera = new T.PerspectiveCamera();
   const material = new T.MeshStandardNodeMaterial();
@@ -497,7 +498,7 @@ test("growing placement buffers retains the material view and distinguishes expl
     const a = pass.add(bare, geometry, material, vertex)!;
     const b = pass.add(placed, geometry, material, vertex)!;
     pass.end();
-    pass.dispatch();
+    compute();
     assert.equal(a.instances!.buffer, undefined);
     assert.ok(b.instances!.buffer);
     assert.notEqual(a.program, b.program);
@@ -2331,7 +2332,7 @@ function programOf(t: TestContext, make: (gpu: GPUDevice) => ReturnType<typeof f
   const frame = () => {
     rows.length = 0;
     const stats = f.frame(), { deformations } = f.input;
-    deformations.dispatch();
+    runPasses(gpu.device, graph => deformations.record(graph));
     return { ...stats, deformedVertices: deformations.dispatched };
   };
   /** Where the triangles of each object begin, and how many corners they have. */

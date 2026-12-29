@@ -3,6 +3,7 @@
 // the camera pass. Here one compute pass asks every copy first, and puts what the vertex stage reads of those in view one
 // after the other. Both passes draw from there. No shader changes, and neither does the image. Rays meet all copies as ever.
 import * as T from "three/webgpu";
+import type { Handle, RenderGraph } from "../../graph/graph.ts";
 import { Shader, type Kernel } from "../../graph/shader.ts";
 import { array, struct, u32, vec4f, vec4u, type View } from "../../graph/struct.ts";
 import { stored } from "../../scene/attributes.ts";
@@ -202,7 +203,6 @@ export class CopiesInView {
   private groups = 0;
   private buckets = 0;
   private buffers?: Record<"batches" | "owners" | "values" | "packed" | "draws" | "kept" | "buckets", GPUBuffer>;
-  private bound: GPUBindGroup[] = [];
   private memory = new ArrayBuffer(0);
   private blocks: View<typeof Batch>[] = [];
   private calls = new Uint32Array(0);
@@ -219,7 +219,7 @@ export class CopiesInView {
   }
 
   /** Once everything is in its place. From here to `end` the draws of the camera show only copies in view. Says how many were asked. */
-  run(camera: T.Camera) {
+  record(graph: RenderGraph, camera: T.Camera) {
     this.end();
     const { _attributes: attributes } = this.renderer as unknown as { _attributes?: Attributes };
     if (!this.cameras || !attributes || (camera as T.ArrayCamera).isArrayCamera) return 0;
@@ -231,7 +231,7 @@ export class CopiesInView {
     }
     if (this.crowded) this.arrange();
     if (!this.buffers) return 0;
-    const { device, buffers } = this, encoder = device.createCommandEncoder();
+    const { device, buffers } = this, values = graph.import("copies values", buffers.values);
     this.projection.makeScale(1 - SLACK, 1 - SLACK, 1).multiply(camera.projectionMatrix).multiply(camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.projection, camera.coordinateSystem, (camera as T.PerspectiveCamera).reversedDepth);
     let asked = 0;
@@ -240,7 +240,7 @@ export class CopiesInView {
       const block = this.blocks[e.id], sphere = this.frame - e.drawn > RECENT ? undefined : sphereOf(e.geometry);
       block.copies = 0;
       if (!mesh.count || !sphere || !attributes.has(e.columns[0].values)) continue;
-      this.fill(e, attributes, encoder);
+      this.fill(e, attributes, graph, values);
       sphere.center.toArray(block.sphere);
       block.sphere[3] = sphere.radius;
       const m = mesh.matrixWorld.elements;
@@ -257,15 +257,9 @@ export class CopiesInView {
     if (asked) {
       device.queue.writeBuffer(buffers.batches, 0, this.memory);
       device.queue.writeBuffer(buffers.draws, 0, this.calls);
-      encoder.clearBuffer(buffers.buckets, 0, 4 * this.buckets);
-      const pass = encoder.beginComputePass({ label: "ThreeRT copies in view" });
-      this.kernels.forEach((kernel, i) => {
-        pass.setPipeline(kernel.pipeline(device));
-        pass.setBindGroup(0, this.bound[i]);
-        pass.dispatchWorkgroups(this.groups);
-      });
-      pass.end();
-      device.queue.submit([encoder.finish()]);
+      const table = Object.fromEntries(Object.entries(buffers).map(([name, buffer]) => [name, name === "values" ? values : graph.import(`copies ${name}`, buffer)]));
+      graph.addClear(table.buckets, 0, 4 * this.buckets);
+      for (const kernel of this.kernels) graph.addDispatch(kernel, table, this.groups);
     }
     return asked;
   }
@@ -326,7 +320,7 @@ export class CopiesInView {
   }
 
   /** The values of all copies as the draws of this frame would have them. */
-  private fill(e: Entry, attributes: Attributes, encoder: GPUCommandEncoder) {
+  private fill(e: Entry, attributes: Attributes, graph: RenderGraph, packed: Handle<GPUBuffer>) {
     for (const c of e.columns) {
       const { values } = c;
       if (!attributes.has(values)) continue;
@@ -334,7 +328,7 @@ export class CopiesInView {
       attributes.update(values, VERTEX);
       const buffer = this.backend.get(values).buffer!;
       if (c.buffer !== buffer || c.version !== values.version || values.usage === T.DynamicDrawUsage || values.isStorageInstancedBufferAttribute) {
-        encoder.copyBufferToBuffer(buffer, 0, this.buffers!.values, 4 * c.at, Math.min(buffer.size, 4 * c.words * e.room));
+        graph.addBufferCopy(graph.import("values of copies", buffer), 0, packed, Math.min(buffer.size, 4 * c.words * e.room), 4 * c.at);
         c.buffer = buffer;
         c.version = values.version;
       }
@@ -380,7 +374,6 @@ export class CopiesInView {
       next[name] = device.createBuffer({ label: `ThreeRT copies ${name}`, size, usage: (usages as Record<string, number>)[name] ?? STORAGE | COPY_DST });
     }
     this.buffers = next as NonNullable<CopiesInView["buffers"]>;
-    this.bound = this.kernels.map(kernel => kernel.group(device, kernel.resources<GPUBindingResource | GPUBuffer>(this.buffers!)));
     device.queue.writeBuffer(this.buffers.owners, 0, new Uint32Array(owners));
     this.memory = new ArrayBuffer(Batch.size * batches);
     this.blocks = Array.from({ length: batches }, (_, i) => Batch.view(this.memory, Batch.size * i));

@@ -109,7 +109,7 @@ test("reflection history uses the current parity across display filtering, regri
     // The rays write all three.
     for (const target of targets) graph.addComputePass("rays").useTexture(target, Access.writeAll).setRenderFunc(() => {});
     filter.accumulate(graph, batch, {}, motion, targets, handles);
-    graph.endRecordingAndExecute(encoder);
+    graph.endRecordingAndExecute();
     const passes = commands.splice(0);
     assert.deepEqual(passes.map(p => p.label), order);
     const [motionPass, shadows, reflections, display, diffuse] = passes.map(named);
@@ -172,7 +172,7 @@ test("reflection history uses the current parity across display filtering, regri
   motion.prepare(params,scene,camera,null,unfiltered,[],undefined,false,[0.25, -0.25]);
   graph.beginRecording(++frame);
   motion.reproject(graph, reproject, {}, [graph.import("input", input)]);
-  graph.endRecordingAndExecute(encoder);
+  graph.endRecordingAndExecute();
   const geometry = named(commands.splice(0)[0]);
   motion.resize(32,16,true);
   const [transfer] = commands.splice(0);

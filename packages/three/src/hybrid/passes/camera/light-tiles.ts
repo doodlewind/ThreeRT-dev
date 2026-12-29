@@ -114,8 +114,9 @@ export class LightTiles {
     return solid ? lists.x : lists.y;
   }
 
-  /** `rows` has the lights of the loop, four vectors for each, with position and range in the first. */
-  run(renderer: T.WebGPURenderer, device: GPUDevice, graph: RenderGraph, camera: T.Camera, depth: GPUTexture, width: number, height: number, rows: readonly T.Vector4[], stride: number, count: number) {
+  /** `rows` has the lights of the loop, four vectors for each, with position and range in the first. Without a graph it is
+   * done at once. */
+  run(renderer: T.WebGPURenderer, device: GPUDevice, graph: RenderGraph | undefined, camera: T.Camera, depth: GPUTexture, width: number, height: number, rows: readonly T.Vector4[], stride: number, count: number) {
     const { view, lists } = this, p = camera.projectionMatrix.elements;
     const columns = Math.ceil(width / TILE), lines = Math.ceil(height / TILE);
     if (this.columns < columns || this.lines < lines) {
@@ -136,15 +137,10 @@ export class LightTiles {
     this.uniform ??= device.createBuffer({ label: "ThreeRT light tiles", size: View.size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(this.uniform, 0, View.bytes(view, View.offset("lights") + vec4f.size * count));
     renderer.initTexture(lists);
-    graph.beginRecording(renderer.info.frame);
-    graph.addDispatch(shader.kernel("main"), {
-      depth: graph.import("depth", depth),
-      view: graph.import("lights in view", this.uniform),
-      lists: graph.import("light tiles", nativeBackend(renderer).get(lists).texture),
-    }, Math.ceil(columns / 8), Math.ceil(lines / 8));
-    const encoder = device.createCommandEncoder();
-    graph.endRecordingAndExecute(encoder);
-    device.queue.submit([encoder.finish()]);
+    const kernel = shader.kernel("main"), tiles: GPUTexture = nativeBackend(renderer).get(lists).texture;
+    const x = Math.ceil(columns / 8), y = Math.ceil(lines / 8);
+    if (graph) graph.addDispatch(kernel, { depth, view: this.uniform, lists: graph.import("light tiles", tiles) }, x, y);
+    else kernel.dispatch(device, { depth, view: this.uniform, lists: tiles }, x, y);
   }
 
   dispose() {

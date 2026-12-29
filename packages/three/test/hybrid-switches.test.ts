@@ -129,7 +129,7 @@ function host(options: HybridOptions, settings: Settings) {
   const renderer = {
     backend: { device, get }, _attributes: { get, update: nothing, delete: nothing }, contextNode: context(), info: { frame: 0 }, samples: 0, toneMappingExposure: 1,
     shadowMap: {}, autoClear: true, autoClearColor: true, autoClearDepth: true, coordinateSystem: T.WebGPUCoordinateSystem,
-    getScissorTest: () => false, getRenderObjectFunction: () => null, setRenderObjectFunction: nothing, getMRT: () => null, setMRT: nothing, initTexture: nothing,
+    getScissorTest: () => false, getRenderObjectFunction: () => null, setRenderObjectFunction: nothing, getMRT: () => null, setMRT: nothing, initTexture: nothing, initRenderTarget: nothing,
     getDrawingBufferSize: size, getSize: size, getPixelRatio: () => 1, getViewport: (v: T.Vector4) => v.set(0, 0, settings.width, height),
     getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, getClearAlpha: () => 1, getClearColor: (c: T.Color) => c.set(0), hasFeature: () => false,
     getRenderTarget: () => target, setRenderTarget(next: typeof target) { target = next; },

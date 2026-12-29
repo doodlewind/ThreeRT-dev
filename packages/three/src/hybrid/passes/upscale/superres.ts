@@ -5,7 +5,7 @@
 // what was there a frame ago is still in sight, and for how long, and which samples hit a thin line. The second one
 // filters the samples onto the pixels of the display and adds them to the picture so far.
 import * as THREE from "three/webgpu";
-import { RenderGraph } from "../../graph/graph.ts";
+import type { RenderGraph } from "../../graph/graph.ts";
 import { Shader } from "../../graph/shader.ts";
 import { f32, struct, vec2f, vec4f } from "../../graph/struct.ts";
 
@@ -320,7 +320,6 @@ fn remember(uv: vec2f) -> vec4f {
 `);
 
 export interface SuperResolutionInput {
-  frame: number;
   color: GPUTexture;
   depth: GPUTexture;
   velocity: GPUTexture;
@@ -342,7 +341,7 @@ export interface SuperResolutionInput {
 const MIDDLE = 1 / 9.6;
 
 export class SuperResolution {
-  private readonly graph: RenderGraph;
+  private readonly device: GPUDevice;
   private readonly buffer: GPUBuffer;
   private readonly view = View.create();
   private readonly sampler: GPUSampler;
@@ -353,13 +352,13 @@ export class SuperResolution {
   private readonly previous = new THREE.Matrix4();
 
   constructor(device: GPUDevice) {
-    this.graph = new RenderGraph(device);
+    this.device = device;
     this.buffer = device.createBuffer({ size: View.size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.sampler = device.createSampler({ minFilter: "linear", magFilter: "linear" });
   }
 
-  render(input: SuperResolutionInput) {
-    const { graph, view, graph: { device } } = this, { color, output, camera, projection: { elements: p } } = input;
+  record(graph: RenderGraph, input: SuperResolutionInput) {
+    const { device, view } = this, { color, output, camera, projection: { elements: p } } = input;
     const before = this.flip, now = this.flip ^= 1;
     if (!fits(this.histories[0], output)) {
       for (const texture of this.histories) texture.destroy();
@@ -387,7 +386,6 @@ export class SuperResolution {
     for (let i = 0; i < 4; i++) view.old[i] = -old[4 * i + 2]!;
     this.previous.copy(camera.matrixWorldInverse);
     device.queue.writeBuffer(this.buffer, 0, View.bytes(view));
-    graph.beginRecording(input.frame);
     const settings = graph.import("resolve settings", this.buffer);
     const scene = graph.import("rendered picture", color);
     const motions = graph.createTexture({ name: "surface motion", width: color.width, height: color.height, format: "rgba16float" });
@@ -400,20 +398,16 @@ export class SuperResolution {
       view: settings, scene, motions, pasts, linear: this.sampler,
       history: graph.import("last picture", this.histories[before]!),
     }, graph.import("picture", output), graph.import("next picture", this.histories[now]!));
-    const encoder = device.createCommandEncoder();
-    graph.endRecordingAndExecute(encoder);
-    device.queue.submit([encoder.finish()]);
   }
 
   private texture({ width, height }: GPUTexture, format: GPUTextureFormat) {
-    return this.graph.device.createTexture({
+    return this.device.createTexture({
       size: [width, height], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
     });
   }
 
   dispose() {
     for (const texture of [...this.seen.splice(0), ...this.histories.splice(0)]) texture.destroy();
-    this.graph.dispose();
     this.buffer.destroy();
   }
 }

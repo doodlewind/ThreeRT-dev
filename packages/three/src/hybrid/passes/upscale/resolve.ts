@@ -3,6 +3,7 @@
 import * as T from "three/webgpu";
 import { Fn, OnBeforeFrameUpdate, OnBeforeRenderPipeline, OnAfterRenderPipeline, context, float, int, ivec2, luminance, mix,
   passTexture, texture, uniform, uv, vec2, vec3, vec4, velocity } from "three/tsl";
+import { RenderGraph } from "../../graph/graph.ts";
 import { SuperResolution } from "./superres.ts";
 
 export interface ResolveOptions {
@@ -275,14 +276,19 @@ export class MotionResolve extends T.Node<"vec4"> {
 
   /** Samples of a smaller view accumulate on the display's own grid. */
   private superResolution?:SuperResolution;
+  private graph?:RenderGraph;
   private upscale(renderer:T.WebGPURenderer,image:T.Texture,depth:T.Texture,vectors:T.Texture){
     const backend=renderer.backend as unknown as {device?:GPUDevice;get(t:T.Texture):{texture:GPUTexture}};
     if(!backend.device)return false;
     renderer.initRenderTarget(this.current);
     const [color,z,velocity,output]=[image,depth,vectors,this.current.texture].map(t=>backend.get(t).texture);
     this.superResolution??=new SuperResolution(backend.device);
-    this.superResolution.render({frame:renderer.info.frame,color:color!,depth:z!,velocity:velocity!,motionScale:[.5,-.5],output:output!,
+    // It can be at work in any draw of the application, and not only in a traced view.
+    const graph=this.graph??=new RenderGraph(backend.device);
+    graph.beginRecording(renderer.info.frame);
+    this.superResolution.record(graph,{color:color!,depth:z!,velocity:velocity!,motionScale:[.5,-.5],output:output!,
       camera:this.camera,projection:this.projection,dx:this.shift.value.x,dy:this.shift.value.y,exposure:Math.max(renderer.toneMappingExposure,1e-5),reset:!this.initialized});
+    graph.endRecordingAndExecute();
     this.initialized=true;
     return true;
   }
@@ -325,6 +331,7 @@ export class MotionResolve extends T.Node<"vec4"> {
   override dispose(){
     this.end();
     this.superResolution?.dispose();
+    this.graph?.dispose();
     this.material.dispose();
     this.current.dispose();
     this.last.dispose();

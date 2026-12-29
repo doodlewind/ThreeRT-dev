@@ -306,7 +306,7 @@ export class VisibleTriangles extends ListedTriangles {
   // --- The pass, between the acceleration structures and the G-buffer.
 
   /** False leaves every mesh to its own draw. */
-  run(graph: RenderGraph, camera: T.Camera, width: number, height: number) {
+  record(graph: RenderGraph, camera: T.Camera, width: number, height: number) {
     const lens = camera as T.PerspectiveCamera;
     if (!this.supported || !lens.isPerspectiveCamera || !this.rays.blasCount) {
       this.numbered.length = 0;
@@ -348,7 +348,6 @@ export class VisibleTriangles extends ListedTriangles {
     device.queue.writeBuffer(buffers.view, 0, View.bytes(view));
     const origins = this.chunks?.table ?? (this.none ??= device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE }));
     const last = this.flip, now = this.flip ^= 1;
-    graph.beginRecording(this.renderer.info.frame);
     const held = (name: string) => graph.import(`visible ${name}`, buffers[name]!);
     const resources = {
       scene: this.rays as unknown as GPUBindingResource, view: held("view"), slots: held("slots"), meshes: held("meshes"),
@@ -366,9 +365,6 @@ export class VisibleTriangles extends ListedTriangles {
     if (!this.restart) graph.addDispatchIndirect(stage("keep"), resources, resources.draws);
     graph.addDispatch(stage("place"), resources, 1);
     graph.addDispatchIndirect(stage("gather"), resources, resources.draws);
-    const encoder = device.createCommandEncoder();
-    graph.endRecordingAndExecute(encoder);
-    device.queue.submit([encoder.finish()]);
     this.restart = false;
     this.camera = camera;
     return true;

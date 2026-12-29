@@ -3,6 +3,7 @@
 // Draws share ray structures, see particle-sets.ts. The camera continues to
 // draw the original object.
 import * as T from "three/webgpu";
+import type { RenderGraph } from "../../graph/graph.ts";
 import { Kernels, Shader, type ErrorOf, type Kernel } from "../../graph/shader.ts";
 import { array, f32, mat4x4f, struct, u32, vec2f, vec3f, vec4f } from "../../graph/struct.ts";
 import { isFatLine } from "../../../lines.ts";
@@ -676,7 +677,8 @@ export class ParticleBatch {
     this.pending = true;
   }
 
-  dispatch(device: GPUDevice, commands: ()=>GPUComputePassEncoder, table: GPUBuffer) {
+  /** Sends what its pass needs. Nothing if the triangles are as they were. */
+  prepare(device: GPUDevice, table: GPUBuffer) {
     const block = this.block!;
     if (!this.pending && this.address === block.offset && this.table === table) return 0;
     this.emitter.address = block.offset;
@@ -687,14 +689,16 @@ export class ParticleBatch {
       this.bindings = buffers;
       this.group = kernel.group(device,buffers);
     }
-    const pass = commands();
-    pass.setPipeline(kernel.pipeline(device));
-    pass.setBindGroup(0,this.group);
-    pass.dispatchWorkgroups(Math.ceil(this.count/64),Math.max(1,Math.ceil(this.corners/tile)));
     this.address = block.offset;
     this.table = table;
     this.pending = false;
     return Emitter.size;
+  }
+
+  encode(pass: GPUComputePassEncoder, device: GPUDevice) {
+    pass.setPipeline(this.kernel!.pipeline(device));
+    pass.setBindGroup(0,this.group!);
+    pass.dispatchWorkgroups(Math.ceil(this.count/64),Math.max(1,Math.ceil(this.corners/tile)));
   }
 
   dispose() {
@@ -883,17 +887,19 @@ export class ParticlePass {
 
   get active() { return this.entries.size > 0; }
 
-  dispatch(table: GPUBuffer) {
-    const device = this.device!;
-    let encoder: GPUCommandEncoder | undefined, pass: GPUComputePassEncoder | undefined;
-    const commands = () => pass ??= (encoder = device.createCommandEncoder()).beginComputePass();
+  /** Their triangles, for the ray scene and the `table` of hits. */
+  record(graph: RenderGraph, table: GPUBuffer) {
+    const device = this.device!, due: ParticleBatch[] = [];
     for (const {members} of this.sets.all()) for (const batch of members) {
-      const bytes = batch.dispatch(device,commands,table);
+      const bytes = batch.prepare(device,table);
+      if (!bytes) continue;
+      due.push(batch);
       this.bytes += bytes;
-      if (bytes) this.dispatched += batch.count;
+      this.dispatched += batch.count;
     }
-    pass?.end();
-    if (encoder) device.queue.submit([encoder.finish()]);
+    if (due.length) graph.addComputePass("ThreeRT particles").allowPassCulling(false).setRenderFunc(({compute}) => {
+      for (const batch of due) batch.encode(compute,device);
+    });
   }
 
   dispose() {
