@@ -1,4 +1,5 @@
 """The files a game plays, for a console's mixer: sounds.py ORDER FOLDER DATA OUT, ORDER big or little.
+FOLDER is - for a world without a sound.
 
 What was packed with loss goes into sounds.pak as ADPCM, and the mixer reads it while it plays. What was not is for the game to cut up
 (play/sound.ts): recordingN.bin, 16 bits a sample. DATA/sounds.json says which is which, by the path that the game asks for.
@@ -48,7 +49,7 @@ def adpcm(x):
 
 
 names, shape, table, blob = [], [], b"", b""
-for path in sorted(p for p in folder.iterdir() if p.suffix in (".mp3", ".ogg", ".m4a", ".flac", ".wav")):
+for path in sorted(p for p in (folder.iterdir() if str(folder) != "-" else ()) if p.suffix in (".mp3", ".ogg", ".m4a", ".flac", ".wav")):
     probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=sample_rate,channels", "-of", "csv=p=0", path], check=True, capture_output=True, text=True).stdout
     rate, channels = map(int, probe.strip().strip(",").split(","))
     rate, channels, packed = min(rate, 48000), min(channels, 2), path.suffix not in (".flac", ".wav")

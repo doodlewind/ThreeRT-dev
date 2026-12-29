@@ -117,7 +117,7 @@ export async function bake({ port, game, baked, from, to, run, python, only }) {
       const plain = await start(true)
       const rows = []
       await work('meter', Array.from({ length: world.way.length / world.meter.every }, (_, i) => i * world.meter.every), 1, plain, true, async (page, s) => {
-        rows.push([s, ...await page.evaluate(async ([s, views]) => { const r = []; for (let v = 0; v < views; v++) r.push(...await game.meter(s, v)); return r }, [s, world.meter.views])])
+        rows.push([s, ...await page.evaluate(async ([s, views]) => { const r = []; if (!game.meter) return Array(views).fill([1, 0]).flat(); for (let v = 0; v < views; v++) r.push(...await game.meter(s, v)); return r }, [s, world.meter.views])])
       })
       fs.writeFileSync(join(baked, 'meter.json'), JSON.stringify(rows))
     }

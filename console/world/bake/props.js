@@ -142,7 +142,7 @@ export function props(world,baker){
       const from=begin+k*SLICE
       await stand(id*TILE+from+SLICE/2)
       const {plants:lists,z:moved}=world.tile(id)
-      for(const [kind,list] of lists.entries()){
+      for(const [kind,list] of (lists??[]).entries()){
         if(!list?.length)continue
         const rows=[]
         for(let j=0;j<list.length;j+=8)if(-list[j+2]>=from&&-list[j+2]<from+SLICE)for(let i=0;i<8;i++)rows.push(list[j+i])
@@ -164,8 +164,9 @@ export function props(world,baker){
 
   // The pictures all of them share, each cell as bright as its own mean is 1: what a texel is, over what a probe of it says.
   async function atlas(){
-    await stand(world.looks.at)
     const {renderer,scene}=world,out={},size=2048,LOOKS=world.looks.cards
+    if(!LOOKS.length)return out
+    await stand(world.looks.at)
     // Every level is drawn by itself: the game's colours are not what the mean of a finer level would be.
     const sizes=[];for(let n=size;n>=16;n>>=1)sizes.push(n)
     const tos=sizes.map(n=>new T.RenderTarget(n,n,{type:T.HalfFloatType,depthBuffer:false,generateMipmaps:false}))

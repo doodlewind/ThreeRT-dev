@@ -65,6 +65,7 @@ The hand ports there are:
 | --- | --- | --- | --- |
 | EdinburghRT | PlayStation 3 | [`console/ports/edinburgh/ps3`](../console/ports/edinburgh/ps3) | [README](../console/ports/edinburgh/README.md#why-these-ports-still-exist) |
 | EdinburghRT | PlayStation Vita | [`console/ports/edinburgh/vita`](../console/ports/edinburgh/vita) | [the same](../console/ports/edinburgh/README.md#why-these-ports-still-exist) |
+| Longway | PlayStation 3 and PlayStation Vita, from one description that names neither | [`console/ports/longway`](../console/ports/longway) | [README](../console/ports/longway/README.md#why-this-port-still-exists) |
 | EdinburghRT | CardputerZero | [`threert-vc4`: `scenes/edinburgh`, `src/play`](https://github.com/threert/threert-vc4) | [README there](https://github.com/threert/threert-vc4#why-this-hand-port-still-exists) |
 
 A new one is added here in the pull request that brings it, after it was talked about and agreed to.
@@ -127,7 +128,8 @@ A port reuses what it can of the canonical game, so that the two stay one game:
 
 ## Adding a device
 
-- **One directory per game** (`console/ports/<game>/`), and in it one per device, with everything that device needs. What
+- **One directory per game** (`console/ports/<game>/`), and in it one per device, with everything that device needs. A game that
+  goes the way of [`console/world`](../console/world/README.md) has none per device. What
   serves more than one game does not stay there: it moves to the device's own directory.
 - **Its own toolchain, pinned inside it**: the SDK's version, the compiler's, a container or a setup script, so the
   port builds the same in a year as it does today, and the rest of the repository needs none of it.

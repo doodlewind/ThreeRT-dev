@@ -173,7 +173,7 @@ def main():
         pack.texture(name, sp.swizzle3(cube).tobytes(), n, n, sp.ARGB8, repeat=False, dimension=3, depth=n)
     # Film grain in red; in green and blue the two of rock, half for one.
     size = 512
-    rocks, levels, film_grain = list(grain(facts, size)), [], np.random.default_rng(1).triangular(0, 0.5, 1, (size, size))
+    rocks, levels, film_grain = list(grain(facts, size)) if facts.get("grain") else [np.ones((size, size))] * 2, [], np.random.default_rng(1).triangular(0, 0.5, 1, (size, size))
     assert len(rocks) == 2
     while size >= 1:
         image = np.full((size, size, 4), 255, "u1")
@@ -186,6 +186,8 @@ def main():
     pack.texture("@13 noise", b"".join(levels), 512, 512, sp.ARGB8, len(levels), aniso=2)
     levels = json.loads((baked / "things/atlas.json").read_text())
     for unit, name in [(5 + i, name) for i, name in enumerate(facts["leaves"])] + [(7, "cards")]:
+        if name + " levels" not in levels:
+            continue
         pack.texture(f"@{unit} {name}", (baked / f"things/{name}.dxt5").read_bytes(), 2048, 2048, sp.DXT45, levels[name + " levels"], repeat=False, srgb=True)
     letters(pack, data)
     pack.model("world", 0, 0, 1)

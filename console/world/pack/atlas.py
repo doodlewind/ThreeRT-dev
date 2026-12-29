@@ -12,6 +12,8 @@ from PIL import Image
 facts, out = json.loads((pathlib.Path(sys.argv[1]) / "facts.json").read_text()), pathlib.Path(sys.argv[2]) / "things"
 gains, soft = {}, facts["plants"]["soft"]
 for name, kind in {**facts["leaves"], "cards": facts["plants"]}.items():
+    if not (out / f"{name}.json").exists():
+        continue                                  # a world without plants
     cells, test = kind["cells"], kind["test"]
     meta = json.loads((out / f"{name}.json").read_text())
     n, scale, blocks, at, level = meta["size"], None, [], 0, 0

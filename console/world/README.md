@@ -26,6 +26,9 @@ world. `bake` goes on where it stopped; `--from`, `--to` do only some pieces, `-
 | A console's `world.mjs` ([PS3](../ps3/world.mjs), [Vita](../vita/world.mjs)) | how many triangles, texels and pieces, the order of its bytes, and the commands that only it needs | games |
 | This directory | everything else | either |
 
+[`example/`](example) is a whole one in 80 lines beside its game: a ball that rolls round a hill, with no water, mountains, plants
+or sound. [`ports/longway`](../ports/longway) has all of those.
+
 A new game changes nothing in a console's directory, and a new console nothing in a game's.
 [`check.mjs`](check.mjs) looks for names of one in the other.
 
@@ -33,7 +36,7 @@ A new game changes nothing in a console's directory, and a new console nothing i
 
 | File | Where it runs | What it has |
 | --- | --- | --- |
-| `facts.js` | Node | Numbers. The way through the world (`way`), how long a piece is, bands of ground and water with the error that each may have, where much stands close by (`dense`), sites, plants, how the light and the lens are (`look`, `develop`), and `source`: lines of the game's programs that a bake has to have otherwise |
+| `facts.js` | Node | Numbers; what is not said has a plain value ([`facts.mjs`](facts.mjs)). The way through the world (`way`), how long a piece is, bands of ground and water with the error that each may have, where much stands close by (`dense`), sites, plants, how the light and the lens are (`look`, `develop`), and `source`: lines of the game's programs that a bake has to have otherwise |
 | `world.js` | Chrome, in the bake | Which of the game's objects are what: ground, water, `ranges` far off, things, sites, sky, bodies. It draws nothing |
 | `play.ts` | the console | `run({ controls, tick, picture, … })` of `threert:world`: the game's own modules, called as its page calls them |
 | what `play.ts` needs | the console | Where bodies are, and the sun and air at a place, if the game has them only in modules that draw |

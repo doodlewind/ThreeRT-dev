@@ -319,5 +319,6 @@ still.pieces = stats.active && stats.visibleTriangles;
   not hang one on the other.
 - Wet ground mirrors in one plane, that of the ground before the eye. A stair or a second storey in sight is mirrored there
   too. What moves does not get wet itself, and drops make no rings.
-- Worlds that do not fit on the device at once. The file is for one area; loading by areas is still to be done.
+- Worlds that do not fit on the device at once. The file is for one area. A long world along one way has its own path, in pieces
+  that a console fetches while one is on it: [`console/world`](../console/world/README.md).
 - Each lamp has a channel of its own in the whole file. With hundreds of lamps that is most of its size.

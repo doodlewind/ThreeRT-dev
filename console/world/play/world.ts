@@ -8,7 +8,8 @@ import { air, type Air } from './air.ts'
 /** A place on the way: how far along it in all and on this round, and where that is. */
 export interface Station { s: number; d: number; x: number; h: number }
 /** The light there: towards the sun, its colour on a white surface that faces it, and the air. */
-export interface Light { sun: ArrayLike<number>; beam: ArrayLike<number>; air: Air }
+export interface Light { sun: ArrayLike<number>; beam: ArrayLike<number>; air?: Air }
+const CLEAR: Air = { colour: [0, 0, 0], glow: 0, narrow: 0, here: 0, thick: () => [0, 0, 0, 0] }
 
 const { piece: PIECE, around: PIECES, length: LENGTH, reach } = w, PER_TILE = w.tile / PIECE
 // The files (../pack), by what they hold.
@@ -103,7 +104,7 @@ export function show(r: Station, time: number, yaw: number, view: number, sky: L
   params[FILM + 2] = Math.random()
   params[FILM + 3] = Math.random()
   params[AHEAD + 3] = params[LOOK]!
-  air(sky.air, w.haze)
+  air(sky.air ?? CLEAR, w.haze)
   // What is under and before the eye, the sky, and then farther and finer.
   count = 0
   const here = floor(s / PIECE), along = s % PIECE, dense = inside(d, w.dense)

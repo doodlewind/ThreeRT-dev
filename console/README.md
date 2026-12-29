@@ -18,6 +18,7 @@ console/
 │   └── app/                One declaration, one set of TSL materials and one script that walk through any prepared scene
 ├── state/                  A game's own simulation on a console ([`docs/SIMULATION.md`](../docs/SIMULATION.md)): bundles its modules, makes
 │                           structs from its state, plays a recording on every engine and compares
+├── world/                  Worlds larger than a console's memory: bake, pieces, the script's library ([README](world/README.md)).
 ├── ports/                  Hand ports: one game on one console, outside the game ([`docs/PORTS.md`](../docs/PORTS.md)).
 │   └── edinburgh/          EdinburghRT on PS3 and PS Vita, with what they still do by hand
 ├── showcase/               Shared 6-scene Vanilla Three.js r188 Showcase (one codebase for PS3, Vita & 3DS)

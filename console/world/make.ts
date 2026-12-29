@@ -48,7 +48,7 @@ async function main() {
     if (!existsSync(join(baked, 'things/atlas.json'))) await script('atlas.py', dirs.data, baked)
     // The large ones two at a time.
     const queue = [() => pieces('ground'), () => pieces('things'), () => pieces('ranges'), () => pieces('water'), () => pieces('around'), () => pieces('sky'), () => pieces('sites'),
-      ...Object.keys(world.bodies).map((body) => () => script('bodies.py', dirs.data, body)), () => script('sounds.py', device.order, join(game, 'public', world.sounds), dirs.data, dirs.files)]
+      ...Object.keys(world.bodies).map((body) => () => script('bodies.py', dirs.data, body)), () => script('sounds.py', device.order, world.sounds ? join(game, 'public', world.sounds) : '-', dirs.data, dirs.files)]
     await Promise.all([0, 1, 2].map(async () => { for (let job; job = queue.shift();) await job() }))
     await script('scene.py', dirs.data, baked, join(dirs.files, 'scene.pak'))
     for (const command of device.pack?.(context) ?? []) await run(command)

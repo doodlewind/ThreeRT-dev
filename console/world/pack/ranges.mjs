@@ -56,6 +56,6 @@ export function pack({ world, device, baked, out, from, to }) {
   fs.writeFileSync(out + '/ranges.bin', bin)
   file.close()
   const load = rows.filter((r) => r.length).map((r) => [r.length, ...r.reduce((s, [, u]) => [s[0] + cost.get(u)[0] / 2 ** 20, s[1] + cost.get(u)[1]], [0, 0])])
-  const show = (k) => { const m = load.map((l) => l[k]).sort((a, b) => a - b); return `${m[m.length >> 1].toFixed(0)} (most ${m.at(-1).toFixed(0)})` }
+  const show = (k) => { const m = load.map((l) => l[k]).sort((a, b) => a - b); return m.length ? `${m[m.length >> 1].toFixed(0)} (most ${m.at(-1).toFixed(0)})` : 0 }
   console.log(`ranges: ${(bytes / 2 ** 20).toFixed(0)} MiB, ${n} pieces, ${triangles.map((t, i) => Math.round(t / (n[i] || 1)))} triangles each, ${missing} not baked; a view: ${show(0)} pieces, ${show(1)} MiB, ${show(2)} triangles`)
 }

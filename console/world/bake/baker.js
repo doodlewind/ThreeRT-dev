@@ -10,7 +10,10 @@ import {bodies} from './bodies.js'
 const SLICE=30
 const LAYER=5
 
-export async function baker(world,F){
+/** What a world need not have, for one that has none of it. */
+const NONE={ranges:[],built:()=>[],water:()=>[],mirrors:{value:0},looks:{cards:[],leaves:{}},sunlight:()=>float(1)}
+export async function baker(given,F){
+  const world=Object.create(given);for(const k in NONE)if(!(k in given))Object.defineProperty(world,k,{value:NONE[k]})
   const {renderer,scene}=world,{device}=renderer.backend,HALF=F.piece,TILE=F.tile,LENGTH=F.length,PER_TILE=TILE/HALF
   const compress=compressor(device)
   const camera=new T.PerspectiveCamera(50,1,.1,50000)

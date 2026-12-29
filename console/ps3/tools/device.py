@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Talk to a PS3 running webMAN and a native title.
 
-    device.py HOST push APPID LOCAL [REMOTE]     files or folders into USRDIR
+    device.py HOST push APPID LOCAL [REMOTE]     files or folders into USRDIR: those that changed
     device.py HOST install FILE.pkg | launch APPID | running | where
     device.py HOST status | log [APPID] | exit | get | set NAME VALUE | reload | where
     device.py HOST input BUTTONS_HEX [lx ly rx ry frames]
     device.py HOST shot OUT.png [WIDTH]
 """
 import ftplib
+import hashlib
 import io
 import json
 import pathlib
@@ -41,14 +42,40 @@ def written(f, base):
         return None
 
 
+def digest(path):
+    with open(path, "rb") as source:
+        return hashlib.file_digest(source, "sha1").hexdigest()
+
+
 def push(host, appid, local, remote=""):
+    """What the console has already it keeps: `sent.json` beside the program says what was sent. A large file goes on where a
+    lost connection left it."""
     base = f"/dev_hdd0/game/{appid}/USRDIR"
     local = pathlib.Path(local)
     files = [(p, p.relative_to(local)) for p in sorted(local.rglob("*")) if p.is_file()] if local.is_dir() else [(local, pathlib.Path(local.name))]
     f = ftp(host)
-    began, total, made = time.monotonic(), 0, set()
+    began, total, made, sent, kept = time.monotonic(), 0, set(), 0, bytearray()
+    try:
+        f.retrbinary(f"RETR {base}/sent.json", kept.extend)
+        known = json.loads(kept)
+    except (ftplib.error_perm, ValueError):
+        known = {}
+
+    def note():
+        f.storbinary(f"STOR {base}/sent.json", io.BytesIO(json.dumps(known).encode()))
+
+    def there(target):
+        try:
+            f.voidcmd("TYPE I")
+            return f.size(str(target))
+        except ftplib.error_perm:
+            return -1
+
     for path, relative in files:
-        target = pathlib.PurePosixPath(base) / remote / relative.as_posix()
+        target, size = pathlib.PurePosixPath(base) / remote / relative.as_posix(), path.stat().st_size
+        name, sum = str(target.relative_to(base)), digest(path)
+        if known.get(name) == sum and there(target) == size:
+            continue
         for parent in reversed(target.parents):
             if len(parent.parts) > 5 and parent not in made:
                 made.add(parent)
@@ -56,13 +83,33 @@ def push(host, appid, local, remote=""):
                     f.mkd(str(parent))
                 except ftplib.error_perm:
                     pass
-        with open(path, "rb") as source:
-            f.storbinary(f"STOR {target}", source, blocksize=1 << 16)
-        total += path.stat().st_size
+        large = size > 1 << 24
+        # `+` in front: some of it is there.
+        at = max(0, there(target)) if large and known.get(name) == "+" + sum else 0
+        if large and not at:
+            known[name] = "+" + sum
+            note()
+        for attempt in range(20):
+            try:
+                with open(path, "rb") as source:
+                    source.seek(at)
+                    f.storbinary(f"STOR {target}", source, blocksize=1 << 16, rest=at or None)
+                break
+            except (OSError, EOFError, ftplib.error_temp):
+                if not large or attempt == 19:
+                    raise
+                time.sleep(3)
+                f = ftp(host)
+                at = max(0, there(target))
+        known[name] = sum
+        total, sent = total + size, sent + 1
+        if large:
+            note()
     if "shell" not in f.nlst(base):                # opens the port of a title that finds it
         f.storbinary(f"STOR {base}/shell", io.BytesIO())
+    note()
     f.quit()
-    print(f"{len(files)} files, {total / 1e6:.1f} MB, {time.monotonic() - began:.1f} s")
+    print(f"{sent} of {len(files)} files, {total / 1e6:.1f} MB, {time.monotonic() - began:.1f} s")
 
 
 def ask(host, line, timeout=20):
