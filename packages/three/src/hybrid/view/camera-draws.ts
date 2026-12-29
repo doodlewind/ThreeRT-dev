@@ -1,6 +1,12 @@
 import type * as THREE from "three/webgpu";
 import type { DirectLight } from "../tables/lights/lights.ts";
-import type { Panes } from "../passes/reflections/panes.ts";
+
+/** The see-through materials of a draw that have sharp spots. */
+interface Panes {
+  draws: Map<THREE.Object3D, Set<THREE.Material>>;
+  /** Those where only the pixels can tell which. */
+  mapped: Set<THREE.Material>;
+}
 
 /** What the passes of the camera look up about the draws of a view: in every frame those of the picture, and in a
  * compile those of the scene that is being prepared. */

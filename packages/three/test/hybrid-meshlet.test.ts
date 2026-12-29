@@ -3,9 +3,9 @@ import { test } from "node:test";
 import * as T from "three/webgpu";
 import { modelWorldMatrix, overrideNodes, storage, uint, varying } from "three/tsl";
 import { MeshletDrawingPipeline } from "three/addons/pipelines/MeshletDrawingPipeline.js";
-import { MeshletTables, MeshletVelocity, MeshletView, meshletPipeline } from "../src/hybrid/view/draws/meshlet.ts";
+import { GuidePipeline, MeshletTables, MeshletVelocity, MeshletView, meshletPipeline } from "../src/hybrid/view/draws/meshlet.ts";
 import { displaySurface, normalTarget, surfaceLayout } from "../src/hybrid/passes/surfaces/gbuffer.ts";
-import { GuidePipeline, NormalMaterials } from "../src/hybrid/passes/surfaces/prepass.ts";
+import { NormalMaterials } from "../src/hybrid/passes/surfaces/prepass.ts";
 import { ANY_SURFACE, RAY_START, untracedSurface } from "../src/hybrid/scene/sections.ts";
 import { MotionTable } from "../src/hybrid/tables/motion.ts";
 

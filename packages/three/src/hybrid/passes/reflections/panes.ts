@@ -2,7 +2,8 @@ import * as THREE from "three/webgpu";
 import { mix } from "three/tsl";
 import { normalTarget } from "../surfaces/gbuffer.ts";
 import type { Resources } from "../../graph/graph.ts";
-import { mutePrepassCallbacks, NormalMaterials, paneMRT } from "../surfaces/prepass.ts";
+import { NormalMaterials, paneMRT } from "../surfaces/prepass.ts";
+import { mutePrepassCallbacks } from "../../scene/callbacks.ts";
 import { mapRadiance } from "../../shared/receiver.ts";
 import type { DeformationPass } from "../prepare/deform.ts";
 import type { CameraDraws } from "../../view/camera-draws.ts";
@@ -11,13 +12,6 @@ import type { EffectShader, ViewProgram } from "../../shared/program.ts";
 import type { ViewRecording } from "../../shared/recording.ts";
 import { resolveThinRadiance, thinFilterWGSL } from "./thin-reflections.ts";
 import type { Builder, Draw } from "../../../three-compat.ts";
-
-/** The see-through materials of a draw that have sharp spots. */
-export interface Panes {
-  draws: Map<THREE.Object3D, Set<THREE.Material>>;
-  /** Those where only the pixels can tell which. */
-  mapped: Set<THREE.Material>;
-}
 
 const passes = {
   thinHalf: "thin reflection cells", thinHorizontal: "thin reflection horizontal",

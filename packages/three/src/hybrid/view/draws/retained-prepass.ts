@@ -6,7 +6,7 @@ import type { HybridStats } from "../../settings/options.ts";
 import type { Draw } from "../../../three-compat.ts";
 import { packReceiver } from "../../shared/receiver.ts";
 import type { MotionTable } from "../../tables/motion.ts";
-import type { ListedTriangles } from "../../shared/listed.ts";
+import type { TriangleList } from "./list.ts";
 import { cutout } from "../../scene/sections.ts";
 
 type Params = { vertexCount: number; instanceCount: number; firstVertex: number };
@@ -150,7 +150,7 @@ export class RetainedPrepass {
   private state?: State;
   private stats?: HybridStats;
   private readonly cameraGroups = new Set<GPUBindGroup>();
-  private source?: ListedTriangles;
+  private source?: TriangleList;
   private revision = 0;
 
   constructor(renderer: T.WebGPURenderer) {
@@ -159,7 +159,7 @@ export class RetainedPrepass {
 
   // A list boundary must flush the last run before Three ends the pass.
   // This hook surrounds only this renderer's private G-buffer render.
-  render(callback: Draw, stats: HybridStats, render: () => void, visible?: ListedTriangles) {
+  render(callback: Draw, stats: HybridStats, render: () => void, visible?: TriangleList) {
     if (this.source !== visible || this.revision !== (visible?.revision ?? 0)) {
       this.source = visible;
       this.revision = visible?.revision ?? 0;
@@ -234,9 +234,10 @@ export class RetainedPrepass {
 
   // Reuse Three's render object identity. Geometry disposal, replacement and
   // shader changes must go through the same cache as an ordinary draw.
+  // `visible` is the number of the mesh in the list of triangles, if it is there.
   draw(mesh: T.Mesh, scene: T.Scene, camera: T.Camera, geometry: T.BufferGeometry,
        normal: T.Material, lights: Parameters<Draw>[6], clip: Parameters<Draw>[7], passId: Parameters<Draw>[8],
-       motion?: MotionTable) {
+       motion?: MotionTable, visible?: number) {
     const r = this.renderer;
     if (clip !== r._currentRenderContext.clippingContext) {
       this.flush();
@@ -245,7 +246,6 @@ export class RetainedPrepass {
     const old = this.draws.get(mesh);
     const inst = mesh as T.InstancedMesh;
     const front = mesh.matrixWorld.determinantAffine() < 0;
-    const visible = this.source?.drawn(mesh, geometry, camera);
     if (old && old.visible === visible && old.geometry === geometry && old.version === normal.version && old.front === front &&
         old.matrix === inst.instanceMatrix && old.color === inst.instanceColor &&
         old.draw === r._objects.get(mesh, normal, scene, camera, lights, r._currentRenderContext, clip, passId ?? null) &&

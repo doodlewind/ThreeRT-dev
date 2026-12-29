@@ -557,7 +557,7 @@ export function createHybridPass(renderer: THREE.WebGPURenderer, options: Hybrid
       }
       inspector?.finish(scene, camera, stats);
       if (stats.rasterReason === null) return;
-      pass?.fallback();
+      pass?.resetHistory();
       const debug = inspector;
       if (
         debug?.visual &&

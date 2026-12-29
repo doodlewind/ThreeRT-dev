@@ -1,7 +1,6 @@
 import * as THREE from "three/webgpu";
 import { instanceIndex, uniform, modelWorldMatrix, overrideNodes, positionGeometry, positionPrevious, storage, velocity } from "three/tsl";
 import { cameFrom } from "../../../came-from.ts";
-import type { GuidePipeline } from "../../passes/surfaces/prepass.ts";
 import { nodeCoverage, untracedSurface, type Surface } from "../../scene/sections.ts";
 import type { MotionTable } from "../../tables/motion.ts";
 
@@ -78,7 +77,7 @@ function instanceSlot(material: THREE.NodeMaterial) {
   return index;
 }
 
-type Slot = { batch: Batch; source: THREE.Material; index?: THREE.Node<"uint">; row?: THREE.Node<"float">; surface?: THREE.Node<"float"> };
+export type Slot = { batch: Batch; source: THREE.Material; index?: THREE.Node<"uint">; row?: THREE.Node<"float">; surface?: THREE.Node<"float"> };
 type Pose = { submission: number; offset: number; frame: number;
   /** Both may have room for more than there is: a crowd is another number in every frame. `had`: how many `last` has. */
   current: Float32Array; last?: Float32Array; had: number;
@@ -348,7 +347,29 @@ export class MeshletVelocity {
   dispose() { this.previous?.dispose(); }
 }
 
-type Select = (object: THREE.Object3D, material: THREE.Material) => THREE.Material | undefined;
+/** What a mesh is drawn with for the surfaces, or nothing if it is not among them. */
+export type Guide = (object: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.Material) => THREE.Material | undefined;
+/** Draws the surfaces. */
+export class GuidePipeline extends THREE.StandardDrawingPipeline {
+  private readonly guide: Guide;
+  /** It has left out an opaque mesh. */
+  mixed = false;
+
+  constructor(guide: Guide) {
+    super();
+    this.guide = guide;
+  }
+
+  override pushRenderItem(...args: Item) {
+    const [list, object, geometry, source, order, z, group, clip] = args;
+    const material = this.guide(object, geometry, source);
+    if (material) super.pushRenderItem(list, object, geometry, material, order, z, group, clip);
+    else if (!source.transparent) this.mixed = true;
+  }
+}
+
+/** What a mesh is drawn with for the picture, or nothing if a batch cannot have it. */
+export type Select = (object: THREE.Object3D, material: THREE.Material) => THREE.Material | undefined;
 
 export class MeshletView extends THREE.StandardDrawingPipeline {
   readonly rays: RayInstances = new WeakMap();

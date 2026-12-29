@@ -18,10 +18,6 @@ const exceptions = [
   "tables/bounce.ts -> passes/prepare/particles.ts",
   "tables/bounce.ts -> passes/reflections/reflections.ts",
   "tables/materials/inputs.ts -> passes/prepare/particles.ts",
-  "view/camera-draws.ts -> passes/reflections/panes.ts",
-  "view/draws/copies.ts -> passes/surfaces/prepass.ts",
-  "view/draws/early.ts -> passes/surfaces/prepass.ts",
-  "view/draws/meshlet.ts -> passes/surfaces/prepass.ts",
 ];
 
 const files = readdirSync(root, { recursive: true, encoding: "utf8" }).map(file => file.replaceAll("\\", "/")).filter(file => file.endsWith(".ts"));
@@ -52,7 +48,16 @@ const alone = [
   "passes/reflections/reflection-debug.ts", "shared/counters.ts",
 ];
 
+const having = (text: string) => files.filter(file => readFileSync(join(root, file), "utf8").includes(text)).sort();
+
 test("the passes of a frame are in the graph", () => {
-  const submits = files.filter(file => readFileSync(join(root, file), "utf8").includes("queue.submit("));
-  assert.deepEqual(submits.sort(), ["graph/graph.ts", ...alone].sort());
+  assert.deepEqual(having("queue.submit("), ["graph/graph.ts", ...alone].sort());
+});
+
+test("how a mesh is drawn is decided in one place", () => {
+  assert.deepEqual(having("._draw ="), ["view/draws/calls.ts"]);
+  // The poses of the batches belong to the view. Everything else goes through the one entry.
+  const users = files.filter(file => !file.startsWith("view/draws/")).flatMap(file =>
+    [...readFileSync(join(root, file), "utf8").matchAll(/^import\s(?!type)[^;"]*?from\s"[^"]*view\/draws\/([^"]+)"/gm)].map(([, used]) => file + " -> " + used));
+  assert.deepEqual(users.sort(), ["pass.ts -> draws.ts", "pass.ts -> meshlet.ts"]);
 });

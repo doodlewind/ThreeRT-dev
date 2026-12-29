@@ -6,7 +6,7 @@ import { LightLists } from "../src/hybrid/tables/lights/light-lists.ts";
 import { isDirectLight, LightWriter, ShadowLayers } from "../src/hybrid/tables/lights/lights.ts";
 import { lights, positionWorld, texture, uniform, vec3 } from "three/tsl";
 import { LightingSelection, RegisteredLights } from "../src/hybrid/tables/materials/node-lights.ts";
-import { mutePrepassCallbacks } from "../src/hybrid/passes/surfaces/prepass.ts";
+import { mutePrepassCallbacks } from "../src/hybrid/scene/callbacks.ts";
 import { compileNodeMaterial } from "../src/tsl.ts";
 import { Light, lightKind } from "../src/hybrid/shared/light.ts";
 import { ViewParams } from "../src/hybrid/shared/view.ts";

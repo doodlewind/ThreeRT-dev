@@ -41,59 +41,8 @@ const IDLE_MATERIALS = 64;
 /** Frames until those are looked for again, as objects can leave the scene. */
 const RECHECK = 60;
 
-// Three invokes these callbacks for every renderer.render/renderObject.
-// The geometry pass is internal: a second call can advance simulation,
-// render a portal recursively, or hand a game's uniforms a normal material.
-// Restore even inherited properties and their exact descriptors on failure.
-export function mutePrepassCallbacks(object: THREE.Object3D) {
-  if (callsBack(object)) return mute(object, prototypeOf(object));
-}
-
-// A batch notes in a callback of its own that the list of its draws changes.
-const prototypeOf = (object: THREE.Object3D) =>
-  (object as THREE.BatchedMesh).isBatchedMesh ? THREE.BatchedMesh.prototype : THREE.Object3D.prototype;
-
-/** Whether the application has a render callback on the object. */
-export function callsBack(object: THREE.Object3D) {
-  const proto = prototypeOf(object);
-  return object.onBeforeRender !== proto.onBeforeRender || object.onAfterRender !== proto.onAfterRender;
-}
-
-function mute(object: THREE.Object3D, proto: THREE.Object3D) {
-  const restore: (()=>void)[] = [];
-  for (const key of ["onBeforeRender","onAfterRender"] as const) {
-    if (object[key] === proto[key]) continue;
-    const d = Object.getOwnPropertyDescriptor(object,key);
-    if (d && !d.configurable && !d.writable) continue;
-    if (!d && !Object.isExtensible(object)) continue;
-    Object.defineProperty(object,key,{value:proto[key],configurable:d?.configurable ?? true,writable:true});
-    restore.push(()=>{ if (d) Object.defineProperty(object,key,d); else Reflect.deleteProperty(object,key); });
-  }
-  return () => { for (const reset of restore) reset(); };
-}
-
 // Thin surfaces have an independent render context and bundle identity.
 export const paneMRT = mrt({ output });
-
-// The standard pipeline and a meshlet batch submit the same draw arguments.
-type Item = Parameters<THREE.StandardDrawingPipeline["pushRenderItem"]>;
-type Guide = (object: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.Material) => THREE.Material | undefined;
-export class GuidePipeline extends THREE.StandardDrawingPipeline {
-  private readonly guide: Guide;
-  mixed = false;
-
-  constructor(guide: Guide) {
-    super();
-    this.guide = guide;
-  }
-
-  override pushRenderItem(...args: Item) {
-    const [list, object, geometry, source, order, z, group, clip] = args;
-    const material = this.guide(object, geometry, source);
-    if (material) super.pushRenderItem(list, object, geometry, material, order, z, group, clip);
-    else if (!source.transparent) this.mixed = true;
-  }
-}
 
 type Pulled = { source?: THREE.Material; row?: THREE.Node<"float">; surface?: THREE.Node<"float"> };
 

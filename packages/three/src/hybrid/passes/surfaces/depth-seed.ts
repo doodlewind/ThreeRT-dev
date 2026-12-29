@@ -1,6 +1,6 @@
 import * as T from "three/webgpu";
 import { ivec2, screenCoordinate, textureLoad, vec4 } from "three/tsl";
-import { callsBack } from "./prepass.ts";
+import { callsBack } from "../../scene/callbacks.ts";
 
 // Both passes compute the same positions, see `invariant` in their contexts. The G-buffer stores them as floats and the
 // target may round them to 24 bits.

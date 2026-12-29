@@ -9,7 +9,7 @@ import { Access, type RenderGraph } from "../../graph/graph.ts";
 import { Shader, type Kernel } from "../../graph/shader.ts";
 import { f32, mat4x4f, struct, u32, vec2f, type View } from "../../graph/struct.ts";
 import { BUCKET, GROUP, keptWGSL } from "../../shared/kept.ts";
-import { ListedTriangles } from "../../shared/listed.ts";
+import { TriangleList, type Shown } from "./list.ts";
 
 /** Smaller meshes cost less as one direct draw. */
 const MIN_TRIANGLES = 512;
@@ -129,7 +129,6 @@ type Entry = {
   write?: GPUBindGroup;
 };
 /** What the camera draws, each mesh with its material or with several. */
-type Shown = ReadonlyMap<T.Object3D, T.Material | ReadonlySet<T.Material>>;
 /** Three.js sends what is new in an attribute when it draws from it, which is too late here. */
 type Attributes = { update(attribute: T.BufferAttribute, type: number): void };
 const VERTEX = 1, INDEX = 2;
@@ -155,7 +154,7 @@ export function readableBuffers(renderer: T.WebGPURenderer) {
   return readable;
 }
 
-export class CoveredTriangles extends ListedTriangles {
+export class CoveredTriangles extends TriangleList {
   private readonly device: GPUDevice;
   private readonly renderer: T.WebGPURenderer;
   private readonly backend: Backend;
@@ -166,7 +165,6 @@ export class CoveredTriangles extends ListedTriangles {
   private readonly free: number[] = [];
   private used = 0;
   private frame = 0;
-  private camera?: T.Camera;
   private meshes?: GPUBuffer;
   private draws?: GPUBuffer;
   private list?: GPUBuffer;
@@ -180,22 +178,21 @@ export class CoveredTriangles extends ListedTriangles {
   private readonly seen = new T.Matrix4();
 
   constructor(renderer: T.WebGPURenderer, device: GPUDevice) {
-    super(renderer);
+    super();
     this.device = device;
     this.renderer = renderer;
     this.backend = renderer.backend as unknown as Backend;
     this.readable = readableBuffers(renderer);
   }
 
-  /** Between the choice of what is drawn and its G-buffer. False leaves every mesh to its own draw. */
-  record(graph: RenderGraph, shown: Shown, deformed: { has(o: T.Object3D): boolean }, camera: T.Camera, width: number, height: number) {
-    this.camera = undefined;
+  record(graph: RenderGraph, camera: T.Camera, width: number, height: number, { receivers, deformed }: Shown) {
+    this.on = false;
     const { _attributes: attributes } = this.renderer as unknown as { _attributes?: Attributes };
-    if (!this.supported || !this.readable || !attributes || (camera as T.ArrayCamera).isArrayCamera) return false;
+    if (!this.readable || !attributes || (camera as T.ArrayCamera).isArrayCamera) return false;
     this.frame++;
     const { device } = this, turn: [T.Mesh, Entry, GPUBuffer, GPUBuffer, T.Side][] = [];
     let corners = 0, groups = 0;
-    for (const [o, material] of shown) {
+    for (const [o, material] of receivers) {
       if (!(o instanceof T.Mesh) || o.userData.threeRTTraced !== false || !(material instanceof T.Material) || deformed.has(o) || !o.layers.test(camera.layers) || (material as T.MeshStandardMaterial).wireframe ||
           (o as T.InstancedMesh).isInstancedMesh || (o as T.SkinnedMesh).isSkinnedMesh || (o as T.BatchedMesh).isBatchedMesh) continue;
       const geometry = o.geometry as T.BufferGeometry;
@@ -275,8 +272,7 @@ export class CoveredTriangles extends ListedTriangles {
         }
       }
     });
-    this.camera = camera;
-    return true;
+    return this.on = true;
   }
 
   /** Room for all meshes there are, for a list of so many corners, and for what is known of so many groups of triangles. */
@@ -308,11 +304,8 @@ export class CoveredTriangles extends ListedTriangles {
     }
   }
 
-  end() { this.camera = undefined; }
-
-  drawn(o: T.Object3D, geometry: T.BufferGeometry, camera: T.Camera) {
-    if (camera !== this.camera) return;
-    const e = this.entries.get(o);
+  drawn(o: T.Object3D, geometry: T.BufferGeometry) {
+    const e = this.on ? this.entries.get(o) : undefined;
     return e && e.frame === this.frame && e.geometry === geometry ? e.id : undefined;
   }
 

@@ -14,7 +14,7 @@ import type { RayChunks } from "../../tables/rays/chunks.ts";
 import type { RenderGraph } from "../../graph/graph.ts";
 import { Shader } from "../../graph/shader.ts";
 import { f32, struct, u32, vec2u, vec3f } from "../../graph/struct.ts";
-import { ListedTriangles } from "../../shared/listed.ts";
+import { TriangleList } from "./list.ts";
 
 /** Triangles are marked and drawn in groups that follow each other in the index. */
 const GROUP = 1;
@@ -212,8 +212,7 @@ type Entry = {
   frame: number;
 };
 
-export class VisibleTriangles extends ListedTriangles {
-  private readonly renderer: T.WebGPURenderer;
+export class VisibleTriangles extends TriangleList {
   private readonly device: GPUDevice;
   private readonly rays: RayScene;
   private readonly chunks?: RayChunks;
@@ -231,11 +230,9 @@ export class VisibleTriangles extends ListedTriangles {
   private flip = 0;
   private size = [0, 0];
   private readonly view = View.create();
-  private camera?: T.Camera;
 
-  constructor(renderer: T.WebGPURenderer, device: GPUDevice, rays: RayScene, chunks?: RayChunks) {
-    super(renderer);
-    this.renderer = renderer;
+  constructor(device: GPUDevice, rays: RayScene, chunks?: RayChunks) {
+    super();
     this.device = device;
     this.rays = rays;
     this.chunks = chunks;
@@ -305,10 +302,10 @@ export class VisibleTriangles extends ListedTriangles {
 
   // --- The pass, between the acceleration structures and the G-buffer.
 
-  /** False leaves every mesh to its own draw. */
   record(graph: RenderGraph, camera: T.Camera, width: number, height: number) {
     const lens = camera as T.PerspectiveCamera;
-    if (!this.supported || !lens.isPerspectiveCamera || !this.rays.blasCount) {
+    this.on = false;
+    if (!lens.isPerspectiveCamera || !this.rays.blasCount) {
       this.numbered.length = 0;
       return false;
     }
@@ -366,15 +363,11 @@ export class VisibleTriangles extends ListedTriangles {
     graph.addDispatch(stage("place"), resources, 1);
     graph.addDispatchIndirect(stage("gather"), resources, resources.draws);
     this.restart = false;
-    this.camera = camera;
-    return true;
+    return this.on = true;
   }
 
-  end() { this.camera = undefined; }
-
-  drawn(o: T.Object3D, geometry: T.BufferGeometry, camera: T.Camera) {
-    if (camera !== this.camera) return;
-    const e = this.entries.get(o);
+  drawn(o: T.Object3D, geometry: T.BufferGeometry) {
+    const e = this.on ? this.entries.get(o) : undefined;
     return e && e.frame === this.frame && e.id >= 0 && e.geometry === geometry ? e.id : undefined;
   }
 

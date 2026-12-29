@@ -3,7 +3,8 @@
 // compilation and a draw use the same scene selection and shader variants.
 import * as THREE from "three/webgpu";
 import { attributeBuffer, compileDraws, fillVolumes, flow, type Context, type Draw, type NativeBackend, type RayScene } from "../three-compat.ts";
-import { MeshletTables, MeshletVelocity, MeshletView, meshletPipeline } from "./view/draws/meshlet.ts";
+import { MeshletVelocity } from "./view/draws/meshlet.ts";
+import { MeshDraws, type CameraPass } from "./view/draws/draws.ts";
 import { context, mrt, uniform } from "three/tsl";
 import type { ReflectionDebugView } from "./passes/reflections/reflection-debug.ts";
 import { viewShaders } from "./passes/shaders.ts";
@@ -41,15 +42,11 @@ import { ReflectionEmitters } from "./passes/reflections/emitter-sampling.ts";
 import { EmitterFeedback, supportsEmitterFeedback } from "./passes/reflections/emitter-feedback.ts";
 import type { HybridInspector } from "./tables/diagnostics.ts";
 import { displaySurface, fitsSurface, normalTarget, surfaceLayout, type NormalTarget, type SurfaceLayout } from "./passes/surfaces/gbuffer.ts";
-import { GuidePipeline, mutePrepassCallbacks, NormalMaterials, SurfaceContext } from "./passes/surfaces/prepass.ts";
-import { EarlyDraws, SpareTime } from "./view/draws/early.ts";
+import { NormalMaterials, SurfaceContext } from "./passes/surfaces/prepass.ts";
+import { mutePrepassCallbacks } from "./scene/callbacks.ts";
 import { steadyVelocity } from "./passes/surfaces/steady.ts";
-import { RetainedPrepass, rigidReceiver } from "./view/draws/retained-prepass.ts";
 import { RayChunks } from "./tables/rays/chunks.ts";
 import { DepthSeed } from "./passes/surfaces/depth-seed.ts";
-import { VisibleTriangles } from "./view/draws/visible.ts";
-import { CopiesInView } from "./view/draws/copies.ts";
-import { CoveredTriangles } from "./view/draws/covered.ts";
 import { Access, RenderGraph, type Handle, type Resources } from "./graph/graph.ts";
 import type { Kernel, Shader } from "./graph/shader.ts";
 import { ReflectionPass } from "./passes/reflections/reflections.ts";
@@ -121,7 +118,6 @@ export class VisibilityPass {
   }
   private gbuffer = normalTarget();
   private surface = surfaceLayout();
-  private readonly retainedPrepass?: RetainedPrepass;
   private readonly normals = new NormalMaterials();
   private readonly surfaceContext: SurfaceContext;
   private readonly deformations: DeformationPass;
@@ -146,9 +142,6 @@ export class VisibilityPass {
   private diffuseRays = 0;
   private readonly size = new THREE.Vector2();
   private readonly viewport = new THREE.Vector4();
-  /** For the objects that the camera does not see yet. */
-  private readonly spare = new SpareTime();
-  private readonly early = { normals: new EarlyDraws(this.spare), panes: new EarlyDraws(this.spare), lit: new EarlyDraws(this.spare) };
   private readonly backgroundCompile: boolean;
   private readonly materialBinning?: boolean;
   private readonly queue?: HitQueue;
@@ -177,9 +170,7 @@ export class VisibilityPass {
   private readonly raySpread?: number;
   private readonly reflectionRoughness?: number;
   private readonly solidPaths: boolean;
-  private readonly visible?: VisibleTriangles;
-  private readonly covered?: CoveredTriangles;
-  private readonly copies: CopiesInView;
+  private readonly meshes: MeshDraws;
   private readonly chunks?: RayChunks;
   private readonly mask: ShadowMask;
   private readonly skyTint = new SkyTint();
@@ -197,7 +188,6 @@ export class VisibilityPass {
     inspector?: HybridInspector
   ) {
     this.inspector = inspector;
-    if (rays.prepassBundles && options.retainedPrepass !== false) this.retainedPrepass = new RetainedPrepass(renderer);
     this.backgroundCompile = !!options.backgroundCompile;
     this.materialBinning = options.materialBinning;
     this.renderer = renderer;
@@ -322,17 +312,18 @@ export class VisibilityPass {
     const { lightWriter } = this.hits;
     if (options.nearLights) this.loops = new LightLoops(renderer, device, lightWriter);
     if (options.rayChunks && RayChunks.supported(rays) && !this.bounce) this.chunks = new RayChunks(device, rays);
-    this.copies = new CopiesInView(renderer, device);
-    if (options.visibleTriangles === "covered") {
-      const covered = new CoveredTriangles(renderer, device);
-      if (covered.supported) this.covered = covered;
-    } else if (options.visibleTriangles) {
-      const visible = new VisibleTriangles(renderer, device, rays, this.chunks);
-      if (visible.supported) this.visible = visible;
-    }
+    this.meshes = new MeshDraws(renderer, device, {
+      rays,
+      chunks: this.chunks,
+      visibleTriangles: options.visibleTriangles,
+      retained: !!rays.prepassBundles && options.retainedPrepass !== false,
+      diagnostic: () => !!this.inspector?.visual,
+      guide: (object, geometry, material) => this.guide(object, geometry, material),
+      select: (object, material) => this.select(object, material),
+    });
     const { effects = "reflections" } = options;
     this.draws = new SceneDraws({
-      visible: this.visible,
+      visible: this.meshes.visible,
       chunks: this.chunks,
       renderer,
       device,
@@ -372,13 +363,13 @@ export class VisibilityPass {
       stillOcclusion: params.occlusionSamples > 0 && !!options.stillOcclusion,
       diffuse: !!this.diffuseRays,
       specular: params.reflectionRays > 0,
-      lean: options.leanVaryings ?? !!(this.visible ?? this.covered),
+      lean: options.leanVaryings ?? !!this.meshes.list,
       reflectionLimit: options.reflectionRoughness ? this.reflectionLimit : undefined,
       diffuseVisibility: this.diffuseVisibility,
       specularVisibility: this.specularVisibility,
       receives: (object, material) => this.receives(object, material),
-      seesCoat: (object, material) => this.draws.camera.reflectionSurfaces.has(this.projected?.batch(object)?.source ?? this.deformations.source(material)),
-      batch: object => this.projected?.batch(object),
+      seesCoat: (object, material) => this.draws.camera.reflectionSurfaces.has(this.meshes.batch(object)?.source ?? this.deformations.source(material)),
+      batch: object => this.meshes.batch(object),
     });
     this.uniform = device.createBuffer({
       size: ViewParams.size,
@@ -614,7 +605,7 @@ export class VisibilityPass {
   }
 
   private gather(scene: THREE.Scene, camera: THREE.Camera, stats: HybridStats, plan: FramePlan, preview?: Preview) {
-    const projection = this.projection();
+    const projection = this.meshes.meshlets();
     if (!preview) {
       const { renderer } = this;
       this.viewVelocity = (projection || this.velocity || !this.temporal?.motion) && renderer.getMRT()?.has("velocity")
@@ -705,7 +696,7 @@ export class VisibilityPass {
   }
 
   private receives(object: THREE.Object3D, material: THREE.Material) {
-    if (this.projected?.batch(object)) return true;
+    if (this.meshes.batch(object)) return true;
     if ((material as THREE.NodeMaterial).positionNode) material = this.deformations.source(material);
     return this.draws.camera.receives(object, material);
   }
@@ -720,45 +711,36 @@ export class VisibilityPass {
       discards.size > 0 && discards.has(material),
       deformed === false ? undefined : this.deformations.prepass(object, material),
       object,
-      this.projected?.batch(object)
+      this.meshes.batch(object)
     );
   }
 
   private readonly singleOutput = mrt({});
-  private readonly tables = new MeshletTables();
   private velocity?: MeshletVelocity;
   private viewVelocity?: MeshletVelocity;
-  private readonly projections = new WeakMap<THREE.StandardDrawingPipeline, MeshletView>();
-  private projected?: MeshletView;
-  private previousProjection?: MeshletView;
-  private projection() {
-    const pipeline = this.renderer.drawingPipeline;
-    if (!meshletPipeline(pipeline) || this.inspector?.visual) return;
-    let view = this.projections.get(pipeline);
-    if (!view) {
-      view = new MeshletView(pipeline, this.guides, (object, material) => {
-        if (!this.receives(object, material)) return;
-        if (this.deformations.has(object)) return this.deformations.material(object, material, material);
-        // An opaque color or opacity graph can discard without alphaTest.
-        if (!this.draws.camera.discards.has(material)) return material;
-      }, this.tables);
-      this.projections.set(pipeline, view);
-    }
-    return view;
+
+  /** What a batch may have, with its own material. */
+  private select(object: THREE.Object3D, material: THREE.Material) {
+    if (!this.receives(object, material)) return;
+    if (this.deformations.has(object)) return this.deformations.material(object, material, material);
+    // An opaque color or opacity graph can discard without alphaTest.
+    if (!this.draws.camera.discards.has(material)) return material;
   }
-  private readonly guides = new GuidePipeline((object, geometry, material) => {
+
+  /** What a batch and everything beside it are drawn with for the surfaces. */
+  private guide(object: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.Material) {
     const receives = this.receives(object, material);
-    this.checkCoverage(object, this.projected?.batch(object)?.source ?? material, receives);
+    this.checkCoverage(object, this.meshes.batch(object)?.source ?? material, receives);
     if (!receives) return;
     const normal = this.normalFor(object, geometry, material);
     return this.deformations.has(object) ? this.deformations.material(object, material, normal) : normal;
-  });
+  }
 
   // The depth seed needs known depth coverage. Ordinary draws and the meshlet
   // pipeline submit the same view through different paths.
   private checkCoverage(object: THREE.Object3D, material: THREE.Material, receives: boolean) {
     // Three batches only what a depth pass of its own could draw first.
-    if (!this.projected?.batch(object)) this.seed.add(object, material, receives, this.discardsLate);
+    if (!this.meshes.batch(object)) this.seed.add(object, material, receives, this.discardsLate);
   }
 
   private readonly discardsLate = (material: THREE.Material) =>
@@ -766,18 +748,12 @@ export class VisibilityPass {
 
   private drawNormals: Draw = (object, scene, camera, geometry, material, group, lights, clipping, id) => {
     const receives = this.receives(object, material);
-    if (!this.early.normals.drawing) this.checkCoverage(object, material, receives);
+    if (!this.meshes.outside) this.checkCoverage(object, material, receives);
     if (!receives) return;
     const deformed = this.deformations.has(object);
     const normal = this.normalFor(object, geometry, material, deformed);
-    const retained = this.retainedPrepass;
-    if (retained?.active) {
-      if (!deformed && !group && !this.draws.camera.discards.has(material) && !this.copies.has(object) && rigidReceiver(object, geometry, material)) {
-        retained.draw(object as THREE.Mesh, scene, camera, geometry, normal, lights, clipping, id, this.temporal?.motion);
-        return;
-      }
-      retained.flush();
-    }
+    const plain = !deformed && !group && !this.draws.camera.discards.has(material);
+    if (this.meshes.repeat(object, plain, scene, camera, geometry, material, normal, lights, clipping, id, this.temporal?.motion)) return;
     const restore = mutePrepassCallbacks(object);
     try {
       if (deformed) {
@@ -800,17 +776,11 @@ export class VisibilityPass {
     }
   };
 
-  /** Draws the scene with one of the passes of the camera. A pipeline of the application or a diagnostic has its own way. */
-  private drawScene({ collect }: CameraView, early: EarlyDraws, scene: THREE.Scene, camera: THREE.Camera, draw: Draw,
-    render: (draw: Draw) => void = () => this.renderer.render(scene, camera), lead?: THREE.Mesh) {
-    if (collect) return collect(scene, camera, draw, lead);
-    const { renderer } = this;
-    const submit = (draw: Draw) => {
-      renderer.setRenderObjectFunction(draw);
-      render(draw);
-    };
-    if (this.projected || this.inspector?.visual) submit(draw);
-    else early.render(renderer, scene, camera, draw, submit, lead);
+  /** Draws the scene with one of the passes of the camera. */
+  private drawScene({ collect, stats }: CameraView, pass: CameraPass, scene: THREE.Scene, camera: THREE.Camera, draw: Draw, lead?: THREE.Mesh) {
+    if (!collect) return this.meshes.render(pass, scene, camera, draw, stats, { moved: !this.surfaceContext.standard, lead });
+    collect(scene, camera, draw, lead);
+    return false;
   }
 
   /** The attachments of the G-buffer, with those that the upscaler wants. */
@@ -863,15 +833,12 @@ export class VisibilityPass {
     const previous = renderer.getRenderTarget();
     const mrt = renderer.getMRT();
     const { background, backgroundNode, matrixWorldAutoUpdate } = scene;
-    const { autoClear, autoClearColor, autoClearDepth, contextNode, drawingPipeline } = renderer;
+    const { autoClear, autoClearColor, autoClearDepth, contextNode } = renderer;
     const { enabled } = renderer.shadowMap;
-    this.spare.begin();
     this.textureBias?.begin(plan.textureBias);
     const specularAA = this.activeSpecularAA(view);
     stats.specularAA = !!specularAA;
     const surfaces = this.surfaceContext.update(contextNode, specularAA);
-    // An application's context can move vertices.
-    if (!this.surfaceContext.standard) this.copies.end();
     this.seed.begin(scene);
     const restore = mutePrepassCallbacks(scene);
     try {
@@ -892,25 +859,12 @@ export class VisibilityPass {
       renderer.setMRT(gbuffer.layout.mrt);
       renderer.setRenderTarget(gbuffer);
       this.normals.begin(gbuffer.layout, this.draws.camera, true, renderer.info.frame, this.coatsApart(view));
-      this.guides.mixed = false;
-      const retained = !view.collect && !this.projected && this.surfaceContext.standard && !this.inspector?.visual && !scene.overrideMaterial &&
-        !(camera as THREE.ArrayCamera).isArrayCamera ? this.retainedPrepass : undefined;
-      if (!retained && !view.collect) this.retainedPrepass?.clear();
-      if (this.projected) {
-        renderer.drawingPipeline = this.projected;
-        renderer.render(scene, camera);
-      } else this.drawScene(view, this.early.normals, scene, camera, this.drawNormals, retained && (draw =>
-        retained.render(draw, stats, () => renderer.render(scene, camera), this.visible ?? this.covered)));
-      if (view.on.thinReflections) {
-        if (this.projected) renderer.drawingPipeline = drawingPipeline;
-        this.features.parts.thinReflections!.draw(renderer, this.draws.camera, this.deformations,
-          (stage, draw) => this.drawScene(view, this.early.panes, stage, camera, draw));
-      }
+      this.drawScene(view, "surfaces", scene, camera, this.drawNormals);
+      if (view.on.thinReflections) this.features.parts.thinReflections!.draw(renderer, this.draws.camera, this.deformations,
+        (stage, draw) => this.drawScene(view, "panes", stage, camera, draw));
     } finally {
       restore?.();
       scene.matrixWorldAutoUpdate = matrixWorldAutoUpdate;
-      renderer.setRenderObjectFunction(null);
-      if (renderer.drawingPipeline !== drawingPipeline) renderer.drawingPipeline = drawingPipeline;
       this.normals.end(() => this.draws.camera.materials());
       renderer.setRenderTarget(previous);
       renderer.setMRT(mrt);
@@ -1100,8 +1054,8 @@ export class VisibilityPass {
       environment: view.seesSky,
       glass: !!this.features.parts.thinReflections,
       air: !!this.features.parts.lightVolume,
-      mixed: this.guides.mixed,
-      meshlets: !!this.projected,
+      mixed: this.meshes.mixed,
+      meshlets: this.meshes.batched,
       directSpecular: this.directSpecular,
       specularAA: this.surfaceContext.specularAA,
       velocity: this.viewVelocity,
@@ -1143,9 +1097,7 @@ export class VisibilityPass {
       this.resetAccumulation();
       throw error;
     } finally {
-      this.copies.end();
-      this.visible?.end();
-      this.covered?.end();
+      this.meshes.end();
       this.draws.abort();
     }
   }
@@ -1211,36 +1163,29 @@ export class VisibilityPass {
     stats.bounce = !!this.bounce;
     stats.diffuseBounces = this.samplingPlan.bounces;
     stats.tracedSky = (!!this.bounce || !!this.features.parts.interleavedAO?.sky) && this.hits.seesSky;
+    if (this.meshes.begin(scene, camera, this.temporal?.motion, this.viewVelocity)) this.resetAccumulation();
     this.recordScene(camera, stats);
-    this.projected = this.projection()?.start(scene, camera, this.temporal?.motion, this.viewVelocity);
-    if (this.projected !== this.previousProjection) this.resetAccumulation();
-    this.previousProjection = this.projected;
-    try {
-      const draw = (color?: GPUTexture, finish?: (surfaces: NormalTarget) => void) => {
-        this.selectSurface(stats, plan);
-        const { graph, on, lights, size, gbuffer, hits: { seesSky } } = this;
-        graph.beginRecording(this.renderer.info.frame);
-        this.recordPicture(scene, camera, { stats, plan, on, lights, size, gbuffer, seesSky },
-          () => this.trace(scene, camera, stats, plan, reusePipeline, color));
-        finish?.(gbuffer);
-        graph.endRecordingAndExecute();
-      };
-      if (display) {
-        this.reconstruction!.render(
-          display,
-          camera,
-          this.temporal,
-          this.outputTextures,
-          stats,
-          draw,
-          this.hits.media.fog || this.hits.media.count > 0
-        );
-      } else {
-        draw();
-      }
-    } finally {
-      this.projected?.end();
-      this.projected = undefined;
+    const draw = (color?: GPUTexture, finish?: (surfaces: NormalTarget) => void) => {
+      this.selectSurface(stats, plan);
+      const { graph, on, lights, size, gbuffer, hits: { seesSky } } = this;
+      graph.beginRecording(this.renderer.info.frame);
+      this.recordPicture(scene, camera, { stats, plan, on, lights, size, gbuffer, seesSky },
+        () => this.trace(scene, camera, stats, plan, reusePipeline, color));
+      finish?.(gbuffer);
+      graph.endRecordingAndExecute();
+    };
+    if (display) {
+      this.reconstruction!.render(
+        display,
+        camera,
+        this.temporal,
+        this.outputTextures,
+        stats,
+        draw,
+        this.hits.media.fog || this.hits.media.count > 0
+      );
+    } else {
+      draw();
     }
     return null;
   }
@@ -1250,7 +1195,7 @@ export class VisibilityPass {
     const { graph, particles, deformations } = this;
     graph.beginRecording(this.renderer.info.frame);
     // Before the GPU builds the ray scene, which the G-buffer does not need. After it the draws would wait for both.
-    stats.askedCopies = this.projection() ? 0 : this.copies.record(graph, camera);
+    stats.askedCopies = this.meshes.recordCopies(graph, camera);
     if (particles.active) {
       particles.record(graph, this.hits.prepareParticles(this.device));
       stats.computedParticles = particles.dispatched;
@@ -1265,10 +1210,10 @@ export class VisibilityPass {
 
   /** The passes of a picture, in order. */
   private recordPicture(scene: THREE.Scene, camera: THREE.Camera, view: CameraView, trace: () => void) {
-    const { graph, size, visible, covered } = this;
+    const { graph, size } = this;
     this.resize(view);
-    view.stats.visibleTriangles = !this.projected && !this.inspector?.visual && !!(visible?.record(graph, camera, size.x, size.y) ??
-      covered?.record(graph, this.draws.camera.receivers, this.deformations, camera, size.x, size.y));
+    view.stats.visibleTriangles = this.meshes.recordTriangles(graph, camera, size.x, size.y,
+      { receivers: this.draws.camera.receivers, deformed: this.deformations });
     graph.addExternalPass("Surfaces", () => this.prepass(scene, camera, view));
     trace();
     this.loops?.update(camera, view.lights, view.gbuffer, graph);
@@ -1326,9 +1271,9 @@ export class VisibilityPass {
   /** Draws the scene with the light that the rays have found. */
   private shade(scene: THREE.Scene, camera: THREE.Camera, view: CameraView) {
     const { renderer } = this, { stats } = view;
-    const { contextNode: original, drawingPipeline } = renderer;
+    const { contextNode: original } = renderer;
     const target = renderer.getRenderTarget();
-    const isolate = this.projected && target && !renderer.getMRT();
+    const isolate = this.meshes.batched && target && !renderer.getMRT();
     const enabled = renderer.shadowMap.enabled, { backgroundNode } = scene;
     try {
       if (stats.lights) renderer.shadowMap.enabled = true;
@@ -1342,23 +1287,16 @@ export class VisibilityPass {
       renderer.contextNode = this.context(view, variant, original, enabled);
       this.lighting.state.drawing = true;
       if (view.on.volumetricFog) scene.backgroundNode = volumetricFog!.plain(scene, renderer) ?? backgroundNode;
-      const seed = this.depthSeed(scene, target, view);
-      if (this.projected) {
-        renderer.drawingPipeline = this.projected;
-        this.projected.seed = seed;
-        renderer.render(scene, camera);
-      } else this.drawScene(view, this.early.lit, scene, camera, this.drawLit, undefined, seed);
-      stats.depthReused = !!seed && (!!this.projected || this.early.lit.led);
-      stats.earlyDraws = this.spare.objects;
-      stats.earlyMs = this.spare.spent;
+      const { spare } = this.meshes;
+      stats.depthReused = this.drawScene(view, "picture", scene, camera, this.drawLit, this.depthSeed(scene, target, view));
+      stats.earlyDraws = spare.objects;
+      stats.earlyMs = spare.spent;
       stats.active = true;
     } finally {
       // The shaders of a compile are built later, as if it still drew.
       this.lighting.state.drawing = !!view.collect;
       scene.backgroundNode = backgroundNode;
       if (isolate) renderer.setMRT(null);
-      if (renderer.drawingPipeline !== drawingPipeline) renderer.drawingPipeline = drawingPipeline;
-      renderer.setRenderObjectFunction(null);
       renderer.contextNode = original;
       renderer.shadowMap.enabled = enabled;
     }
@@ -1371,7 +1309,7 @@ export class VisibilityPass {
   }
 
   resetHistory() {
-    this.retainedPrepass?.clear();
+    this.meshes.forget();
     this.draws.invalidateHistory();
     this.resetAccumulation();
   }
@@ -1381,45 +1319,30 @@ export class VisibilityPass {
   private rasterContext?: { original: Context; version: number; node: Context };
   raster(scene: THREE.Scene, camera: THREE.Camera) {
     const { renderer } = this;
-    const view = this.projection();
+    const view = this.meshes.meshlets();
     if (!view && !this.velocity) return renderer.render(scene,camera);
     const velocity = this.velocity ??= new MeshletVelocity();
     const poses = velocity.raster(scene,camera,renderer.info.frame,!!view);
     if (!poses || poses.array.byteLength > this.device.limits.maxStorageBufferBindingSize) return renderer.render(scene,camera);
-    const { contextNode: original, drawingPipeline } = renderer;
+    const { contextNode: original } = renderer;
     const previous = this.rasterContext;
     if (!previous || previous.original !== original || previous.version !== original.version) {
       const hooks = flow(original);
       const overrideNodes = new Map(hooks.overrideNodes);
-      velocity.install(overrideNodes, object => this.projected?.batch(object));
+      velocity.install(overrideNodes, object => this.meshes.batch(object));
       this.rasterContext = {original, version:original.version, node:context({...hooks,overrideNodes})};
     }
     try {
       renderer.contextNode = this.rasterContext!.node;
-      if (view && !renderer.getRenderObjectFunction()) {
-        renderer.drawingPipeline = this.projected = view.start(scene,camera,undefined,velocity,true);
-      }
-      renderer.render(scene,camera);
+      this.meshes.raster(scene, camera, velocity);
     } finally {
-      if (this.projected) {
-        this.projected.end();
-        this.projected = undefined;
-        renderer.drawingPipeline = drawingPipeline;
-      }
       renderer.contextNode = original;
     }
   }
 
-  fallback() {
-    this.resetHistory();
-    this.previousProjection = undefined;
-  }
-
   dispose() {
     this.lighting.dispose();
-    this.tables.dispose();
     this.velocity?.dispose();
-    this.previousProjection = undefined;
     this.pipelines.dispose();
     this.current = undefined;
     this.probe?.buffer.destroy();
@@ -1437,14 +1360,11 @@ export class VisibilityPass {
     this.effects.dispose();
     this.particles.dispose();
     this.draws.dispose();
-    this.visible?.dispose();
-    this.covered?.dispose();
-    this.copies.dispose();
+    this.meshes.dispose();
     this.chunks?.dispose();
     this.rays.destroy();
     this.gbuffer.dispose();
     this.seed.dispose();
-    this.retainedPrepass?.clear();
     this.normals.dispose();
     for (const t of [...this.outputs, this.gloss]) t.dispose();
     this.loops?.dispose();

@@ -2,7 +2,7 @@
 // a frame has. Here every object goes through the passes of the camera as soon as it is in the scene, wherever it is.
 import * as THREE from "three/webgpu";
 import { LeadingDraw, programKey, type Draw } from "../../../three-compat.ts";
-import { mutePrepassCallbacks } from "../../passes/surfaces/prepass.ts";
+import { mutePrepassCallbacks } from "../../scene/callbacks.ts";
 
 /** What a frame spends on objects that have come later, in milliseconds. */
 const BUDGET = 2;

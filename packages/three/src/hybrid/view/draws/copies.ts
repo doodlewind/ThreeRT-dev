@@ -8,8 +8,8 @@ import { Shader, type Kernel } from "../../graph/shader.ts";
 import { array, struct, u32, vec4f, vec4u, type View } from "../../graph/struct.ts";
 import { stored } from "../../scene/attributes.ts";
 import { BUCKET, GROUP, keptWGSL } from "../../shared/kept.ts";
-import type { Pass } from "../../shared/listed.ts";
-import { callsBack } from "../../passes/surfaces/prepass.ts";
+import { callsBack } from "../../scene/callbacks.ts";
+import type { Chosen, Pass, Range, RenderObject, Values } from "./calls.ts";
 
 /** With fewer triangles in all of its copies a mesh costs less as one direct draw. */
 const MIN_TRIANGLES = 4096;
@@ -92,19 +92,7 @@ fn write(@builtin(local_invocation_index) local: u32, @builtin(workgroup_id) id:
 }
 `);
 
-type Values = (T.BufferAttribute | T.InterleavedBuffer) & {
-  isInstancedBufferAttribute?: boolean; isInterleavedBuffer?: boolean; isInstancedInterleavedBuffer?: boolean;
-  isStorageInstancedBufferAttribute?: boolean;
-};
-type Call = { vertexCount: number; firstVertex: number; instanceCount: number };
-type RenderObject = {
-  object: T.InstancedMesh; material: T.Material; geometry: T.BufferGeometry; camera: T.Camera; group: unknown;
-  getIndex(): T.BufferAttribute | null;
-  getNodeBuilderState(): { vertexShader: string };
-};
-type Sets = { attributes: (Values | undefined)[] };
-type Draw = (ro: RenderObject, ...rest: unknown[]) => void;
-type Backend = { _draw?: Draw; get(resource: object): { buffer?: GPUBuffer } };
+type Backend = { get(resource: object): { buffer?: GPUBuffer } };
 type Attributes = { has(attribute: object): boolean; update(attribute: object, type: number): void };
 const VERTEX = 1;
 
@@ -130,23 +118,6 @@ type Entry = {
   /** Below zero without a place. */
   id: number; group: number; bucket: number;
 };
-
-/** For each renderer who draws only copies in view, by the camera. */
-const views = new WeakMap<Backend, Map<T.Camera, CopiesInView>>();
-function viewsOf(backend: Backend) {
-  let cameras = views.get(backend);
-  if (cameras) return cameras;
-  views.set(backend, cameras = new Map());
-  // The one place where r188 turns a render object into a draw call.
-  const draw = backend._draw;
-  if (typeof draw !== "function") return;
-  backend._draw = (ro, ...rest) => {
-    const view = ro.object.isInstancedMesh ? cameras!.get(ro.camera) : undefined;
-    if (view) view.draw(ro, rest, () => draw.call(backend, ro, ...rest));
-    else draw.call(backend, ro, ...rest);
-  };
-  return cameras;
-}
 
 const wordsOf = (values: Values) =>
   Math.ceil((values.isInterleavedBuffer ? (values as T.InterleavedBuffer).stride : (values as T.BufferAttribute).itemSize) * values.array.BYTES_PER_ELEMENT / 4);
@@ -192,13 +163,13 @@ export class CopiesInView {
   private readonly device: GPUDevice;
   private readonly renderer: T.WebGPURenderer;
   private readonly backend: Backend;
-  private readonly cameras?: Map<T.Camera, CopiesInView>;
   private readonly kernels: Kernel[] = [shader.kernel("ask", "ThreeRT copies in view"), shader.kernel("write", "ThreeRT copies packed")];
   /** The meshes that the last frames have drawn. A draw tells what its vertex stage reads, and the next frame packs that. */
   private readonly entries = new Map<T.InstancedMesh, Entry>();
   /** Someone needs a place. */
   private crowded = false;
-  private camera?: T.Camera;
+  /** This view has them. */
+  private on = false;
   private frame = 0;
   private groups = 0;
   private buckets = 0;
@@ -206,8 +177,6 @@ export class CopiesInView {
   private memory = new ArrayBuffer(0);
   private blocks: View<typeof Batch>[] = [];
   private calls = new Uint32Array(0);
-  private readonly passes = new WeakMap<Pass, Pass>();
-  private offset = 0;
   private readonly frustum = new T.Frustum();
   private readonly projection = new T.Matrix4();
 
@@ -215,16 +184,15 @@ export class CopiesInView {
     this.device = device;
     this.renderer = renderer;
     this.backend = renderer.backend as unknown as Backend;
-    this.cameras = viewsOf(this.backend);
   }
 
   /** Once everything is in its place. From here to `end` the draws of the camera show only copies in view. Says how many were asked. */
   record(graph: RenderGraph, camera: T.Camera) {
-    this.end();
+    this.on = false;
     const { _attributes: attributes } = this.renderer as unknown as { _attributes?: Attributes };
-    if (!this.cameras || !attributes || (camera as T.ArrayCamera).isArrayCamera) return 0;
+    if (!attributes || (camera as T.ArrayCamera).isArrayCamera) return 0;
     this.frame++;
-    this.cameras.set(this.camera = camera, this);
+    this.on = true;
     for (const [mesh, e] of this.entries) if (this.frame - e.drawn > KEPT) {
       this.entries.delete(mesh);
       this.crowded = true;
@@ -265,40 +233,29 @@ export class CopiesInView {
   }
 
   /** The view is drawn. */
-  end() {
-    if (this.camera && this.cameras?.get(this.camera) === this) this.cameras.delete(this.camera);
-    this.camera = undefined;
-  }
+  end() { this.on = false; }
 
   /** Whether this frame has the copies of a mesh in view. A recorded draw would have those of its own frame. */
   has(object: T.Object3D) {
-    return !!this.camera && this.entries.get(object as T.InstancedMesh)?.packed === this.frame;
+    return this.on && this.entries.get(object as T.InstancedMesh)?.packed === this.frame;
   }
 
-  /** Draws the copies in view if they are there with all that the program reads, or else the mesh as it is. */
-  draw(ro: RenderObject, rest: unknown[], draw: () => void) {
-    // info, context data, pipeline, bindings, vertex buffers, parameters, pass, state
-    const values = rest[4] as Values[], pass = rest[6] as GPURenderPassEncoder, { attributes } = rest[7] as Sets;
-    const e = this.note(ro, values, rest[5] as Call, pass);
-    if (!e) return draw();
-    const own = e.columns.map(c => values.indexOf(c.values));
-    own.forEach((slot, i) => {
-      if (slot < 0) return;
-      const { at, words } = e.columns[i];
-      pass.setVertexBuffer(slot, this.buffers!.packed, 4 * at, 4 * words * e.copies);
-      attributes[slot] = values[slot];
-    });
-    this.offset = 4 * DRAW_WORDS * e.id;
-    rest[6] = this.indirect(rest[6] as Pass);
-    draw();
-    for (const slot of own) if (slot >= 0) attributes[slot] = undefined;
+  /** The copies in view, if they are there with all that the program reads. */
+  choose(ro: RenderObject, values: readonly Values[], range: Range, pass: Pass): Chosen | undefined {
+    const e = this.on && this.note(ro, values, range, pass);
+    if (!e) return;
+    const { packed, draws } = this.buffers!;
+    return {
+      calls: draws, offset: 4 * DRAW_WORDS * e.id,
+      values: e.columns.map(c => ({ slot: values.indexOf(c.values), buffer: packed, offset: 4 * c.at, size: 4 * c.words * e.copies })).filter(v => v.slot >= 0),
+    };
   }
 
   /** Remembers what a draw reads. Its entry if this frame has all of that. */
-  private note(ro: RenderObject, values: Values[], { vertexCount: count, firstVertex: first, instanceCount }: Call, pass: GPURenderPassEncoder) {
-    const { object: mesh, geometry, material } = ro, matrix = mesh.instanceMatrix as Values & T.InstancedBufferAttribute;
-    if (ro.group || !mesh.frustumCulled || instanceCount * count < 3 * MIN_TRIANGLES || !values.includes(matrix) || !(matrix.array instanceof Float32Array) ||
-        geometry.morphAttributes.position || geometry.indirect || callsBack(mesh) || !pass.executeBundles || !leavesVertices(material) || counts(ro)) return;
+  private note(ro: RenderObject, values: readonly Values[], { vertexCount: count, firstVertex: first, instanceCount }: Range, pass: Pass) {
+    const { geometry, material } = ro, mesh = ro.object as T.InstancedMesh, matrix = mesh.instanceMatrix as Values & T.InstancedBufferAttribute;
+    if (!mesh.frustumCulled || instanceCount * count < 3 * MIN_TRIANGLES || !values.includes(matrix) || !(matrix.array instanceof Float32Array) ||
+        geometry.morphAttributes.position || geometry.indirect || callsBack(mesh) || !(pass as GPURenderPassEncoder).executeBundles || !leavesVertices(material) || counts(ro)) return;
     const { frame } = this, indexed = !!ro.getIndex();
     let e = this.entries.get(mesh);
     if (e?.columns[0].values !== matrix || e.room !== matrix.count) {
@@ -386,18 +343,6 @@ export class CopiesInView {
       block.group = e.group;
       block.bucket = e.bucket;
     }
-  }
-
-  private indirect(pass: Pass) {
-    let p = this.passes.get(pass);
-    if (!p) {
-      const target = pass as unknown as GPURenderPassEncoder;
-      p = Object.create(pass) as Pass;
-      p.draw = () => target.drawIndirect(this.buffers!.draws, this.offset);
-      p.drawIndexed = () => target.drawIndexedIndirect(this.buffers!.draws, this.offset);
-      this.passes.set(pass, p);
-    }
-    return p;
   }
 
   dispose() {

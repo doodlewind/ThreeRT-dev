@@ -178,6 +178,7 @@ fixture("depth-seed", /depth seed checks passed/, () => {
 fixture("visible-triangles", /visible triangles checks passed/, () => {
   // A ray and the raster can disagree about a pixel on an edge.
   for (const name of ["seen", "chunks"]) equivalent("visible-all", "visible-" + name, 0.02, 255);
+  equivalent("visible-raster", "visible-covered");
 });
 fixture("copies-in-view", /copies in view checks passed/, () => {
   equivalent("copies-whole", "copies-view");

@@ -7,7 +7,8 @@ import { retainShadowSources, sourceGraph } from "../src/hybrid/shared/source.ts
 import { blendLayer, geometryIssue, materialIssue, nodeCoverage, sectionPacket } from "../src/hybrid/scene/sections.ts";
 import { customBlendCode } from "../src/hybrid/scene/blend.ts";
 import { MeshletDrawingPipeline } from "three/addons/pipelines/MeshletDrawingPipeline.js";
-import { GuidePipeline, NormalMaterials } from "../src/hybrid/passes/surfaces/prepass.ts";
+import { NormalMaterials } from "../src/hybrid/passes/surfaces/prepass.ts";
+import { GuidePipeline } from "../src/hybrid/view/draws/meshlet.ts";
 import { BounceMaterials } from "../src/hybrid/tables/bounce.ts";
 import { compileNodeMaterial } from "../src/tsl.ts";
 import { hitModel } from "../src/hybrid/tables/materials/models.ts";
