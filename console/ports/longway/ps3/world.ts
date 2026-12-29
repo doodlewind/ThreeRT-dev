@@ -8,7 +8,7 @@ import { params, SUN, LOOK, FILM, AIR, NEAR, SIDE, AROUND, BEAM, AHEAD, CAST, VE
 // Pieces by file: 0 the ground, 1 the mountains, 2 the sky, 3 what stands there, 4 grass, 5 what is mirrored, 6 water, 7 tunnels and the like.
 const STEP = 8192, MOST = 2048, areas = new Float32Array(MOST * 8)
 let count = 0
-function put(area: number, instead: number, x: number, y: number, z: number, hidden: number, unit = 0) {
+function put(area: number, instead: number, x: number, y: number, z: number, hidden: number, unit = 0, last = 0) {
   if (count === MOST) return
   const i = count++ * 8
   areas[i] = area
@@ -18,6 +18,7 @@ function put(area: number, instead: number, x: number, y: number, z: number, hid
   areas[i + 4] = z
   areas[i + 5] = hidden
   areas[i + 6] = unit
+  areas[i + 7] = last
 }
 function load(name: string) {
   const data = new ArrayBuffer(host.size(name))
@@ -42,10 +43,13 @@ function ground(file: number, s: number, piece: number, l: number, instead: numb
 const sight = load('ranges.bin'), table = new Uint32Array(sight, 0, 2 + 325), total = table[0]!, rows = table[1]!
 const stations = new Float32Array(sight, (3 + 324) * 4, total), entries = new Uint16Array(sight, (3 + 324 + total) * 4)
 const level = new Int8Array(total).fill(-1), before = new Int8Array(total).fill(-1)
+// The coarsest of each: together 10 MiB for all that one sees, always there, so that no mountain has a hole.
+const coarsest = new Int8Array(total).fill(-1)
+for (let i = 0; i < table[2 + rows]!; i++) if ((entries[i]! & 3) > coarsest[entries[i]! >> 2]!) coarsest[entries[i]! >> 2] = entries[i]! & 3
 let seenRow = -1
 function mountain(entry: number, hidden: number, d: number, x: number, h: number) {
   const i = entry >> 2, l = entry & 3
-  put(STEP + entry, before[i]! >= 0 && before[i] !== l ? STEP + i * 4 + before[i]! : -1, -x, -h, d - LENGTH * Math.round((d - stations[i]!) / LENGTH), hidden)
+  put(STEP + entry, before[i]! >= 0 && before[i] !== l ? STEP + i * 4 + before[i]! : -1, -x, -h, d - LENGTH * Math.round((d - stations[i]!) / LENGTH), hidden, 0, STEP + i * 4 + coarsest[i]! + 1)
 }
 
 const surroundings = load('around.bin'), sides = new Float32Array(surroundings, 0, 360 * 18), sunny = new Uint8Array(surroundings, 360 * 18 * 4)
@@ -158,9 +162,17 @@ export function show(r: { s: number; x: number; h: number; d: number; yaw: numbe
     for (let i = table[2 + row]!; i < table[3 + row]!; i++) level[entries[i]! >> 2] = entries[i]! & 3
   }
   for (let i = table[2 + row]!; i < table[3 + row]!; i++) mountain(entries[i]!, 0, d, x, h)
-  // A few come into sight with the next row, and have nothing coarser to stand in for them.
   const next = (row + 1) % rows
-  for (let i = table[2 + next]!; i < table[3 + next]!; i++) if (level[entries[i]! >> 2]! < 0) mountain(entries[i]!, 1, d, x, h)
+  for (let i = table[2 + row]!; i < table[3 + row]!; i++) {
+    const c = entries[i]! >> 2, l = coarsest[c]!
+    if (l !== (entries[i]! & 3)) mountain(c * 4 + l, 1, d, x, h)
+  }
+  // A few come into sight with the next row, and have nothing coarser to stand in for them.
+  for (let i = table[2 + next]!; i < table[3 + next]!; i++) if (level[entries[i]! >> 2]! < 0) {
+    const c = entries[i]! >> 2
+    mountain(c * 4 + coarsest[c]!, 1, d, x, h)
+    mountain(entries[i]!, 1, d, x, h)
+  }
   for (let k = 0; k < 20; k++) ground(6, s, here + k, 0, -1, x, h)
   for (let k = 1; k < 7; k++) ground(6, s, here - k, 0, -1, x, h)
   for (let k = 0; k < 20; k++) ground(3, s, here + k, k < fine ? 0 : k < middle ? 1 : 2, k < 2 ? 1 : 2, x, h)

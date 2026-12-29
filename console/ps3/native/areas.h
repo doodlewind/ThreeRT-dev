@@ -41,7 +41,8 @@ typedef struct areas_part {
 // for it if that one is. Hidden: fetch it, but do not draw it. With a `unit` over 0
 // its first texture is bound to unit - 1 for the frame, for whatever else is drawn;
 // until it is there, what was bound last stays.
-typedef struct scene_area { float area, instead, at[3], hidden, unit, pad; } scene_area;
+// `last` less one is what stands in when neither is there, 0 for none: something small that is always kept.
+typedef struct scene_area { float area, instead, at[3], hidden, unit, last; } scene_area;
 
 typedef struct program_pair { const gpu_vertex_program *v; gpu_fragment_program *f; } program_pair;
 // `room` bytes of video memory are theirs. False without a file.

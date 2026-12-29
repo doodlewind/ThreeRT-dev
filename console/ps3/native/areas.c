@@ -25,7 +25,7 @@ typedef struct seen { u32 key; u16 part, held, want; } seen;
 
 u32 areas_drawn, areas_triangles, areas_missing;
 static u32 by_file[AREAS_FILES];                // triangles, last frame
-static u32 holes;                              // pieces to be drawn with nothing to draw for them, over all frames
+static u32 holes;                              // where not even the last resort was there, over all frames
 typedef struct source {
   s32 file;
   u32 count;
@@ -192,7 +192,7 @@ static int clear_for(int area, u32 bytes, int rank) {
     u32 from = k ? end_of(&all[order[k - 1]]) : 0;
     float cost = 0;
     int j = k;
-    for (; j < held_count && all[order[j]].at - from < bytes; j++) {
+    for (; j < held_count && all[order[j]].at - from < bytes && cost < least; j++) {
       const held *h = &all[order[j]];
       if (h->state != HERE) break;
       bool idle = gpu.frame - h->used > 2 || h->dropped;
@@ -223,6 +223,8 @@ static void clear_step(void) {
     else k++;
   }
 }
+static bool searched;
+static int search_from;
 // Whether `area` is on its way now, will be, or finds no room.
 static int hold(int area, int rank) {
   const areas_entry *e = entry(area);
@@ -237,7 +239,12 @@ static int hold(int area, int rank) {
   }
   if (!gap(area, bytes, &at, &place)) {
     if (plan.area >= 0) return LATER;
+    // The search goes through all that is held: one a frame, and those that found nothing wait for their turn again.
+    if (searched || rank < search_from) return LATER;
+    searched = true;
+    search_from = rank + 1;
     int when = clear_for(area, bytes, rank);
+    if (when != NEVER) search_from = 0;
     if (when != NOW || !gap(area, bytes, &at, &place)) return when;
   }
   if (plan.area == area) plan.area = -1;
@@ -263,6 +270,10 @@ static held *find_held(float number) {
   int area = (int)number;
   return known(area) && *where(area) >= 0 ? &all[*where(area)] : NULL;
 }
+static const held *ready(float area) {
+  const held *h = find_held(area);
+  return h && h->state == HERE && !h->dropped ? h : NULL;
+}
 // It is wanted in this frame, as the number `rank` of all.
 static void keep(held *h, int rank, bool alone) {
   if (!h || h->dropped) return;
@@ -276,10 +287,11 @@ void areas_step(void) {
   for (int i = 0; i < wanted_count; i++) {
     held *h = find_held(wanted[i].area);
     held *other = find_held(wanted[i].instead);
-    const bool drawn = wanted[i].hidden <= 0, stands = other && other->state == HERE && !other->dropped;
+    const bool drawn = wanted[i].hidden <= 0, stands = ready(wanted[i].instead) || ready(wanted[i].last - 1);
     keep(h, i, drawn && !stands);
+    keep(find_held(wanted[i].last - 1), i, true);
     if (h && h->state == HERE && !h->dropped) continue;
-    keep(other, i, drawn);
+    keep(other, i, drawn && !ready(wanted[i].last - 1));
   }
   static struct { int area; const held *from; } units[16];
   for (int i = 0; i < wanted_count; i++) {
@@ -293,22 +305,20 @@ void areas_step(void) {
   areas_missing = 0;
   clear_step();
   bool planned = false;
+  searched = false;
   for (int i = 0; i < wanted_count; i++) {
     int area = (int)wanted[i].area;
     if (!known(area) || !entry(area)->head) continue;
     planned |= area == plan.area;
     if (*where(area) >= 0) continue;
     // One that finds no room is not missing: nobody should wait for it.
-    if (queue_in - queue_out >= QUEUE - 1 || hold(area, i) != NEVER) areas_missing++;
+    if (queue_in - queue_out >= QUEUE - 1 || hold(area, i) != NEVER) areas_missing += wanted[i].hidden <= 0;
   }
+  if (!searched) search_from = 0;
   // The car has gone on, and nobody wants that one any more.
   if (!planned && plan.area >= 0) plan.area = -1;
 }
 
-static const held *ready(float area) {
-  const held *h = find_held(area);
-  return h && h->state == HERE && !h->dropped ? h : NULL;
-}
 static bool within(const areas_seen *v, const float *c, const float *half, const float *at) {
   for (int i = 0; i < v->planes; i++) {
     const float *p = v->plane[i];
@@ -330,12 +340,13 @@ void areas_gather(const areas_seen *v) {
     if (a->hidden > 0) continue;
     const held *h = ready(a->area);
     if (!h) h = ready(a->instead);
+    if (!h) h = ready(a->last - 1);
     if (!h && (!known((int)a->area) || !entry((int)a->area)->head)) continue;
     const areas_entry *e = entry(h ? h->area : (int)a->area);
     float c[3], half[3];
     for (int k = 0; k < 3; k++) { c[k] = (e->low[k] + e->high[k]) * 0.5f; half[k] = (e->high[k] - e->low[k]) * 0.5f; }
     if (!within(v, c, half, a->at)) continue;
-    if (!h) { holes++; continue; }
+    if (!h) { holes += a->last > 0; continue; }
     const source *f = &files[h->area / AREAS_STEP];
     for (u32 i = 0; i < e->parts && draw_count < 4096; i++) {
       const areas_part *p = &h->parts[i];
