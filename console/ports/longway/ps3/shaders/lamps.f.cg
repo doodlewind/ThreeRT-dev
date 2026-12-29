@@ -1,0 +1,8 @@
+// Tunnels: as the ground, but where the picture is burnt out there is a lamp, brighter than a picture holds.
+#include "air.cg"
+uniform sampler2D light : TEXUNIT0;
+half4 main(float3 st : TEXCOORD0, float4 haze : TEXCOORD1) : COLOR {
+  half3 l = tex2D(light, st.xy).rgb;
+  float3 c = l * (1 + 9 * saturate((min(l.r, l.g) - 0.9h) * 10)) * haze.w + haze.rgb;
+  return half4(encode(c), NEAR(st.z));
+}

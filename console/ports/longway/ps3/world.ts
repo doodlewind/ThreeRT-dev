@@ -161,7 +161,9 @@ export function show(r: { s: number; x: number; h: number; d: number; yaw: numbe
   for (let i = table[2 + next]!; i < table[3 + next]!; i++) if (level[entries[i]! >> 2]! < 0) mountain(entries[i]!, 1, d, x, h)
   for (let k = 0; k < 20; k++) ground(6, s, here + k, 0, -1, x, h)
   for (let k = 1; k < 7; k++) ground(6, s, here - k, 0, -1, x, h)
-  for (let k = 0; k < 20; k++) ground(3, s, here + k, k < 2 ? 0 : k < 5 ? 1 : 2, k < 2 ? 1 : 2, x, h)
+  // In the forest a piece has up to 250,000 triangles: there the finest begins at 60 m and not 90, and the middle ends sooner.
+  const woods = d > 15500 && d < 21000, fine = woods && s % 90 < 30 ? 1 : 2, middle = woods ? 4 : 5
+  for (let k = 0; k < 20; k++) ground(3, s, here + k, k < fine ? 0 : k < middle ? 1 : 2, k < 2 ? 1 : 2, x, h)
   for (let k = 1; k < 7; k++) ground(3, s, here - k, k < 2 ? passed : k < 3 ? 1 : 2, k < 2 ? 1 : 2, x, h)
   ground(4, s, here, 0, -1, x, h)
   ground(4, s, here + 1, 0, -1, x, h)
