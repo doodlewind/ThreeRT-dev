@@ -159,6 +159,7 @@ static void give_up(int i) {
 // The stretch that is being cleared for a piece no gap was wide enough for.
 static struct { int area; u32 at, bytes; } plan = { -1, 0, 0 };
 #define LARGE (1u << 20)
+#define FP_DISCARDS 0x80u
 static u32 end_of(const held *h) { return h->at + h->bytes; }
 static bool gone(const held *h) { return h->state == HERE && gpu.frame - h->used > GPU_SLOTS + 1; }
 // The narrowest gap that is wide enough, and which place in the order it has. Large ones stand at the low end, so
@@ -379,8 +380,10 @@ void areas_draw(bool blended) {
       if (blend) rsxSetBlendFunc(g, m->flags & (PACK_ADD | PACK_PREMULTIPLIED) ? GCM_ONE : GCM_SRC_ALPHA,
                                  m->flags & PACK_ADD ? GCM_ONE : GCM_ONE_MINUS_SRC_ALPHA, GCM_ZERO, GCM_ONE);
       rsxSetDepthWriteEnable(g, m->flags & PACK_NO_DEPTH_WRITE ? GCM_FALSE : GCM_TRUE);
-      rsxSetAlphaTestEnable(g, m->flags & PACK_ALPHA_TEST ? GCM_TRUE : GCM_FALSE);
-      if (m->flags & PACK_ALPHA_TEST) rsxSetAlphaFunc(g, GCM_GEQUAL, fringe ? 48 : 128);
+      // A program that discards by itself has another use for its alpha.
+      const bool test = m->flags & PACK_ALPHA_TEST && !(q->f->fp->fp_control & FP_DISCARDS);
+      rsxSetAlphaTestEnable(g, test ? GCM_TRUE : GCM_FALSE);
+      if (test) rsxSetAlphaFunc(g, GCM_GEQUAL, fringe ? 48 : 128);
       rsxSetPolygonOffset(g, -1.0f, -4.0f);
       rsxSetPolygonOffsetFillEnable(g, m->flags & PACK_OFFSET ? GCM_TRUE : GCM_FALSE);
     }

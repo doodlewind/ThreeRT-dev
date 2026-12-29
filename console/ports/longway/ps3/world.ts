@@ -90,7 +90,7 @@ function light(d: number, gold: number, yaw: number) {
     params[SIDE + row + (e + 1) % 8]! += share * f
   }
   const sky = params[AROUND + 9]!, direct = params[BEAM + 1]! * params[SUN + 1]!
-  params[CAST] = turn + 0.5 / 32
+  params[CAST] = turn + 0.5 / 64
   params[CAST + 1] = sun
   params[CAST + 2] = sky / (sky + direct)
   put(5 * STEP + i, -1, 0, 0, 0, 1, 4)

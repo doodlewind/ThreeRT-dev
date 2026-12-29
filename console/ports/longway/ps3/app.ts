@@ -5,7 +5,7 @@ import { Drive } from '@game/drive.js'
 import { Visits } from '@game/encounters/visits.js'
 import { Director, lenses } from '@game/director.js'
 import { frame as roadFrame, mod, chapters, chapterAt, clamp, LENGTH } from '@game/route.js'
-import { params, ROWS } from './params.ts'
+import { params, GO, ROWS } from './params.ts'
 import { place, turned, times, point, type Matrix } from './car.ts'
 import { show } from './world.ts'
 import { hud, notice } from './hud.ts'
@@ -76,6 +76,17 @@ function lens(shot: any, r: any, plane: any): Matrix {
   return m
 }
 
+// How far the road goes by while the shutter is open, for present.f.cg: a frame of 30, as the
+// game's is a whole frame. A point `z` before the eye moves by (p_go.xy + p_go.zw * where it is) * 3 / z of the picture.
+function shutter(m: Matrix, yaw: number, pitch: number, speed: number, fov: number) {
+  const far = speed / 30 / 3 / 2, w = [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)]
+  const c = [0, 1, 2].map((k) => m[k]! * w[0]! + m[4 + k]! * w[1]! + m[8 + k]! * w[2]!), t = Math.tan(fov * Math.PI / 360)
+  params[GO] = -c[0]! / (t * WIDE) * far
+  params[GO + 1] = c[1]! / t * far
+  params[GO + 2] = -c[2]! * far
+  params[GO + 3] = c[2]! * far
+}
+
 host.frame((dt, buttons, lx, ly, rx, ry) => {
   const fresh = buttons & ~last
   last = buttons
@@ -104,6 +115,7 @@ host.frame((dt, buttons, lx, ly, rx, ry) => {
     drive.tick(dt, { steering: clamp(dead(lx) + on(RIGHT) - on(LEFT), -1, 1), throttle: Math.max(on(R2), on(CROSS)), brake: on(L2), clutch: on(CIRCLE) })
   const r = roadFrame(v.s), { shot } = director.frame(v, paused ? 0 : dt, WIDE)
   const plane = place(v, r, dt), m = lens(shot, r, plane)
+  shutter(m, r.yaw, r.pitch || 0, paused || waiting || told[2] ? 0 : v.speed, shot.fov ?? 58.5)
   view.set([m[0]!, m[4]!, m[8]!, m[1]!, m[5]!, m[9]!, -m[2]!, -m[6]!, -m[10]!, m[3]!, m[7]!, m[11]!,
     shot.fov ?? 58.5, v.cockpit ? 0.12 : 0.25, 40000, 4, 0, 1, 0, 0, 1, 14, 60, 0, 0, 1, 0, 0, 0, 0, BUDGET, 0, 1, 0, 0, 0, 0, 1, 0])
   show(r, v.time, m[7]!, !!v.cockpit)

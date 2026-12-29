@@ -94,7 +94,7 @@ def car(pack, baked, name):
                     w, h = Image.open(path).size
                     fit = lambda n: 2 ** min(11, round(np.log2(n)))
                     picture(pack, kind[:20], path, (fit(w), fit(h)))
-                    materials[kind] = pack.material(f"{name} {kind[8:16]}", "car", {"forward": ("car", "carp")}, {0: kind[:20]}, ["alpha_test", "no_shadow"])
+                    materials[kind] = pack.material(f"{name} {kind[8:16]}", "car", {"forward": ("car", "carp")}, {0: kind[:20]}, ["no_shadow"])
                     if kind == "picture:dials":
                         materials[kind] = pack.material("dials", "car", {"forward": ("car", "dial")}, {0: kind[:20]}, ["no_shadow"])
                 elif kind.startswith("mirror"):
@@ -138,7 +138,7 @@ def car(pack, baked, name):
 def shadow(pack, baked):
     keeps = np.load(baked / "car/car.npz")["shadow"]
     n = keeps.shape[1]
-    # Swizzled boxes of 128 by 128 by 32: the axes take turns for as long as they have bits.
+    # Swizzled boxes of 256 by 256 by 64: the axes take turns for as long as they have bits.
     d = keeps.shape[0] - 1
     index, at = np.zeros((d, n, n), "u4"), 0
     zz, yy, xx = np.meshgrid(np.arange(d), np.arange(n), np.arange(n), indexing="ij")

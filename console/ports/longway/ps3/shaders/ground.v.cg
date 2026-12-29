@@ -2,10 +2,10 @@
 #define VERTEX
 #include "engine.cg"
 #include "air.cg"
-void main(float4 at : ATTR0, float2 uv : ATTR8, out float4 position : POSITION, out float2 st : TEXCOORD0, out float4 haze : TEXCOORD1) {
+void main(float4 at : ATTR0, float2 uv : ATTR8, out float4 position : POSITION, out float3 st : TEXCOORD0, out float4 haze : TEXCOORD1) {
   float3 p = part_position(at.xyz);
   position = project(p);
-  st = uv;
+  st = float3(uv, position.w);
   haze = air(p);
   haze.w *= o[4].x;
 }

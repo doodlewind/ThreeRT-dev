@@ -1,6 +1,8 @@
 // Colours leave the programs multiplied with the exposure, as sqrt(c / (c + 1)).
 half3 encode(half3 c) { return sqrt(c / (c + 1)); }
 half3 decode(half3 e) { half3 q = e * e; return q / max(1.004h - q, 0.004h); }
+// Alpha of what stands still: how near it is, for present.f.cg to move it with the shutter open. The car has none.
+#define NEAR(depth) (3 / (depth))
 #ifdef VERTEX
 uniform float4 p_sun;      // where it is; how low, from 0 to 1
 uniform float4 p_look;     // exposure, height of the frame above the sea, seconds, how far along the road

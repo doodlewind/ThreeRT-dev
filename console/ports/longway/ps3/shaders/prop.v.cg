@@ -5,11 +5,11 @@
 #ifndef AIR
 #define AIR air
 #endif
-void main(float4 at : ATTR0, float4 light : ATTR3, float2 uv : ATTR8, out float4 position : POSITION, out float2 st : TEXCOORD0,
+void main(float4 at : ATTR0, float4 light : ATTR3, float2 uv : ATTR8, out float4 position : POSITION, out float3 st : TEXCOORD0,
           out float4 haze : TEXCOORD1, out float3 color : TEXCOORD2) {
   float3 p = part_position(at.xyz);
   position = project(p);
-  st = uv * o[4].y;
+  st = float3(uv * o[4].y, position.w);
   haze = AIR(p);
   color = light.rgb * light.rgb * (o[4].x * haze.w);
 }

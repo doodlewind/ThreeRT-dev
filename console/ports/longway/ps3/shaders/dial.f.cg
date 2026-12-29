@@ -4,5 +4,5 @@ uniform sampler2D picture : TEXUNIT0;
 half4 main(float4 diffuse : TEXCOORD0, float4 normal : TEXCOORD1, float4 eye : TEXCOORD2, float4 mirror : TEXCOORD3, float2 st : TEXCOORD4) : COLOR {
   half2 p = frac(st * half2(6, 1)) - 0.5h;
   half shade = (1 - smoothstep(0.196h, 0.265h, dot(p, p))) * (0.91h + 0.18h * p.y);
-  return half4(encode(tex2D(picture, st).rgb * (0.266h * shade + 0.022h) * (half)p_ahead.w), 1);
+  return half4(encode(tex2D(picture, st).rgb * (0.266h * shade + 0.022h) * (half)p_ahead.w), 0);
 }

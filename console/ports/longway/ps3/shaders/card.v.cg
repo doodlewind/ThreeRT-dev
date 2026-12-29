@@ -7,7 +7,7 @@
 #define AIR air
 #endif
 void main(float4 at : ATTR0, float4 form : ATTR1, float4 light : ATTR3, float2 uv : ATTR8, out float4 position : POSITION,
-          out float2 st : TEXCOORD0, out float4 haze : TEXCOORD1, out float4 color : TEXCOORD2) {
+          out float3 st : TEXCOORD0, out float4 haze : TEXCOORD1, out float4 color : TEXCOORD2) {
   float3 site = part_position(at.xyz);
   form *= o[4].z;
   float2 away = float2(e_eye.z - site.z, site.x - e_eye.x);
@@ -21,7 +21,7 @@ void main(float4 at : ATTR0, float4 form : ATTR1, float4 light : ATTR3, float2 u
   float2 across = right * form.x + float2(1, 0.387) * form.z + float2(sway, 0);
   float3 p = site + float3(across.x * left, form.y * left, across.y * left);
   position = project(p);
-  st = uv * o[4].y;
+  st = float3(uv * o[4].y, position.w);
   haze = AIR(p);
   color.rgb = light.rgb * light.rgb * (o[4].x * haze.w);
   // Near by the game thins grass out (`thin` in nature.js).

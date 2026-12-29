@@ -235,17 +235,17 @@ def bake(baked, name):
     np.savez_compressed(baked / "car" / f"{name}.npz", **result)
 
 
-def shadow(car, n=128, slices=32, size=5.0):
+def shadow(car, n=256, slices=64, size=5.0):
     """What the car keeps from the ground around it: from the sun at 0.5 radians by azimuth, and in one more slice from the sky."""
     x = (np.arange(n) + 0.5) / n * 2 * size - size
     at = np.stack(np.meshgrid(x, [0.004], x, indexing="ij"), -1)[:, 0].transpose(1, 0, 2).reshape(-1, 3)     # rows are z
     out = np.zeros((slices + 1, n, n), "f4")
     for s in range(slices):
-        for j in range(12):
+        for j in range(8):
             a, h = (s + rng.uniform(-0.15, 0.15)) / slices * 2 * np.pi, 0.5 + rng.uniform(-0.012, 0.012)
             o = at + rng.uniform(-size / n, size / n, at.shape) * [1, 0, 1]
             way = np.array([np.sin(a) * np.cos(h), np.sin(h), -np.cos(a) * np.cos(h)])
-            out[s] += car.open(o, np.broadcast_to(way, o.shape)).reshape(n, n) / 12
+            out[s] += car.open(o, np.broadcast_to(way, o.shape)).reshape(n, n) / 8
     ways = sphere(400)
     ways = ways[ways[:, 1] > 0.03]
     for w in ways:

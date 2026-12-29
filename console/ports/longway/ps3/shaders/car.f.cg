@@ -1,4 +1,4 @@
 #include "car.cg"
 half4 main(float4 diffuse : TEXCOORD0, float4 normal : TEXCOORD1, float4 eye : TEXCOORD2, float4 mirror : TEXCOORD3) : COLOR {
-  return half4(encode(diffuse.rgb + shine(normalize((half3)normal.xyz), normal.w, eye, mirror.rgb, diffuse.w)), 1);
+  return half4(encode(diffuse.rgb + shine(normalize((half3)normal.xyz), normal.w, eye, mirror.rgb, diffuse.w)), 0);
 }

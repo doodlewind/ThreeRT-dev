@@ -1,6 +1,6 @@
 #include "air.cg"
 uniform sampler2D light : TEXUNIT0;
-half4 main(float2 st : TEXCOORD0, float4 haze : TEXCOORD1) : COLOR {
-  float3 c = tex2D(light, st).rgb * haze.w + haze.rgb;
-  return half4(encode(c), 1);
+half4 main(float3 st : TEXCOORD0, float4 haze : TEXCOORD1) : COLOR {
+  float3 c = tex2D(light, st.xy).rgb * haze.w + haze.rgb;
+  return half4(encode(c), NEAR(st.z));
 }
