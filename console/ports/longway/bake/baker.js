@@ -401,8 +401,11 @@ export async function baker(lab){
         m.visible=true;m.updateMatrixWorld(true);draw(m,to,0,1,false);m.removeFromParent();m.geometry.dispose()
       }
     }
-    const {bytes,levels,gain}=await compress(renderer.backend.get(to.texture).texture,w,h)
-    return {bytes,levels,gain}
+    // The lamps may burn out: the walls are what one looks at.
+    const texture=renderer.backend.get(to.texture).texture
+    let r=await compress(texture,w,h)
+    if(r.gain<.8)r=await compress(texture,w,h,.8)
+    return r
   }
   // The ranges: `kind` 0 is the valley, 1 the cirque of limestone.
   const grids=[world.assets.massif,world.assets.needles].map((h,i)=>({...mountainGrid(h,!!i),splits:i?null:ridgeLines(h),heights:h}))

@@ -21,17 +21,18 @@ for i, o in enumerate(meta["list"]):
     f = f[near]
     if len(f):
         used, idx = np.unique(f, return_inverse=True)
-        atlas.add_mesh(p[used], idx.reshape(-1, 3).astype("u4"))
+        # The hill over a tunnel is a dozen times its walls, and farther away: a fifth of their texels for each metre.
+        share = 0.2 if "ground" in o["name"] else 1
+        atlas.add_mesh(p[used] * share, idx.reshape(-1, 3).astype("u4"))
         kept.append((i, used))
 options = xatlas.PackOptions()
 options.resolution, options.padding, options.bilinear = 2048, 3, True
 charts = xatlas.ChartOptions()
 charts.max_iterations = 1
 atlas.generate(charts, options)
-out, wide = [None] * len(meta["list"]), 2048
+out = [None] * len(meta["list"])
 for k, (i, used) in enumerate(kept):
     v, idx, uv = atlas[k]
-    pages = 1
     out[i] = dict(uv=np.asarray(uv, "f4").ravel().round(6).tolist(), index=np.asarray(idx).ravel().tolist())
     out[i]["from"] = used[v].tolist()
 print(name, atlas.width, atlas.height, atlas.atlas_count, atlas.utilization, sum(len(c["index"]) for c in out if c) // 3)

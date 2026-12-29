@@ -126,6 +126,56 @@ def inside(count):
         yield np.broadcast_to(o, way.shape), way
 
 
+def light(car, at, n, ways):
+    """How much of the sky, by the cosine, and of the sun from sixteen sides gets to these points."""
+    o = at + n * 0.004
+    dots = n @ ways.T
+    pick = dots > 0.05
+    i, k = np.nonzero(pick)
+    free = car.open(o[i], ways[k], 4.0)
+    weight = np.bincount(i, dots[i, k] * free, len(at))
+    ao = weight / np.maximum((dots * pick).sum(1), 1e-6)
+    sun = np.zeros((len(at), 2 * AZIMUTHS))
+    for h, height in enumerate(HEIGHTS):
+        for a in range(AZIMUTHS):
+            for da in (-0.13, 0, 0.13):
+                b = (a / AZIMUTHS) * 2 * np.pi + da
+                way = np.array([np.sin(b) * np.cos(height), np.sin(height), -np.cos(b) * np.cos(height)])
+                sun[:, h * AZIMUTHS + a] += car.open(o, np.broadcast_to(way, o.shape), 6.0) / 3
+    return ao, sun
+
+
+def fitted(car, at, n, tri, ways, least):
+    """The values at the corners whose blend over the triangles is nearest to the light there. What a corner itself
+    gets says little: under a letter on the lid it is dark, and all the paint around would be."""
+    import scipy.sparse as ss
+    from scipy.sparse.linalg import splu
+    # Corners at one place with one normal are one.
+    _, one, same = np.unique(np.concatenate([np.rint(at * 5e3), np.rint(n * 20)], 1), axis=0, return_index=True, return_inverse=True)
+    same = same.ravel()
+    t, m = same[tri], len(one)
+    area = np.linalg.norm(np.cross(at[tri[:, 1]] - at[tri[:, 0]], at[tri[:, 2]] - at[tri[:, 0]]), axis=1) / 2
+    count = np.clip(np.ceil(area / 0.00004), least, 200).astype(int)
+    which = np.repeat(np.arange(len(tri)), count)
+    r = rng.uniform(size=(len(which), 2))
+    r[r.sum(1) > 1] = 1 - r[r.sum(1) > 1]
+    w = np.concatenate([1 - r.sum(1, keepdims=True), r], 1)
+    p, q = (at[tri[which]] * w[..., None]).sum(1), unit((n[tri[which]] * w[..., None]).sum(1))
+    value = np.concatenate([np.column_stack(light(car, p[i:i + 100000], q[i:i + 100000], ways[::3])) for i in range(0, len(p), 100000)])
+    each = np.maximum(area[which] / count[which], 1e-10)
+    A = ss.csr_matrix((w.ravel(), (np.repeat(np.arange(len(p)), 3), t[which].ravel())), (len(p), m))
+    W = ss.diags(each)
+    N = (A.T @ W @ A).tocsc()
+    # Neighbours pull a little on each other, for corners that few points speak for.
+    e = np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]])
+    pull = np.tile(area, 3) * 0.03 + 1e-9
+    G = ss.csr_matrix((np.concatenate([pull, pull]), (np.concatenate([e[:, 0], e[:, 1]]), np.concatenate([e[:, 1], e[:, 0]]))), (m, m))
+    L = ss.diags(np.asarray(G.sum(1)).ravel()) - G
+    x = splu((N + L + ss.eye(m) * 1e-10).tocsc()).solve(np.asarray(A.T @ W @ value))
+    x = np.clip(x, 0, 1)[same]
+    return x[:, 0], x[:, 1:]
+
+
 def bake(baked, name):
     meta, parts = load(baked / "car" / name)
     matrices = {k: np.array(v, "f8").reshape(4, 4).T for k, v in meta["nodes"].items()}
@@ -164,23 +214,7 @@ def bake(baked, name):
         m = matrices[p["node"]]
         at = p["at"][used] @ m[:3, :3].T + m[:3, 3]
         n = unit(p["normal"][used] @ np.linalg.inv(m[:3, :3]))
-        o = at + n * 0.004
-        # Light from the sky and what is around, by the cosine.
-        dots = n @ ways.T
-        pick = dots > 0.05
-        i, k = np.nonzero(pick)
-        free = car.open(o[i], ways[k], 4.0)
-        weight = np.zeros(len(at))
-        np.add.at(weight, i, dots[i, k] * free)
-        total = (dots * pick).sum(1)
-        ao = weight / np.maximum(total, 1e-6)
-        sun = np.zeros((len(at), 2 * AZIMUTHS))
-        for h, height in enumerate(HEIGHTS):
-            for a in range(AZIMUTHS):
-                for da in (-0.13, 0, 0.13):
-                    b = (a / AZIMUTHS) * 2 * np.pi + da
-                    way = np.array([np.sin(b) * np.cos(height), np.sin(height), -np.cos(b) * np.cos(height)])
-                    sun[:, h * AZIMUTHS + a] += car.open(o, np.broadcast_to(way, o.shape), 6.0) / 3
+        ao, sun = fitted(car, at, n, idx.reshape(-1, 3), ways, 6 if len(idx) > 3000 else 24)
         group = out.setdefault((p["node"], kind(p)), [])
         group.append(dict(at=p["at"][used], normal=unit(p["normal"][used]), uv=p["uv"][used], color=p["color"][used], finish=p["finish"][used],
                           ao=ao, sun=sun, index=idx.reshape(-1, 3), shift=np.array(p.get("shift", [1, 1, 0, 0]))))

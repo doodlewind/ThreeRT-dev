@@ -5,6 +5,19 @@ import {pathToFileURL} from 'node:url'
 import {Areas,swizzle} from '../../../ps3/tools/areas.mjs'
 import {LIT} from './mesh.mjs'
 import {bc1} from './bc1.mjs'
+import {createRequire} from 'node:module'
+const {MeshoptSimplifier:S,MeshoptEncoder:E}=createRequire(path.resolve(process.env.LONGWAY)+'/package.json')('meshoptimizer')
+await Promise.all([S.ready,E.ready])
+// It is flat, and around rocks as fine as its waves were: as many triangles as its picture and the shore need. Metres.
+const WIDE=[24,71,405,3100],ERROR=[.12,.3,.8,4]
+function simpler(p,uv,index,band){
+  const where=new Float32Array(uv.length);for(let k=0;k<uv.length;k+=2){where[k]=uv[k]*WIDE[band];where[k+1]=uv[k+1]*102}
+  const w=.5/S.getScale(p,3),[less]=S.simplifyWithAttributes(index,p,3,where,2,[w,w],null,0,ERROR[band],['ErrorAbsolute'])
+  const [remap,used]=E.reorderMesh(less,true,true),place=new Float32Array(used*3),to=new Float32Array(used*2)
+  for(let i=0;i<p.length/3;i++){const j=remap[i];if(j<used){place.set(p.subarray(3*i,3*i+3),3*j);to.set(uv.subarray(2*i,2*i+2),2*j)}}
+  return [place,to,less]
+}
+let before=0,after=0
 const [game,baked,out,from='0',to='360']=process.argv.slice(2)
 const {route,TILE}=await import(pathToFileURL(path.resolve(game,'src/route.js')))
 const file=new Areas(out+'/areas6.pak',360),water=file.material('water','water',file.layout(...LIT),['two_sided'])
@@ -34,7 +47,9 @@ for(let i=+from;i<+to;i++){
   let at=0
   const take=(n,T)=>{const v=T?new T(b.buffer.slice(b.byteOffset+at,b.byteOffset+at+n)):b.subarray(at,at+n);at+=n;return v}
   for(const l of list){
-    const texels=take(l.bytes),weight=take(l.weight),p=take(l.place,Float32Array),uv=take(l.uv,Float32Array),index=take(l.index,Uint32Array)
+    const texels=take(l.bytes),weight=take(l.weight),all=[take(l.place,Float32Array),take(l.uv,Float32Array),take(l.index,Uint32Array)]
+    const [p,uv,index]=simpler(...all,l.band)
+    before+=all[2].length/3;after+=index.length/3
     const mirror=[]
     let w=l.w,h=l.h,m=Float32Array.from(weight,v=>v/255),n=0
     for(;n<l.levels.length;n++){
@@ -56,4 +71,4 @@ for(let i=+from;i<+to;i++){
   }
   size+=file.area(i,parts,textures);pieces++
 }
-file.close();console.log(pieces,'pieces of',Math.round(size/pieces/1024),'KiB')
+file.close();console.log(pieces,'pieces of',Math.round(size/pieces/1024),'KiB,',before,'triangles made',after)

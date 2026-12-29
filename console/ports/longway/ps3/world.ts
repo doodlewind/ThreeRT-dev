@@ -127,9 +127,11 @@ export function show(r: { s: number; x: number; h: number; d: number; yaw: numbe
   put(2 * STEP + one % 36, -1, 1, 0, 0, 0)
   put(2 * STEP + (one + 1) % 36, -1, share, 0, 0, share > 0 ? 0 : 1)
   for (let k = 3; k < 24; k++) ground(0, s, here + k, k < 8 ? 1 : 2, 2, x, h)
-  for (let k = 1; k < 7; k++) ground(0, s, here - k, k < 2 ? 0 : k < 4 ? 1 : 2, k < 2 ? 1 : 2, x, h)
-  for (let k = 0; k < 20; k++) ground(3, s, here + k, k < 2 ? 0 : k < 6 ? 1 : 2, k < 2 ? 1 : 2, x, h)
-  for (let k = 1; k < 7; k++) ground(3, s, here - k, k < 2 ? 0 : k < 4 ? 1 : 2, k < 2 ? 1 : 2, x, h)
+  // No camera is more than 10 m behind the car: what it has passed is far soon.
+  const passed = s % 90 < 25 ? 0 : 1
+  for (let k = 1; k < 7; k++) ground(0, s, here - k, k < 2 ? passed : k < 3 ? 1 : 2, k < 2 ? 1 : 2, x, h)
+  for (let k = 0; k < 20; k++) ground(3, s, here + k, k < 2 ? 0 : k < 5 ? 1 : 2, k < 2 ? 1 : 2, x, h)
+  for (let k = 1; k < 7; k++) ground(3, s, here - k, k < 2 ? passed : k < 3 ? 1 : 2, k < 2 ? 1 : 2, x, h)
   for (let k = 0; k < 20; k++) ground(6, s, here + k, 0, -1, x, h)
   for (let k = 1; k < 7; k++) ground(6, s, here - k, 0, -1, x, h)
   ground(4, s, here, 0, -1, x, h)

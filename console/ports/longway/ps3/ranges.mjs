@@ -5,7 +5,7 @@ import {Areas} from '../../../ps3/tools/areas.mjs'
 import {shape,LIT} from './mesh.mjs'
 const [baked,out,from='0',to='324']=process.argv.slice(2)
 const list=JSON.parse(fs.readFileSync(baked+'/ranges/list.json'))
-const PIXEL=.0008,LEVELS=4,ROWS=324
+const PIXEL=.0008,LEVELS=4,ROWS=324,LENGTH=32400
 const file=new Areas(out+'/areas1.pak',list.length*LEVELS)
 const ground=file.material('ground','ground',file.layout(...LIT))
 const rows=Array.from({length:ROWS},()=>[]),used=new Set()
@@ -16,13 +16,18 @@ list.forEach((r,i)=>{
   if(!m){missing++;return}
   for(const [row,d] of r.seen){
     if(row<from||row>=to)continue
-    const level=Math.max(0,Math.min(LEVELS-1,m.levels.length-1,Math.floor(Math.log2(Math.max(d,1)*PIXEL/m.texel)+.3)))
-    rows[row].push([d,i*LEVELS+level]);used.add(i*LEVELS+level)
+    // What is behind the car one sees in the mirrors, or with the head turned: one level less.
+    let ahead=-r.box[2]-(row+.5)*LENGTH/ROWS;ahead-=LENGTH*Math.round(ahead/LENGTH)
+    const behind=ahead+r.box[6]<-60?1:0
+    const level=Math.max(0,Math.min(LEVELS-1,m.levels.length-1,Math.floor(Math.log2(Math.max(d,1)*PIXEL/m.texel)+.45)+behind))
+    rows[row].push([d,i*LEVELS+level])
   }
 })
+// In the file as one drives past them, so that the disk has little to seek.
+for(const r of rows)for(const [,u] of r)used.add(u)
 let bytes=0,triangles=[0,0,0,0],n=[0,0,0,0]
 const cost=new Map()
-for(const u of [...used].sort((a,b)=>a-b)){
+for(const u of used){
   const i=u>>2,level=u&3,m=info[i],b=fs.readFileSync(m.f+'.bin'),box=list[i].box
   const view=([at,n],T)=>new T(b.buffer.slice(b.byteOffset+at,b.byteOffset+at+n))
   const at=view(m.place,Float32Array)

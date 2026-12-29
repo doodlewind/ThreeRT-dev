@@ -156,48 +156,82 @@ static void give_up(int i) {
   h->head = NULL;
   h->state = EMPTY;
 }
-// The first gap that is wide enough, and which place in the order it has.
-static bool gap(u32 bytes, u32 *at, int *place) {
-  u32 from = 0;
+// The stretch that is being cleared for a piece no gap was wide enough for.
+static struct { int area; u32 at, bytes; } plan = { -1, 0, 0 };
+#define LARGE (1u << 20)
+static u32 end_of(const held *h) { return h->at + h->bytes; }
+static bool gone(const held *h) { return h->state == HERE && gpu.frame - h->used > GPU_SLOTS + 1; }
+// The narrowest gap that is wide enough, and which place in the order it has. Large ones stand at the low end, so
+// that small ones do not cut up the room.
+static bool gap(int area, u32 bytes, u32 *at, int *place) {
+  u32 best = ~0u;
   for (int k = 0; k <= held_count; k++) {
-    u32 to = k < held_count ? all[order[k]].at : room_bytes;
-    if (to - from >= bytes) { *at = from; *place = k; return true; }
-    if (k < held_count) from = all[order[k]].at + all[order[k]].bytes;
+    u32 from = k ? end_of(&all[order[k - 1]]) : 0, to = k < held_count ? all[order[k]].at : room_bytes;
+    if (plan.area >= 0 && plan.area != area && from < plan.at + plan.bytes && to > plan.at) {
+      // The wider side of what is left beside the stretch.
+      u32 low = plan.at > from ? plan.at - from : 0, high = to > plan.at + plan.bytes ? to - plan.at - plan.bytes : 0;
+      if (low >= high) to = from + low; else from = to - high;
+    }
+    if (to - from < bytes || to - from >= best) continue;
+    best = to - from;
+    *at = bytes >= LARGE ? from : to - bytes;
+    *place = k;
   }
-  return false;
+  return best != ~0u;
 }
-// Whether `area` is here or on its way now.
-static bool hold(int area, int rank) {
+// Finds the stretch whose pieces are worth the least, and lets go of those.
+static bool clear_for(int area, u32 bytes, int rank) {
+  float least = 1e30f;
+  int first = -1, count = 0;
+  for (int k = 0; k <= held_count; k++) {
+    u32 from = k ? end_of(&all[order[k - 1]]) : 0;
+    float cost = 0;
+    int j = k;
+    for (; j < held_count && all[order[j]].at - from < bytes; j++) {
+      const held *h = &all[order[j]];
+      if (h->state != HERE) break;
+      bool idle = gpu.frame - h->used > 2 || h->dropped;
+      if (!idle && h->rank <= rank + 8) break;
+      // Those nobody wants cost next to nothing, the longer ago the less.
+      cost += idle ? (float)h->bytes / (float)(gpu.frame - h->used + 64) : (float)h->bytes * (1 + 400.0f / (float)(h->rank + 1));
+    }
+    if (j < held_count ? all[order[j]].at - from < bytes : room_bytes - from < bytes) continue;
+    if (cost < least) { least = cost; first = k; count = j - k; }
+  }
+  if (first < 0) return false;
+  plan.area = area;
+  plan.at = first ? end_of(&all[order[first - 1]]) : 0;
+  plan.bytes = bytes;
+  for (int k = 0; k < count; k++) all[order[first + k]].dropped = true;
+  return true;
+}
+// Once no picture has them any more. Those of a plan that was given up go too: they are not drawn, and would never come back.
+static void clear_step(void) {
+  for (int k = 0; k < held_count;) {
+    if (all[order[k]].dropped && gone(&all[order[k]])) give_up(order[k]);
+    else k++;
+  }
+}
+// Whether `area` is on its way now, will be, or finds no room.
+enum { NEVER, LATER, NOW };
+static int hold(int area, int rank) {
   const areas_entry *e = entry(area);
   u32 bytes = (e->video + 4095) & ~4095u, at;
   int place;
-  if (held_count == AREAS_MOST_HELD || bytes > room_bytes) return false;
-  while (!gap(bytes, &at, &place)) {
-    // The one nobody has asked for the longest goes, once the RSX is done with it.
+  if (bytes > room_bytes) return NEVER;
+  if (held_count == AREAS_MOST_HELD) {
     int oldest = -1;
-    for (int k = 0; k < held_count; k++) {
-      const held *h = &all[order[k]];
-      if (h->state == HERE && gpu.frame - h->used > GPU_SLOTS + 1 && (oldest < 0 || h->used < all[oldest].used)) oldest = order[k];
-    }
-    if (oldest < 0) {
-      // All of it is wanted, and more than there is room for: the last of them gives way, when no picture has it any more.
-      held *last = NULL;
-      u32 leaving = 0;
-      for (int k = 0; k < held_count; k++) {
-        held *h = &all[order[k]];
-        if (h->dropped) leaving += h->bytes;
-        else if (h->state == HERE && h->rank > rank + 8 && (!last || h->rank > last->rank)) last = h;
-      }
-      if (last && leaving < bytes * 2) last->dropped = true;
-      return false;
-    }
+    for (int k = 0; k < held_count; k++) if (gone(&all[order[k]]) && (oldest < 0 || all[order[k]].used < all[oldest].used)) oldest = order[k];
+    if (oldest < 0) return NEVER;
     give_up(oldest);
   }
+  if (!gap(area, bytes, &at, &place)) return plan.area >= 0 || clear_for(area, bytes, rank) ? LATER : NEVER;
+  if (plan.area == area) plan.area = -1;
   int i = 0;
   while (all[i].state != EMPTY) i++;
   held *h = &all[i];
   *h = (held){ .area = area, .state = COMING, .at = at, .bytes = bytes, .used = gpu.frame, .rank = rank, .head = memalign(128, e->head + 128) };
-  if (!h->head) { h->state = EMPTY; return false; }
+  if (!h->head) { h->state = EMPTY; return NEVER; }
   h->parts = (const areas_part *)h->head;
   h->textures = (const areas_texture *)(h->head + e->parts * sizeof(areas_part));
   memmove(&order[place + 1], &order[place], (size_t)(held_count - place) * sizeof *order);
@@ -208,22 +242,27 @@ static bool hold(int area, int rank) {
   queue[queue_in % QUEUE] = i;
   host_sync();
   queue_in++;
-  return true;
+  return NOW;
 }
 static void bind(int unit, const held *h, const areas_texture *p);
 static held *find_held(float number) {
   int area = (int)number;
   return known(area) && *where(area) >= 0 ? &all[*where(area)] : NULL;
 }
+// It is wanted in this frame, as the number `rank` of all.
+static void keep(held *h, int rank) {
+  if (!h || h->dropped) return;
+  if (h->used != gpu.frame || rank < h->rank) h->rank = rank;
+  h->used = gpu.frame;
+}
 void areas_step(void) {
   if (!room) return;
   if (failed) { host_log("areas: a piece could not be read"); failed = false; }
   for (int i = 0; i < wanted_count; i++) {
     held *h = find_held(wanted[i].area);
-    if (h && !h->dropped) { h->used = gpu.frame; h->rank = i; }
+    keep(h, i);
     if (h && h->state == HERE && !h->dropped) continue;
-    h = find_held(wanted[i].instead);
-    if (h && !h->dropped) { h->used = gpu.frame; h->rank = i; }
+    keep(find_held(wanted[i].instead), i);
   }
   static struct { int area; const held *from; } units[16];
   for (int i = 0; i < wanted_count; i++) {
@@ -235,13 +274,18 @@ void areas_step(void) {
     if (units[unit].from) { ((held *)units[unit].from)->used = gpu.frame; bind(unit, units[unit].from, units[unit].from->textures); }
   }
   areas_missing = 0;
+  clear_step();
+  bool planned = false;
   for (int i = 0; i < wanted_count; i++) {
     int area = (int)wanted[i].area;
-    if (!known(area) || !entry(area)->head || *where(area) >= 0) continue;
-    // What is after the first that finds no room may never come: nobody should wait for it.
-    if (queue_in - queue_out < QUEUE - 1 && !hold(area, i)) break;
-    areas_missing++;
+    if (!known(area) || !entry(area)->head) continue;
+    planned |= area == plan.area;
+    if (*where(area) >= 0) continue;
+    // One that finds no room is not missing: nobody should wait for it.
+    if (queue_in - queue_out >= QUEUE - 1 || hold(area, i) != NEVER) areas_missing++;
   }
+  // The car has gone on, and nobody wants that one any more.
+  if (!planned && plan.area >= 0) plan.area = -1;
 }
 
 static const held *ready(float area) {

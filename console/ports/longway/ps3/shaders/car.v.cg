@@ -24,7 +24,8 @@ void main(float4 at : ATTR0, float3 n : ATTR2, float4 color : ATTR3, float4 more
   light = lerp(inside, light, more.y) + p_beam.rgb * (max(dot(m, p_sun.xyz), 0) * sun);
   diffuse = float4(albedo * light * (1 - more.x) * p_look.x, sun);
   normal = float4(m, color.a);
-  eye = float4(e_eye.xyz - p, more.y * more.y * p_look.x);
+  // Paint in a corner mirrors the corner; on bare metal that would look like a hole.
+  eye = float4(e_eye.xyz - p, more.y * lerp(more.y, 1, more.x) * p_look.x);
   mirror = float4(lerp(float3(0.04, 0.04, 0.04), albedo, more.x), more.z);
   st = uv * (1.0 / 4096);
 }
