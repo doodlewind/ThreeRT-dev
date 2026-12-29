@@ -25,6 +25,7 @@ typedef struct seen { u32 key; u16 part, held, want; } seen;
 
 u32 areas_drawn, areas_triangles, areas_missing;
 static u32 by_file[AREAS_FILES];                // triangles, last frame
+static u32 lost;                               // pieces that were alone, and had to go
 static u32 holes;                              // where not even the last resort was there, over all frames
 typedef struct source {
   s32 file;
@@ -165,16 +166,26 @@ static struct { int area; u32 at, bytes; } plan = { -1, 0, 0 };
 #define FP_DISCARDS 0x80u
 static u32 end_of(const held *h) { return h->at + h->bytes; }
 static bool gone(const held *h) { return h->state == HERE && gpu.frame - h->used > GPU_SLOTS + 1; }
+// What stands in last is small, many, and stays: strewn over the room it would leave no stretch for a large one. It has
+// the high end for itself, from the moment one is asked for.
+#define SHELF (16u << 20)
+static u32 shelf;
+static bool shelved;                         // the one a place is looked for now
+static u32 lowest(void) { return shelved ? room_bytes - shelf : 0; }
+static u32 highest(void) { return shelved ? room_bytes : room_bytes - shelf; }
 // The narrowest gap that is wide enough, and which place in the order it has. Large ones stand at the low end, so
 // that small ones do not cut up the room.
 static bool gap(int area, u32 bytes, u32 *at, int *place) {
   u32 best = ~0u;
   for (int k = 0; k <= held_count; k++) {
     u32 from = k ? end_of(&all[order[k - 1]]) : 0, to = k < held_count ? all[order[k]].at : room_bytes;
+    if (from < lowest()) from = lowest();
+    if (to > highest()) to = highest();
+    if (to <= from) continue;
     if (plan.area >= 0 && plan.area != area && from < plan.at + plan.bytes && to > plan.at) {
       // The wider side of what is left beside the stretch.
       u32 low = plan.at > from ? plan.at - from : 0, high = to > plan.at + plan.bytes ? to - plan.at - plan.bytes : 0;
-      if (low >= high) to = from + low; else from = to - high;
+      if (low >= high) to = from + low; else from = to - high;  // may be nothing
     }
     if (to - from < bytes || to - from >= best) continue;
     best = to - from;
@@ -190,27 +201,33 @@ static int clear_for(int area, u32 bytes, int rank) {
   int first = -1, count = 0;
   for (int k = 0; k <= held_count; k++) {
     u32 from = k ? end_of(&all[order[k - 1]]) : 0;
+    if (from < lowest()) from = lowest();
+    if (from + bytes > highest()) break;
+    if (k < held_count && end_of(&all[order[k]]) <= from) continue;
     float cost = 0;
     int j = k;
-    for (; j < held_count && all[order[j]].at - from < bytes && cost < least; j++) {
+    for (; j < held_count && all[order[j]].at < from + bytes && cost < least; j++) {
       const held *h = &all[order[j]];
       if (h->state != HERE) break;
       bool idle = gpu.frame - h->used > 2 || h->dropped;
       if (!idle && h->rank <= rank + 8) break;
       // Those nobody wants cost next to nothing, the longer ago the less.
-      cost += idle ? (float)h->bytes / (float)(gpu.frame - h->used + 64) : (float)h->bytes * (1 + 400.0f / (float)(h->rank + 1)) * (h->alone ? 30 : 1);
+      // A hole costs more than any size: what is alone is often small.
+      cost += idle ? (float)h->bytes / (float)(gpu.frame - h->used + 64) : (float)h->bytes * (1 + 400.0f / (float)(h->rank + 1)) + (h->alone ? 1e9f : 0);
     }
-    if (j < held_count ? all[order[j]].at - from < bytes : room_bytes - from < bytes) continue;
+    if (j < held_count && all[order[j]].at < from + bytes) continue;
     if (cost < least) { least = cost; first = k; count = j - k; }
   }
   if (first < 0) return NEVER;
   plan.area = area;
   plan.at = first ? end_of(&all[order[first - 1]]) : 0;
+  if (plan.at < lowest()) plan.at = lowest();
   plan.bytes = bytes;
   // Those no picture has any more go at once, which is all of them most of the time.
   int left = 0;
   for (int k = count - 1; k >= 0; k--) {
     int i = order[first + k];
+    lost += all[i].alone && gpu.frame - all[i].used <= 2;
     all[i].dropped = true;
     if (gone(&all[i])) give_up(i); else left++;
   }
@@ -311,6 +328,8 @@ void areas_step(void) {
     if (!known(area) || !entry(area)->head) continue;
     planned |= area == plan.area;
     if (*where(area) >= 0) continue;
+    shelved = (int)wanted[i].last - 1 == area;
+    if (shelved && room_bytes > 4 * SHELF) shelf = SHELF;
     // One that finds no room is not missing: nobody should wait for it.
     if (queue_in - queue_out >= QUEUE - 1 || hold(area, i) != NEVER) areas_missing += wanted[i].hidden <= 0;
   }
@@ -442,8 +461,8 @@ void areas_draw(bool blended) {
 }
 int areas_status(char *to, size_t bytes) {
   const u32 *n = by_file;
-  return snprintf(to, bytes, "{\"held\":%d,\"missing\":%u,\"used\":%u,\"room\":%u,\"draws\":%u,\"triangles\":%u,\"fetch\":%.0f,\"read\":%.0f,\"holes\":%u,"
+  return snprintf(to, bytes, "{\"held\":%d,\"missing\":%u,\"used\":%u,\"room\":%u,\"draws\":%u,\"triangles\":%u,\"fetch\":%.0f,\"read\":%.0f,\"holes\":%u,\"lost\":%u,\"wanted\":%d,"
                   "\"files\":[%u,%u,%u,%u,%u,%u,%u,%u]}",
-                  held_count, areas_missing, room_used >> 20, room_bytes >> 20, areas_drawn, areas_triangles, (double)fetch_ms, (double)fetch_mib, holes,
+                  held_count, areas_missing, room_used >> 20, room_bytes >> 20, areas_drawn, areas_triangles, (double)fetch_ms, (double)fetch_mib, holes, lost, wanted_count,
                   n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7]);
 }

@@ -8,10 +8,10 @@
 
 | | |
 | --- | --- |
-| Seen on a real PS3 | Tasman Valley from the chase camera and the driver's seat, with gauges and both mirrors. From the chase camera also single places at the lake (6970 m), in the first tunnel (12160 m), in the snow of the pass, in the forest (16900 m) and on the coast at dusk (23300 m) |
-| Its time | 30 frames a second held at all of them: the picture gets smaller instead. Valley, tunnel and pass at 1440 by 808; cabin 1184 by 664; forest 1104 by 624; coast 960 by 544; lake 864 by 488, with 0.8 million triangles in view. Single frames are later: the longest there took 35 to 39 ms. The game's own code takes 2 to 5 ms on the PPU |
-| Known to be wrong | Tufts of grass near the car are solid shapes. The walls of the tunnels are blurred |
-| Not done yet | **Nobody has driven the 32 km in one go**: only parts of the road have been on the console so far. Sound plays and has not been compared. The other car and the sheep have not been seen there
+| Seen on a real PS3 | The whole lap of 32 km in one go from the chase camera, the end of it, and the beginning of the next. The driver's seat with gauges and both mirrors, the camera on the nose, the one beside the road, the one from the front and the one in the air. The sheep, and the car that comes the other way |
+| Its time | @@LAP@@ |
+| Known to be wrong | Pines are coarser and brighter than the game's. Rails in the evening are less golden. The cabin is darker. The waterfalls and their spray stand still. Rarely a far mountain is missing for a moment |
+| Not done yet | Sound plays and has not been compared. The six cameras have been seen at one place each, not for a lap |
 
 [Longway](https://github.com/handcraftedsoft/longway) is a drive of 32 km through New Zealand's Southern Alps in a 1969 Targa,
 for Three.js on WebGPU. It knows nothing of this directory. This port follows it at `a0c2bad`. **The game has no licence: what
@@ -23,10 +23,11 @@ they are. A port has a table of its buttons (`ps3/app.ts`) and draws the state.
 
 What is left out:
 
-- Every lap is the first: later ones have another line, other plants and other stones in the game.
+- Every lap is the first: later ones have another line, other plants and other stones in the game. At the end of the road the
+  car's place is set back by its length.
 - The roof stays closed, and with it the bird that comes to an open car. One colour. The arcade mode of the last radio station.
 - The opening film, menus and settings; notices are a line of text.
-- Depth of field, motion blur and temporal antialiasing. Clouds, their shadows, foam and the falls stand still.
+- Depth of field and temporal antialiasing. Motion blur is there for what stands still, by its distance, and not for the car. Clouds, their shadows, foam and the falls stand still.
 - Lakes mirror what is around the car, not a picture of their own. No water in the river beds that are not lakes.
 
 ## How it works
