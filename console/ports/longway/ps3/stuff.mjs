@@ -14,7 +14,7 @@ const wanted=(p,k)=>k>1||fine.some(([a,b])=>p>=a&&p<a+(b-a)*(k+1))
 const atlas=JSON.parse(fs.readFileSync(baked+'/stuff/atlas.json')),looks=JSON.parse(fs.readFileSync(baked+'/stuff/cards.json')).looks
 const stuff=new Areas(out+'/areas3.pak',1080),grass=new Areas(out+'/areas4.pak',360)
 const MESH=[16,[[0,0,4,'s16'],[3,8,4,'u8n'],[8,12,2,'s16']]],CARD=[24,[[0,0,4,'s16'],[1,8,4,'s16'],[3,16,4,'u8n'],[8,20,2,'s16']]]
-const LIGHT=2
+const LIGHT=2,ROCK=1/64
 const mesh=stuff.layout(...MESH)
 const turned=stuff.layout(...CARD)
 // For the first two levels, and for the farthest.
@@ -34,27 +34,36 @@ function split(o,centre,kind,level){
     if(!groups.has(key))groups.set(key,[])
     groups.get(key).push(o.index[i],o.index[i+1],o.index[i+2])
   }
+  // A rock's picture lies on the side that a triangle faces, so that no triangle has it from two sides, smeared.
+  const rock=kind==='solid'||kind==='sheet',side=i=>{
+    if(!rock)return 0
+    const [a,b,c]=[0,1,2].map(k=>3*i[k]),P=o.place,u=[0,1,2].map(k=>P[b+k]-P[a+k]),v=[0,1,2].map(k=>P[c+k]-P[a+k])
+    const n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]].map(Math.abs)
+    return n[0]>n[1]&&n[0]>n[2]?0:n[1]>n[2]?1:2
+  }
   const parts=[]
   for(const [key,all] of groups)for(let first=0;first<all.length;){
     const unit=key<12?1/512:1/32,at=new Map(),index=[],low=[1e9,1e9,1e9],high=[-1e9,-1e9,-1e9],rows=[]
     while(first<all.length&&at.size<65000){
+      const f=side([all[first],all[first+1],all[first+2]])
       for(let k=0;k<3;k++){
-        const i=all[first+k]
+        const i=all[first+k]*3+f
         if(!at.has(i)){at.set(i,at.size);rows.push(i)}
         index.push(at.get(i))
       }
       first+=3
     }
     const order=Uint32Array.from(index),[remap,used]=E.reorderMesh(order,true,true),b=Buffer.alloc(used*16)
-    rows.forEach((i,j)=>{
-      const q=remap[j]*16
+    rows.forEach((row,j)=>{
+      const q=remap[j]*16,i=Math.floor(row/3),f=row%3,p=o.place.subarray(3*i,3*i+3)
+      const uv=rock?[[p[2]-centre[2],p[1]-centre[1]],[p[0]-centre[0],p[2]-centre[2]],[p[0]-centre[0],p[1]-centre[1]]][f]:o.uv.subarray(2*i,2*i+2)
       for(let k=0;k<3;k++){const v=o.place[3*i+k]-centre[k];b.writeInt16BE(s16(v/unit),q+2*k);low[k]=Math.min(low[k],v+centre[k]);high[k]=Math.max(high[k],v+centre[k])}
       for(let k=0;k<3;k++)b[q+8+k]=paint(o.light[3*i+k],LIGHT)
       b[q+11]=255
-      const step=kind==='scrub'||kind==='sprays'?4096:1024
-      b.writeInt16BE(s16(o.uv[2*i]*step),q+12);b.writeInt16BE(s16(o.uv[2*i+1]*step),q+14)
+      const step=rock?1/ROCK:4096
+      b.writeInt16BE(s16(uv[0]*step),q+12);b.writeInt16BE(s16(uv[1]*step),q+14)
     })
-    parts.push({origin:centre,unit,low,high,vertices:b,index:order,material:MATERIAL[level>>1][kind],value:kind==='solid'||kind==='sheet'?[LIGHT,1/1024]:[LIGHT*atlas[kind],1/4096]})
+    parts.push({origin:centre,unit,low,high,vertices:b,index:order,material:MATERIAL[level>>1][kind],value:rock?[LIGHT,ROCK]:[LIGHT*atlas[kind],1/4096]})
   }
   return parts
 }

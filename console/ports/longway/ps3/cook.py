@@ -201,7 +201,8 @@ def main():
         logs = np.log(np.clip(tint(value), 0.02, None)) + np.log(np.clip(1 + n @ np.array(light, "f4"), 0.2, None))
         k = np.hypot(np.fft.fftfreq(size)[:, None], np.fft.fftfreq(size)[None]) * size
         logs = np.fft.ifft2(np.fft.fft2(logs) * (1 - np.exp(-((k / 4) ** 2)))).real
-        return np.exp(np.clip(logs, -1.6, 0.9))
+        v = np.exp(np.clip(logs, -1.6, 0.9))
+        return v / v.mean()
     cracks = rock("splits", "splits", lambda v: np.clip(1 + 2.156 * (v[..., 0] - 0.496), 0.236, 1.837), [1, 2], (0.9, 1.3))
     shale = rock("shale", "shale-n", lambda v: (v ** 2.2) @ np.array([0.25, 0.6, 0.15], "f4"), [0, 1], (0.7, 1.1))
     levels, grain = [], np.random.default_rng(1).triangular(0, 0.5, 1, (size, size))

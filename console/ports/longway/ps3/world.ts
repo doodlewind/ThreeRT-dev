@@ -143,6 +143,10 @@ export function show(r: { s: number; x: number; h: number; d: number; yaw: numbe
   // No camera is more than 10 m behind the car: what it has passed is far soon.
   const passed = s % 90 < 25 ? 0 : 1
   for (let k = 1; k < 7; k++) ground(0, s, here - k, k < 2 ? passed : k < 3 ? 1 : 2, k < 2 ? 1 : 2, x, h)
+  for (let i = 0; i < built.length; i++) {
+    const site = built[i]!, away = d - site[0]! - LENGTH * Math.round((d - site[0]!) / LENGTH)
+    if (Math.abs(away) < 1700) put(7 * STEP + i, -1, site[1]! - x, site[2]! - h, away, 0)
+  }
   // Where a mountain or a lake is missing one sees the sky; the rest has something coarser instead.
   const row = Math.floor(d / 100) % rows
   if (row !== seenRow) {
@@ -157,10 +161,6 @@ export function show(r: { s: number; x: number; h: number; d: number; yaw: numbe
   for (let i = table[2 + next]!; i < table[3 + next]!; i++) if (level[entries[i]! >> 2]! < 0) mountain(entries[i]!, 1, d, x, h)
   for (let k = 0; k < 20; k++) ground(6, s, here + k, 0, -1, x, h)
   for (let k = 1; k < 7; k++) ground(6, s, here - k, 0, -1, x, h)
-  for (let i = 0; i < built.length; i++) {
-    const site = built[i]!, away = d - site[0]! - LENGTH * Math.round((d - site[0]!) / LENGTH)
-    if (Math.abs(away) < 1700) put(7 * STEP + i, -1, site[1]! - x, site[2]! - h, away, 0)
-  }
   for (let k = 0; k < 20; k++) ground(3, s, here + k, k < 2 ? 0 : k < 5 ? 1 : 2, k < 2 ? 1 : 2, x, h)
   for (let k = 1; k < 7; k++) ground(3, s, here - k, k < 2 ? passed : k < 3 ? 1 : 2, k < 2 ? 1 : 2, x, h)
   ground(4, s, here, 0, -1, x, h)
