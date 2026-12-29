@@ -5,7 +5,7 @@ import * as T from "three/webgpu";
 import { attribute, context, instanceIndex, lights, positionLocal, storage, texture, uv, vec3 } from "three/tsl";
 import { createHybridPass, type HybridOptions } from "../src/hybrid.ts";
 import { Shader } from "../src/hybrid/graph/shader.ts";
-import { worldBytes } from "../src/hybrid/lighting/world-probes.ts";
+import { worldBytes } from "../src/hybrid/passes/indirect/world-probes.ts";
 import { shadersOf } from "./view-program.ts";
 
 // Exercise the real preview and draw gathers, stopping at the first

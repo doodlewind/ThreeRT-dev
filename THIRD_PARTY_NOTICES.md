@@ -139,7 +139,7 @@ have it, with Benjamin Wrensch's polynomial; the Khronos PBR Neutral tone mapper
 
     The MIT License. Copyright (c) 2010-2026 three.js authors. https://github.com/mrdoob/three.js
 
-## Upscaler of the hybrid renderer (`packages/three/src/hybrid/upscaling/superres.ts`)
+## Upscaler of the hybrid renderer (`packages/three/src/hybrid/passes/upscale/superres.ts`)
 
 ### AMD FidelityFX Super Resolution 3.1.6
 

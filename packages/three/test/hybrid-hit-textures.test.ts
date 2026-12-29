@@ -3,8 +3,8 @@ import test from "node:test";
 import * as T from "three/webgpu";
 import * as TSL from "three/tsl";
 import { compileNodeMaterial } from "../src/tsl.ts";
-import { fieldsWGSL } from "../src/hybrid/scene/fields.ts";
-import { HitTextures } from "../src/hybrid/scene/surface.ts";
+import { fieldsWGSL } from "../src/hybrid/tables/materials/fields.ts";
+import { HitTextures } from "../src/hybrid/tables/textures/surface.ts";
 
 // (The types of three.js know neither layers nor the comparison of a depth.)
 const { int, ivec2, ivec3, storageTexture, texture, texture3D, textureLoad, textureSize, uv, uvec2, vec3 } = TSL as any;

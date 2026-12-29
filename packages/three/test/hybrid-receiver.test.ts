@@ -1,14 +1,14 @@
-import { displaySurface, fitsSurface, normalTarget, surfaceLayout } from "../src/hybrid/view/gbuffer.ts";
+import { displaySurface, fitsSurface, normalTarget, surfaceLayout } from "../src/hybrid/passes/surfaces/gbuffer.ts";
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import * as T from "three/webgpu";
 import { context, Fn, time, uniform, vec3, vec4, viewportTexture } from "three/tsl";
-import { NormalMaterials, paneMRT } from "../src/hybrid/raster/prepass.ts";
-import { HitTextures } from "../src/hybrid/scene/surface.ts";
-import { ownsEnvironment, reflectionInput, lightUse, packReceiver, receiverRoughness, skyRatio, tracedSky, usesLight, zeroReflection } from "../src/hybrid/view/receiver.ts";
-import { knownReach } from "../src/hybrid/lights/lights.ts";
+import { NormalMaterials, paneMRT } from "../src/hybrid/passes/surfaces/prepass.ts";
+import { HitTextures } from "../src/hybrid/tables/textures/surface.ts";
+import { ownsEnvironment, reflectionInput, lightUse, packReceiver, receiverRoughness, skyRatio, tracedSky, usesLight, zeroReflection } from "../src/hybrid/shared/receiver.ts";
+import { knownReach } from "../src/hybrid/tables/lights/lights.ts";
 import { rayTracingOptions } from "../src/hybrid/settings/options.ts";
-import { MotionTable } from "../src/hybrid/view/motion.ts";
+import { MotionTable } from "../src/hybrid/tables/motion.ts";
 
 test("each material says what it does with the visibility of a light", () => {
   const object = new T.Mesh(), { front, both, raw } = lightUse;

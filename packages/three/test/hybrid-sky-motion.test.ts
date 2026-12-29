@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
 import { vec4 } from "three/tsl";
-import { skyTurns } from "../src/hybrid/lighting/sky-motion.ts";
-import { TemporalFilter } from "../src/hybrid/lighting/temporal.ts";
-import { ViewParams } from "../src/hybrid/view/view.ts";
+import { skyTurns } from "../src/hybrid/passes/history/sky-motion.ts";
+import { TemporalFilter } from "../src/hybrid/passes/history/temporal.ts";
+import { ViewParams } from "../src/hybrid/shared/view.ts";
 import { signalsOf } from "./view-program.ts";
 
 function view() {

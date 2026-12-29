@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
 import { lights } from "three/tsl";
-import { LightLists } from "../src/hybrid/lights/light-lists.ts";
-import { LightWriter } from "../src/hybrid/lights/lights.ts";
-import { TemporalFilter } from "../src/hybrid/lighting/temporal.ts";
-import type { SignalPlan } from "../src/hybrid/view/signals.ts";
-import { ViewParams } from "../src/hybrid/view/view.ts";
+import { LightLists } from "../src/hybrid/tables/lights/light-lists.ts";
+import { LightWriter } from "../src/hybrid/tables/lights/lights.ts";
+import { TemporalFilter } from "../src/hybrid/passes/history/temporal.ts";
+import type { SignalPlan } from "../src/hybrid/shared/signals.ts";
+import { ViewParams } from "../src/hybrid/shared/view.ts";
 import { signalsOf } from "./view-program.ts";
 
 test("a light that changes takes no history from the others", () => {

@@ -65,7 +65,7 @@ impl Placed {
     }
 
     /// Adds the places where the copies of a batch that move are and were to those near which the light of earlier frames
-    /// counts for little: `MotionRegions` in packages/three/src/hybrid/view/motion.ts, for all of them at once. `balls` has
+    /// counts for little: `MotionRegions` in packages/three/src/hybrid/tables/motion.ts, for all of them at once. `balls` has
     /// the one around the shape, or one for each copy. False: there is no room for all.
     pub fn regions(&self, batch: usize, balls: &[[f32; 4]], regions: &mut Vec<Ball>, most: usize) -> bool {
         let Parent { now: parent, back } = self.parents[batch];

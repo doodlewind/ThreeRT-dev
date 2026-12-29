@@ -4,9 +4,9 @@ import test from "node:test";
 import * as T from "three/webgpu";
 import { uv, vec3 } from "three/tsl";
 import { Kernels, Shader } from "../src/hybrid/graph/shader.ts";
-import { SurfacePrograms } from "../src/hybrid/materials/programs.ts";
-import { BounceMaterials } from "../src/hybrid/tracing/bounce.ts";
-import { ViewParams } from "../src/hybrid/view/view.ts";
+import { SurfacePrograms } from "../src/hybrid/tables/materials/programs.ts";
+import { BounceMaterials } from "../src/hybrid/tables/bounce.ts";
+import { ViewParams } from "../src/hybrid/shared/view.ts";
 import { compileNodeMaterial } from "../src/tsl.ts";
 
 const basic = new T.MeshBasicNodeMaterial();

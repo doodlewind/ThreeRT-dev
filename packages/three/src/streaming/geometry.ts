@@ -1,7 +1,7 @@
 // A mesh for rays whose triangles never were in a JavaScript array.
 import * as THREE from "three/webgpu";
 
-/** Hit records (hybrid/scene/normals.ts and surface.ts) in a buffer that they are to be copied from: where those of the
+/** Hit records (hybrid/tables/normals.ts and surface.ts) in a buffer that they are to be copied from: where those of the
  *  corner normals and those of colour and uv begin, in bytes. */
 export type StreamedRecords = { buffer: GPUBuffer; normals: number; corners: number };
 

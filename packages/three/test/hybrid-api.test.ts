@@ -5,11 +5,11 @@ import { context, Discard, float, Fn, lights, mrt, normalView, output, pass, pos
   screenUV, texture, uniform, uv, vec2, vec3, vec4, wgsl, wgslFn } from "three/tsl";
 import { compileHybridView, enableHybridRayTracing, HybridRenderer, HybridViews } from "@threert/three/hybrid";
 import { hasBeautyOutput, isRayTracingView } from "../src/hybrid/views.ts";
-import { VisibilityPipelines } from "../src/hybrid/pipelines.ts";
-import type { Entry } from "../src/hybrid/view/program.ts";
-import { LightLists } from "../src/hybrid/lights/light-lists.ts";
+import { VisibilityPipelines } from "../src/hybrid/passes/pipelines.ts";
+import type { Entry } from "../src/hybrid/shared/program.ts";
+import { LightLists } from "../src/hybrid/tables/lights/light-lists.ts";
 import { materialIssue, rayCutout, cutout } from "../src/hybrid/scene/sections.ts";
-import { HitTextures } from "../src/hybrid/scene/surface.ts";
+import { HitTextures } from "../src/hybrid/tables/textures/surface.ts";
 import { compileNodeMaterial } from "../src/tsl.ts";
 
 test("preparing a named MRT beauty uses the same attachment rule as rendering",async()=>{

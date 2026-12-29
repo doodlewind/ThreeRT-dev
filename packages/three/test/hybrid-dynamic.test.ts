@@ -4,11 +4,11 @@ import * as T from "three/webgpu";
 import { normalLocal, positionGeometry, texture, uniform, uv, vec3, vertexIndex } from "three/tsl";
 import { compileNodeMaterial } from "../src/tsl.ts";
 import { blendLayer, drawSections, geometryIssue, materialIssue, PositionGroups, sectionPacket, type DrawSection } from "../src/hybrid/scene/sections.ts";
-import { DeformationPass, deformationIssue } from "../src/hybrid/scene/deform.ts";
-import { DeformationInputs } from "../src/hybrid/scene/deform-inputs.ts";
+import { DeformationPass, deformationIssue } from "../src/hybrid/passes/prepare/deform.ts";
+import { DeformationInputs } from "../src/hybrid/passes/prepare/deform-inputs.ts";
 import { RayEffects } from "../src/hybrid/scene/effects.ts";
 import { MeshPose, meshPose, poseWords } from "../src/hybrid/scene/pose.ts";
-import { MotionTable } from "../src/hybrid/view/motion.ts";
+import { MotionTable } from "../src/hybrid/tables/motion.ts";
 
 test("instance morphs accept both coordinate modes, colors and one active slot, rejecting malformed streams",()=>{
   const g=new T.PlaneGeometry();

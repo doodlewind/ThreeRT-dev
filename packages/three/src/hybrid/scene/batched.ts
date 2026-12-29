@@ -3,7 +3,7 @@
 // numbers that stay. To them a batch is an InstancedMesh that is never drawn: every object is the copy of its number,
 // one that is hidden or deleted has no size, and each copy has the part of the geometry that is its shape.
 import * as THREE from "three/webgpu";
-import type { OwnShape } from "../view/motion.ts";
+import type { OwnShape } from "../tables/motion.ts";
 import { sectionFlags, type DrawSection } from "./sections.ts";
 
 type Info = { visible: boolean; active: boolean; geometryIndex: number };

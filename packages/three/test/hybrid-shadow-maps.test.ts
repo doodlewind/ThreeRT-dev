@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
 import { context, float, vec3, vec4 } from "three/tsl";
-import { CameraLighting, type CameraLightingFrame, type CameraLightingSetup } from "../src/hybrid/raster/camera-lighting.ts";
-import type { DirectLight } from "../src/hybrid/lights/lights.ts";
-import { shadowLightCapacity } from "../src/hybrid/view/view.ts";
+import { CameraLighting, type CameraLightingFrame, type CameraLightingSetup } from "../src/hybrid/passes/camera/camera-lighting.ts";
+import type { DirectLight } from "../src/hybrid/tables/lights/lights.ts";
+import { shadowLightCapacity } from "../src/hybrid/shared/view.ts";
 import { flow } from "../src/three-compat.ts";
 import { cameraShader } from "./camera-shader.ts";
 

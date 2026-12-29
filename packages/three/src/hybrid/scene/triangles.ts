@@ -1,6 +1,6 @@
 import type { BufferGeometry } from "three/webgpu";
 import { isStreamed } from "../../streaming/geometry.ts";
-import { hitRecords, type HitRecords } from "./records.ts";
+import { hitRecords, type HitRecords } from "../tables/records.ts";
 
 // Hit shaders address 16-byte records. A geometry can appear many times and
 // in a different order each frame. Keep the live blocks in address order.

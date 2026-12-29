@@ -1,4 +1,4 @@
-import type { RayPlan } from "./signals.ts";
+import type { RayPlan } from "../shared/signals.ts";
 
 /** How a frame gets to the display. It is settled before the scene is gathered,
  * and every stage of the frame follows the same one. */

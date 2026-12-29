@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
 import * as TSL from "three/tsl";
-import { BounceMaterials } from "../src/hybrid/tracing/bounce.ts";
+import { BounceMaterials } from "../src/hybrid/tables/bounce.ts";
 import { compileNodeMaterial } from "../src/tsl.ts";
 
 const { attribute, float, Fn, instanceIndex, ivec2, ivec3, modelScale, normalLocal, positionGeometry, positionLocal, spritesheetUV, texture, texture3D, uv,

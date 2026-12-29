@@ -5,11 +5,11 @@ import { batchColor, cubeTexture, float, instanceColor, instanceIndex, positionG
 import { createHybridPass, coverageColors } from "@threert/three/hybrid";
 import { compileNodeMaterial } from "../src/tsl.ts";
 import type { NodeMaterialFrame } from "../src/types.ts";
-import { RayGeometry } from "../src/hybrid/scene/geometry.ts";
+import { RayGeometry } from "../src/hybrid/tables/rays/geometry.ts";
 import { drawSections, geometryIssue, materialIssue, sectionPacket, type DrawSection } from "../src/hybrid/scene/sections.ts";
 import { decalSettings } from "../src/hybrid/scene/decals.ts";
-import { HybridInspector } from "../src/hybrid/materials/diagnostics.ts";
-import { MotionTable } from "../src/hybrid/view/motion.ts";
+import { HybridInspector } from "../src/hybrid/tables/diagnostics.ts";
+import { MotionTable } from "../src/hybrid/tables/motion.ts";
 
 function sections(o: T.Mesh) {
   const out: DrawSection[] = [];

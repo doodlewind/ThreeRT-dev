@@ -1,9 +1,9 @@
 // Read the shortlist back from the device. Repeated fixtures put many of the
 // brightest regions on one compute lane, where a partial reduction drops them.
 import * as T from "three/webgpu";
-import { EmitterFeedback, type EmitterShape } from "../../packages/three/src/hybrid/lights/emitter-feedback.ts";
+import { EmitterFeedback, type EmitterShape } from "../../packages/three/src/hybrid/passes/reflections/emitter-feedback.ts";
 import { RenderGraph } from "../../packages/three/src/hybrid/graph/graph.ts";
-import { ViewParams, emitterCapacity } from "../../packages/three/src/hybrid/view/view.ts";
+import { ViewParams, emitterCapacity } from "../../packages/three/src/hybrid/shared/view.ts";
 
 declare const __threertGpuCanvas: HTMLCanvasElement;
 declare const __native: { sys: { exit(code: number): void } };

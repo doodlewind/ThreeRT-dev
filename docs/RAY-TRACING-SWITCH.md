@@ -72,7 +72,7 @@ Before the first report the pill shows the preference, dimmed.
   choice again in case it changed while the project was loading.
 - **Many lamps.** three.js writes its lighting into a shader once for each lamp, which no compiler takes well for a hall
   with two hundred. With tracing off, a scene with more than 16 point and spot lights is drawn with three.js's clustered
-  lighting instead (`packages/three/src/hybrid/raster/lamps.ts`), unless the page has set a `renderer.lighting` of its own.
+  lighting instead (`packages/three/src/hybrid/passes/camera/lamps.ts`), unless the page has set a `renderer.lighting` of its own.
 - **The lock.** If a project loses the device (or fails to build its raster pipelines) while tracing is off, the
   shell records `rasterBroken[projectId] = adapter name`, reopens the project traced and shows *This GPU can't draw
   this project without ray tracing, so it stays on.* While the record matches the adapter, that project's switch is

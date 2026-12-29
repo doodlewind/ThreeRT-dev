@@ -5,7 +5,7 @@ import test from "node:test";
 import * as T from "three/webgpu";
 import { context } from "three/tsl";
 import { createHybridPass, type HybridOptions } from "../src/hybrid.ts";
-import { ViewParams } from "../src/hybrid/view/view.ts";
+import { ViewParams } from "../src/hybrid/shared/view.ts";
 import { type Context, flow } from "../src/three-compat.ts";
 
 // A view that switches something while it runs has to arrive where a new view with these settings begins: the same shaders

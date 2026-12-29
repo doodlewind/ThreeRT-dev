@@ -6,7 +6,7 @@ import { view, type Plan, type SurfaceRecord } from "./file.ts";
 import { decide, GROUP, linksOf, NONE, RUN } from "./runs.ts";
 import { kind, painted, Palette } from "./unite.ts";
 
-/** See hybrid/raster/covered.ts. By name only: a device without that renderer loads none of it. */
+/** See hybrid/view/draws/covered.ts. By name only: a device without that renderer loads none of it. */
 type Pieces = { array: Uint32Array<ArrayBuffer>; count: number; triangles: number; version: number };
 const PIECES = Symbol.for("ThreeRT.pieces"), READ = Symbol.for("ThreeRT.read"), PIECE = 64, LEAST = 4096;
 

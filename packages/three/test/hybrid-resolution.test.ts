@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as THREE from "three/webgpu";
-import { AttachmentResolve, canResolveAttachments } from "../src/hybrid/upscaling/attachments.ts";
+import { AttachmentResolve, canResolveAttachments } from "../src/hybrid/passes/upscale/attachments.ts";
 import { emptyStats, planSampling, rayTracingOptions, viewUpscaler } from "../src/hybrid/settings/options.ts";
-import { Reconstruction } from "../src/hybrid/upscaling/reconstruction.ts";
+import { Reconstruction } from "../src/hybrid/passes/upscale/reconstruction.ts";
 import type { ReconstructionAPI } from "../src/three-compat.ts";
-import { normalTarget, surfaceLayout } from "../src/hybrid/view/gbuffer.ts";
-import { TemporalFilter } from "../src/hybrid/lighting/temporal.ts";
+import { normalTarget, surfaceLayout } from "../src/hybrid/passes/surfaces/gbuffer.ts";
+import { TemporalFilter } from "../src/hybrid/passes/history/temporal.ts";
 import type { RenderGraph } from "../src/hybrid/graph/graph.ts";
-import { ViewBudget, ViewTimer, primarySize } from "../src/hybrid/upscaling/resolution.ts";
-import { ViewParams } from "../src/hybrid/view/view.ts";
+import { ViewBudget, ViewTimer, primarySize } from "../src/hybrid/view/resolution.ts";
+import { ViewParams } from "../src/hybrid/shared/view.ts";
 import { signalsOf } from "./view-program.ts";
 
 test("screen percentage rounds odd dimensions up and observes an absolute pixel ceiling", () => {

@@ -1,6 +1,6 @@
 import type * as THREE from "three/webgpu";
-import type { DirectLight } from "../lights/lights.ts";
-import type { Panes } from "../raster/panes.ts";
+import type { DirectLight } from "../tables/lights/lights.ts";
+import type { Panes } from "../passes/reflections/panes.ts";
 
 /** What the passes of the camera look up about the draws of a view: in every frame those of the picture, and in a
  * compile those of the scene that is being prepared. */

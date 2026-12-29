@@ -14,7 +14,7 @@ pub(crate) const TEXTURE_TABLES: wgpu::Features = wgpu::Features::TEXTURE_BINDIN
     .union(wgpu::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING)
     .union(wgpu::Features::PARTIALLY_BOUND_BINDING_ARRAY);
 
-/// The hybrid's tables have 1024 textures and 128 samplers (packages/three/src/hybrid/scene/surface.ts).
+/// The hybrid's tables have 1024 textures and 128 samplers (packages/three/src/hybrid/tables/textures/surface.ts).
 pub(crate) fn texture_tables(have: wgpu::Features, limits: &wgpu::Limits) -> bool {
     have.contains(TEXTURE_TABLES)
         && limits.max_binding_array_elements_per_shader_stage >= 1024 + 128

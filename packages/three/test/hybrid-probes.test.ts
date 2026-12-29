@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { rayTracingOptions } from "../src/hybrid.ts";
-import { probeSpacing } from "../src/hybrid/lighting/probes.ts";
+import { probeSpacing } from "../src/hybrid/passes/indirect/probes.ts";
 import { planSampling, type HybridOptions } from "../src/hybrid/settings/options.ts";
 import { shadersOf } from "./view-program.ts";
 

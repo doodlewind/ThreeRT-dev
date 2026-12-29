@@ -3,10 +3,10 @@ import test from "node:test";
 import * as T from "three/webgpu";
 import { checkHybridOptions, planRayGrid } from "../src/hybrid/settings/options.ts";
 import { Access, RenderGraph } from "../src/hybrid/graph/graph.ts";
-import type { Batch } from "../src/hybrid/view/program.ts";
+import type { Batch } from "../src/hybrid/shared/program.ts";
 import { Shader } from "../src/hybrid/graph/shader.ts";
-import { TemporalFilter } from "../src/hybrid/lighting/temporal.ts";
-import { ViewParams } from "../src/hybrid/view/view.ts";
+import { TemporalFilter } from "../src/hybrid/passes/history/temporal.ts";
+import { ViewParams } from "../src/hybrid/shared/view.ts";
 import { shadersOf, signalsOf } from "./view-program.ts";
 
 test("independent reflection history requires a boolean override", () => {

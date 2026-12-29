@@ -3,13 +3,13 @@ import test from "node:test";
 import * as T from "three/webgpu";
 import { checkHybridOptions } from "../src/hybrid/settings/options.ts";
 import { vec3 } from "three/tsl";
-import { directLights, type DirectHighlights } from "../src/hybrid/lights/highlights.ts";
-import { LightLoop } from "../src/hybrid/lights/light-loop.ts";
-import { KeepLookup } from "../src/hybrid/raster/overrides.ts";
-import { SpecularAA } from "../src/hybrid/raster/specular-aa.ts";
+import { directLights, type DirectHighlights } from "../src/hybrid/passes/hits/highlights.ts";
+import { LightLoop } from "../src/hybrid/passes/camera/light-loop.ts";
+import { KeepLookup } from "../src/hybrid/passes/surfaces/overrides.ts";
+import { SpecularAA } from "../src/hybrid/passes/surfaces/specular-aa.ts";
 import type { Builder } from "../src/three-compat.ts";
-import { LightWriter, sourceRadius } from "../src/hybrid/lights/lights.ts";
-import { Light } from "../src/hybrid/view/light.ts";
+import { LightWriter, sourceRadius } from "../src/hybrid/tables/lights/lights.ts";
+import { Light } from "../src/hybrid/shared/light.ts";
 import { cameraShader } from "./camera-shader.ts";
 
 test("only standard point and spot sources change the standard light list", () => {

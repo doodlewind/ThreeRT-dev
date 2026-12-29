@@ -3,8 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three/webgpu";
-import { HitNormals } from "../src/hybrid/scene/normals.ts";
-import { HitCorners } from "../src/hybrid/scene/surface.ts";
+import { HitNormals } from "../src/hybrid/tables/normals.ts";
+import { HitCorners } from "../src/hybrid/tables/textures/surface.ts";
 import { ShapeStream, StreamedGeometry, type DirectStreaming, type ReadRange, type Shape, type Streamed } from "../src/streaming/index.ts";
 import { buildVirtualMesh, ready } from "../src/virtual/build.ts";
 import { CHUNK_FLOATS, createDecoded, createPacked, decodeStep, readStep, ROOT, VERTEX_BYTES, writeCluster, type MeshRecord } from "../src/virtual/format.ts";

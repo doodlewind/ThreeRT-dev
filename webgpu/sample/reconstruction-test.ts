@@ -1,8 +1,8 @@
 /// <reference types="@webgpu/types" />
 import { PerspectiveCamera, WebGPUCoordinateSystem } from "three/webgpu";
-import { reflectionPdfWGSL } from "../../packages/three/src/hybrid/lights/emitter-sampling.ts";
-import { lightRangeWGSL, reflectionBlend, reflectionState } from "../../packages/three/src/hybrid/lighting/reflection-filter.ts";
-import { SuperResolution } from "../../packages/three/src/hybrid/upscaling/superres.ts";
+import { reflectionPdfWGSL } from "../../packages/three/src/hybrid/passes/reflections/emitter-sampling.ts";
+import { lightRangeWGSL, reflectionBlend, reflectionState } from "../../packages/three/src/hybrid/passes/reflections/reflection-filter.ts";
+import { SuperResolution } from "../../packages/three/src/hybrid/passes/upscale/superres.ts";
 import type { ViewTiming } from "../../packages/three/src/three-compat.ts";
 
 declare const __native: { sys: { exit(code: number): void } };

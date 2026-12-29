@@ -4,13 +4,13 @@
 import * as THREE from "three/webgpu";
 import { compilesDraws, nativeBackend, type Draw } from "./three-compat.ts";
 import { HybridViews, hasBeautyOutput, isRayTracingView } from "./hybrid/views.ts";
-import { readableBuffers } from "./hybrid/raster/covered.ts";
-import { meshletPipeline } from "./hybrid/raster/meshlet.ts";
-import { drawLamps } from "./hybrid/raster/lamps.ts";
-import { retainShadowSources } from "./hybrid/view/source.ts";
-import type { ReflectionDebugView, ReflectionDebugImage } from "./hybrid/lighting/reflection-debug.ts";
-import { HybridInspector } from "./hybrid/materials/diagnostics.ts";
-import type { ReflectionCounters, SamplingCounters } from "./hybrid/view/counters.ts";
+import { readableBuffers } from "./hybrid/view/draws/covered.ts";
+import { meshletPipeline } from "./hybrid/view/draws/meshlet.ts";
+import { drawLamps } from "./hybrid/passes/camera/lamps.ts";
+import { retainShadowSources } from "./hybrid/shared/source.ts";
+import type { ReflectionDebugView, ReflectionDebugImage } from "./hybrid/passes/reflections/reflection-debug.ts";
+import { HybridInspector } from "./hybrid/tables/diagnostics.ts";
+import type { ReflectionCounters, SamplingCounters } from "./hybrid/shared/counters.ts";
 import { VisibilityPass, type Compile } from "./hybrid/pass.ts";
 import {
   rayTracingOptions,
@@ -24,24 +24,24 @@ import {
 
 export { HybridViews, isRayTracingView } from "./hybrid/views.ts";
 export { renderScales } from "./hybrid/settings/quality.ts";
-export { createExposureMeter, createWhiteBalance, type ExposureOptions, type LocalExposureOptions, type WhiteBalanceOptions } from "./hybrid/exposure.ts";
-export { createMotionResolve, type ResolveOptions, type MotionResolve } from "./hybrid/upscaling/resolve.ts";
+export { createExposureMeter, createWhiteBalance, type ExposureOptions, type LocalExposureOptions, type WhiteBalanceOptions } from "./hybrid/scene/exposure.ts";
+export { createMotionResolve, type ResolveOptions, type MotionResolve } from "./hybrid/passes/upscale/resolve.ts";
 export type { HybridEffect } from "./hybrid/scene/effects.ts";
-export type { HybridVolume } from "./hybrid/materials/media.ts";
+export type { HybridVolume } from "./hybrid/tables/materials/media.ts";
 export type { HybridDecal } from "./hybrid/scene/decals.ts";
-export type { HitModel } from "./hybrid/materials/models.ts";
+export type { HitModel } from "./hybrid/tables/materials/models.ts";
 export {
   coverageColors,
   type Coverage,
   type HybridReport,
   type HybridDraw,
   type HybridIssue,
-} from "./hybrid/materials/diagnostics.ts";
-export { retainShadowSources } from "./hybrid/view/source.ts";
-export { drawLamps } from "./hybrid/raster/lamps.ts";
-export { reflectionDebugViews, type ReflectionDebugView, type ReflectionDebugImage } from "./hybrid/lighting/reflection-debug.ts";
-export type { ReflectionInput } from "./hybrid/view/receiver.ts";
-export type { ReflectionCounters, SamplingCounters } from "./hybrid/view/counters.ts";
+} from "./hybrid/tables/diagnostics.ts";
+export { retainShadowSources } from "./hybrid/shared/source.ts";
+export { drawLamps } from "./hybrid/passes/camera/lamps.ts";
+export { reflectionDebugViews, type ReflectionDebugView, type ReflectionDebugImage } from "./hybrid/passes/reflections/reflection-debug.ts";
+export type { ReflectionInput } from "./hybrid/shared/receiver.ts";
+export type { ReflectionCounters, SamplingCounters } from "./hybrid/shared/counters.ts";
 export {
   rayTracingOptions,
   type RayTracingQuality,

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
 import { cubeTexture, float, positionWorld, texture, texture3D, uv, vec2 } from "three/tsl";
-import { displayBias, TextureBias } from "../src/hybrid/raster/texture-bias.ts";
+import { displayBias, TextureBias } from "../src/hybrid/passes/surfaces/texture-bias.ts";
 import type { ReconstructionStatus } from "../src/three-compat.ts";
 
 test("the textures of an enlarged picture have the detail of the display and what the upscaler gathers beyond it", () => {

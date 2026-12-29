@@ -4,23 +4,23 @@
 // motion history or submit acceleration-structure inputs.
 import * as THREE from "three/webgpu";
 import { writeMovers } from "./scene/movers.ts";
-import type { VisibleTriangles } from "./raster/visible.ts";
-import type { RayChunks } from "./scene/chunks.ts";
-import { cutoutMask } from "./tracing/cutouts.ts";
-import type { MeshletView, MeshletVelocity } from "./raster/meshlet.ts";
-import { mirrorMask } from "./materials/alpha.ts";
+import type { VisibleTriangles } from "./view/draws/visible.ts";
+import type { RayChunks } from "./tables/rays/chunks.ts";
+import { cutoutMask } from "./passes/hits/cutouts.ts";
+import type { MeshletView, MeshletVelocity } from "./view/draws/meshlet.ts";
+import { mirrorMask } from "./passes/hits/alpha.ts";
 import { attributeBuffer, geometryManagers, rendererTime, type NativeWorld, type RayScene } from "../three-compat.ts";
-import type { TemporalFilter } from "./lighting/temporal.ts";
+import type { TemporalFilter } from "./passes/history/temporal.ts";
 import type { HybridOptions, HybridStats } from "./settings/options.ts";
-import type { ReflectionEmitters } from "./lights/emitter-sampling.ts";
-import type { ReflectionPass } from "./tracing/reflections.ts";
-import { type ParticlePass, particleDraw, type ParticleBatch, usesObject } from "./scene/particles.ts";
-import type { ParticleSet } from "./scene/particle-sets.ts";
+import type { ReflectionEmitters } from "./passes/reflections/emitter-sampling.ts";
+import type { ReflectionPass } from "./passes/reflections/reflections.ts";
+import { type ParticlePass, particleDraw, type ParticleBatch, usesObject } from "./passes/prepare/particles.ts";
+import type { ParticleSet } from "./passes/prepare/particle-sets.ts";
 import { effectSettings, hasSettings, unmarkedParticles, type RayEffects } from "./scene/effects.ts";
 import { meshPose } from "./scene/pose.ts";
-import { type DeformationPass, deformationIssue, placedVertex } from "./scene/deform.ts";
+import { type DeformationPass, deformationIssue, placedVertex } from "./passes/prepare/deform.ts";
 import type { Shader } from "./graph/shader.ts";
-import { shadowLightCapacity, type ViewParams } from "./view/view.ts";
+import { shadowLightCapacity, type ViewParams } from "./shared/view.ts";
 import { drawInstances, storedVertices } from "./scene/attributes.ts";
 import { decalSettings } from "./scene/decals.ts";
 import {
@@ -38,8 +38,8 @@ import {
   type DrawSection,
   type Surface,
 } from "./scene/sections.ts";
-import { compositeOnly, problem, type HybridInspector, type HybridDraw } from "./materials/diagnostics.ts";
-import { RayGeometry } from "./scene/geometry.ts";
+import { compositeOnly, problem, type HybridInspector, type HybridDraw } from "./tables/diagnostics.ts";
+import { RayGeometry } from "./tables/rays/geometry.ts";
 import { setOutlinesApart } from "./scene/outlines.ts";
 import { BatchedObjects, isBatched } from "./scene/batched.ts";
 import { ObjectVertices } from "./scene/instance-vertices.ts";
@@ -53,11 +53,11 @@ import {
   type NativeSyncResult,
   WORLD_SYNC_STRIDE,
 } from "./scene/instances.ts";
-import { ShadowSet } from "./lights/shadow-set.ts";
-import { castsShadow, isDirectLight, isDistant, sunOf, type DirectLight as Light } from "./lights/lights.ts";
-import { reflectionInput, reflectivePane, sharpPane, takesAirLight, supportsAlbedo, tracedSky, type Sky } from "./view/receiver.ts";
+import { ShadowSet } from "./tables/lights/shadow-set.ts";
+import { castsShadow, isDirectLight, isDistant, sunOf, type DirectLight as Light } from "./tables/lights/lights.ts";
+import { reflectionInput, reflectivePane, sharpPane, takesAirLight, supportsAlbedo, tracedSky, type Sky } from "./shared/receiver.ts";
 import { CameraDraws } from "./view/camera-draws.ts";
-import { type BounceMaterials, type HitRecord, missingCoverage } from "./tracing/bounce.ts";
+import { type BounceMaterials, type HitRecord, missingCoverage } from "./tables/bounce.ts";
 import { isStreamed } from "../streaming/geometry.ts";
 import { isRayGroup, type RayGroup, type RayShape } from "../streaming/group.ts";
 
@@ -98,7 +98,7 @@ function facesOf(parts: readonly Part[], grouped: boolean) {
     // The hits' own material may have been left at the default.
     if (side === THREE.FrontSide && p.material.side !== side) return 0;
   }
-  // A hit on several rows cannot tell that its instance was turned (tracing/paths.ts).
+  // A hit on several rows cannot tell that its instance was turned (passes/hits/paths.ts).
   return side === THREE.FrontSide ? FRONT : side === THREE.BackSide && !grouped ? BACK : 0;
 }
 

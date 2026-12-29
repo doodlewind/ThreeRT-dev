@@ -1,8 +1,8 @@
 /// <reference types="@webgpu/types" />
 import type * as THREE from "three/webgpu";
 import type { HybridOptions, HybridStats, planSampling } from "../settings/options.ts";
-import type { EffectShader, FeatureSwitches, ViewProgram } from "./program.ts";
-import type { Denoiser } from "./signals.ts";
+import type { EffectShader, FeatureSwitches, ViewProgram } from "../shared/program.ts";
+import type { Denoiser } from "../shared/signals.ts";
 
 // A feature is a part of the picture that can be there or not, such as the light in the air, or fog. One class holds all
 // of it: when it runs, its shaders with the names of their passes, its memory and its past. `features.ts` lists them, and

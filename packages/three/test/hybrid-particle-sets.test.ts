@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ParticleSets } from "../src/hybrid/scene/particle-sets.ts";
-import type { ParticleBatch } from "../src/hybrid/scene/particles.ts";
+import { ParticleSets } from "../src/hybrid/passes/prepare/particle-sets.ts";
+import type { ParticleBatch } from "../src/hybrid/passes/prepare/particles.ts";
 
 Object.assign(globalThis, { GPUBufferUsage: { STORAGE: 1, VERTEX: 2 } });
 

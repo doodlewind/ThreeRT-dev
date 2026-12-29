@@ -1,5 +1,5 @@
 import * as THREE from "three/webgpu";
-import { MOVERS_ANYWHERE, moverCapacity, type ViewParams } from "../view/view.ts";
+import { MOVERS_ANYWHERE, moverCapacity, type ViewParams } from "../shared/view.ts";
 
 // Where a prepared scene has its light in a file, rays only look for those who move through it (`stillOcclusion`), and they
 // are in few places. A ball around each of them tells a pixel whether there is anybody to look for.

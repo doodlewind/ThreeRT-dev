@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import * as T from "three/webgpu";
 import { checkHybridOptions, emptyStats, rayTracingOptions } from "../src/hybrid/settings/options.ts";
-import { executePrepass, RetainedPrepass, rigidReceiver } from "../src/hybrid/raster/retained-prepass.ts";
+import { executePrepass, RetainedPrepass, rigidReceiver } from "../src/hybrid/view/draws/retained-prepass.ts";
 
 test("retained prepass is optional and only admits rigid opaque geometry", () => {
   assert.equal(rayTracingOptions({ retainedPrepass: false }).retainedPrepass, false);

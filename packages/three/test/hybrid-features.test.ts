@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
-import { Features, featureShaders, featureTables } from "../src/hybrid/features.ts";
+import { Features, featureShaders, featureTables } from "../src/hybrid/passes/features.ts";
 import { emptyStats, type HybridOptions, planSampling } from "../src/hybrid/settings/options.ts";
 import type { FeatureScene, FeatureView } from "../src/hybrid/view/feature.ts";
-import { type FeatureName, type FeatureSwitches, passLabels } from "../src/hybrid/view/program.ts";
+import { type FeatureName, type FeatureSwitches, passLabels } from "../src/hybrid/shared/program.ts";
 import { shadowView } from "./view-program.ts";
 
 const make = (options: HybridOptions = {}) => new Features({

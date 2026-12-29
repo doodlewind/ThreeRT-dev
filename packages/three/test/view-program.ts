@@ -1,7 +1,7 @@
 import { planRayGrid } from "../src/hybrid/settings/options.ts";
-import type { ViewProgram } from "../src/hybrid/view/program.ts";
-import { planSignals } from "../src/hybrid/view/signals.ts";
-import { viewShaders } from "../src/hybrid/view-shaders.ts";
+import type { ViewProgram } from "../src/hybrid/shared/program.ts";
+import { planSignals } from "../src/hybrid/shared/signals.ts";
+import { viewShaders } from "../src/hybrid/passes/shaders.ts";
 
 /** A view with shadows and nothing else. */
 export const shadowView: ViewProgram = {

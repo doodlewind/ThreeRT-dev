@@ -247,7 +247,7 @@ async function linkEntry(path: string, base: string, opts: EntryOptions, vite?: 
           if (!importer.startsWith(join(root, "webgpu/entry") + sep)) return { path: join(root, "webgpu/entry/hybrid.ts") };
         });
         build.onResolve({ filter: /^three(\/webgpu|\/tsl)?$/ }, ({ path, importer }) => {
-          // The renderer builds on these itself (packages/three/src/hybrid/raster/lamps.ts). With the shim they would go round.
+          // The renderer builds on these itself (packages/three/src/hybrid/passes/camera/lamps.ts). With the shim they would go round.
           const under = /[\\/]Clustered(Lighting|LightsNode)\.js$/.test(importer);
           if (path === "three/webgpu" && importer !== shim && !under && !importer.startsWith(join(root, "packages/three/src"))) {
             return { path: shim };

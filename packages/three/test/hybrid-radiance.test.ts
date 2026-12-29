@@ -3,12 +3,12 @@ import test from "node:test";
 import * as T from "three/webgpu";
 import { float, vec4 } from "three/tsl";
 import type { RenderGraph } from "../src/hybrid/graph/graph.ts";
-import { RadianceCache, radianceBytes } from "../src/hybrid/lighting/radiance.ts";
-import { TemporalFilter } from "../src/hybrid/lighting/temporal.ts";
+import { RadianceCache, radianceBytes } from "../src/hybrid/passes/indirect/radiance.ts";
+import { TemporalFilter } from "../src/hybrid/passes/history/temporal.ts";
 import { emptyStats, planRayGrid } from "../src/hybrid/settings/options.ts";
 import type { FeatureView } from "../src/hybrid/view/feature.ts";
-import { MotionTable } from "../src/hybrid/view/motion.ts";
-import { ViewParams } from "../src/hybrid/view/view.ts";
+import { MotionTable } from "../src/hybrid/tables/motion.ts";
+import { ViewParams } from "../src/hybrid/shared/view.ts";
 import { shadersOf, signalsOf } from "./view-program.ts";
 
 Object.assign(globalThis, { GPUBufferUsage: { STORAGE: 128, INDIRECT: 256, COPY_DST: 8, COPY_SRC: 4 } });

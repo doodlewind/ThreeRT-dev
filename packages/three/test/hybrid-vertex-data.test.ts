@@ -6,7 +6,7 @@ import { compileNodeMaterial } from "../src/tsl.ts";
 import { writes } from "../src/three-compat.ts";
 import { Shader } from "../src/hybrid/graph/shader.ts";
 import { inputShape, resolver, storedVertices } from "../src/hybrid/scene/attributes.ts";
-import { DeformationPass, storedStreams } from "../src/hybrid/scene/deform.ts";
+import { DeformationPass, storedStreams } from "../src/hybrid/passes/prepare/deform.ts";
 import { geometryIssue } from "../src/hybrid/scene/sections.ts";
 import type { NodeMaterialFrame } from "../src/types.ts";
 

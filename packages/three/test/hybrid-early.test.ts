@@ -1,10 +1,10 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import * as T from "three/webgpu";
-import { EarlyDraws, SpareTime } from "../src/hybrid/raster/early.ts";
-import { NormalMaterials } from "../src/hybrid/raster/prepass.ts";
-import { surfaceLayout } from "../src/hybrid/view/gbuffer.ts";
-import { drawsAlike } from "../src/hybrid/raster/depth-seed.ts";
+import { EarlyDraws, SpareTime } from "../src/hybrid/view/draws/early.ts";
+import { NormalMaterials } from "../src/hybrid/passes/surfaces/prepass.ts";
+import { surfaceLayout } from "../src/hybrid/passes/surfaces/gbuffer.ts";
+import { drawsAlike } from "../src/hybrid/passes/surfaces/depth-seed.ts";
 import { compileDraws, compilesDraws, fillVolumes, type Draw } from "../src/three-compat.ts";
 
 type Item = { object: T.Object3D; geometry: T.BufferGeometry; material: T.Material; z: number; group: { count: number } | null };

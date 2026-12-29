@@ -1,20 +1,20 @@
-import { surfaceLayout } from "../src/hybrid/view/gbuffer.ts";
+import { surfaceLayout } from "../src/hybrid/passes/surfaces/gbuffer.ts";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import * as T from "three/webgpu";
 import { batchColor, batchIndirectIndex, float, positionLocal, uniform } from "three/tsl";
 import { RayUpdates } from "../../../webgpu/js/ray-updates.ts";
-import { BounceMaterials } from "../src/hybrid/tracing/bounce.ts";
-import { DeformationPass } from "../src/hybrid/scene/deform.ts";
-import { EmitterFeedback } from "../src/hybrid/lights/emitter-feedback.ts";
-import { emitterCapacity, ReflectionEmitters } from "../src/hybrid/lights/emitter-sampling.ts";
+import { BounceMaterials } from "../src/hybrid/tables/bounce.ts";
+import { DeformationPass } from "../src/hybrid/passes/prepare/deform.ts";
+import { EmitterFeedback } from "../src/hybrid/passes/reflections/emitter-feedback.ts";
+import { emitterCapacity, ReflectionEmitters } from "../src/hybrid/passes/reflections/emitter-sampling.ts";
 import { RayEffects } from "../src/hybrid/scene/effects.ts";
 import { SceneDraws } from "../src/hybrid/gather.ts";
 import { emptyStats } from "../src/hybrid/settings/options.ts";
-import { ParticlePass } from "../src/hybrid/scene/particles.ts";
-import { mutePrepassCallbacks, NormalMaterials } from "../src/hybrid/raster/prepass.ts";
-import { updatesMaterial } from "../src/hybrid/view/receiver.ts";
-import { MotionTable } from "../src/hybrid/view/motion.ts";
+import { ParticlePass } from "../src/hybrid/passes/prepare/particles.ts";
+import { mutePrepassCallbacks, NormalMaterials } from "../src/hybrid/passes/surfaces/prepass.ts";
+import { updatesMaterial } from "../src/hybrid/shared/receiver.ts";
+import { MotionTable } from "../src/hybrid/tables/motion.ts";
 import type { NativeWorld, RayScene } from "../src/three-compat.ts";
 import {
   DIRTY_COLOR,
@@ -35,7 +35,7 @@ import {
   SYNC_WORLD_UNCHANGED,
   WORLD_SYNC_STRIDE,
 } from "../src/hybrid/scene/instances.ts";
-import { ViewParams } from "../src/hybrid/view/view.ts";
+import { ViewParams } from "../src/hybrid/shared/view.ts";
 import { StreamedGeometry } from "../src/streaming/geometry.ts";
 import { RayGroup, type RayShape } from "../src/streaming/group.ts";
 

@@ -1,4 +1,4 @@
-// How far the eye opens for a picture: what ThreeRT's exposure meter does in a browser (packages/three/src/hybrid/exposure.ts), for
+// How far the eye opens for a picture: what ThreeRT's exposure meter does in a browser (packages/three/src/hybrid/scene/exposure.ts), for
 // a renderer whose light is gone once a picture is on the film. From that it hands back a few pixels, and says which picture
 // they are of, since a GPU is always some pictures behind.
 import * as host from 'node:wasi'

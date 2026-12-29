@@ -7,12 +7,12 @@ import {
 } from "three/tsl";
 import { compileNodeMaterial } from "../src/tsl.ts";
 import { HitAttributes, inputShape, resolver, type Dependency } from "../src/hybrid/scene/attributes.ts";
-import { HitMedia } from "../src/hybrid/materials/media.ts";
-import { ViewParams, volumeCapacity } from "../src/hybrid/view/view.ts";
-import { SurfaceDispatch, SurfacePrograms } from "../src/hybrid/materials/programs.ts";
-import { HitTextures } from "../src/hybrid/scene/surface.ts";
+import { HitMedia } from "../src/hybrid/tables/materials/media.ts";
+import { ViewParams, volumeCapacity } from "../src/hybrid/shared/view.ts";
+import { SurfaceDispatch, SurfacePrograms } from "../src/hybrid/tables/materials/programs.ts";
+import { HitTextures } from "../src/hybrid/tables/textures/surface.ts";
 import { Rows } from "../src/hybrid/graph/rows.ts";
-import { MotionTable } from "../src/hybrid/view/motion.ts";
+import { MotionTable } from "../src/hybrid/tables/motion.ts";
 import type { NodeMaterialFrame } from "../src/types.ts";
 
 const frame: NodeMaterialFrame = { camera:null,scene:null,renderer:null,material:null,object:null,time:0 };

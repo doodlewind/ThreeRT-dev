@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SpecularAA } from "../src/hybrid/raster/specular-aa.ts";
+import { SpecularAA } from "../src/hybrid/passes/surfaces/specular-aa.ts";
 import { checkHybridOptions } from "../src/hybrid/settings/options.ts";
 
 test("specular filtering follows the actual grid, including independent axes", () => {

@@ -4,11 +4,11 @@ import test from "node:test";
 import * as T from "three/webgpu";
 import { texture, uv } from "three/tsl";
 import { RenderGraph } from "../src/hybrid/graph/graph.ts";
-import { HitQueue, planTiles, rayCapacity, type RayCells } from "../src/hybrid/tracing/hit-queue.ts";
-import { frameBytes, headerBytes, maxBinHits, originValues, rayBytes, shadeWidth, valueBytes } from "../src/hybrid/tracing/hit-queue-wgsl.ts";
-import { inputsWGSL, surfaceMapMask } from "../src/hybrid/materials/inputs.ts";
+import { HitQueue, planTiles, rayCapacity, type RayCells } from "../src/hybrid/passes/hits/hit-queue.ts";
+import { frameBytes, headerBytes, maxBinHits, originValues, rayBytes, shadeWidth, valueBytes } from "../src/hybrid/passes/hits/hit-queue-wgsl.ts";
+import { inputsWGSL, surfaceMapMask } from "../src/hybrid/tables/materials/inputs.ts";
 import { checkHybridOptions, emptyStats } from "../src/hybrid/settings/options.ts";
-import { SurfacePrograms } from "../src/hybrid/materials/programs.ts";
+import { SurfacePrograms } from "../src/hybrid/tables/materials/programs.ts";
 import { type Kernel, Shader } from "../src/hybrid/graph/shader.ts";
 import { compileNodeMaterial } from "../src/tsl.ts";
 

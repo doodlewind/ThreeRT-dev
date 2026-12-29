@@ -2,11 +2,11 @@
 // Compare the lights a cell lists with a loop over the whole list.
 import * as T from "three/webgpu";
 import { RenderGraph } from "../../packages/three/src/hybrid/graph/graph.ts";
-import { lightWalkWGSL } from "../../packages/three/src/hybrid/lights/light-grid.ts";
-import { LightLists } from "../../packages/three/src/hybrid/lights/light-lists.ts";
-import { lightListsWGSL } from "../../packages/three/src/hybrid/lights/light-table.ts";
+import { lightWalkWGSL } from "../../packages/three/src/hybrid/tables/lights/light-grid.ts";
+import { LightLists } from "../../packages/three/src/hybrid/tables/lights/light-lists.ts";
+import { lightListsWGSL } from "../../packages/three/src/hybrid/tables/lights/light-table.ts";
 import { Shader } from "../../packages/three/src/hybrid/graph/shader.ts";
-import { Light, lightWGSL } from "../../packages/three/src/hybrid/view/light.ts";
+import { Light, lightWGSL } from "../../packages/three/src/hybrid/shared/light.ts";
 
 declare const __threertGpuCanvas: HTMLCanvasElement;
 declare const __native: { sys: { exit(code: number): void } };

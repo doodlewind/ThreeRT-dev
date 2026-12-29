@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three/webgpu";
 import { compileHybridView } from "../src/hybrid.ts";
-import { RasterLamps } from "../src/hybrid/raster/lamps.ts";
+import { RasterLamps } from "../src/hybrid/passes/camera/lamps.ts";
 
 function hall(lamps: number, shadows = false) {
   const scene = new THREE.Scene();

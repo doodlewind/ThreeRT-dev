@@ -9,7 +9,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { CatmullRomCurve3, DataUtils, HalfFloatType, Matrix4, Vector3, type Color, type DataTexture } from "three/webgpu";
-import { exposureSettings, type ExposureOptions, type LocalExposureOptions } from "../../../packages/three/src/hybrid/exposure.ts";
+import { exposureSettings, type ExposureOptions, type LocalExposureOptions } from "../../../packages/three/src/hybrid/scene/exposure.ts";
 import type { Look, Plan } from "../../../packages/three/src/prepare/file.ts";
 import { FILM, filmed } from "../../../packages/three/src/prepare/film.ts";
 import type { Moment } from "../../../packages/three/src/prepare/still-light.ts";

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
-import { LightWriter, type DirectLight } from "../src/hybrid/lights/lights.ts";
-import { EmissionHistory, writeEnvironmentTint } from "../src/hybrid/lights/light-history.ts";
-import { TemporalFilter } from "../src/hybrid/lighting/temporal.ts";
-import { Light } from "../src/hybrid/view/light.ts";
-import { ViewParams } from "../src/hybrid/view/view.ts";
+import { LightWriter, type DirectLight } from "../src/hybrid/tables/lights/lights.ts";
+import { EmissionHistory, writeEnvironmentTint } from "../src/hybrid/tables/lights/light-history.ts";
+import { TemporalFilter } from "../src/hybrid/passes/history/temporal.ts";
+import { Light } from "../src/hybrid/shared/light.ts";
+import { ViewParams } from "../src/hybrid/shared/view.ts";
 import { signalsOf } from "./view-program.ts";
 
 function view(tracedSky = false) {

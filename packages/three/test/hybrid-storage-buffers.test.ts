@@ -3,9 +3,9 @@ import test from "node:test";
 import * as T from "three/webgpu";
 import * as TSL from "three/tsl";
 import { compileNodeMaterial } from "../src/tsl.ts";
-import { BounceMaterials } from "../src/hybrid/tracing/bounce.ts";
+import { BounceMaterials } from "../src/hybrid/tables/bounce.ts";
 import { resolver } from "../src/hybrid/scene/attributes.ts";
-import { ViewParams } from "../src/hybrid/view/view.ts";
+import { ViewParams } from "../src/hybrid/shared/view.ts";
 
 // (The types of three.js know neither structs in buffers nor their members.)
 type Node = any;

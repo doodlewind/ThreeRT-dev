@@ -2,8 +2,8 @@
 // default written by unshaded draws in the same prepass.
 import * as T from "three/webgpu";
 import { float, vec3 } from "three/tsl";
-import { normalTarget, surfaceLayout } from "../../packages/three/src/hybrid/view/gbuffer.ts";
-import { NormalMaterials } from "../../packages/three/src/hybrid/raster/prepass.ts";
+import { normalTarget, surfaceLayout } from "../../packages/three/src/hybrid/passes/surfaces/gbuffer.ts";
+import { NormalMaterials } from "../../packages/three/src/hybrid/passes/surfaces/prepass.ts";
 
 declare const __threertGpuCanvas: HTMLCanvasElement;
 declare const __native: { sys: { exit(code: number): void } };

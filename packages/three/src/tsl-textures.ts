@@ -1,7 +1,7 @@
 // The programs of all materials share one table of textures at a hit, so a material has only the number of each. A WGSL
 // function that takes a texture is given that number there, and what it reads of the texture it reads of the table.
 // Layers, integers, depths and volumes are not in the table. They have bindings of their own, which all programs share
-// too (hybrid/scene/fields.ts), and a function for each kind of read finds the binding by the number.
+// too (hybrid/tables/materials/fields.ts), and a function for each kind of read finds the binding by the number.
 import * as THREE from "three/webgpu";
 import type { SampledTexture } from "./tsl-compat.ts";
 

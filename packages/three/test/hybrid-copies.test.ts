@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import * as T from "three/webgpu";
 import { vec3, vec4 } from "three/tsl";
-import { leavesVertices, sphereOf } from "../src/hybrid/raster/copies.ts";
+import { leavesVertices, sphereOf } from "../src/hybrid/view/draws/copies.ts";
 
 test("only a material that leaves the vertices in their place lets copies be left out", () => {
   const node = (values: object) => Object.assign(new T.MeshStandardNodeMaterial(), values);

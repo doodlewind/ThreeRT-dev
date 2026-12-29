@@ -1,12 +1,12 @@
 /// <reference types="@webgpu/types" />
 // A tiny synthetic old frame isolates receiver visibility from reflected
 // distance. Run the same WGSL as the temporal filter, including its packing.
-import { depthWGSL } from "../../packages/three/src/hybrid/view/depth.ts";
-import { decodeNormal, reflectionGuide, shownWGSL } from "../../packages/three/src/hybrid/view/guide.ts";
-import { historyCoordinates, reflectionFootprint } from "../../packages/three/src/hybrid/lighting/history.ts";
+import { depthWGSL } from "../../packages/three/src/hybrid/shared/depth.ts";
+import { decodeNormal, reflectionGuide, shownWGSL } from "../../packages/three/src/hybrid/shared/guide.ts";
+import { historyCoordinates, reflectionFootprint } from "../../packages/three/src/hybrid/passes/history/history.ts";
 import { Shader, type Bindable } from "../../packages/three/src/hybrid/graph/shader.ts";
-import { skyMotionWGSL } from "../../packages/three/src/hybrid/lighting/sky-motion.ts";
-import { ViewParams } from "../../packages/three/src/hybrid/view/view.ts";
+import { skyMotionWGSL } from "../../packages/three/src/hybrid/passes/history/sky-motion.ts";
+import { ViewParams } from "../../packages/three/src/hybrid/shared/view.ts";
 
 declare const __native: { sys: { exit(code: number): void } };
 
