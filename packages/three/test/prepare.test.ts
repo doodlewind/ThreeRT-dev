@@ -6,7 +6,8 @@ import { fit, type Room } from "../src/prepare/fit.ts";
 import { describe, prepare, type Prepared } from "../src/prepare/prepare.ts";
 import { reduce } from "../src/prepare/reduce.ts";
 import { STANDS } from "../src/prepare/sight.ts";
-import { collect, faced, samples } from "../src/prepare/scene.ts";
+import { collect, eyes, faced, samples } from "../src/prepare/scene.ts";
+import { visible } from "../src/prepare/seen.ts";
 import { decide, GROUP, linksOf, NONE, RUN } from "../src/prepare/runs.ts";
 import { between, price, StillLight } from "../src/prepare/still-light.ts";
 import { gaps } from "../src/prepare/gap.ts";
@@ -361,13 +362,26 @@ test("copies of one geometry come out as if each were a mesh of its own", () => 
   assert(Math.abs(volume - 18) < 0.05, String(volume));
 });
 
+test("what is seen of a triangle does not depend on those that a thread had before it", () => {
+  const scene = collect(yard()), { solid } = samples(scene), n = solid.length / 9;
+  const work = { tree: tree(solid, Uint32Array.from({ length: n }, (_, t) => t)), solid: shared(solid), eyes: shared(eyes(scene)), looks: new SharedArrayBuffer(8 * n) };
+  const [up, down] = [(i: number) => i, (i: number) => n - 1 - i].map((nth) => {
+    const seen = new SharedArrayBuffer(n), spots = new SharedArrayBuffer(8 * n), look = visible({ ...work, seen, spots });
+    for (let i = 0; i < n; i++) look(nth(i));
+    return { seen: new Uint8Array(seen), spots: new Float32Array(spots) };
+  });
+  assert(up.seen.some(Boolean) && !up.seen.every(Boolean));
+  assert.equal(up.seen.filter((side, t) => side !== down.seen[t] || up.spots[2 * t] !== down.spots[2 * t] || up.spots[2 * t + 1] !== down.spots[2 * t + 1]).length, 0);
+});
+
 test("a scene is prepared from its objects and what is said of them", async (t) => {
   const done = await prepare(yard()), { plan } = done, data = dataOf(done);
 
   await t.test("the same scene gives the same, another gives something else", async () => {
     const again = await prepare(yard());
     assert.equal(again.plan.source, plan.source);
-    assert.deepEqual(new Uint8Array(dataOf(again)), new Uint8Array(data));
+    // Not deepEqual: to say how a megabyte differs from another takes more memory than a CI machine has.
+    assert(Buffer.from(dataOf(again)).equals(Buffer.from(data)), "the same scene gave other bytes");
     assert.notEqual((await prepare(yard({ wall: false }))).plan.source, plan.source);
   });
   await t.test("what no camera sees is not there", () => {

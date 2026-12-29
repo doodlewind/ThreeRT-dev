@@ -43,12 +43,13 @@ export function visible(work: SeenWork) {
   const solid = new Float32Array(work.solid), eyes = new Float32Array(work.eyes), looks = new Uint32Array(work.looks), seen = new Uint8Array(work.seen), sums = new Uint32Array(work.spots), spots = new Float32Array(work.spots);
   // From the same place, neighbours are hidden by the same thing.
   const many = eyes.length / 3, blocked = blocker(work.tree, many), trace = tracer(work.tree), orders = new Map<string, Uint32Array>();
-  // The nearest first: what is visible at all mostly is from there.
+  // The nearest first: what is visible at all mostly is from there. Nearest to the middle of a square of 8 m, and not to
+  // whichever triangle in it comes first: that depends on which thread gets which triangles.
   const order = (x: number, z: number) => {
-    const key = Math.round(x / 8) + "," + Math.round(z / 8);
+    const i = Math.round(x / 8), j = Math.round(z / 8), key = i + "," + j;
     let list = orders.get(key);
     if (!list) {
-      const far = Float32Array.from({ length: many }, (_, i) => Math.hypot(eyes[3 * i] - x, eyes[3 * i + 2] - z));
+      const far = Float32Array.from({ length: many }, (_, e) => Math.hypot(eyes[3 * e] - 8 * i, eyes[3 * e + 2] - 8 * j));
       orders.set(key, (list = Uint32Array.from({ length: many }, (_, i) => i).sort((a, b) => far[a] - far[b]).filter((_, i) => i < NEAR || i % 16 === 0)));
     }
     return list;
