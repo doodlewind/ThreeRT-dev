@@ -9,12 +9,13 @@ import { build } from "esbuild";
 import { writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
+import { respelt, unused } from "./unused.ts";
 
 const HERE = import.meta.dirname, THREE = resolve(dirname(createRequire(import.meta.url).resolve("three")), "..");
 export async function bundle({ script, game, baked, out }: { script: string; game: string; baked: string; out: string }) {
   const { outputFiles } = await build({
     entryPoints: [script], bundle: true, write: false, format: "esm", target: "es2022", platform: "neutral", legalComments: "none", charset: "utf8", logLevel: "silent",
-    external: ["node:wasi"], inject: [join(HERE, "play/page.ts")], define: { "import.meta.env": "{}" },
+    external: ["node:wasi"], inject: [join(HERE, "play/page.ts")], define: { "import.meta.env": "{}", "Math.sign": "signOf" },
     plugins: [{
       name: "world",
       setup(b) {
@@ -27,6 +28,7 @@ export async function bundle({ script, game, baked, out }: { script: string; gam
       },
     }],
   }).catch((e: { errors?: { text: string }[] }) => { throw new Error(e.errors?.map((m) => m.text).join("\n") ?? String(e)); });
-  writeFileSync(out, outputFiles[0]!.text);
-  return outputFiles[0]!.text.length;
+  const code = respelt(unused(outputFiles[0]!.text));
+  writeFileSync(out, code);
+  return code.length;
 }

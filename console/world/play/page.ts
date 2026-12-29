@@ -100,7 +100,7 @@ export class XMLHttpRequest {
   onerror: (() => void) | null = null; onabort: (() => void) | null = null; onprogress: ((e: { loaded: number }) => void) | null = null
   private path = ''
   open(_method: string, url: string) { this.path = url.replace(/^\//, '').replace(/\?.*$/, '') }
-  getResponseHeader(_name: string) { return 'application/octet-stream' }
+  getResponseHeader(_name: string) { return 'application/binary' }
   abort() {}
   send() {
     this.onloadstart?.()
@@ -109,3 +109,35 @@ export class XMLHttpRequest {
     Promise.resolve().then(() => { this.onload?.(); this.onloadend?.() })
   }
 }
+// What a game says beside those. The compiler has all of them, each with a good part of Node behind it.
+export class URL {
+  readonly href: string; readonly pathname: string; readonly search: string
+  constructor(path: string, base = '') {
+    const [, host, own] = /^(\w+:\/\/[^/]*)?([^]*)$/.exec(path)!, from = /^(\w+:\/\/[^/]*)?([^?]*\/)?/.exec(base)!
+    const full = host || own!.startsWith('/') ? own! : (from[2] ?? '/') + own!, cut = full.indexOf('?')
+    this.pathname = cut < 0 ? full : full.slice(0, cut)
+    this.search = cut < 0 ? '' : full.slice(cut)
+    this.href = (host ?? from[1] ?? '') + full
+  }
+  toString() { return this.href }
+}
+export class Response {
+  readonly ok = true; readonly status = 200
+  private body: Blob
+  constructor(body: Blob) { this.body = body }
+  async blob() { return this.body }
+  arrayBuffer() { return this.body.arrayBuffer() }
+}
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+export function atob(text: string) {
+  let bits = 0, held = 0, out = ''
+  for (const c of text) {
+    const v = LETTERS.indexOf(c)
+    if (v < 0) continue
+    held = held << 6 | v
+    if ((bits += 6) >= 8) out += String.fromCharCode(held >> (bits -= 8) & 255)
+  }
+  return out
+}
+/** `Math.sign`: see `respelt` in ../unused.ts. */
+export const signOf = (x: number) => x > 0 ? 1 : x < 0 ? -1 : x
