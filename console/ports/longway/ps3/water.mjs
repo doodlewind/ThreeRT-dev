@@ -12,7 +12,7 @@ await Promise.all([S.ready,E.ready])
 const WIDE=[24,71,405,3100],ERROR=[.12,.3,.8,4]
 function simpler(p,uv,index,band){
   const where=new Float32Array(uv.length);for(let k=0;k<uv.length;k+=2){where[k]=uv[k]*WIDE[band];where[k+1]=uv[k+1]*102}
-  const w=.5/S.getScale(p,3),[less]=S.simplifyWithAttributes(index,p,3,where,2,[w,w],null,0,ERROR[band],['ErrorAbsolute'])
+  const w=.5/S.getScale(p,3),[less]=S.simplifyWithAttributes(index,p,3,where,2,[w,w],null,0,ERROR[band],['ErrorAbsolute','LockBorder'])
   const [remap,used]=E.reorderMesh(less,true,true),place=new Float32Array(used*3),to=new Float32Array(used*2)
   for(let i=0;i<p.length/3;i++){const j=remap[i];if(j<used){place.set(p.subarray(3*i,3*i+3),3*j);to.set(uv.subarray(2*i,2*i+2),2*j)}}
   return [place,to,less]
@@ -60,9 +60,14 @@ for(let i=+from;i<+to;i++){
     }
     const count=p.length/3,vertices=Buffer.alloc(count*12),low=[1e9,1e9,1e9],high=[-1e9,-1e9,-1e9]
     let mid=0;for(let k=0;k<count;k++)mid+=p[3*k]/count
+    // Its edge is the next one's too, to the bit: both on the coarser grid of the two.
+    const sides=new Map(),edge=new Set()
+    for(let k=0;k<index.length;k++){const a=index[k],b=index[k%3===2?k-2:k+1],e=a<b?a+','+b:b+','+a;sides.set(e,(sides.get(e)||0)+1)}
+    for(const [e,n] of sides)if(n===1)for(const v of e.split(','))edge.add(+v)
     const origin=[Math.round(mid)-x0,Math.round(p[1])-y0,-(i%2*90+45)],unit=l.band<2?1/128:1/8
     for(let k=0;k<count;k++){
       const q=[p[3*k]-x0,p[3*k+1]-y0,p[3*k+2]+id*TILE]
+      if(edge.has(k))for(let c=0;c<3;c++)q[c]=Math.round(q[c]*8)/8
       q.forEach((v,c)=>{vertices.writeInt16BE(Math.max(-32768,Math.min(32767,Math.round((v-origin[c])/unit))),k*12+2*c);low[c]=Math.min(low[c],v);high[c]=Math.max(high[c],v)})
       for(let c=0;c<2;c++)vertices.writeInt16BE(Math.round(Math.min(1,Math.max(0,uv[2*k+c]))*32767),k*12+8+2*c)
     }

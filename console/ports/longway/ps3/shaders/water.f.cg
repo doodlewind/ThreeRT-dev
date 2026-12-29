@@ -13,10 +13,12 @@ half4 main(float4 st : TEXCOORD0, float4 haze : TEXCOORD1, float4 eye : TEXCOORD
   half3 v = normalize(eye.xyz);
   half2 slope = tex2D(waves, st.zw).gb + tex2D(waves, more.xy).gb - 0.996h;
   // Seen flat, a slope moves what is mirrored up and down far more than to the sides.
-  half3 n = normalize(half3(slope.x * 0.11h, 1, slope.y * 0.11h));
+  // Far off a pixel holds many waves, and their mean is flatter. The level is given: from ray to ray it would be the
+  // coarsest, with the clouds in what the foot of a mountain mirrors.
+  half3 n = normalize(half3(slope.x, 9 + 0.04 * more.z, slope.y));
   half3 r = reflect(-v, n);
   r.y = abs(r.y) + 0.01h;
-  half3 sky = decode(lerp(texCUBE(here, r).rgb, texCUBE(next, r).rgb, (half)p_ahead.x));
+  half3 sky = decode(lerp(texCUBElod(here, half4(r, 1)).rgb, texCUBElod(next, half4(r, 1)).rgb, (half)p_ahead.x));
   half s = saturate(dot(r, (half3)p_sun.xyz));
   s *= s; s *= s; s *= s; s *= s; s *= s; s *= s; s *= s; s *= s;
   half mirrors = tex2D(gloss, st.xy).g;
