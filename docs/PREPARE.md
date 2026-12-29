@@ -19,18 +19,20 @@ drawing in the app (`@threert/three/still`).
 
 ## Where it runs today
 
-Two scenes that have nothing in common, an old street of stone and a modern city block, from the same tool and without a
-line about either in this repository:
+Two scenes that have nothing in common, an old street of stone and a modern city block, from the same tool, materials and
+players, and without a line about either in this repository. The street, [EdinburghRT](https://github.com/threert/EdinburghRT),
+is a whole game: people, cars, a day from morning to night, rain. It had [a port by hand](PORTS.md) for each of the three
+consoles before, and those numbers are here beside the general player's. They are gone since:
 
-| Device | Old street of stone | Modern city block | The same block, from dry to heavy rain |
-| --- | --- | --- | --- |
-| Android phone, three.js on WebGPU | runs | runs | not yet |
-| PlayStation 3 | 30 fps, 1297 pixels wide on average over a guided walk of 150 s; made by hand for this console alone: 1238 | 30 fps, 1440 × 808 | 30 fps, with 11 to 27 ms of the RSX |
-| PlayStation Vita, 960 × 544 | 59.0 fps on average over a guided walk, 50 at least; made by hand: 51.6 and 40. Fast turns on a wet street: 54.7 and 46; by hand 48.3 and 41 | 60 fps: none of 5160 frames of the walk came late | 60 fps: 3 of 11,400 frames came late |
-| VideoCore IV (CardputerZero), 1280 × 720 | 30 fps over the first minute of the guided walk, five pictures late, with 35,000 to 78,000 triangles a picture. In the software model of its GPU 9.2 ms a picture, made by hand 8.7 | only in the software model so far: 2.8 to 3.3 ms | 30 fps, with 21 to 22 ms of the GPU. Signs and window frames are coarse with what it can draw |
+| Device | Old street of stone, over the guided walk | By hand | Modern city block | The same block, from dry to heavy rain |
+| --- | --- | --- | --- | --- |
+| Android phone, three.js on WebGPU | runs | | runs | not yet |
+| PlayStation 3 | 30 fps; 1440 × 808 at most moments, 1072 × 600 at the least | 30 fps, 1238 pixels wide on average | 30 fps, 1440 × 808 | 30 fps, with 11 to 27 ms of the RSX |
+| PlayStation Vita, 960 × 544 | 59.7 fps on average, 53.7 in the slowest two seconds | 59.0 and 50.3 | 60 fps: none of 5160 frames of the walk came late | 60 fps: 3 of 11,400 frames came late |
+| VideoCore IV (CardputerZero), 1280 × 720 | 30 fps, 27.9 in the slowest four seconds, with 36,000 to 82,000 triangles a picture. At four moments the view takes 21.8, 32.0, 27.5 and 31.6 ms, and the program 19 MB of Linux's memory | 21.7, 29.4, 25.1 and 33.4 ms; 36 MB | 30 fps | 30 fps, with 21 to 22 ms of the GPU |
 
-The street is a game: people, cars, weather and materials of its own, drawn by the renderers that it had before. The city
-block has nothing of its own but one declaration, and comes with [the app below](#an-app-for-every-console).
+What the street had by hand and does not have yet: the headlights of the car light the ground on none of them, and drops make no
+rings in the pools.
 
 ## What the game says
 
@@ -224,7 +226,15 @@ Two things that a packer for the RSX does may serve others:
   made a whole block pay for three lamps in every pixel.
 - **What is mostly hidden comes last and cheap.** The RSX tests depth for whole tiles only. So it shades the mortar behind
   every joint, although a thread of it shows. Runs that are three quarters under something else are drawn after the others,
-  with the program that far things have. On the street above the two gave the picture a quarter more pixels.
+  with the program that far things have. On the street above the two gave the picture a quarter more pixels. For a GPU that takes its
+  triangles from a list, `look` finds those that show less than a share of themselves (`behind` in `views`), and they are at
+  the end of the list.
+
+And two for a processor that has little time for each draw:
+
+- **Blocks of one material are joined** as long as 65,536 vertices do for them, so what is near each other is one draw.
+- **What does not fit in memory comes in portions.** The packer writes blocks that are near each other into one portion of a file. The
+  crate's `Stream` brings those that a place needs, a second ahead of the eye.
 
 ## An app for every console
 
