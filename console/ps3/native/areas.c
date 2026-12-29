@@ -16,6 +16,7 @@ typedef struct held {
   u32 used;                            // the last frame that drew it or wanted it
   int rank;                            // how far down the list of what is wanted, this frame
   bool dropped;                        // it is to go, for something nearer the top
+  bool alone;                          // nothing else would be drawn there: without it there is a hole
   u8 *head;
   const areas_part *parts;
   const areas_texture *textures;
@@ -23,6 +24,8 @@ typedef struct held {
 typedef struct seen { u32 key; u16 part, held, want; } seen;
 
 u32 areas_drawn, areas_triangles, areas_missing;
+static u32 by_file[AREAS_FILES];                // triangles, last frame
+static u32 holes;                              // pieces to be drawn with nothing to draw for them, over all frames
 typedef struct source {
   s32 file;
   u32 count;
@@ -195,7 +198,7 @@ static int clear_for(int area, u32 bytes, int rank) {
       bool idle = gpu.frame - h->used > 2 || h->dropped;
       if (!idle && h->rank <= rank + 8) break;
       // Those nobody wants cost next to nothing, the longer ago the less.
-      cost += idle ? (float)h->bytes / (float)(gpu.frame - h->used + 64) : (float)h->bytes * (1 + 400.0f / (float)(h->rank + 1));
+      cost += idle ? (float)h->bytes / (float)(gpu.frame - h->used + 64) : (float)h->bytes * (1 + 400.0f / (float)(h->rank + 1)) * (h->alone ? 30 : 1);
     }
     if (j < held_count ? all[order[j]].at - from < bytes : room_bytes - from < bytes) continue;
     if (cost < least) { least = cost; first = k; count = j - k; }
@@ -261,8 +264,9 @@ static held *find_held(float number) {
   return known(area) && *where(area) >= 0 ? &all[*where(area)] : NULL;
 }
 // It is wanted in this frame, as the number `rank` of all.
-static void keep(held *h, int rank) {
+static void keep(held *h, int rank, bool alone) {
   if (!h || h->dropped) return;
+  h->alone = alone || (h->used == gpu.frame && h->alone);
   if (h->used != gpu.frame || rank < h->rank) h->rank = rank;
   h->used = gpu.frame;
 }
@@ -271,9 +275,11 @@ void areas_step(void) {
   if (failed) { host_log("areas: a piece could not be read"); failed = false; }
   for (int i = 0; i < wanted_count; i++) {
     held *h = find_held(wanted[i].area);
-    keep(h, i);
+    held *other = find_held(wanted[i].instead);
+    const bool drawn = wanted[i].hidden <= 0, stands = other && other->state == HERE && !other->dropped;
+    keep(h, i, drawn && !stands);
     if (h && h->state == HERE && !h->dropped) continue;
-    keep(find_held(wanted[i].instead), i);
+    keep(other, i, drawn);
   }
   static struct { int area; const held *from; } units[16];
   for (int i = 0; i < wanted_count; i++) {
@@ -317,18 +323,20 @@ static int by_key(const void *a, const void *b) {
 }
 void areas_gather(const areas_seen *v) {
   draw_count = solid_count = areas_drawn = areas_triangles = 0;
+  memset(by_file, 0, sizeof by_file);
   if (!room) return;
   for (int w = 0; w < wanted_count; w++) {
     const scene_area *a = &wanted[w];
     if (a->hidden > 0) continue;
     const held *h = ready(a->area);
     if (!h) h = ready(a->instead);
-    if (!h) continue;
-    const areas_entry *e = entry(h->area);
-    const source *f = &files[h->area / AREAS_STEP];
+    if (!h && (!known((int)a->area) || !entry((int)a->area)->head)) continue;
+    const areas_entry *e = entry(h ? h->area : (int)a->area);
     float c[3], half[3];
     for (int k = 0; k < 3; k++) { c[k] = (e->low[k] + e->high[k]) * 0.5f; half[k] = (e->high[k] - e->low[k]) * 0.5f; }
     if (!within(v, c, half, a->at)) continue;
+    if (!h) { holes++; continue; }
+    const source *f = &files[h->area / AREAS_STEP];
     for (u32 i = 0; i < e->parts && draw_count < 4096; i++) {
       const areas_part *p = &h->parts[i];
       if (!within(v, p->center, p->half, a->at)) continue;
@@ -345,6 +353,7 @@ void areas_gather(const areas_seen *v) {
       if (group == 2) key = (u32)w;                // skies cover each other in the order they are asked for
       draws[draw_count++] = (seen){ group << 28 | (key & 0x3ff) << 12 | ((u32)(f - files) << 9) | (p->material & 0x1ff), (u16)i, (u16)(h - all), (u16)w };
       solid_count += group < 3;
+      by_file[f - files] += p->count / 3;
     }
   }
   qsort(draws, draw_count, sizeof *draws, by_key);
@@ -421,6 +430,9 @@ void areas_draw(bool blended) {
   }
 }
 int areas_status(char *to, size_t bytes) {
-  return snprintf(to, bytes, "{\"held\":%d,\"missing\":%u,\"used\":%u,\"room\":%u,\"draws\":%u,\"triangles\":%u,\"fetch\":%.0f,\"read\":%.0f}",
-                  held_count, areas_missing, room_used >> 20, room_bytes >> 20, areas_drawn, areas_triangles, (double)fetch_ms, (double)fetch_mib);
+  const u32 *n = by_file;
+  return snprintf(to, bytes, "{\"held\":%d,\"missing\":%u,\"used\":%u,\"room\":%u,\"draws\":%u,\"triangles\":%u,\"fetch\":%.0f,\"read\":%.0f,\"holes\":%u,"
+                  "\"files\":[%u,%u,%u,%u,%u,%u,%u,%u]}",
+                  held_count, areas_missing, room_used >> 20, room_bytes >> 20, areas_drawn, areas_triangles, (double)fetch_ms, (double)fetch_mib, holes,
+                  n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7]);
 }

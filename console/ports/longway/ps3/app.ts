@@ -33,13 +33,13 @@ let dark = 1, waiting = 1
 const lacking = new Float32Array(1), told = new Float32Array(4), was = new Float32Array(4)
 function seek(s: number) {
   dark = waiting = 1
-  drive.seek(Math.max(0, s))
+  drive.seek(mod(Math.max(0, s), LENGTH))
   director.reset()
   notice(chapters[chapterAt(v.s)]!.name)
 }
 function chapter(step: number) {
   const index = chapterAt(mod(v.s, LENGTH)), next = mod(index + step, chapters.length)
-  seek((Math.max(0, Math.floor(v.s / LENGTH) + Math.floor((index + step) / chapters.length))) * LENGTH + chapters[next]!.start)
+  seek(chapters[next]!.start)
 }
 function press(b: number) {
   if (b & START) paused = !paused
@@ -113,6 +113,12 @@ host.frame((dt, buttons, lx, ly, rx, ry) => {
   if (!waiting) dark = Math.max(0, dark - dt * 1.4)
   if (!paused && !waiting && !told[2])
     drive.tick(dt, { steering: clamp(dead(lx) + on(RIGHT) - on(LEFT), -1, 1), throttle: Math.max(on(R2), on(CROSS)), brake: on(L2), clutch: on(CIRCLE) })
+  // The game's later laps have another line, and only the first one's road is on the disk: here every lap is the first.
+  // Where one ends the road is the same in all, and nobody is met there.
+  if (v.s >= LENGTH) {
+    v.s -= LENGTH
+    ;(v as any).visits.reset(v.s)
+  }
   const r = roadFrame(v.s), { shot } = director.frame(v, paused ? 0 : dt, WIDE)
   const plane = place(v, r, dt), m = lens(shot, r, plane)
   shutter(m, r.yaw, r.pitch || 0, paused || waiting || told[2] ? 0 : v.speed, shot.fov ?? 58.5)

@@ -25,7 +25,7 @@
 #define SHADOW_SIZE 1024
 #define WIDTH 1440              // of the forward pass at most
 #define HEIGHT 810
-#define LEAST 0.6f
+#define LEAST 0.54f
 #define MIRROR_W 640
 #define MIRROR_H 360
 // The soft picture of the mirror: for ground that is wet but not a puddle.
@@ -1441,7 +1441,7 @@ void scene_draw(void) {
   const list *all[4] = { &camera_list, &mirror_list, &near_list, &far_list };
   u32 triangles[4];
   for (int i = 0; i < 4; i++) triangles[i] = all[i]->count ? all[i]->triangles + trim_kept(all[i]->pass) : 0;
-  char pieces[160];
+  char pieces[384];
   areas_status(pieces, sizeof pieces);
   snprintf(status, sizeof status, "{\"areas\":%s,\"size\":[%u,%u],\"draws\":%u,\"triangles\":%u,\"mirror\":[%u,%u],\"sun\":[%u,%u,%u,%u],\"words\":%u,\"spu\":[%.2f,%.2f,%.2f],\"rays\":%u,\"wait\":%.2f,\"free\":%.2f,\"share\":%.2f,\"eye\":[%.2f,%.2f,%.2f],\"forward\":[%.3f,%.3f,%.3f],\"fov\":%.1f}",
            pieces, wide, high, camera_list.count, triangles[0], mirror_list.count, triangles[1], near_list.count, triangles[2],
