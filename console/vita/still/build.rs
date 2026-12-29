@@ -12,7 +12,9 @@ fn main() {
     };
     // The time of a picture is when libvita2d's display callback has waited for the panel (play.rs). The compiler has none.
     let own: &[&str] = if env::var_os("CARGO_FEATURE_COMPILER").is_some() { &[] } else { &["sceDisplayWaitVblankStart", "vita2d_init_advanced", "sceGxmInitialize"] };
-    for name in own {
+    // The player of worlds in pieces also says when the panel takes a picture.
+    let more: &[&str] = if env::var("CARGO_PKG_NAME").as_deref() == Ok("threert-vita-areas") { &["sceDisplaySetFrameBuf"] } else { &[] };
+    for name in own.iter().chain(more) {
         println!("cargo:rustc-link-arg=-Wl,--wrap={name}");
     }
     let app = get("AOT_APP");

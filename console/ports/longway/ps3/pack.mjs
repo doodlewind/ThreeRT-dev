@@ -3,7 +3,7 @@
 import fs from 'node:fs'
 import {pathToFileURL} from 'node:url'
 import path from 'node:path'
-import {Areas} from '../../../ps3/tools/areas.mjs'
+import {Areas,VITA} from '../../../ps3/tools/areas.mjs'
 import {shape,LIT} from './mesh.mjs'
 const [game,baked,out,from='0',to='180']=process.argv.slice(2)
 const load=f=>import(pathToFileURL(path.resolve(game,f)))
@@ -14,7 +14,9 @@ const lit=file.layout(...LIT)
 const ground=file.material('ground','ground',lit,['two_sided'])
 export const anchor=id=>{const r=route((id+.5)*TILE);return [Math.round(r.x),Math.round(r.h)]}
 // Which level of the pictures each distance begins with, and how far its surface may be off, in metres.
-const LEVELS=[{mip:0,off:.4},{mip:1,off:1.5},{mip:3,off:6}]
+const off=(process.env.OFF||'2,5,14').split(',').map(Number)
+// Of the farthest the border gives way too, by less than a pixel there.
+const LEVELS=VITA?[{mip:1,off:off[0]},{mip:2,off:off[1]},{mip:4,off:off[2],free:true}]:[{mip:0,off:.4},{mip:1,off:1.5},{mip:3,off:6}]
 const BANDS={road0:[.004,128],road1:[.004,128],band0:[.02,128],band1:[.035,128],band2:[.09,128],band3:[.35,16],band4:[1.6,16]}
 const fine=(process.env.FINE||'0,1000').split(';').map(r=>r.split(',').map(Number))
 const wanted=(p,k)=>k>1||fine.some(([a,b])=>p>=a&&p<a+(b-a)*(k+1))
@@ -33,7 +35,7 @@ function mesh(p,name,[x,y],k){
   for(let i=0;i<n;i++)wide=Math.max(wide,Math.abs(at[3*i]))
   // Each half of the baked meshes covers the whole tile. Its own rows are those inside its picture.
   const index=p.index.filter((_,i)=>{const t=i-i%3,v=(p.uv[2*p.index[t]+1]+p.uv[2*p.index[t+1]+1]+p.uv[2*p.index[t+2]+1])/3;return v>0&&v<1})
-  const m=shape(at,p.uv,index,{fine,error:error*LEVELS[k].off,wide:[Math.min(wide,60),90]})
+  const m=shape(at,p.uv,index,{fine,error:error*LEVELS[k].off,lock:!LEVELS[k].free,wide:[Math.min(wide,60),90]})
   count[k]+=m.index.length/3
   return m
 }

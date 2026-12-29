@@ -1,5 +1,6 @@
 """scene.pak: the tables and pictures all programs share. cook.py BAKED OUT GAME"""
 import json
+import os
 import pathlib
 import struct
 import subprocess
@@ -10,6 +11,9 @@ from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "ps3/tools"))
 import scenepack as sp
+
+
+VITA = ".vita" if os.environ.get("CONSOLE") == "vita" else ""        # which of car.py's files
 
 
 def grade(c):
@@ -73,7 +77,7 @@ def picture(pack, label, path, size):
 
 def car(pack, baked, name):
     """Models NAME-body, NAME-wheel0... with the parts of car.py."""
-    z = np.load(baked / f"car/{name}.npz")
+    z = np.load(baked / f"car/{name}{VITA}.npz")
     if "car" not in pack.layout_ids:
         pack.layout("car", 40, [(0, 0, 4, "s16"), (2, 8, 1, "cmp"), (3, 12, 4, "u8n"), (4, 16, 4, "u8n"), (5, 20, 4, "u8n"), (6, 24, 4, "u8n"),
                                 (7, 28, 4, "u8n"), (9, 32, 4, "u8n"), (8, 36, 2, "s16")])
@@ -136,7 +140,7 @@ def car(pack, baked, name):
 
 
 def shadow(pack, baked):
-    keeps = np.load(baked / "car/car.npz")["shadow"]
+    keeps = np.load(baked / f"car/car{VITA}.npz")["shadow"]
     n = keeps.shape[1]
     # Swizzled boxes of 256 by 256 by 64: the axes take turns for as long as they have bits.
     d = keeps.shape[0] - 1
@@ -224,7 +228,7 @@ def main():
     shadow(pack, baked)
     # What the game's meter reads every hundred metres (bake/meter.mjs), without the stations.
     rows = json.loads((baked / "meter.json").read_text())
-    (out / "meter.bin").write_bytes(b"".join(struct.pack(">4f", *r[1:]) for r in rows))
+    (out / "meter.bin").write_bytes(b"".join(struct.pack("<4f" if VITA else ">4f", *r[1:]) for r in rows))
     (out.parent / "app/car-nodes.json").write_text(json.dumps(places))
     print(pack.write(out / "scene.pak"))
 

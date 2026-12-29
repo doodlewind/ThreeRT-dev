@@ -1,5 +1,6 @@
-"""sounds.pak: the engine's cuts, noise and the songs. sounds.py GAME OUT"""
+"""sounds.pak: the engine's cuts, noise and the songs. sounds.py GAME OUT; with CONSOLE=vita for the Vita."""
 import json
+import os
 import pathlib
 import struct
 import subprocess
@@ -8,6 +9,7 @@ import sys
 import numpy as np
 
 game, out = map(pathlib.Path, sys.argv[1:])
+END = "<" if os.environ.get("CONSOLE") == "vita" else ">"  # the order of the bytes, but for the heads of ADPCM blocks
 STEPS = [7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230,
          253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327,
          3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767]
@@ -48,7 +50,7 @@ sounds, blob = [], b""
 def add(name, x, rate, packed=False):
     global blob
     blob += bytes(-len(blob) % 16)
-    data, frames = adpcm(x) if packed else (x.astype(">i2").tobytes(), len(x))
+    data, frames = adpcm(x) if packed else (x.astype(END + "i2").tobytes(), len(x))
     sounds.append((name, rate, x.shape[1], frames, len(blob), len(data), int(packed)))
     blob += data
 
@@ -60,7 +62,7 @@ noise = np.random.default_rng(73429).uniform(-1, 1, (24000 * 5, 2)) * 32000
 add("noise", noise, 24000)
 for song in "daybreak", "drift", "pass", "needles", "ebb":
     add(song, pcm(game / f"public/sound/{song}.mp3", 44100, 2), 44100, True)
-table = b"".join(struct.pack(">24s6I", s[0].encode(), *s[1:]) for s in sounds)
-(out / "sounds.pak").write_bytes(struct.pack(">2I", 0x534F554E, len(sounds)) + table + blob)
+table = b"".join(struct.pack(END + "24s6I", s[0].encode(), *s[1:]) for s in sounds)
+(out / "sounds.pak").write_bytes(struct.pack(END + "2I", 0x534F554E, len(sounds)) + table + blob)
 (out.parent / "app/sounds.json").write_text(json.dumps({"names": [s[0] for s in sounds], "seconds": [s[3] / s[1] for s in sounds]}))
 print(len(sounds), "sounds,", len(blob) >> 20, "MiB")

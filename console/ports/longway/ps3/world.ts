@@ -4,6 +4,7 @@ import daylight from '@game/daylight.json'
 import built from '@baked/built.json'
 import { route, smooth, mix, TILE, LENGTH } from '@game/route.js'
 import { params, SUN, LOOK, FILM, AIR, NEAR, SIDE, AROUND, BEAM, AHEAD, CAST, VEIL } from './params.ts'
+import { ROAD, ROAD_WOODS, THINGS, THINGS_WOODS, THINGS_WOODS_LATE } from '@console/detail.ts'
 
 // Pieces by file: 0 the ground, 1 the mountains, 2 the sky, 3 what stands there, 4 grass, 5 what is mirrored, 6 water, 7 tunnels and the like.
 const STEP = 8192, MOST = 2048, areas = new Float32Array(MOST * 8)
@@ -137,15 +138,15 @@ export function show(r: { s: number; x: number; h: number; d: number; yaw: numbe
   air(params[SUN + 1]!, gold, h + up)
   // The first are fetched first: what is under and before the car, the sky, and then farther and finer.
   count = 0
-  // In the forest what stands on a piece has up to 250,000 triangles, and nobody sees far: there the levels end sooner.
   const here = Math.floor(s / 90), along = s % 90, woods = d > 15500 && d < 21000
-  const fine = woods && along < 45 ? 1 : 2, middle = woods ? 3 : 5, near = woods ? 2 : 3
+  const road = woods ? ROAD_WOODS : ROAD, things = woods ? THINGS_WOODS : THINGS, near = road[0]!
+  const fine = woods && along >= 45 ? THINGS_WOODS_LATE : things[0]!
   for (let k = 0; k < near; k++) ground(0, s, here + k, 0, k ? 1 : 2, x, h)
   light(d, gold, r.yaw)
   const sky = d / 900, one = Math.floor(sky), share = smooth(0, 1, sky - one)
   put(2 * STEP + one % 36, -1, 1, 0, 0, 0)
   put(2 * STEP + (one + 1) % 36, -1, share, 0, 0, share > 0 ? 0 : 1)
-  for (let k = near; k < 24; k++) ground(0, s, here + k, k < (woods ? 5 : 8) ? 1 : 2, 2, x, h)
+  for (let k = near; k < road[2]!; k++) ground(0, s, here + k, k < road[1]! ? 1 : 2, 2, x, h)
   // No camera is more than 10 m behind the car: what it has passed is far soon.
   const passed = along < (woods ? 14 : 25) ? 0 : 1
   for (let k = 1; k < 7; k++) ground(0, s, here - k, k < 2 ? passed : k < 3 ? 1 : 2, k < 2 ? 1 : 2, x, h)
@@ -175,7 +176,7 @@ export function show(r: { s: number; x: number; h: number; d: number; yaw: numbe
   }
   for (let k = 0; k < 20; k++) ground(6, s, here + k, 0, -1, x, h)
   for (let k = 1; k < 7; k++) ground(6, s, here - k, 0, -1, x, h)
-  for (let k = 0; k < 20; k++) ground(3, s, here + k, k < fine ? 0 : k < middle ? 1 : 2, k < 2 ? 1 : 2, x, h)
+  for (let k = 0; k < things[2]!; k++) ground(3, s, here + k, k < fine ? 0 : k < things[1]! ? 1 : 2, k < 2 ? 1 : 2, x, h)
   for (let k = 1; k < 7; k++) ground(3, s, here - k, k < 2 ? passed : k < 3 ? 1 : 2, k < 2 ? 1 : 2, x, h)
   ground(4, s, here, 0, -1, x, h)
   ground(4, s, here + 1, 0, -1, x, h)

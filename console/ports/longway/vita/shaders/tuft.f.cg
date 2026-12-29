@@ -1,0 +1,9 @@
+// tuft.f.cg of the PS3, which leaves out by itself what the RSX's alpha test does there: 48 of 255.
+#include "air.cg"
+uniform sampler2D leaves : TEXUNIT7;
+half4 main(float3 st : TEXCOORD0, float4 haze : TEXCOORD1, float4 color : TEXCOORD2) : COLOR {
+  half4 leaf = tex2Dbias(leaves, float4(st.xy, 0, -0.4));
+  half left = leaf.a * 1.3h * color.a;
+  if (left < 0.188h) discard;
+  return half4(encode((half3)(leaf.rgb * color.rgb + haze.rgb)), left);
+}

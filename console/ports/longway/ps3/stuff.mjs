@@ -3,12 +3,13 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import {pathToFileURL} from 'node:url'
-import {Areas} from '../../../ps3/tools/areas.mjs'
+import {Areas,VITA} from '../../../ps3/tools/areas.mjs'
 const [game,baked,out,from='0',to='180']=process.argv.slice(2)
 const {route,TILE,smooth}=await import(pathToFileURL(path.resolve(game,'src/route.js')))
 const {createRequire}=await import('node:module')
-const {MeshoptEncoder:E}=createRequire(path.resolve(game)+'/package.json')('meshoptimizer')
-await E.ready
+const {MeshoptEncoder:E,MeshoptSimplifier:S}=createRequire(path.resolve(game)+'/package.json')('meshoptimizer')
+await Promise.all([E.ready,S.ready])
+if(VITA)S.useExperimentalFeatures=true
 const fine=(process.env.FINE||'0,1000').split(';').map(r=>r.split(',').map(Number))
 const wanted=(p,k)=>k>1||fine.some(([a,b])=>p>=a&&p<a+(b-a)*(k+1))
 const atlas=JSON.parse(fs.readFileSync(baked+'/stuff/atlas.json')),looks=JSON.parse(fs.readFileSync(baked+'/stuff/cards.json')).looks
@@ -67,6 +68,35 @@ function split(o,centre,kind,level){
   }
   return parts
 }
+// For the Vita, which draws a fifth of what the PS3 does. Of leaves some go, whole sprays at a time, and the others grow into
+// their place; stones get fewer triangles. MOST: triangles of a piece, for each level.
+const MOST={scrub:[7000,0,0],sprays:[17000,5000,0],solid:[9000,3000,1100],sheet:[2500,900,300],cards:[9000,4500,1800],grass:[5200]}
+const chance=n=>{const x=Math.sin(n*127.1+31.7)*43758.5453;return x-Math.floor(x)}
+function fewer(o,kind,level){
+  const most=MOST[kind][level],count=o.index.length/3
+  if(count<=most)return o
+  if(!most)return null
+  if(kind==='solid'||kind==='sheet'){
+    const [index]=S.simplifyWithAttributes(o.index,o.place,3,o.light,3,[.3,.3,.3],null,most*3,1,['Prune'])
+    return {...o,index}
+  }
+  const n=o.place.length/3,up=Int32Array.from({length:n},(_,i)=>i),top=i=>{while(up[i]!==i)i=up[i]=up[up[i]];return i}
+  for(let i=0;i<o.index.length;i+=3){const a=top(o.index[i]);up[top(o.index[i+1])]=a;up[top(o.index[i+2])]=a}
+  const share=most/count,grow=Math.min(1.9,share**-.42),mid=new Float64Array(n*4)
+  for(let i=0;i<n;i++){const t=top(i)*4;for(let k=0;k<3;k++)mid[t+k]+=o.place[3*i+k];mid[t+3]++}
+  const place=Float32Array.from(o.place)
+  for(let i=0;i<n;i++){const t=top(i)*4;for(let k=0;k<3;k++){const m=mid[t+k]/mid[t+3];place[3*i+k]=m+(place[3*i+k]-m)*grow}}
+  const index=[]
+  for(let i=0;i<o.index.length;i+=3)if(chance(top(o.index[i]))<share)index.push(o.index[i],o.index[i+1],o.index[i+2])
+  return {...o,place,index:Uint32Array.from(index)}
+}
+function sparser(rows,most){
+  const n=rows.length/12
+  if(!VITA||n*2<=most)return rows
+  const share=most/2/n,grow=Math.min(1.8,share**-.45),keep=[]
+  for(let i=0;i<n;i++)if(chance(rows[12*i+6]*977+i)<share){const r=Array.from(rows.subarray(12*i,12*i+12));r[3]*=grow;r[4]*=1+(grow-1)*.25;keep.push(...r)}
+  return new Float32Array(keep)
+}
 function cards(rows,centre,material,start){
   const groups=new Map(),list=rows.length/12
   for(let i=0;i<list;i++){
@@ -117,13 +147,17 @@ for(let id=+from;id<+to;id++)for(const half of [0,1]){
   let all
   for(const l of list){
     if(l.kind==='cards'){all=take(l.rows);for(let i=0;i<all.length;i+=12){all[i]-=base[0];all[i+1]-=base[1]}continue}
-    parts[l.level].push(...split({place:local(take(l.place)),light:take(l.light),uv:take(l.uv),index:take(l.index,Uint32Array)},centre,l.kind,l.level))
+    const o={place:local(take(l.place)),light:take(l.light),uv:take(l.uv),index:take(l.index,Uint32Array)}
+    if(!VITA){parts[l.level].push(...split(o,centre,l.kind,l.level));continue}
+    // Its levels are one coarser, where there is a coarser one.
+    const last=!list.some(q=>q.kind===l.kind&&q.level===l.level+1)
+    for(const k of [0,1,2])if(l.level===k+1||last&&k>=l.level){const f=fewer(o,l.kind,k);if(f)parts[k].push(...split(f,centre,l.kind,k))}
   }
   const pick=f=>{const keep=[];for(let i=0;i<all.length;i+=12)if(f(all.subarray(i,i+12)))keep.push(...all.subarray(i,i+12));return new Float32Array(keep)}
-  for(const [k,least] of [0,.45,1.7].entries())parts[k].push(...cards(pick(r=>r[11]>0&&Math.max(r[3],r[4])>=least&&(r[5]===6||r[11]===2||r[5]>=4)),centre,MATERIAL[k>>1].shrub))
+  for(const [k,least] of [0,.45,1.7].entries())parts[k].push(...cards(sparser(pick(r=>r[11]>0&&Math.max(r[3],r[4])>=least&&(r[5]===6||r[11]===2||r[5]>=4)),MOST.cards[k]),centre,MATERIAL[k>>1].shrub))
   const p=id*2+half
   for(const k of [0,1,2])if(wanted(p,k)&&parts[k].length){size[k]+=stuff.area(p+360*k,parts[k],[]);sum[k]+=parts[k].reduce((n,p)=>n+p.index.length/3,0)}
-  const blades=cards(pick(r=>r[11]===0),centre,tuft)
+  const blades=cards(sparser(pick(r=>r[11]===0),MOST.grass[0]),centre,tuft)
   if(wanted(p,0)&&blades.length){size[3]+=grass.area(p,blades,[]);sum[3]+=blades.reduce((n,p)=>n+p.index.length/3,0)}
   pieces++
 }

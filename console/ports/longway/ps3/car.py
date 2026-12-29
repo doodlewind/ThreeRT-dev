@@ -4,12 +4,16 @@ car(BAKED, name) gives {node: {kind: arrays}}; `python car.py BAKED` writes BAKE
 """
 import ctypes
 import json
+import os
 import pathlib
 import sys
 
 import numpy as np
 
 AZIMUTHS, HEIGHTS = 8, (0.5, 0.15)       # radians; from the car's front, clockwise from above
+# Metres that a surface may be off. A Vita's screen is half as fine, and it draws a fifth of the triangles.
+VITA = os.environ.get("CONSOLE") == "vita"
+ERROR = {"cabin": 0.0024, "car": 0.0062, "other": 0.012, "flock": 0.011, "picture": 0.004} if VITA else {"cabin": 0.0009, "car": 0.0013, "other": 0.004, "flock": 0.003, "picture": 0.001}
 rng = np.random.default_rng(5)
 
 
@@ -223,7 +227,7 @@ def bake(baked, name):
             touched[p["index"][vis[i]].ravel()] = True
             p["index"] = p["index"][touched[p["index"]].any(1)]
         if len(p["index"]):
-            p["index"] = simplify(p, {"cabin": 0.0009, "car": 0.0013, "other": 0.004, "flock": 0.003}[name] if not p.get("picture") else 0.001)
+            p["index"] = simplify(p, ERROR[name] if not p.get("picture") else ERROR["picture"])
         after += len(p["index"])
     print(name, before, "triangles,", after, "left")
     # The world the light is measured in: the simplified car on the ground.
@@ -259,7 +263,7 @@ def bake(baked, name):
         print("  ", key, base, "vertices", sum(map(len, idx)), "triangles")
     if name == "car":
         result["shadow"] = shadow(car)
-    np.savez_compressed(baked / "car" / f"{name}.npz", **result)
+    np.savez_compressed(baked / "car" / f"{name}{'.vita' if VITA else ''}.npz", **result)
 
 
 def shadow(car, n=256, slices=64, size=5.0):

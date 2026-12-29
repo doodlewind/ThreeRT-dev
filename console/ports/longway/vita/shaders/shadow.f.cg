@@ -1,0 +1,14 @@
+// shadow.f.cg of the PS3 with the sun's 64 azimuths on one sheet, 8 in a row (console/vita/tools/scene.py).
+uniform sampler2D keeps : TEXUNIT0;
+uniform sampler2D sky : TEXUNIT1;
+uniform float4 p_cast;                 // the azimuth from 0 to 1, how much sun gets here, what is left of the light without it
+half4 main(float2 st : TEXCOORD0) : COLOR {
+  float slice = frac(p_cast.x) * 64 - 0.5, a = floor(slice), t = slice - a;
+  a = a < 0 ? a + 64 : a;
+  float b = a > 62.5 ? 0 : a + 1;
+  float2 inside = clamp(st, 0.004, 0.996);
+  half one = tex2D(keeps, (inside + float2(fmod(a, 8), floor(a / 8))) / 8).r, two = tex2D(keeps, (inside + float2(fmod(b, 8), floor(b / 8))) / 8).r;
+  half sun = lerp(1.0h, lerp(one, two, (half)t), (half)p_cast.y);
+  half left = lerp((half)p_cast.z, 1.0h, sun) * lerp(0.25h, 1.0h, tex2D(sky, st).r);
+  return half4(0, 0, 0, 1 - sqrt(left));
+}

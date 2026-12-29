@@ -1,11 +1,11 @@
 // areas1.pak, the mountains, and ranges.bin, which of them each hundred metres of the road sees:
 //     node ranges.mjs BAKED OUT [from] [to], rows of the table; only what those see is packed
 import fs from 'node:fs'
-import {Areas} from '../../../ps3/tools/areas.mjs'
+import {Areas,VITA} from '../../../ps3/tools/areas.mjs'
 import {shape,LIT} from './mesh.mjs'
 const [baked,out,from='0',to='324']=process.argv.slice(2)
 const list=JSON.parse(fs.readFileSync(baked+'/ranges/list.json'))
-const PIXEL=.0008,LEVELS=4,ROWS=324,LENGTH=32400
+const PIXEL=VITA?.0012:.0008,LEVELS=4,ROWS=324,LENGTH=32400
 const file=new Areas(out+'/areas1.pak',list.length*LEVELS)
 const ground=file.material('ground','ground',file.layout(...LIT))
 const rows=Array.from({length:ROWS},()=>[]),used=new Set()
@@ -31,9 +31,11 @@ for(const u of used){
   const i=u>>2,level=u&3,m=info[i],b=fs.readFileSync(m.f+'.bin'),box=list[i].box
   const view=([at,n],T)=>new T(b.buffer.slice(b.byteOffset+at,b.byteOffset+at+n))
   const at=view(m.place,Float32Array)
-  const origin=[box[0],box[1],box[2]].map(x=>Math.round(x)),reach=Math.max(box[4],box[5],box[6])+2
+  // What hides the cracks where two levels meet: the Vita has to save the triangles of a border that stays.
+  const skirt=VITA?m.texel*2**level*6:0
+  const origin=[box[0],box[1],box[2]].map(x=>Math.round(x)),reach=Math.max(box[4],box[5],box[6])+2+1.5*skirt
   const p=shape(at,view(m.uv,Float32Array),view(m.index,Uint32Array),{fine:2**Math.floor(Math.log2(32767/reach)),origin,
-    error:m.texel*2**level*1.7,wide:[m.w*m.texel,m.h*m.texel]})
+    error:m.texel*2**level*(VITA?2.6:1.7),lock:!VITA||level<1,skirt,wide:[m.w*m.texel,m.h*m.texel]})
   const l=m.levels[level]
   const size=file.area(u,[{...p,material:ground,value:[1/m.gain],texture:[0]}],[{format:'dxt1',w:l.w,h:l.h,mips:m.levels.length-level,srgb:true,aniso:2,
     bytes:b.subarray(m.texels[0]+l.first*8,m.texels[0]+m.texels[1])}])
@@ -47,6 +49,7 @@ const words=2+table.length+list.length,bin=Buffer.alloc(words*4+entries.length*2
 ;[list.length,ROWS,...table].forEach((v,i)=>bin.writeUInt32BE(v,i*4))
 list.forEach((r,i)=>bin.writeFloatBE(-r.box[2],(2+table.length+i)*4))
 entries.forEach((v,i)=>bin.writeUInt16BE(v,words*4+i*2))
+if(VITA){bin.subarray(0,words*4).swap32();bin.subarray(words*4).swap16()}
 fs.writeFileSync(out+'/ranges.bin',bin)
 file.close()
 const load=rows.filter(r=>r.length).map(r=>[r.length,...r.reduce((s,[,u])=>[s[0]+cost.get(u)[0]/2**20,s[1]+cost.get(u)[1]],[0,0])])

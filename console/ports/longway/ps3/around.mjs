@@ -1,7 +1,7 @@
 // areas5.pak, what a car mirrors every 90 metres; around.bin, the light on it from six sides there and how much sun
 // it gets every 2.5 metres: node around.mjs BAKED OUT [from] [to], stations
 import fs from 'node:fs'
-import {Areas} from '../../../ps3/tools/areas.mjs'
+import {Areas,VITA} from '../../../ps3/tools/areas.mjs'
 import {bc1} from './bc1.mjs'
 const [baked,out,from='0',to='32400']=process.argv.slice(2),dir=baked+'/around/',N=128
 const half=new Float32Array(65536)
@@ -36,5 +36,5 @@ for(let i=0;i<360;i++){
   }
   file.area(i,[],[{format:'dxt1',w:N,h:N,mips:6,cube:true,bytes:Buffer.concat(bytes)}]);n++
 }
-fs.writeFileSync(out+'/around.bin',Buffer.concat([light,sun]))
+fs.writeFileSync(out+'/around.bin',Buffer.concat([VITA?light.swap32():light,sun]))
 console.log(n,'cubes',(file.close()/2**20).toFixed(0),'MiB')
