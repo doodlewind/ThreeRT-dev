@@ -9,8 +9,8 @@
 | | |
 | --- | --- |
 | Seen on a real PS3 | The whole lap of 32 km in one go from the chase camera, the end of it, and the beginning of the next. The driver's seat with gauges and both mirrors, the camera on the nose, the one beside the road, the one from the front and the one in the air. The sheep, and the car that comes the other way |
-| Its time | @@LAP@@ |
-| Known to be wrong | Pines are coarser and brighter than the game's. Rails in the evening are less golden. The cabin is darker. The waterfalls and their spray stand still. Rarely a far mountain is missing for a moment |
+| Its time | **30 frames a second for the whole lap.** 37 minutes of cruising without a cut, 895 samples of a second or so: no mean above 34.1 ms, 94 of 100 below 33.5. Single frames are late: in 16 of the samples one took more than 40 ms, the longest 48.6. What gives way is the picture: 784 to 1440 wide, half of the time above 1248; the pine forest is at the small end. The game's own code takes 5.7 ms a frame. 13 GB came from the disk. In the cabin by the lake, with two mirrors, a frame took 34.5 ms |
+| Known to be wrong | Pines are coarser and brighter than the game's. Rails in the evening are less golden. The cabin is darker. The waterfalls and their spray stand still |
 | Not done yet | Sound plays and has not been compared. The six cameras have been seen at one place each, not for a lap |
 
 [Longway](https://github.com/handcraftedsoft/longway) is a drive of 32 km through New Zealand's Southern Alps in a 1969 Targa,

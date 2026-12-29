@@ -168,7 +168,7 @@ static u32 end_of(const held *h) { return h->at + h->bytes; }
 static bool gone(const held *h) { return h->state == HERE && gpu.frame - h->used > GPU_SLOTS + 1; }
 // What stands in last is small, many, and stays: strewn over the room it would leave no stretch for a large one. It has
 // the high end for itself, from the moment one is asked for.
-#define SHELF (16u << 20)
+#define SHELF (19u << 20)
 static u32 shelf;
 static bool shelved;                         // the one a place is looked for now
 static u32 lowest(void) { return shelved ? room_bytes - shelf : 0; }
