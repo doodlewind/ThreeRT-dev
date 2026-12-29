@@ -2,7 +2,7 @@
 
 > [!WARNING]
 > **Work in progress, and meant to disappear.** How a game gets to a console is in [`console/world`](../../world), for any game and
-> any console. What is left here is this game's description of itself: four files that know no console. They are here because the
+> any console. What is left here is this game's description of itself: five files that know no console. They are here because the
 > game does not know that this exists ([what has to happen first](#why-this-port-still-exists)).
 
 [Longway](https://github.com/handcraftedsoft/longway) is a drive of 32 km through New Zealand's Southern Alps in a 1969 Targa,
