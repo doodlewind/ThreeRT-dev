@@ -922,6 +922,13 @@ npm run reel:hybrid -- --analyze
 
 `check:hybrid` compares native PNGs for unmodified entry conversion, fallback, motion, object disposal, off-camera hits, maps, TSL, glass, history rejection, resizing and reconstruction. `--window` also presents through a hidden native swapchain and exercises mouse, keyboard, resize and scene changes. On Windows, add `--dx12` to repeat the converted application and resize exercise on the DirectX 12 raster backend. To select a particular graphics device, set `WGPU_ADAPTER_NAME` to a distinctive part of its name. The ordinary build checks for fallback when no vendor SDK is present. `node tools/check-webgpu-gate.ts --build --render` checks the separate WebGPU-only host.
 
+The checks are independent of each other and run four at a time (`--jobs`). While working on one part, choose them by name or by group. `--list` shows both. A picture that differs does not end a run: the last line names every check that failed. A new check goes into the file of its group in [`tools/hybrid-checks`](../tools/hybrid-checks).
+
+```sh
+npm run check:hybrid -- --list
+npm run check:hybrid -- --only shadow-api,reflections
+```
+
 The standard benchmarks run without VSync, presentation or PNG readback and include JS, submission and a GPU wait. The GPU profile collects timestamps separately. The host emits `[first-pipelines]` with pipeline count and synchronous creation time for the first measured callback. It includes descriptor decoding. It excludes driver work delayed until queue submission.
 
 `bench:hybrid -- --scaling` compares the circuit at 720p and 1080p with both raster controls, full and half ray grids, and the low preset with and without temporal upscaling. Run with `WGPU_ADAPTER_NAME` to characterize another GPU. See `scaling-raw.json` for actual render/ray resolution, first-frame pipeline counts and individual times.
