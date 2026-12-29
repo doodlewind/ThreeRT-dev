@@ -18,7 +18,8 @@ export async function baker(given,F){
   const compress=compressor(device)
   const camera=new T.PerspectiveCamera(50,1,.1,50000)
   camera.layers.set(LAYER)
-  scene.traverse(o=>{if(o.isLight)o.layers.enable(LAYER)})
+  // A light's shadows are those of what the camera sees, and a bake's sees one mesh, unless the light has layers of its own.
+  scene.traverse(o=>{if(o.isLight){o.layers.enable(LAYER);o.shadow?.camera.layers.enable(LAYER+1)}})
   const flat=new Map(),whole_=new Map(),fade=TSL.uniform(new T.Vector2(-2,1))
   // The game's material, drawn where the attribute `bake` says.
   // Without what depends on where the eye is, unless it is `whole`.
@@ -192,12 +193,12 @@ export async function baker(given,F){
   // One piece of ground: pictures of the way and of every band.
   async function piece(i){
     const id=Math.floor(i/PER_TILE),which=i%PER_TILE,start=which*HALF,jobs=[]
-    const slices=HALF/SLICE
-    for(let k=0;k<slices;k++){
-      const s=id*TILE+start+(k+.5)*SLICE
-      await stand(s)
+    const slices=HALF/SLICE,place=k=>id*TILE+start+(k+.5)*SLICE
+    // What is mirrored goes over from slice to slice, and into the pieces before and behind.
+    for(let k=place(-1)<0?0:-1;k<slices+(place(slices)<LENGTH?1:0);k++){
+      await stand(place(k))
       const {ground,road}=world.tile(id)
-      if(!k){
+      if(!jobs.length){
         // Two pictures, for 45 texels a metre are too few right before the car.
         const n=road.geometry.attributes.uv.count/carriageway(road,start,0,1).cols-1,first=which*n/PER_TILE,mid=first+Math.round(n/PER_TILE/2)
         jobs.push({name:'road0',part:carriageway(road,start,first,mid),source:road,to:target(1024,4096)})
@@ -210,8 +211,9 @@ export async function baker(given,F){
         const m=j.mesh??=flatMesh(j.source,j.part,true)
         m.visible=true;m.position.copy(j.source.parent.position);m.updateMatrixWorld(true)
         const {from=0,to=1}=j.part,at=x=>(x/slices-from)/(to-from)
-        if(k)fade.value.set(at(k-.3),at(k+.3)-at(k-.3))
-        draw(m,j.to,at(k?k-.3:0),at(k+1+(k+1<slices?.3:0)),false)
+        const first=!j.drawn;j.drawn=true
+        if(!first)fade.value.set(at(k-.3),at(k+.3)-at(k-.3))
+        draw(m,j.to,at(first?Math.min(0,k):k-.3),at(k+1.3),false)
         fade.value.set(-2,1)
         m.visible=false
       }

@@ -21,6 +21,16 @@ meets (`visits.js`), its controls (`input.js`) and its sound (`audio.js`, `engin
 | `bodies.ts`, `light.ts` | Where bodies are, and the sun and the air: what the game says in modules that draw as well |
 
 @@STAND@@
+
+## What is left out
+
+- Every lap is the first: later ones have another line, other plants and other stones in the game. At the end of the road the
+  car's place is set back by its length.
+- The roof stays closed, and with it the bird that comes to an open car. One colour. The arcade mode of the last radio station.
+- The opening film, menus and settings; notices are a line of text.
+- Depth of field and temporal antialiasing. Motion blur is there for what stands still, by its distance, and not for the car.
+  Clouds, their shadows, foam and the falls stand still.
+- Lakes mirror what is around the car, not a picture of their own. No water in the river beds that are not lakes.
 ## Make it
 
 One needs the game (`npm ci` there), [Chrome](https://www.google.com/chrome/), `uv`, `bun`, ffmpeg, ImageMagick, and what
@@ -32,9 +42,10 @@ make bake
 make pack    --device ps3
 make program --device ps3
 make send    --device ps3 --host 192.168.0.2
+make still   --at 1000,24500 --views 0,1     # what the game itself shows there, to compare
 ```
 
-For the other console it is `--device vita`, with Pocket Devkit open on it and no `--host`.
+The bake takes 6 GB for the PlayStation 3 and 2.3 GB for the Vita. For the other console it is `--device vita`, with Pocket Devkit open on it and no `--host`.
 
 The buttons are the game's own, those a browser gives it. Where a console has no R2, L2, L3 or R3 they are not there.
 

@@ -23,7 +23,7 @@ export async function scene(canvas,w,h){
   grass.colorNode=mix(mix(color(0x44702c),color(0x86963f),patches.add(.5).clamp(0,1)),color(0x7d7263),steep)
 
   const cols=[];for(let i=-24;i<=24;i++){const t=i/24;cols.push(Math.sign(t)*(WIDTH+Math.abs(t)**2.4*176-(Math.abs(i)<1?WIDTH:0)))}
-  const spread=[...new Set([...cols.filter(c=>c<0),...cols.filter(c=>c>0)])].sort((a,b)=>a-b)
+  const spread=[...new Set([-WIDTH,WIDTH,...cols.filter(c=>c)])].sort((a,b)=>a-b)
   function strip(list,rows,from,height,material){
     const p=[],q=[],index=[],n=list.length
     for(let k=0;k<=rows;k++)for(const c of list){const s=from+k*TILE/rows;p.push(way(s).x+c,height(c,s),-k*TILE/rows);q.push(c,s)}
