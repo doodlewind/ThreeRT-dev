@@ -1,3 +1,0 @@
-// What the game gives a colour and no light.
-#include "car.cg"
-half4 main(float4 mirror : TEXCOORD3) : COLOR { return half4(encode(mirror.rgb * (half)p_ahead.w), 0); }

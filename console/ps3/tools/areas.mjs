@@ -6,8 +6,8 @@
 //     file.area(index, parts, textures)                 // see `area`
 //     file.close()
 //
-// With CONSOLE=vita in the environment they are for console/vita/areas: numbers and texels in the order of that machine.
-// The callers write the same bytes for both.
+// A machine that wants numbers or texels in another order says so with a third argument, { order: 'little', texels }: what
+// callers write is the same for all.
 import { closeSync, openSync, writeSync } from 'node:fs'
 
 export const FORMAT = { rgb565: 4, argb8: 5, dxt1: 6, dxt23: 7, dxt45: 8, b8: 1, g8b8: 11 }
@@ -15,7 +15,6 @@ const TYPES = { s16n: 1, f32: 2, f16: 3, u8n: 4, s16: 5, cmp: 6, u8: 7 }
 const FLAGS = { two_sided: 1, blend: 2, add: 4, no_depth_write: 8, alpha_test: 16, offset: 64, sky: 128, premultiplied: 512, fringe: 65536 }
 const ANISO = { 1: 0, 2: 1, 4: 2, 6: 3, 8: 4, 10: 5, 12: 6, 16: 7 }
 const BLOCK = 4096
-export const VITA = process.env.CONSOLE === 'vita'
 const WIDE = { s16n: 2, f32: 4, f16: 2, u8n: 1, s16: 2, cmp: 4, u8: 1 }
 /** The numbers of `width` bytes in `bytes` the other way round. */
 export function turned(bytes, width) {
@@ -38,51 +37,12 @@ export function swizzle(w, h, texel, bytes) {
   return out
 }
 
-// Where unit x, y is in a picture of w by h of them: the low bits take turns, and what is left of the longer side follows.
-function turns(w, h, yFirst) {
-  const at = new Uint32Array(w * h)
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    let to = 0
-    for (let bit = 0, k = 0; 1 << bit < Math.max(w, h); bit++) for (const [v, n] of yFirst ? [[y, h], [x, w]] : [[x, w], [y, h]])
-      if (1 << bit < n) to |= ((v >> bit) & 1) << k++
-    at[y * w + x] = to
-  }
-  return at
-}
-const known = new Map()
-const order = (w, h, yFirst) => {
-  const key = `${w} ${h} ${yFirst}`
-  if (!known.has(key)) known.set(key, turns(w, h, yFirst))
-  return known.get(key)
-}
-/** A texture's levels as the GXM has them: blocks sorted like texels, the other axis first, and A, R, G, B the other way round. */
-export function forGxm(t) {
-  const block = t.format.startsWith('dxt'), unit = t.format === 'dxt1' ? 8 : block ? 16 : { argb8: 4, b8: 1 }[t.format], faces = t.cube ? 6 : 1, out = []
-  if (!unit) throw Error(`no ${t.format} on the Vita`)
-  const face = t.bytes.length / faces
-  for (let f = 0; f < faces; f++) {
-    let at = f * face, w = t.w, h = t.h
-    const levels = []
-    for (let l = 0; l < (t.mips ?? 1); l++) {
-      const [a, b] = block ? [Math.max(1, w >> 2), Math.max(1, h >> 2)] : [w, h], from = t.bytes.subarray(at, at + a * b * unit), to = Buffer.alloc(from.length)
-      const vita = order(a, b, true), rsx = block ? null : order(a, b, false)
-      for (let i = 0; i < a * b; i++) {
-        const s = (rsx ? rsx[i] : i) * unit, d = vita[i] * unit
-        if (unit === 4) { to[d] = from[s + 1]; to[d + 1] = from[s + 2]; to[d + 2] = from[s + 3]; to[d + 3] = from[s] } else from.copy(to, d, s, s + unit)
-      }
-      levels.push(to)
-      at += from.length
-      w = Math.max(1, w >> 1)
-      h = Math.max(1, h >> 1)
-    }
-    const all = Buffer.concat(levels)
-    out.push(all, Buffer.alloc(t.cube ? up(all.length, 2048) - all.length : 0))
-  }
-  return Buffer.concat(out)
-}
-
 export class Areas {
-  constructor(path, most) {
+  /** machine: `order` of the bytes in a number, 'big' or 'little'; `texels` turns a texture of `area` into its own bytes. */
+  constructor(path, most, machine = {}) {
+    this.little = machine.order === 'little'
+    this.texels = machine.texels ?? ((t) => t.bytes)
+    this.cube = machine.cube ?? 128             // where a cube begins
     this.fd = openSync(path, 'w')
     this.most = most
     this.materials = []
@@ -142,10 +102,10 @@ export class Areas {
       for (let k = 0; k < 3; k++) { low[k] = Math.min(low[k], p.low[k]); high[k] = Math.max(high[k], p.high[k]) }
       const indices = Buffer.alloc(p.index.length * 2)
       p.index.forEach((v, k) => indices.writeUInt16BE(v, k * 2))
-      if (!seen.has(p.vertices)) seen.set(p.vertices, put(VITA ? this.vertices(p) : p.vertices, 16))
+      if (!seen.has(p.vertices)) seen.set(p.vertices, put(this.little ? this.vertices(p) : p.vertices, 16))
       u(p.material)
       u(seen.get(p.vertices))
-      u(put(VITA ? indices.swap16() : indices, 2) / 2)
+      u(put(this.little ? indices.swap16() : indices, 2) / 2)
       u(p.index.length)
       for (let k = 0; k < 4; k++) { head.writeInt16BE(p.texture?.[k] ?? -1, o); o += 2 }
     })
@@ -154,14 +114,14 @@ export class Areas {
       head.set([FORMAT[t.format], t.mips ?? 1, t.wrap ?? (t.repeat ? 3 : 0), ANISO[t.aniso ?? 1], t.srgb ? 7 : 0, t.cube ? 6 : t.depth ? 3 : 2, t.depth ?? 1, 0], o)
       head.writeUInt16BE(t.w, o + 8)
       head.writeUInt16BE(t.h, o + 10)
-      head.writeUInt32BE(put(VITA ? forGxm(t) : t.bytes, VITA && t.cube ? 2048 : 128), o + 12)
+      head.writeUInt32BE(put(this.texels(t), t.cube ? this.cube : 128), o + 12)
       head.writeUInt32BE(t.pitch ?? 0, o + 16)
     })
-    if (VITA) this.native(head, parts.length, textures.length)
+    if (this.little) this.native(head, parts.length, textures.length)
     const e = Buffer.alloc(48)
     ;[this.at / BLOCK, head.length, size, parts.length, textures.length, 0].forEach((v, k) => e.writeUInt32BE(v, k * 4))
     ;[...low, ...high].forEach((v, k) => e.writeFloatBE(v, 24 + k * 4))
-    this.entries[index] = VITA ? e.swap32() : e
+    this.entries[index] = this.little ? e.swap32() : e
     const bytes = Buffer.concat([head, Buffer.alloc(up(head.length, BLOCK) - head.length), ...video, Buffer.alloc(up(size, BLOCK) - size)])
     writeSync(this.fd, bytes, 0, bytes.length, this.at)
     this.at += bytes.length
@@ -188,7 +148,7 @@ export class Areas {
     this.materials.forEach((m, i) => b.set(m, materials + i * 40))
     this.layouts.forEach((l, i) => b.set(l, layouts + i * 56))
     ;[0x41524541, this.most, this.materials.length, this.layouts.length, 32, materials, layouts, 0].forEach((v, i) => b.writeUInt32BE(v, i * 4))
-    if (VITA) {
+    if (this.little) {
       // The pieces' are turned already, and so are names.
       const words = (from, to) => { if (to > from) b.subarray(from, to).swap32() }
       words(0, 32)

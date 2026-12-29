@@ -1,0 +1,3 @@
+// A body around the eye: body.v.cg with what is different in there.
+#define INSIDE
+#include "body.v.cg"

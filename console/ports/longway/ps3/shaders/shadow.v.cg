@@ -1,7 +1,0 @@
-// What the car keeps from the road: a sheet a little over it, darker where the sun or the sky does not get to.
-#define VERTEX
-#include "engine.cg"
-void main(float4 at : ATTR0, float2 uv : ATTR8, out float4 position : POSITION, out float2 st : TEXCOORD0) {
-  position = project(node_point(part_position(at.xyz)));
-  st = uv * (1.0 / 4096);
-}

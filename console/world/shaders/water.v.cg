@@ -1,0 +1,14 @@
+#define VERTEX
+#include "engine.cg"
+#include "air.cg"
+void main(float4 at : ATTR0, float2 uv : ATTR8, out float4 position : POSITION, out float4 st : TEXCOORD0, out float4 haze : TEXCOORD1,
+          out float4 eye : TEXCOORD2, out float3 more : TEXCOORD3) {
+  float3 p = part_position(at.xyz);
+  position = project(p);
+  haze = air(p);
+  // Waves by where they are on the way, two trains of them.
+  float2 q = float2(p.x, p.z - p_look.w);
+  st = float4(uv, q * WAVES.x + p_look.z * WAVES_GO.xy);
+  more = float3(q.yx * WAVES.y + p_look.z * WAVES_GO.zw, position.w);
+  eye = float4(e_eye.xyz - p, o[4].x);
+}

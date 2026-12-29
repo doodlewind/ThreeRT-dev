@@ -1,0 +1,13 @@
+// What a lens scatters: a quarter as large.
+#include "air.cg"
+uniform sampler2D from : TEXUNIT0;
+half3 shine(half3 e) {
+  half3 c = decode(e);
+  half most = max(c.r, max(c.g, c.b));
+  half soft = smoothstep(GLOW_FROM, GLOW_TO, most);
+  return c * ((GLOW_ALL + GLOW_BRIGHT * soft) * min(1, GLOW_MOST / max(0.01h, most)));
+}
+half4 main(float4 a : TEXCOORD1, float4 b : TEXCOORD2) : COLOR {
+  half3 sum = shine(tex2D(from, a.xy).rgb) + shine(tex2D(from, a.zw).rgb) + shine(tex2D(from, b.xy).rgb) + shine(tex2D(from, b.zw).rgb);
+  return half4(encode(sum * 0.25h), 1);
+}

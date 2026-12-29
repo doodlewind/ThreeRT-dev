@@ -1,0 +1,8 @@
+// body.f.cg with a picture for its colour.
+#include "body.cg"
+uniform sampler2D picture : TEXUNIT0;
+half4 main(float4 diffuse : TEXCOORD0, float4 normal : TEXCOORD1, float4 eye : TEXCOORD2, float4 mirror : TEXCOORD3, float2 st : TEXCOORD4) : COLOR {
+  half4 c = tex2D(picture, st);
+  if (c.a < 0.5h) discard;
+  return half4(encode(diffuse.rgb * c.rgb + shine(normalize((half3)normal.xyz), normal.w, eye, mirror.rgb, diffuse.w)), 0);
+}

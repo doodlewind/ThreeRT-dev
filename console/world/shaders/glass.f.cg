@@ -1,0 +1,12 @@
+// The panes from outside, which keep some of what is behind them, more at the edge.
+#include "body.cg"
+half4 main(float4 diffuse : TEXCOORD0, float4 normal : TEXCOORD1, float4 eye : TEXCOORD2) : COLOR {
+  half3 n = normalize((half3)normal.xyz), v = normalize(eye.xyz);
+  half facing = dot(n, v), inside = facing < 0 ? 1 : 0, edge = 1 - abs(facing);
+  half f = GLASS_LEAST + GLASS_EDGE * edge * edge * edge * edge * edge;
+  half3 c = mirrored(reflect(-v, n), 0.02h);
+  c = lerp(c, dot(c, half3(0.24h, 0.69h, 0.07h)), GLASS_GREY) * GLASS_TINT * f * lerp(1, GLASS_INSIDE, inside) + GLASS_OWN;
+  c *= (half)eye.w;
+  // Added to a root: as much as it is on the dark seats behind it.
+  return half4(encode(c + 0.025h) - 0.156h, 1 - sqrt(saturate(1 - f - lerp(GLASS_KEEPS, GLASS_KEEPS_INSIDE, inside))));
+}

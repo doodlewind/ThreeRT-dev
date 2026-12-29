@@ -1,0 +1,4 @@
+// What is behind, as the renderer drew it (SCENE_WINDOWS), the other way round.
+#include "look.cg"
+uniform sampler2D behind : TEXUNIT8;
+half4 main(float2 st : TEXCOORD4) : COLOR { return half4(tex2D(behind, float2(1 - st.x, 1 - st.y)).rgb * MIRROR, 0); }

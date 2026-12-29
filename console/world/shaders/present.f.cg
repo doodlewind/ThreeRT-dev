@@ -1,0 +1,29 @@
+// The negative is developed: glow, and then the film from two tables, one with the shoulder that the meter asked for
+// (../pack/world.mjs).
+#include "look.cg"
+uniform sampler2D from : TEXUNIT0;
+uniform sampler2D glow : TEXUNIT1;
+uniform sampler3D grade : TEXUNIT12;
+uniform sampler2D noise : TEXUNIT13;
+uniform sampler3D shoulder : TEXUNIT14;
+uniform float4 p_film;     // shoulder, of the most; amount of grain, and where in the noise
+uniform float4 p_go;       // how the picture moves while the shutter is open: at its middle, and by the place; how much of that
+half4 main(float4 uv : TEXCOORD0, float4 two : TEXCOORD1, float4 at : WPOS) : COLOR {
+  half4 q0 = tex2D(from, two.xy), q1 = tex2D(from, two.zw);
+  half3 e = (q0.rgb + q1.rgb) * 0.5h, g = tex2D(glow, uv.xy).rgb;
+  half near = min(q0.a, q1.a);
+  float2 way = (p_go.xy + uv.zw * p_go.zw) * near;
+  half grains = tex2D(noise, at.xy / 512 + p_film.zw).r;
+  // Four more looks along the way; what does not move is not in them.
+  float2 a0 = uv.xy + way * (-0.55 + grains * 0.25), a1 = uv.xy + way * (-0.3 + grains * 0.25),
+         a2 = uv.xy + way * (0.05 + grains * 0.25), a3 = uv.xy + way * (0.3 + grains * 0.25);
+  half4 s0 = tex2D(from, a0), s1 = tex2D(from, a1), s2 = tex2D(from, a2), s3 = tex2D(from, a3);
+  half4 weight = saturate(half4(s0.a, s1.a, s2.a, s3.a) * 40);
+  e = (e + s0.rgb * weight.x + s1.rgb * weight.y + s2.rgb * weight.z + s3.rgb * weight.w) / (1 + dot(weight, 1));
+  half r = dot(uv.zw, uv.zw) * 0.25h;
+  // With q = c / (c + 1), which is what e is the root of, light is added and multiplied without leaving it.
+  half3 left = 1 - e * e, a = (1 - left + g * g * GLOW_TINT * left) * ((1 - PAPER_EDGE * r * r) * PAPER_TINT);
+  half3 c = sqrt(a / (left + a + 0.0005h)) * (31.0h / 32) + 0.5h / 32;
+  half3 q = lerp(tex3D(grade, c).rgb, tex3D(shoulder, c).rgb, (half)p_film.x);
+  return half4(q + (grains - 0.5h) * (half)p_film.y, 1);
+}

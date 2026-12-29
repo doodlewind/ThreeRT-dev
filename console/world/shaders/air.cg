@@ -1,0 +1,34 @@
+#include "look.cg"
+// Colours leave the programs multiplied with the exposure, as sqrt(c / (c + 1)).
+half3 encode(half3 c) { return sqrt(c / (c + 1)); }
+half3 decode(half3 e) { half3 q = e * e; return q / max(1.004h - q, 0.004h); }
+// Alpha of what stands still: how near it is, for present.f.cg to move it with the shutter open. What moves with the eye has none.
+#define NEAR(depth) (3 / (depth))
+#ifdef VERTEX
+uniform float4 p_sun;      // where it is; how low, from 0 to 1
+uniform float4 p_look;     // exposure, height of the frame above the sea, seconds, how far along the road
+uniform float4 p_air[2];   // how narrow the glow around the sun is; the colour of the haze, and how strong that glow is (../play/air.ts)
+uniform float4 p_near;     // the haze and how thick it is around the eye
+uniform float4 p_veil[17];  // how thick the air is on the way to a height, from ../play/air.ts: by itself, with
+                            // the glow around the sun, and what is taken off both where it is clear
+// The air: what comes through times the exposure in w, and what it adds.
+float4 air(float3 at) {
+  float3 ray = at - e_eye.xyz;
+  float over = 1 / sqrt(dot(ray, ray)), d = 1 / over;
+  float s = max(dot(ray, p_sun.xyz) * over, 0), s2 = s * s, broad = s2 * s2 * s, b2 = broad * broad, b4 = b2 * b2;
+  float glow = lerp(broad, b4 * b4, p_air[0].x);
+  // The eye's own height is the middle one of the seventeen, and the farther from it the wider they lie.
+  float t = 8 + 7.999 * ray.y / (abs(ray.y) + 300), i = floor(t);
+  t -= i;
+  float4 k = p_veil[i] * (1 - t) + p_veil[i + 1] * t;
+  float far = saturate((d - AIR_NEAR) * AIR_TO_FAR), near = 1 - far * far * (3 - 2 * far);
+  float2 way = float2(1, glow);
+  float left = exp2(max(d - AIR_CLEARS, 0) * (dot(k.xy, way) + near * dot(k.zw, way)));
+  return float4(p_air[1].rgb * ((AIR_BASE + p_air[1].w * glow) * (1 - left)), left) * p_look.x;
+}
+// The same within a few hundred metres, where little of it is.
+float4 near_air(float3 at) {
+  float left = 1 - max(distance(at, e_eye.xyz) - AIR_CLEARS, 0) * p_near.w;
+  return float4(p_near.rgb * (1 - left), left) * p_look.x;
+}
+#endif

@@ -1,0 +1,4 @@
+// A picture that needs no light. Its colours are those of the vertices times this, for a picture is no brighter than 1.
+#include "body.cg"
+uniform sampler2D picture : TEXUNIT0;
+half4 main(float4 mirror : TEXCOORD3, float2 st : TEXCOORD4) : COLOR { return half4(encode(tex2D(picture, st).rgb * mirror.rgb * (half)p_ahead.w), 0); }

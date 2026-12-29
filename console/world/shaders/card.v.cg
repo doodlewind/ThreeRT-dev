@@ -1,0 +1,29 @@
+// A plant that is one card, turned to the eye about its stem: rows of ../pack/things.mjs.
+// at.w: how far it can be seen; form: along, up, its lean and the sine of its own turn, all in o[4].z.
+#define VERTEX
+#include "engine.cg"
+#include "air.cg"
+#ifndef AIR
+#define AIR air
+#endif
+void main(float4 at : ATTR0, float4 form : ATTR1, float4 light : ATTR3, float2 uv : ATTR8, out float4 position : POSITION,
+          out float3 st : TEXCOORD0, out float4 haze : TEXCOORD1, out float4 color : TEXCOORD2) {
+  float3 site = part_position(at.xyz);
+  form *= o[4].z;
+  float2 away = float2(e_eye.z - site.z, site.x - e_eye.x);
+  float d = length(away);
+  away /= max(d, 0.01);
+  float s = form.w, c = sqrt(1 - s * s);
+  float2 right = float2(away.x * c + away.y * s, away.y * c - away.x * s);
+  // It sinks into the ground where it is too far to be seen.
+  float left = saturate((at.w - d) / (at.w * 0.3));
+  float sway = (WIND_FAR.x * sin(p_look.z * WIND_FAR.y + site.x * WIND_FAR.z + (site.z - p_look.w) * WIND_FAR.w) + WIND_NEAR.x * cos((site.z - p_look.w) * WIND_NEAR.y + p_look.z * WIND_NEAR.z)) * light.w;
+  float2 across = right * form.x + float2(1, WIND_ACROSS) * form.z + float2(sway, 0);
+  float3 p = site + float3(across.x * left, form.y * left, across.y * left);
+  position = project(p);
+  st = float3(uv * o[4].y, position.w);
+  haze = AIR(p);
+  color.rgb = light.rgb * light.rgb * (o[4].x * haze.w);
+  // Near by grass is thinner.
+  color.a = 0.5 + 0.5 * smoothstep(8, 28, d);
+}

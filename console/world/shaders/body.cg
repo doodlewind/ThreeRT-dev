@@ -1,0 +1,22 @@
+#include "air.cg"
+uniform samplerCUBE here : TEXUNIT3;       // what is around the body, and what will be soon
+uniform samplerCUBE next : TEXUNIT4;
+uniform float4 p_ahead;                    // how much of the latter
+uniform float4 p_sun;
+uniform float4 p_beam;
+half3 mirrored(float3 way, half rough) {
+  half level = rough * 5.5h;
+  return decode(lerp(texCUBElod(here, float4(way, level)).rgb, texCUBElod(next, float4(way, level)).rgb, (half)p_ahead.x));
+}
+// eye.w: how open it is, times the exposure. sun: how much of it gets here.
+half3 shine(half3 n, half rough, float4 eye, half3 f0, half sun) {
+  half3 v = normalize(eye.xyz);
+  half facing = saturate(dot(n, v)), edge = 1 - facing;
+  edge = edge * edge * edge * edge * edge;
+  half most = 1 - rough;
+  half3 f = f0 + (max(half3(most, most, most), f0) - f0) * edge;
+  half3 h = normalize(v + (half3)p_sun.xyz);
+  half a = rough * rough + 0.004h, nh = saturate(dot(n, h)), d = nh * nh * (a * a - 1) + 1.0002h;
+  half glint = min(a * a / (d * d), 90) * saturate(dot(n, (half3)p_sun.xyz)) * sun * 0.25h;
+  return f * (mirrored(reflect(-v, n), rough) * (half)eye.w + (half3)p_beam.rgb * (glint * (half)eye.w));
+}
