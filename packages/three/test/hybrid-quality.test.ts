@@ -13,7 +13,7 @@ test("the API, packaged games and native quality flags share one profile", () =>
   for (const [quality, counts, renderScale, rayScale] of [
     ["low", [1, 1, 0, 0, 1], 0.5, 0.5],
     ["medium", [1, 0, 2, 2, 1], 2/3, 0.5],
-    ["high", [1, 0, 4, 4, 1], 0.87, 0.5],
+    ["high", [1, 0, 4, 2, 1], 0.87, 0.5],
     ["ultra", [4, 0, 8, 4, 2], 1, 1],
   ] as const) {
     const settings = rayTracingOptions({ quality });
@@ -80,4 +80,19 @@ test("low can opt into either indirect effect and explicit disable wins over sam
   assert.equal(rayTracingOptions({ ...low, globalIllumination: false, diffuseSamples: 4 }).diffuseSamples, 0);
   assert.equal(resolveLighting({ ...host, mode: "reflection" }, low).reflectionSamples, 2);
   assert.equal(resolveLighting({ ...host, mode: "indirect" }, low).diffuseSamples, 1);
+});
+
+test("without diffuse light, rough surfaces keep the environment instead of rays", () => {
+  const bound = (options: RayTracingOptions) => rayTracingOptions(options).reflectionRoughness;
+  for (const quality of ["medium", "high", "ultra"] as const) {
+    assert.equal(bound({ quality }), undefined);
+    assert.equal(bound({ quality, globalIllumination: false }), 0.4);
+    assert.equal(bound({ quality, diffuseSamples: 0 }), 0.4);
+    assert.equal(bound({ quality, globalIllumination: false, reflections: false }), undefined);
+  }
+  assert.equal(bound({ quality: "low" }), undefined);
+  assert.equal(bound({ quality: "low", reflections: true }), 0.4);
+  // What the application says itself holds.
+  assert.equal(bound({ globalIllumination: false, reflectionRoughness: 0.7 }), 0.7);
+  assert.equal(bound({ reflectionRoughness: 0.2 }), 0.2);
 });

@@ -94,8 +94,11 @@ export function resolveWGSL(view: ViewProgram) {
       let gap = rough - ${near}.lobe.w;
       ${guide ? `// Limit cross-edge reuse by either normal, without counting a smooth geometric normal twice.
       let alignment = min(similarity, dot(centerLobe.xyz, ${near}.lobe.xyz));` : ""}
-      let ws = ${near}.diffuse.a * (area * sameSurface(plane, ${guide ? "alignment" : "similarity"}) * exp2(-sharp * r2 - 32.0 * gap * gap)${besides("deltaPixel")});
-${filterReflections ? "      specular += vec4f(compressLight(sample.rgb,compression),sample.w) * ws;" : "      specular += sample * ws;"}
+      let share = area * sameSurface(plane, ${guide ? "alignment" : "similarity"}) * exp2(-sharp * r2 - 32.0 * gap * gap)${besides("deltaPixel")};
+      let ws = ${near}.diffuse.a * share;
+${filterReflections ? `      // A ray that was sent to a lamp is bright and counts for little, so it is no outlier. What it adds is compressed.
+      specular += vec4f(compressLight(sample.rgb * ${near}.diffuse.a, compression) * share, sample.w * ws);
+      shares += share;` : "      specular += sample * ws;"}
       specWeight += ws;
       hitWeight += select(0.0,ws,sample.w > 0.0);${gate ? "\n      }" : ""}` : ""}
     }
@@ -170,7 +173,7 @@ fn resolve(@builtin(global_invocation_id) id: vec3u${shares ? `, @builtin(workgr
   var brightest = vec4f(0);
   var peak = 0.0;` : ""}
   var specular = vec4f(0);
-  var specWeight = 0.0;
+  var specWeight = 0.0;${filterReflections ? "\n  var shares = 0.0;" : ""}
   var hitWeight = 0.0;
   // A smooth mirror should retain narrow lines and contact detail. Broader
   // lobes need the larger footprint used for diffuse illumination.
@@ -209,14 +212,14 @@ fn resolve(@builtin(global_invocation_id) id: vec3u${shares ? `, @builtin(workgr
   // A negative value is no light at all, which is not darkness.
   textureStore(diffuseOut, p, vec4f(select(vec3f(-1), irradiance, any(around.weights > vec4f(0))), rough));` : !diffuseRays ? "textureStore(diffuseOut, p, vec4f(vec3f(0), rough));" : `textureStore(diffuseOut, p, vec4f(incident / max(${filterIrradiance ? "diffuse.w" : "total"}, 1e-6), rough));`}
   // Misses still contribute to radiance normalization, never to hit depth.
-  let reflected = specular / max(vec4f(vec3f(specWeight),hitWeight),vec4f(1e-6));${probes ? `
+  let reflected = ${filterReflections ? `vec4f(expandLight(specular.rgb / max(shares, 1e-6), compression) * (shares / max(specWeight, 1e-6)), specular.w / max(hitWeight, 1e-6))`
+    : "specular / max(vec4f(vec3f(specWeight),hitWeight),vec4f(1e-6))"};${probes ? `
   let share = glossHere(rough, specWeight > 0.0);
   if (share > 0.0) {
-    let rays = ${filterReflections ? "expandLight(reflected.rgb,compression)" : "reflected.rgb"};
-    textureStore(specularOut, p, vec4f(mix(rays, probeGloss(p, around, at, centerLobe, irradiance), share), reflected.w));
+    textureStore(specularOut, p, vec4f(mix(reflected.rgb, probeGloss(p, around, at, centerLobe, irradiance), share), reflected.w));
     return;
   }` : ""}
-  textureStore(specularOut, p, ${filterReflections ? "vec4f(expandLight(reflected.rgb,compression),reflected.w)" : "reflected"});` : ""}
+  textureStore(specularOut, p, reflected);` : ""}
 }
 `;
 }

@@ -58,7 +58,8 @@ export interface HybridOptions {
   raySpread?: 1 | 2;
   /** Surfaces from this roughness on send no rays for their reflections, and no pass filters what they would have found.
    * They keep the environment there, or what `softRadiance` in the context of the pass says is around them. The light of a
-   * lobe that wide hardly depends on where it looks. Between 0 and 1; left out, every surface has rays. */
+   * lobe that wide hardly depends on where it looks. Between 0 and 1. By default 0.4 without diffuse light, where the
+   * probes would take over with it. A pass of its own (`createHybridPass`) has no bound unless its options name one. */
   reflectionRoughness?: number;
   /** The fragments of the camera pass work out their velocity, normal and view direction from what the vertices hand to them
    * anyway, instead of having each from the vertices. The image is the same. Worth it where triangles are about as many as
@@ -627,6 +628,7 @@ export function rayTracingOptions(options: RayTracingOptions = {}): HybridOption
   checkHybridOptions(options);
   const preset = qualityProfiles[quality];
   const overrides = Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== undefined));
+  const samples = qualitySamples(preset, options);
   return {
     shadows: true,
     upscaler: "auto",
@@ -634,7 +636,10 @@ export function rayTracingOptions(options: RayTracingOptions = {}): HybridOption
     raySampling: defaultSampling(options),
     reflectionMode: "hardware",
     ...preset,
+    // Rough reflections have the light of the probes, which come with diffuse light. Without it they keep the environment
+    // from the same roughness on. Rays for all of them would cost more than the diffuse light does.
+    ...(samples.reflectionSamples >= 1 && samples.diffuseSamples < 1 ? { reflectionRoughness: 0.4 } : {}),
     ...overrides,
-    ...qualitySamples(preset, options),
+    ...samples,
   };
 }

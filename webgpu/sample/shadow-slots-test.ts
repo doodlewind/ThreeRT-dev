@@ -64,10 +64,36 @@ async function main() {
       pass.dispose();
     }
   }
+  // The application has shadow maps too. With a sampler for the map of each lamp the panel would need more than the 16 that
+  // a material has on Metal.
+  scene.remove(...lights);
+  const street = Array.from({ length: 17 }, (_, j) => {
+    const lamp = new T.PointLight([0xff8a4d, 0x73aaff, 0xb2ff69][j % 3], 3, 22);
+    lamp.position.set(3 * Math.cos(j * 0.37), 2 * Math.sin(j * 0.37), 4.5);
+    lamp.castShadow = true;
+    return lamp;
+  });
+  scene.add(...street);
+  for (const maps of [false, true]) {
+    renderer.shadowMap.enabled = maps;
+    const pass = createHybridPass(renderer, {
+      shadows: true, maxShadowLights: 11, shadowSamples: 1, lightRadius: 0,
+      aoSamples: 0, diffuseSamples: 0, reflectionSamples: 0, rayScale: 1, denoiser: "off",
+    });
+    for (let k = 0; k < 2; k++) {
+      await next();
+      pass.render(scene, camera);
+    }
+    if (!pass.stats.active || pass.stats.lights !== street.length) throw Error("Unexpected lighting " + JSON.stringify(pass.stats));
+    __native.sys.shot(__THREERT_SHOT_DIR__ + "/slots-maps-" + maps + ".png");
+    await next();
+    pass.dispose();
+  }
+  renderer.shadowMap.enabled = false;
+  scene.remove(...street);
   // Two fixed lamps and one slot: a pixel has the shadow of the one that is
   // nearer. A warm frame must show what a new view shows, without cutting the
   // rest of it. A hard point source removes sampling noise.
-  scene.remove(...lights);
   for (const x of [-1.6, 1.6]) {
     const lamp = new T.PointLight(0xffffff, 8, 12);
     lamp.position.set(x,0,3);

@@ -282,10 +282,6 @@ fn call_rt(c: Ctx, name: &str, now: f64) {
             eprintln!("[js] __rt.{name}: {e}");
         }
     }
-    #[cfg(feature = "v8")]
-    if name == "frame" {
-        c.pump_platform();
-    }
 }
 
 fn write_shot(off: &webgpu::Offscreen, path: &str, opaque: bool, w: u32, h: u32) -> bool {
@@ -492,6 +488,7 @@ fn main() {
             break 3;
         }
         rt::drain();
+        jsc::chores(c);
         let now = rt::page_now();
         if WAKE_AT.with(|w| w.get()) <= now + 0.5 {
             WAKE_AT.with(|w| w.set(f64::INFINITY));

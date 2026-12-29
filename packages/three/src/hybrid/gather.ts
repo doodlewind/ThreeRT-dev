@@ -440,7 +440,6 @@ export class SceneDraws {
     // no settings of their own only have to join it.
     const crowds = new Map<THREE.Material, THREE.Sprite[]>();
     scene.traverseVisible(o => {
-      if (!preview && motion && o instanceof THREE.BundleGroup) motion.hasBundle = true;
       if (isRayGroup(o)) {
         if (o.shapes.length && (this.input.shadows || this.input.bounce)) (groups ??= []).push(o);
         return;

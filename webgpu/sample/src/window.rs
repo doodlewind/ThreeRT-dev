@@ -1263,6 +1263,7 @@ impl Preview<'_> {
             return;
         }
         rt::drain();
+        jsc::chores(self.ctx);
         webgpu::poll();
         if webgpu::idle_until_callback(Duration::ZERO) {
             call_rt(self.ctx, "gpu", rt::page_now());

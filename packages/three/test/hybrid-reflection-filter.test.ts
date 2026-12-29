@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as T from "three/webgpu";
-import { checkHybridOptions } from "../src/hybrid/settings/options.ts";
+import { checkHybridOptions, planRayGrid } from "../src/hybrid/settings/options.ts";
 import { Access, RenderGraph } from "../src/hybrid/graph/graph.ts";
 import type { Batch } from "../src/hybrid/view/program.ts";
 import { Shader } from "../src/hybrid/graph/shader.ts";
 import { TemporalFilter } from "../src/hybrid/lighting/temporal.ts";
 import { ViewParams } from "../src/hybrid/view/view.ts";
-import { signalsOf } from "./view-program.ts";
+import { shadersOf, signalsOf } from "./view-program.ts";
 
 test("independent reflection history requires a boolean override", () => {
   checkHybridOptions({ reflectionDenoising: true });
@@ -169,7 +169,7 @@ test("reflection history uses the current parity across display filtering, regri
   const motion = new TemporalFilter(device, 12), unfiltered = signalsOf({ denoiser: "spatial" });
   const params = ViewParams.create();
   const input = texture(64,32,"rgba16float");
-  motion.prepare(params,scene,camera,null,unfiltered,[],undefined,false,undefined,[0.25, -0.25]);
+  motion.prepare(params,scene,camera,null,unfiltered,[],undefined,false,[0.25, -0.25]);
   graph.beginRecording(++frame);
   motion.reproject(graph, reproject, {}, [graph.import("input", input)]);
   graph.endRecordingAndExecute(encoder);
@@ -184,4 +184,21 @@ test("reflection history uses the current parity across display filtering, regri
   motion.dispose();
   input.destroy();
   assert.equal(textures.size,0);
+});
+
+test("the noise of a reflection is measured between pixels with rays of their own", () => {
+  for (const [reflectionRayScale, apart] of [[0.5, 2], [1, 1]] as const) {
+    const grid = planRayGrid({ reflectionSamples: 1, reflectionRayScale });
+    const shaders = shadersOf({ paths: () => "// test", motion: true, reflectionDenoising: true, grid });
+    assert.ok(shaders["reflection history"]!.includes(`const APART = ${apart}i;`));
+    // A mirror has hardly any noise, and its detail is as fine as the pixels.
+    assert.ok(shaders["reflection history"]!.includes("let apart = select(APART,1,rough < MIRROR_WIDTH);"));
+  }
+});
+
+test("a bright ray with a small weight is no outlier", () => {
+  const shaders = Object.values(shadersOf({ paths: () => "// test", motion: true, reflectionDenoising: true }));
+  // The mean of the light that the rays add, and not of what they see.
+  assert.ok(shaders.some(text => /compressLight\(sample\.rgb \* \w+\.diffuse\.a, compression\)/.test(text)));
+  assert.ok(!shaders.some(text => text.includes("compressLight(sample.rgb,")));
 });

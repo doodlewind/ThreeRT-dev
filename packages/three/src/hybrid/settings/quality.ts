@@ -20,12 +20,12 @@ const medium = {
 } as const;
 const high = {
   ...medium, renderScale: 0.87,
-  aoSamples: 3, diffuseSamples: 4, reflectionSamples: 4,
+  aoSamples: 3, diffuseSamples: 4,
   maxTransparentLayers: 8, maxTransmissionCrossings: 8,
 } as const;
 const ultra = {
   ...high, renderScale: renderScales.native, rayScale: 1,
-  shadowSamples: 4, aoSamples: 24, diffuseSamples: 8,
+  shadowSamples: 4, aoSamples: 24, diffuseSamples: 8, reflectionSamples: 4,
   reflectionBounces: 2, maxTransparentLayers: 12,
 } as const;
 

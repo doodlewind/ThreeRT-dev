@@ -277,8 +277,6 @@ function colorMorphs(mesh: THREE.InstancedMesh, material: THREE.Material) {
 
 export class MotionTable {
   classifyReflections = false;
-  // A replayed bundle can bypass the per-draw visibility callback.
-  hasBundle = false;
   readonly rows = new Rows(16);
   /** For every instance that a ray can hit, one more than its row while it moves, and zero while it stands still. */
   readonly movers = new Rows(1);
@@ -317,7 +315,6 @@ export class MotionTable {
       this.next = 0;
     }
     this.count = this.records = this.moving = 0;
-    this.hasBundle = false;
     this.bounds.begin();
     this.rows.begin();
     this.movers.begin();

@@ -32,7 +32,6 @@ import { reportVariant, variantKey, visibilityVariant, type VariantSetup } from 
 import type { FeatureSwitches, VisibilityVariant } from "./view/program.ts";
 import { planSignals, type SignalPlan } from "./view/signals.ts";
 import { TemporalFilter } from "./lighting/temporal.ts";
-import { directionalSky, skyOccluder } from "./lighting/sky-motion.ts";
 import { meteredGain } from "./exposure.ts";
 import { EmissionHistory, writeEnvironmentTint } from "./lights/light-history.ts";
 import { ParticlePass } from "./scene/particles.ts";
@@ -161,7 +160,6 @@ export class VisibilityPass {
   private current?: { switches: string; variant: VisibilityVariant; signals: SignalPlan; dispatch?: SurfaceDispatch };
   private readonly cutouts?: CutoutCells;
   private readonly temporal?: TemporalFilter;
-  private sky?: THREE.Texture;
   private readonly setup: VariantSetup;
   private readonly reconstruction?: Reconstruction;
   private readonly outputTextures: GPUTexture[] = [];
@@ -750,10 +748,9 @@ export class VisibilityPass {
     return this.deformations.has(object) ? this.deformations.material(object, material, normal) : normal;
   });
 
-  // Background motion and the depth seed need known depth coverage. Ordinary
-  // draws and the meshlet pipeline submit the same view through different paths.
+  // The depth seed needs known depth coverage. Ordinary draws and the meshlet
+  // pipeline submit the same view through different paths.
   private checkCoverage(object: THREE.Object3D, material: THREE.Material, receives: boolean) {
-    if (this.sky && (!receives || !skyOccluder(object, material))) this.sky = undefined;
     // Three batches only what a depth pass of its own could draw first.
     if (!this.projected?.batch(object)) this.seed.add(object, material, receives, this.discardsLate);
   }
@@ -945,7 +942,7 @@ export class VisibilityPass {
     stats.historyFrames = this.temporal?.prepare(
       params, scene, camera, renderer.getRenderTarget(), signals, lights,
       this.bounce ? hits.sceneLights : sources,
-      changed || hits.materialLightsChanged, this.surfaceContext.standard ? this.sky : undefined, plan.jitter
+      changed || hits.materialLightsChanged, plan.jitter
     ) ?? 0;
     if (this.temporal?.lighting.jumped) this.features.lightJumped();
     params.fewLights = variant.lightSlots ? sharedSlots(params) : 0;
@@ -1289,8 +1286,6 @@ export class VisibilityPass {
       // only allocate shadow nodes when shadows are enabled.
       if (stats.lights) renderer.shadowMap.enabled = true;
       this.spare.begin();
-      this.sky = this.temporal && this.reconstruction && !this.inspector?.visual
-        ? directionalSky(scene, camera) : undefined;
       if (view.trace) this.resize(view, camera);
       this.prepass(scene, camera, view);
       view.trace?.();

@@ -9,7 +9,7 @@ export function cameraShader(material: T.NodeMaterial, sources: T.Light[], overr
   const renderer = new T.WebGPURenderer({ canvas: { width: 1, height: 1, style: {} } as HTMLCanvasElement });
   Object.assign(renderer, {
     getRenderTarget: () => target, getMRT: () => null,
-    shadowMap: { enabled: true }, hasFeature: () => false, hasCompatibility: () => false,
+    shadowMap: { enabled: true, type: T.PCFShadowMap }, hasFeature: () => false, hasCompatibility: () => false,
     _bindings: { getSharedBindGroup: (group: unknown) => group },
   });
   const builder = new T.WGSLNodeBuilder(mesh, renderer) as T.WGSLNodeBuilder & {

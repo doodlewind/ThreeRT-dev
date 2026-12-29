@@ -56,7 +56,7 @@ async function main() {
         c.reflectionSamples <= c.reflectionLimit, "sample limit exceeded");
       if (cold) check(full(c) && c.cold === c.receivers, "stale history after reset");
       const r = await pass.readReflectionCounters();
-      if (c.reflectionLimit === 0) check(r === null, "disabled reflection recorded");
+      if (settings.reflectionSamples === 0) check(r === null, "disabled reflection recorded");
       else check(r && r.rays <= c.reflectionSamples && r.hardwareQueries + r.screenHits === r.rays, "ray count mismatch");
       return c;
     }
@@ -315,6 +315,8 @@ async function main() {
     [1, { materialBinning: true }, 0.25],
     [1, { diffuseSamples: 0 }, 1], [1, { denoiser: "off" }, 1], [1, { denoiser: "spatial" }, 1],
     [1, { reflectionSamples: 1 }, 1], [1, { reflectionSamples: 2 }, 0.5],
+    // Beyond a bound that the options name, a surface has none.
+    [0.3, { diffuseSamples: 0, reflectionRoughness: 0.4 }, 1], [0.41, { diffuseSamples: 0, reflectionRoughness: 0.4 }, 0],
   ] as [number, HybridOptions, number][]) {
     plane.material.roughness = roughness;
     const a = setup({ raySampling: "sobol", reflectionSamples: 4, ...settings });

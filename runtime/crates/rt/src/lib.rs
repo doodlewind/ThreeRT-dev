@@ -302,6 +302,8 @@ pub fn collect_garbage(c: Ctx) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    use std::ffi::{c_int, c_uint, c_void};
 
     #[test]
     fn what_a_timer_leaves_for_later_runs_before_the_next() {
@@ -319,6 +321,84 @@ mod tests {
         assert_eq!(c.eval("said.join()", "page.js").unwrap().to_string(c), "1.5,after,2.5,after,3.5,after");
         c.eval("__rt.timers = () => { throw Error('broken'); }", "page.js").unwrap();
         assert!(run_timers(c, 0.0).unwrap_err().contains("broken"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_page_hears_which_of_its_objects_are_gone() {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn MsgWaitForMultipleObjectsEx(count: u32, handles: *const c_void, ms: u32, wake: u32, flags: u32) -> u32;
+        }
+        let cx = jsc::Context::new("finalizers");
+        let c = cx.ctx();
+        c.eval(
+            "gone = 0; registry = new FinalizationRegistry(() => { gone++; });
+             (() => { for (let i = 0; i < 1000; i++) registry.register({ i }, i); })();",
+            "page.js",
+        )
+        .unwrap();
+        jsc::collect(c);
+        assert_eq!(c.eval("gone", "page.js").unwrap().to_num(c), 0.0, "not within the call");
+        jsc::chores(c);
+        // The stack can still hold one or two of them.
+        assert!(c.eval("gone", "page.js").unwrap().to_num(c) > 900.0);
+        // SAFETY: waits for no handle, and not at all.
+        let waited = unsafe { MsgWaitForMultipleObjectsEx(0, std::ptr::null(), 0, 0x4ff, 4) };
+        assert_eq!(waited, 258, "the loop of the app can rest"); // `WAIT_TIMEOUT`
+    }
+
+    /// A window in the middle of an event cannot paint and asks for it again. That must not keep anybody waiting.
+    #[cfg(windows)]
+    #[test]
+    fn a_window_that_waits_to_be_painted_goes_on_waiting() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        type Window = *mut c_void;
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn CreateWindowExW(
+                more: c_uint, class: *const u16, title: *const u16, style: c_uint, x: c_int, y: c_int, w: c_int, h: c_int,
+                parent: Window, menu: Window, module: Window, data: Window,
+            ) -> Window;
+            fn SetWindowLongPtrW(window: Window, index: c_int, to: isize) -> isize;
+            fn DefWindowProcW(window: Window, message: c_uint, a: usize, b: isize) -> isize;
+            fn RedrawWindow(window: Window, area: *const c_void, region: Window, flags: c_uint) -> c_int;
+            fn PostMessageW(window: Window, message: c_uint, a: usize, b: isize) -> c_int;
+            fn GetQueueStatus(flags: c_uint) -> u32;
+            fn DestroyWindow(window: Window) -> c_int;
+        }
+        const PAINT: c_uint = 0x0f;
+        const OURS: c_uint = 0x8001;
+        static PAINTED: AtomicU32 = AtomicU32::new(0);
+        static POSTED: AtomicU32 = AtomicU32::new(0);
+        unsafe extern "system" fn on(window: Window, message: c_uint, a: usize, b: isize) -> isize {
+            // SAFETY: the window that the system calls this for.
+            unsafe {
+                let answer = DefWindowProcW(window, message, a, b);
+                if message == PAINT && PAINTED.fetch_add(1, Ordering::Relaxed) < 1000 {
+                    RedrawWindow(window, std::ptr::null(), std::ptr::null_mut(), 2);
+                }
+                if message == OURS {
+                    POSTED.fetch_add(1, Ordering::Relaxed);
+                }
+                answer
+            }
+        }
+        let cx = jsc::Context::new("paint");
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        let none = std::ptr::null_mut();
+        // SAFETY: a small window outside of the screen, of this thread, gone at the end.
+        unsafe {
+            let window = CreateWindowExW(0x0800_0080, class.as_ptr(), class.as_ptr(), 0x9000_0000, -9000, -9000, 9, 9, none, none, none, none);
+            assert!(!window.is_null());
+            SetWindowLongPtrW(window, -4, on as *const () as isize);
+            RedrawWindow(window, std::ptr::null(), none, 2);
+            PostMessageW(window, OURS, 0, 0);
+            jsc::chores(cx.ctx());
+            let waits = GetQueueStatus(0x20) >> 16;
+            DestroyWindow(window);
+            assert_eq!((PAINTED.load(Ordering::Relaxed), POSTED.load(Ordering::Relaxed), waits), (0, 1, 0x20));
+        }
     }
 
     #[test]

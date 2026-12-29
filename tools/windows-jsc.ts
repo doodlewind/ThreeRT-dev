@@ -36,6 +36,10 @@ export function windowsJsc(root: string, out: string) {
   const exports = execFileSync(join(tools, "dumpbin.exe"), ["/exports", dll], { encoding: "utf8" });
   const names = [...exports.matchAll(/\s(JS\w+)\s*$/gm)].map(m => m[1]);
   if (!names.includes("JSEvaluateScript")) throw new Error("Missing JavaScriptCore C exports in " + dll);
+  // The engine's own run loop, which has no C function. See `chores` in runtime/crates/jsc.
+  const cycle = exports.match(/\s(\?cycle@RunLoop@WTF@@\S+)/)?.[1];
+  if (!cycle) throw new Error("Missing WTF::RunLoop::cycle in " + dll);
+  names.push(cycle);
   const def = join(cache, "JavaScriptCore.def");
   const lib = join(cache, "JavaScriptCore.lib");
   const contents = ["LIBRARY JavaScriptCore.dll", "EXPORTS", ...names, ""].join("\n");

@@ -4,7 +4,7 @@ import { resizeHistory } from "./regrid.ts";
 import * as THREE from "three/webgpu";
 import { classifyHistory, historyCoordinates, lightPlaces, previousPoseWGSL } from "./history.ts";
 import { SignalAge, SignalHistory } from "./history-filter.ts";
-import { SkyHistory, skyMotionWGSL } from "./sky-motion.ts";
+import { skyMotionWGSL, skyTurns } from "./sky-motion.ts";
 import type { Handle, RenderGraph, Resources } from "../graph/graph.ts";
 import type { Kernel } from "../graph/shader.ts";
 import { LightHistory } from "../lights/light-history.ts";
@@ -178,7 +178,6 @@ export class TemporalFilter {
   // For each place among the lights with a shadow. So many of them had one in the last frame.
   private readonly shadowAges = Array.from({ length: shadowLightCapacity }, () => new SignalAge());
   private shadowLights = 0;
-  private readonly sky = new SkyHistory();
   velocity?: GPUTexture;
 
   constructor(device: GPUDevice, limit: number, validateColor = false, packCopies = !validateColor) {
@@ -214,7 +213,7 @@ export class TemporalFilter {
     return this.scene === scene && this.camera === camera;
   }
 
-  prepare(params: ViewParams, scene: THREE.Scene, camera: THREE.Camera, target: THREE.RenderTarget | null, signals: SignalPlan, lights: THREE.Light[], sceneLights?: readonly THREE.Light[], changed = false, sky?: THREE.Texture, jitter: FramePlan["jitter"] = [0, 0]) {
+  prepare(params: ViewParams, scene: THREE.Scene, camera: THREE.Camera, target: THREE.RenderTarget | null, signals: SignalPlan, lights: THREE.Light[], sceneLights?: readonly THREE.Light[], changed = false, jitter: FramePlan["jitter"] = [0, 0]) {
     // What moves feeds the motion guides even when a provider owns the
     // denoised image.
     const { lighting, motion: { bounds } } = this;
@@ -262,8 +261,7 @@ export class TemporalFilter {
     // A radiance change doesn't invalidate geometric motion.
     const frame = this.frame++;
     params.hasPreviousView = Number(this.hasPreviousView);
-    const stableSky = this.sky.update(scene, this.motion.hasBundle ? undefined : sky);
-    params.skyMoves = Number(this.hasPreviousView && stableSky && !this.rotation.equals(this.current));
+    params.skyMoves = Number(this.hasPreviousView && !(this.rotation.equals(this.current) && this.projectionScale === scale) && skyTurns(scene, camera));
     this.camera = camera;
     this.target = target;
     this.scene = scene;

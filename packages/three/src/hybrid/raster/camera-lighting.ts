@@ -21,6 +21,7 @@ import type { SpecularAA } from "./specular-aa.ts";
 import type { TextureBias } from "./texture-bias.ts";
 import { leanVaryings } from "./varyings.ts";
 import type { VisibilityVariant } from "../view/program.ts";
+import { shadowLightCapacity } from "../view/view.ts";
 import { flow, mapSkips, skippableMap, type Builder, type Context, type LightingHooks, type SkipsMap } from "../../three-compat.ts";
 
 export function acceptsLighting(material: THREE.Material) {
@@ -187,8 +188,9 @@ export class CameraLighting {
     state.lights = frame.lights;
     state.mixed = frame.mixed;
     // Moving a car or switching on a lamp can change the set every frame.
-    // Route visibility by uniform: a light without a layer has its shadow
-    // map, or its base colour if the application uses none.
+    // Route visibility by uniform: a light without a layer, of which there are
+    // some only beyond the capacity of a view, has its shadow map, or its base
+    // colour if the application uses none.
     const routed = candidates.length > 0 && frame.lights.length > 0 && routesShadows(original);
     const lights = routed ? candidates : frame.lights;
     const poses = frame.velocity?.finish();
@@ -275,6 +277,9 @@ export class CameraLighting {
       solid: (b: Builder) => !receiver && accepts(b),
     };
     const lean = this.setup.lean ? leanVaryings : undefined;
+    // Then none of them is ever without a layer, and no material needs their shadow maps. Each one takes a sampler, and
+    // on Metal a material has 16.
+    const allTraced = lights.length <= shadowLightCapacity;
 
     // Shadow nodes are allocated lazily by Three. Resolve at build
     // time without mutating lights shared with other cameras.
@@ -327,7 +332,7 @@ export class CameraLighting {
           if (i < 0 || !accepts(b)) return fallback();
           const slot = slots?.[i];
           let energy = received(b, slot ? mask.ofPlace(slot, variant) : mask.ofLight(i, variant));
-          if (!slot && !receiver) return energy;
+          if ((!slot || allTraced) && !receiver) return energy;
           const map = fallback();
           if (slot) {
             if (map === node) {

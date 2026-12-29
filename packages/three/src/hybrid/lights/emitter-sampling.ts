@@ -235,7 +235,9 @@ fn reflectionCones(origin: vec3f, n: vec3f, v: vec3f, alpha: f32, count: u32, sh
     if (d2 <= r2 || r2 > 4.0 * width * d2) { continue; }
     let dir = delta * inverseSqrt(d2);
     let deviation = dir - axis;
-    if (dot(n, dir) <= 0.0 || dot(deviation, deviation) > 36.0 * width) { continue; }
+    // The lobe has long tails: one ray in ten leaves it by more than six widths, and lights up a spot if it meets a lamp
+    // there. By more than twenty it is one in a hundred.
+    if (dot(n, dir) <= 0.0 || dot(deviation, deviation) > 400.0 * width) { continue; }
     let sin2 = r2 / d2;
     let cap = sin2 / (1.0 + sqrt(max(0.0, 1.0 - sin2)));
     if (cap < 1e-12) { continue; }
