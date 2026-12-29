@@ -115,6 +115,7 @@ extern "C" fn submit(user: *mut c_void, channel: c_int, data: *const c_void, byt
         9 => said.areas = Some(first(32).to_vec()),
         10 => said.windows = part(first(80)),
         32 => crate::voices::frame(all),
+        34 => crate::voices::record(all, count),
         33 => crate::voices::play(first(48)),
         _ => {}
     }

@@ -1,6 +1,6 @@
 // areas7.pak, what is built at one place on the way.
 import fs from 'node:fs'
-import { Areas } from '../../ps3/tools/areas.mjs'
+import { Areas } from './areas.mjs'
 import { shape, LIT } from './mesh.mjs'
 
 export function pack({ world, device, baked, out }) {

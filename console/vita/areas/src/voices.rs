@@ -63,6 +63,10 @@ struct Entry {
 static ASKED: Mutex<(Option<Frame>, Vec<Voice>)> = Mutex::new((None, Vec::new()));
 /// Microseconds of a processor's core that the last grain took, of the 10667 it lasts.
 pub static BUSY: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// What the app recorded itself and the mixer has not seen: its number is the next one after those there are.
+static MADE: Mutex<Vec<Recording>> = Mutex::new(Vec::new());
+static COMING: Mutex<[f32; 4]> = Mutex::new([0.; 4]);
+type Recording = (Entry, &'static [u8]);
 static NEXT: Mutex<Option<Frame>> = Mutex::new(None);
 
 pub fn frame(data: &[u8]) {
@@ -75,6 +79,26 @@ pub fn play(data: &[u8]) {
     asked.0 = *NEXT.lock().unwrap();
     asked.1.clear();
     asked.1.extend(words::<Voice>(data).take(MOST));
+}
+
+/// SOUND_RECORDING: first what it is, then its samples.
+pub fn record(data: &[u8], step: i32) {
+    let mut coming = COMING.lock().unwrap();
+    if step == 0 {
+        if data.len() >= 16 {
+            *coming = pod(data);
+        }
+        return;
+    }
+    let [_, rate, channels, frames] = coming.map(|x| x as u32);
+    let bytes = frames * channels * 2;
+    let ok = (1..=2).contains(&channels) && frames > 0 && data.len() >= bytes as usize;
+    if !ok {
+        crate::usb::log("voices: a recording cannot be used");
+    }
+    // One that is empty keeps the numbers of those behind it right.
+    let own: &'static [u8] = if ok { Box::leak(data[..bytes as usize].into()) } else { &[] };
+    MADE.lock().unwrap().push((Entry { name: [0; 24], rate, channels, frames: if ok { frames } else { 0 }, offset: 0, bytes, adpcm: 0 }, own));
 }
 
 #[derive(Clone, Copy, Default)]
@@ -147,8 +171,7 @@ const STEPS: [i32; 89] = [
     13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
 ];
 struct Mixer {
-    entries: Vec<Entry>,
-    samples: &'static [u8],
+    entries: Vec<Recording>,
     heard: Vec<Heard>,
     lines: Vec<Line>,
     frame: Frame,
@@ -157,7 +180,7 @@ struct Mixer {
 fn unpack(samples: &[u8], e: &Entry, h: &mut Heard, block: u32) {
     let size = 4 + BLOCK / 2;
     for c in 0..e.channels as usize {
-        let at = e.offset as usize + (block as usize * e.channels as usize + c) * size;
+        let at = (block as usize * e.channels as usize + c) * size;
         let p = &samples[at..at + size];
         let (mut value, mut index) = (i16::from_be_bytes([p[0], p[1]]) as i32, p[2] as i32);
         for i in 0..BLOCK {
@@ -185,7 +208,7 @@ fn sample(samples: &[u8], e: &Entry, h: &mut Heard, at: u32) -> [f32; 2] {
     let two = e.channels > 1;
     if e.adpcm == 0 {
         let read = |c: u32| {
-            let k = (e.offset + (at * e.channels + c) * 2) as usize;
+            let k = ((at * e.channels + c) * 2) as usize;
             i16::from_le_bytes([samples[k], samples[k + 1]]) as f32
         };
         let x = read(0);
@@ -205,12 +228,15 @@ impl Mixer {
         let Ok(asked) = ASKED.lock() else { return };
         let Some(frame) = asked.0 else { return };
         self.frame = frame;
+        if let Ok(mut made) = MADE.lock() {
+            self.entries.append(&mut made);
+        }
         self.heard.iter_mut().for_each(|h| h.leaving = true);
         for now in &asked.1 {
             let h = match self.heard.iter_mut().position(|h| h.now.id == now.id) {
                 Some(k) => &mut self.heard[k],
                 None => {
-                    let Some(e) = self.entries.get(now.sound as usize).filter(|_| self.heard.len() < MOST) else { continue };
+                    let Some((e, _)) = self.entries.get(now.sound as usize).filter(|(e, _)| e.frames > 0 && self.heard.len() < MOST) else { continue };
                     let at = (now.from * e.rate as f32) as u32 % e.frames.max(1);
                     self.heard.push(Heard {
                         now: *now, left: 0., right: 0., rate: now.rate, at, part: 0., leaving: false, over: false,
@@ -242,7 +268,7 @@ impl Mixer {
             if h.over {
                 continue;
             }
-            let e = self.entries[h.now.sound as usize];
+            let (e, samples) = self.entries[h.now.sound as usize];
             let [left, right] = if h.leaving { [0.; 2] } else { [h.now.left / 32768., h.now.right / 32768.] };
             let (bus, base, loops, filtered) = (h.now.bus as usize & 3, e.rate as f32 / RATE, h.now.loops > 0., h.now.filter.kind > 0.);
             used[bus] = true;
@@ -250,11 +276,11 @@ impl Mixer {
                 h.left += (left - h.left) * EASE;
                 h.right += (right - h.right) * EASE;
                 h.rate += (h.now.rate - h.rate) * EASE;
-                let [mut x, mut y] = sample(self.samples, &e, h, h.at);
+                let [mut x, mut y] = sample(samples, &e, h, h.at);
                 let then = h.at + 1;
                 // Not over the edge of a block, which would unpack both again and again.
                 if then < e.frames && (e.adpcm == 0 || then % BLOCK as u32 != 0) {
-                    let [x2, y2] = sample(self.samples, &e, h, then);
+                    let [x2, y2] = sample(samples, &e, h, then);
                     x += (x2 - x) * h.part;
                     y += (y2 - y) * h.part;
                 }
@@ -327,9 +353,9 @@ pub fn open() -> Result<usize, String> {
     if let Some(e) = entries.iter().find(|e| start + (e.offset + e.bytes) as usize > data.len()) {
         return Err(format!("sounds.pak ends inside {}", name(&e.name)));
     }
-    let samples = &data[start..];
+    let entries: Vec<Recording> = entries.into_iter().map(|e| (e, &data[start + e.offset as usize..start + (e.offset + e.bytes) as usize])).collect();
     let line = || Line { filter: Default::default(), asked: Default::default(), past: Default::default(), gain: 0., echo: 0., line: vec![0.; ECHO], head: 0 };
-    let mut mixer = Mixer { entries, samples, heard: Vec::with_capacity(MOST), lines: (0..4).map(|_| line()).collect(), frame: Frame::default(), master: 0. };
+    let mut mixer = Mixer { entries, heard: Vec::with_capacity(MOST), lines: (0..4).map(|_| line()).collect(), frame: Frame::default(), master: 0. };
     std::thread::Builder::new()
         .name("voices".into())
         .stack_size(256 << 10)

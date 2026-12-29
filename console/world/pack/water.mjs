@@ -1,7 +1,7 @@
 // areas6.pak, lakes and the sea beside each piece of the way.
 import fs from 'node:fs'
 import { MeshoptEncoder as E, MeshoptSimplifier as S } from 'meshoptimizer'
-import { Areas, swizzle } from '../../ps3/tools/areas.mjs'
+import { Areas, swizzle } from './areas.mjs'
 import { LIT } from './mesh.mjs'
 import { bc1 } from './bc1.mjs'
 

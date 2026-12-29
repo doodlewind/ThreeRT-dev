@@ -1,4 +1,4 @@
-// Writes areas.pak, the pieces of a world that native/areas.c fetches while the game runs.
+// Writes areas.pak, the pieces of a world that a console's renderer (console/ps3/native/areas.c, console/vita/areas) fetches while the game runs.
 //
 //     const file = new Areas('areas.pak', 400)          // no more than 400 pieces
 //     const solid = file.layout(12, [[0, 0, 4, 's16'], [8, 8, 2, 's16n']])

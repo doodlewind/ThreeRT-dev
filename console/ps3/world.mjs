@@ -1,5 +1,8 @@
 // What a world in pieces (../world) is on this console: how its bytes go, and how much of it there is room and time for.
 // Nothing here knows a game.
+import { join } from 'node:path'
+
+const HERE = import.meta.dirname, TITLE = (id) => id + '00001'
 export default {
   name: 'ps3',
   order: 'big',
@@ -17,4 +20,12 @@ export default {
   bodies: 0.0008,
   /** Pieces ahead that have the first level, the first two, and any. The second set is for where much stands close by; `late` is for the later half of a piece there. */
   reach: { ground: [3, 8, 24], things: [2, 5, 20], water: 20, dense: { ground: [2, 5, 24], things: [1, 3, 20], late: 2 } },
+
+  /** The commands for its programs: a script through tsn, and the shaders through Cg. */
+  program: ({ out, files, app, id, title, shaders }) => [
+    ['python3', join(HERE, 'tools/native.py'), '--out', join(out, 'exe'), '--app', app, '--appid', TITLE(id), '--title', title],
+    ['cp', join(out, 'exe/EBOOT.BIN'), files],
+    ['python3', join(HERE, 'tools/shaders.py'), join(files, 'shaders'), join(HERE, 'native/shaders'), ...shaders],
+  ],
+  send: ({ files, host, id }) => [['python3', join(HERE, 'tools/device.py'), host, 'push', TITLE(id), files]],
 }

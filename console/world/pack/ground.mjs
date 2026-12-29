@@ -1,6 +1,6 @@
 // areas0.pak, the ground: pictures of the way and of the bands beside it, on meshes in three levels.
 import fs from 'node:fs'
-import { Areas } from '../../ps3/tools/areas.mjs'
+import { Areas } from './areas.mjs'
 import { shape, LIT } from './mesh.mjs'
 
 export function pack({ world, device, baked, out, pieces, perTile, anchor, from, to }) {

@@ -1,7 +1,7 @@
 // areas5.pak, what a body mirrors at every piece of the way; around.bin, the light on it from six sides there, and how much sun
 // it gets every few metres.
 import fs from 'node:fs'
-import { Areas } from '../../ps3/tools/areas.mjs'
+import { Areas } from './areas.mjs'
 import { bc1 } from './bc1.mjs'
 
 const N = 128, half = new Float32Array(65536)

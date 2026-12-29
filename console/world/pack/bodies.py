@@ -116,13 +116,13 @@ def inside(at, room):
     return eyes
 
 
-def light(car, at, n, ways, off=0.004):
+def light(scene, at, n, ways, off=0.004):
     """How much of the sky, by the cosine, and of the sun from sixteen sides gets to these points."""
     o = at + n * off
     dots = n @ ways.T
     pick = dots > 0.05
     i, k = np.nonzero(pick)
-    free = car.open(o[i], ways[k], 4.0)
+    free = scene.open(o[i], ways[k], 4.0)
     weight = np.bincount(i, dots[i, k] * free, len(at))
     ao = weight / np.maximum((dots * pick).sum(1), 1e-6)
     sun = np.zeros((len(at), 2 * AZIMUTHS))
@@ -131,11 +131,11 @@ def light(car, at, n, ways, off=0.004):
             for da in (-0.13, 0, 0.13):
                 b = (a / AZIMUTHS) * 2 * np.pi + da
                 way = np.array([np.sin(b) * np.cos(height), np.sin(height), -np.cos(b) * np.cos(height)])
-                sun[:, h * AZIMUTHS + a] += car.open(o, np.broadcast_to(way, o.shape), 6.0) / 3
+                sun[:, h * AZIMUTHS + a] += scene.open(o, np.broadcast_to(way, o.shape), 6.0) / 3
     return ao, sun
 
 
-def fitted(car, at, n, tri, ways, least, off):
+def fitted(scene, at, n, tri, ways, least, off):
     """The values at the corners whose blend over the triangles is nearest to the light there. What a corner itself
     gets says little: under a letter on the lid it is dark, and all the paint around would be."""
     import scipy.sparse as ss
@@ -151,7 +151,7 @@ def fitted(car, at, n, tri, ways, least, off):
     r[r.sum(1) > 1] = 1 - r[r.sum(1) > 1]
     w = np.concatenate([1 - r.sum(1, keepdims=True), r], 1)
     p, q = (at[tri[which]] * w[..., None]).sum(1), unit((n[tri[which]] * w[..., None]).sum(1))
-    value = np.concatenate([np.column_stack(light(car, p[i:i + 100000], q[i:i + 100000], ways[::3], off)) for i in range(0, len(p), 100000)])
+    value = np.concatenate([np.column_stack(light(scene, p[i:i + 100000], q[i:i + 100000], ways[::3], off)) for i in range(0, len(p), 100000)])
     each = np.maximum(area[which] / count[which], 1e-10)
     A = ss.csr_matrix((w.ravel(), (np.repeat(np.arange(len(p)), 3), t[which].ravel())), (len(p), m))
     W = ss.diags(each)
@@ -194,7 +194,7 @@ def bake(data, name):
     print(name, before, "triangles,", after, "left")
     # The world the light is measured in: the simplified body.
     tri = [(p["at"] @ matrices[p["node"]][:3, :3].T + matrices[p["node"]][:3, 3])[p["index"]] for p in parts if p["kind"] not in CLEAR and len(p["index"])]
-    car = Scene(np.concatenate(tri))
+    scene = Scene(np.concatenate(tri))
     ways = sphere(192)
     out = {}
     for p in parts:
@@ -204,7 +204,7 @@ def bake(data, name):
         m = matrices[p["node"]]
         at = p["at"][used] @ m[:3, :3].T + m[:3, 3]
         n = unit(p["normal"][used] @ np.linalg.inv(m[:3, :3]))
-        ao, sun = fitted(car, at, n, idx.reshape(-1, 3), ways, 6 if len(idx) > 3000 else 24,
+        ao, sun = fitted(scene, at, n, idx.reshape(-1, 3), ways, 6 if len(idx) > 3000 else 24,
                          0.016 if p["finish"][:, 2].mean() > 0.5 else 0.004)        # over the letters on the paint
         group = out.setdefault((p["node"], p["kind"]), [])
         group.append(dict(at=p["at"][used], normal=unit(p["normal"][used]), uv=p["uv"][used], color=p["color"][used], finish=p["finish"][used],
@@ -222,25 +222,25 @@ def bake(data, name):
         result[key + "index"] = np.concatenate(idx).astype("u4")
         print("  ", key, base, "vertices", sum(map(len, idx)), "triangles")
     if body.get("shadow"):
-        result["shadow"] = shadow(car)
+        result["shadow"] = shadow(scene)
     np.savez_compressed(data / "bodies" / f"{name}.npz", **result)
 
 
-def shadow(car, n=256, slices=64, size=5.0):
-    """What the car keeps from the ground around it: from the sun at 0.5 radians by azimuth, and in one more slice from the sky."""
+def shadow(scene, n=256, slices=64, size=5.0):
+    """What a body keeps from the ground around it: from the high sun by azimuth, and in one more slice from the sky."""
     x = (np.arange(n) + 0.5) / n * 2 * size - size
     at = np.stack(np.meshgrid(x, [0.004], x, indexing="ij"), -1)[:, 0].transpose(1, 0, 2).reshape(-1, 3)     # rows are z
     out = np.zeros((slices + 1, n, n), "f4")
     for s in range(slices):
         for j in range(8):
-            a, h = (s + rng.uniform(-0.15, 0.15)) / slices * 2 * np.pi, 0.5 + rng.uniform(-0.012, 0.012)
+            a, h = (s + rng.uniform(-0.15, 0.15)) / slices * 2 * np.pi, FACTS["sun"][0] + rng.uniform(-0.012, 0.012)
             o = at + rng.uniform(-size / n, size / n, at.shape) * [1, 0, 1]
             way = np.array([np.sin(a) * np.cos(h), np.sin(h), -np.cos(a) * np.cos(h)])
-            out[s] += car.open(o, np.broadcast_to(way, o.shape)).reshape(n, n) / 8
+            out[s] += scene.open(o, np.broadcast_to(way, o.shape)).reshape(n, n) / 8
     ways = sphere(400)
     ways = ways[ways[:, 1] > 0.03]
     for w in ways:
-        out[slices] += car.open(at, np.broadcast_to(w, at.shape)).reshape(n, n) * w[1]
+        out[slices] += scene.open(at, np.broadcast_to(w, at.shape)).reshape(n, n) * w[1]
     out[slices] /= ways[:, 1].sum()
     return out
 

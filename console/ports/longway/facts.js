@@ -1,10 +1,11 @@
 // What there is to know of this world when nobody draws it: numbers from the game's own source, for ../../world. No console is
-// in here: how fine something is made for one is that console's business (../../ps3/world.mjs, ../../vita/world.mjs).
+// in here: how fine something is made for one is that console's business.
 import {route,LENGTH,TILE} from '@game/route.js'
 
 const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x)),smooth=(a,b,x)=>{const t=clamp((x-a)/(b-a));return t*t*(3-2*t)}
 const fract=v=>v-Math.floor(v)
 export default {
+  id:'LWAY',
   title:'Endless Road',
   fps:30,
   /** Metres to the farthest thing. */
@@ -113,6 +114,24 @@ export default {
     const x=fract(u*6)-.5,y=v-.5,s=(1-smooth(.196,.265,x*x+y*y))*(.91+.18*y),k=.266*s+.022
     return rgb.map(c=>c*k)
   }},
+
+  /**
+   * Lines of the game's programs that a picture of its light cannot have, and what they are for a bake: the air before a surface,
+   * the car on it, and, apart from the rest, what the water mirrors. How much water a pixel covers is for the eye on the road.
+   */
+  source:{
+    'src/light.js':[['return mix(surface,haze,opacity);','return surface;']],
+    'src/materials.js':[
+      ['const occ=texture(a.contact,local.div(vec2(4.4,6.8)).add(.5)).r','const occ=float(0)'],
+      ['road.outputNode=vec4(output.rgb.mul(through).add(varying(scatterIn)),output.a)','road.outputNode=output']],
+    'src/water.js':[['const reflected=mirrored(','const reflected=vec3(window.waterMirrors=uniform(0)),drawnThere=mirrored('],
+      ['let area=max(length(dpdx(p.xz)),.32*length(dpdy(p.xz)));','let area=.00075*distance*max(1.,.32*distance/max(.7,eye.y-p.y));'],
+      ['let footprint=max(length(dpdx(q)),.46*length(dpdy(q)));','let footprint=.00075*d*max(1.,.46*d/max(.7,eye.y-p.y));']],
+    'src/massif.js':[
+      ['return mix(shore,aerial(shore,p,eye,sun,gold),atmosphere);','return shore;'],
+      ['mat.colorNode=mat.colorNode.mul(weights.x).add(scatter.rgb.mul(weights.y))',''],
+      ['mat.opacityNode=weights.z',''],['mat.receiverNode=weights.z','']],
+  },
 
   /** The files one hears. */
   sounds:'sound',

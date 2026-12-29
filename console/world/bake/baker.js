@@ -1,21 +1,17 @@
-// Bakes what stands still: the light that leaves every surface, drawn with the
-// game's own materials into the plane of a texture.
+// Bakes what stands still: the light that leaves every surface, drawn with the game's own materials into the plane of a
+// texture. `world` is what the game's port says there is and where (world.js; ../README.md has the list), `F` its numbers.
 import * as T from 'three/webgpu'
 import * as TSL from 'three/tsl'
 const {attribute,float,vec2,vec3,vec4}=TSL
-import {LANE,TILE,LENGTH,route,frame} from '@game/route.js'
 import {compressor} from './bc1.js'
 import {props} from './props.js'
-import {mountainGrid,ridgeLines,sightlines,U,V,COUNT,BLOCK} from '@game/mountain-grid.js'
+import {bodies} from './bodies.js'
 
-export const HALF=TILE/2        // metres of road in one piece
-// From where to where beside the road, and texels across one side and along a piece.
-export const BANDS=[[3.18,9,256,4096],[9,24,256,2048],[24,80,256,1024],[80,300,256,512],[300,1930,256,256]]
 const SLICE=30
 const LAYER=5
 
-export async function baker(lab){
-  const {world}=lab,{renderer,scene,light}=world,{device}=renderer.backend
+export async function baker(world,F){
+  const {renderer,scene}=world,{device}=renderer.backend,HALF=F.piece,TILE=F.tile,LENGTH=F.length,PER_TILE=TILE/HALF
   const compress=compressor(device)
   const camera=new T.PerspectiveCamera(50,1,.1,50000)
   camera.layers.set(LAYER)
@@ -50,17 +46,11 @@ export async function baker(lab){
     }
     return targets.get(key)
   }
-  async function stand(s,shot={}){
-    // Everything the materials read: shadows, probes, the road's pages.
-    await lab.stream(s)
-    world.auto.car.visible=false
-    const state={s,speed:0,travel:s,time:0,offset:LANE,color:0,open:false,wheel:0,brake:0,lamps:0,cockpit:false}
-    world.light.detail=world.light.work=0
-    world.update(state,0,undefined,'start')
-    world.auto.car.visible=false
-    world.reflect();world.reflect()
-    const r=frame(s-12)
-    camera.position.set(r.x+LANE,r.h+1.45,12)
+  async function stand(s){
+    // Everything the materials read: shadows, probes, pages of a surface.
+    await world.stand(s)
+    const [x,y]=world.eye(s-12)
+    camera.position.set(x,y,12)
     camera.updateMatrixWorld()
   }
   // Columns of a strip of ground between two distances on one side. No column need be where a strip begins:
@@ -77,7 +67,7 @@ export async function baker(lab){
       if(x>=from-.0001&&x<=to+.0001)list.push(c)
     }
     if(side<0)list.reverse()
-    return list            // from the road outwards
+    return list            // from the way outwards
   }
   // Both sides of a band next to each other in one texture, each texel as many
   // metres as its distance asks for, on cliffs too.
@@ -85,8 +75,8 @@ export async function baker(lab){
     const g=mesh.geometry,p=g.attributes.position.array,uv=g.attributes.uv.array,n=p.length/3
     let cols=1
     while(uv[2*cols+1]===uv[1])cols++
-    const rows=n/cols,[from,to,across]=band
-    const row=k=>k===rows-1&&uv[2*k*cols+1]<uv[2*(k-1)*cols+1]?uv[2*k*cols+1]+2880:uv[2*k*cols+1]
+    const rows=n/cols,{from,to,across}=band
+    const row=k=>k===rows-1&&uv[2*k*cols+1]<uv[2*(k-1)*cols+1]?uv[2*k*cols+1]+world.around:uv[2*k*cols+1]
     const s0=uv[1],bake=new Float32Array(n*2).fill(-9),idx=[],used=[]
     for(const side of [-1,1]){
       const list=columns(uv,cols,from,to,side)
@@ -118,7 +108,7 @@ export async function baker(lab){
     }
     return {bake,idx,cols,rows,sides:used}
   }
-  // The road is a band by itself, straight across, between two of its rows.
+  // The way is a band by itself, straight across, between two of its rows.
   function carriageway(mesh,start,first,last){
     const uv=mesh.geometry.attributes.uv.array,n=uv.length/2,bake=new Float32Array(n*2)
     let cols=1
@@ -196,21 +186,20 @@ export async function baker(lab){
     enc.beginRenderPass({colorAttachments:[{view:renderer.backend.get(to.texture).texture.createView(),loadOp:'clear',storeOp:'store',clearValue:[0,0,0,0]}]}).end()
     device.queue.submit([enc.finish()])
   }
-  // One piece of ground: pictures of the road and of every band.
-  async function piece(id,which){
-    const start=which*HALF,jobs=[]
-    const mid=id*TILE+start+HALF/2
+  // One piece of ground: pictures of the way and of every band.
+  async function piece(i){
+    const id=Math.floor(i/PER_TILE),which=i%PER_TILE,start=which*HALF,jobs=[]
     const slices=HALF/SLICE
     for(let k=0;k<slices;k++){
       const s=id*TILE+start+(k+.5)*SLICE
       await stand(s)
-      const {ground,road}=world.corridor.get(id)
+      const {ground,road}=world.tile(id)
       if(!k){
         // Two pictures, for 45 texels a metre are too few right before the car.
-        const n=road.geometry.attributes.uv.count/carriageway(road,start,0,1).cols-1,first=which*n/2,mid=first+Math.round(n/4)
+        const n=road.geometry.attributes.uv.count/carriageway(road,start,0,1).cols-1,first=which*n/PER_TILE,mid=first+Math.round(n/PER_TILE/2)
         jobs.push({name:'road0',part:carriageway(road,start,first,mid),source:road,to:target(1024,4096)})
-        jobs.push({name:'road1',part:carriageway(road,start,mid,first+n/2),source:road,to:target(1024,4096,'b')})
-        for(const [i,b] of BANDS.entries())jobs.push({name:'band'+i,part:strip(ground,b,start),source:ground,to:target(b[2]*2,b[3])})
+        jobs.push({name:'road1',part:carriageway(road,start,mid,first+n/PER_TILE),source:road,to:target(1024,4096,'b')})
+        for(const [i,b] of F.bands.entries())jobs.push({name:'band'+i,part:strip(ground,b,start),source:ground,to:target(b.across*2,b.along)})
         for(const j of jobs)clear(j.to)
       }
       for(const j of jobs){
@@ -233,26 +222,7 @@ export async function baker(lab){
     }
     return out
   }
-  // What the road mirrors towards an eye `up` metres over it at `s`: means over a lane for each metre from `from` on.
-  async function sheen(s,up,back=0,long=90){
-    await stand(s)
-    const r0=frame(s-back)
-    camera.position.set(r0.x+LANE,r0.h+up,back);camera.updateMatrixWorld()
-    const rows=[]
-    for(const id of [Math.floor(s/TILE)-1,Math.floor(s/TILE),Math.floor(s/TILE)+1]){
-      const tile=world.corridor.get(id);if(!tile)continue
-      const n=tile.road.geometry.attributes.uv.count/carriageway(tile.road,0,0,1).cols-1,part=carriageway(tile.road,0,0,n),out=[]
-      for(const whole of [false,true]){
-        const m=flatMesh(tile.road,part,whole),to=target(64,TILE,'sheen')
-        clear(to);m.visible=true;m.updateMatrixWorld(true);draw(m,to,0,1,false);m.removeFromParent();m.geometry.dispose()
-        const t=new Uint16Array(await renderer.readRenderTargetPixelsAsync(to,0,0,64,TILE)),wide=t.length/TILE/4
-        out.push(Array.from({length:TILE},(_,y)=>[0,1,2].map(k=>{const v=[];for(let x=36;x<54;x++)v.push(T.DataUtils.fromHalfFloat(t[(y*wide+x)*4+k]));v.sort((a,b)=>a-b);return v[9]})))
-      }
-      out[0].forEach((d,y)=>rows.push([id*TILE+y+.5-s+back,...d,...out[1][y].map((v,k)=>v-d[k])]))
-    }
-    return rows
-  }
-  // What a car at `s` mirrors: six faces beside each other, in the order and the turns of OpenGL, as half floats.
+  // What a body at `s` mirrors: six faces beside each other, in the order and the turns of OpenGL, as half floats.
   let around
   async function environment(s,edge=128){
     await stand(s)
@@ -269,7 +239,7 @@ export async function baker(lab){
       g.setAttribute('bake',new T.BufferAttribute(new Float32Array(bake),2))
       g.setIndex(index)
       const m=new T.MeshBasicNodeMaterial({side:T.DoubleSide,depthTest:false,depthWrite:false,fog:false})
-      m.colorNode=TSL.cubeTexture(world.cube.texture,attribute('way','vec3').normalize()).rgb
+      m.colorNode=TSL.cubeTexture(world.cube,attribute('way','vec3').normalize()).rgb
       m.vertexNode=vec4(attribute('bake','vec2').mul(vec2(2,-2)).add(vec2(-1,1)),.5,1)
       around=new T.Mesh(g,m);around.frustumCulled=false;around.layers.set(LAYER);scene.add(around)
     }
@@ -280,39 +250,41 @@ export async function baker(lab){
     for(let y=0;y<edge;y++)for(let x=0;x<edge*6;x++)for(let k=0;k<3;k++)out[(y*edge*6+x)*3+k]=t[(y*wide+x)*4+k]
     return out
   }
-  // How much of the sun gets to the car, for every 2.5 metres of 30.
+  // How much of the sun gets to the way, every few metres of a piece.
   let ray
   async function sunshine(s){
+    const all=[]
+    for(let at=s;at<s+HALF;at+=SLICE)all.push(...await sunlit(at+SLICE/2))
+    return all
+  }
+  async function sunlit(s){
     await stand(s)
-    const N=12,step=2.5
+    const step=F.sunny,N=SLICE/step
     if(!ray){
       const g=new T.BufferGeometry(),index=[],bake=new Float32Array(N*8)
       for(let i=0;i<N;i++){for(let c=0;c<4;c++)bake.set([(i+(c&1))/N,c>>1],(4*i+c)*2);index.push(4*i,4*i+2,4*i+1,4*i+1,4*i+2,4*i+3)}
       g.setAttribute('position',new T.BufferAttribute(new Float32Array(N*12),3));g.setAttribute('bake',new T.BufferAttribute(bake,2));g.setIndex(index)
       const m=new T.MeshBasicNodeMaterial({side:T.DoubleSide,depthTest:false,depthWrite:false,fog:false})
-      m.colorNode=vec3(world.light.foliage(TSL.positionWorld,vec3(0,1,0)))
+      m.colorNode=vec3(world.sunlight(TSL.positionWorld))
       m.vertexNode=vec4(attribute('bake','vec2').mul(vec2(2,-2)).add(vec2(-1,1)),.5,1)
       ray=new T.Mesh(g,m);ray.frustumCulled=false;ray.layers.set(LAYER);scene.add(ray)
     }
-    const p=ray.geometry.attributes.position,origin=world.light.origin.value
-    for(let i=0;i<N;i++){const at=s-15+(i+.5)*step,r=route(at);for(let c=0;c<4;c++)p.setXYZ(4*i+c,r.x+LANE+(c&1)-.5,r.h+.5+(c>>1)*.7,origin-at)}
+    const p=ray.geometry.attributes.position,origin=world.origin()
+    for(let i=0;i<N;i++){const at=s-SLICE/2+(i+.5)*step,[x,y]=world.lane(at);for(let c=0;c<4;c++)p.setXYZ(4*i+c,x+(c&1)-.5,y+.5+(c>>1)*.7,origin-at)}
     p.needsUpdate=true
     ray.visible=true
     const to=target(N*16,16);clear(to);draw(ray,to,0,1,false);ray.visible=false
     const t=new Uint16Array(await renderer.readRenderTargetPixelsAsync(to,0,0,N*16,16)),wide=t.length/16/4
     return Array.from({length:N},(_,i)=>{let v=0;for(let y=0;y<16;y++)for(let x=0;x<16;x++)v+=T.DataUtils.fromHalfFloat(t[(y*wide+i*16+x)*4])/256;return v})
   }
-  // Water beside or under 90 metres of road: for every mesh and band across it, its colour with nothing mirrored and
-  // how much it mirrors. Lakes and the sea go outwards from the road; `course` says how far.
-  const SHORES=[[0,24,256,512],[24,95,256,256],[95,500,256,128],[500,3600,256,64]]
+  // Water beside or under a piece of the way: for every mesh and band across it, its colour with nothing mirrored and
+  // how much it mirrors. They go outwards from the way; the first of uv says how far.
   async function water(piece){
     const from=piece*HALF,out=[]
     await stand(from+HALF/2)
-    for(const mesh of world.reflection.group.children){
-      const {id,lap}=mesh.userData
-      if(id>1||lap)continue
+    for(const {mesh,id} of world.water()){
       const p=mesh.geometry.attributes.position.array,uv=mesh.geometry.attributes.uv.array,index=mesh.geometry.index.array
-      for(const [b,[near,far,w,h]] of SHORES.entries()){
+      for(const [b,{from:near,to:far,across:w,along:h}] of F.water.entries()){
         const at=new Map(),list=[],idx=[]
         for(let i=0;i<index.length;i+=3){
           let s=0,c=0
@@ -330,7 +302,7 @@ export async function baker(lab){
         const source={geometry:{attributes},material:mesh.material,parent:{position:mesh.position}},pictures=[]
         const to=target(w,h,'water')
         for(const mirrors of [0,1]){
-          window.waterMirrors.value=mirrors
+          world.mirrors.value=mirrors
           clear(to)
           // Its triangles run either way, by the side of the road it is on.
           for(const turn of [false,true]){
@@ -348,26 +320,15 @@ export async function baker(lab){
         out.push({id,band:b,w,h,gain,levels,bytes,weight,place:attributes.position.array,uv:bake,index:new Uint32Array(idx)})
       }
     }
-    window.waterMirrors.value=0
+    world.mirrors.value=0
     return out
   }
-  // What is built at one place: every mesh with its places from the road's own start, for an unwrapper, and later its
+  // What is built at one place: every mesh with its places from the way's own start, for an unwrapper, and later its
   // pictures drawn where that put them.
-  async function works(s,pick){
+  async function works(s){
     await stand(s)
-    const list=[],skip=new Set([world.auto.car,world.reflection.group,...[...world.corridor.values()].map(t=>t.group),...world.peaks.parts])
     scene.updateMatrixWorld(true)
-    for(const top of scene.children){
-      if(!top.visible||skip.has(top)||top.layers.mask===1<<LAYER)continue
-      top.traverse(o=>{
-        if(!o.isMesh||!o.visible||o.renderOrder>=9||o.material.blending===T.CustomBlending||o.geometry.attributes.site||o.geometry.isInstancedBufferGeometry)return
-        for(let p=o;p;p=p.parent)if(!p.visible||p!==o&&p.isMesh)return
-        // The populations and what belongs to the car's own effects are elsewhere.
-        if(world.props.active.some(b=>b.levels.some(l=>l.mesh===o)))return
-        if(!pick||pick(o))list.push(o)
-      })
-    }
-    return list
+    return world.built()
   }
   const whole=async(o,m)=>{
     // One geometry in the world's places, with the copies of an instanced one side by side.
@@ -390,20 +351,19 @@ export async function baker(lab){
     return {attributes,idx}
   }
   async function builtAt(s){
-    const list=await works(s),out=[],origin=world.light.origin.value
-    for(const o of list){
+    const list=await works(s),out=[],origin=world.origin()
+    for(const {mesh:o,name} of list){
       const {attributes,idx}=await whole(o),p=attributes.position.array.slice()
       for(let i=2;i<p.length;i+=3)p[i]-=origin          // z is minus the station
-      out.push({name:o.material.type+' '+(o.geometry.attributes.details?'wall':o.geometry.attributes.veil||o.geometry.attributes.pasture?'ground':o.geometry.attributes.chute?'pool':'part'),place:p,index:idx})
+      out.push({name,place:p,index:idx})
     }
     return out
   }
   // charts: for each of them its vertices (of `whole`), where each is in the picture, and triangles.
   async function builtLight(s,charts,w,h){
-    const eyes=[]
     const list=await works(s),to=target(w,h,'built')
     clear(to)
-    for(const [i,o] of list.entries()){
+    for(const [i,{mesh:o}] of list.entries()){
       const c=charts[i];if(!c)continue
       const {attributes}=await whole(o),picked={}
       for(const [name,a] of Object.entries(attributes)){const d=new Float32Array(c.from.length*a.itemSize);c.from.forEach((v,j)=>{for(let k=0;k<a.itemSize;k++)d[j*a.itemSize+k]=a.array[v*a.itemSize+k]});picked[name]=new T.BufferAttribute(d,a.itemSize)}
@@ -419,11 +379,8 @@ export async function baker(lab){
     if(r.gain<.8)r=await compress(texture,w,h,.8)
     return r
   }
-  // The ranges: `kind` 0 is the valley, 1 the cirque of limestone.
-  const grids=[world.assets.massif,world.assets.needles].map((h,i)=>({...mountainGrid(h,!!i),splits:i?null:ridgeLines(h),heights:h}))
-  const cover=sightlines(world.assets.sight,grids[0].clusters)
-  // How near a cluster ever is to an eye that sees it, and from which row of the table.
-  const rows=324,eyes=Array.from({length:rows},(_,k)=>{const s=(k+.5)*LENGTH/rows,r=route(s);return {s,x:r.x+LANE,y:r.h+1.5}})
+  // What is far, in clusters of one grid: how near each ever is to an eye that sees it, and from which row of the table.
+  const rows=F.rows,eyes=Array.from({length:rows},(_,k)=>{const s=(k+.5)*LENGTH/rows,[x,y]=world.lane(s);return {s,x,y:y+1.5}})
   function apart(box,e){
     let z=-box[2]-e.s
     z-=LENGTH*Math.round(z/LENGTH)
@@ -431,12 +388,12 @@ export async function baker(lab){
   }
   function ranges(){
     const list=[]
-    for(const [kind,g] of grids.entries())for(let id=0;id<g.clusters;id++){
-      const box=[...g.boxes.subarray(id*8,id*8+8)],seen=[]
+    for(const [kind,g] of world.ranges.entries())for(let id=0;id<g.clusters;id++){
+      const box=g.box(id),seen=[]
       let near=1e9,row=0
       for(let k=0;k<rows;k++){
         const d=apart(box,eyes[k])
-        if(d>14820||(kind?eyes[k].s<3950||eyes[k].s>27100:cover.mask[k*g.clusters+id]===0xffffffff))continue
+        if(!g.seen(id,eyes[k].s,k,d))continue
         seen.push([k,Math.round(d)])
         if(d<near){near=d;row=k}
       }
@@ -444,8 +401,9 @@ export async function baker(lab){
     }
     return list
   }
-  async function range({kind,id,near,row},fine){
-    const g=grids[kind],source=world.peaks.parts[kind],p=g.xyz,first=id*COUNT
+  // `fine`: radians of a pixel, 36 degrees over 810 lines.
+  async function range({kind,id,near},fine=.0008){
+    const {mesh:source,xyz:p,columns:U,rows:V,triangles}=world.ranges[kind],COUNT=(U+1)*(V+1),first=id*COUNT
     const at=(c,r)=>3*(first+r*(U+1)+c),long=(a,b)=>Math.hypot(p[a]-p[b],p[a+1]-p[b+1],p[a+2]-p[b+2])
     // As many texels for each column and row as its surface is long.
     const middle=list=>list.sort((a,b)=>a-b)[Math.floor(list.length*.7)]
@@ -453,23 +411,13 @@ export async function baker(lab){
     for(let c=1;c<=U;c++)u.push(u.at(-1)+middle(Array.from({length:V+1},(_,r)=>long(at(c-1,r),at(c,r)))))
     for(let r=1;r<=V;r++)v.push(v.at(-1)+middle(Array.from({length:U+1},(_,c)=>long(at(c,r-1),at(c,r)))))
     const texel=Math.max(fine*near,.3),size=n=>Math.min(2048,Math.max(32,2**Math.round(Math.log2(n/texel)+.2)))
-    const w=size(u.at(-1)),h=size(v.at(-1)),bake=new Float32Array(COUNT*2),idx=[]
+    const w=size(u.at(-1)),h=size(v.at(-1)),bake=new Float32Array(COUNT*2)
     for(let r=0;r<=V;r++)for(let c=0;c<=U;c++){
       const i=r*(U+1)+c
       bake[2*i]=(.5+(w-1)*u[c]/u.at(-1))/w
       bake[2*i+1]=(.5+(h-1)*v[r]/v.at(-1))/h
     }
-    const join=kind?0:g.heights[id*BLOCK+3]
-    const post=(x,y)=>{
-      if(y===0&&join&1||y===V&&join&2)x-=x&1
-      if(x===0&&join&4||x===U&&join&8)y-=y&1
-      return x+y*(U+1)
-    }
-    for(let y=0;y<V;y++)for(let x=0;x<U;x++){
-      const a=post(x,y),b=post(x+1,y),c=post(x,y+1),d=post(x+1,y+1)
-      idx.push(...(!kind&&g.splits[id*V+y]>>>x&1?[a,b,d,c,a,d]:[a,b,c,c,b,d]))
-    }
-    const part={bake,idx},to=target(w,h)
+    const part={bake,idx:triangles(id)},to=target(w,h)
     clear(to)
     const m=meshOf(source,part,first,COUNT)
     m.visible=true;m.updateMatrixWorld(true)
@@ -477,7 +425,7 @@ export async function baker(lab){
     draw(m,to,0,1,false)
     m.removeFromParent();m.geometry.dispose()
     const {bytes,levels,gain}=await compress(renderer.backend.get(to.texture).texture,w,h)
-    return {w,h,texel,levels,bytes,gain,place:p.slice(3*first,3*(first+COUNT)),uv:bake,index:new Uint32Array(idx)}
+    return {w,h,texel,levels,bytes,gain,place:p.slice(3*first,3*(first+COUNT)),uv:bake,index:new Uint32Array(part.idx)}
   }
   // The sky around the eye as two pictures: a small one of what changes slowly, as its bytes, and what is left as BC1.
   // `rise` says how high each row looks: most of them are near the horizon.
@@ -486,7 +434,7 @@ export async function baker(lab){
   async function sky(s,w=4096,h=1024){
     await stand(s)
     if(!dome){
-      const source=scene.children.find(o=>o.isMesh&&o.renderOrder===3&&o.material.blending===T.CustomBlending)
+      const source=world.dome()
       const C=256,R=96,g=new T.PlaneGeometry(1,1,C,R),p=g.attributes.position,bake=new Float32Array(p.count*2),index=[]
       for(let j=0;j<=R;j++)for(let i=0;i<=C;i++){
         const k=j*(C+1)+i,a=(i/C-.5)*2*Math.PI,e=rise(j/R)*Math.PI/180
@@ -501,7 +449,7 @@ export async function baker(lab){
       m.vertexNode=vec4(attribute('bake','vec2').mul(vec2(2,-2)).add(vec2(-1,1)),.5,1)
       m.depthTest=m.depthWrite=false;m.blending=T.NoBlending;m.side=T.DoubleSide
       dome=new T.Mesh(g,m)
-      dome.frustumCulled=false;dome.layers.set(LAYER);dome.scale.setScalar(37000)
+      dome.frustumCulled=false;dome.layers.set(LAYER);dome.scale.setScalar(world.domeAt)
       scene.add(dome)
     }
     dome.visible=true
@@ -539,8 +487,6 @@ export async function baker(lab){
     up.destroy()
     return {w,h,W,H,base,bytes,levels,gain,rise:[-5,95,1.6]}
   }
-  const baked={TSL,builtAt,builtLight,water,environment,sunshine,sheen,sky,ranges,range,piece,stand,target,flattened,compress,camera,LAYER}
-  return Object.assign(baked,props(lab,baked))
+  const baked={builtAt,builtLight,water,environment,sunshine,sky,ranges,range,piece,stand,camera,LAYER,F}
+  return Object.assign(baked,props(world,baked),bodies(world,baked))
 }
-export const base64=bytes=>{let s='';for(let i=0;i<bytes.length;i+=32768)s+=String.fromCharCode(...bytes.subarray(i,i+32768));return btoa(s)}
-window.base64=base64

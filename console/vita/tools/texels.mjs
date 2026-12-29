@@ -1,4 +1,4 @@
-// Texels in the order of the GXM, from those that the RSX has them in (../../ps3/tools/areas.mjs).
+// Texels in the order of the GXM, from those that the RSX has them in (../../world/pack/areas.mjs).
 const up = (n, to) => Math.ceil(n / to) * to
 
 // Where unit x, y is in a picture of w by h of them: the low bits take turns, and what is left of the longer side follows.

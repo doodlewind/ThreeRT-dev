@@ -14,16 +14,16 @@ for i, o in enumerate(meta["list"]):
     f = np.frombuffer(raw, "<u4", o["index"], at).reshape(-1, 3)
     at += o["index"] * 4
     mid = p[f].mean(1)
+    kind = meta["surfaces"][o["name"]]
     near = np.abs(-mid[:, 2] - meta["s"]) < 260
-    # The ground over a tunnel goes on for miles: only what one sees from the road.
-    if "ground" in o["name"]:
-        near &= np.abs(mid[:, 0] - np.median(p[:, 0])) < 130
+    # What goes on for miles: only what one sees from the way.
+    if "within" in kind:
+        near &= np.abs(mid[:, 0] - np.median(p[:, 0])) < kind["within"]
     f = f[near]
     if len(f):
         used, idx = np.unique(f, return_inverse=True)
-        # The hill over a tunnel is a dozen times its walls, and farther away: a fifth of their texels for each metre.
-        share = 0.2 if "ground" in o["name"] else 1
-        atlas.add_mesh(p[used] * share, idx.reshape(-1, 3).astype("u4"))
+        # What is large and farther away has fewer texels for each metre.
+        atlas.add_mesh(p[used] * kind.get("texels", 1), idx.reshape(-1, 3).astype("u4"))
         kept.append((i, used))
 options = xatlas.PackOptions()
 options.resolution, options.padding, options.bilinear = 2048, 3, True

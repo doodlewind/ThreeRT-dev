@@ -1,6 +1,6 @@
 // areas2.pak, skies along the way, one going over into the next.
 import fs from 'node:fs'
-import { Areas, swizzle } from '../../ps3/tools/areas.mjs'
+import { Areas, swizzle } from './areas.mjs'
 import { LIT } from './mesh.mjs'
 
 const C = 96, R = 48, unit = 1 / 32000

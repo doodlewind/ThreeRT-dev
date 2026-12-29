@@ -1,7 +1,7 @@
 // areas3.pak, what stands on the ground, in three levels, and areas4.pak, the grass near the way.
 import fs from 'node:fs'
 import { MeshoptEncoder as E, MeshoptSimplifier as S } from 'meshoptimizer'
-import { Areas } from '../../ps3/tools/areas.mjs'
+import { Areas } from './areas.mjs'
 
 await Promise.all([E.ready, S.ready])
 S.useExperimentalFeatures = true

@@ -32,6 +32,7 @@ static void submit(void *user, int channel, const void *data, size_t bytes, int 
   (void)user;
   if (channel == 255) quit = true;
   else if (channel == SOUND_FRAME && bytes >= sizeof(sound_frame)) voices_frame(data);
+  else if (channel == SOUND_RECORDING) voices_record(data, bytes, count);
   else if (channel == SOUND_VOICES) voices_play(data, count < 0 || (size_t)count * sizeof(sound_voice) > bytes ? 0 : count);
   else scene_submit(channel, data, bytes, count);
 }

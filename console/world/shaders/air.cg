@@ -6,7 +6,7 @@ half3 decode(half3 e) { half3 q = e * e; return q / max(1.004h - q, 0.004h); }
 #define NEAR(depth) (3 / (depth))
 #ifdef VERTEX
 uniform float4 p_sun;      // where it is; how low, from 0 to 1
-uniform float4 p_look;     // exposure, height of the frame above the sea, seconds, how far along the road
+uniform float4 p_look;     // exposure, height of the frame above the sea, seconds, how far along the way
 uniform float4 p_air[2];   // how narrow the glow around the sun is; the colour of the haze, and how strong that glow is (../play/air.ts)
 uniform float4 p_near;     // the haze and how thick it is around the eye
 uniform float4 p_veil[17];  // how thick the air is on the way to a height, from ../play/air.ts: by itself, with

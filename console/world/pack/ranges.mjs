@@ -1,6 +1,6 @@
 // areas1.pak, what is far, and ranges.bin, which of it each stretch of the way sees.
 import fs from 'node:fs'
-import { Areas } from '../../ps3/tools/areas.mjs'
+import { Areas } from './areas.mjs'
 import { shape, LIT } from './mesh.mjs'
 
 const LEVELS = 4
