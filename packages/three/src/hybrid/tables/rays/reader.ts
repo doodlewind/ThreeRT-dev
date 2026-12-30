@@ -44,6 +44,8 @@ export interface TracedMesh {
   sections?: Uint32Array;
   triangles: number;
   shadowOnly?: boolean;
+  /** Only the shadow of a mesh, whose vertices are elsewhere for that. The mesh has a draw of its own. */
+  caster?: boolean;
   /** Every draw of this mesh covers exactly its triangles. */
   solid?: boolean;
   /** The sides that rays which cull meet of it. */

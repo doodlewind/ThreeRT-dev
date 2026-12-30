@@ -228,7 +228,8 @@ export class SceneDraws {
       if (preview) preview.slots += shapes.length - 1;
       else if (visible.length > at) {
         if (this.shapes.add(hits, visible[at], group)) visible[at].group = group;
-        else visible.pop();
+        // With a shadow of its own the sample has two.
+        else visible.length = at;
       }
     }
     meshes.end(view);

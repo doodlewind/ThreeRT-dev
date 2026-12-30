@@ -170,8 +170,8 @@ export class Placing {
   /** Object3D.id is independent of traversal order. Reserve 20 bits for the copy. A separate projection gets the last key in
    * this object's range, leaving the low keys available for ordinary instanced placement. */
   private get key() {
-    const { draw: { o, owner, shadowOnly }, camera } = this.mesh;
-    return owner.id * 0x100000 + (shadowOnly && o.layers.test(camera.layers) ? 0xfffff : 0);
+    const { owner, caster } = this.mesh.draw;
+    return owner.id * 0x100000 + (caster ? 0xfffff : 0);
   }
 
   /** The record of the mesh if it still has what the copies were in the last frame. */

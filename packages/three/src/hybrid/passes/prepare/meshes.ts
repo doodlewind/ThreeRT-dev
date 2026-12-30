@@ -265,7 +265,7 @@ export class SceneMeshes {
     // Shadow rays that cull pass the backs of the proxies only: what moves among them may be open below, as a car is.
     const culled = input.closedProxies ? o.userData.threeRTTraced === "only" : mask & 2 || still;
     if (mask && culled) draw.faces = facesOf(parts, parts.length > 1 || !!deformed?.instances);
-    if (parts[0].side === THREE.BackSide) this.backs.push(visible.length);
+    if (!shadowOnly && parts[0].side === THREE.BackSide) this.backs.push(visible.length);
     visible.push(draw);
     if (!inspector && !effect && !batch && !batched && !split && !Array.isArray(o.material) && !(o instanceof THREE.SkinnedMesh) &&
         !o.morphTargetInfluences?.length && !(o instanceof THREE.InstancedMesh && o.morphTexture) &&
@@ -341,7 +341,7 @@ export class SceneMeshes {
         projected.push({ ...part, diagnostic: undefined, hit });
       }
       this.visible.push({ o, record, owner, geometry, content: contentOf(geometry), mask: 1, parts: projected, sections, triangles,
-        deformed: caster, batched, shadowOnly: true });
+        deformed: caster, batched, shadowOnly: true, caster: true });
       draw.mask &= ~1;
     }
     return vertex;

@@ -960,6 +960,28 @@ test("what only rays meet, and nodes of a hit material, are classified once unti
   shown.dispose();
 });
 
+test("a mesh and the shadow it casts from elsewhere are two instances, whether the camera draws it or not", t => {
+  const { scene, camera, frame, submitted, retained } = fixture(vertexDevice(t).device);
+  const lamp = Object.assign(new T.DirectionalLight(), { castShadow: true }), material = new T.MeshStandardNodeMaterial();
+  lamp.shadow.camera.layers.enable(5);
+  material.castShadowPositionNode = positionLocal.add(2);
+  const mesh = Object.assign(new T.Mesh(new T.BoxGeometry(), material), { castShadow: true });
+  scene.add(lamp, mesh);
+  frame();
+  assert.deepEqual(submitted.map(row => row[0]).sort((a, b) => a - b), [mesh.id * 0x100000, mesh.id * 0x100000 + 0xfffff]);
+  mesh.layers.set(5);
+  mesh.userData.threeRTTraced = "only";
+  frame();
+  assert.equal(submitted.length + retained.length, 2);
+  // Without the mark rays meet only its shadow.
+  delete mesh.userData.threeRTTraced;
+  frame();
+  assert.equal(submitted.length + retained.length, 1);
+  camera.layers.enable(5);
+  frame();
+  assert.equal(submitted.length + retained.length, 2);
+});
+
 test("what rays will meet soon is in their scene, out of their way, until it takes its place", () => {
   const { scene, frame, draws, submitted } = fixture();
   const shell = (x: number) => {
@@ -1079,6 +1101,23 @@ test("the shapes of a group are to rays what meshes are, and only changes are se
   b.draws.dispose();
   for (const g of kinds) g.dispose();
   lit.dispose();
+});
+
+test("a group with a material that it cannot have leaves nothing behind", t => {
+  const box = new T.BoxGeometry(), moved = new T.MeshStandardNodeMaterial(), warn = t.mock.method(console, "warn", () => {});
+  moved.castShadowPositionNode = positionLocal.add(2);
+  const lamp = Object.assign(new T.DirectionalLight(), { castShadow: true });
+  for (const material of [new T.MeshStandardMaterial({ side: T.BackSide, wireframe: true }), new T.MeshStandardMaterial({ side: T.BackSide, alphaTest: 0.5 }), moved]) {
+    const { scene, frame, submitted, retained } = fixture(vertexDevice(t).device), group = Object.assign(new RayGroup(material), { castShadow: true });
+    group.place(box, new T.Matrix4());
+    const mesh = new T.Mesh(box, new T.MeshStandardMaterial());
+    scene.add(lamp, group, mesh);
+    for (let i = 0; i < 2; i++) {
+      assert.equal(frame().instances, 1);
+      assert.deepEqual([...submitted.map(row => row[0]), ...retained.map(() => mesh.id * 0x100000)], [mesh.id * 0x100000]);
+    }
+  }
+  assert.equal(warn.mock.callCount(), 3);
 });
 
 test("streamed shapes need their buffers for one build, also when frames are given up", () => {
