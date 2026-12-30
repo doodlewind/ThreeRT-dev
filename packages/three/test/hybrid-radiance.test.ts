@@ -132,11 +132,12 @@ test("the cache traces for itself, and only the rays that read it have its table
   for (const code of Object.values(shadersOf({ ...cached, counters: undefined }))) assert.doesNotMatch(code, /rayCounts/);
 });
 
-test("a cell sends half as many rays where the picture does", () => {
-  for (const [diffuseRayScale, rays, inMirrors] of [[0.5, 8, 2], [1, 16, 1]] as const) {
+test("fewer cells send half as many rays where the picture does", () => {
+  for (const [diffuseRayScale, rays, inMirrors, places] of [[0.5, 8, 2, 3840], [1, 16, 1, 5120]] as const) {
     const cells = shadersOf({ paths: () => "// secondary lighting", motion: true, radianceCache: true,
       grid: planRayGrid({ diffuseSamples: 1, diffuseRayScale }) })["radiance cache"]!;
     assert.ok(cells.includes(`k < ${rays}u; k++`));
+    assert.ok(cells.includes(`queueCell(i, 0u, ages.w, ${places}u, ${64 / rays}u)`));
     // A mirror shows the noise of a cell, so there it has 16 rays with either grid.
     assert.ok(cells.includes(`select(1u, ${inMirrors}u, gathers && (marks & KEEPS_MIRROR) != 0u)`));
     // A workgroup traces for as many cells as fit into it.
