@@ -189,11 +189,13 @@ interface NativeAudio {
 interface NativeWorkers {
   /** How many threads run at once on this machine. */
   cores: number;
-  /** Starts one, which runs this runtime with `boot` as its `__boot`. `hears` is called with what the worker says, and
-   *  with nothing when it has ended. Returns its number. */
-  start(boot: string, hears: (text?: string, buffers?: ArrayBuffer[]) => void): number;
+  /** Starts one, which runs `runtime` with `boot` as its `__boot`. Without a runtime it runs that of the worker that starts
+   *  it. `hears` is called with what the worker says, and with nothing when it has ended. Returns its number. */
+  start(runtime: string | null, boot: string, hears: (text?: string, buffers?: ArrayBuffer[]) => void): number;
   /** The bytes are copied before this returns. */
   post(id: number, text: string, buffers: ArrayBuffer[]): void;
+  /** What a worker waits for in its `owner.answer()`. */
+  answer(id: number, text: string | null): void;
   /** Ends it at once, also in the middle of a script. */
   stop(id: number): void;
 }
@@ -201,6 +203,8 @@ interface NativeWorkers {
 /** What a worker has to whoever started it. */
 interface NativeOwner {
   post(text: string, buffers: ArrayBuffer[]): void;
+  /** Waits for what the owner answers to what was said to it. */
+  answer(): string | null;
   /** Ends this worker when its script returns. */
   close(): void;
 }

@@ -5,6 +5,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# The crate is empty: a page compiled ahead of time is the only one of its process, and evaluates nothing.
+tsn = []
+
 [dependencies]
 jsc.workspace = true
 rt.workspace = true

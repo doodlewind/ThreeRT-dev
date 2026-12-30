@@ -11,9 +11,8 @@ export function clientUnits(page: string, dir: string): Unit[] {
   const hybrid = JSON.parse(readFileSync(join(dir, "files.json"), "utf8")).renderer === "hybrid";
   const read = (name: string, file: string) => ({ name, source: readFileSync(file, "utf8") });
   return [
-    // android/native: `install`, then worker.rs
+    // android/native: `install`
     read("threert-runtime.js", join(page, "runtime.js")),
-    read("page-workers.js", join(root, "android/native/src/worker.js")),
     // ThreeRT/Page.swift
     { name: "gpu-probe.js", source: swiftString(readFileSync(join(root, "macos/ThreeRT/RayTracing.swift"), "utf8"), "probe") },
     ...[hybrid ? "three-hybrid.js" : "three.js", "pad.js", "player.js"].map(name => read(name, join(page, name))),

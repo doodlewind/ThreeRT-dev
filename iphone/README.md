@@ -79,8 +79,9 @@ It is a usual Xcode project (`.threert/iphone/<Name>.xcodeproj`, made anew by ea
   therefore compiles the player's scripts and the game's ahead of time with [tsn](../tools/tsn/build.ts) 0.7.0, which it
   fetches once. So a change to a script is a new build and, for players, a new version of the app. `--interpreted` leaves the
   compiler out, for a look at a game that does not compile: several times slower.
-- **What the compiled game cannot do:** `eval` and `new Function`, WebAssembly (so no physics or decoder that is made of it), page workers, PocketJS interfaces, and running twice in
-  a process. After a failure the app asks to be opened again.
+- **What the compiled game cannot do:** `eval` and `new Function`, WebAssembly (so no physics or decoder that is made of it),
+  `Worker` (so no three.js loader for DRACO or KTX2), PocketJS interfaces, and running twice in a process. After a failure the
+  app asks to be opened again.
 - **Files.** The asset folder is in the app and is read from there. What only a stronger device
   reads stays out: `"needs": { "scene/whole*.bin": { "watts": 20 } }` in `threert.json`.
 - **Ray tracing** needs an iPhone 15 Pro, an iPhone 16 or later, or an iPad with M3 or later. Elsewhere three.js draws the

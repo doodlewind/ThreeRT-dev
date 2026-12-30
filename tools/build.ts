@@ -12,6 +12,7 @@ import { join, resolve } from "node:path";
 import { build } from "esbuild";
 import { bundleHybridEntry, reconstructionHint, type HybridBuildDefaults } from "./hybrid-entry.ts";
 import type { EntryBundler } from "./hybrid-vite.ts";
+import { workerRuntime } from "./worker-runtime.ts";
 import { windowsJsc } from "./windows-jsc.ts";
 import { hybridChoices, hybridSettingError } from "../packages/three/src/hybrid/settings/settings.ts";
 import { hybridValueFlags } from "../cli/src/hybrid-flags.ts";
@@ -147,6 +148,7 @@ async function bundleWebGpuJs(renderer: "webgpu" | "hybrid", opts: BuildOptions)
 
   const rtRes = await build({
     entryPoints: [join(root, "webgpu", "js", "index.ts")],
+    define: await workerRuntime(),
     bundle: true,
     format: "iife",
     platform: "neutral",

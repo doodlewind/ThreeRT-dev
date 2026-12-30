@@ -36,7 +36,7 @@ function file(url: string) {
       const id = await new Promise<number>((done) => native().decodeFont(data, done));
       if (!id) throw new Error("not a font");
       // (An address of the page's own means nothing to the HUD's view.)
-      return { id, bytes: url.startsWith("blob:") || url.includes("/__threert_blob/") ? new Uint8Array(data) : undefined };
+      return { id, bytes: url.startsWith("blob:") ? new Uint8Array(data) : undefined };
     })();
     files.set(url, one);
     one.catch(() => files.delete(url));

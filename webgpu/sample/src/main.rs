@@ -38,9 +38,9 @@ thread_local! {
     static SHOT: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-/// The bundles that every page of this window runs. (Its workers run the runtime too.)
+/// The bundles that every page of this window runs.
 struct Code {
-    runtime: Arc<str>,
+    runtime: String,
     script: String,
 }
 
@@ -55,7 +55,7 @@ struct Page {
 
 impl Page {
     /// `visit`: what the page before it in this window returned as it went.
-    fn open(o: &Opts, code: &Code, size: (f64, f64), dpr: f64, visit: Option<&str>) -> Self {
+    fn open(o: &Opts, size: (f64, f64), dpr: f64, visit: Option<&str>) -> Self {
         WAKE_AT.with(|w| w.set(f64::INFINITY));
         WANT_FRAME.with(|w| w.set(false));
         let cx = jsc::Context::new("threert-webgpu-sample");
@@ -85,7 +85,7 @@ impl Page {
         threert_audio::install(c, native);
         #[cfg(feature = "net")]
         net::install(c, native);
-        worker::install(c, native, Arc::new(worker_host(o, code)));
+        worker::install(c, native, worker_host(o));
         webgpu::install(c, native);
         #[cfg(feature = "hybrid")]
         webgpu::install_streams(c, native, window::asset_dir(&o.script));
@@ -112,7 +112,7 @@ impl Page {
     }
 
     fn run(&self, o: &Opts, code: &Code) -> bool {
-        for (name, source, url) in [("runtime", &*code.runtime, &o.runtime), ("script", &*code.script, &o.script)] {
+        for (name, source, url) in [("runtime", &code.runtime, &o.runtime), ("script", &code.script, &o.script)] {
             if let Err(e) = self.c.eval(source, url) {
                 eprintln!("[js] {name}: {e}");
                 return false;
@@ -124,20 +124,17 @@ impl Page {
 
 /// What a page's workers have of this host: all but what is drawn, heard or pressed, and what the page alone keeps.
 #[cfg_attr(not(feature = "hybrid"), allow(unused_variables))]
-fn worker_host(o: &Opts, code: &Code) -> worker::Host {
+fn worker_host(o: &Opts) -> worker::Host {
     #[cfg(feature = "hybrid")]
     let script = o.script.clone();
-    worker::Host {
-        runtime: code.runtime.clone(),
-        install: Box::new(move |c, native, sys| {
-            install_log(c, sys);
-            system::install(c, sys);
-            #[cfg(feature = "hybrid")]
-            window::install_assets(c, sys, &script);
-            #[cfg(feature = "net")]
-            net::install(c, native);
-        }),
-    }
+    Arc::new(move |c, native, sys| {
+        install_log(c, sys);
+        system::install(c, sys);
+        #[cfg(feature = "hybrid")]
+        window::install_assets(c, sys, &script);
+        #[cfg(feature = "net")]
+        net::install(c, native);
+    })
 }
 
 impl Drop for Page {
@@ -403,7 +400,7 @@ fn main() {
     }
     let runtime = std::fs::read_to_string(&o.runtime).unwrap_or_else(|e| panic!("read {}: {e}", o.runtime));
 
-    let code = Code { runtime: runtime.into(), script };
+    let code = Code { runtime, script };
     #[cfg(feature = "hybrid")]
     if o.demo.window {
         let code = window::run(&o, &code);
@@ -416,7 +413,7 @@ fn main() {
     let dpr = o.dpr.unwrap_or(1.0);
     let (lw, lh) = (o.width as f64, o.height as f64);
     let (pw, ph) = ((lw * dpr).round() as u32, (lh * dpr).round() as u32);
-    let page = Page::open(&o, &code, (lw, lh), dpr, None);
+    let page = Page::open(&o, (lw, lh), dpr, None);
     let (c, sys) = (page.c, page.sys);
 
     let off = webgpu::Offscreen::new(pw, ph, o.format);

@@ -1,11 +1,11 @@
 // Canvas 2D over Skia (crates/canvas2d): CanvasRenderingContext2D, CanvasGradient,
-// CanvasPattern, Path2D, ImageData, TextMetrics, ImageBitmap / createImageBitmap, OffscreenCanvas,
+// CanvasPattern, Path2D, TextMetrics, ImageBitmap / createImageBitmap, OffscreenCanvas,
 // plus the image loader and canvas.toDataURL used by the DOM (see shared/surfaces.ts).
 //
 // Drawing state lives natively; this side keeps a mirror for the getters (with Chrome's
 // serializations) and forwards each call. Colors are parsed here (cached) and sent as numbers.
 import { svgPath } from "./core/path-data.ts";
-import { cloneable } from "./core/clone.ts";
+import { ImageData } from "./core/image-data.ts";
 import { installFonts, pageFonts } from "./fonts.ts";
 import { surfaces, type CanvasHost, type ImageHost } from "./shared/surfaces.ts";
 
@@ -190,33 +190,6 @@ export class CanvasPattern {
     if (t) c2d.patternTransform(this._id, ...t);
   }
 }
-
-export class ImageData {
-  readonly width: number;
-  readonly height: number;
-  readonly data: Uint8ClampedArray;
-  readonly colorSpace = "srgb";
-  constructor(a: number | Uint8ClampedArray, b: number, c?: number | object, _settings?: object) {
-    if (a instanceof Uint8ClampedArray) {
-      const len = a.length;
-      const w = b >>> 0;
-      if (!len || len % 4 !== 0) throw domError("The input data length is not a multiple of 4.", "InvalidStateError");
-      if (!w) throw domError("The source width is zero or not a number.", "IndexSizeError");
-      const h = typeof c === "number" ? c >>> 0 : len / 4 / w;
-      if (len / 4 / w !== Math.floor(len / 4 / w) || (typeof c === "number" && w * h * 4 !== len)) throw domError("The input data length is not equal to (4 * width * height).", "IndexSizeError");
-      this.width = w; this.height = h; this.data = a;
-    } else {
-      const w = Number(a), h = Number(b);
-      if (!Number.isFinite(w) || !Number.isFinite(h)) throw new TypeError("ImageData dimensions must be finite");
-      const wi = Math.trunc(w), hi = Math.trunc(h);
-      if (!wi || !hi) throw domError("The source " + (wi ? "height" : "width") + " is zero or not a number.", "IndexSizeError");
-      this.width = Math.abs(wi); this.height = Math.abs(hi);
-      this.data = new Uint8ClampedArray(this.width * this.height * 4);
-    }
-  }
-}
-
-cloneable("ImageData", ImageData, ({ data, width }) => [data, width] as const, ([data, width]) => new ImageData(data, width));
 
 export class TextMetrics {
   readonly width: number; readonly actualBoundingBoxLeft: number; readonly actualBoundingBoxRight: number;
@@ -913,7 +886,7 @@ export function installCanvas2D() {
   surfaces.fonts = pageFonts;
   c2d = (globalThis as any).__native.c2d;
   if (!c2d) return;
-  Object.assign(g, { CanvasRenderingContext2D, CanvasGradient, CanvasPattern, ImageData, Path2D, TextMetrics, ImageBitmap, OffscreenCanvas, createImageBitmap });
+  Object.assign(g, { CanvasRenderingContext2D, CanvasGradient, CanvasPattern, Path2D, TextMetrics, ImageBitmap, OffscreenCanvas, createImageBitmap });
   if (!g.OffscreenCanvasRenderingContext2D) g.OffscreenCanvasRenderingContext2D = CanvasRenderingContext2D;
   if (!g.DOMMatrix) { g.DOMMatrix = DOMMatrix2D; g.DOMMatrixReadOnly = DOMMatrix2D; }
   // Test pages (THREERT_C2D_TEST builds of the host) reach the DOM hooks to stand in for elements.

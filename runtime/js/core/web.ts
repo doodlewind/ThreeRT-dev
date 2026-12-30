@@ -145,7 +145,11 @@ export class URL {
   get port() { return this._port; } set port(v: string) { const p = String(v); this._port = p === SPECIAL[this._protocol] ? "" : p.replace(/\D.*$/, ""); }
   get host() { return this._hostname + (this._port ? ":" + this._port : ""); }
   set host(v: string) { this._setAuthority(String(v)); }
-  get origin() { return this._protocol in SPECIAL && this._protocol !== "file:" ? `${this._protocol}//${this.host}` : "null"; }
+  get origin(): string {
+    // (A blob's address names the page that made it: blob:https://example.com/…)
+    if (this._protocol === "blob:") return URL.parse(this._pathname)?.origin ?? "null";
+    return this._protocol in SPECIAL && this._protocol !== "file:" ? `${this._protocol}//${this.host}` : "null";
+  }
   get pathname() { return this._pathname; }
   set pathname(v: string) { if (!this._opaque) this._pathname = normalizePath(String(v), this._protocol in SPECIAL); }
   get search() { return this._search; }

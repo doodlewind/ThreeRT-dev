@@ -18,18 +18,10 @@ unsafe extern "C" {
     // Exported by tools/jsc/exports.txt. The name is WebKit's.
     fn JSSynchronousGarbageCollectForDebugging(c: jsc::JSContextRef);
     fn JSReportExtraMemoryCost(c: jsc::JSContextRef, bytes: usize);
-    fn ThreeRTCycleRunLoop();
     // Bionic, since Android 8. The libc crate has it for other systems only.
     fn mallopt(option: std::ffi::c_int, value: std::ffi::c_int) -> std::ffi::c_int;
 }
 const M_PURGE: std::ffi::c_int = -101;
-
-/// Let the script engine do what it has put off: tell the page which objects are gone (FinalizationRegistry, which
-/// is how canvases, images, sounds and GPU resources are given back), and free what a collection found dead.
-pub(crate) fn chores() {
-    // SAFETY: runs due timers of this thread's own run loop, outside of any script.
-    unsafe { ThreeRTCycleRunLoop() };
-}
 
 fn page() -> usize {
     // SAFETY: reads a constant of the system.
@@ -125,7 +117,7 @@ pub(crate) fn arrived(bytes: usize) {
 
 /// After a frame: tidy up when a load has ended or Android runs short.
 pub(crate) fn frame(c: Ctx) {
-    chores();
+    jsc::chores(c);
     let short = SHORT.swap(false, Ordering::Relaxed);
     let now = Instant::now();
     match KEEPER.with_borrow_mut(|k| k.due(now, short, held)) {

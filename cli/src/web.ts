@@ -50,7 +50,7 @@ export async function buildWeb(project: string, m: AppManifest, opts: { out?: st
     await build({
       stdin: { contents: start, resolveDir: project, sourcefile: "threert-web.ts", loader: "ts" },
       outfile: join(out, "game.js"), bundle: true, format: "esm", platform: "browser", target: "es2022",
-      minify: !!opts.release, keepNames: !opts.release, legalComments: opts.release ? "eof" : "inline", logLevel: "silent",
+      minify: !!opts.release, legalComments: opts.release ? "eof" : "inline", logLevel: "silent",
       loader: Object.fromEntries(FILES.map(ext => [ext, "file"])), assetNames: "_imports/[name]-[hash]",
       define: { "process.env.NODE_ENV": opts.release ? '"production"' : '"development"', "__THREERT__": "false" },
       nodePaths: FALLBACK, plugins, absWorkingDir: project,

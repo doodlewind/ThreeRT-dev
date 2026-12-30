@@ -2672,6 +2672,7 @@ dependencies = [
  "threert-stats",
  "threert-system",
  "threert-webgpu",
+ "threert-worker",
  "wgpu",
 ]
 
@@ -2850,6 +2851,14 @@ dependencies = [
  "threert-rt-scene",
  "threert-system",
  "wgpu",
+]
+
+[[package]]
+name = "threert-worker"
+version = "0.1.0"
+dependencies = [
+ "threert-jsc",
+ "threert-rt",
 ]
 
 [[package]]

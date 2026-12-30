@@ -99,12 +99,21 @@ pub fn limit_heap() {
 /// Lets the engine do what it has put off: tell the page which objects are gone (`FinalizationRegistry`, which is how GPU
 /// resources, canvases, images and sounds are given back) and free what a collection found dead. Call it in every turn of
 /// the host's loop, outside of any script. It does not wait. JavaScriptCore does this work from the WebKit run loop of its
-/// thread. On Apple's systems the loop of the app turns that one, and on Windows nobody else does.
+/// thread. On Apple's systems the loop of the app turns that one, and on Windows and Android nobody else does.
 pub fn chores(c: Ctx) {
     #[cfg(feature = "v8")]
     c.pump_platform();
     #[cfg(not(feature = "v8"))]
     let _ = c;
+    #[cfg(all(target_os = "android", feature = "jsc", not(any(feature = "v8", feature = "tsn"))))]
+    {
+        unsafe extern "C" {
+            // android/tools/jsc/run_loop.c
+            fn ThreeRTCycleRunLoop();
+        }
+        // SAFETY: runs the due timers of this thread's own loop.
+        unsafe { ThreeRTCycleRunLoop() };
+    }
     #[cfg(all(windows, feature = "jsc", not(any(feature = "v8", feature = "tsn"))))]
     {
         use std::ffi::{c_int, c_uint, c_void};

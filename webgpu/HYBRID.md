@@ -161,7 +161,7 @@ Listen for `pointerlockchange` to show or hide a menu. `document.exitPointerLock
 
 ### Workers
 
-`Worker` is that of a browser: a script on a thread of its own. Nothing is declared, and the game's code stays as it is.
+`Worker` is that of a browser: a script on a thread of its own. Nothing is declared, and the game's code stays as it is. It is the same on the desktop, on Android and on iOS, but for a game that is [compiled for an iPhone](../iphone/README.md#one-game-as-its-own-app), as one with a page or ray tracing is: that has none.
 
 ```ts
 const solver = new Worker(new URL("./solver.ts", import.meta.url), { type: "module" });
@@ -170,8 +170,8 @@ const solver = new Worker(new URL("./solver.ts", import.meta.url), { type: "modu
 - **What is there.** Timers, `fetch`, `WebSocket`, `importScripts`, `MessageChannel`, `BroadcastChannel`, `WebAssembly`, `crypto` and `Worker` itself. three.js runs in a worker as far as it draws nothing.
 - **Packaging.** The build makes one script of a worker's module and all it imports. A worker can also start from a packaged file, a blob or a data URL. Such a script has to be in one piece: the host loads no modules, and `import()` finds nothing.
 - **Messages.** They are copied as by `structuredClone`. The bytes of a buffer are copied once on the way, also of one in the transfer list, which is empty at the sender from then on. That takes 0.1 ms for 1 MB on an Apple M6. The page hears its workers between frames.
-- **Cost.** Each worker has a JavaScript engine to itself, which takes about 7 MB. Its script begins about 20 ms after `new Worker`, of which the page spends 0.3 ms. Keep a worker for the next task.
-- **The end.** `terminate()` returns at once, and the workers of a page end with it. On Apple's systems a loop that never ends and calls nothing cannot be interrupted. It keeps its core busy until the application closes, though nobody hears it any more.
+- **Cost.** Each worker has a JavaScript engine to itself, which takes about 5 MB. Its script begins about 10 ms after `new Worker` on an Apple M6, of which the page spends 0.3 ms. Keep a worker for the next task.
+- **The end.** `terminate()` returns at once, and the workers of a page end with it. On a Mac a loop that never ends and calls nothing cannot be interrupted, and on an iPhone no script that never returns. It keeps its core busy until the application closes, though nobody hears it any more.
 - **Not there.** `SharedArrayBuffer`, `SharedWorker`, and in a worker a canvas, `createImageBitmap`, WebGPU and `requestAnimationFrame`. A `blob:` address is known only to the thread that made it: send the blob.
 
 ### Verify a game build

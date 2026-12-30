@@ -6,19 +6,15 @@
 import * as events from "./core/events.ts";
 import { fire } from "./core/fire.ts";
 import * as timers from "./core/timers.ts";
-import { console } from "./core/console.ts";
-import * as web from "./core/web.ts";
 import * as messages from "./core/messages.ts";
 import * as win from "./core/window.ts";
 import * as session from "./core/session.ts";
 import { installCanvas2D } from "./canvas2d.ts";
 import { surfaces, type ImageHost } from "./shared/surfaces.ts";
-import { installNet } from "./net.ts";
 import { installAudio } from "./audio.ts";
 import { installThreeRTCapabilities } from "./core/capabilities.ts";
 import { installOS } from "./os.ts";
-import { installWasm } from "./core/wasm.ts";
-import { installWorkerScope, Worker } from "./worker.ts";
+import { installShared } from "./scope.ts";
 
 export * from "./core/capabilities.ts";
 export type * from "./os.ts";
@@ -67,67 +63,6 @@ class RuntimeImage extends events.EventTarget implements ImageHost {
   }
 }
 events.defineHandlers(RuntimeImage.prototype, ["load", "error"]);
-
-/** What a window and a worker both have. */
-function installShared(g: any) {
-  g.self = g;
-  g.console = console;
-
-  // events
-  for (const k of ["Event", "CustomEvent", "ErrorEvent", "MessageEvent", "CloseEvent", "ProgressEvent", "EventTarget"] as const) g[k] = (events as any)[k];
-  g.DOMException = events.DOMExceptionImpl;
-
-  // the global object is an EventTarget whose methods are called without it too
-  const { addEventListener, removeEventListener, dispatchEvent, _fire, _eventParent } = events.EventTarget.prototype;
-  for (const [name, method] of Object.entries({ addEventListener, removeEventListener, dispatchEvent, _fire, _eventParent })) g[name] = (method as Function).bind(g);
-
-  // timers
-  Object.assign(g, {
-    setTimeout: timers.setTimeout, setInterval: timers.setInterval, clearTimeout: timers.clearTimeout, clearInterval: timers.clearInterval,
-    queueMicrotask: timers.queueMicrotask,
-    reportError: events.reportError,
-  });
-
-  // performance
-  const marks = new Map<string, number>();
-  g.performance = {
-    now: () => __native.sys.now(),
-    timeOrigin: Date.now() - __native.sys.now(),
-    mark: (n: string) => { marks.set(n, __native.sys.now()); },
-    measure: () => {},
-    getEntriesByName: () => [],
-    getEntriesByType: (type: string) => type === "navigation"
-      ? [{ name: session.location.href, entryType: type, startTime: 0, duration: __native.sys.now(), type: session.navigationType }] : [],
-    clearMarks: () => marks.clear(), clearMeasures: () => {},
-    memory: undefined,
-    toJSON() { return {}; },
-  };
-
-  // web utilities
-  const { structuredClone, MessagePort, MessageChannel, BroadcastChannel } = messages;
-  Object.assign(g, {
-    URL: web.URL, URLSearchParams: web.URLSearchParams, TextEncoder: web.TextEncoder, TextDecoder: web.TextDecoder,
-    atob: web.atob, btoa: web.btoa, crypto: web.crypto, AbortController: web.AbortController, AbortSignal: web.AbortSignal,
-    location: session.location, navigator: win.navigator, structuredClone, MessagePort, MessageChannel, BroadcastChannel,
-  });
-  Object.defineProperties(g, {
-    isSecureContext: { value: true, configurable: true },
-    origin: { get: () => session.location.origin, configurable: true },
-  });
-
-  // WebAssembly's promise APIs settle without the platform run loop (see core/wasm.ts)
-  installWasm();
-
-  if (__native.net || __native.sys.readAsset) installNet();
-  if (__native.workers) g.Worker = Worker;
-}
-
-/** The global object of a worker, on its own thread (worker.ts). The renderers' runtimes put nothing else there. */
-export function installWorker() {
-  const g = globalThis as any;
-  installShared(g);
-  g.__rt = { timers: timers.runTimers, ...installWorkerScope(g) };
-}
 
 export function installRuntime() {
   if (installed) return;

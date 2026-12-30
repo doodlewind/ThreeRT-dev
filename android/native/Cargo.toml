@@ -17,7 +17,7 @@ stall-stack = []
 # The page reaches the network by itself: a game as its own app (android/build.ts --app). The library's pages do not.
 network = ["net/transport"]
 # The page is compiled ahead of time (tools/tsn/build.ts), for iPhones.
-tsn = ["jsc/tsn", "webgpu/tsn"]
+tsn = ["jsc/tsn", "webgpu/tsn", "worker/tsn"]
 
 [dependencies]
 rt = { package = "threert-rt", path = "../../runtime/crates/rt" }
@@ -28,6 +28,7 @@ audio = { package = "threert-audio", path = "../../runtime/crates/audio" }
 saves = { package = "threert-saves", path = "../../runtime/crates/saves" }
 stats = { package = "threert-stats", path = "../../runtime/crates/stats" }
 system = { package = "threert-system", path = "../../runtime/crates/system" }
+worker = { package = "threert-worker", path = "../../runtime/crates/worker" }
 pocket_host = { package = "threert-pocket-host", path = "../../runtime/crates/pocket-host" }
 raster = { package = "threert-raster", path = "../../raster" }
 webgpu = { package = "threert-webgpu", path = "../../webgpu" }

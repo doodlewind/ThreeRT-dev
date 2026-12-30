@@ -207,7 +207,6 @@ async function options(project: string, m: AppManifest, out: string, release: bo
     platform: "browser",
     target: "es2022",
     minify: release,
-    keepNames: !release,
     legalComments: release ? "eof" : "inline",
     logLevel: "silent",
     loader: Object.fromEntries(FILES.map(ext => [ext, "file"])),

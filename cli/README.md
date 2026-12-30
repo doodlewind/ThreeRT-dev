@@ -227,6 +227,10 @@ The game runs in a JavaScriptCore realm, not a browser. It has:
   tap or by the controller's A.
 - `fetch` for the game's own files, `fetch` and `WebSocket` for the network ([below](#network)), `ImageBitmapLoader` /
   `createImageBitmap`, `localStorage`, `requestAnimationFrame`, timers, `TextDecoder` and `console`.
+- `Worker`, as [in a browser](../webgpu/HYBRID.md#workers). Its script is a file of the asset folder or a blob, in one
+  piece: the bundler makes none from `new URL("./solver.ts", import.meta.url)`. three.js's loaders for DRACO and KTX2 run
+  with it. Put their decoders (`three/examples/jsm/libs`) into the asset folder and name the place with
+  `setDecoderPath` or `setTranscoderPath`.
 - `navigator.languages`: the user's, as the system has them. `crypto`: random values, `randomUUID()` and
   `subtle.digest()`; the other methods of `subtle` reject with `NotSupportedError`.
 - `__boot.input.scheme`: `"touch"` or `"gamepad"`, how this device plays the game. Show touch controls only in touch

@@ -674,7 +674,7 @@ impl Preview<'_> {
         let visit = leave(self.ctx);
         webgpu::wait_present();
         self.live = None;
-        let page = Page::open(self.opts, self.code, self.viewport.logical(), self.viewport.scale, Some(&visit));
+        let page = Page::open(self.opts, self.viewport.logical(), self.viewport.scale, Some(&visit));
         (self.ctx, self.sys, self.page) = (page.c, page.sys, page.asks.clone());
         self.live = Some(page);
         #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -1436,7 +1436,7 @@ impl<'a> Preview<'a> {
     fn open(opts: &'a Opts, code: &'a Code, el: &ActiveEventLoop) -> Result<Self, String> {
         let window = placement::open(opts, el)?;
         let viewport = Viewport { size: window.inner_size(), scale: page_scale(opts, window.scale_factor()) };
-        let page = Page::open(opts, code, viewport.logical(), viewport.scale, None);
+        let page = Page::open(opts, viewport.logical(), viewport.scale, None);
         let mut preview = Self::new(opts, code, page, viewport, &window);
         preview.run_page()?;
         preview.heed_entry();

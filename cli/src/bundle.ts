@@ -57,7 +57,7 @@ export function threeGlobals({ allowHostSources = false }: { allowHostSources?: 
 }
 
 export interface BundleOptions {
-  /** Minified, no debug names. */
+  /** Minified. */
   release?: boolean;
   /** Where to stage; default <project>/.threert/bundle. */
   out?: string;
@@ -80,12 +80,12 @@ function options(root: string, m: AppManifest, out: string, release: boolean, pl
     platform: "browser",
     target: "es2022",
     minify: release,
-    keepNames: !release,
     legalComments: release ? "none" : "inline",
     logLevel: "silent",
     loader: Object.fromEntries(FILES.map(ext => [ext, "file"])),
     assetNames: "_imports/[name]-[hash]",
-    define: { "process.env.NODE_ENV": release ? '"production"' : '"development"', "__THREERT__": "true",
+    // (One script has no address but the page's. three.js's loaders for DRACO and KTX2 ask for it when they are imported.)
+    define: { "process.env.NODE_ENV": release ? '"production"' : '"development"', "__THREERT__": "true", "import.meta.url": "location.href",
       ...(renderer && { "import.meta": "{}" }) },
     plugins: [threeGlobals(), ...plugins],
     absWorkingDir: root,

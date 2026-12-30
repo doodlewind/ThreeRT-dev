@@ -1,11 +1,12 @@
 // Builds a single arm64 APK using the Android SDK and the workspace's Rust toolchain.
 // Run from any directory with Node 24; neither Android Studio nor a global Gradle is needed.
-import { build } from 'esbuild';
+import { build, type BuildOptions } from 'esbuild';
 import { catalogEntry } from '../tools/renderer-entry.ts';
 import { threeGlobals } from '../cli/src/bundle.ts';
 import { APP_ICON, entryDigest, nativeHostDigest } from '../cli/src/manifest.ts';
 import { rendererPreference } from '../runtime/js/core/requirements.ts';
 import { nativeThree } from './tools/three-plugin.ts';
+import { workerRuntime } from '../tools/worker-runtime.ts';
 import { readSources } from './catalog/sources.ts';
 import { entriesLock, readPlan } from './tools/plan-cache.ts';
 import { manifestToCatalogGame, type ThreeRTManifest } from './catalog/manifest.ts';
@@ -75,15 +76,15 @@ const commit=(()=>{
   const git=(...args:string[])=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','ignore']}).trim();
   try{return git('rev-parse','--short=10','HEAD')+(git('status','--porcelain','--untracked-files=no')?'+':'');}catch{return '';}
 })();
-const js=async (file:string,entry:string|null,extra={})=>{
+const js=async (file:string,entry:string|null,{define={},...extra}:BuildOptions={})=>{
   await build({...(entry ? {entryPoints:[join(root,entry)]} : {}),outfile:join(assets,file+'.js'),bundle:true,
     legalComments:'external', minify:!flags.has('--debug-js'), target:'es2019',
-    format:'iife', platform:'browser', define:{__THREERT_NOISE_LIBRARY__:noiseLibrary,__THREERT_COMMIT__:JSON.stringify(commit),__ANDROID_HOST__:'true',__DEVELOPMENT__:String(profile==='device'),'process.env.NODE_ENV':'"production"'},...extra});
+    format:'iife', platform:'browser', define:{__THREERT_NOISE_LIBRARY__:noiseLibrary,__THREERT_COMMIT__:JSON.stringify(commit),__ANDROID_HOST__:'true',__DEVELOPMENT__:String(profile==='device'),'process.env.NODE_ENV':'"production"',...define},...extra});
 };
 // A packaged game needs only the runtime and three.js; the library, the hosted
 // player and the benchmark reference stay out of its APK.
 await Promise.all([
-  js('runtime','runtime/boot.ts'),
+  js('runtime','runtime/boot.ts',{define:await workerRuntime()}),
   js('three','runtime/three.ts',{plugins:[nativeThree()]}),
   ...(app&&!packaged&&!app.controls&&!app.trial?[]:[js('pad','catalog/pad.ts')]),
   // What plays a project's package, with ThreeRT's ray traced lighting for "renderer": "hybrid" (docs/PROJECTS.md).
@@ -95,7 +96,7 @@ await Promise.all([
       resolveDir:root,contents:catalogEntry(join(root,'catalog/player.ts'),requirements),
     }}) : js('player','catalog/player.ts'),
     ...(profile==='device'?[js('phases','bench/phases.ts'),js('reference','bench/reference.ts'),js('three-reference','runtime/three.ts'),
-      js('portable','bench/portable.ts',{define:{__THREERT_NOISE_LIBRARY__:noiseLibrary,__ANDROID_HOST__:'false',__DEVELOPMENT__:'true'}})]:[]),
+      js('portable','bench/portable.ts',{define:{__ANDROID_HOST__:'false',__DEVELOPMENT__:'true'}})]:[]),
     js('showcase','runtime/showcase.ts'),
   ]),
 ]);

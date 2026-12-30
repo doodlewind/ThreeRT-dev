@@ -1,22 +1,38 @@
-// `Worker`: a script on a thread and in an engine of its own (runtime/crates/worker), and what it finds there. A worker runs
-// this same runtime, with `__boot.worker`: it has timers, `fetch`, messages, `crypto` and WebAssembly as a page has them, and
-// neither a window nor a document.
-import { cancelTimers, setTimeout } from "./core/timers.ts";
-import { defineHandlers, DOMExceptionImpl as DOMException, ErrorEvent, Event, EventTarget, onUncaught, placeOf, reportError, uncaught } from "./core/events.ts";
+// `Worker`: a script on a thread and in an engine of its own (runtime/crates/worker). What it finds there: worker-scope.ts.
+import { setTimeout } from "./core/timers.ts";
+import { defineHandlers, DOMExceptionImpl as DOMException, ErrorEvent, Event, EventTarget, uncaught } from "./core/events.ts";
 import { fire } from "./core/fire.ts";
 import { Line } from "./core/line.ts";
-import { type Arrived, deliver, list, needsOne, options } from "./core/messages.ts";
+import { deliver, list, needsOne, options } from "./core/messages.ts";
 import { location } from "./core/session.ts";
 import { URL } from "./core/web.ts";
-import { fetch, loadNow } from "./net.ts";
+import { fetch } from "./net.ts";
+
+/** The runtime of a worker, worker-scope.ts as one script (tools/worker-runtime.ts). A worker knows no other than its own. */
+declare const __THREERT_WORKER_RUNTIME__: string | undefined;
 
 /** An error as it is told to the other side. */
-interface Told { message: string; filename: string; lineno: number; colno: number }
+export interface Told { message: string; filename: string; lineno: number; colno: number }
 
 const { sys } = __native;
+/** What the host has said of the page. The player of an app takes it away before the game begins (android/runtime/player.ts). */
+const boot = __boot;
+
+/** A request of a worker: as `__native.net.fetch` takes it. */
+export type Asked = [id: number, method: string, url: string, headers: string[], body: unknown];
+/** What came of it: as `__native.net` says it, the head and then the body, or no head and what went wrong. */
+export type Answer = [id: number, head: unknown[], body: ArrayBuffer] | [id: number, head: null, error: string];
 
 /** `postMessage(message, transfer)` or `(message, { transfer })`. */
-const handed = (how: any) => list(options(how)[Symbol.iterator] ? how : options(how).transfer);
+export const handed = (how: any) => list(options(how)[Symbol.iterator] ? how : options(how).transfer);
+
+/** The text of a script that a page may run. */
+async function script(url: URL) {
+  if (url.protocol !== "data:" && url.origin !== location.origin) throw "A page runs only its own scripts.";
+  const response = await fetch(url.href);
+  if (!response.ok) throw `The script could not be loaded (${response.status}).`;
+  return response.text();
+}
 
 /** What came with the page, as text: a game may have thousands of files, and start several workers. */
 let files: string | undefined;
@@ -36,6 +52,12 @@ export class Worker extends EventTarget {
         uncaught(Object.assign(new Error(message), { stack: "", sourceURL: filename, line: lineno, column: colno }));
       }
     },
+    fetch: ({ data }) => { this.answer(data); },
+    // (`importScripts`: it waits for this.)
+    load: ({ data }) => {
+      script(new URL(data as string)).catch(why => { sys.log("error", `Worker script ${data}: ${why}`); return null; })
+        .then(source => { if (this.id) __native.workers!.answer(this.id, source); });
+    },
   });
 
   constructor(address: string | URL, how?: WorkerOptions) {
@@ -53,21 +75,16 @@ export class Worker extends EventTarget {
       sys.log("error", `Worker ${url.href}: ${why}`);
       fire(this, new Event("error"));
     };
-    const boot = JSON.stringify({ ...__boot, visit: undefined, url: url.href, worker: String(name) });
+    const own = JSON.stringify({ ...boot, visit: undefined, url: url.href, worker: String(name) });
     files ??= JSON.stringify(sys.files ?? {});
     try {
-      this.id = __native.workers!.start(`${boot.slice(0, -1)},"files":${files}}`, (text, buffers) => {
-        if (text === undefined) this.ended(); else this.line.hear(text, buffers!);
-      });
+      this.id = __native.workers!.start(typeof __THREERT_WORKER_RUNTIME__ === "string" ? __THREERT_WORKER_RUNTIME__ : null,
+        `${own.slice(0, -1)},"files":${files}}`, (text, buffers) => {
+          if (text === undefined) this.ended(); else this.line.hear(text, buffers!);
+        });
     } catch (e) { setTimeout(() => failed(e), 0); return; }
     // It has begun to set itself up, and keeps what is sent to it until it has its script.
-    const script = async () => {
-      if (url.protocol !== "data:" && url.origin !== location.origin) throw "A page runs only its own scripts.";
-      const response = await fetch(url.href);
-      if (!response.ok) throw `The script could not be loaded (${response.status}).`;
-      return response.text();
-    };
-    script().then(source => this.line.say("start", [source, type])).catch(failed);
+    script(url).then(source => this.line.say("start", [source, type])).catch(failed);
   }
 
   postMessage(message: any, how?: any) {
@@ -80,6 +97,17 @@ export class Worker extends EventTarget {
     this.ended();
   }
 
+  /** Asks for the worker what it cannot ask for itself (worker-scope.ts). */
+  private async answer([id, method, url, headers, body]: Asked) {
+    let answer: Answer;
+    try {
+      const pairs = headers.flatMap((_, i) => i % 2 ? [] : [[headers[i], headers[i + 1]]]) as [string, string][];
+      const response = await fetch(url, { method, headers: pairs, body: body as BodyInit });
+      answer = [id, [response.status, response.statusText, [...response.headers].flat(), response.url, response.redirected, false], await response.arrayBuffer()];
+    } catch (e) { answer = [id, null, String((e as Error)?.message ?? e)]; }
+    if (this.id) this.line.say("answer", answer);
+  }
+
   private ended() {
     this.id = null;
     this.line.end();
@@ -87,89 +115,3 @@ export class Worker extends EventTarget {
   get [Symbol.toStringTag]() { return "Worker"; }
 }
 defineHandlers(Worker.prototype, ["message", "messageerror", "error"]);
-
-// ---------------------------------------------------------------- in a worker
-
-/** Runs a script here. What it declares at the top level is there for the scripts after it. */
-function evaluate(source: string, url: string) {
-  const thrown = sys.evaluate!(source, url);
-  if (thrown) throw thrown[0];
-}
-
-/** A module in one piece, as bundlers leave them. The engine takes scripts only: what a module has more than one is that it
- *  can wait at its top level and knows its address. */
-const asScript = (module: string) =>
-  `(async () => { "use strict"; ${module.replace(/\bimport\s*\.\s*meta\b/g, "({ url: self.location.href })")}\n})().catch(reportError);`;
-
-function told(error: any): Told {
-  const message = error?.message !== undefined && error?.name !== "Error" ? `${error.name}: ${error.message}` : String(error?.message ?? error);
-  const place = placeOf(error);
-  return { message, ...place, filename: place.filename || location.href };
-}
-
-/** Makes the global object that of a worker, and returns what the host calls. (What it has in common with a window is there:
- *  index.ts.) */
-export function installWorkerScope(g: any) {
-  const owner = __native.owner!;
-  sys.files = __boot.files;
-
-  /** What has come before the script. */
-  let early: Arrived[] | undefined = [];
-  const next = () => {
-    const message = early!.shift();
-    if (!message) { early = undefined; return; }
-    deliver(g, message);
-    setTimeout(next, 0);
-  };
-  const line = new Line((text, buffers) => owner.post(text, buffers), 1, {
-    start({ data: [source, type] }) {
-      try { evaluate(type === "module" ? asScript(source) : source, location.href); } catch (e) {
-        if (type === "module" && /^\s*(?:import|export)\b/m.test(source)) sys.log("error", `${location.href} is not in one piece: a worker's module has to be bundled with what it imports.`);
-        reportError(e);
-      }
-      next();
-    },
-    message(message) { if (early) early.push(message); else deliver(g, message); },
-  });
-
-  g.onerror = null;
-  let telling = false;
-  onUncaught(error => {
-    const what = told(error);
-    // An error of those who are told of one goes to the other side at once.
-    if (!telling) {
-      telling = true;
-      let settled = false;
-      // (Unlike other handlers, this one gets no event, and says that the matter is settled by returning true.)
-      try { settled = typeof g.onerror === "function" && g.onerror(what.message, what.filename, what.lineno, what.colno, error) === true; } catch (e) { reportError(e); }
-      settled ||= !fire(g, new ErrorEvent("error", { ...what, error, cancelable: true }));
-      telling = false;
-      if (settled) return;
-    }
-    line.say("error", what);
-  });
-  defineHandlers(g, ["message", "messageerror"]);
-
-  class WorkerGlobalScope { static [Symbol.hasInstance](v: unknown) { return v === g; } }
-  class DedicatedWorkerGlobalScope extends WorkerGlobalScope {}
-  Object.assign(g, {
-    WorkerGlobalScope, DedicatedWorkerGlobalScope,
-    name: __boot.worker,
-    postMessage(message: any, how?: any) {
-      needsOne("postMessage' on 'DedicatedWorkerGlobalScope", arguments.length);
-      line.say("message", message, handed(how));
-    },
-    close() {
-      owner.close();
-      cancelTimers();
-    },
-    importScripts(...addresses: unknown[]) {
-      for (const url of addresses.map(address => new URL(String(address), location.href))) {
-        const source = loadNow(url);
-        if (source === null) throw new DOMException(`Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '${url.href}' failed to load.`, "NetworkError");
-        evaluate(source, url.href);
-      }
-    },
-  });
-  return { receive: (text: string, buffers: ArrayBuffer[]) => line.hear(text, buffers) };
-}

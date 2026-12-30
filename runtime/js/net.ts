@@ -16,6 +16,8 @@ interface NativeNet {
   /** What a page reaches through this host's own connections. */
   features?: NetworkFeature[];
   setHandler(fn: (kind: number, id: number, ...args: any[]) => void, userAgent: string): void;
+  /** Calls that function, for a host that answers a request itself. */
+  dispatch(kind: number, id: number, ...args: any[]): void;
   fetch(id: number, method: string, url: string, headers: string[], body: string | Uint8Array | null, redirect: number): void;
   fetchAbort(id: number): void;
   wsOpen(id: number, url: string, protocols: string[], origin: string, acceptLanguage: string): void;
@@ -30,10 +32,10 @@ interface NativeNet {
   clipboardRead?(): string | null;
 }
 
-const native = __native.net as NativeNet;
+export const native = __native.net as NativeNet;
 const g = globalThis as any;
 
-const FETCH_HEAD = 1, FETCH_BODY = 2, FETCH_ERROR = 3;
+export const FETCH_HEAD = 1, FETCH_BODY = 2, FETCH_ERROR = 3;
 const WS_OPEN = 10, WS_TEXT = 11, WS_BINARY = 12, WS_CLOSE = 13;
 
 const decodeUtf8 = (b: ArrayBuffer | ArrayBufferView) => native ? native.utf8Decode(b) : new TextDecoder().decode(b);
@@ -655,6 +657,7 @@ function acceptLanguage() {
 function referer(req: Request, target: URL): string | null {
   if (req.referrer === "") return null;
   const page = new URL(location.href);
+  if (page.protocol === "blob:" || page.protocol === "data:") return null; // (a worker's)
   if (page.protocol === "https:" && target.protocol === "http:") return null;
   if (page.origin === target.origin) return page.href.replace(/#.*$/, "");
   return page.origin + "/";
@@ -692,7 +695,7 @@ export function fetch(input: any, init?: any): Promise<Response> {
       try { resolve(dataUrlResponse(url)); } catch (e) { reject(e); }
       return;
     }
-    if (__native.sys.readAsset && url.origin === location.origin) {
+    if (blobAt(url) || __native.sys.readAsset && url.protocol !== "blob:" && url.origin === location.origin) {
       packagedResponse(req, url).then(resolve, reject);
       return;
     }
@@ -926,22 +929,23 @@ function onSocketEvent(kind: number, id: number, a: any, b: any, c: any, d: any)
 // ---------------------------------------------------------------- install
 
 const blobs = new Map<string, Blob>();
+const blobAt = (url: URL) => url.protocol === "blob:" ? blobs.get(url.href.replace(/#.*/, "")) : undefined;
 const packaged = (url: URL) => __native.sys.files?.[decodeURIComponent(url.pathname)];
 
-/** The text at an address, at once: for a worker's `importScripts`. Null for one that is not here. */
+/** The text at an address, at once: for a worker's `importScripts`. Null for one that is not found here. */
 export function loadNow(url: URL): string | null {
   if (url.protocol === "data:") return decodeUtf8(dataUrlResponse(url)._src as Uint8Array);
-  const file = url.origin === location.origin ? packaged(url) : undefined;
-  const bytes = blobs.get(url.href)?.[BYTES] ?? (file && __native.sys.readAsset!(file[0]));
+  const { readAsset } = __native.sys, file = readAsset && url.origin === location.origin ? packaged(url) : undefined;
+  const bytes = blobAt(url)?.[BYTES] ?? (file && readAsset!(file[0]));
   return bytes ? decodeUtf8(bytes) : null;
 }
 
-/** What a packaged page finds at its own address: the files that came with it, and the blobs it gave an address. */
+/** What is found here and needs no host: the files that came with a packaged page, and the blobs that have an address. */
 async function packagedResponse(req: Request, url: URL): Promise<Response> {
   if (req.method !== "GET" && req.method !== "HEAD") return new Response(null, { status: 405 });
   const sys = __native.sys;
   const local = packaged(url);
-  const blob = blobs.get(url.href);
+  const blob = blobAt(url);
   if (!blob && !local) return new Response(null, { status: 404 });
   /** `bytes` belong to the answer from here on: a page may read a gigabyte a minute, and is not to wait for a copy of it. */
   const answer = (bytes: Uint8Array, init: { status: number; statusText: string; headers: Record<string, string> }) => {
@@ -971,15 +975,11 @@ async function packagedResponse(req: Request, url: URL): Promise<Response> {
   return answer(bytes, { status: 200, statusText: "OK", headers: { "content-type": blob?.type ?? local![1], "content-length": String(bytes.byteLength) } });
 }
 
-/** A packaged page's own files, for the usual FileLoader, ImageBitmapLoader and GLTFLoader paths without a server. */
-function installPackage() {
-  // Identify the standalone host itself. GLTFLoader would otherwise detect a
-  // pre-17 Safari and disable ImageBitmapLoader for embedded images.
-  navigator.userAgent = "ThreeRT/0.1 (JavaScriptCore; WebGPU)";
+/** Addresses for blobs. (A worker's is not to be taken for one of its page: each is known where it was made.) */
+function installBlobs() {
   URL.createObjectURL = (value: unknown) => {
     if (!(value instanceof Blob)) throw new TypeError("Expected a Blob");
-    // (A worker's is not to be taken for one of its page: each is known where it was made.)
-    const url = location.origin + "/__threert_blob/" + crypto.randomUUID();
+    const url = `blob:${location.origin}/${crypto.randomUUID()}`;
     blobs.set(url, value);
     return url;
   };
@@ -988,7 +988,10 @@ function installPackage() {
 
 /** `fetch` and `WebSocket`, as far as the host has them: a page's package, connections, or both. */
 export function installNet() {
-  if (__native.sys.readAsset) installPackage();
+  // Identify the standalone host itself. GLTFLoader would otherwise detect a
+  // pre-17 Safari and disable ImageBitmapLoader for embedded images.
+  if (__native.sys.readAsset) navigator.userAgent = "ThreeRT/0.1 (JavaScriptCore; WebGPU)";
+  installBlobs();
   Object.assign(g, { fetch, Request, Response, Headers, Blob, File, FormData });
   if (!native) return;
   if (gzip) Object.assign(g, { CompressionStream, DecompressionStream });

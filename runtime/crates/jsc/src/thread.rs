@@ -51,9 +51,9 @@ impl Watch {
 }
 
 /// JavaScriptCore asks every so often whether a script may go on. The function for it is not in its public headers: with an
-/// engine that has none, a script ends when it returns.
+/// engine that has none, a script ends when it returns. So it is on an iPhone, where an app may not use such functions.
 ///
-/// So does, on Apple's arm64, a loop in optimized code that calls nothing of the engine. To interrupt it the engine has to
+/// On a Mac with arm64 so does a loop in optimized code that calls nothing of the engine. To interrupt it the engine has to
 /// know where the thread is, and the system tells that only in processes with signed pointers (arm64e). The engine could look
 /// for itself in each turn of a loop (`usePollingTraps`), but for the whole program: small loops then take 3.5 times as long.
 #[cfg(not(feature = "v8"))]
@@ -78,7 +78,12 @@ mod limit {
         fn JSContextGetGroup(c: JSContextRef) -> *const c_void;
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "ios")]
+    fn set_limit() -> Option<SetLimit> {
+        None
+    }
+
+    #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
     fn set_limit() -> Option<SetLimit> {
         unsafe extern "C" {
             fn dlsym(library: *mut c_void, name: *const std::ffi::c_char) -> *mut c_void;
@@ -89,7 +94,8 @@ mod limit {
         unsafe { std::mem::transmute(dlsym(everywhere, c"JSContextGroupSetExecutionTimeLimit".as_ptr())) }
     }
 
-    #[cfg(windows)]
+    // The engine comes with the app.
+    #[cfg(any(windows, target_os = "android"))]
     fn set_limit() -> Option<SetLimit> {
         unsafe extern "C" {
             fn JSContextGroupSetExecutionTimeLimit(group: *const c_void, seconds: f64, check: Option<Check>, data: *mut c_void);

@@ -48,7 +48,6 @@ mod streams;
 mod surface;
 #[cfg(target_os = "android")]
 mod trace;
-mod worker;
 
 #[derive(Clone, Copy, Debug)]
 struct Viewport {
@@ -254,6 +253,38 @@ fn take_messages() -> Vec<String> {
     MESSAGES.take()
 }
 
+fn install_log(c: Ctx, sys: Value) {
+    sys.set(
+        c,
+        "log",
+        c.function(|c, _, a| {
+            let level = match a.first().map(|v| v.to_string(c)).as_deref() {
+                Some("error") => log::Level::Error,
+                Some("warn") => log::Level::Warn,
+                Some("debug") => log::Level::Debug,
+                _ => log::Level::Info,
+            };
+            if let Some(v) = a.get(1) {
+                log::log!(level, "[js] {}", v.to_string(c));
+            }
+            Ok(c.undefined())
+        }),
+    );
+}
+
+/// What a worker has of this host.
+#[cfg(not(feature = "tsn"))]
+fn install_worker(c: Ctx, native: Value, sys: Value) {
+    install_log(c, sys);
+    system::install(c, sys);
+    page_data::install(c, sys, &serde_json::Value::Null);
+    net::install(c, native);
+    #[cfg(target_os = "android")]
+    if let Err(e) = jsc_android::prepare(c) {
+        rt::report("worker", &e);
+    }
+}
+
 fn install(c: Ctx, boot: &serde_json::Value, runtime: &str) -> Result<(), String> {
     rt::begin_page(c);
     WAKE_AT.set(f64::INFINITY);
@@ -302,21 +333,7 @@ fn install(c: Ctx, boot: &serde_json::Value, runtime: &str) -> Result<(), String
             Ok(c.undefined())
         }),
     );
-    def(
-        "log",
-        c.function(|c, _, a| {
-            let level = match a.first().map(|v| v.to_string(c)).as_deref() {
-                Some("error") => log::Level::Error,
-                Some("warn") => log::Level::Warn,
-                Some("debug") => log::Level::Debug,
-                _ => log::Level::Info,
-            };
-            if let Some(v) = a.get(1) {
-                log::log!(level, "[js] {}", v.to_string(c));
-            }
-            Ok(c.undefined())
-        }),
-    );
+    install_log(c, sys);
     system::install(c, sys);
     // The game's localStorage. The shell says where its saves are and the name it knows this game by; a page never
     // supplies a path or a name. A launch without them (the library, a benchmark) keeps nothing.
@@ -372,12 +389,13 @@ fn install(c: Ctx, boot: &serde_json::Value, runtime: &str) -> Result<(), String
     // A frame with thousands of commands overlaps their encoding with its scripts.
     webgpu::set_threaded(boot["renderWorker"].as_bool().unwrap_or(false));
     raster::install(c, native);
+    #[cfg(not(feature = "tsn"))]
+    worker::install(c, native, std::sync::Arc::new(install_worker));
     log::info!("WebGPU tuning {tuned}, calibrated JSC numbers {fast}");
     #[cfg(target_os = "android")]
     jsc_android::prepare(c)?;
     c.eval(runtime, "threert-runtime.js")
         .map_err(|e| format!("Runtime: {e}"))?;
-    worker::install(c, native)?;
     call(c, "boot", &[])
 }
 
@@ -895,91 +913,6 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         panic!("worker did not respond");
-    }
-
-    #[test]
-    fn classic_workers_copy_binary_views_and_isolate_globals() {
-        let _guard = JS_THREAD.lock().unwrap();
-        let cx = jsc::Context::new("workers");
-        let c = cx.ctx();
-        install(
-            c,
-            &serde_json::json!({}),
-            r#"
-            globalThis.__rt = {boot() {}};
-            globalThis.console = {error: () => {}};
-            globalThis.Blob = class Blob {
-                constructor(parts){this.source = parts.join('');}
-                text(){return Promise.resolve(this.source);}
-            };
-            globalThis.URL = class URL {};
-            globalThis.EventTarget = class {
-                addEventListener(name, fn){this[name] = fn;}
-                _fire(e){this[e.type](e);}
-            };
-            globalThis.MessageEvent = globalThis.ErrorEvent = class {
-                constructor(type, info){this.type=type; Object.assign(this, info);}
-            };
-        "#,
-        )
-        .unwrap();
-        c.eval(
-            r#"
-            const url = URL.createObjectURL(new Blob([
-              "onmessage = e => {const view = e.data.view; view[1] += 10; " +
-              "setTimeout(() => postMessage({view, data: e.data, isolated: typeof __native, " +
-              "same: e.data.cycle === e.data}), 2);};"
-            ]));
-            const w = new Worker(url);
-            URL.revokeObjectURL(url);
-            const src = new Uint16Array([1,2,3,4]);
-            const data = {view: src.subarray(1,3), raw:src.buffer};
-            data.cycle = data;
-            w.onerror = e => __androidPost(e.message);
-            w.onmessage = e => {
-                const reply = e.data;
-                __androidPost([reply.isolated, reply.same, reply.view[1], reply.view.byteOffset,
-                    reply.view.buffer === reply.data.raw, src[2]].join());
-                w.terminate();
-            };
-            w.postMessage(data);
-            src[2] = 100;
-        "#,
-            "worker-test.js",
-        )
-        .unwrap();
-        let messages = wait_for_worker();
-        // A worker can finish before the owner handles its messages. Keep
-        // those messages in order, then release the callback without waiting
-        // for explicit terminate() or the page's next navigation.
-        c.eval(
-            r#"
-              const closeUrl = URL.createObjectURL(new Blob([
-                "postMessage('first');postMessage('last');" +
-                "setTimeout(()=>{throw Error('timer after close')},0);close();"
-              ]));
-              const done = new Worker(closeUrl), received = [];
-              URL.revokeObjectURL(closeUrl);
-              done.onmessage = e => { received.push(e.data); done.postMessage('late'); };
-              done.onerror = e => received.push('error');
-            "#,
-            "worker-close.js",
-        )
-        .unwrap();
-        let start = std::time::Instant::now();
-        while worker::port_count() > 0 && start.elapsed().as_secs() < 5 {
-            rt::drain();
-            std::thread::yield_now();
-        }
-        let remaining = worker::port_count();
-        let delivered = c
-            .eval("done.postMessage('ignored'); received.join()", "worker-finished.js")
-            .unwrap()
-            .to_string(c);
-        rt::reset_page();
-        assert_eq!(messages, ["undefined,true,13,2,true,100"]);
-        assert_eq!(remaining, 0);
-        assert_eq!(delivered, "first,last");
     }
 
     #[test]
