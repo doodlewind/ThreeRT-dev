@@ -9,7 +9,6 @@ const root = join(import.meta.dirname, "../src/hybrid");
 const layers = ["graph", "settings", "shared", "scene", "tables", "view", "passes", "."];
 /** These do not keep to it yet. Take a line away when it has become true, and add none. */
 const exceptions = [
-  "scene/batched.ts -> tables/motion.ts",
   "scene/triangles.ts -> tables/records.ts",
   "shared/pixels.ts -> tables/motion.ts",
   "shared/program.ts -> passes/hits/alpha.ts",
@@ -60,4 +59,15 @@ test("how a mesh is drawn is decided in one place", () => {
   const users = files.filter(file => !file.startsWith("view/draws/")).flatMap(file =>
     [...readFileSync(join(root, file), "utf8").matchAll(/^import\s(?!type)[^;"]*?from\s"[^"]*view\/draws\/([^"]+)"/gm)].map(([, used]) => file + " -> " + used));
   assert.deepEqual(users.sort(), ["pass.ts -> draws.ts", "pass.ts -> meshlet.ts"]);
+});
+
+test("where a mesh was in the last frame is known in one place", () => {
+  const compared = files.filter(file => /\.equals\((?:\w+\.)?matrixWorld\)/.test(readFileSync(join(root, file), "utf8")));
+  assert.deepEqual(compared.sort(), [
+    // These stand in for what three.js does with a mesh when it draws it, whatever this renderer knows of it.
+    "passes/surfaces/steady.ts", "passes/surfaces/varyings.ts", "view/draws/retained-prepass.ts",
+    // Whether a skeleton hangs together.
+    "scene/pose.ts",
+    "scene/instances.ts",
+  ].sort());
 });

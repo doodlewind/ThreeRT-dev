@@ -10,6 +10,8 @@
 // Anything the rays cannot vouch for draws as before, and hides nothing.
 import * as T from "three/webgpu";
 import type { RayScene } from "../../../three-compat.ts";
+import type { GeometryContent } from "../../scene/geometry-content.ts";
+import type { MeshRecord } from "../../scene/instances.ts";
 import type { RayChunks } from "../../tables/rays/chunks.ts";
 import type { RenderGraph } from "../../graph/graph.ts";
 import { Shader } from "../../graph/shader.ts";
@@ -203,11 +205,12 @@ type Entry = {
   id: number;
   geometry: T.BufferGeometry;
   index: T.BufferAttribute | null;
-  version: number;
+  topology: number;
   triangles: number;
   /** What the mesh is to a camera ray, without its number. */
   flags: number;
-  world: T.Matrix4;
+  /** The place that it was seen at last. */
+  pose: number;
   /** The last frame that traced this mesh. */
   frame: number;
 };
@@ -256,7 +259,8 @@ export class VisibleTriangles extends TriangleList {
 
   /** What the instances of a mesh are to a camera ray. A whole mesh with one
    * material keeps its triangle numbers and can be drawn from the list. */
-  kind(o: T.Mesh, m: T.Material, geometry: T.BufferGeometry, camera: T.Camera, solid: boolean, whole: boolean, turned = false) {
+  kind({ mesh: o, pose }: MeshRecord, { geometry, topology }: GeometryContent, m: T.Material, camera: T.Camera, solid: boolean, whole: boolean,
+      turned = false) {
     if (!solid || !m.depthTest || !m.depthWrite || !o.layers.test(camera.layers)) return 0;
     let kind = SOLID;
     if (m.side !== T.DoubleSide) kind |= (m.side === T.FrontSide) !== turned ? FRONT : BACK;
@@ -267,15 +271,14 @@ export class VisibleTriangles extends TriangleList {
     if (!whole || (o as T.InstancedMesh).isInstancedMesh || (o as T.SkinnedMesh).isSkinnedMesh || start || limit < count ||
         !Number.isInteger(triangles) || triangles < MIN_TRIANGLES || index !== o.geometry.index ||
         index?.usage === T.DynamicDrawUsage) return kind;
-    const version = index?.version ?? 0;
     let e = this.entries.get(o);
-    if (!e || e.geometry !== o.geometry || e.index !== index || e.version !== version || e.triangles !== triangles) {
-      e = { id: -1, geometry: o.geometry, index, version, triangles, flags: kind, world: o.matrixWorld.clone(), frame: 0 };
+    if (!e || e.geometry !== o.geometry || e.topology !== topology) {
+      e = { id: -1, geometry: o.geometry, index, topology, triangles, flags: kind, pose, frame: 0 };
       this.entries.set(o, e);
       this.stale = true;
     }
-    if (!e.world.equals(o.matrixWorld)) {
-      e.world.copy(o.matrixWorld);
+    if (e.pose !== pose) {
+      e.pose = pose;
       kind |= MOVING;
     }
     e.flags = kind;

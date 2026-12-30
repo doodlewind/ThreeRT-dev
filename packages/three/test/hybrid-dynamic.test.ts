@@ -322,7 +322,7 @@ test("deformed geometry disallows temporal reuse on revision changes without inv
   function frame(revision:number) {
     motion.begin();
     const batch = motion.register(o,1);
-    motion.add(o,batch,0,o.matrixWorld,o.geometry,undefined,revision);
+    motion.add(o,batch,0,o.matrixWorld,undefined,undefined,undefined,revision);
     return batch.instances[0]!.id;
   }
   const first = frame(1);

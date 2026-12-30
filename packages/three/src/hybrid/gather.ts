@@ -41,6 +41,7 @@ import { compositeOnly, problem, type HybridInspector, type HybridDraw } from ".
 import { RayGeometry } from "./tables/rays/geometry.ts";
 import { setOutlinesApart } from "./scene/outlines.ts";
 import { BatchedObjects, isBatched } from "./scene/batched.ts";
+import { contentOf, newRound, type GeometryContent } from "./scene/geometry-content.ts";
 import { ObjectVertices } from "./scene/instance-vertices.ts";
 import {
   CHANGED,
@@ -49,6 +50,7 @@ import {
   DIRTY_TRANSFORM,
   DIRTY_VALID,
   InstanceTracker,
+  type MeshRecord,
   type NativeSyncResult,
   WORLD_SYNC_STRIDE,
 } from "./scene/instances.ts";
@@ -115,7 +117,9 @@ const nowhere = { balls: new Float32Array(4), regions: new Float64Array(1) };
 /** One mesh to trace, or the part of it that moves with one material. */
 interface Drawn {
   o: THREE.Mesh;
+  record: MeshRecord;
   geometry: THREE.BufferGeometry;
+  content: GeometryContent;
   mask: number;
   /** The sides that rays which cull meet of it, see facesOf. */
   faces?: number;
@@ -338,9 +342,8 @@ export class SceneDraws {
   /** Where in `visible` back faces are, which can be the outline of another mesh. */
   private readonly backs: number[] = [];
   private readonly geometry: RayGeometry;
+  /** What every mesh was in the last frame. */
   private readonly instances = new InstanceTracker();
-  /** Meshes that the chunks trace: only their motion is tracked, never a slot. */
-  private readonly regrouped = new InstanceTracker();
   private readonly sections = new WeakMap<object, Uint32Array>();
   private opaqueCache = new WeakMap<THREE.Mesh, CachedOpaquePlan>();
   private readonly batched = new WeakMap<THREE.BatchedMesh, BatchedObjects>();
@@ -381,10 +384,7 @@ export class SceneDraws {
       lights.length = 0;
       this.visible.length = this.backs.length = 0;
       motion?.begin(cut);
-      if (cut || motion?.renewed) {
-        this.instances.invalidate();
-        this.regrouped.invalidate();
-      }
+      if (cut || motion?.renewed) this.instances.invalidate();
       this.geometry.begin();
       this.input.visible?.begin();
       rays.begin();
@@ -1008,7 +1008,7 @@ export class SceneDraws {
     const { rays, motion } = this.input;
     const { hits, inspector, stats, preview } = view;
     const { visible, camera: { receivers: meshes, reflectionSurfaces, albedoSurfaces } } = this;
-    const owner = split?.owner ?? o;
+    const owner = split?.owner ?? o, record = this.instances.of(o);
     /** What the camera draws. */
     const drawn = batched?.source ?? o;
     const selection = this.selectSections(view, o, effect, batch, split, shadowOnly, batched);
@@ -1183,8 +1183,10 @@ export class SceneDraws {
         }
         visible.push({
           o,
+          record,
           owner,
           geometry: caster.geometry,
+          content: contentOf(caster.geometry),
           mask: 1,
           parts: projected,
           sections,
@@ -1273,7 +1275,8 @@ export class SceneDraws {
     const culled = this.input.closedProxies ? o.userData.threeRTTraced === "only" : mask & 2 || still;
     const faces = mask && culled ? facesOf(parts, parts.length > 1 || !!deformed?.instances) : 0;
     if (parts[0].side === THREE.BackSide) this.backs.push(visible.length);
-    visible.push({ o, owner, geometry, mask, faces, parts, sections, triangles, deformed, batch, batched, shadowOnly, solid });
+    const content = contentOf(geometry);
+    visible.push({ o, record, owner, geometry, content, mask, faces, parts, sections, triangles, deformed, batch, batched, shadowOnly, solid });
     if (
       !inspector &&
       !effect &&
@@ -1361,7 +1364,7 @@ export class SceneDraws {
           receiveShadow: o.receiveShadow,
           sky: view.sky,
           reflectionSurface,
-          draw: { o, owner: o, geometry: o.geometry, mask, faces, parts: [cachedPart], triangles, shadowOnly, solid: !shadowOnly },
+          draw: { o, record, owner: o, geometry, content, mask, faces, parts: [cachedPart], triangles, shadowOnly, solid: !shadowOnly },
         });
       }
     }
@@ -1407,6 +1410,12 @@ export class SceneDraws {
     const waiting = pending && new Set<THREE.Mesh>();
     const chunks = view.projection || inspector ? undefined : this.input.chunks;
     if (!chunks) this.input.chunks?.suspend();
+    // The one look at what has become of every mesh and its geometry. All that follows only reads it.
+    const round = newRound();
+    for (const { record, content, batch } of visible) {
+      record.look(this.frame);
+      if (!batch) content.look(round);
+    }
     chunks?.arrange(visible, ({ o, mask, faces = 0 }) => {
       const met = parked(o) ? 0 : mask & 1 ? (mask & ~1) | hits.shadowLayers.caster(o) : mask;
       return met && met | faces;
@@ -1414,8 +1423,10 @@ export class SceneDraws {
     for (const draw of visible) {
       const {
         o,
+        record,
         owner,
         geometry,
+        content,
         mask: categories,
         faces = 0,
         parts,
@@ -1502,7 +1513,7 @@ export class SceneDraws {
       if (view.velocity && motion && !shadowOnly && !deformed && !placed && this.camera.receivers.has(o)) {
         for (const part of parts) if (part.history)
           view.velocity.add(o, count, part.history.offset, view.seedVelocity ? part.history.instances : undefined,
-            view.seedVelocity ? last => this.instances.poses(o, this.frame, last) : undefined);
+            view.seedVelocity ? last => instances ? this.instances.poses(record, this.frame, last) : void record.last.toArray(last) : undefined);
       }
       // DynamicDrawUsage re-uploads even if the attribute version did not change.
       const latest =
@@ -1510,22 +1521,17 @@ export class SceneDraws {
       const pv = deforming && !placed && this.input.distantRefits
         ? this.pose(o, geometry, latest, camera, this.input.distantRefits) : latest;
       // A camera ray goes through a figure whose traced pose is an old one. It hides other surfaces than the drawn one.
-      const kind = seen?.kind(o, first.material, geometry, camera, !!solid && pv === latest, !array && !placed && owner === o,
+      const kind = seen?.kind(record, content, first.material, camera, !!solid && pv === latest, !array && !placed && owner === o,
         faces === BACK) ?? 0;
       const iv = idx?.usage === THREE.DynamicDrawUsage ? this.frame : (idx?.version ?? 0);
-      // A rigid object already moving in the previous frame has its last
-      // world matrix in the motion table. While it keeps moving the full
-      // update is mandatory, so avoid maintaining a second snapshot.
-      const prior = !instances && !deformed && history?.instances[0];
-      const moving = prior && prior.moved && prior.matrix && !prior.matrix.equals(o.matrixWorld);
       const chunked = chunks?.member(o);
       if (chunked !== undefined && positions) {
-        const batch = this.regrouped.begin(o, this.frame, geometry, positions, indices, met, history);
+        const batch = this.instances.begin(record, this.frame, content, positions, indices, met, history, undefined, undefined, true);
         if (batch && batch.slots[0] !== CHANGED) {
           if (history) motion!.retain(history, 0);
           stats.reusedInstances++;
         } else {
-          if (history) motion!.add(o, history, 0, o.matrixWorld, geometry);
+          if (history) motion!.add(o, history, 0, o.matrixWorld, record.last, content);
           if (batch) batch.slots[0] = 0;
         }
         seen?.member(chunked, kind);
@@ -1542,7 +1548,6 @@ export class SceneDraws {
       // Native RetainedWorld instanced fast path: one zero-copy Rust word-diff +
       // transform + motion pass streams only dirty instances back to JS.
       const native =
-        !moving &&
         (!deformed || (batched && !placed)) &&
         instances &&
         owner === o &&
@@ -1550,9 +1555,9 @@ export class SceneDraws {
         positions &&
         !instances.morphTexture
           ? this.instances.syncNative(
-              instances,
+              record,
               this.frame,
-              geometry,
+              content,
               positions,
               indices,
               met,
@@ -1600,12 +1605,12 @@ export class SceneDraws {
             if (tracks) {
               for (const [material, track] of tracks) {
                 motion!.addPrecomputed(
-                  o, track, i, native.world, outF32, off + 2, outF32, off + 14, moved, colorChanged, geometry, material
+                  o, track, i, native.world, outF32, off + 2, outF32, off + 14, moved, colorChanged, content, material
                 );
               }
             } else if (history) {
               motion!.addPrecomputed(
-                o, history, i, native.world, outF32, off + 2, outF32, off + 14, moved, colorChanged, geometry,
+                o, history, i, native.world, outF32, off + 2, outF32, off + 14, moved, colorChanged, content,
                 undefined, batched?.motion(i, deformed?.historyRevision)
               );
             }
@@ -1656,16 +1661,16 @@ export class SceneDraws {
         continue;
       }
       const batch =
-        !moving && !deformed && owner === o && o.count === count &&
+        !deformed && owner === o && o.count === count &&
         (positions ? !instances : history && !instances?.morphTexture)
-          ? this.instances.begin(o, this.frame, geometry, positions, indices, met, history, sections, tracks)
+          ? this.instances.begin(record, this.frame, content, positions, indices, met, history, sections, tracks)
           : undefined;
       if (batch?.steady && !positions && !tracks) {
         const runs = batch.runs();
         for (let i = 0; i < runs.length; i += 2) motion!.retainRange(history!, runs[i], runs[i + 1]);
         continue;
       }
-      if (batch && instances && history && !positions && !tracks && !batched && motion!.addCopies(instances, history, batch.slots, count, geometry)) continue;
+      if (batch && instances && history && !positions && !tracks && !batched && motion!.addCopies(instances, history, batch.slots, count, content)) continue;
       if (placed instanceof ObjectVertices) {
         const slot = this.addObjects(view, draw, placed, positions, indices, met, base, iv);
         if (slot >= 0) seen?.occupy(slot, kind);
@@ -1698,10 +1703,10 @@ export class SceneDraws {
         if (tracks) {
           for (const [material, track] of tracks)
             for (let i = 0; i < track.instances.length; i++)
-              motion!.add(o, track, i, world, geometry, material, deformed.historyRevision);
+              motion!.add(o, track, i, world, record.last, content, material, deformed.historyRevision);
         } else if (history) {
           for (let i = 0; i < history.instances.length; i++)
-            motion!.add(o, history, i, world, geometry, undefined, deformed.historyRevision);
+            motion!.add(o, history, i, world, record.last, content, undefined, deformed.historyRevision);
         }
         if (slot >= 0 && first.hit) {
           const shared = !!packet.trianglesPerCopy && !reuse && (!tint || !!first.hit.attr?.morphed);
@@ -1753,7 +1758,7 @@ export class SceneDraws {
             instances.getMatrixAt(i, local);
             matrix.multiplyMatrices(o.matrixWorld, local);
           }
-          const world = instances ? matrix : o.matrixWorld;
+          const world = instances ? matrix : o.matrixWorld, last = instances ? undefined : record.last;
           const det = world.determinant();
           if (!Number.isFinite(det) || det === 0) {
             if (batch) batch.slots[i] = -1;
@@ -1761,8 +1766,8 @@ export class SceneDraws {
           }
           if (tracks) {
             for (const [material, track] of tracks)
-              motion!.add(o, track, i, world, geometry, material, deformed?.historyRevision);
-          } else if (history) motion!.add(o, history, i, world, geometry, undefined, deformed?.historyRevision, batched?.motion(i, deformed?.historyRevision));
+              motion!.add(o, track, i, world, last, content, material, deformed?.historyRevision);
+          } else if (history) motion!.add(o, history, i, world, last, content, undefined, deformed?.historyRevision, batched?.motion(i, deformed?.historyRevision));
           if (!positions) {
             if (batch) batch.slots[i] = 0;
             continue;
@@ -1831,7 +1836,7 @@ export class SceneDraws {
   }
 
   /** The objects of a batch that have vertices of their own: one ray structure, with a record for each. */
-  private addObjects(view: View, { o, geometry, parts: [part], deformed, batched }: Drawn, placed: ObjectVertices,
+  private addObjects(view: View, { o, record, content, parts: [part], deformed, batched }: Drawn, placed: ObjectVertices,
       positions: GPUBuffer | null, indices: GPUBuffer | null, mask: number, key: number, indexVersion: number) {
     const { rays, motion, reflections } = this.input, { frame } = this, { hits, stats } = view;
     const { shapes, edits, mesh: { layout, instanceColor: tint } } = batched!, { matrixWorld: world } = o;
@@ -1840,11 +1845,11 @@ export class SceneDraws {
     if (!Number.isFinite(det) || det === 0) return -1;
     let kept = true;
     if (history) {
-      kept = placed.motion.same(frame, [history, geometry, material, material.version, edits, tint, tint?.version, moved, ...world.elements]) && follows;
+      kept = placed.motion.same(frame, [history, content.geometry, material, material.version, edits, tint, tint?.version, moved, record.pose]) && follows;
       for (let i = 0; i < shapes.length; i++) {
         if (!shapes[i]) continue;
         const from = i;
-        if (!kept) motion!.add(o, history, i, world, geometry, undefined, moved, batched!.motion(i, moved));
+        if (!kept) motion!.add(o, history, i, world, record.last, content, undefined, moved, batched!.motion(i, moved));
         else {
           while (shapes[i + 1]) i++;
           motion!.retainRange(history, from, i + 1);
@@ -1958,7 +1963,6 @@ export class SceneDraws {
     this.pending = false;
     this.lastBuild = this.frame;
     this.input.chunks?.built();
-    this.regrouped.commit(this.frame);
     if (!this.instances.commit(this.frame, this.input.rays.world)) this.invalidateHistory();
     return result;
   }
@@ -1972,7 +1976,6 @@ export class SceneDraws {
     this.pending = false;
     this.invalidateHistory();
     this.instances.abort();
-    this.regrouped.abort();
     this.input.rays.abort();
   }
 
@@ -1980,7 +1983,6 @@ export class SceneDraws {
     this.abort();
     this.lastTarget = undefined;
     this.instances.clear();
-    this.regrouped.clear();
     this.opaqueCache = new WeakMap();
     this.shapes = new WeakMap();
     this.shapeRows = new WeakMap();

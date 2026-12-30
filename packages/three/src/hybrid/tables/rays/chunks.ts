@@ -6,6 +6,8 @@
 // leads back to its mesh through a table on the GPU, for passes that need to know what they hit.
 import * as THREE from "three/webgpu";
 import type { RayScene } from "../../../three-compat.ts";
+import type { GeometryContent } from "../../scene/geometry-content.ts";
+import type { MeshRecord } from "../../scene/instances.ts";
 
 /** A build needs scratch memory for all its triangles at once: 512 bytes for each on an Adreno 740. */
 const CHUNK_TRIANGLES = 1 << 17;
@@ -19,7 +21,9 @@ const FIRST_KEY = 0x10_0000_0000_0000;
 
 export interface Traced {
   o: THREE.Mesh;
+  record: MeshRecord;
   geometry: THREE.BufferGeometry;
+  content: GeometryContent;
   mask: number;
   /** What belongs above the mask, see facesOf in gather.ts. */
   faces?: number;
@@ -35,11 +39,9 @@ interface Member {
   group: Group;
   /** Its number among all members of the scene. */
   id: number;
-  geometry: THREE.BufferGeometry;
-  position: THREE.BufferAttribute;
-  version: number;
-  index: THREE.BufferAttribute | null;
-  indexVersion: number;
+  /** What the chunks were made of, and the place that it was seen at last. */
+  content: number;
+  pose: number;
 }
 
 interface Chunk {
@@ -56,9 +58,10 @@ interface Group {
   meshes: THREE.Mesh[];
   chunks: Chunk[];
   first: number;
-  /** Members seen this frame, and whether the first of them moved the group. */
+  /** Members seen this frame, whether there was a first one, and whether that one was where it had been. */
   seen: number;
   placed: boolean;
+  rests: boolean;
   dirty: boolean;
 }
 
@@ -92,7 +95,8 @@ export class RayChunks {
       const { o } = entry;
       const m = this.members.get(o);
       if (m) {
-        if (this.same(m, entry) && maskOf(entry) === m.group.mask) this.follow(m.group, o.matrixWorld);
+        if (entry.solid && !entry.deformed && m.content === entry.content.revision && maskOf(entry) === m.group.mask)
+          this.follow(m, entry.record.pose, o.matrixWorld);
         continue;
       }
       if (this.known.has(o)) continue;
@@ -155,23 +159,20 @@ export class RayChunks {
       count % 3 === 0 && count > 0 && count / 3 <= MAX_TRIANGLES && !start && limit >= count && Number.isFinite(det) && det !== 0;
   }
 
-  private same(m: Member, { geometry, solid, deformed }: Traced) {
-    const { index } = geometry;
-    return !!solid && !deformed && m.geometry === geometry && m.position === geometry.getAttribute("position") &&
-      m.version === m.position.version && m.index === index && m.indexVersion === (index?.version ?? 0);
-  }
-
   // A car's parts move together: its chunks take the new place.
-  private follow(g: Group, world: THREE.Matrix4) {
+  private follow(m: Member, pose: number, world: THREE.Matrix4) {
+    const g = m.group, rests = m.pose === pose;
     if (!g.placed) {
       g.placed = true;
-      if (!g.world.equals(world)) {
+      g.rests = rests;
+      if (!rests && !g.world.equals(world)) {
         const det = world.determinant();
         if (!Number.isFinite(det) || det === 0) return;
         g.world.copy(world);
         g.dirty = true;
       }
-    } else if (!g.world.equals(world)) return;
+    } else if (!(rests && g.rests) && !g.world.equals(world)) return;
+    m.pose = pose;
     g.seen++;
   }
 
@@ -181,16 +182,14 @@ export class RayChunks {
     const { chunks: split } = this.rays;
     if (!split || list.length < 2 || triangles < MIN_TRIANGLES || this.nextId + list.length > MAX_MESHES) return;
     const group: Group = {
-      world: list[0].o.matrixWorld.clone(), mask, meshes: [], chunks: [], first: this.nextId, seen: 0, placed: true, dirty: true,
+      world: list[0].o.matrixWorld.clone(), mask, meshes: [], chunks: [], first: this.nextId, seen: 0, placed: true, rests: true, dirty: true,
     };
     try {
-      for (const { o, geometry } of list) {
+      for (const { o, geometry, content, record } of list) {
         const position = geometry.getAttribute("position") as THREE.BufferAttribute, { index } = geometry;
         const used = index && index.array.length !== index.count ? index.array.subarray(0, index.count) : index?.array;
         if (!split.add((position.array as Float32Array).subarray(0, position.count * 3), (used as Uint32Array) ?? null)) continue;
-        this.members.set(o, {
-          group, id: this.nextId++, geometry, position, version: position.version, index, indexVersion: index?.version ?? 0,
-        });
+        this.members.set(o, { group, id: this.nextId++, content: content.revision, pose: record.pose });
         group.meshes.push(o);
       }
       const n = split.sort(CHUNK_TRIANGLES);

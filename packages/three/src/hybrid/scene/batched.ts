@@ -3,7 +3,6 @@
 // numbers that stay. To them a batch is an InstancedMesh that is never drawn: every object is the copy of its number,
 // one that is hidden or deleted has no size, and each copy has the part of the geometry that is its shape.
 import * as THREE from "three/webgpu";
-import type { OwnShape } from "../tables/motion.ts";
 import { sectionFlags, type DrawSection } from "./sections.ts";
 
 type Info = { visible: boolean; active: boolean; geometryIndex: number };
@@ -30,6 +29,13 @@ export interface Shape {
   indices: number;
   sections?: Uint32Array;
   sphere: THREE.Sphere;
+}
+
+/** What the history of one object needs of its shape. */
+export interface OwnShape {
+  /** Of what stands in the place of this object. Another one starts its history over. */
+  revision: number;
+  boundingSphere: THREE.Sphere | null;
 }
 
 type Range = { start: number; count: number };

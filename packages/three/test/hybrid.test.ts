@@ -3,6 +3,7 @@ import test from "node:test";
 import * as THREE from "three/webgpu";
 import { createHybridPass, enableHybridRayTracing, rayTracingOptions, renderRasterView } from "@threert/three/hybrid";
 import { RayGeometry } from "../src/hybrid/tables/rays/geometry.ts";
+import { contentOf } from "../src/hybrid/scene/geometry-content.ts";
 import { CHANGED, InstanceTracker } from "../src/hybrid/scene/instances.ts";
 import { HitNormals } from "../src/hybrid/tables/normals.ts";
 import { reflectionWGSL } from "../src/hybrid/passes/reflections/reflections.ts";
@@ -36,6 +37,13 @@ test("HDR history takes only the resolved linear beauty, regardless of depth or 
   target.dispose();
 });
 
+/** What a frame does with a mesh that it draws. */
+function begin(tracker: InstanceTracker, mesh: THREE.Mesh, frame: number, pos: GPUBuffer, idx: GPUBuffer, mask = 7, history?: object) {
+  const record = tracker.of(mesh);
+  record.look(frame);
+  return tracker.begin(record, frame, contentOf(mesh.geometry).look(), pos, idx, mask, history);
+}
+
 test("instanced snapshots catch direct writes, consumed ranges and per-instance tints", () => {
   const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial(), 4);
   const tracker = new InstanceTracker();
@@ -48,7 +56,7 @@ test("instanced snapshots catch direct writes, consumed ranges and per-instance 
   mesh.setColorAt(3, new THREE.Color(0xff0000));
   let frame = 0;
   const gather = () => {
-    const batch = tracker.begin(mesh, ++frame, mesh.geometry, pos, idx, 7)!;
+    const batch = begin(tracker, mesh, ++frame, pos, idx)!;
     const changed = Array.from(batch.slots).flatMap((v, i) => v === CHANGED ? [i] : []);
     batch.slots.set([4, 3, 2, 1]);
     tracker.commit(frame);
@@ -79,7 +87,7 @@ test("reuse requires a continuous successful pass and the same world, bindings, 
   const idx = {} as GPUBuffer;
   let frame = 0, mask = 1, history = {}, pos = {} as GPUBuffer;
   const gather = (commit = true) => {
-    const batch = tracker.begin(mesh, ++frame, mesh.geometry, pos, idx, mask, history)!;
+    const batch = begin(tracker, mesh, ++frame, pos, idx, mask, history)!;
     const reused = batch.slots[0] !== CHANGED;
     batch.slots.fill(5);
     if (commit) tracker.commit(frame);
@@ -103,11 +111,11 @@ test("reuse requires a continuous successful pass and the same world, bindings, 
     assert.equal(gather(), false);
   }
   mesh.geometry.index!.setUsage(THREE.DynamicDrawUsage);
-  assert.equal(tracker.begin(mesh, ++frame, mesh.geometry, pos, idx, mask), undefined);
+  assert.equal(begin(tracker, mesh, ++frame, pos, idx, mask), undefined);
   mesh.geometry.index!.setUsage(THREE.StaticDrawUsage);
   const pose = mesh.getMatrixAt.bind(mesh);
   mesh.getMatrixAt = (i, matrix) => pose(i, matrix);
-  assert.equal(tracker.begin(mesh, ++frame, mesh.geometry, pos, idx, mask), undefined);
+  assert.equal(begin(tracker, mesh, ++frame, pos, idx, mask), undefined);
 });
 
 test("shrinking an instance pool retains the prefix and never resurrects released slots", () => {
@@ -115,7 +123,7 @@ test("shrinking an instance pool retains the prefix and never resurrects release
   const tracker = new InstanceTracker();
   const pos = {} as GPUBuffer, idx = {} as GPUBuffer;
   const gather = (frame: number) => {
-    const batch = tracker.begin(mesh, frame, mesh.geometry, pos, idx, 7)!;
+    const batch = begin(tracker, mesh, frame, pos, idx)!;
     tracker.commit(frame);
     return batch.slots;
   };

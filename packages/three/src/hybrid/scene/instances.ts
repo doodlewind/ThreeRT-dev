@@ -1,5 +1,6 @@
 import * as THREE from "three/webgpu";
 import type { NativeWorld } from "../../three-compat.ts";
+import type { GeometryContent } from "./geometry-content.ts";
 
 // Must stay in sync with `webgpu/src/world.rs`.
 export const WORLD_SYNC_STRIDE = 26;
@@ -57,16 +58,33 @@ function comparable(mesh: THREE.InstancedMesh) {
 // -1 means a non-invertible transform. It must stay absent until edited.
 // A changed instance takes the normal path, including native slot allocation.
 export const CHANGED = -2;
+const none = new Int32Array(0);
+let lastPose = 0;
 
-class Batch {
-  slots: Int32Array;
+/** What is known of a mesh: where it is, and the instances that rays meet. A pass has one for each mesh, and only this one
+ * compares the mesh with what it was in the last frame. Whoever makes something of a mesh keeps the numbers that it has
+ * seen: `pose` here, and those of a `GeometryContent`. */
+export class MeshRecord {
+  readonly mesh: THREE.Mesh;
+  /** Another number for every place. No other record has the same one. */
+  pose = 0;
+  private world = new THREE.Matrix4();
+  private before?: THREE.Matrix4;
+  private moved = false;
+  /** It has moved in the last frame too. */
+  moving = false;
+  private seen = -1;
+
+  /** The slot of each copy that is as it was, or else `CHANGED`. */
+  slots = none;
   singularCount = 0;
   private count = 0;
   private local?: Uint32Array;
   private colors?: Uint32Array;
   private localView?: Uint32Array;
   private colorView?: Uint32Array;
-  private readonly world = new THREE.Matrix4();
+  /** The place that the slots stand for. */
+  private at = 0;
   /** The matrices' version of the last frame. */
   private revision = -1;
   /** Nothing has changed since the last frame. Only known of copies that no ray meets. */
@@ -74,23 +92,40 @@ class Batch {
   private present?: number[];
   native?: NativeHandle;
   private bindings?: {
-    world?: NativeWorld;
-    mask: number; geometry: THREE.BufferGeometry; sections?: Uint32Array;
-    positions: GPUBuffer | null; position: THREE.BufferAttribute; pv: number; vertices: number;
-    indices: GPUBuffer | null; index: THREE.BufferAttribute | null; iv?: number; elements?: number; width?: number;
+    world?: NativeWorld; chunked?: boolean;
+    mask: number; content: number; sections?: Uint32Array;
+    positions: GPUBuffer | null; pv?: number; indices: GPUBuffer | null;
     material: THREE.Mesh["material"]; version?: number; history?: object;
     matrix?: THREE.InstancedBufferAttribute; color?: THREE.InstancedBufferAttribute | null;
   };
   private groups?: { material: THREE.Material; version: number; track: object }[];
   rayHighest?: number;
   private surface?: Float32Array;
+  /** The last frame that had the slots. */
   frame = -1;
 
-  constructor(count: number, instanced: boolean, useNative = false) {
-    this.slots = new Int32Array(count);
-    this.slots.fill(CHANGED);
-    if (instanced && !useNative) this.local = new Uint32Array(count * 16);
+  constructor(mesh: THREE.Mesh) {
+    this.mesh = mesh;
   }
+
+  /** Once in a frame, before anyone asks where it is. */
+  look(frame: number) {
+    if (this.seen === frame) return;
+    const { matrixWorld } = this.mesh, { world, moved } = this, known = this.seen >= 0;
+    this.seen = frame;
+    if (known && world.equals(matrixWorld)) {
+      if (moved) this.moved = this.moving = false;
+      return;
+    }
+    this.moving = moved;
+    this.moved = known;
+    this.world = (this.before ?? new THREE.Matrix4()).copy(matrixWorld);
+    this.before = world;
+    this.pose = ++lastPose;
+  }
+
+  /** Where it was in the last frame that had it. */
+  get last() { return this.moved ? this.before! : this.world; }
 
   ensureCapacity(minCount: number, maxCount: number, instanced: boolean, useNative: boolean) {
     if (this.slots.length >= minCount) {
@@ -100,7 +135,8 @@ class Batch {
       }
       return;
     }
-    const grown = Math.max(minCount, Math.min(maxCount, this.slots.length * 2));
+    // The host knows the array of the slots, and copies can come without another one.
+    const grown = !this.slots.length && useNative ? maxCount : Math.max(minCount, Math.min(maxCount, this.slots.length * 2));
     const slots = new Int32Array(grown);
     slots.fill(CHANGED);
     slots.set(this.slots);
@@ -217,29 +253,25 @@ class Batch {
     return same;
   }
 
-  begin(mesh: THREE.Mesh, continuous: boolean, geometry: THREE.BufferGeometry, positions: GPUBuffer | null,
+  begin(continuous: boolean, { revision: content }: GeometryContent, positions: GPUBuffer | null,
       indices: GPUBuffer | null, mask: number, history?: object, sections?: Uint32Array,
-      groups?: ReadonlyMap<THREE.Material,object>) {
+      groups?: ReadonlyMap<THREE.Material,object>, chunked = false) {
+    const { mesh } = this;
     const instances = mesh instanceof THREE.InstancedMesh ? mesh : undefined;
-    const p = geometry.getAttribute("position") as THREE.BufferAttribute;
-    const idx = geometry.index;
     const material = mesh.material;
     const version = Array.isArray(material) ? undefined : material.version;
     const b = this.bindings;
-    // Do not rebuild a dependency list for a moving object. Attribute or
-    // buffer replacement must invalidate even at the same revision.
-    const bound = !!b && !b.world && b.mask === mask && b.geometry === geometry && b.sections === sections &&
-      b.positions === positions && b.position === p && b.pv === p.version && b.vertices === p.count &&
-      b.indices === indices && b.index === idx && b.iv === idx?.version && b.elements === idx?.count &&
-      b.width === idx?.array.BYTES_PER_ELEMENT && b.material === material && b.version === version &&
+    // Do not rebuild a dependency list for a moving object. Another buffer
+    // must invalidate even with the same content.
+    const bound = !!b && !b.world && b.chunked === chunked && b.mask === mask && b.content === content && b.sections === sections &&
+      b.positions === positions && b.indices === indices && b.material === material && b.version === version &&
       b.history === history && b.matrix === instances?.instanceMatrix && b.color === instances?.instanceColor;
     if (!bound) this.bindings = {
-      mask, geometry, sections, positions, position: p, pv: p.version, vertices: p.count,
-      indices, index: idx, iv: idx?.version, elements: idx?.count, width: idx?.array.BYTES_PER_ELEMENT,
-      material, version, history, matrix: instances?.instanceMatrix, color: instances?.instanceColor,
+      chunked, mask, content, sections, positions, indices, material, version, history,
+      matrix: instances?.instanceMatrix, color: instances?.instanceColor,
     };
-    const reuse = this.sameGroups(groups) && continuous && bound && this.world.equals(mesh.matrixWorld);
-    if (!reuse) this.world.copy(mesh.matrixWorld);
+    const reuse = this.sameGroups(groups) && continuous && bound && this.at === this.pose;
+    this.at = this.pose;
     if (!instances) {
       if (!reuse) this.slots[0] = CHANGED;
       return;
@@ -264,9 +296,8 @@ class Batch {
   }
 
   syncNative(
-    mesh: THREE.InstancedMesh,
     continuous: boolean,
-    geometry: THREE.BufferGeometry,
+    { geometry, revision: content }: GeometryContent,
     positions: GPUBuffer,
     indices: GPUBuffer | null,
     mask: number,
@@ -283,22 +314,17 @@ class Batch {
     reshaped = false,
     poses = false
   ): Pick<NativeSyncResult, "dirty" | "placed"> | undefined {
-    const p = geometry.getAttribute("position") as THREE.BufferAttribute;
-    const idx = geometry.index;
-    const material = mesh.material;
+    const mesh = this.mesh as THREE.InstancedMesh, { material } = mesh;
     const version = Array.isArray(material) ? undefined : material.version;
     const b = this.bindings;
-    const meshSame = !!b && b.world === world && b.geometry === geometry && b.positions === positions && b.position === p &&
-      b.pv === pv && b.vertices === p.count && b.indices === indices && b.index === idx &&
-      b.iv === idx?.version && b.elements === idx?.count && b.width === idx?.array.BYTES_PER_ELEMENT;
+    const meshSame = !!b && b.world === world && b.content === content && b.positions === positions && b.pv === pv && b.indices === indices;
     const matSame = !!b && b.world === world && b.material === material && b.version === version;
     // What rays meet, and how it looks.
     const met = meshSame && b!.mask === mask && b!.sections === sections && b!.matrix === mesh.instanceMatrix;
     const bound = met && matSame && b!.history === history && b!.color === mesh.instanceColor;
     if (!bound) {
       this.bindings = {
-        world, mask, geometry, sections, positions, position: p, pv, vertices: p.count,
-        indices, index: idx, iv: idx?.version, elements: idx?.count, width: idx?.array.BYTES_PER_ELEMENT,
+        world, mask, content, sections, positions, pv, indices,
         material, version, history, matrix: mesh.instanceMatrix, color: mesh.instanceColor,
       };
     }
@@ -317,6 +343,7 @@ class Batch {
       handles.add(h);
     }
     if (!h.meshId || !meshSame) {
+      const p = geometry.getAttribute("position"), idx = geometry.index;
       const id = world.upsertMesh(h.meshId, positions, pv, p.count, indices, iv, idx?.count ?? 0, idx?.array.BYTES_PER_ELEMENT ?? 0);
       if (!id) return;
       h.meshId = id;
@@ -335,8 +362,8 @@ class Batch {
       h.layers = layers;
     }
 
-    const worldSame = reuse && this.world.equals(mesh.matrixWorld);
-    if (!worldSame) this.world.copy(mesh.matrixWorld);
+    const worldSame = reuse && this.at === this.pose;
+    this.at = this.pose;
     const elems = mesh.matrixWorld.elements;
     for (let k = 0; k < 16; k++) worldMatF64[k] = elems[k];
 
@@ -411,7 +438,7 @@ class Batch {
 
 export interface NativeSyncResult {
   world: NativeWorld;
-  batch: Batch;
+  batch: MeshRecord;
   dirty: number;
   outU32: Uint32Array;
   outF32: Float32Array;
@@ -432,7 +459,7 @@ export interface NativeSyncResult {
 /** Owned by one hybrid pass. Snapshots from an abandoned gather, an invisible
  * batch or a failed submission must never authorize reusing a native slot. */
 export class InstanceTracker {
-  private batches = new WeakMap<THREE.Mesh, Batch>();
+  private records = new WeakMap<THREE.Mesh, MeshRecord>();
   private readonly nativeHandles = new Set<NativeHandle>();
   private readonly worldMatF64 = new Float64Array(new ArrayBuffer(16 * Float64Array.BYTES_PER_ELEMENT));
   private outCap = 0;
@@ -450,32 +477,33 @@ export class InstanceTracker {
     this.outCap = cap;
   }
 
-  /** Without positions the mesh has no ray instances, and a slot only says that a copy is still what it was. */
-  begin(mesh: THREE.Mesh, frame: number, geometry: THREE.BufferGeometry, positions: GPUBuffer | null,
+  /** The record of a mesh. Have a look at it once in a frame. */
+  of(mesh: THREE.Mesh) {
+    let record = this.records.get(mesh);
+    if (!record) this.records.set(mesh, record = new MeshRecord(mesh));
+    return record;
+  }
+
+  /** Without positions the mesh has no ray instances, and a slot only says that a copy is still what it was. So it is with a
+   * mesh that is `chunked`: the rays meet its triangles in a chunk. */
+  begin(record: MeshRecord, frame: number, content: GeometryContent, positions: GPUBuffer | null,
       indices: GPUBuffer | null, mask: number, history?: object, sections?: Uint32Array,
-      groups?: ReadonlyMap<THREE.Material,object>) {
-    const instances = mesh instanceof THREE.InstancedMesh ? mesh : undefined;
-    if (instances ? !comparable(instances) : mesh.count !== 1) return;
-    const p = geometry.getAttribute("position") as THREE.BufferAttribute;
-    const idx = geometry.index;
-    if (p.usage === THREE.DynamicDrawUsage || idx?.usage === THREE.DynamicDrawUsage) return;
-    let batch = this.batches.get(mesh);
-    if (!batch) {
-      batch = new Batch(mesh.count, !!instances, false);
-      this.batches.set(mesh, batch);
-    } else {
-      batch.ensureCapacity(mesh.count, instances?.instanceMatrix.count ?? 1, !!instances, false);
-    }
-    batch.begin(mesh, this.committed === frame - 1 && batch.frame === frame - 1,
-      geometry, positions, indices, mask, history, sections, groups);
-    batch.frame = frame;
-    return batch;
+      groups?: ReadonlyMap<THREE.Material,object>, chunked = false) {
+    const { mesh } = record, instances = mesh instanceof THREE.InstancedMesh ? mesh : undefined;
+    // What goes on moving comes anew in every frame, whatever else has become of it.
+    if (record.moving && !instances) return;
+    if ((instances ? !comparable(instances) : mesh.count !== 1) || content.dynamic) return;
+    record.ensureCapacity(mesh.count, instances?.instanceMatrix.count ?? 1, !!instances, false);
+    record.begin(this.committed === frame - 1 && record.frame === frame - 1,
+      content, positions, indices, mask, history, sections, groups, chunked);
+    record.frame = frame;
+    return record;
   }
 
   syncNative(
-    mesh: THREE.InstancedMesh,
+    batch: MeshRecord,
     frame: number,
-    geometry: THREE.BufferGeometry,
+    content: GeometryContent,
     positions: GPUBuffer,
     indices: GPUBuffer | null,
     mask: number,
@@ -488,24 +516,14 @@ export class InstanceTracker {
     reshaped = false,
     poses = false
   ): NativeSyncResult | undefined {
-    if (!comparable(mesh) || mesh.morphTexture) return;
-    const p = geometry.getAttribute("position") as THREE.BufferAttribute;
-    const idx = geometry.index;
-    if (p.usage === THREE.DynamicDrawUsage || idx?.usage === THREE.DynamicDrawUsage) return;
-    let batch = this.batches.get(mesh);
-    if (!batch) {
-      // The host knows the array of the slots, and copies can come without another one.
-      batch = new Batch(mesh.instanceMatrix.count, true, true);
-      this.batches.set(mesh, batch);
-    } else {
-      batch.ensureCapacity(mesh.count, mesh.instanceMatrix.count, true, true);
-    }
+    const mesh = batch.mesh as THREE.InstancedMesh;
+    if (!comparable(mesh) || mesh.morphTexture || content.dynamic) return;
+    batch.ensureCapacity(mesh.count, mesh.instanceMatrix.count, true, true);
     this.ensureOut(mesh.count);
     const continuous = this.committed === frame - 1 && batch.frame === frame - 1;
     const synced = batch.syncNative(
-      mesh,
       continuous,
-      geometry,
+      content,
       positions,
       indices,
       mask,
@@ -528,9 +546,8 @@ export class InstanceTracker {
   }
 
   /** Before a mesh is synchronized: where its copies stood in the last frame, as far as the host knows. */
-  poses(mesh: THREE.Mesh, frame: number, out: Float32Array) {
-    const batch = this.batches.get(mesh), h = batch?.native;
-    if (h?.committed && this.nativeHandles.has(h) && this.follows(frame) && batch!.frame === frame - 1) h.world.poses(h.primId, out);
+  poses({ native: h, frame: had }: MeshRecord, frame: number, out: Float32Array) {
+    if (h?.committed && this.nativeHandles.has(h) && this.follows(frame) && had === frame - 1) h.world.poses(h.primId, out);
   }
 
   // The TLAS is authoritative. Only successfully synchronized batches
@@ -580,7 +597,7 @@ export class InstanceTracker {
 
   clear() {
     for (const h of this.nativeHandles) releaseNative(this.nativeHandles, h);
-    this.batches = new WeakMap();
+    this.records = new WeakMap();
     this.committed = -1;
   }
 }

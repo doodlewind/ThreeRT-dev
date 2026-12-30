@@ -6,6 +6,8 @@ import { Fn, batchIndirectIndex, instanceIndex, uniform, vec4 } from "three/tsl"
 import { packNormal, packReceiver, unpackReceiver, zeroReflection } from "../shared/receiver.ts";
 import { Rows } from "../graph/rows.ts";
 import type { NativeWorld } from "../../three-compat.ts";
+import type { OwnShape } from "../scene/batched.ts";
+import { contentOf, type GeometryContent } from "../scene/geometry-content.ts";
 import { regionCapacity, type ViewParams } from "../shared/view.ts";
 
 export const motionRegionWGSL = /* wgsl */ `
@@ -22,11 +24,6 @@ fn frameLimit(pos: vec3f) -> u32 {
 `;
 
 type Bounded = Pick<THREE.BufferGeometry, "boundingSphere"> & { computeBoundingSphere?(): void };
-/** A copy with a shape of its own in the geometry it shares with others (`BatchedObjects`). */
-export interface OwnShape extends Bounded {
-  /** Of what stands in the place of this copy. Another one starts its history over. */
-  revision: number;
-}
 
 // Tight world bounds for rigid motion. Fold nearby parts of a rigid
 // assembly together before using a slot. Unbounded geometry only raises
@@ -132,24 +129,41 @@ class MotionRegions {
   }
 }
 
-type Previous = {
+/** What a history belongs to. */
+type Surface = {
+  material: THREE.Material;
+  materialVersion: number;
+  /** Of its geometry, and of the vertices where a program computes them or a copy has a shape of its own. */
+  content: number;
+  revision: number;
+};
+
+type Previous = Surface & {
+  /** Where a copy was, if it has a place of its own. All others are where their mesh is, and its record knows that. */
   matrix?: THREE.Matrix4;
   moved: boolean;
   nativeWorld?: NativeWorld;
   id: number;
   tint?: THREE.Color;
   colorWeights?: Float32Array;
-  geometry: THREE.BufferGeometry;
-  material: THREE.Material;
-  materialVersion: number;
-  positions: THREE.BufferAttribute;
-  indices: THREE.BufferAttribute | null;
-  position: number;
-  index: number;
 };
 
+/** Whether a history can go on with the surface of this frame. It belongs to that one from now on. A copy with a shape of its
+ * own does not mind what is written for the others. */
+function goesOn(old: Surface, m: THREE.Material, { attributes, revision: whole, dynamic }: GeometryContent, revision: number, own?: OwnShape) {
+  const content = own ? attributes : whole;
+  const same = old.material === m && old.materialVersion === m.version && old.content === content && old.revision === revision && !dynamic;
+  old.material = m;
+  old.materialVersion = m.version;
+  old.content = content;
+  old.revision = revision;
+  return same;
+}
+/** Of nothing yet. */
+const newborn = (material: THREE.Material): Previous => ({ id: 0, moved: false, material, materialVersion: -1, content: -1, revision: -1 });
+
 /** The copies of a batch in arrays, in place of a record for each. */
-type Copies = Omit<Previous, "matrix" | "moved" | "nativeWorld" | "id" | "tint" | "colorWeights"> & {
+type Copies = Surface & {
   /** Where each was in the last frame, as three rows of four. */
   poses: Float32Array;
   ids: Float64Array;
@@ -495,11 +509,11 @@ export class MotionTable {
 
   /** Copies that no ray meets and that their own matrices place in the scene: a crowd, the traffic. Goes through all of
    * them at once, in arrays. `slots` are those of an `InstanceTracker`'s batch. False: the batch has to be added copy by copy. */
-  addCopies(mesh: THREE.InstancedMesh, batch: MotionBatch, slots: Int32Array, count: number, g = mesh.geometry) {
+  addCopies(mesh: THREE.InstancedMesh, batch: MotionBatch, slots: Int32Array, count: number, content = contentOf(mesh.geometry).look()) {
     const { frames } = batch, local = mesh.instanceMatrix.array;
     if (!frames || this.validateColor || batch.copies !== 1 || !(local instanceof Float32Array) ||
         mesh.matrixWorld.elements.some((v, i) => v !== (i % 5 ? 0 : 1))) return false;
-    const m = mesh.material as THREE.Material, p = g.getAttribute("position") as THREE.BufferAttribute, idx = g.index?.version ?? 0;
+    const m = mesh.material as THREE.Material;
     let { flat } = batch;
     if (!flat || flat.ids.length < count) {
       const size = Math.max(count, (flat?.ids.length ?? 0) * 2), poses = new Float32Array(size * 12), ids = new Float64Array(size);
@@ -511,12 +525,9 @@ export class MotionTable {
         batch.instances.length = 0;
         batch.instances.length = length;
       }
-      flat = batch.flat = { material: m, materialVersion: m.version, geometry: g, positions: p, indices: g.index, position: p.version, index: idx, ...flat, poses, ids };
+      flat = batch.flat = { material: m, materialVersion: -1, content: -1, revision: -1, ...flat, poses, ids };
     }
-    const same = flat.geometry === g && flat.material === m && flat.materialVersion === m.version && flat.positions === p &&
-      flat.indices === g.index && flat.position === p.version && flat.index === idx && p.usage !== THREE.DynamicDrawUsage &&
-      g.index?.usage !== THREE.DynamicDrawUsage;
-    Object.assign(flat, { material: m, materialVersion: m.version, geometry: g, positions: p, indices: g.index, position: p.version, index: idx });
+    const same = goesOn(flat, m, content, 0);
     const { poses, ids } = flat, { frame, pose: now, step } = this;
     for (let i = 0; i < count; i++) {
       if (slots[i] >= 0) {
@@ -547,7 +558,7 @@ export class MotionTable {
           step[r + 3] = u * X + v * Y + w * Z + poses[q + r + 3];
         }
         this.moving++;
-        if (!this.bounds.incomplete) this.bounds.moved3x4(g, poses, q, now, 0);
+        if (!this.bounds.incomplete) this.bounds.moved3x4(content.geometry, poses, q, now, 0);
       }
       this.write3x4(batch, i, ids[i], moved ? step : undefined, 0);
       frames[i] = moved ? -frame : frame;
@@ -594,26 +605,17 @@ export class MotionTable {
     return bytes;
   }
 
-  add(mesh: THREE.Mesh, batch: MotionBatch, instance: number, world: THREE.Matrix4, g = mesh.geometry, material?: THREE.Material, positionVersion?: number, own?: OwnShape) {
+  /** `last` is where its mesh was in the last frame. Without it the copy has a place of its own, which stays here until the
+   * next one. `revision` counts the changes of vertices that a program computes. */
+  add(mesh: THREE.Mesh, batch: MotionBatch, instance: number, world: THREE.Matrix4, last?: THREE.Matrix4,
+      content = contentOf(mesh.geometry).look(), material?: THREE.Material, revision = 0, own?: OwnShape) {
     const m = (material ?? mesh.material) as THREE.MeshStandardMaterial;
-    const p = g.getAttribute("position") as THREE.BufferAttribute;
-    const idx = own ? 0 : g.index?.version ?? 0;
-    const revision = own?.revision ?? positionVersion ?? p.version;
     if (batch.flat) this.unpack(batch);
-    let old = batch.instances[instance];
-    const previous = old ? Math.abs(batch.frames ? batch.frames[instance] : batch.frame) : -1;
-    let valid = old && !old.nativeWorld && !batch.recolored && previous === this.frame - 1 && old.geometry === g && old.material === m &&
-      old.materialVersion === m.version && old.positions === p && old.indices === g.index &&
-      old.position === revision && old.index === idx && p.usage !== THREE.DynamicDrawUsage &&
-      g.index?.usage !== THREE.DynamicDrawUsage;
-    if (!old) {
-      old = batch.instances[instance] = { id: 0, matrix: new THREE.Matrix4(), moved: false,
-        material: m, materialVersion: m.version, geometry: g, positions: p, indices: g.index,
-        position: revision, index: idx };
-    } else if (old.nativeWorld) {
-      old.nativeWorld = undefined;
-    }
-    const matrix = old.matrix ??= new THREE.Matrix4();
+    const known = batch.instances[instance], old = known ?? (batch.instances[instance] = newborn(m));
+    const previous = known ? Math.abs(batch.frames ? batch.frames[instance] : batch.frame) : -1;
+    const from = last ?? old.matrix ?? world;
+    let valid = goesOn(old, m, content, own?.revision ?? revision, own) && !old.nativeWorld && !batch.recolored && previous === this.frame - 1;
+    old.nativeWorld = undefined;
     if (this.validateColor && mesh instanceof THREE.InstancedMesh) {
       // A morph texture can update many rows in one upload. Invalidate
       // only the instances whose color weights actually changed.
@@ -645,12 +647,12 @@ export class MotionTable {
       }
     }
     const stopped = old.moved;
-    old.moved = !!valid && !matrix.equals(world);
+    old.moved = valid && from !== world && !from.equals(world);
     if (old.moved) {
       this.moving += batch.copies;
-      if (batch.copies === 1) this.bounds.moved(own ?? g, matrix, world);
+      if (batch.copies === 1) this.bounds.moved(own ?? content.geometry, from, world);
       else this.bounds.incomplete = true;
-      this.transform.copy(world).invert().premultiply(matrix);
+      this.transform.copy(world).invert().premultiply(from);
     } else this.transform.identity();
     // Invalidate the identity across a missing frame or vertex edit. A
     // reused TLAS slot must never inherit another object's history.
@@ -667,14 +669,8 @@ export class MotionTable {
     const stamp = old.moved ? -this.frame : this.frame;
     if (batch.frames) batch.frames[instance] = stamp;
     else batch.frame = stamp;
-    old.material = m;
-    old.materialVersion = m.version;
-    old.geometry = g;
-    old.positions = p;
-    old.indices = g.index;
-    old.position = revision;
-    old.index = idx;
-    matrix.copy(world);
+    if (last) old.matrix = undefined;
+    else (old.matrix ??= new THREE.Matrix4()).copy(world);
   }
 
   /** Fast path consuming precomputed row-major 3×4 world & motion transforms
@@ -690,31 +686,17 @@ export class MotionTable {
     motionOff: number,
     movedHint: boolean,
     colorChanged: boolean,
-    g = mesh.geometry,
+    content: GeometryContent,
     material?: THREE.Material,
     own?: OwnShape
   ) {
     const m = (material ?? mesh.material) as THREE.MeshStandardMaterial;
-    const p = g.getAttribute("position") as THREE.BufferAttribute;
-    const idx = own ? 0 : g.index?.version ?? 0;
-    const revision = own?.revision ?? p.version;
     if (batch.flat) this.unpack(batch);
-    let old = batch.instances[instance];
-    const previous = old ? Math.abs(batch.frames ? batch.frames[instance] : batch.frame) : -1;
-    const valid = old?.nativeWorld === nativeWorld && !batch.recolored && !(this.validateColor && colorChanged) &&
-      previous === this.frame - 1 && old.geometry === g && old.material === m &&
-      old.materialVersion === m.version && old.positions === p && old.indices === g.index &&
-      old.position === revision && old.index === idx && p.usage !== THREE.DynamicDrawUsage &&
-      g.index?.usage !== THREE.DynamicDrawUsage;
-    if (!old) {
-      old = batch.instances[instance] = {
-        id: 0, moved: false, nativeWorld,
-        material: m, materialVersion: m.version, geometry: g, positions: p, indices: g.index,
-        position: revision, index: idx,
-      };
-    } else {
-      old.nativeWorld = nativeWorld;
-    }
+    const known = batch.instances[instance], old = known ?? (batch.instances[instance] = newborn(m));
+    const previous = known ? Math.abs(batch.frames ? batch.frames[instance] : batch.frame) : -1;
+    const valid = goesOn(old, m, content, own?.revision ?? 0, own) && old.nativeWorld === nativeWorld && !batch.recolored &&
+      !(this.validateColor && colorChanged) && previous === this.frame - 1;
+    old.nativeWorld = nativeWorld;
     const stopped = old.moved;
     old.moved = valid && movedHint;
     if (old.moved) {
@@ -727,7 +709,7 @@ export class MotionTable {
           for (let k = 0; k < 4; k++) from[r + k] = a * world3x4[worldOff + k] + b * world3x4[worldOff + 4 + k] + c * world3x4[worldOff + 8 + k];
           from[r + 3] += motion3x4[motionOff + r + 3];
         }
-        this.bounds.moved3x4(own ?? g, from, 0, world3x4, worldOff);
+        this.bounds.moved3x4(own ?? content.geometry, from, 0, world3x4, worldOff);
       }
     }
     if (!valid && previous !== this.frame) {
@@ -745,13 +727,6 @@ export class MotionTable {
     const stamp = old.moved ? -this.frame : this.frame;
     if (batch.frames) batch.frames[instance] = stamp;
     else batch.frame = stamp;
-    old.material = m;
-    old.materialVersion = m.version;
-    old.geometry = g;
-    old.positions = p;
-    old.indices = g.index;
-    old.position = revision;
-    old.index = idx;
   }
 
   private write3x4(batch: MotionBatch, instance: number, id: number, motion3x4: Float32Array | undefined, off: number) {
