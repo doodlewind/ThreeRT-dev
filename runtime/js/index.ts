@@ -4,6 +4,7 @@
 // Dependencies point one way: runtime/js never imports webgpu/js or renderer/.
 // WebGPU builds boot through webgpu/js/index.ts, which calls installRuntime() then installWebGPU().
 import * as events from "./core/events.ts";
+import { fire } from "./core/fire.ts";
 import * as timers from "./core/timers.ts";
 import { console } from "./core/console.ts";
 import * as web from "./core/web.ts";
@@ -57,11 +58,11 @@ class RuntimeImage extends events.EventTarget implements ImageHost {
     this.naturalWidth = width;
     this.naturalHeight = height;
     this.complete = true;
-    this.dispatchEvent(new events.Event("load"));
+    fire(this, new events.Event("load"));
   }
   _failed() {
     this.complete = true;
-    this.dispatchEvent(new events.Event("error"));
+    fire(this, new events.Event("error"));
   }
 }
 events.defineHandlers(RuntimeImage.prototype, ["load", "error"]);
@@ -83,8 +84,8 @@ export function installRuntime() {
   Object.assign(g, session.sessionEvents);
 
   // window is the global object, and an EventTarget whose methods are called without it too
-  const windowTarget: events.EventTarget = g, { addEventListener, removeEventListener, dispatchEvent, _eventParent } = events.EventTarget.prototype;
-  for (const [name, method] of Object.entries({ addEventListener, removeEventListener, dispatchEvent, _eventParent })) g[name] = (method as Function).bind(g);
+  const windowTarget: events.EventTarget = g, { addEventListener, removeEventListener, dispatchEvent, _fire, _eventParent } = events.EventTarget.prototype;
+  for (const [name, method] of Object.entries({ addEventListener, removeEventListener, dispatchEvent, _fire, _eventParent })) g[name] = (method as Function).bind(g);
   session.installSession(windowTarget);
   events.defineHandlers(g, [...events.HANDLER_TYPES, "beforeunload", "unload", "pagehide", "pageshow", "message", "messageerror", "online", "offline", "popstate", "hashchange", "storage", "unhandledrejection"]);
 

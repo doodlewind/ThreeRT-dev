@@ -11,7 +11,7 @@ const bundle = buildSync({
 
 /** A page whose renderer made no canvas: it draws on the window's, which is no node of the document. */
 function page(body = "") {
-  const host: any = { atob, btoa, __native: { sys: { now: () => performance.now() } }, performance, innerWidth: 300, innerHeight: 200, addEventListener() {}, dispatchEvent: () => true, navigator: {}, location: { href: "https://example.test/" } };
+  const host: any = { atob, btoa, __native: { sys: { now: () => performance.now() } }, performance, innerWidth: 300, innerHeight: 200, addEventListener() {}, dispatchEvent: () => true, _fire: () => true, navigator: {}, location: { href: "https://example.test/" } };
   runInNewContext(bundle + ";Object.assign(globalThis,api);globalThis.__threertGpuCanvas=Object.defineProperties(new api.EventTarget(),Object.getOwnPropertyDescriptors({_ctx:{},get ownerDocument(){return globalThis.document},getBoundingClientRect:()=>({left:0,top:0,width:300,height:200})}));", host);
   const messages: any[] = [], dom = host.installDocument(`<html><body>${body}</body></html>`, { post: (m: any) => messages.push(m), surfaces: { contextFactories: new Map() } });
   return { dom, doc: dom.doc, canvas: host.__threertGpuCanvas, messages };

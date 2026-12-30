@@ -13,7 +13,11 @@ const html=`<html><body>
 
 // Linkedom dispatches its own Event class; on a device dom.ts routes every
 // node through the runtime's EventTarget instead. Its fields are getters.
-const DomEvent:any=(new DOMParser().parseFromString('<html></html>','text/html') as any).defaultView.Event;
+const sample:any=new DOMParser().parseFromString('<html></html>','text/html');
+const DomEvent:any=sample.defaultView.Event;
+let nodes=sample;
+while(!Object.hasOwn(nodes,'dispatchEvent'))nodes=Object.getPrototypeOf(nodes);
+nodes._fire=nodes.dispatchEvent;
 const own=(e:any,init:any)=>{for(const k in init)if(!(k in DomEvent.prototype))e[k]=init[k];};
 class Mouse extends DomEvent {
   constructor(type:string,init:any={}){super(type,init);own(this,{button:0,buttons:0,clientX:0,clientY:0,...init});}
@@ -103,14 +107,14 @@ test('without a DOM the touchpad and keys reach the window and never throw',()=>
   const minimal=Object.assign(target,{createElement:(tag:string)=>{if(tag!=='canvas')throw Error('no DOM');return {};}});
   const seen:string[]=[];
   const win=new EventTarget();
-  const saved={dispatchEvent:g.dispatchEvent,addEventListener:g.addEventListener};
+  const saved={_fire:g._fire,addEventListener:g.addEventListener};
   Object.assign(g,{
     document:minimal,innerWidth:960,innerHeight:540,
     MouseEvent:Event,PointerEvent:Event,WheelEvent:Event,KeyboardEvent:class extends Event{constructor(t:string,i:any={}){super(t,i);Object.assign(this,{key:i.key,code:i.code});}},
     __boot:{companion:true,game:{slug:'showcase'}},
     __androidPost:()=>{},
     __domBridge:undefined,
-    dispatchEvent:(e:Event)=>win.dispatchEvent(e),
+    _fire:(e:Event)=>win.dispatchEvent(e),
   });
   for(const t of ['pointermove','pointerdown','pointerup','click','wheel','keydown','keyup'])
     win.addEventListener(t,(e:any)=>seen.push(e.type+(e.key?':'+e.key:'')));

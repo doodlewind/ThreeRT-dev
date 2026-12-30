@@ -3,6 +3,8 @@
 // deferred ones and the modules, which the build has joined into one. The
 // parser is through before the first of them runs, so a script can already
 // see the elements below it.
+import { fire } from "../js/core/fire.ts";
+
 export interface ScriptHost {
   /** Runs a classic script. What it declares is there for the scripts after it. */
   evaluate(source: string, url: string): void;
@@ -30,7 +32,7 @@ export async function runScripts(doc: any, host: ScriptHost) {
       source = from && host.read(from);
       if (source === undefined) {
         console.error(`The page's script ${src} is not in the package`);
-        script.dispatchEvent(new Event("error"));
+        fire(script, new Event("error"));
         return;
       }
       url = from!.href;
@@ -39,7 +41,7 @@ export async function runScripts(doc: any, host: ScriptHost) {
     // (One that fails does not stop the next.)
     try { host.evaluate(source, url); } catch (e) { reportError(e); }
     doc.currentScript = null;
-    if (src !== null) script.dispatchEvent(new Event("load"));
+    if (src !== null) fire(script, new Event("load"));
   }
   const scripts: Element[] = Array.from(doc.querySelectorAll("script"));
   const of = (wanted: string) => scripts.filter(script => kind(script) === wanted);
@@ -47,7 +49,7 @@ export async function runScripts(doc: any, host: ScriptHost) {
   doc.readyState = "loading";
   of("classic").forEach(run);
   doc.readyState = "interactive";
-  doc.dispatchEvent(new Event("readystatechange"));
+  fire(doc, new Event("readystatechange"));
   of("deferred").forEach(run);
   if (of("module").length) await host.modules();
 }

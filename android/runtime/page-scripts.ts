@@ -1,4 +1,5 @@
 import type { GuideSpec, QualityLadderSpec, PageFile } from '../catalog/manifest.ts';
+import { fire } from '../../runtime/js/core/fire.ts';
 
 // Keep the page's localized actions and key handlers. A changed layout is
 // left intact to avoid showing labels for the wrong row.
@@ -70,11 +71,11 @@ export function installPageScripts(doc: Document, base: string, files: Files | u
       // Native transports verify all declared digests before delivering bytes.
       const sources = await Promise.all(order.map(verifiedRead));
       construct(sources.join('\n;\n')).call(globalThis);
-      for (const tag of tags) tag.dispatchEvent(new Event('load'));
+      for (const tag of tags) fire(tag, new Event('load'));
     }
     run().catch(error => {
       fail(error);
-      for (const tag of tags) tag.dispatchEvent(new Event('error'));
+      for (const tag of tags) fire(tag, new Event('error'));
     });
   });
   observe.observe(doc.head, { childList: true });

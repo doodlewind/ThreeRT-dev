@@ -915,7 +915,7 @@ mod tests {
             globalThis.URL = class URL {};
             globalThis.EventTarget = class {
                 addEventListener(name, fn){this[name] = fn;}
-                dispatchEvent(e){this[e.type](e);}
+                _fire(e){this[e.type](e);}
             };
             globalThis.MessageEvent = globalThis.ErrorEvent = class {
                 constructor(type, info){this.type=type; Object.assign(this, info);}

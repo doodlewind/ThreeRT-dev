@@ -1,5 +1,7 @@
 // Translate the two platform input sources (SurfaceView and inert CSS HUD)
 // into a single set of DOM pointer, touch and compatibility mouse events.
+import { fire } from '../js/core/fire.ts';
+
 export type Contact = {
   phase:'down'|'move'|'up'|'cancel'; x:number; y:number;
   id?:number; target?:number; mx?:number; my?:number;
@@ -54,7 +56,7 @@ export function installTouch(host:any, hit:(e:Contact)=>any, captures:Map<number
     const b=current.getBoundingClientRect?.();
     const dispatch=(ev:any)=>{
       if(b){ev.offsetX=x-b.left;ev.offsetY=y-b.top;}
-      return current.dispatchEvent(ev);
+      return fire(current,ev);
     };
     if(!dispatch(new host.PointerEvent('pointer'+phase,p))&&down)finger.mouse=false;
     const all=Array.from(fingers.values(),f=>f.touch);
@@ -63,7 +65,7 @@ export function installTouch(host:any, hit:(e:Contact)=>any, captures:Map<number
       bubbles:true,cancelable:true,composed:true,view:host,touches:list(all),changedTouches:list([contact]),
       targetTouches:list(all.filter(pt=>pt.target===target))
     });
-    if(!target.dispatchEvent(touch))finger.mouse=false;
+    if(!fire(target,touch))finger.mouse=false;
     if(finger.primary&&finger.mouse&&phase!=='cancel'){
       dispatch(new host.MouseEvent('mouse'+phase,{...p,button:0}));
       if(phase==='up'&&!finger.dragged&&!current.disabled&&dispatch(new host.MouseEvent('click',p)))clicked(current);
@@ -72,7 +74,7 @@ export function installTouch(host:any, hit:(e:Contact)=>any, captures:Map<number
       const owner=captures.get(id);
       if(owner){
         captures.delete(id);
-        owner.dispatchEvent(new host.PointerEvent('lostpointercapture',{...p,cancelable:false}));
+        fire(owner,new host.PointerEvent('lostpointercapture',{...p,cancelable:false}));
       }
     }
   }

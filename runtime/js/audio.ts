@@ -4,6 +4,7 @@
 // native node's life to its JavaScript object. The rules of the specification are checked natively, where a broken
 // one comes back as "Name - message" and is thrown here as the exception of that name.
 import { Event, EventTarget, DOMExceptionImpl as DOMException, defineHandlers } from "./core/events.ts";
+import { fire } from "./core/fire.ts";
 import { installThreeRTCapabilities } from "./core/capabilities.ts";
 
 const g = globalThis as any;
@@ -220,7 +221,7 @@ defineHandlers(AudioScheduledSourceNode.prototype, ["ended"]);
 function ended(id: number) {
   const node = playing.get(id);
   playing.delete(id);
-  node?.dispatchEvent(new Event("ended"));
+  if (node) fire(node, new Event("ended"));
 }
 
 export class ConstantSourceNode extends AudioScheduledSourceNode {
@@ -634,7 +635,7 @@ export class AudioContext extends EventTarget {
   /** @internal */ _setState(s: AudioState) {
     if (this._state === s) return;
     this._state = s;
-    setTimeout(() => this.dispatchEvent(new Event("statechange")), 0);
+    setTimeout(() => fire(this, new Event("statechange")), 0);
   }
   createAnalyser() { return new AnalyserNode(this); }
   createBiquadFilter() { return new BiquadFilterNode(this); }

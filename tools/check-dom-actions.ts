@@ -94,10 +94,10 @@ const taps: Scene[] = [
 
 // (The browser tells the end of a dialog as `close` and `toggle` in either order.)
 const TYPES = ["keydown", "keyup", "click", "submit", "reset", "change", "input", "toggle", "beforetoggle", "cancel", "close"], FOCUS = ["focus", "blur"];
-/** Runs in both pages: writes down the events of every element that has an id, `!` where one cannot be prevented and `^` where it bubbles. */
+/** Runs in both pages: writes down the events of every element that has an id, `!` where one cannot be prevented, `^` where it bubbles and `?` where it is a script's. */
 const listen = (types: string[]) => `globalThis.heard = []; globalThis.say = (what) => { heard.push(String(what)); }; globalThis.$ = (id) => document.getElementById(id);
   for (const el of document.querySelectorAll("[id]")) for (const type of ${JSON.stringify(types)}) el.addEventListener(type, (e) => { if (e.target === el) say(el.id + ":" + e.type +
-    (e.submitter ? "/" + e.submitter.id : "") + (e.newState ? "/" + e.oldState + ">" + e.newState : "") + (e.cancelable ? "" : "!") + (e.bubbles ? "^" : "")); });`;
+    (e.submitter ? "/" + e.submitter.id : "") + (e.newState ? "/" + e.oldState + ">" + e.newState : "") + (e.cancelable ? "" : "!") + (e.bubbles ? "^" : "") + (e.isTrusted ? "" : "?")); });`;
 const ids = (list: string) => `Array.from(document.querySelectorAll(${JSON.stringify(list)}), (el) => el.id).join()`;
 const shown = `${ids("[open]")}, ${ids(":modal")}`, active = "document.activeElement.id || document.activeElement.nodeName";
 
@@ -134,7 +134,7 @@ async function run(scene: Scene) {
     await rest();
     try { await act(page.view, local, page.turn, step); } catch (e) { wrong.push(`${name}: ${step}\n    ours: ${(e as Error).message.split("\n")[0]}`); break; }
     for (let i = 0; i < 3; i++) await page.turn();
-    const is = `[heard.splice(0).join(" ").replace(/(\\w+:toggle\\S+) (\\w+:close!)/g, "$2 $1"), ${state}]`, should: any = await there(is), ours: any = Array.from(local(is) as any), view: any = await page.view.evaluate(`[${state}]`);
+    const is = `[heard.splice(0).join(" ").replace(/(\\w+:toggle\\S+) (\\w+:close!\\??)/g, "$2 $1"), ${state}]`, should: any = await there(is), ours: any = Array.from(local(is) as any), view: any = await page.view.evaluate(`[${state}]`);
     const same = JSON.stringify(ours) === JSON.stringify(should) && JSON.stringify(view) === JSON.stringify(should.slice(1));
     if (show || !same) say(`${JSON.stringify(should)}${same ? "" : `\n    ours ${JSON.stringify(ours)}\n    view ${JSON.stringify(view)}`}`);
     function say(what: string) { (same ? console.log : (line: string) => wrong.push(line))(`${name}: ${step.trim().slice(0, 90)}\n    ${what}`); }

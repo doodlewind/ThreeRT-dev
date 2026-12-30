@@ -17,7 +17,7 @@ function open(body: string) {
     start: async () => { await Promise.resolve(); return sys.hudFlush(time += 100, true); },
     told: () => { while (g.__rt.timers(0)); return heard.splice(0); },
     click: (id: string) => sys.hudEvent({ type: "pointer", event: "click", ...node(id), init: {} }),
-    key(key: string, init = {}) { for (const event of ["keydown", "keyup"]) sys.hudEvent({ type: "key", event, target: 0, node: 0, init: { key, code: key, ...init } }); },
+    key(key: string, init = {}) { for (const event of ["keydown", "keyup"]) sys.hudEvent({ type: "key", event, trusted: true, target: 0, node: 0, init: { key, code: key, ...init } }); },
     form: (id: string, event: string, value: string) => sys.hudEvent({ type: "form", event, ...node(id), value }),
   };
 }
@@ -158,7 +158,7 @@ test("a tap on a phone does what a click does, and one in a dialog is not beside
   assert.equal(g.document.elementFromPoint(900, 500), doc.getElementById("d"), "nothing under a modal dialog is hit");
   doc.getElementById("d").close();
   doc.getElementById("go").focus();
-  const enter = () => g.__domBridge.keyed({ type: "keydown", key: "Enter" }), id = Number(doc.getElementById("go").getAttribute("data-trt-id"));
+  const enter = () => g.__domBridge.keyed({ type: "keydown", key: "Enter", isTrusted: true }), id = Number(doc.getElementById("go").getAttribute("data-trt-id"));
   enter();
   receive({ type: "layout", boxes: [[id, 0, 0, 0, 0]], covered: [] });
   enter();

@@ -14,7 +14,7 @@ function canvas(c2d:Record<string,unknown>) {
   const events=new EventTarget();
   const guest:any={Event,UIEvent,EventTarget,Blob,performance,atob,btoa,navigator:{},location:{href:'https://example.test/'},
     innerWidth:960,innerHeight:540,addEventListener:events.addEventListener.bind(events),
-    dispatchEvent:events.dispatchEvent.bind(events),__androidPost:()=>{},
+    dispatchEvent:events.dispatchEvent.bind(events),_fire:events._fire.bind(events),__androidPost:()=>{},
     fetch:(url:string)=>{assert.match(url,/^data:image\//);return fetch(url);},
     __native:{c2d:{_writeFile:true,create:()=>71,release:()=>{},...c2d}}};
   runInNewContext(bundle('../../runtime/js/canvas2d.ts'),guest);

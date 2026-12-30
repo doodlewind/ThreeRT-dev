@@ -1,6 +1,7 @@
 // What a click and a key do when no listener prevents it, as the HTML standard has it: links, forms, details and dialogs.
 // The page alone decides it. The view does none of this by itself, and shows what the page has open (hud.ts).
 import type { Controls } from "./controls.ts";
+import { fire } from "../js/core/fire.ts";
 
 const ACTING = "a[href],button,input,select,textarea,label,summary";
 const BUTTON = /^(?:submit|image|reset|button)$/;
@@ -59,7 +60,7 @@ export function installActions(doc: any, classes: Map<string, { prototype: any }
     clearTimeout(last?.timer);
     telling.set(el, { from, timer: setTimeout(() => {
       telling.delete(el);
-      el.dispatchEvent(new ToggleEvent("toggle", { oldState: from, newState: el.open ? "open" : "closed" }));
+      fire(el, new ToggleEvent("toggle", { oldState: from, newState: el.open ? "open" : "closed" }));
     }, 0) });
   }
 
@@ -103,7 +104,7 @@ export function installActions(doc: any, classes: Map<string, { prototype: any }
       throw refused(call, modal ? "The dialog is already open as non-modal, and therefore cannot be opened as modal." : "The dialog is already open as modal, and therefore cannot be opened as non-modal.");
     }
     if (modal && !dialog.isConnected) throw refused(call, "The element is not in a Document.");
-    if (!dialog.dispatchEvent(new ToggleEvent("beforetoggle", { cancelable: true, oldState: "closed", newState: "open" }))) return;
+    if (!fire(dialog, new ToggleEvent("beforetoggle", { cancelable: true, oldState: "closed", newState: "open" }))) return;
     if (dialog.open || modal && !dialog.isConnected) return;
     toggled(dialog, false);
     dialog.open = true;
@@ -114,7 +115,7 @@ export function installActions(doc: any, classes: Map<string, { prototype: any }
   }
   function close(dialog: any, value?: unknown) {
     if (!dialog.open) return;
-    dialog.dispatchEvent(new ToggleEvent("beforetoggle", { oldState: "open", newState: "closed" }));
+    fire(dialog, new ToggleEvent("beforetoggle", { oldState: "open", newState: "closed" }));
     if (!dialog.open) return;
     const modal = modals().includes(dialog), before = returns.get(dialog);
     dialog.open = false;
@@ -124,13 +125,13 @@ export function installActions(doc: any, classes: Map<string, { prototype: any }
     const inside = () => within(dialog, focused());
     if (!before) { if (inside()) focused().blur(); }
     else if (modal || inside()) before.focus();
-    setTimeout(() => dialog.dispatchEvent(new Event("close")), 0);
+    setTimeout(() => fire(dialog, new Event("close")), 0);
     toggled(dialog, true);
     // (What was focused before may not take it any more.)
     setTimeout(() => { if (!dialog.open && inside()) focused().blur(); }, 0);
   }
   function ask(dialog: any, value?: unknown) {
-    if (dialog.open && dialog.dispatchEvent(new Event("cancel", { cancelable: true }))) close(dialog, value);
+    if (dialog.open && fire(dialog, new Event("cancel", { cancelable: true }))) close(dialog, value);
   }
   Object.defineProperties(classes.get("HTMLDialogElement")!.prototype, Object.fromEntries(Object.entries({
     show: { value(this: any) { show(this, "show"); } },
@@ -156,19 +157,21 @@ export function installActions(doc: any, classes: Map<string, { prototype: any }
       }
     },
     keyed(e) {
+      // As in browsers: only a person's key does something. One from a script is an event and nothing more.
+      if (!e.isTrusted) return;
       // (A listener may have moved the focus. What the key does is done where it is now.)
       const at = focused(), el = at && gone(at) ? null : at, done = e.defaultPrevented || e.isComposing || e.keyCode === 229;
       if (e.type === "keyup") {
         if (e.key !== " ") return;
         const was = held;
         held = undefined;
-        if (was === el && !done) el?.click();
+        if (was === el && !done) el?._click();
       } else if (done) return;
       else if (e.key === "Escape") { const top = modals().at(-1); if (top) ask(top); }
       else if (e.key === " ") { if (pressed(el, " ")) held = el; }
       else if (!e.ctrlKey && !e.altKey && !e.metaKey) {
         const what = pressed(el, e.key);
-        if (what === "click") el.click();
+        if (what === "click") el._click();
         else if (what) controls.enter(el);
       }
     },

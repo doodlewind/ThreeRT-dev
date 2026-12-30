@@ -54,3 +54,37 @@ test("each tree tells of the focus what is its own", () => {
     ["h,c", "true,false,true seen", "focusout o h,focusin h o"],
     ["body,none", "false,false,false", "focusout h none"]]);
 });
+
+// (Chromium's answers. What a person does and what the page is told are trusted, whatever set it off; a script's own events and clicks are not.)
+test("only what a script sends itself is not trusted", () => {
+  const { run, doc, g, sys } = page(`<!doctype html><html><body><button id=b>b</button><input type=checkbox id=c><form id=f><input id=i><button id=s>s</button></form>
+    <dialog id=d>d</dialog><details id=e><summary id=u>u</summary></details></body></html>`);
+  run(`globalThis.said = []; globalThis.$ = (id) => document.getElementById(id); for (const at of [...document.querySelectorAll('[id]'), window])
+    for (const type of ['click', 'keydown', 'pointerdown', 'mousedown', 'focus', 'input', 'change', 'submit', 'reset', 'close', 'toggle', 'resize', 'popstate', 'abort'])
+      at.addEventListener(type, (e) => { if (e.target === at) said.push([at.id ?? 'window', type, e.isTrusted].join(' ')); if (type === 'submit') e.preventDefault(); });`);
+  const told = () => { while (g.__rt.timers(0)); return Array.from(run("said.splice(0)")); };
+  const hud = (event: object, id = "") => sys.hudEvent({ target: 0, node: id ? Number(doc.getElementById(id).getAttribute("data-trt-u")) : 0, ...event });
+  const key = (name: string, trusted = true) => { for (const event of ["keydown", "keyup"]) hud({ type: "key", event, trusted, init: { key: name, code: name } }); };
+  sys.hudFlush(0, true);
+
+  hud({ type: "pointer", event: "pointerdown", trusted: true, init: { pointerType: "mouse" } }, "b");
+  hud({ type: "pointer", event: "click", trusted: true, init: {} }, "b");
+  hud({ type: "pointer", event: "click", trusted: false, init: {} }, "b");
+  assert.deepEqual(told(), ["b pointerdown true", "b mousedown true", "b click true", "b click false"]);
+  run("$('b').click(); $('b').dispatchEvent(new MouseEvent('click', { isTrusted: true })); $('c').click(); $('s').click()");
+  assert.deepEqual(told(), ["b click false", "b click false", "c click false", "c input true", "c change true", "s click false", "f submit true"]);
+  run("$('b').focus()"); key("Enter"); run("$('i').focus()"); key("Enter"); run("$('u').focus()"); key("Enter");
+  assert.deepEqual(told(), ["b focus true", "b keydown true", "b click true", "i focus true", "i keydown true", "s click true", "f submit true", "u focus true", "u keydown true", "u click true", "e toggle true"]);
+  run("$('b').focus()"); key("Enter", false); key(" ", false);
+  assert.deepEqual(told(), ["b focus true", "b keydown false", "b keydown false"], "a key that a script sent does nothing");
+  run("$('f').requestSubmit(); $('f').reset(); $('d').show(); $('d').close(); history.pushState(1, ''); history.back(); new AbortController().abort()");
+  assert.deepEqual(told(), ["f submit true", "f reset true", "d focus true", "b focus true", "d close true", "d toggle true", "window popstate true"]);
+});
+
+test("an event that a script sends again is its own, and one on its way cannot be sent", () => {
+  const { run } = page("<!doctype html><html><body><p id=a>a</p></body></html>");
+  assert.equal(run(`{ let kept; const said = [], a = document.getElementById('a'), signal = new AbortController(); signal.signal.onabort = (e) => { kept = e; said.push(e.isTrusted); }; signal.abort();
+    a.addEventListener('abort', (e) => { said.push(e.isTrusted); try { document.body.dispatchEvent(e); } catch (x) { said.push(x.name, e.target === a, e.composedPath().length); } });
+    said.push(kept.isTrusted); a.dispatchEvent(kept); said.push(kept.isTrusted); try { (() => { 'use strict'; kept.isTrusted = true; })(); } catch (x) { said.push(x.name); } said.join(); }`),
+    "true,true,false,InvalidStateError,true,5,false,TypeError");
+});

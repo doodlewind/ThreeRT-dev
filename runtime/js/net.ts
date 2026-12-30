@@ -5,6 +5,7 @@
 // `setHandler(fn)`: `fn(kind, id, ...)`. Bodies and binary messages arrive as ArrayBuffers and are
 // decoded natively (`utf8Decode`), so no byte-by-byte JavaScript runs on network data.
 import { Event, EventTarget, MessageEvent, CloseEvent, DOMExceptionImpl as DOMException, defineHandlers } from "./core/events.ts";
+import { fire } from "./core/fire.ts";
 import { URL, URLSearchParams, AbortSignal, base64ToBytes } from "./core/web.ts";
 import { cloneable } from "./core/clone.ts";
 import { location } from "./core/session.ts";
@@ -897,17 +898,17 @@ function onSocketEvent(kind: number, id: number, a: any, b: any, c: any, d: any)
       ws._state = 1;
       ws._protocol = a;
       ws._extensions = b;
-      ws.dispatchEvent(new Event("open"));
+      fire(ws, new Event("open"));
       break;
     case WS_TEXT:
       if (ws._state !== 1) return;
-      ws.dispatchEvent(new MessageEvent("message", { data: a, origin: ws._origin }));
+      fire(ws, new MessageEvent("message", { data: a, origin: ws._origin }));
       break;
     case WS_BINARY: {
       if (ws._state !== 1) return;
       let data: any = a;
       if (ws._binaryType === "blob") { data = new Blob([]); data[BYTES] = new Uint8Array(a); }
-      ws.dispatchEvent(new MessageEvent("message", { data, origin: ws._origin }));
+      fire(ws, new MessageEvent("message", { data, origin: ws._origin }));
       break;
     }
     case WS_CLOSE: {
@@ -915,8 +916,8 @@ function onSocketEvent(kind: number, id: number, a: any, b: any, c: any, d: any)
       let [code, reason, clean, error] = [a as number, b as string, c as boolean, d as boolean];
       if (ws._failed) { code = 1006; reason = ""; clean = false; error = true; }
       ws._state = 3;
-      if (error) ws.dispatchEvent(new Event("error"));
-      ws.dispatchEvent(new CloseEvent("close", { code, reason, wasClean: clean }));
+      if (error) fire(ws, new Event("error"));
+      fire(ws, new CloseEvent("close", { code, reason, wasClean: clean }));
       break;
     }
   }

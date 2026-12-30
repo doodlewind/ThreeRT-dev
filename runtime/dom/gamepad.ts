@@ -1,5 +1,6 @@
 // The Gamepad API over what a host reads from its controllers.
 // Android and the phones have one logical pad (Pad.java), a computer one for each controller.
+import { fire } from "../js/core/fire.ts";
 
 /** The buttons of the standard layout, by their place in it. */
 export const PAD_BUTTONS = [
@@ -159,7 +160,7 @@ export function installGamepads(host: GamepadHost, used: () => void) {
       if (!before) return;
       pads[index] = undefined;
       before.pad.reset();
-      dispatchEvent(new g.GamepadEvent("gamepaddisconnected", { gamepad: before.pad.sample(0, false) }));
+      fire(g, new g.GamepadEvent("gamepaddisconnected", { gamepad: before.pad.sample(0, false) }));
       return;
     }
     const motor = vibrates ? new Actuator((...effect) => host.rumble?.(index, ...effect)) : undefined;
@@ -175,6 +176,6 @@ export function installGamepads(host: GamepadHost, used: () => void) {
     });
     pad.input({ type: "axis", lx, ly, rx, ry, lt: values[6], rt: values[7] });
     if (pressed) used();
-    if (!before) dispatchEvent(new g.GamepadEvent("gamepadconnected", { gamepad: pad.sample() }));
+    if (!before) fire(g, new g.GamepadEvent("gamepadconnected", { gamepad: pad.sample() }));
   };
 }

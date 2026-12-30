@@ -8,6 +8,7 @@
 
 import { installRuntime, installThreeRTCapabilities } from "../../runtime/js/index.ts";
 import { Event, EventTarget } from "../../runtime/js/core/events.ts";
+import { fire } from "../../runtime/js/core/fire.ts";
 import { viewport } from "../../runtime/js/core/window.ts";
 
 interface NativePathBridge {
@@ -155,7 +156,7 @@ g.__pathInput = (kind: string, payload: Record<string, any>) => {
     viewport.width = payload.width ?? viewport.width;
     viewport.height = payload.height ?? viewport.height;
     viewport.dpr = payload.dpr ?? viewport.dpr;
-    g.dispatchEvent(new Event("resize"));
+    fire(g, new Event("resize"));
     return;
   }
   if (kind === "pointerdown" || kind === "pointermove" || kind === "pointerup") {
@@ -182,13 +183,13 @@ g.__pathInput = (kind: string, payload: Record<string, any>) => {
       altKey: Boolean(payload.altKey),
       metaKey: Boolean(payload.metaKey),
     };
-    windowCanvas.dispatchEvent(new P(kind, init));
-    g.document.dispatchEvent(new P(kind, init));
+    fire(windowCanvas, new P(kind, init));
+    fire(g.document, new P(kind, init));
     const mouseType = kind === "pointerdown" ? "mousedown" : kind === "pointermove" ? "mousemove" : "mouseup";
-    windowCanvas.dispatchEvent(new M(mouseType, init));
-    g.document.dispatchEvent(new M(mouseType, init));
+    fire(windowCanvas, new M(mouseType, init));
+    fire(g.document, new M(mouseType, init));
     if (kind === "pointerdown" && payload.button === 2) {
-      windowCanvas.dispatchEvent(new M("contextmenu", init));
+      fire(windowCanvas, new M("contextmenu", init));
     }
     return;
   }
@@ -203,7 +204,7 @@ g.__pathInput = (kind: string, payload: Record<string, any>) => {
       deltaY: payload.dy ?? 0,
       deltaMode: payload.mode ?? 0,
     };
-    windowCanvas.dispatchEvent(new W("wheel", init));
+    fire(windowCanvas, new W("wheel", init));
     return;
   }
   if (kind === "keydown" || kind === "keyup") {
@@ -218,8 +219,8 @@ g.__pathInput = (kind: string, payload: Record<string, any>) => {
       altKey: Boolean(payload.altKey),
       metaKey: Boolean(payload.metaKey),
     };
-    g.dispatchEvent(new K(kind, init));
-    g.document.dispatchEvent(new K(kind, init));
+    fire(g, new K(kind, init));
+    fire(g.document, new K(kind, init));
   }
 };
 

@@ -1,6 +1,7 @@
 // Web platform utilities JavaScriptCore does not include: URL, URLSearchParams, TextEncoder/Decoder,
 // atob/btoa, crypto, AbortController.
-import { Event, EventTarget, DOMExceptionImpl } from "./events.ts";
+import { defineHandlers, Event, EventTarget, DOMExceptionImpl } from "./events.ts";
+import { fire } from "./fire.ts";
 
 // ---------------------------------------------------------------- URLSearchParams
 const enc = (s: string) => encodeURIComponent(s).replace(/%20/g, "+").replace(/[!'()~]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
@@ -311,11 +312,11 @@ export const crypto = {
 export class AbortSignal extends EventTarget {
   aborted = false;
   reason: any = undefined;
-  onabort: ((e: Event) => void) | null = null;
   static abort(reason?: any) { const c = new AbortController(); c.abort(reason); return c.signal; }
   static timeout(ms: number) { const c = new AbortController(); (globalThis as any).setTimeout(() => c.abort(new DOMExceptionImpl("signal timed out", "TimeoutError")), ms); return c.signal; }
   throwIfAborted() { if (this.aborted) throw this.reason; }
 }
+defineHandlers(AbortSignal.prototype, ["abort"]);
 export class AbortController {
   readonly signal = new AbortSignal();
   abort(reason?: any) {
@@ -323,8 +324,6 @@ export class AbortController {
     if (s.aborted) return;
     s.aborted = true;
     s.reason = reason ?? new DOMExceptionImpl("signal is aborted without reason", "AbortError");
-    const e = new Event("abort");
-    s.onabort?.(e);
-    s.dispatchEvent(e);
+    fire(s, new Event("abort"));
   }
 }

@@ -3,6 +3,7 @@
 // browser. So what has changed goes there in one message with the question, and the script waits for the answer.
 // (runtime/dom/measure.ts is the other side.)
 import { BODY } from "./changes.ts";
+import { fire } from "../js/core/fire.ts";
 import type { Found, Played } from "./animations.ts";
 
 /** `[what, element, ...]`. An element goes by its number there. The body is -1 and the document's own element -2. */
@@ -276,7 +277,7 @@ export function installLayout(doc: Document, g: any, page: Page) {
   function tellScrolled() {
     for (const { type, node } of scrolled.values()) {
       const to = node ? find(node) : doc;
-      to?.dispatchEvent(new Event(type, { bubbles: to === doc }));
+      if (to) fire(to, new Event(type, { bubbles: to === doc }));
     }
     scrolled.clear();
   }

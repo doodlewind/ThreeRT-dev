@@ -4,6 +4,8 @@
 // into the DOM events a desktop page already handles: mouse-type pointer,
 // mouse, wheel and keyboard events. It reports what the menu shows: console
 // lines and pointer lock. A page needs no change. Nothing here runs per frame.
+import { fire } from '../../runtime/js/core/fire.ts';
+
 const g = globalThis as any;
 const post = (m: object) => g.__androidPost(JSON.stringify({ type: 'companion', ...m }));
 
@@ -113,7 +115,7 @@ function key(code: string, down: boolean) {
   const mods = modifiers();
   const init = { key: keyOf(code, mods.shiftKey), code, bubbles: true, cancelable: true, composed: true, view: g, ...mods };
   const event = new g.KeyboardEvent(down ? 'keydown' : 'keyup', init);
-  target.dispatchEvent(event);
+  fire(target, event);
   bridge()?.keyed(event);
 }
 
@@ -137,7 +139,7 @@ function targetAt(x: number, y: number) {
   return b?.pick(x, y) ?? doc.querySelector?.('canvas') ?? doc.body ?? g;
 }
 
-function fire(target: any, type: string, x: number, y: number, extra: Record<string, unknown>) {
+function point(target: any, type: string, x: number, y: number, extra: Record<string, unknown>) {
   const mouse = !type.startsWith('pointer');
   const Kind = type === 'wheel' ? g.WheelEvent : mouse ? g.MouseEvent : g.PointerEvent;
   const init = {
@@ -149,7 +151,7 @@ function fire(target: any, type: string, x: number, y: number, extra: Record<str
   const event = new Kind(type, init);
   const box = target?.getBoundingClientRect?.();
   if (box) { event.offsetX = x - box.left; event.offsetY = y - box.top; }
-  return target.dispatchEvent(event);
+  return fire(target, event);
 }
 
 function hoverTo(target: any, x: number, y: number) {
@@ -157,14 +159,14 @@ function hoverTo(target: any, x: number, y: number) {
   const previous = hover;
   hover = target;
   if (previous?.isConnected) {
-    fire(previous, 'pointerout', x, y, { relatedTarget: target });
-    fire(previous, 'mouseout', x, y, { relatedTarget: target });
-    fire(previous, 'pointerleave', x, y, { relatedTarget: target });
+    point(previous, 'pointerout', x, y, { relatedTarget: target });
+    point(previous, 'mouseout', x, y, { relatedTarget: target });
+    point(previous, 'pointerleave', x, y, { relatedTarget: target });
   }
   if (target && target !== g) {
-    fire(target, 'pointerover', x, y, { relatedTarget: previous });
-    fire(target, 'mouseover', x, y, { relatedTarget: previous });
-    fire(target, 'pointerenter', x, y, { relatedTarget: previous });
+    point(target, 'pointerover', x, y, { relatedTarget: previous });
+    point(target, 'mouseover', x, y, { relatedTarget: previous });
+    point(target, 'pointerenter', x, y, { relatedTarget: previous });
   }
 }
 
@@ -179,31 +181,31 @@ function pointer(e: any) {
     const extra = { button: -1, movementX: +e.dx || 0, movementY: +e.dy || 0 };
     if (!locked && !buttons) hoverTo(target, x, y);
     travel += Math.abs(+e.dx || 0) + Math.abs(+e.dy || 0);
-    fire(target, 'pointermove', x, y, extra);
-    fire(target, 'mousemove', x, y, extra);
+    point(target, 'pointermove', x, y, extra);
+    point(target, 'mousemove', x, y, extra);
     return;
   }
   if (e.phase === 'down') {
     if (!locked) hoverTo(target, x, y);
     downTarget = target; downX = x; downY = y; travel = 0;
-    const wanted = fire(target, 'pointerdown', x, y, { button });
-    if (wanted) fire(target, 'mousedown', x, y, { button });
+    const wanted = point(target, 'pointerdown', x, y, { button });
+    if (wanted) point(target, 'mousedown', x, y, { button });
     if (target?.focus && target.matches?.('input,select,textarea,button')) target.focus();
     return;
   }
   if (e.phase === 'up' || e.phase === 'cancel') {
-    fire(target, 'pointerup', x, y, { button });
-    fire(target, 'mouseup', x, y, { button });
+    point(target, 'pointerup', x, y, { button });
+    point(target, 'mouseup', x, y, { button });
     b0: {
       if (e.phase === 'cancel' || travel > 12 || Math.hypot(x - downX, y - downY) > 12) break b0;
       const same = downTarget === target || downTarget?.contains?.(target) || target?.contains?.(downTarget);
       if (!same) break b0;
-      if (button === 2) { fire(target, 'contextmenu', x, y, { button }); break b0; }
+      if (button === 2) { point(target, 'contextmenu', x, y, { button }); break b0; }
       if (button !== 0) break b0;
-      if (fire(target, 'click', x, y, { button, detail: 1 })) bridge()?.clicked(target);
+      if (point(target, 'click', x, y, { button, detail: 1 })) bridge()?.clicked(target);
       const now = performance.now();
       if (now - lastClick < 400 && Math.hypot(x - lastClickX, y - lastClickY) < 16) {
-        fire(target, 'dblclick', x, y, { button, detail: 2 });
+        point(target, 'dblclick', x, y, { button, detail: 2 });
         lastClick = 0;
       } else { lastClick = now; lastClickX = x; lastClickY = y; }
     }
@@ -216,7 +218,7 @@ function pointer(e: any) {
 function wheel(e: any) {
   const { x, y } = scale(+e.x || 0, +e.y || 0);
   const target = targetAt(x, y);
-  fire(target, 'wheel', x, y, { deltaX: +e.dx || 0, deltaY: +e.dy || 0, deltaMode: 0, ctrlKey: !!e.ctrl || modifiers().ctrlKey });
+  point(target, 'wheel', x, y, { deltaX: +e.dx || 0, deltaY: +e.dy || 0, deltaMode: 0, ctrlKey: !!e.ctrl || modifiers().ctrlKey });
 }
 
 /** Releases everything the menu holds, as a window blur would. */
@@ -226,7 +228,7 @@ function release() {
   if (buttons) {
     const t = downTarget ?? hover ?? g;
     buttons = 0;
-    fire(t, 'pointercancel', 0, 0, { button: 0 });
+    point(t, 'pointercancel', 0, 0, { button: 0 });
   }
   downTarget = undefined;
 }

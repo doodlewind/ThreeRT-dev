@@ -1,6 +1,7 @@
 // The window object's browser-shaped surface: navigator, storage, viewport, media
 // queries, and the host's window-level events.
 import { DOMExceptionImpl as DOMException, defineHandlers, Event, EventTarget } from "./events.ts";
+import { fire } from "./fire.ts";
 import { sessionItems } from "./session.ts";
 
 const sys = __native.sys as NativeSys & { locale(): string };
@@ -226,7 +227,7 @@ export class MediaQueryList extends EventTarget {
     const { matches, media } = this;
     if (matches === this.told) return;
     this.told = matches;
-    this.dispatchEvent(new MediaQueryListEvent("change", { matches, media }));
+    fire(this, new MediaQueryListEvent("change", { matches, media }));
   }
   addListener(f: any) { this.addEventListener("change", f); }
   removeListener(f: any) { this.removeEventListener("change", f); }
@@ -246,15 +247,15 @@ export function windowEvent(win: EventTarget & any, doc: any, name: string, data
   switch (name) {
     case "resize":
       viewport.width = data[0]; viewport.height = data[1]; viewport.dpr = data[2];
-      win.dispatchEvent(new Event("resize"));
+      fire(win, new Event("resize"));
       for (const list of [...watched]) list.report();
       break;
     case "focus": case "blur":
-      win.dispatchEvent(new Event(name));
+      fire(win, new Event(name));
       break;
     case "visibility": {
       const hidden = data[0] === 0;
-      if (doc && doc._hidden !== hidden) { doc._hidden = hidden; doc.dispatchEvent(new Event("visibilitychange", { bubbles: true })); }
+      if (doc && doc._hidden !== hidden) { doc._hidden = hidden; fire(doc, new Event("visibilitychange", { bubbles: true })); }
       break;
     }
   }

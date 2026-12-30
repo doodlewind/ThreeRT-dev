@@ -184,7 +184,7 @@ test('a recreated HUD receives styles again, preserves badges through patches an
   const events=new EventTarget();
   const guest:any={Event,UIEvent,EventTarget,PointerEvent,MouseEvent,FocusEvent,performance,atob,btoa,navigator:{},location:{href:'https://example.test/'},
     innerWidth:960,innerHeight:540,addEventListener:events.addEventListener.bind(events),
-    dispatchEvent:events.dispatchEvent.bind(events),__androidSurfaces:{},__androidPost:(s:string)=>messages.push(JSON.parse(s))};
+    dispatchEvent:events.dispatchEvent.bind(events),_fire:events._fire.bind(events),__androidSurfaces:{},__androidPost:(s:string)=>messages.push(JSON.parse(s))};
   runInNewContext(bundle('dom'),guest);
   const dom=guest.api.installDocument('<html><head><style>.badge{color:red}</style></head>'+
     '<body><div>A<span class="badge">1</span></div></body></html>');

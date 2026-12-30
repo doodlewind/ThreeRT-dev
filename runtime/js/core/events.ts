@@ -26,7 +26,6 @@ export class Event {
   readonly cancelable: boolean;
   readonly composed: boolean;
   readonly timeStamp = __native.sys.now();
-  readonly isTrusted: boolean = false;
   target: any = null;
   currentTarget: any = null;
   eventPhase = 0;
@@ -35,12 +34,15 @@ export class Event {
   /** @internal */ _stopNow = false;
   /** @internal */ _passive = false;
   /** @internal */ _path: Step[] = [];
+  /** @internal */ _trusted = false;
   constructor(type: string, init: EventInit = {}) {
     this.type = String(type);
     this.bubbles = !!init.bubbles;
     this.cancelable = !!init.cancelable;
     this.composed = !!init.composed;
   }
+  /** Whether the runtime sent it, and not a script of the page. */
+  get isTrusted() { return this._trusted; }
   get srcElement() { return this.target; }
   get returnValue() { return !this.defaultPrevented; }
   set returnValue(v: boolean) { if (!v) this.preventDefault(); }
@@ -225,29 +227,17 @@ export class EventTarget {
     if (i >= 0) { list[i].removed = true; list.splice(i, 1); }
   }
 
+  /** What a script sends. One that came from the runtime is the script's once it sends it again. */
   dispatchEvent(event: Event): boolean {
-    const path: Step[] = [], other = (event as any).relatedTarget;
-    let target: EventTarget = this;
-    for (let at: EventTarget | null = this, from: any; at; from = at, at = at._eventParent(event)) {
-      const related = told(other, at), out = from?.host === at;
-      // (What goes from one to another within a tree is nothing to those outside.)
-      if (related === at && (out || related !== other)) break;
-      if (out) target = at;
-      path.push({ at, target, related });
-    }
-    const say = (target: any, related: any) => { event.target = target; if (other) (event as any).relatedTarget = related; };
-    const phase = ({ at, target, related }: Step, on: number) => { say(target, related); return target === at ? Event.AT_TARGET : on; };
-    event._path = path;
-    for (let i = path.length - 1; i >= 0 && !event._stop; i--) invoke(path[i].at, event, phase(path[i], Event.CAPTURING_PHASE), true);
-    for (let i = 0; i < path.length && !event._stop; i++) if (event.bubbles || path[i].target === path[i].at) invoke(path[i].at, event, phase(path[i], Event.BUBBLING_PHASE), false);
-    // Afterwards it says nothing of what is in a shadow tree.
-    const last = path.at(-1);
-    if (last) shadow(last.target) || shadow(last.related) ? say(null, null) : say(last.target, last.related);
-    event._path = [];
-    event._stop = false; event._stopNow = false;
-    event.eventPhase = 0;
-    event.currentTarget = null;
-    return !event.defaultPrevented;
+    if (event._path.length) throw new DOMExceptionImpl("Failed to execute 'dispatchEvent' on 'EventTarget': The event is already being dispatched.", "InvalidStateError");
+    event._trusted = false;
+    return send(this, event);
+  }
+
+  /** @internal what the runtime sends (fire.ts) */
+  _fire(event: Event): boolean {
+    event._trusted = true;
+    return send(this, event);
   }
 
   /** @internal does anyone listen for `type` here (listeners or an on-handler)? */
@@ -257,6 +247,31 @@ export class EventTarget {
 /** Hook for the UI engine: it only forwards high-frequency events (mousemove …) once someone listens. */
 export let listenerAdded: (target: EventTarget, type: string) => void = () => {};
 export function onListenerAdded(f: (target: EventTarget, type: string) => void) { listenerAdded = f; }
+
+function send(to: EventTarget, event: Event): boolean {
+  const path: Step[] = [], other = (event as any).relatedTarget;
+  let target = to;
+  for (let at: EventTarget | null = to, from: any; at; from = at, at = at._eventParent(event)) {
+    const related = told(other, at), out = from?.host === at;
+    // (What goes from one to another within a tree is nothing to those outside.)
+    if (related === at && (out || related !== other)) break;
+    if (out) target = at;
+    path.push({ at, target, related });
+  }
+  const say = (target: any, related: any) => { event.target = target; if (other) (event as any).relatedTarget = related; };
+  const phase = ({ at, target, related }: Step, on: number) => { say(target, related); return target === at ? Event.AT_TARGET : on; };
+  event._path = path;
+  for (let i = path.length - 1; i >= 0 && !event._stop; i--) invoke(path[i].at, event, phase(path[i], Event.CAPTURING_PHASE), true);
+  for (let i = 0; i < path.length && !event._stop; i++) if (event.bubbles || path[i].target === path[i].at) invoke(path[i].at, event, phase(path[i], Event.BUBBLING_PHASE), false);
+  // Afterwards it says nothing of what is in a shadow tree.
+  const last = path.at(-1);
+  if (last) shadow(last.target) || shadow(last.related) ? say(null, null) : say(last.target, last.related);
+  event._path = [];
+  event._stop = false; event._stopNow = false;
+  event.eventPhase = 0;
+  event.currentTarget = null;
+  return !event.defaultPrevented;
+}
 
 function invoke(target: EventTarget, event: Event, phase: number, capture: boolean) {
   const list = target[LISTENERS]?.get(event.type);

@@ -2,6 +2,7 @@
 // copy made at once (clone.ts), and each message arrives in a turn of its own.
 import { copy, deserialize, HELD, serialize } from "./clone.ts";
 import { defineHandlers, DOMExceptionImpl as DOMException, EventTarget, MessageEvent } from "./events.ts";
+import { fire } from "./fire.ts";
 import { setTimeout } from "./timers.ts";
 import { URL } from "./web.ts";
 
@@ -34,7 +35,7 @@ function deliver(to: EventTarget, message: MessageEventInit<unknown> | ReturnTyp
   const event = new MessageEvent("message", message);
   // (An event that is made without data has null. One that was sent `undefined` has that.)
   (event as { data: unknown }).data = message.data;
-  to.dispatchEvent(event);
+  fire(to, event);
 }
 
 export function structuredClone<T>(value: T, how?: StructuredSerializeOptions): T {

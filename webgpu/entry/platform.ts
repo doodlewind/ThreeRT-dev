@@ -6,6 +6,7 @@ import type { View } from "../../runtime/dom/layout.ts";
 import { installFullscreen, type FullscreenHost } from "../../runtime/dom/fullscreen.ts";
 import { installGamepads, type GamepadHost } from "../../runtime/dom/gamepad.ts";
 import { runScripts } from "../../runtime/dom/scripts.ts";
+import { fire } from "../../runtime/js/core/fire.ts";
 import { initializeRayScale } from "./lighting.ts";
 import { installPointerLock, type PointerLockHost } from "./pointer-lock.ts";
 
@@ -144,8 +145,8 @@ function focus(element: HTMLElement | null, request: boolean, stay = false) {
   dom.focused = null;
   if (before) {
     if (request) dom.leave(before);
-    before.dispatchEvent(new FocusEvent("blur", { relatedTarget: element, composed: true }));
-    before.dispatchEvent(new FocusEvent("focusout", { relatedTarget: dom.focused ? null : element, bubbles: true, composed: true }));
+    fire(before, new FocusEvent("blur", { relatedTarget: element, composed: true }));
+    fire(before, new FocusEvent("focusout", { relatedTarget: dom.focused ? null : element, bubbles: true, composed: true }));
     if (dom.focused) return;
   }
   const after = element && !refused(element) ? element : null;
@@ -155,8 +156,8 @@ function focus(element: HTMLElement | null, request: boolean, stay = false) {
   }
   if (!after) return;
   dom.focused = after;
-  after.dispatchEvent(new FocusEvent("focus", { relatedTarget: before, composed: true }));
-  if (dom.focused === after) after.dispatchEvent(new FocusEvent("focusin", { relatedTarget: before, bubbles: true, composed: true }));
+  fire(after, new FocusEvent("focus", { relatedTarget: before, composed: true }));
+  if (dom.focused === after) fire(after, new FocusEvent("focusin", { relatedTarget: before, bubbles: true, composed: true }));
 }
 HTMLElement.prototype.focus = function (options?: FocusOptions) { focus(this, true, !!options?.preventScroll); };
 HTMLElement.prototype.blur = function () { if ((this.getRootNode() as Document | ShadowRoot).activeElement === this) focus(null, true); };
@@ -171,11 +172,11 @@ sys.loadPage = modules => runScripts(dom.doc, {
 });
 
 sys.documentReady = () => {
-  document.dispatchEvent(new Event("DOMContentLoaded", { bubbles: true }));
+  fire(document, new Event("DOMContentLoaded", { bubbles: true }));
   dom.doc.readyState = "complete";
-  document.dispatchEvent(new Event("readystatechange"));
-  dispatchEvent(new Event("load"));
-  dispatchEvent(new PageTransitionEvent("pageshow"));
+  fire(document, new Event("readystatechange"));
+  fire(window, new Event("load"));
+  fire(window, new PageTransitionEvent("pageshow"));
 };
 
 // The host asks at each turn, with an overlay or without one.
@@ -213,15 +214,18 @@ sys.key = (code, key, down, repeat, modifiers) => {
   if (down && !repeat) activate();
   const event = new KeyboardEvent(type, { ...flags(modifiers), code, key, repeat: !!repeat });
   rememberKeys(event);
-  typing().dispatchEvent(event);
+  fire(typing(), event);
   dom.keyed(event);
 };
+
+/** An event from the view is the person's only if it was so there. */
+const pass = (to: EventTarget, event: Event, trusted: boolean) => trusted ? fire(to, event) : to.dispatchEvent(event);
 
 // Keep coordinates fixed at the last absolute sample. Device deltas are
 // independent of the window scale and must never be added to that position.
 const position = { clientX: 0, clientY: 0, screenX: 0, screenY: 0, pointerId: 1 };
 let buttons = 0;
-function mouse(target: Element, type: string, init: PointerEventInit & WheelEventInit) {
+function mouse(target: Element, type: string, init: PointerEventInit & WheelEventInit, trusted = true) {
   const locked = document.pointerLockElement;
   rememberKeys(init);
   if (locked) {
@@ -236,25 +240,25 @@ function mouse(target: Element, type: string, init: PointerEventInit & WheelEven
   if (type.startsWith("pointer")) buttons = init.buttons ?? 0;
   const { pointerId = 1, clientX = 0, clientY = 0 } = init;
   const hit = locked ?? dom.captures.get(pointerId) ?? target;
-  const fire = (event: MouseEvent) => {
+  const send = (event: MouseEvent) => {
     // (From inside its border, and only looked for if the page reads it.)
     const offset = (from: () => number) => ({ configurable: true, get: from });
     Object.defineProperties(event, {
       offsetX: offset(() => clientX - hit.getBoundingClientRect().left - hit.clientLeft),
       offsetY: offset(() => clientY - hit.getBoundingClientRect().top - hit.clientTop),
     });
-    return hit.dispatchEvent(event);
+    return pass(hit, event, trusted);
   };
-  if (type === "wheel") return fire(new WheelEvent(type, init));
+  if (type === "wheel") return send(new WheelEvent(type, init));
   if (!type.startsWith("pointer")) {
-    const allowed = fire(new MouseEvent(type, init));
+    const allowed = send(new MouseEvent(type, init));
     if (allowed && type === "click") dom.clicked(hit);
     return allowed;
   }
-  const allowed = fire(new PointerEvent(type, init));
+  const allowed = send(new PointerEvent(type, init));
   if (type === "pointerup" || type === "pointercancel") dom.captures.delete(pointerId);
   if (allowed && type !== "pointercancel" && init.pointerType === "mouse") {
-    fire(new MouseEvent(type.replace("pointer", "mouse"), init));
+    send(new MouseEvent(type.replace("pointer", "mouse"), init));
   }
 }
 
@@ -290,16 +294,16 @@ sys.hudEvent = e => {
   if ((e.target || e.node) && !node?.isConnected && node !== locked) return;
   if (e.type === "pointer") {
     if (e.trusted && ["pointerdown", "pointerup", "click"].includes(e.event)) activate();
-    mouse(node ?? dom.primary() ?? stage, e.event, { ...e.init, view: window, bubbles: true, cancelable: true, composed: true });
+    mouse(node ?? dom.primary() ?? stage, e.event, { ...e.init, view: window, bubbles: true, cancelable: true, composed: true }, !!e.trusted);
   } else if (e.type === "key") {
     if (e.trusted && e.event === "keydown" && !e.init.repeat) activate();
     rememberKeys(e.init);
     const event = new KeyboardEvent(e.event, { ...e.init, bubbles: true, cancelable: true, composed: true });
     // (The focus is where the page has put it, also when the view does not know yet.)
-    typing().dispatchEvent(event);
+    pass(typing(), event, e.trusted);
     dom.keyed(event);
   } else if (e.type === "composition" && node) {
-    node.dispatchEvent(new CompositionEvent(e.event, { data: e.data, bubbles: true, composed: true }));
+    fire(node, new CompositionEvent(e.event, { data: e.data, bubbles: true, composed: true }));
   } else if (e.type === "focus" && node && (e.asked ?? 0) >= asked) {
     if (e.focused) focus(node, false);
     else if (node === dom.focused) focus(null, false);

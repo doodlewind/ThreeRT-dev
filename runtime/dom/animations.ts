@@ -2,6 +2,7 @@
 // The page keeps the time of an animation, as in the standard (https://www.w3.org/TR/web-animations-1/, whose names and
 // steps are used here): what plays, where it stands, when it ends. The view draws it, and has a browser that plays the same
 // keyframes. (runtime/dom/plays.ts is the other side.)
+import { fire } from "../js/core/fire.ts";
 
 type Time = number | null;
 type Frame = { offset: number | null; computedOffset: number; easing: string; composite: string; [property: string]: any };
@@ -581,7 +582,7 @@ export function installAnimations(doc: Document, g: any, page: Page) {
       const all = pending.sort((a, b) => (a.time ?? -Infinity) - (b.time ?? -Infinity) || 0);
       pending = [];
       for (const { on, event } of all) {
-        on.dispatchEvent(event);
+        fire(on, event);
         if (event.type === "finish" && on.playState === "finished") {
           on._told = true;
           news.add(on);
@@ -716,8 +717,8 @@ export function installAnimations(doc: Document, g: any, page: Page) {
       heard = e.turn;
       due = true;
       const { event: type, name, elapsed: elapsedTime, pseudo: pseudoElement } = e, init = { bubbles: true, cancelable: true, elapsedTime, pseudoElement };
-      page.node(e.node)?.dispatchEvent(type.startsWith("animation") ? new AnimationEvent(type, { ...init, animationName: name }) as any
-        : new TransitionEvent(type, { ...init, propertyName: name }));
+      const node = page.node(e.node);
+      if (node) fire(node, type.startsWith("animation") ? new AnimationEvent(type, { ...init, animationName: name }) : new TransitionEvent(type, { ...init, propertyName: name }));
     },
   };
 }

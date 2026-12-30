@@ -1,6 +1,8 @@
 // Only the GPU backing changes. The game, pointer coordinates and HUD stay in
 // 960 by 540 logical units. Lock both Three sizing APIs so scene code cannot
 // unknowingly change sample counts midway through a fixed comparison.
+import { fire } from '../../runtime/js/core/fire.ts';
+
 export function controlHeight(renderer:any,height:number) {
   let ratio=height/540;
   const setPixelRatio=renderer.setPixelRatio.bind(renderer);
@@ -44,6 +46,6 @@ export function resizeViewport(boot:any,height:number,host:any=globalThis){
   if(boot.tune!=='stock'&&typeof host.dispatchEvent==='function'){
     const prop=Object.getOwnPropertyDescriptor(host,'devicePixelRatio');
     if(prop?.writable)host.devicePixelRatio=height/540;
-    host.dispatchEvent(new Event('resize'));
+    fire(host,new Event('resize'));
   }
 }

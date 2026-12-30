@@ -1,5 +1,7 @@
 // The Fullscreen API. The host has one window: an element that asks makes the window fill the screen, and the page
 // is told when it does. In a client (`whole`) the page has all the room it gets, and there is nothing to wait for.
+import { fire } from "../js/core/fire.ts";
+
 export interface FullscreenHost {
   /** Asks for the window to fill the screen, or not to. Missing: there is no window to change. */
   setFullscreen?(on: boolean): void;
@@ -20,7 +22,7 @@ export function installFullscreen(doc: any, element: any, host: FullscreenHost, 
   let changed: Element | undefined;
   let activation = -Infinity;
   const tell = (type: string, target: Element) =>
-    (target.isConnected && target.ownerDocument === doc ? target : doc).dispatchEvent(new Event(type, { bubbles: true, composed: true }));
+    fire(target.isConnected && target.ownerDocument === doc ? target : doc, new Event(type, { bubbles: true, composed: true }));
   // Pages expect their promise first, then the window's new size, then the event.
   const later = (target: Element) => setTimeout(() => tell("fullscreenchange", target), 0);
   function refuse(target: Element, message: string) {

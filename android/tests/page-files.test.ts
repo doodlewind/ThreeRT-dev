@@ -48,6 +48,7 @@ test('a group of pinned non-async scripts shares lexical declarations and never 
       script.async=async;
       script.src=src;
       script.textContent='globalThis.__testPageResult=0';
+      script._fire=script.dispatchEvent;
       script.addEventListener('load',()=>loaded.push(src));
       doc.head.appendChild(script);
     }

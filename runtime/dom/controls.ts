@@ -2,6 +2,7 @@
 // else, `value` and `checked` are the control's own, and `defaultValue` and `defaultChecked` stay as the page wrote them
 // (the "dirty value flag" and "dirty checkedness flag" of the HTML standard).
 import { live, parseNumber } from "./reflect.ts";
+import { fire } from "../js/core/fire.ts";
 
 type Direction = "forward" | "backward" | "none";
 type Selection = [start: number, end: number, direction: Direction];
@@ -224,7 +225,7 @@ export function installControls(doc: any, classes: Map<string, { prototype: any 
   define(form, "length", { get() { return owned(this).length; } });
   define(form, "reset", {
     value(this: any) {
-      if (!this.dispatchEvent(new Event("reset", { bubbles: true, cancelable: true }))) return;
+      if (!fire(this, new Event("reset", { bubbles: true, cancelable: true }))) return;
       for (const el of owned(this)) {
         if (!/^(?:input|textarea|select)$/.test(el.localName)) continue;
         if (el.localName === "select") { resetSelect(el); continue; }
@@ -239,7 +240,7 @@ export function installControls(doc: any, classes: Map<string, { prototype: any 
   function submit(el: any, button: any) {
     if (!el.isConnected || sending.has(el)) return;
     sending.add(el);
-    const wanted = el.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: button }));
+    const wanted = fire(el, new SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: button }));
     sending.delete(el);
     if (wanted) send(el, button);
   }
@@ -260,7 +261,7 @@ export function installControls(doc: any, classes: Map<string, { prototype: any 
     },
   });
 
-  const leave = (el: any) => { if (typing(el) && commit(el)) el.dispatchEvent(new Event("change", { bubbles: true })); };
+  const leave = (el: any) => { if (typing(el) && commit(el)) fire(el, new Event("change", { bubbles: true })); };
   return {
     leave,
     act(button) {
@@ -273,7 +274,7 @@ export function installControls(doc: any, classes: Map<string, { prototype: any 
       const to = owner(el);
       if (!to) return;
       const button = Array.from(to.getRootNode().querySelectorAll(SUBMITS) as any[]).find((one) => submits(one) && owner(one) === to);
-      if (button) button.click();
+      if (button) button._click();
       else if (owned(to).filter((one) => one.localName === "input" && typing(one)).length < 2) submit(to, null);
     },
     entered(el, said) {
@@ -298,7 +299,7 @@ export function installControls(doc: any, classes: Map<string, { prototype: any 
       return (allowed) => {
         if (!allowed) { for (const [one, on] of before) of(one).checked = on; return; }
         tell(el, "control");
-        for (const type of ["input", "change"]) el.dispatchEvent(new Event(type, { bubbles: true, composed: type === "input" }));
+        for (const type of ["input", "change"]) fire(el, new Event(type, { bubbles: true, composed: type === "input" }));
       };
     },
     state: (el) => states.get(el),

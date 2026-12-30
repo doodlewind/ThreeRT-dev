@@ -156,7 +156,7 @@
             this._id = 0;
             this._pending = null;
           } else if (meta === null) this._error(buffers);
-          else this.dispatchEvent(new g.MessageEvent('message', {data: unpack(meta, buffers)}));
+          else this._fire(new g.MessageEvent('message', {data: unpack(meta, buffers)}));
         });
         for (const args of this._pending) host.post(this._id, ...args);
         this._pending = null;
@@ -167,7 +167,7 @@
       this.terminate();
       const message = String(error);
       g.console.error('Worker: ' + message);
-      this.dispatchEvent(new g.ErrorEvent('error', { message, error }));
+      this._fire(new g.ErrorEvent('error', { message, error }));
     }
     postMessage(data) {
       if (!this._id) return;

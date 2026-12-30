@@ -44,7 +44,7 @@ test('composers observe one coherent resize after a backing change across render
   const a=mock(),b=mock();
   installViewport(a,boot);
   installViewport(b,boot);
-  const host=Object.assign(new EventTarget(),{devicePixelRatio:1,innerWidth:960,innerHeight:540});
+  const host=Object.assign(new EventTarget(),{_fire(event:Event){return (this as any).dispatchEvent(event);},devicePixelRatio:1,innerWidth:960,innerHeight:540});
   const targets:number[]=[];
   host.addEventListener('resize',()=>{
     assert.equal(a.ratio,b.ratio);

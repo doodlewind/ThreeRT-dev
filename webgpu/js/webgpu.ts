@@ -10,6 +10,7 @@
 import { RayUpdates, type Deforming } from "./ray-updates.ts";
 import { installThreeRTCapabilities } from "../../runtime/js/core/capabilities.ts";
 import { Event, EventTarget } from "../../runtime/js/core/events.ts";
+import { fire } from "../../runtime/js/core/fire.ts";
 import { surfaces, type CanvasHost } from "../../runtime/js/shared/surfaces.ts";
 
 const g = globalThis as any;
@@ -89,7 +90,7 @@ function drainErrors() {
   for (let i = 0; i < e.length; i += 2) {
     const error = new ERROR_KINDS[e[i]](e[i + 1]);
     for (const d of devices) {
-      try { d.dispatchEvent(new GPUUncapturedErrorEvent("uncapturederror", { error })); } catch (x) { console.error(x); }
+      try { fire(d, new GPUUncapturedErrorEvent("uncapturederror", { error })); } catch (x) { console.error(x); }
     }
   }
 }

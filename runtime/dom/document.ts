@@ -20,6 +20,7 @@ import { DOMRect, DOMRectReadOnly, installLayout, rect, simple, type View } from
 import { installAnimations } from './animations.ts';
 import { ident } from 'css-tree/utils';
 import { windowCanvasElement } from './window-canvas.ts';
+import { fire } from '../js/core/fire.ts';
 const g=globalThis as any;
 const set=(o:any,k:string,d:{get?:(this:any)=>any;set?:(this:any,value:any)=>void;value?:any})=>Object.defineProperty(o,k,{configurable:true,...d});
 
@@ -203,10 +204,11 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
   const both=common??nodeProto;
   let win:EventTarget|undefined;
   addEventListener('threert:window',e=>{win=e.currentTarget!;},{once:true});
-  dispatchEvent(new Event('threert:window'));
+  fire(g,new Event('threert:window'));
   Object.assign(both,{addEventListener:EventTarget.prototype.addEventListener,
     removeEventListener:EventTarget.prototype.removeEventListener,
     dispatchEvent:EventTarget.prototype.dispatchEvent,
+    _fire:(EventTarget.prototype as any)._fire,
     _eventParent(this:any,e:Event){return this===doc?win:this.parentNode??(this.nodeType===11&&e.composed?this.host:undefined);}});
   const element=g.Element.prototype;
   installDataset(element);
@@ -215,7 +217,7 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
   const lp=Object.getPrototypeOf(doc.createElement('link'));
   // A link loads when it comes into the page or moves in it, and when it is given something else to load.
   const notifyLink=(el:any)=>{
-    if(el.isConnected)styles.linked(el,ok=>el.dispatchEvent(new Event(ok?'load':'error')));
+    if(el.isConnected)styles.linked(el,ok=>fire(el,new Event(ok?'load':'error')));
   };
   installReflection(doc,new Map([...classes,['Element',g.Element],['SVGElement',g.SVGElement]]));
   for(const name of ['setAttribute','removeAttribute','toggleAttribute']){
@@ -320,7 +322,7 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
   const display=()=>rect(0,0,innerWidth,innerHeight);
   if(desktop)addEventListener('resize',()=>{
     Object.assign(g.visualViewport,{width:innerWidth,height:innerHeight});
-    g.visualViewport.dispatchEvent(new Event('resize'));
+    fire(g.visualViewport,new Event('resize'));
   });
   let tick=0;
   function track(el:any){
@@ -402,24 +404,28 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
   element.releasePointerCapture=function(id:number){
     if(captures.get(id)!==this)return;
     captures.delete(id);
-    this.dispatchEvent(new g.PointerEvent('lostpointercapture',{pointerId:id,bubbles:true,composed:true}));
+    fire(this,new g.PointerEvent('lostpointercapture',{pointerId:id,bubbles:true,composed:true}));
   };
   // The Android companion turns its touchpad into a relative input device.
   // Desktop entries wait for the window system to grant the lock.
   if(!desktop){
-    doc.exitPointerLock=()=>{doc.pointerLockElement=null;doc.dispatchEvent(new Event('pointerlockchange'));};
-    element.requestPointerLock=async function(){doc.pointerLockElement=this;doc.dispatchEvent(new Event('pointerlockchange'));};
+    doc.exitPointerLock=()=>{doc.pointerLockElement=null;fire(doc,new Event('pointerlockchange'));};
+    element.requestPointerLock=async function(){doc.pointerLockElement=this;fire(doc,new Event('pointerlockchange'));};
     installFullscreen(doc,element,{},true);
   }
   element.scrollTo=element.scroll=function(...said:any[]){scroll(this,'scrollTo',layout?.to(said));};
   element.scrollBy=function(...said:any[]){scroll(this,'scrollBy',layout?.to(said));};
   element.scrollIntoView=function(how?:any){scroll(this,'scrollIntoView',how);};
-  he.click=function(){
-    if(this.disabled)return;
-    const done=controls.press(this),allowed=this.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,composed:true}));
+  // A key that presses a button clicks it for the person. A script's `click()` is its own.
+  const click=(el:any,person:boolean)=>{
+    if(el.disabled)return;
+    const event=new MouseEvent('click',{bubbles:true,cancelable:true,composed:true});
+    const done=controls.press(el),allowed=person?fire(el,event):el.dispatchEvent(event);
     done(allowed);
-    if(allowed)actions.clicked(this);
+    if(allowed)actions.clicked(el);
   };
+  he.click=function(){click(this,false);};
+  he._click=function(){click(this,true);};
   // Linkedom delegates matches(), closest() and querySelector to css-select.
   // Its default adapter has no focus state. Use the active element of each
   // tree, including the host of an open shadow tree, for all three APIs.
@@ -458,15 +464,15 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
     // A listener of that may have given it to another, or taken this one out.
     if(focus||!this.isConnected||actions.barred(this))return;
     focus=this;
-    this.dispatchEvent(new FocusEvent('focus',{composed:true,relatedTarget:prior}));
-    this.dispatchEvent(new FocusEvent('focusin',{bubbles:true,composed:true,relatedTarget:prior}));
+    fire(this,new FocusEvent('focus',{composed:true,relatedTarget:prior}));
+    fire(this,new FocusEvent('focusin',{bubbles:true,composed:true,relatedTarget:prior}));
   };
   he.blur=function(){if(focused(this))leave(null);};
   function leave(relatedTarget:any){
     const last=focus;
     focus=null;
-    last.dispatchEvent(new FocusEvent('blur',{composed:true,relatedTarget}));
-    last.dispatchEvent(new FocusEvent('focusout',{bubbles:true,composed:true,relatedTarget}));
+    fire(last,new FocusEvent('blur',{composed:true,relatedTarget}));
+    fire(last,new FocusEvent('focusout',{bubbles:true,composed:true,relatedTarget}));
   }
   // Route every ordinary 2D canvas to the same ThreeRT canvas implementation used on desktop.
   const cp=Object.getPrototypeOf(doc.createElement('canvas'));
@@ -575,7 +581,7 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
   const arrived=(el:any,event:string,id=0,width=0,height=0)=>{
     pictures.set(el,{id,width,height});
     settle(el);
-    el.dispatchEvent(new Event(event));
+    fire(el,new Event(event));
   };
   const picture=(el:any)=>{
     if(!pictures.has(el)&&el.getAttribute('src'))load(el);
@@ -856,7 +862,7 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
       // Later animated HUD updates must not trigger a resize feedback loop.
       if(resized&&!notifyingLayout){
         notifyingLayout=true;
-        try { g.dispatchEvent(new Event('resize')); }
+        try { fire(g,new Event('resize')); }
         finally { notifyingLayout=false; }
       }
       for(const obs of resizeObservers){
@@ -880,8 +886,8 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
       if(el.localName!=='select'){if(!controls.entered(el,e))return true;}
       else if(Number.isInteger(e.selectedIndex))el.selectedIndex=e.selectedIndex;
       else if(typeof e.value==='string')el.value=e.value;
-      if(e.event==='input'&&desktop&&e.edit)el.dispatchEvent(new InputEvent('input',{...e.edit,bubbles:true,composed:true}));
-      else if(e.event==='input'||e.event==='change')el.dispatchEvent(new Event(e.event,{bubbles:true,composed:e.event==='input'}));
+      if(e.event==='input'&&desktop&&e.edit)fire(el,new InputEvent('input',{...e.edit,bubbles:true,composed:true}));
+      else if(e.event==='input'||e.event==='change')fire(el,new Event(e.event,{bubbles:true,composed:e.event==='input'}));
     }else return false;
     return true;
   }

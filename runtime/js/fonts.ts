@@ -2,6 +2,7 @@
 // Level 3, as Chrome has it). The native side chooses among the faces and draws with them, on 2D canvases; here their
 // files are loaded, each when text first needs it. The HUD's own text is the system view's, which loads the same rules.
 import { DOMExceptionImpl, Event, EventTarget, defineHandlers } from "./core/events.ts";
+import { fire } from "./core/fire.ts";
 import { codeRanges, fontRules, fontSources, unquote, weights, widths } from "./core/font-rules.ts";
 import type { FontSheet } from "./shared/surfaces.ts";
 
@@ -268,7 +269,7 @@ export class FontFaceSet extends EventTarget {
     this.hold();
     if (this.outcome) return;
     this.outcome = { loaded: [], failed: [] };
-    Promise.resolve().then(() => this.dispatchEvent(new FontFaceSetLoadEvent("loading")));
+    Promise.resolve().then(() => fire(this, new FontFaceSetLoadEvent("loading")));
   }
   /** @internal */ _ended(f: FontFace) {
     if (f._id) this._version++;
@@ -285,8 +286,8 @@ export class FontFaceSet extends EventTarget {
       if (this.loading.size || this.reading) return;
       const { outcome, resolve } = this;
       this.outcome = this.resolve = null;
-      if (outcome) this.dispatchEvent(new FontFaceSetLoadEvent("loadingdone", { fontfaces: outcome.loaded }));
-      if (outcome?.failed.length) this.dispatchEvent(new FontFaceSetLoadEvent("loadingerror", { fontfaces: outcome.failed }));
+      if (outcome) fire(this, new FontFaceSetLoadEvent("loadingdone", { fontfaces: outcome.loaded }));
+      if (outcome?.failed.length) fire(this, new FontFaceSetLoadEvent("loadingerror", { fontfaces: outcome.failed }));
       resolve?.();
     }, 0);
   }

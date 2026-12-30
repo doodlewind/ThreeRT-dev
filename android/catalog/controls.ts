@@ -3,6 +3,12 @@
 import { StandardPad } from "../../runtime/dom/gamepad.ts";
 import type { AimSpec, CompanionSpec, ControlTarget, ControlsSpec, GamepadButton, TrialSpec } from "./manifest.ts";
 
+// What a person does with a controller is theirs, as with a mouse. (In a browser, where bench/dev runs the reference, a
+// script has only its own events and clicks.)
+type Own = { _fire?(event: Event): boolean; _click?(): void };
+const fire = (to: EventTarget & Own, event: Event) => to._fire ? to._fire(event) : to.dispatchEvent(event);
+const press = (on: HTMLElement & Own) => on._click ? on._click() : on.click();
+
 export type Button = GamepadButton;
 
 export type PadEvent =
@@ -35,7 +41,7 @@ export function click(selector: string | readonly string[]) {
   for (const s of list) {
     const e = visible(s);
     if (e) {
-      e.click();
+      press(e);
       return true;
     }
   }
@@ -44,7 +50,7 @@ export function click(selector: string | readonly string[]) {
 
 function key(code: string, down: boolean, repeat = false) {
   const k = code === "Space" ? " " : code.startsWith("Key") ? code.slice(3).toLowerCase() : code;
-  (typeof document.body?.dispatchEvent === "function" ? document.body : document).dispatchEvent(new KeyboardEvent(down ? "keydown" : "keyup", {
+  fire(typeof document.body?.dispatchEvent === "function" ? document.body : document, new KeyboardEvent(down ? "keydown" : "keyup", {
     bubbles: true, cancelable: true, key: k, code, repeat,
   }));
 }
@@ -73,7 +79,7 @@ function touch(point: Contact, phase: "down" | "move" | "up" | "cancel", dx = 0,
   const end = phase === "up" || phase === "cancel";
   point.x += dx;
   point.y += dy;
-  point.target.dispatchEvent(new PointerEvent("pointer" + phase, {
+  fire(point.target, new PointerEvent("pointer" + phase, {
     pointerId: point.id, pointerType: "touch", isPrimary: point.id === 0x7401,
     clientX: point.x, clientY: point.y, screenX: point.x, screenY: point.y,
     movementX: dx, movementY: dy, button: phase === "move" ? -1 : 0,
@@ -196,7 +202,8 @@ export class Controller {
         this.pointer(down ? "down" : "up", target === "Mouse0" ? 0 : 2);
         return;
       case "WheelUp": case "WheelDown":
-        if (down) document.querySelector("canvas")?.dispatchEvent(new WheelEvent("wheel", {
+        const canvas = document.querySelector("canvas");
+        if (down && canvas) fire(canvas, new WheelEvent("wheel", {
           deltaY: target === "WheelUp" ? -100 : 100, bubbles: true, cancelable: true,
           clientX: innerWidth * this.x, clientY: innerHeight * this.y,
         }));
@@ -410,11 +417,11 @@ export class Controller {
       button, buttons: this.buttons, bubbles: true, cancelable: true,
       pointerType: "mouse", isPrimary: true, pointerId: 1,
     };
-    const allow = target.dispatchEvent(new PointerEvent("pointer" + kind, init));
+    const allow = fire(target, new PointerEvent("pointer" + kind, init));
     if (kind !== "cancel" && allow) {
-      target.dispatchEvent(new MouseEvent("mouse" + kind, { ...init, button: Math.max(button, 0) }));
+      fire(target, new MouseEvent("mouse" + kind, { ...init, button: Math.max(button, 0) }));
       if (kind === "up" && button === 0 && target === this.capture && target.localName !== "canvas") {
-        target.dispatchEvent(new MouseEvent("click", init));
+        fire(target, new MouseEvent("click", init));
       }
     }
     if (!this.buttons) this.capture = undefined;

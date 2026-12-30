@@ -1,5 +1,7 @@
 // Requests originate in the application realm. The window thread confirms a
 // grab before a game can see pointerLockElement or start consuming motion.
+import { fire } from "../../runtime/js/core/fire.ts";
+
 export interface PointerLockHost {
   setCursorGrab?(grab: boolean): void;
   pointerLockChanged(locked: boolean): void;
@@ -11,10 +13,10 @@ export function installPointerLock(host: PointerLockHost, primary: () => Element
   let pending: { target: Element; resolve(): void; reject(error: DOMException): void } | undefined;
   let activation = -Infinity;
   let attached = false;
-  const changed = () => document.dispatchEvent(new Event("pointerlockchange"));
+  const changed = () => fire(document, new Event("pointerlockchange"));
   function error(name: string, message: string) {
     const failure = new DOMException(message, name);
-    queueMicrotask(() => document.dispatchEvent(new Event("pointerlockerror")));
+    queueMicrotask(() => fire(document, new Event("pointerlockerror")));
     return failure;
   }
   function cancel(name = "AbortError", message = "Pointer lock was cancelled") {

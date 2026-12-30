@@ -4,6 +4,7 @@
 // There is one page in an application: every address on its own origin is that page, as on a server of a
 // single-page application. It tells them apart by the query and the fragment.
 import { DOMExceptionImpl as DOMException, Event, type EventTarget } from "./events.ts";
+import { fire } from "./fire.ts";
 import { pack, unpack } from "./clone.ts";
 import { structuredClone } from "./messages.ts";
 import { URL } from "./web.ts";
@@ -81,7 +82,7 @@ function load(then: NonNullable<typeof next>, to?: Entry) {
   }
   // (There is nobody here to ask whether to stay.)
   leaving = true;
-  page.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  fire(page, new Event("beforeunload", { cancelable: true }));
   leaving = false;
   next = then;
   bound = to;
@@ -90,10 +91,10 @@ function load(then: NonNullable<typeof next>, to?: Entry) {
 const reload = () => load(() => ({ entries: swapped({ referrer: bare(current.href) }), at, type: "reload" }));
 
 function arrive(from: string) {
-  page.dispatchEvent(new PopStateEvent("popstate", { state: entries[at].state }));
+  fire(page, new PopStateEvent("popstate", { state: entries[at].state }));
   const to = current.href;
   if (from !== to && bare(from) === bare(to)) {
-    setTimeout(() => page.dispatchEvent(new HashChangeEvent("hashchange", { oldURL: from, newURL: to })), 0);
+    setTimeout(() => fire(page, new HashChangeEvent("hashchange", { oldURL: from, newURL: to })), 0);
   }
 }
 
@@ -194,10 +195,10 @@ export const history = {
 /** The page goes, and says so: many games save their progress then. Returns what the next one starts from. */
 export function unload(hide: () => void) {
   leaving = true;
-  if (!next) page.dispatchEvent(new Event("beforeunload", { cancelable: true }));
-  page.dispatchEvent(new PageTransitionEvent("pagehide"));
+  if (!next) fire(page, new Event("beforeunload", { cancelable: true }));
+  fire(page, new PageTransitionEvent("pagehide"));
   hide();
-  page.dispatchEvent(new Event("unload"));
+  fire(page, new Event("unload"));
   const visit: Visit = { ...(next?.() ?? { entries, at, type: "reload" }), items: [...sessionItems] };
   return JSON.stringify({ ...visit, entries: visit.entries.map(e => ({ ...e, state: pack(e.state) })) });
 }

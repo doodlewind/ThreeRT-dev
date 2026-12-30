@@ -5,6 +5,7 @@ import { applyGamepadKeycaps, applyPageQuality, installPageScripts } from './pag
 import { installDocument } from './dom.ts';
 import { installRenderer } from './renderer.ts';
 import { moduleLoader, type Modules } from './modules.ts';
+import { fire } from '../../runtime/js/core/fire.ts';
 
 const host=globalThis as any;
 const {game,benchmark,url}=host.__boot;
@@ -65,9 +66,9 @@ async function start(modules:Modules, coarsePointer:boolean){
   delete host.__boot;
   if(hasHUD)await dom.prepareLayout();
   await load(game.entry);
-  dom.doc.dispatchEvent(new Event('DOMContentLoaded',{bubbles:true}));
+  fire(dom.doc,new Event('DOMContentLoaded',{bubbles:true}));
   dom.doc.readyState='complete';
-  dispatchEvent(new Event('load'));
+  fire(window,new Event('load'));
   dom.flush(performance.now());
   await host.threeRT?.warmup?.();
   if(benchmark){

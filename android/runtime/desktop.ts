@@ -15,6 +15,7 @@
 // desktop-only: dom.ts answers it for every client (ThreeRT for iPhone too).
 import {sessionBoot} from './launch.ts';
 import { installPointerLock } from '../../webgpu/entry/pointer-lock.ts';
+import { fire } from '../../runtime/js/core/fire.ts';
 
 interface Dom {
   input(e:any):boolean;
@@ -41,16 +42,16 @@ export function installDesktopInput(dom:Dom,post:(message:object)=>void){
   if(!sessionBoot?.demand)setInterval(()=>lock.check(),250);
   addEventListener('blur',()=>{buttons=0;});
 
-  function fire(target:any,type:string,init:Record<string,unknown>){
+  function point(target:any,type:string,init:Record<string,unknown>){
     const box=target.getBoundingClientRect?.();
     const event:any=type.startsWith('pointer')?new PointerEvent(type,init):type==='wheel'?new WheelEvent(type,init):new MouseEvent(type,init);
     if(box){event.offsetX=(init.clientX as number)-box.left;event.offsetY=(init.clientY as number)-box.top;}
-    return target.dispatchEvent(event);
+    return fire(target,event);
   }
   function mouse(target:any,type:string,extra:Record<string,unknown>){
     const init={...mods,...at,bubbles:true,cancelable:true,composed:true,view:g,pointerId:1,pointerType:'mouse',isPrimary:true,buttons,...extra};
-    const allowed=fire(target,type,init);
-    if(type.startsWith('pointer')&&allowed)fire(target,type.replace('pointer','mouse'),init);
+    const allowed=point(target,type,init);
+    if(type.startsWith('pointer')&&allowed)point(target,type.replace('pointer','mouse'),init);
     return allowed;
   }
   const locked=()=>document.pointerLockElement as any;
@@ -64,7 +65,7 @@ export function installDesktopInput(dom:Dom,post:(message:object)=>void){
         const target=document.activeElement??document;
         const event=new KeyboardEvent(down?'keydown':'keyup',{...mods,code:String(e.code??''),key:String(e.key??''),
           repeat:!!e.repeat,bubbles:true,cancelable:true,composed:true});
-        target.dispatchEvent(event);
+        fire(target,event);
         dom.keyed(event);
         return true;
       }
@@ -82,7 +83,7 @@ export function installDesktopInput(dom:Dom,post:(message:object)=>void){
         const button=e.button|0,bit=button===0?1:button===1?4:button===2?2:0;
         buttons=e.down?buttons|bit:buttons&~bit;
         mouse(target,e.down?'pointerdown':'pointerup',{button});
-        if(!e.down&&fire(target,button===0?'click':button===2?'contextmenu':'auxclick',{...mods,...at,bubbles:true,cancelable:true,composed:true,view:g,button,buttons})&&button===0)dom.clicked(target);
+        if(!e.down&&point(target,button===0?'click':button===2?'contextmenu':'auxclick',{...mods,...at,bubbles:true,cancelable:true,composed:true,view:g,button,buttons})&&button===0)dom.clicked(target);
         return true;
       }
       case 'hover':{
@@ -96,7 +97,7 @@ export function installDesktopInput(dom:Dom,post:(message:object)=>void){
       }
       case 'wheel':{
         const target=locked()??dom.pick(+e.x||0,+e.y||0)??dom.primary()??document.body;
-        fire(target,'wheel',{...mods,...at,bubbles:true,cancelable:true,composed:true,view:g,deltaX:+e.dx||0,deltaY:+e.dy||0,deltaMode:0});
+        point(target,'wheel',{...mods,...at,bubbles:true,cancelable:true,composed:true,view:g,deltaX:+e.dx||0,deltaY:+e.dy||0,deltaMode:0});
         return true;
       }
       case 'touch':

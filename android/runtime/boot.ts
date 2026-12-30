@@ -2,6 +2,7 @@ import {sessionBoot} from './launch.ts';
 import { pageRecords } from './records.ts';
 import "./polyfills.ts";
 import { surfaces } from "../../runtime/js/shared/surfaces.ts";
+import { fire } from "../../runtime/js/core/fire.ts";
 import { seedRandom } from "../bench/seed.ts";
 import './platform.ts';
 import { installCompanion } from './companion.ts';
@@ -30,7 +31,7 @@ g.__androidEvent=(event:any,data:ArrayBuffer|null)=>{
   if(event.type==='resume'){
     if(suspended){
       suspended=false;
-      dispatchEvent(new Event('focus'));
+      fire(window,new Event('focus'));
     }
     return;
   }
@@ -58,7 +59,7 @@ g.__androidEvent=(event:any,data:ArrayBuffer|null)=>{
     g.__companionRelease?.();
     if(!suspended){
       suspended=true;
-      dispatchEvent(new Event('blur'));
+      fire(window,new Event('blur'));
     }
   }
   if(g.__shellEvent)return g.__shellEvent(event);

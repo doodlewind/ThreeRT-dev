@@ -21,7 +21,7 @@ function fixture(){
   const draw=(name:string)=>(...args:unknown[])=>{calls.push([name,...args]);return 42;};
   const host:any={__native:{sys:{now:()=>performance.now()},c2d:{
     create:draw('create'),setTransform:draw('matrix'),reset:draw('reset'),resize:draw('resize'),
-  }},atob,btoa,performance,innerWidth:960,innerHeight:540,addEventListener:()=>{},dispatchEvent:()=>true,navigator:{},location:{href:'https://example.test/'}};
+  }},atob,btoa,performance,innerWidth:960,innerHeight:540,addEventListener:()=>{},dispatchEvent:()=>true,_fire:()=>true,navigator:{},location:{href:'https://example.test/'}};
   runInNewContext(bundle+';Object.assign(globalThis,api);',host);
   host.installCanvas2D();
   const markup='<html><body><canvas width="480" height="548" id="dial"></canvas></body></html>';
