@@ -57,7 +57,7 @@ threert doctor                 # what this machine has for each platform
 ```
 
 - **Android:** the SDK, NDK, JDK 17, JavaScriptCore libraries, a signing key and the `aarch64-linux-android` Rust target, as in [android/SETUP.md](../android/SETUP.md). No Gradle or Android Studio. An arm64 device or emulator for `run` and `dev`.
-- **iOS:** a Mac with Xcode and the `aarch64-apple-ios-sim` Rust target (`aarch64-apple-ios` for iPhones). No Xcode project. See [ios/README.md](../ios/README.md). A ray traced game needs an iPhone or iPad, [xcodegen](https://github.com/yonaskolb/XcodeGen) and an Apple developer team.
+- **iOS:** a Mac with Xcode and the `aarch64-apple-ios-sim` Rust target (`aarch64-apple-ios` for iPhones). See [ios/README.md](../ios/README.md). A game with a page needs [xcodegen](https://github.com/yonaskolb/XcodeGen) and an Apple developer team.
 - **Node** 22.18 or newer runs the CLI's TypeScript directly. The repository uses Node 24.
 
 ## A project
@@ -79,7 +79,7 @@ star-hop/
 | `id` | Android application id and iOS bundle identifier: lowercase reverse-DNS such as `com.example.starhop`. `dev.threert.*` is reserved. On the desktop it names the folder a player's saves are in: keep it when the game changes its name, or they start again. |
 | `version`, `build` | Marketing version (`1.2.3`) and a whole build number that grows with every release (versionCode, CFBundleVersion) |
 | `entry` | The module bundled into `game.js`, or the page of [a project of Vite](#a-project-of-vite), `index.html`. |
-| `html` | The game's page: markup and styles around the canvas, as in a browser. On iOS only a ray traced game has one so far. ([docs/PROJECTS.md](../docs/PROJECTS.md)) |
+| `html` | The game's page: markup and styles around the canvas, as in a browser. ([docs/PROJECTS.md](../docs/PROJECTS.md)) |
 | `assets` | A folder copied as-is. The game reads `assets/level.json` with `fetch("assets/level.json")`. |
 | `icon` | A square PNG, 1024 px. Without one the app uses the ThreeRT mark. |
 | `hosts`, `viewport`, `requires`, `enhances` | Which hosts it is for and what it needs of them: [docs/HOSTS.md](../docs/HOSTS.md). |
@@ -114,8 +114,8 @@ from the project: it comes with the app. A project is one of Vite when its `pack
   ([docs/PROJECTS.md](../docs/PROJECTS.md#a-project-of-vite)).
 - With a script as `entry`, Vite builds that, and `html` or else Vite's `index.html` is the markup alone.
 
-These builds take such a project: Android, `threert package`, the desktop and, for `renderer: "hybrid"`, iOS. Other iOS games
-and `threert build web` still take a script, without the project's Vite.
+Android, iOS, the desktop and `threert package` build such a project. `threert build web` still takes a script, without the
+project's Vite.
 
 ### Splash
 
@@ -198,12 +198,13 @@ A release build ignores dev servers: it reads only the files inside the app.
   (a PKCS#8 key and PEM certificate). The default is the development key from [android/README.md](../android/README.md).
   Use your own key for anything you distribute: Android only updates an app signed with the same key.
 - **iOS Simulator:** `build/ios/<Name>.app`, signed ad hoc.
-- **iPhone and iPad:** `threert build ios --release --iphone --identity "Apple Development: …" --profile <file.mobileprovision>`
+- **iPhone and iPad, a game with a page or ray tracing:** `threert build ios --iphone --team <id>` writes `build/iphone/<Name>.app`,
+  signed by Xcode, and `--archive` an `.xcarchive` to distribute from Xcode's Organizer. `--bundle-id <id>` builds it under
+  another id, for a test beside the published app. Its scripts are compiled ahead of time, which some games cannot take yet.
+  ([iphone/README.md](../iphone/README.md#one-game-as-its-own-app))
+- **iPhone and iPad, a script alone:** `threert build ios --release --iphone --identity "Apple Development: …" --profile <file.mobileprovision>`
   writes `build/iphone/<Name>.app`. The profile must cover the app's id. Install it with
-  `xcrun devicectl device install app --device <id> build/iphone/<Name>.app`. For the App Store see the next point: these apps have no archive yet.
-- **A ray traced game for iPhone and iPad:** `threert build ios --team <id>` writes `build/iphone/<Name>.app`, signed by Xcode,
-  and `--archive` an `.xcarchive` to distribute from Xcode's Organizer. `--bundle-id <id>` builds it under another id, for a
-  test beside the published app. ([iphone/README.md](../iphone/README.md#one-game-as-its-own-app))
+  `xcrun devicectl device install app --device <id> build/iphone/<Name>.app`. These apps have no archive for the App Store.
 
 ## ThreeRT for macOS, Windows and iPhone
 
@@ -236,12 +237,8 @@ The game runs in a JavaScriptCore realm, not a browser. It has:
 
 **A game with a page** runs as its package does in the ThreeRT app, so it has what
 [docs/PROJECTS.md](../docs/PROJECTS.md#what-the-page-runs-in) lists for a project: the browser-shaped DOM, HTML and CSS over the picture,
-`<img>` and `TextureLoader`, DOM events, `navigator.getGamepads()`, and no HUD hooks. These have one:
-
-| | Android | iOS |
-| --- | --- | --- |
-| `renderer: "hybrid"` | yes | yes |
-| `html`, a page in `hud`, or a project of Vite | yes | not yet: it runs as a script alone |
+`<img>` and `TextureLoader`, DOM events, `navigator.getGamepads()`, and no HUD hooks. A game has one with `html`, a page in `hud`,
+a page as its `entry`, a project of Vite or `renderer: "hybrid"`. Its app needs iOS 17.
 
 Any other game is a script alone, without a DOM: `document.createElement("canvas")` makes an offscreen 2D canvas (useful for
 `CanvasTexture`), and nothing else exists: no `<img>` (so no `TextureLoader`), CSS or HTML overlay. Its script may be up to
@@ -286,5 +283,5 @@ three.js game.
 - **iOS** ([ios/README.md](../ios/README.md)): the native page in `android/native` is built as a static library for
   iOS and linked into a small UIKit shell. wgpu renders into a `CAMetalLayer`. The shell handles touches, game
   controllers, a hardware keyboard, the game's files and `localStorage`.
-  A game with `renderer: "hybrid"` is its package in the player of ThreeRT for iPhone, without the library and with its
-  scripts as machine code ([iphone/README.md](../iphone/README.md#one-game-as-its-own-app)).
+  A game with a page or ray tracing is its package in the player of ThreeRT for iPhone, without the library and, on a device,
+  with its scripts as machine code ([iphone/README.md](../iphone/README.md#one-game-as-its-own-app)).

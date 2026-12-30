@@ -79,12 +79,13 @@ export const global: any = __tsn2_host_global();
 const NATIVES = "extern TsnV __tsn2_host_unit(TsnV, TsnV, TsnV), __tsn2_host_builtins(TsnV, TsnV, TsnV), __tsn2_host_global(void);\n";
 const VIEWS = "Int8Array Uint8Array Uint8ClampedArray Int16Array Uint16Array Int32Array Uint32Array Float32Array Float64Array BigInt64Array BigUint64Array";
 
+/** The words of a script that may be names of the global object: esbuild replaces one only where the script has not declared it. */
+export const namesOf = (source: string) => [...new Set(source.match(/[A-Za-z_$][\w$]*/g))].filter(name => !LANGUAGE.has(name));
+
 /** A unit as a module of the program: one function, called when the host evaluates the source it was made from. */
 function moduleOf(unit: Unit): string {
   const wrap = (async: string) => `export default ${async}function (${(unit.parameters ?? []).join(", ")}) {\n${unit.source}\n}`;
-  // esbuild replaces a name only where the script has not declared it, so any word of the source may stand here.
-  const names = new Set<string>(unit.source.match(/[A-Za-z_$][\w$]*/g));
-  const define = Object.fromEntries([...names].filter(n => n !== "__page" && !LANGUAGE.has(n)).map(name => [name, `__page.${name}`]));
+  const define = Object.fromEntries(namesOf(unit.source).filter(n => n !== "__page").map(name => [name, `__page.${name}`]));
   const compile = (code: string) => transformSync(code, { define, format: "esm", target: "esnext", legalComments: "none", logLevel: "silent" }).code;
   let code: string;
   try { code = compile(wrap("")); }

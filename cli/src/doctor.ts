@@ -65,7 +65,7 @@ export function checks(): Record<string, Check[]> {
       [booted.length > 0, booted.length ? `Booted simulator: ${booted.join(", ")}` : "No simulator booted (run and dev boot one)", undefined],
       [!!deviceSdk && targets.has("aarch64-apple-ios"), "iPhone builds (iOS SDK, aarch64-apple-ios)", "rustup target add aarch64-apple-ios (only for --iphone)"],
       [identities > 0, `${identities} Apple signing identit${identities === 1 ? "y" : "ies"}`, "Only for --iphone: sign in to Xcode with your Apple account"],
-      [!!read("xcodegen", ["--version"]), "xcodegen", "brew install xcodegen (only for ray traced games)"],
+      [!!read("xcodegen", ["--version"]), "xcodegen", "brew install xcodegen (for games with a page or ray tracing)"],
     ] : [[false, "iOS needs a Mac with Xcode"]],
     macOS: mac ? [
       [!!read("xcrun", ["-sdk", "macosx", "-f", "swiftc"]), "Xcode's command line tools (swiftc)", "xcode-select --install"],

@@ -176,6 +176,11 @@ final class Resources {
         /// package's folder is the page's site root: "/scene/a.bin" reads <root>/scene/a.bin.
         case package(origin: URL, root: URL)
     }
+    /// `threert dev`: the server that has the files of a game's own app (iphone/Game), in place of those it carries.
+    static var server: URL?
+    /// The app is one game. Nobody but the app itself answers for the game's files.
+    static var ownGame: Bool { server != nil || !Blobs.carried.isEmpty }
+
     let scope: Scope
     /// "host/path" → sha256.
     private var pins: [String: String] = [:]
@@ -219,6 +224,21 @@ final class Resources {
         }
         guard allowed(url) else { return answer(["type": "net", "id": id, "error": "Outside this title: \(url.host ?? "")\(url.path)"], nil) }
         let mime = Resources.mime(url)
+        func load(_ request: URLRequest, from: URL) {
+            var request = request
+            request.httpMethod = method
+            tasks[id] = HTTP.shared.get(request) { data, response, error in
+                if let error { return answer(["type": "net", "id": id, "error": error.localizedDescription], nil) }
+                let http = response as? HTTPURLResponse
+                let type = (http?.value(forHTTPHeaderField: "Content-Type")?.split(separator: ";").first.map(String.init)) ?? mime
+                answer(["type": "net", "id": id, "url": from == url ? http?.url?.absoluteString ?? text : text, "status": http?.statusCode ?? 200, "mime": type], data)
+            }
+        }
+        if let server = Resources.server, var at = URLComponents(url: url, resolvingAgainstBaseURL: true) {
+            (at.scheme, at.host, at.port) = (server.scheme, server.host, server.port)
+            guard let there = at.url else { return answer(["type": "net", "id": id, "error": "Invalid address \(text)"], nil) }
+            return load(URLRequest(url: there, cachePolicy: .reloadIgnoringLocalCacheData), from: there)
+        }
         if let sha = pin(url) {
             if Blobs.has(sha), let data = Blobs.read(sha) {
                 return answer(["type": "net", "id": id, "url": text, "status": 200, "mime": mime], method == "HEAD" ? Data() : data)
@@ -236,14 +256,7 @@ final class Resources {
         }
         // As a web server answers for a file it does not have.
         if !Blobs.carried.isEmpty { return answer(["type": "net", "id": id, "url": text, "status": 404, "mime": "text/plain"], Data()) }
-        var request = URLRequest(url: url)
-        request.httpMethod = method
-        tasks[id] = HTTP.shared.get(request) { data, response, error in
-            if let error { return answer(["type": "net", "id": id, "error": error.localizedDescription], nil) }
-            let http = response as? HTTPURLResponse
-            let type = (http?.value(forHTTPHeaderField: "Content-Type")?.split(separator: ";").first.map(String.init)) ?? mime
-            answer(["type": "net", "id": id, "url": http?.url?.absoluteString ?? text, "status": http?.statusCode ?? 200, "mime": type], data)
-        }
+        load(URLRequest(url: url), from: url)
     }
 
     func abort(_ id: Int) { tasks.removeValue(forKey: id)?.cancel() }

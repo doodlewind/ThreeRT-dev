@@ -25,7 +25,9 @@ import { createRequire } from "node:module";
 import { formatErrors, REPO, threeGlobals } from "./bundle.ts";
 import { projectControls, rendererRequirements } from "../../android/catalog/manifest.ts";
 import { packageHybrid } from "../../android/catalog/hybrid-package.ts";
-import { checkPage, viteProject, watchViteEntry, withViteEntry, type ViteEntry } from "../../tools/hybrid-vite.ts";
+import { scriptKind, type ScriptElement } from "../../runtime/dom/script-kind.ts";
+import { classicModule } from "../../tools/tsn/classic.ts";
+import { checkPage, isPage, viteProject, watchViteEntry, withViteEntry, type ViteEntry } from "../../tools/hybrid-vite.ts";
 import { rendererCheck } from "../../tools/renderer-entry.ts";
 import { parseHTML } from "linkedom";
 import { projectInput, type AppManifest } from "./manifest.ts";
@@ -38,6 +40,8 @@ export interface PackageOptions {
   out?: string; release?: boolean;
   /** Files of the asset folder to leave out, by their path in the project; `*` stands for any part of a name. */
   exclude?: string[];
+  /** For a player that compiles the game before (iphone/README.md) and can evaluate no script: the page's own are in game.js. */
+  compiled?: boolean;
 }
 
 /** The page of a project that has none. */
@@ -113,6 +117,13 @@ export function stageAssets(project: string, folders: Mount[], out: string, excl
   if (stale.length) throw new Error(`Nothing in ${names.join(" or ") || "the project's assets"} to exclude at ${stale.map(({ path }) => path).join(", ")}`);
 }
 
+/**
+ * Whether the app of a game is its package, which it plays as the library plays a project: with a document, and what the page
+ * shows over the canvas. A project of Vite has a page. Any other game is a script alone.
+ */
+export const paged = (project: string, m: AppManifest) =>
+  m.renderer === "hybrid" || !!m.html || isPage(m.entry) || !!viteProject(resolve(project, m.entry), project);
+
 // Packages run in the browser-shaped native page. A standalone app
 // may instead receive raw Pocket events, so keep this default local.
 const pageInput = (m: AppManifest) => projectInput(m, projectControls(m.input, m.controls));
@@ -124,20 +135,54 @@ function viteOf(project: string, m: AppManifest) {
   return vite;
 }
 
-/** The script files that the built page names and its package has, by their `src` (android/catalog/package-scripts.ts). */
-function pageScripts(html: string, folders: Mount[]) {
+/** A classic script of the page: its place among the page's scripts, and its `src` where it is a file of the package. */
+interface PageScript { at: number; src: string | null; text(): string }
+
+function pageScripts(html: string, folders: Mount[]): PageScript[] {
   const root = "http://package.invalid";
-  const named: { getAttribute(name: string): string | null }[] = Array.from(parseHTML(html).document.querySelectorAll("script[src]:not([type=module])"));
-  return named.map(script => script.getAttribute("src")!).filter(src => {
-    if (!URL.canParse(src, root) || new URL(src, root).origin !== root) return false;
+  const all: (ScriptElement & { textContent: string | null })[] = Array.from(parseHTML(html).document.querySelectorAll("script"));
+  return all.flatMap((script, at): PageScript[] => {
+    if (!["classic", "deferred"].includes(scriptKind(script))) return [];
+    const src = script.getAttribute("src");
+    if (src === null) return [{ at, src, text: () => script.textContent ?? "" }];
+    if (!URL.canParse(src, root) || new URL(src, root).origin !== root) return [];
     const path = decodeURIComponent(new URL(src, root).pathname);
-    return folders.some(({ from, at }) => { const inside = relative("/" + at, path); return !inside.startsWith("..") && existsSync(join(from, inside)); });
+    const file = folders.map(({ from, at }) => ({ from, inside: relative("/" + at, path) })).filter(({ inside }) => !inside.startsWith(".."))
+      .map(({ from, inside }) => join(from, inside)).find(file => existsSync(file));
+    return file ? [{ at, src, text: () => readFileSync(file, "utf8") }] : [];
   });
 }
 
+/** The module that runs them (android/catalog/package-scripts.ts). */
+function scriptsModule(scripts: PageScript[], compiled: boolean): Plugin {
+  const runner = JSON.stringify(join(import.meta.dirname, "../../android/catalog/package-scripts.ts"));
+  return {
+    name: "threert-page-scripts",
+    setup(b) {
+      b.onResolve({ filter: /^threert:page-scripts(\/\d+)?$/ }, ({ path }) => ({ path, namespace: "page-scripts" }));
+      b.onLoad({ filter: /.*/, namespace: "page-scripts" }, ({ path }) => {
+        const one = scripts.find(({ at }) => path.endsWith("/" + at));
+        let contents = compiled
+          ? `import { callScripts } from ${runner};\n${scripts.map(({ at }) => `import s${at} from "threert:page-scripts/${at}";\n`).join("")}callScripts({ ${scripts.map(({ at }) => `${at}: s${at}`).join(", ")} });`
+          : `import { evaluateScripts } from ${runner};\nawait evaluateScripts(${JSON.stringify(scripts.flatMap(({ src }) => src ?? []))});`;
+        if (one) {
+          // One that fails does not stop the next.
+          try { contents = classicModule(one.text()); } catch (e) {
+            const why = `The page's script ${one.src ?? "at " + one.at} cannot be compiled: ${(e as Error).message.split("\n").find(line => line.includes("ERROR"))?.replace(/^.*ERROR:\s*/, "") ?? (e as Error).message}`;
+            console.warn(why);
+            contents = `export default function () { throw new SyntaxError(${JSON.stringify(why)}); }`;
+          }
+        }
+        return { contents, loader: "js", resolveDir: import.meta.dirname };
+      });
+    },
+  };
+}
+
 /** How the entry and everything it imports become game.js. */
-async function options(project: string, m: AppManifest, out: string, release: boolean, plugins: Plugin[] = [], vite?: ViteEntry): Promise<BuildOptions> {
+async function options(project: string, m: AppManifest, out: string, release: boolean, plugins: Plugin[] = [], vite?: ViteEntry, compiled = false): Promise<BuildOptions> {
   const input = pageInput(m), requirements = rendererRequirements(m);
+  if (vite?.page) plugins = [...plugins, scriptsModule(pageScripts(vite.html!, [...mounts(project, m, vite.publicDir), { from: vite.dist, at: "" }]), compiled)];
   // The player awaits the whole module. Place a self-contained check before
   // all bundled dependencies while keeping the entry's exports inspectable.
   const guard = requirements && await build({
@@ -151,7 +196,7 @@ async function options(project: string, m: AppManifest, out: string, release: bo
     // A page runs its own scripts before its modules.
     ...(vite?.page ? {
       stdin: {
-        contents: [join(import.meta.dirname, "../../android/catalog/package-scripts.ts"), vite.entry].map(file => `import ${JSON.stringify(file)};\n`).join(""),
+        contents: ["threert:page-scripts", vite.entry].map(file => `import ${JSON.stringify(file)};\n`).join(""),
         resolveDir: vite.dist, sourcefile: "page.js",
       },
     } : { entryPoints: [vite?.entry ?? resolve(project, m.entry)] }),
@@ -172,7 +217,6 @@ async function options(project: string, m: AppManifest, out: string, release: bo
       // Vite has already applied glob, env and hot. The rest is of the one module that the page evaluates, which has it by
       // this name (android/runtime/modules.ts).
       ...(vite && { "import.meta": "__trtMeta" }),
-      ...(vite?.page && { __PAGE_SCRIPTS__: JSON.stringify(pageScripts(vite.html!, [...mounts(project, m, vite.publicDir), { from: vite.dist, at: "" }])) }),
     },
     plugins: [threeGlobals(), ...plugins],
     // Older mobile players forward hardware events but do not install a
@@ -237,13 +281,13 @@ function fresh(out: string) {
 }
 
 /** Adds what is built to the assets that are staged in `out`, if any are. */
-async function make(project: string, m: AppManifest, out: string, release: boolean, vite?: ViteEntry) {
+async function make(project: string, m: AppManifest, out: string, release: boolean, vite?: ViteEntry, compiled?: boolean) {
   if (vite) {
     if (vite.page && dirname(vite.page) !== vite.dist) throw new Error(`${m.entry} is not in the root folder of its Vite project, where a package has its page. Set "root" in the Vite config`);
     cpSync(vite.dist, out, { recursive: true, filter: src => src !== vite.entry && src !== vite.page && !basename(src).startsWith(".") });
   }
   let result: BuildResult;
-  try { result = await build({ ...await options(project, m, out, release, [], vite), write: false }); } catch (e) { throw new Error(formatErrors(e)); }
+  try { result = await build({ ...await options(project, m, out, release, [], vite, compiled), write: false }); } catch (e) { throw new Error(formatErrors(e)); }
   const names = [...result.outputFiles!.map(file => file.path), join(out, "files.json")].filter(file => existsSync(file)).map(file => relative(out, file));
   if (names.length) throw new Error(`The game has ${names.join(" and ")} at its site root, and so has every package. Rename the game's`);
   for (const { path, contents } of result.outputFiles!) {
@@ -258,7 +302,7 @@ export async function packageProject(project: string, m: AppManifest, opts: Pack
   fresh(out);
   const all = (built?: ViteEntry) => {
     stageAssets(project, mounts(project, m, built?.publicDir), out, opts.exclude);
-    return make(project, m, out, release, built);
+    return make(project, m, out, release, built, opts.compiled);
   };
   return vite ? withViteEntry(vite, resolve(project, m.entry), {}, all) : all();
 }

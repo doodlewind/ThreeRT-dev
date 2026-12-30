@@ -2,11 +2,12 @@
 // launched over adb. The shell's activity keeps its class name; only the
 // application id, label, version and icon are the game's.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { join, resolve } from "node:path";
-import { isPage, viteProject } from "../../tools/hybrid-vite.ts";
+import { join } from "node:path";
 import { bundle, REPO, stageIdentity } from "./bundle.ts";
-import { beyond, packageProject } from "./package.ts";
+import { beyond, packageProject, paged } from "./package.ts";
 import type { AppManifest } from "./manifest.ts";
+
+export { paged };
 
 export const ACTIVITY = "dev.threert.play.MainActivity";
 export const label = "Android";
@@ -17,13 +18,6 @@ export function fileName(m: AppManifest, release: boolean) {
 
 /** The most that one of these devices cools away, a handheld with a fan (HybridProfile.java tells each its own). */
 export const WATTS = 10;
-
-/**
- * Whether the game is its package (docs/PROJECTS.md), which the APK plays as the library plays a project: with a
- * document, and what the page shows over the canvas. A project of Vite has a page. Any other is a script alone.
- */
-export const paged = (project: string, m: AppManifest) =>
-  m.renderer === "hybrid" || !!m.html || isPage(m.entry) || !!viteProject(resolve(project, m.entry), project);
 
 /** Bundles the game and builds its APK. Returns the APK's path. */
 export async function build(project: string, m: AppManifest, opts: { release?: boolean }) {

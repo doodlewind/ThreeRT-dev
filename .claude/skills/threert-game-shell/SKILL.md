@@ -14,10 +14,11 @@ piece: copy its patterns.
 a page's DOM, so most of the porting checklist below is not for them. Their iPhone app is described in
 [iphone/README.md](../../../iphone/README.md#one-game-as-its-own-app). Run it on a real iPhone, never in the simulator.
 
-**Games for Android that have a page** keep it. For a project of Vite name the page as the entry (`"entry": "index.html"`), and
+**Games that have a page** keep it. For a project of Vite name the page as the entry (`"entry": "index.html"`), and
 `threert` runs the project's own Vite: nothing in the game changes ([cli/README.md](../../../cli/README.md#a-project-of-vite)).
-Otherwise name it beside the script (`"html": "game.html"`). Leave the DOM, CSS and event listeners as they are. What such a page can use is in [docs/PROJECTS.md](../../../docs/PROJECTS.md#what-the-page-runs-in). On iOS a page
-is there for ray traced games only, so a game for both platforms goes through the checklist below.
+Otherwise name it beside the script (`"html": "game.html"`). Leave the DOM, CSS and event listeners as they are. What such a page can use is in [docs/PROJECTS.md](../../../docs/PROJECTS.md#what-the-page-runs-in). For
+the checks on iOS see [iphone/README.md](../../../iphone/README.md#one-game-as-its-own-app): `threert dev ios` and `threert run ios`
+play it in the simulator, and a real iPhone runs its scripts compiled ahead of time, without WebAssembly.
 
 The game runs in a JavaScriptCore realm with three.js r188 and ThreeRT's native renderer, not in a browser. Most of a
 port without a page is removing what assumed one.

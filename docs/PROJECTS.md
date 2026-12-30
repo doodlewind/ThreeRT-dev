@@ -104,6 +104,7 @@ folder at the site root:
   one from another server is not loaded.
 - What a classic script declares with `var` or `function`, or sets on `window`, is there for the scripts after it. What it
   declares with `let`, `const` or `class` stays its own.
+- In an iPhone app these scripts are compiled when it is built. `threert` warns of one that cannot be.
 - `needs` takes files of the public folder as well, by their path in the project: `"public/scene/whole*.bin"`.
 - `game.js` and `files.json` are the package's own names, which the public folder cannot use.
 

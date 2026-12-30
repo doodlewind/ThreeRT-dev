@@ -77,7 +77,7 @@ Options
   --rebuild          dev: rebuild and reinstall the development app even if it is current
   --iphone           build ios, run ios: for a real iPhone or iPad (a ray traced game always is)
   --identity <name> --profile <file>   what signs it
-  Of a ray traced game (renderer "hybrid"), build ios and run ios:
+  Of a game with a page or ray tracing, for a real iPhone:
   --team <id>        the Apple team that signs it (or THREERT_TEAM)
   --archive          an .xcarchive, to send to the App Store from Xcode
   --bundle-id <id>   under another id, for a test beside the published app

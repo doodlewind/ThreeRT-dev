@@ -53,15 +53,23 @@ games themselves only run on a device.
 
 ## One game as its own app
 
-A ray traced game (`"renderer": "hybrid"` in `threert.json`) becomes an app that anybody can publish under their own name:
-its icon, its id, its package inside. A tap opens the game itself. There is no library. The game reaches the network
-by itself ([cli/README.md](../cli/README.md#network)).
+A game with a page ([cli/README.md](../cli/README.md#what-the-game-can-use)) or ray tracing (`"renderer": "hybrid"` in
+`threert.json`) becomes an app that anybody can publish under their own name: its icon, its id, its package inside. A tap opens
+the game itself. There is no library. The game reaches the network by itself ([cli/README.md](../cli/README.md#network)).
 
 ```sh
 threert init my-game --template raytraced        # templates/raytraced: a room, a lamp, touch
 cd my-game
 threert run ios --team <your Apple team's id>    # built, installed and opened on the connected iPhone
 threert build ios --team … --archive             # build/iphone/<Name>.xcarchive
+```
+
+Without ray tracing the app is for the simulator, and with `--iphone` for the device:
+
+```sh
+threert dev ios                                  # from a dev server on this Mac, in the simulator
+threert run ios                                  # the app itself, in the simulator
+threert run ios --iphone --team …
 ```
 
 The archive opens in Xcode's Organizer: **Distribute App** sends it to TestFlight and the App Store with your account.
@@ -71,14 +79,17 @@ It is a usual Xcode project (`.threert/iphone/<Name>.xcodeproj`, made anew by ea
   therefore compiles the player's scripts and the game's ahead of time with [tsn](../tools/tsn/build.ts) 0.7.0, which it
   fetches once. So a change to a script is a new build and, for players, a new version of the app. `--interpreted` leaves the
   compiler out, for a look at a game that does not compile: several times slower.
-- **What the compiled game cannot do:** `eval` and `new Function`, page workers, PocketJS interfaces, and running twice in
+- **What the compiled game cannot do:** `eval` and `new Function`, WebAssembly (so no physics or decoder that is made of it), page workers, PocketJS interfaces, and running twice in
   a process. After a failure the app asks to be opened again.
 - **Files.** The asset folder is in the app and is read from there. What only a stronger device
   reads stays out: `"needs": { "scene/whole*.bin": { "watts": 20 } }` in `threert.json`.
 - **Ray tracing** needs an iPhone 15 Pro, an iPhone 16 or later, or an iPad with M3 or later. Elsewhere three.js draws the
   game without it. The app shows no switch: a game that wants one sets `renderer.rayTracing.enabled`, and the app keeps the
   choice. Try a phone without ray queries with `THREERT_HWRT=0` in the environment.
-- **On a device only.** The simulator's GPU has no ray queries, and leaves out things that a real one draws.
+- **The page's own scripts**, where the page is the `entry`, are compiled as well ([classic.ts](../tools/tsn/classic.ts)). Like a
+  module's, their code is strict, and a name that nobody has declared reads as `undefined`.
+- **In the simulator** JavaScriptCore has its compiler, so the scripts are not compiled ahead of time. Its GPU has no ray
+  queries and leaves out things that a real one draws: a ray traced game is for a device only. Try each game on an iPhone too.
 - [game.ts](game.ts) builds it from [Game/](Game) and the player this client has too ([Page.swift](ThreeRT/Page.swift)).
   The log has `[page] compiled ahead of time: …` with the scripts' names. `node tools/tsn/test.ts` tests the backend
   ([runtime/crates/jsc](../runtime/crates/jsc/src/tsn_backend.rs)).

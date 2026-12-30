@@ -6,13 +6,14 @@
 //   --app <dir>          the game's package with app.json beside it, as `threert build ios` stages it
 //   --out <path>         .app, or .xcarchive to send to App Store Connect from Xcode
 //   --build-dir <dir>    where the Xcode project and all intermediate files go (default out/iphone)
+//   --simulator          for the simulator instead of a device: not signed, and its scripts are not compiled ahead of time,
+//                        since JavaScriptCore has its compiler there. For games without ray tracing
+//   --dev                can play the game from a dev server on this Mac in place of its package (-threertDev <address>)
 //   --interpreted        leaves the scripts to the iPhone's JavaScriptCore, which has no compiler and takes several times as
 //                        long. Without it they are compiled ahead of time (tools/tsn/build.ts)
 //   --id <bundle id>     instead of the game's own, for a test beside the published app
-//   --team <id>          the Apple team that signs (or THREERT_TEAM). THREERT_ASC_* as for build.ts
+//   --team <id>          the Apple team that signs for a device (or THREERT_TEAM). THREERT_ASC_* as for build.ts
 //   --skip-js --skip-cargo   take the page's scripts or the native page that the last build made
-//
-// For iPhones and iPads only: the simulator's GPU has no ray queries, and does not draw everything a real one does.
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, copyFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -32,9 +33,10 @@ const app = JSON.parse(readFileSync(join(from, "app.json"), "utf8")) as { name: 
 const files = JSON.parse(readFileSync(join(from, "files.json"), "utf8")) as { renderer: string };
 const product = app.name.replace(/[^A-Za-z0-9]/g, "") || "Game", id = option("--id") ?? app.id;
 const out = resolve(option("--out") ?? join(work, product + ".app")), archive = out.endsWith(".xcarchive");
-const team = option("--team") ?? process.env.THREERT_TEAM;
-if (!team) throw new Error("--team <the Apple team that signs it>");
-const compiled = !flag("--interpreted");
+const simulator = flag("--simulator"), team = option("--team") ?? process.env.THREERT_TEAM;
+if (!simulator && !team) throw new Error("--team <the Apple team that signs it>");
+if (simulator && (archive || files.renderer === "hybrid")) throw new Error(archive ? "An archive is for a device" : "The simulator's GPU has no ray queries: build a ray traced game for a device");
+const compiled = !simulator && !flag("--interpreted");
 mkdirSync(work, { recursive: true });
 
 // 1. The page's scripts: those of the clients, but only what one package needs.
@@ -54,7 +56,7 @@ if (!flag("--skip-js")) {
 
 // 2. The native page, with the scripts and the game as machine code.
 const lib = join(work, "lib");
-const linkArgs = await nativePage({ page, lib, device: true, compiled: compiled ? { package: from, work: join(work, "compiled") } : undefined, network: true, skipCargo: flag("--skip-cargo") });
+const linkArgs = await nativePage({ page, lib, device: !simulator, compiled: compiled ? { package: from, work: join(work, "compiled") } : undefined, network: true, skipCargo: flag("--skip-cargo") });
 
 // 3. What the app carries: the game's files, its icon, the launch screen's colour, what it uses of the system.
 const game = join(work, "game");
@@ -106,12 +108,12 @@ const spec = {
     // Ray tracing roughly doubles what a scene takes, past the default limit of an iPhone app: ask for the larger one.
     entitlements: { path: join(work, "Game.entitlements"), properties: { "com.apple.developer.kernel.increased-memory-limit": true } },
     settings: { base: {
-      PRODUCT_NAME: product, PRODUCT_BUNDLE_IDENTIFIER: id, SWIFT_VERSION: "5.0", SWIFT_ACTIVE_COMPILATION_CONDITIONS: "THREERT_GAME",
+      PRODUCT_NAME: product, PRODUCT_BUNDLE_IDENTIFIER: id, SWIFT_VERSION: "5.0", SWIFT_ACTIVE_COMPILATION_CONDITIONS: flag("--dev") ? "THREERT_GAME THREERT_DEV" : "THREERT_GAME",
       SWIFT_OBJC_BRIDGING_HEADER: join(here, "Game/Bridging-Header.h"), TARGETED_DEVICE_FAMILY: "1,2",
       ASSETCATALOG_COMPILER_APPICON_NAME: "AppIcon", ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: "NO",
-      SUPPORTED_PLATFORMS: "iphoneos", LIBRARY_SEARCH_PATHS: lib,
+      SUPPORTED_PLATFORMS: simulator ? "iphonesimulator" : "iphoneos", ARCHS: "arm64", LIBRARY_SEARCH_PATHS: lib,
       OTHER_LDFLAGS: ["-lthreert_android", "-lc++", "-liconv", "-lresolv", "-lcompression", ...linkArgs],
-      DEAD_CODE_STRIPPING: "YES", ENABLE_USER_SCRIPT_SANDBOXING: "NO", CODE_SIGN_STYLE: "Automatic", DEVELOPMENT_TEAM: team,
+      DEAD_CODE_STRIPPING: "YES", ENABLE_USER_SCRIPT_SANDBOXING: "NO", CODE_SIGN_STYLE: "Automatic", ...(simulator ? { CODE_SIGNING_ALLOWED: "NO" } : { DEVELOPMENT_TEAM: team }),
     } },
     dependencies: ["Metal", "QuartzCore", "UIKit", "CoreGraphics", "CoreText", "ImageIO", "JavaScriptCore", "GameController", "WebKit", "Security",
       "SystemConfiguration", "CFNetwork", "IOSurface", "AudioToolbox", "CoreAudio", "AVFAudio"].map(name => ({ sdk: name + ".framework" })),
@@ -124,12 +126,12 @@ writeFileSync(file, JSON.stringify(spec, null, 1));
 run("xcodegen", ["generate", "--spec", file, "--project", work, "--quiet"]);
 
 const build = ["-project", join(work, product + ".xcodeproj"), "-scheme", product, "-configuration", "Release", "-derivedDataPath", join(work, "dd"), "-quiet",
-  "-destination", "generic/platform=iOS", "-allowProvisioningUpdates", ...ascAuth()];
+  ...(simulator ? ["-destination", "generic/platform=iOS Simulator"] : ["-destination", "generic/platform=iOS", "-allowProvisioningUpdates", ...ascAuth()])];
 rmSync(out, { recursive: true, force: true });
 mkdirSync(dirname(out), { recursive: true });
 if (archive) run("xcodebuild", [...build, "archive", "-archivePath", out]);
 else {
   run("xcodebuild", [...build, "build"]);
-  renameSync(join(work, "dd/Build/Products/Release-iphoneos", product + ".app"), out);
+  renameSync(join(work, `dd/Build/Products/Release-${simulator ? "iphonesimulator" : "iphoneos"}`, product + ".app"), out);
 }
-console.log(`${out} · ${app.name} ${app.version} (${app.build}) · ${id} · ${compiled ? "compiled" : "interpreted"}\n${join(work, product + ".xcodeproj")}`);
+console.log(`${out} · ${app.name} ${app.version} (${app.build}) · ${id} · ${simulator ? "simulator" : compiled ? "compiled" : "interpreted"}\n${join(work, product + ".xcodeproj")}`);

@@ -68,7 +68,7 @@ function project(t: TestContext, more: Record<string, string> = {}, manifest: Re
 }
 
 /** What a client does with a package: its page as a document, then game.js as a function (android/runtime/player.ts). */
-async function play(out: string) {
+async function play(out: string, evaluates = true) {
   const bundled = (path: string) => buildSync({ entryPoints: [join(import.meta.dirname, "../..", path)], platform: "browser", format: "iife", globalName: "api", bundle: true, write: false }).outputFiles[0].text;
   const { Event, UIEvent, EventTarget } = runInNewContext(bundled("runtime/js/core/events.ts") + "\napi;", { __native: { sys: { now: () => performance.now() } } });
   const events = new EventTarget(), errors: string[] = [];
@@ -83,24 +83,31 @@ async function play(out: string) {
   runInContext(bundled("android/runtime/dom.ts"), guest);
   guest.api.installDocument(readFileSync(join(out, "index.html"), "utf8"));
   const Module = runInContext("Object.getPrototypeOf(async () => {}).constructor", guest);
-  await new Module("__trtMeta", "__trtDeps", "__trtNS", "__trtLoad", '"use strict";\n' + readFileSync(join(out, "game.js"), "utf8"))({ url: "https://app.example/game.js" }, [], {}, () => {});
+  const game = new Module("__trtMeta", "__trtDeps", "__trtNS", "__trtLoad", '"use strict";\n' + readFileSync(join(out, "game.js"), "utf8"));
+  if (!evaluates) guest.eval = undefined;
+  await game({ url: "https://app.example/game.js" }, [], {}, () => {});
   return { said: Array.from<string>(guest.said), errors };
 }
 
 test("a package has what the project's own Vite builds of its page", real, async t => {
   const { root, m } = project(t, {}, { needs: { "public/models/large.bin": { watts: 20 } } });
-  assert.deepEqual([android.paged(root, m), ios.paged(root, m)], [true, false]);
-  const { out } = await packageProject(root, m, { exclude: ["public/models/large.bin"] });
+  assert.deepEqual([android.paged(root, m), ios.paged(root, m)], [true, true]);
+  const exclude = ["public/models/large.bin"], { out } = await packageProject(root, m, { exclude });
   const plan = JSON.parse(readFileSync(join(out, "files.json"), "utf8")), names = Object.keys(plan.files).sort();
   const picture = names.find(name => /^assets\/mark.*\.svg$/.test(name))!, sheet = names.find(name => /^assets\/.*\.css$/.test(name))!;
   assert.deepEqual(names, [picture, sheet, "game.js", "icon.png", "index.html", "models/a.bin", "vendor/late.js", "vendor/legacy.js"].sort());
   assert.match(readFileSync(join(out, sheet), "utf8"), /color:\s*red/);
   assert.ok(readFileSync(join(out, "index.html"), "utf8").includes(`href="/${sheet}"`));
-  const { said, errors } = await play(out);
+  const { said, errors } = await play(out), after = "1 2 interactive";
   assert.deepEqual(said, ["early loading true", "legacy 1", "late interactive", "one", "note", "/" + picture, "./levels/a.json,./levels/b.json", "later", "production", "marked",
-    "https://app.example/models/a.bin", "renderer,renderer,float", "1 2 interactive"]);
+    "https://app.example/models/a.bin", "renderer,renderer,float", after]);
   assert.deepEqual(errors, ["https://example.com/count.js", "/gone.js"].map(src => `The page's script ${src} is not in the package`));
   assert.ok(!existsSync(join(root, "dist")), "the project's own output is left alone");
+
+  // For a player that can evaluate nothing: the page's scripts are code of the package, and do the same.
+  const built = await packageProject(root, m, { exclude, compiled: true, out: join(root, "compiled") });
+  assert.doesNotMatch(readFileSync(join(built.out, "game.js"), "utf8"), /\beval\b|new Function/);
+  assert.deepEqual(await play(built.out, false), { said, errors });
 });
 
 test("a script of a Vite project has the project's page, or the one it names", real, async t => {

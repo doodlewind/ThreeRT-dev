@@ -9,7 +9,7 @@ import { once } from "node:events";
 import { validateManifest, loadManifest, shellConfig } from "../src/manifest.ts";
 import { manifestToCatalogGame } from "../../android/catalog/manifest.ts";
 import { bundle, stageIdentity } from "../src/bundle.ts";
-import { resolveDevPath } from "../src/dev.ts";
+import { mimeOf, resolveDevPath } from "../src/dev.ts";
 import * as android from "../src/android.ts";
 import * as ios from "../src/ios.ts";
 import { init, titleOf, idOf } from "../src/init.ts";
@@ -194,21 +194,27 @@ test("the dev server has the assets of a page where its package has them", () =>
     assert.equal(resolveDevPath(site, bad), undefined, bad);
 });
 
-test("a game with a page is its package on Android, any other a script alone", () => {
+test("a file has the same type from the dev server as from the app that carries it", () => {
+  const read = (file: string) => readFileSync(join(import.meta.dirname, "../..", file), "utf8");
+  const types = [
+    ...read("android/app/src/dev/threert/play/Bundled.java").matchAll(/case ("[^>]+) -> "(\w+\/[^"]+)"/g),
+    ...read("macos/ThreeRT/Resources.swift").matchAll(/case ("[^:]+): return "(\w+\/[^"]+)"/g),
+  ].flatMap(([, names, type]) => names.match(/\w+/g)!.map(name => [name, type]));
+  assert.ok(types.length > 30);
+  for (const [name, type] of types) assert.equal(mimeOf("a." + name).split(";")[0], type, name);
+});
+
+test("the app of a game with a page is its package, any other a script alone", () => {
   const root = project({ "src/main.ts": "", "page.html": "", "hud.tsx": "" });
   const m = (extra: Record<string, unknown>) => {
     writeFileSync(join(root, "threert.json"), JSON.stringify({ ...plain, ...extra }));
     return loadManifest(root);
   };
   const plain = JSON.parse(readFileSync(join(root, "threert.json"), "utf8"));
-  for (const [extra, onAndroid, onIos] of [
-    [{}, false, false], [{ hud: "hud.tsx" }, false, false],
-    [{ html: "page.html" }, true, false], [{ hud: ["hud.tsx", "page.html"] }, true, false],
-    [{ renderer: "hybrid" }, true, true],
-  ] as const) {
-    assert.equal(android.paged(root, m(extra)), onAndroid, JSON.stringify(extra));
-    assert.equal(ios.paged(root, m(extra)), onIos, JSON.stringify(extra));
-  }
+  for (const [extra, page] of [
+    [{}, false], [{ hud: "hud.tsx" }, false],
+    [{ html: "page.html" }, true], [{ hud: ["hud.tsx", "page.html"] }, true], [{ renderer: "hybrid" }, true],
+  ] as const) for (const { paged } of [android, ios]) assert.equal(paged(root, m(extra)), page, JSON.stringify(extra));
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -283,7 +289,10 @@ test("an iPhone app asks for what signs it before it builds anything", { skip: p
   try {
     await assert.rejects(ios.build(root, { ...loadManifest(root), renderer: "hybrid" }, {}), /--team/);
     await assert.rejects(ios.build(root, { ...loadManifest(root), renderer: "hybrid" }, { team: "ABCDE12345", identity: "x" }), /signed by Xcode/);
-    await assert.rejects(ios.build(root, loadManifest(root), { archive: true }), /for ray traced games/);
+    await assert.rejects(ios.build(root, loadManifest(root), { archive: true }), /for games with a page or ray tracing/);
+    const paged = { ...loadManifest(root), html: "page.html" };
+    await assert.rejects(ios.build(root, paged, { iphone: true }), /--team/);
+    await assert.rejects(ios.build(root, paged, { team: "ABCDE12345" }), /add --iphone/);
   } finally { if (team !== undefined) process.env.THREERT_TEAM = team; }
   assert.ok(!existsSync(join(root, ".threert")));
 });

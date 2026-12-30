@@ -4,23 +4,14 @@
 // parser is through before the first of them runs, so a script can already
 // see the elements below it.
 import { fire } from "../js/core/fire.ts";
+import { scriptKind } from "./script-kind.ts";
 
 export interface ScriptHost {
-  /** Runs a classic script. What it declares is there for the scripts after it. */
-  evaluate(source: string, url: string): void;
+  /** Runs a classic script, that of the element. What it declares is there for the scripts after it. */
+  evaluate(source: string, url: string, script: Element): void;
   /** The text of a file in the package. */
   read(url: URL): string | undefined;
   modules(): Promise<unknown>;
-}
-
-const javascript = /^(?:(?:application|text)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/i;
-
-function kind(script: Element) {
-  const type = script.getAttribute("type")?.trim() ?? "";
-  if (type.toLowerCase() === "module") return "module";
-  if (type && !javascript.test(type) || script.hasAttribute("nomodule")) return "data";
-  const deferred = script.hasAttribute("src") && script.hasAttribute("defer") && !script.hasAttribute("async");
-  return deferred ? "deferred" : "classic";
 }
 
 export async function runScripts(doc: any, host: ScriptHost) {
@@ -39,12 +30,12 @@ export async function runScripts(doc: any, host: ScriptHost) {
     }
     doc.currentScript = script;
     // (One that fails does not stop the next.)
-    try { host.evaluate(source, url); } catch (e) { reportError(e); }
+    try { host.evaluate(source, url, script); } catch (e) { reportError(e); }
     doc.currentScript = null;
     if (src !== null) fire(script, new Event("load"));
   }
   const scripts: Element[] = Array.from(doc.querySelectorAll("script"));
-  const of = (wanted: string) => scripts.filter(script => kind(script) === wanted);
+  const of = (wanted: string) => scripts.filter(script => scriptKind(script) === wanted);
   doc.currentScript = null;
   doc.readyState = "loading";
   of("classic").forEach(run);

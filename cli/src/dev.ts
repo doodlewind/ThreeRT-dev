@@ -33,9 +33,10 @@ export interface Target {
   stopLogs(): void;
 }
 
+/** At least what the apps know of their own files. A picture made of SVG, or a style sheet, is one only by its type. */
 const MIME: Record<string, string> = {
-  html: "text/html; charset=utf-8", wasm: "application/wasm",
-  js: "text/javascript", json: "application/json", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp",
+  html: "text/html; charset=utf-8", htm: "text/html; charset=utf-8", css: "text/css", svg: "image/svg+xml", wasm: "application/wasm",
+  js: "text/javascript", mjs: "text/javascript", json: "application/json", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp",
   ktx2: "image/ktx2", glb: "model/gltf-binary", gltf: "model/gltf+json", bin: "application/octet-stream", hdr: "image/vnd.radiance",
   mp3: "audio/mpeg", ogg: "audio/ogg", wav: "audio/wav", m4a: "audio/mp4", txt: "text/plain", woff2: "font/woff2", ttf: "font/ttf",
 };

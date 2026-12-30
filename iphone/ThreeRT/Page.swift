@@ -370,18 +370,19 @@ final class HUDView: WKWebView {
     override var safeAreaInsets: UIEdgeInsets { .zero }
 }
 
-/// Pictures and fonts of the HUD in an app that carries its game: a web view asks for https addresses itself, and nobody
-/// answers at this one. So the HUD gets another scheme for them.
+/// Style sheets, pictures and fonts of the HUD in an app that carries its game: a web view asks for https addresses
+/// itself, and nobody answers at this one. So the HUD's document is in another scheme, and what the page names from its
+/// own place is found there too.
 final class CarriedFiles: NSObject, WKURLSchemeHandler {
     static let scheme = "threert-game"
     private let resources: Resources
     private var next = 0, open: [ObjectIdentifier: Int] = [:]
     init(_ resources: Resources) { self.resources = resources }
 
-    /// What the page sent for the HUD, with the addresses of its files in this scheme.
-    static func point(_ message: String, _ page: URL) -> String {
-        guard let host = page.host else { return message }
-        return message.replacingOccurrences(of: "https://\(host)/", with: "\(scheme)://\(host)/")
+    /// What the page says, or its own address, with the files of the app in this scheme.
+    static func point(_ said: String, _ page: URL) -> String {
+        guard let host = page.host else { return said }
+        return said.replacingOccurrences(of: "https://\(host)/", with: "\(scheme)://\(host)/")
     }
 
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
@@ -771,23 +772,24 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
                 document.documentElement.appendChild(s);})();
                 """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
             config.userContentController = content
-            if !Blobs.carried.isEmpty, let resources { config.setURLSchemeHandler(CarriedFiles(resources), forURLScheme: CarriedFiles.scheme) }
+            if Resources.ownGame, let resources { config.setURLSchemeHandler(CarriedFiles(resources), forURLScheme: CarriedFiles.scheme) }
             let web = HUDView(frame: view.box, configuration: config)
             web.navigationDelegate = self
             view.hud = web
             let nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+            let files = "https: \(CarriedFiles.scheme):"
             let html = "<html><head><meta name='viewport' content='width=960,user-scalable=no'>"
-                + "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src https: \(CarriedFiles.scheme): data: blob:; style-src 'unsafe-inline' https:; font-src https: \(CarriedFiles.scheme): data:; script-src 'nonce-\(nonce)'; base-uri 'none'\">"
+                + "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src \(files) data: blob:; style-src 'unsafe-inline' \(files); font-src \(files) data:; script-src 'nonce-\(nonce)'; base-uri 'none'\">"
                 + "<style>html,body{margin:0;background:transparent}</style>"
                 + "</head><body><script nonce='\(nonce)'>\(hud)</script></body></html>"
             HUDView.rules(for: launch.scope) { rules in
                 if let rules { config.userContentController.add(rules) }
-                web.loadHTMLString(html, baseURL: launch.url)
+                web.loadHTMLString(html, baseURL: Resources.ownGame ? URL(string: CarriedFiles.point(launch.url.absoluteString, launch.url)) : launch.url)
             }
             return
         }
         guard hudReady, let hud = view.hud else { return }
-        hud.evaluateJavaScript("window.applyHUD(\(Blobs.carried.isEmpty ? raw : CarriedFiles.point(raw, launch.url)))", completionHandler: nil)
+        hud.evaluateJavaScript("window.applyHUD(\(Resources.ownGame ? CarriedFiles.point(raw, launch.url) : raw))", completionHandler: nil)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

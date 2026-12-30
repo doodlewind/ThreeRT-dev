@@ -30,9 +30,13 @@ enum Carried {
     static let compiled = Bundle.main.object(forInfoDictionaryKey: "ThreeRTCompiled") as? Bool ?? false
 
     static func launch() throws -> Launch {
-        let files = try PackageFiles.parse(Data(contentsOf: folder.appendingPathComponent("files.json")))
+        #if THREERT_DEV
+        // `threert dev ios` starts the app with its server's address (cli/src/ios.ts).
+        Resources.server = UserDefaults.standard.string(forKey: "threertDev").flatMap { URL(string: $0) }
+        #endif
+        let files = try PackageFiles.parse(Data(contentsOf: (Resources.server ?? folder).appendingPathComponent("files.json")))
         // iOS checks the app's signature, and with it every file.
-        for (path, file) in files.files { Blobs.carried[file.sha256] = folder.appendingPathComponent(path) }
+        if Resources.server == nil { for (path, file) in files.files { Blobs.carried[file.sha256] = folder.appendingPathComponent(path) } }
         let id = app["id"] as? String ?? "game", name = app["name"] as? String ?? files.name ?? ""
         return try Launch(files, at: address, id: id, title: name, renderer: "webgpu", source: "app")
     }
