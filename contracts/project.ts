@@ -18,10 +18,13 @@ const drawnBy = (entry: string) => KINDS.find(([kind]) => kind.test(entry))?.[1]
 
 /**
  * The HUDs a project has, the one it likes best first (docs/HUD.md). Without `hud`, a project with `html` has it in
- * there. An empty list: the game draws what it has to say in its own scene, and needs nothing of a host.
+ * there, and one whose entry is a page in that. An empty list: the game draws what it has to say in its own scene, and needs nothing of a host.
  */
-export function hudWays(m: { hud?: HostFields["hud"]; html?: unknown }): HudWay[] | undefined {
-  if (m.hud === undefined) return m.html ? [{ entry: String(m.html), needs: ["ui.html"] }] : undefined;
+export function hudWays(m: { hud?: HostFields["hud"]; html?: unknown; entry?: unknown }): HudWay[] | undefined {
+  if (m.hud === undefined) {
+    const page = m.html ?? (drawnBy(String(m.entry)) === "ui.html" ? m.entry : undefined);
+    return page ? [{ entry: String(page), needs: ["ui.html"] }] : undefined;
+  }
   return (typeof m.hud === "string" ? [m.hud] : m.hud).map(one => {
     const { entry, needs = [] } = typeof one === "string" ? { entry: one } : one, kind = drawnBy(entry);
     return { entry, needs: [...new Set([...kind ? [kind] : [], ...needs])] };

@@ -8,14 +8,14 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { validateManifest, loadManifest, shellConfig } from "../src/manifest.ts";
 import { manifestToCatalogGame } from "../../android/catalog/manifest.ts";
-import { bundle } from "../src/bundle.ts";
+import { bundle, stageIdentity } from "../src/bundle.ts";
 import { resolveDevPath } from "../src/dev.ts";
 import * as android from "../src/android.ts";
 import * as ios from "../src/ios.ts";
 import { init, titleOf, idOf } from "../src/init.ts";
 import { parseArgs } from "../threert.ts";
 import { desktopArgs } from "../src/desktop.ts";
-import { assetsAt, beyond, excluded, packageProject, watchPackage } from "../src/package.ts";
+import { beyond, excluded, mounts, packageProject, watchPackage } from "../src/package.ts";
 import { fileName } from "../src/macos.ts";
 
 test("desktop markup resolves relative to the project and still needs an application", () => {
@@ -158,12 +158,12 @@ test("bundling maps three.js onto the runtime and stages the game's files", asyn
   assert.ok(!/from\s*["']three/.test(code), "no import statements remain");
   assert.ok(existsSync(join(out.out, "assets/level.json")));
   assert.ok(!existsSync(join(out.out, "assets/.hidden")));
-  assert.equal(readFileSync(join(out.out, "icon.png"), "utf8"), "png");
+  assert.equal(readFileSync(join(out.out, "threert-app/icon.png"), "utf8"), "png");
   const app = JSON.parse(readFileSync(join(out.out, "app.json"), "utf8"));
   assert.equal(app.id, "com.example.test");
-  // The splash image is staged beside app.json, which names it there.
-  assert.equal(readFileSync(join(out.out, "splash.png"), "utf8"), "title");
-  assert.deepEqual(app.splash, { image: "splash.png", background: "#101418", fit: "cover" });
+  // app.json names the splash image where it is staged.
+  assert.equal(readFileSync(join(out.out, "threert-app/splash.png"), "utf8"), "title");
+  assert.deepEqual(app.splash, { image: "threert-app/splash.png", background: "#101418", fit: "cover" });
 });
 
 test("bundling refuses three.js paths the runtime does not provide", async () => {
@@ -179,19 +179,19 @@ test("the dev server serves the build and the asset folder, nothing else", () =>
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, "game.js"), "");
   const m = loadManifest(root);
-  assert.equal(resolveDevPath(root, m, out, "/game.js"), join(out, "game.js"));
-  assert.equal(resolveDevPath(root, m, out, "/assets/a.png?x=1"), join(root, "assets/a.png"));
+  const site = { project: root, out, folders: [{ from: join(root, m.assets!), at: m.assets! }], without: [] };
+  assert.equal(resolveDevPath(site, "/game.js"), join(out, "game.js"));
+  assert.equal(resolveDevPath(site, "/assets/a.png?x=1"), join(root, "assets/a.png"));
   for (const bad of ["/secret.txt", "/threert.json", "/assets/../secret.txt", "/assets/%2e%2e/secret.txt", "/.threert/dev/game.js", "/", "/assets//a.png", "/assets/a.png%00"])
-    assert.equal(resolveDevPath(root, m, out, bad), undefined, bad);
+    assert.equal(resolveDevPath(site, bad), undefined, bad);
 });
 
 test("the dev server has the assets of a page where its package has them", () => {
   const root = project({ "web/main.ts": "", "web/page.html": "", "web/scene/a.bin": "a", "web/scene/whole.bin": "b" }, { entry: "web/main.ts", root: "web", html: "web/page.html", assets: "web/scene" });
-  const m = loadManifest(root), out = join(root, ".threert/dev"), page = { at: assetsAt(root, m), without: excluded(["web/scene/whole*.bin"]).map(({ is }) => is) };
-  assert.equal(resolveDevPath(root, m, out, "/scene/a.bin", page), join(root, "web/scene/a.bin"));
+  const site = { project: root, out: join(root, ".threert/dev"), folders: mounts(root, loadManifest(root)), without: excluded(["web/scene/whole*.bin"]).map(({ is }) => is) };
+  assert.equal(resolveDevPath(site, "/scene/a.bin"), join(root, "web/scene/a.bin"));
   for (const bad of ["/web/scene/a.bin", "/scene/whole.bin", "/page.html", "/scenery/a.bin", "/scene/../page.html"])
-    assert.equal(resolveDevPath(root, m, out, bad, page), undefined, bad);
-  assert.equal(resolveDevPath(root, m, out, "/web/scene/a.bin"), join(root, "web/scene/a.bin"), "a script finds them where the project has them");
+    assert.equal(resolveDevPath(site, bad), undefined, bad);
 });
 
 test("a game with a page is its package on Android, any other a script alone", () => {
@@ -206,8 +206,8 @@ test("a game with a page is its package on Android, any other a script alone", (
     [{ html: "page.html" }, true, false], [{ hud: ["hud.tsx", "page.html"] }, true, false],
     [{ renderer: "hybrid" }, true, true],
   ] as const) {
-    assert.equal(android.paged(m(extra)), onAndroid, JSON.stringify(extra));
-    assert.equal(ios.paged(m(extra)), onIos, JSON.stringify(extra));
+    assert.equal(android.paged(root, m(extra)), onAndroid, JSON.stringify(extra));
+    assert.equal(ios.paged(root, m(extra)), onIos, JSON.stringify(extra));
   }
   rmSync(root, { recursive: true, force: true });
 });
@@ -443,10 +443,25 @@ test("the dev loop starts the game again when it can be built, and only then", {
   rmSync(root, { recursive: true, force: true });
 });
 
-test("phone builds and packages ask for the script when the entry is a page", async () => {
-  const root = project({ "index.html": "" }, { entry: "index.html" });
-  await assert.rejects(bundle(root, loadManifest(root)), /only desktop builds/);
-  await assert.rejects(packageProject(root, loadManifest(root)), /only desktop builds/);
+test("a page as the entry asks for the Vite that builds it, or for the script", async () => {
+  const root = project({ "index.html": "", "hud.html": "" }, { entry: "index.html" });
+  const m = loadManifest(root);
+  assert.equal(m.html, undefined, "it is built, and not read as it is");
+  await assert.rejects(bundle(root, m), /this build takes a script alone/);
+  await assert.rejects(packageProject(root, m), /Declare vite in package\.json/);
+  await assert.rejects(packageProject(root, { ...m, html: "hud.html" }), /The entry is a page already/);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("a game's file does not take the place of the package's, or the app's of the game's", async () => {
+  const root = project({ "web/main.ts": "", "web/files.json": "{}", "app/icon.png": "the app's", "game/main.ts": "", "game/icon.png": "the game's" }, { entry: "web/main.ts", root: "web", assets: "web" });
+  await assert.rejects(packageProject(root, loadManifest(root)), /The game has files\.json at its site root/);
+  const m = { ...loadManifest(root), entry: "game/main.ts", root: "game", assets: "game", icon: "app/icon.png" };
+  const { out } = await packageProject(root, m);
+  stageIdentity(root, m, out);
+  assert.equal(readFileSync(join(out, "icon.png"), "utf8"), "the game's");
+  assert.equal(readFileSync(join(out, "threert-app/icon.png"), "utf8"), "the app's");
+  assert.throws(() => stageIdentity(root, m, out), /The game has an app\.json/);
   rmSync(root, { recursive: true, force: true });
 });
 

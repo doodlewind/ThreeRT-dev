@@ -3,7 +3,7 @@
 import { build } from 'esbuild';
 import { catalogEntry } from '../tools/renderer-entry.ts';
 import { threeGlobals } from '../cli/src/bundle.ts';
-import { entryDigest, nativeHostDigest } from '../cli/src/manifest.ts';
+import { APP_ICON, entryDigest, nativeHostDigest } from '../cli/src/manifest.ts';
 import { rendererPreference } from '../runtime/js/core/requirements.ts';
 import { nativeThree } from './tools/three-plugin.ts';
 import { readSources } from './catalog/sources.ts';
@@ -192,9 +192,9 @@ if(app){
   // may load the game from the CLI's dev server on this device's loopback.
   res=fresh('res');
   cpSync(join(root,'app/res'),res,{recursive:true});
-  if(existsSync(join(appDir!,'icon.png'))){
+  if(existsSync(join(appDir!,APP_ICON))){
     mkdirSync(join(res,'drawable-nodpi'),{recursive:true});
-    copyFileSync(join(appDir!,'icon.png'),join(res,'drawable-nodpi/app_icon.png'));
+    copyFileSync(join(appDir!,APP_ICON),join(res,'drawable-nodpi/app_icon.png'));
     for(const f of ['icon.xml','icon_background.xml','icon_foreground.xml','icon_monochrome.xml'])rmSync(join(res,'drawable',f),{force:true});
     writeFileSync(join(res,'drawable/icon.xml'),'<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'+
       '  <background android:drawable="@drawable/app_icon"/>\n  <foreground android:drawable="@android:color/transparent"/>\n</adaptive-icon>\n');

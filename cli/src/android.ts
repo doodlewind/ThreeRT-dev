@@ -2,7 +2,8 @@
 // launched over adb. The shell's activity keeps its class name; only the
 // application id, label, version and icon are the game's.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { isPage, viteProject } from "../../tools/hybrid-vite.ts";
 import { bundle, REPO, stageIdentity } from "./bundle.ts";
 import { beyond, packageProject } from "./package.ts";
 import type { AppManifest } from "./manifest.ts";
@@ -19,16 +20,17 @@ export const WATTS = 10;
 
 /**
  * Whether the game is its package (docs/PROJECTS.md), which the APK plays as the library plays a project: with a
- * document, and what the page shows over the canvas. Any other is a script alone.
+ * document, and what the page shows over the canvas. A project of Vite has a page. Any other is a script alone.
  */
-export const paged = (m: AppManifest) => m.renderer === "hybrid" || !!m.html;
+export const paged = (project: string, m: AppManifest) =>
+  m.renderer === "hybrid" || !!m.html || isPage(m.entry) || !!viteProject(resolve(project, m.entry), project);
 
 /** Bundles the game and builds its APK. Returns the APK's path. */
 export async function build(project: string, m: AppManifest, opts: { release?: boolean }) {
-  const release = !!opts.release;
-  const staged = paged(m) ? await packageProject(project, m, { release, out: join(project, ".threert", "bundle"), exclude: beyond(m, WATTS) })
+  const release = !!opts.release, page = paged(project, m);
+  const staged = page ? await packageProject(project, m, { release, out: join(project, ".threert", "bundle"), exclude: beyond(m, WATTS) })
     : await bundle(project, m, { release });
-  if (paged(m)) stageIdentity(project, m, staged.out);
+  if (page) stageIdentity(project, m, staged.out);
   const apk = join(project, "build", "android", fileName(m, release));
   execFileSync("node", [join(REPO, "android/build.ts"), "--app", staged.out, "--out", apk, "--build-dir", join(project, ".threert", "android"),
     ...(release ? ["--release"] : [])], { stdio: "inherit" });

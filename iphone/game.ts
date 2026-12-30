@@ -18,6 +18,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeF
 import { dirname, join, resolve } from "node:path";
 import sharp from "sharp";
 import { appIcon } from "../brand/draw.ts";
+import { APP_ICON, APP_SPLASH } from "../cli/src/manifest.ts";
 import { ascAuth, nativePage } from "./native.ts";
 
 const here = import.meta.dirname, root = resolve(here, ".."), argv = process.argv.slice(2);
@@ -42,8 +43,8 @@ if (!flag("--skip-js")) {
   const js = join(work, "js"), stage = join(work, "stage");
   // Of the game android/build.ts reads the description and the script. The rest may be hundreds of megabytes.
   rmSync(stage, { recursive: true, force: true });
-  mkdirSync(stage, { recursive: true });
-  for (const f of ["app.json", "files.json", "game.js", "splash.png"]) if (existsSync(join(from, f))) copyFileSync(join(from, f), join(stage, f));
+  mkdirSync(dirname(join(stage, APP_SPLASH)), { recursive: true });
+  for (const f of ["app.json", "files.json", "game.js", APP_SPLASH]) if (existsSync(join(from, f))) copyFileSync(join(from, f), join(stage, f));
   run("node", [join(root, "android/build.ts"), "--js-only", "--app", stage, "--build-dir", js, "--release"]);
   rmSync(page, { recursive: true, force: true });
   mkdirSync(page, { recursive: true });
@@ -60,12 +61,12 @@ const game = join(work, "game");
 rmSync(game, { recursive: true, force: true });
 // (A clone on APFS: a scene's gigabyte is not written twice.)
 run("cp", ["-Rc", from, game]);
-rmSync(join(game, "icon.png"), { force: true });
+rmSync(join(game, APP_ICON), { force: true });
 const assets = join(work, "Assets.xcassets"), info = { author: "threert", version: 1 };
 rmSync(assets, { recursive: true, force: true });
 for (const dir of ["AppIcon.appiconset", "LaunchBackground.colorset"]) mkdirSync(join(assets, dir), { recursive: true });
 writeFileSync(join(assets, "Contents.json"), JSON.stringify({ info }));
-const icon = join(from, "icon.png"), launch = app.splash ? app.splash.background ?? "#000000" : "#0A0D12";
+const icon = join(from, APP_ICON), launch = app.splash ? app.splash.background ?? "#000000" : "#0A0D12";
 await sharp(existsSync(icon) ? icon : Buffer.from(appIcon("bleed")), existsSync(icon) ? {} : { density: 300 }).resize(1024, 1024).flatten({ background: "#07080a" }).png().toFile(join(assets, "AppIcon.appiconset/AppIcon.png"));
 writeFileSync(join(assets, "AppIcon.appiconset/Contents.json"), JSON.stringify({ images: [{ filename: "AppIcon.png", idiom: "universal", platform: "ios", size: "1024x1024" }], info }));
 const [red, green, blue] = [1, 3, 5].map(i => (parseInt(launch.slice(i, i + 2), 16) / 255).toFixed(3));

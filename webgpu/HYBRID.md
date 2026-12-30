@@ -70,7 +70,7 @@ The desktop build uses `--bundler auto`. A project declaring Vite as a dependenc
 
 Vite resolves aliases, globs and imported assets before the native linker substitutes Three.js. The build packs the project's public directory, generated assets and imported CSS, using a temporary output directory. The desktop host requires a single JS chunk, and browser plugins that depend on a server or a worker may need adaptation.
 
-The entry of a Vite project can be its page, as it is for Vite itself: `--entry index.html`, or `"entry": "index.html"` in `threert.json`. The page's modules, its linked and imported styles and its own scripts then all take part, and nothing has to be repeated for the native build:
+Packages and phone apps [run it the same way](../docs/PROJECTS.md#a-project-of-vite). The entry of a Vite project can be its page, as it is for Vite itself: `--entry index.html`, or `"entry": "index.html"` in `threert.json`. The page's modules, its linked and imported styles and its own scripts then all take part, and nothing has to be repeated for the native build:
 
 ```sh
 node cli/threert.ts build ../my-game/index.html --renderer hybrid

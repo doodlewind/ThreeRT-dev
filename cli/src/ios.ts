@@ -29,7 +29,7 @@ export function fileName(m: AppManifest, release: boolean) {
 /** Bundles the game and builds its app. Returns the .app's path. */
 export async function build(project: string, m: AppManifest, opts: IosOptions) {
   if (process.platform !== "darwin") throw new Error("iOS apps build on a Mac with Xcode.");
-  if (paged(m)) return buildTraced(project, m, opts);
+  if (paged(project, m)) return buildTraced(project, m, opts);
   if (opts.archive || opts.team || opts.id || opts.interpreted) throw new Error('--archive, --team, --bundle-id and --interpreted are for ray traced games (renderer "hybrid"). This one is signed with --identity and --profile');
   const release = !!opts.release;
   const staged = await bundle(project, m, { release });
@@ -45,7 +45,7 @@ export async function build(project: string, m: AppManifest, opts: IosOptions) {
 export const WATTS = 8;
 
 /** Whether the game is its package. Any other is a script in the shell of ios/, which has no document. */
-export const paged = (m: AppManifest) => m.renderer === "hybrid";
+export const paged = (_project: string, m: AppManifest) => m.renderer === "hybrid";
 
 /** A ray traced game: always the release build, since a frame of it takes seconds without optimization. */
 async function buildTraced(project: string, m: AppManifest, opts: IosOptions) {
@@ -122,7 +122,7 @@ export function unforward(_udid: string, _port: number) { /* nothing was forward
 
 export async function run(project: string, m: AppManifest, opts: IosOptions) {
   if (opts.archive) throw new Error("An archive is not run: threert build ios --archive");
-  if (opts.iphone || paged(m)) {
+  if (opts.iphone || paged(project, m)) {
     const udid = iphone(opts.device), app = await build(project, m, opts);
     execFileSync("xcrun", ["devicectl", "device", "install", "app", "--device", udid, app], { stdio: "inherit" });
     // With a TTY what the app writes follows.

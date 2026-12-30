@@ -14,7 +14,7 @@ import { mimeOf } from "./dev.ts";
 import { loadHost } from "./hosts.ts";
 import { compileHud, shareSource } from "./hud.ts";
 import { scriptEntry, type AppManifest } from "./manifest.ts";
-import { blankPage, stageAssets } from "./package.ts";
+import { blankPage, mounts, stageAssets } from "./package.ts";
 
 const HOST = join(REPO, "hosts/browser"), POCKET = join(REPO, "node_modules/@pocketjs/framework/platforms/web");
 
@@ -61,7 +61,7 @@ export async function buildWeb(project: string, m: AppManifest, opts: { out?: st
   const html = page ? readFileSync(resolve(project, page), "utf8") : blankPage(m.name), script = '<script type="module" src="game.js"></script>\n';
   const end = html.search(/<\/body\s*>/i);
   writeFileSync(join(out, "index.html"), end < 0 ? html + script : html.slice(0, end) + script + html.slice(end));
-  stageAssets(project, m, out);
+  stageAssets(project, mounts(project, m), out);
   return { out, hud, script: statSync(join(out, "game.js")).size, files: (readdirSync(out, { recursive: true, withFileTypes: true })).filter(f => f.isFile()).length };
 }
 

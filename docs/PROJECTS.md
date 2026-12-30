@@ -21,7 +21,7 @@ The same file configures [`threert` app builds](../cli/README.md). The fields th
 | --- | --- |
 | `name`, `id`, `version`, `build` | As for any `threert` project. `version` is shown in the library. A player's saves (`localStorage`) are kept by the repository, whatever the version. |
 | `description` | One or two sentences for the library card, up to 400 characters. |
-| `entry` | The game's TypeScript or JavaScript entry. A desktop build also takes [the page of a Vite project](../webgpu/HYBRID.md#package-an-existing-source-entry), without `html`. |
+| `entry` | The game's TypeScript or JavaScript entry, or the page of [a project of Vite](#a-project-of-vite), without `html`. |
 | `root` | The folder the page is served from, relative to the repository. Default: the repository root. `fetch("/scene/a.bin")` in the game reads `<root>/scene/a.bin`. |
 | `html` | The page's markup and styles: a canvas host, a HUD, key hints. Optional; the default is an empty black page. |
 | `hud` | The file of the game's HUD: a page (`.html`) or components (`.tsx`). A list has several, the first the host can draw runs. Without it, `html` is the HUD. [HUD.md](HUD.md) |
@@ -85,6 +85,27 @@ node <ThreeRT>/cli/threert.ts package --project .        # writes .threert/packa
 | `game.css` | The styles that the entry imports, where it does. `index.html` links them at the end of its head. |
 | `<assets>/…` | The asset folder, at the same path below `root` as in the repository |
 | `files.json` | Every file with its size and SHA-256, the renderer and its settings, and the page's module plan |
+
+### A project of Vite
+
+A project whose `package.json` lists `vite`, with a `vite.config.*` or a `vite build` script, is built by its own Vite
+([cli/README.md](../cli/README.md#a-project-of-vite)). Its package has the page and the files of that build, and the public
+folder at the site root:
+
+| File | |
+| --- | --- |
+| `index.html` | The page as Vite built it, when it is the `entry` |
+| `game.js` | Vite's script, with three.js from the app |
+| `assets/…` | The styles and files that the code imports, under the names Vite gave them |
+| everything else | The public folder, the `assets` folder if there is one besides, and what plugins have added |
+
+- The scripts of the page run as they do in a browser: classic ones in document order, deferred ones, then the modules, then
+  `DOMContentLoaded` and `load`. The whole page is there before the first of them. A script file has to be in the package;
+  one from another server is not loaded.
+- What a classic script declares with `var` or `function`, or sets on `window`, is there for the scripts after it. What it
+  declares with `let`, `const` or `class` stays its own.
+- `needs` takes files of the public folder as well, by their path in the project: `"public/scene/whole*.bin"`.
+- `game.js` and `files.json` are the package's own names, which the public folder cannot use.
 
 The CLI expands named lighting presets into portable values in `files.json`.
 Older players read `hybrid`. Updated players can also apply optional `hybridV2`

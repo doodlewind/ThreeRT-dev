@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { rayTracingOptions, type RayTracingOptions } from "../packages/three/src/hybrid/settings/options.ts";
 import type { HybridSetting } from "../packages/three/src/hybrid/settings/settings.ts";
 import type { RendererPreference } from "../runtime/js/core/capabilities.ts";
-import { checkScriptOutput, entryRoot, isPage, viteProject, withViteEntry, type EntryBundler, type ViteEntry } from "./hybrid-vite.ts";
+import { checkPage, checkScriptOutput, entryRoot, viteProject, withViteEntry, type EntryBundler, type ViteEntry } from "./hybrid-vite.ts";
 import { rendererEntry } from "./renderer-entry.ts";
 
 export type HybridBuildDefaults = Pick<RayTracingOptions, HybridSetting | "retainedPrepass">;
@@ -159,11 +159,8 @@ export async function bundleHybridEntry(entry: string, opts: EntryOptions = {}) 
   const base = explicit ?? project ?? scriptRoot(path, opts.assets, opts.html);
   localPath(base, path);
   localPath(realpathSync(base), realpathSync(path));
-  if (isPage(path)) {
-    if (opts.html) throw new Error("The entry is a page already. Leave out html, or name the script as the entry");
-    if (!project) throw new Error("A page is built by its project's Vite. Declare vite in package.json, or name the script as the entry");
-  }
-  if (project) return withViteEntry(project, path, opts.out, vite => linkEntry(vite.entry, base, opts, vite), opts.stageApp);
+  checkPage(path, project, opts.html);
+  if (project) return withViteEntry(project, path, { external: ["@threert/three/hybrid"], out: opts.out, stageApp: opts.stageApp }, vite => linkEntry(vite.entry, base, opts, vite));
   return linkEntry(path, base, opts);
 }
 

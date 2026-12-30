@@ -3,8 +3,7 @@
 //
 //   game.js       the entry and everything it imports, as one IIFE
 //   app.json      the validated manifest fields the shells read at launch
-//   icon.png      the app icon, when the manifest names one
-//   splash.png    the splash image, when the manifest names one
+//   threert-app/  the app icon and the splash image, when the manifest names them
 //   <assets>/     the manifest's asset folder, copied under the same path
 //   _imports/     files the code imports directly (import url from "./x.png")
 //
@@ -16,12 +15,12 @@
 // those globals. Addons (three/addons/..., three/examples/jsm/...) are bundled
 // from this repository's own three package, the same release as the runtime.
 import { build, context, type Plugin, type BuildOptions, type BuildContext } from "esbuild";
-import { copyFileSync, cpSync, mkdirSync, rmSync, writeFileSync, readFileSync, statSync, readdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync, writeFileSync, readFileSync, statSync, readdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { rendererRequirements } from "../../android/catalog/manifest.ts";
 import { rendererEntry } from "../../tools/renderer-entry.ts";
-import { scriptEntry, stagedApp, type AppManifest } from "./manifest.ts";
+import { APP_ICON, APP_SPLASH, scriptEntry, stagedApp, type AppManifest } from "./manifest.ts";
 
 export const REPO = resolve(import.meta.dirname, "../..");
 /** The single script the shells evaluate. Android reads assets of up to 24 MiB. */
@@ -105,9 +104,14 @@ function stageStatic(root: string, m: AppManifest, out: string) {
 
 /** What a shell needs to know of the app itself: app.json, the icon and the splash image. */
 export function stageIdentity(root: string, m: AppManifest, out: string) {
+  if (existsSync(join(out, "app.json"))) throw new Error("The game has an app.json, and so has every app at the same place. Rename the game's");
   stageManifest(m, out);
-  if (m.icon) copyFileSync(resolve(root, m.icon), join(out, "icon.png"));
-  if (typeof m.splash === "object" && m.splash.image) copyFileSync(resolve(root, m.splash.image), join(out, "splash.png"));
+  const pictures = [[m.icon, APP_ICON], [typeof m.splash === "object" ? m.splash.image : undefined, APP_SPLASH]] as const;
+  for (const [from, to] of pictures) {
+    if (!from) continue;
+    mkdirSync(dirname(join(out, to)), { recursive: true });
+    copyFileSync(resolve(root, from), join(out, to));
+  }
 }
 
 function checkSize(out: string) {

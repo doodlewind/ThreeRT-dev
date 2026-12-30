@@ -78,7 +78,7 @@ star-hop/
 | `name` | Shown under the icon, 1 to 30 characters |
 | `id` | Android application id and iOS bundle identifier: lowercase reverse-DNS such as `com.example.starhop`. `dev.threert.*` is reserved. On the desktop it names the folder a player's saves are in: keep it when the game changes its name, or they start again. |
 | `version`, `build` | Marketing version (`1.2.3`) and a whole build number that grows with every release (versionCode, CFBundleVersion) |
-| `entry` | The module bundled into `game.js`. A desktop build of a Vite project can name its page, `index.html`, instead. |
+| `entry` | The module bundled into `game.js`, or the page of [a project of Vite](#a-project-of-vite), `index.html`. |
 | `html` | The game's page: markup and styles around the canvas, as in a browser. On iOS only a ray traced game has one so far. ([docs/PROJECTS.md](../docs/PROJECTS.md)) |
 | `assets` | A folder copied as-is. The game reads `assets/level.json` with `fetch("assets/level.json")`. |
 | `icon` | A square PNG, 1024 px. Without one the app uses the ThreeRT mark. |
@@ -93,6 +93,29 @@ star-hop/
 
 `threert init` fills in the name and id from the folder name. Change them before the first release: the id is how
 stores and devices tell apps apart.
+
+### A project of Vite
+
+A three.js game that Vite builds needs no other setup: name its page, and the app has what `vite build` makes of it.
+
+```json
+{ "entry": "index.html" }
+```
+
+`threert` runs the Vite that the project has installed, with its config and plugins, so aliases, `import.meta.glob`,
+`import.meta.env`, `?raw`, imported styles and files and the public folder are as on the web. three.js alone is not taken
+from the project: it comes with the app. A project is one of Vite when its `package.json` lists `vite` and it has a
+`vite.config.*` or a `vite build` script.
+
+- Install the project's packages first (`npm install`). Its config and plugins run as local code: build only projects you trust.
+- It is always a production build into one script, also in `threert dev`, which builds again at every save and serves the
+  public folder where it lies. After a change to the Vite config, start `threert dev` again.
+- The page has to be in Vite's root folder. Its own scripts run before the game, as in a browser
+  ([docs/PROJECTS.md](../docs/PROJECTS.md#a-project-of-vite)).
+- With a script as `entry`, Vite builds that, and `html` or else Vite's `index.html` is the markup alone.
+
+These builds take such a project: Android, `threert package`, the desktop and, for `renderer: "hybrid"`, iOS. Other iOS games
+and `threert build web` still take a script, without the project's Vite.
 
 ### Splash
 
@@ -218,7 +241,7 @@ The game runs in a JavaScriptCore realm, not a browser. It has:
 | | Android | iOS |
 | --- | --- | --- |
 | `renderer: "hybrid"` | yes | yes |
-| `html`, or a page in `hud` | yes | not yet: it runs as a script alone |
+| `html`, a page in `hud`, or a project of Vite | yes | not yet: it runs as a script alone |
 
 Any other game is a script alone, without a DOM: `document.createElement("canvas")` makes an offscreen 2D canvas (useful for
 `CanvasTexture`), and nothing else exists: no `<img>` (so no `TextureLoader`), CSS or HTML overlay. Its script may be up to
@@ -250,14 +273,14 @@ three.js game.
 ## How it works
 
 `threert bundle` runs esbuild on the entry with three.js mapped onto the runtime's globals and writes `game.js`,
-`app.json` (the shell's part of `threert.json`), the icon, the splash image as `splash.png` and the asset folder.
+`app.json` (the shell's part of `threert.json`), the icon and the splash image in `threert-app/` and the asset folder.
 
 - **Android** ([android/README.md](../android/README.md)): `node android/build.ts --app <staged>` builds the same APK
   as the ThreeRT player with the staged folder in `assets/app/` and a catalog of one game. The application id, label,
   version and icon are rewritten at link time. At launch the activity opens the game directly. The game's files are
   served at `https://app.threert.local/` from the APK, or from the dev server in a development build. Back opens the
   game menu (on a second screen when there is one) and its Quit button closes the app.
-  A game with a page is staged as `threert package` writes it, with `app.json` and the images beside
+  A game with a page is staged as `threert package` writes it, with `app.json` and `threert-app/` beside
   `files.json`. Its files are stored in the APK uncompressed, and large ones are mapped from there instead of read into
   memory.
 - **iOS** ([ios/README.md](../ios/README.md)): the native page in `android/native` is built as a static library for

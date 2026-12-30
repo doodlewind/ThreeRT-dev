@@ -166,12 +166,12 @@ test("a ray traced Android app is staged as its package, with what the shell sho
   const { out } = await packageProject(root, app, { release: true, out: join(root, "staged") });
   stageIdentity(root, app, out);
   const read = (name: string) => readFileSync(join(out, name), "utf8");
-  assert.equal(read("icon.png"), "icon");
-  assert.equal(read("splash.png"), "splash");
+  assert.equal(read("threert-app/icon.png"), "icon");
+  assert.equal(read("threert-app/splash.png"), "splash");
   assert.equal(JSON.parse(read("files.json")).renderer, "hybrid");
   const staged = JSON.parse(read("app.json"));
   assert.equal(staged.id, app.id);
-  assert.deepEqual(staged.splash, { image: "splash.png", background: "#070a12", fit: "cover" });
+  assert.deepEqual(staged.splash, { image: "threert-app/splash.png", background: "#070a12", fit: "cover" });
   assert.ok(existsSync(join(out, "game.js")));
 });
 

@@ -120,6 +120,7 @@ test("a HUD is the first file the host can draw, and a host without one says wha
   // A game whose HUD is a page alone, whether it says so or has markup and says nothing.
   assert.deepEqual(shown({ renderer: "console", hud: "index.html" }, "videocore"), [["hud.unavailable", "/hud"]]);
   assert.deepEqual(shown({ renderer: "console", html: "index.html" }, "videocore"), [["hud.unavailable", "/html"]]);
+  assert.deepEqual(shown({ renderer: "console", entry: "index.html" }, "videocore"), [["hud.unavailable", "/entry"]]);
   const no = resolve({ renderer: "console", hud: ["index.html"] }, zero), folded = resolve({ renderer: "console", hud: [fold] }, zero);
   assert.ok(!no.ok && !folded.ok);
   assert.equal(no.diagnostics[0].message, "videocore draws none of its HUDs (index.html needs ui.html). It draws components: a HUD for it is a .tsx (docs/HUD.md)");

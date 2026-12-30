@@ -14,7 +14,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, copyFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { nativeHostDigest } from "../cli/src/manifest.ts";
+import { APP_ICON, nativeHostDigest } from "../cli/src/manifest.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const argv = process.argv.slice(2);
@@ -60,7 +60,7 @@ cpSync(appDir, join(output, "app"), { recursive: true });
 cpSync(join(js, "assets/licenses"), join(output, "licenses"), { recursive: true });
 
 const icons: Record<string, string[]> = {};
-const icon = join(appDir, "icon.png");
+const icon = join(appDir, APP_ICON);
 if (existsSync(icon)) {
   for (const [name, px, idiom] of [["AppIcon60x60@2x", 120, ""], ["AppIcon60x60@3x", 180, ""], ["AppIcon76x76@2x~ipad", 152, "~ipad"], ["AppIcon83.5x83.5@2x~ipad", 167, "~ipad"]] as const) {
     execFileSync("sips", ["-z", String(px), String(px), icon, "--out", join(output, `${name}.png`)], { stdio: "ignore" });

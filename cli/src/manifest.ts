@@ -20,6 +20,9 @@ import { hudWays, validateHostFields } from "../../contracts/project.ts";
 
 export type { ThreeRTManifest } from "../../android/catalog/manifest.ts";
 
+/** Where the pictures of the app itself are staged, apart from the game's files, which may have an icon.png of their own. */
+export const APP_ICON = "threert-app/icon.png", APP_SPLASH = "threert-app/splash.png";
+
 export interface AppManifest extends ThreeRTManifest {
   build: number;
   entry: string;
@@ -88,14 +91,15 @@ export function loadManifest(root: string): AppManifest {
   const m = raw as ThreeRTManifest;
   const { quality: _legacy, ...app } = m;
   // What takes a page alone finds it as `html`, whether the project names it there or as one of its HUDs.
-  const html = m.html ?? hudWays(m)?.find(w => w.needs[0] === "ui.html")?.entry;
+  // (A page that is the entry is built, and not read as it is.)
+  const html = m.html ?? hudWays(m)?.find(w => w.needs[0] === "ui.html" && w.entry !== m.entry)?.entry;
   return { ...app, ...html ? { html } : {}, build: m.build!, entry: m.entry!, ...normalizeQuality(m) };
 }
 
-/** The script a phone build or a package starts from. They are bundled without the project's Vite, which a page needs. */
+/** The script that a build without the project's Vite starts from. */
 export function scriptEntry(root: string, m: AppManifest) {
   if (/\.html?$/i.test(m.entry)) {
-    throw new Error(`${m.entry} is a page, which only desktop builds take as an entry. Name the game's script as "entry" and the page as "html"`);
+    throw new Error(`${m.entry} is a page, and this build takes a script alone. Name the game's script as "entry" and the page as "html"`);
   }
   return resolve(root, m.entry);
 }
@@ -125,8 +129,7 @@ export function shellConfig(m: AppManifest) {
     ...(m.limits ? { limits: m.limits } : {}),
     ...(m.trial ? { trial: m.trial } : {}),
     ...(m.cover ? { cover: m.cover } : {}),
-    // The bundle stages a splash image as splash.png beside app.json.
-    ...(typeof m.splash === "object" ? { splash: { ...m.splash, ...(m.splash.image ? { image: "splash.png" } : {}) } } : {}),
+    ...(typeof m.splash === "object" ? { splash: { ...m.splash, ...(m.splash.image ? { image: APP_SPLASH } : {}) } } : {}),
   };
 }
 

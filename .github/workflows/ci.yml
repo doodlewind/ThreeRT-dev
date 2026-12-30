@@ -92,6 +92,12 @@ jobs:
       # PocketJS compiles the HUDs of components with Bun (cli/test/hud.test.ts).
       - run: npm install --global bun@1.3.14
       - run: npm test
+      # The builds that run a project's own Vite, with both majors that projects use.
+      - run: |
+          for version in 7.3.1 8.4.6; do
+            npm install --prefix "$RUNNER_TEMP/vite-$version" --no-audit --no-fund "vite@$version"
+            THREERT_TEST_VITE="$RUNNER_TEMP/vite-$version" node --test cli/test/vite.test.ts tools/three/test/hybrid-vite.test.ts
+          done
       # The npm packages as they are published: built, installed into an empty project, typechecked and run there.
       - run: node tools/npm-pack.ts
 

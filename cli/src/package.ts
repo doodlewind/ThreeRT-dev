@@ -10,20 +10,25 @@
 //   files.json    every file above with its size and SHA-256, and the page's
 //                 module plan; the clients check each file against it
 //
+// A project of Vite is built by its own Vite, with its config and plugins (tools/hybrid-vite.ts). The package then has
+// what that build has: its page, its files, and those of its public folder at the site root. game.js is made of its script.
+//
 // Publish the folder anywhere on https (one origin) and name it in threert.json
 // "package". The folder is the site root to the page: "/scene/a.bin" in the
 // game reads <package>/scene/a.bin, as on a web server whose root is threert.json
 // "root" (default: the project).
-import { build, context, type BuildContext, type BuildOptions, type BuildResult, type Plugin } from "esbuild";
+import { build, context, type BuildOptions, type BuildResult, type Plugin } from "esbuild";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createRequire } from "node:module";
 import { formatErrors, REPO, threeGlobals } from "./bundle.ts";
 import { projectControls, rendererRequirements } from "../../android/catalog/manifest.ts";
 import { packageHybrid } from "../../android/catalog/hybrid-package.ts";
+import { checkPage, viteProject, watchViteEntry, withViteEntry, type ViteEntry } from "../../tools/hybrid-vite.ts";
 import { rendererCheck } from "../../tools/renderer-entry.ts";
-import { projectInput, scriptEntry, type AppManifest } from "./manifest.ts";
+import { parseHTML } from "linkedom";
+import { projectInput, type AppManifest } from "./manifest.ts";
 
 const FILES = [".png", ".jpg", ".jpeg", ".webp", ".ktx2", ".glb", ".gltf", ".bin", ".hdr", ".mp3", ".ogg", ".wav", ".m4a", ".txt", ".woff2", ".ttf"];
 /** The page reads one script of up to this size. */
@@ -79,28 +84,60 @@ export function assetsAt(project: string, m: AppManifest) {
   return at;
 }
 
-/** Copies the asset folder to where the page finds it. */
-export function stageAssets(project: string, m: AppManifest, out: string, exclude: string[] = []) {
-  if (!m.assets) return;
-  const from = resolve(project, m.assets), at = assetsAt(project, m), left = excluded(exclude);
-  cpSync(from, join(out, at), { recursive: true, dereference: true, filter(src) {
-    if (src.split(/[\\/]/).pop()!.startsWith(".")) return false;
+/** A folder of the project, and where the page finds it: a path from the site root. */
+export interface Mount { from: string; at: string }
+
+/** The asset folder, and Vite's public folder at the site root, whose files come first. */
+export function mounts(project: string, m: AppManifest, publicDir?: string): Mount[] {
+  const found: Mount[] = [];
+  if (m.assets) {
+    const from = resolve(project, m.assets), at = publicDir && relative(publicDir, from);
+    // (What is in the public folder has its place already.)
+    if (at === undefined || at === ".." || at.startsWith(".." + sep) || isAbsolute(at)) found.push({ from, at: assetsAt(project, m) });
+  }
+  if (publicDir) found.push({ from: publicDir, at: "" });
+  return found;
+}
+
+/** Copies the folders to where the page finds them. */
+export function stageAssets(project: string, folders: Mount[], out: string, exclude: string[] = []) {
+  const left = excluded(exclude);
+  for (const { from, at } of folders) cpSync(from, join(out, at), { recursive: true, dereference: true, filter(src) {
+    if (src !== from && basename(src).startsWith(".")) return false;
     const found = left.find(({ is }) => is.test(relative(project, src).split(sep).join("/")));
     if (found) found.used = true;
     return !found;
   } });
   // A name that is no longer there would let its successor into the app unnoticed.
-  const stale = left.filter(({ used }) => !used);
-  if (stale.length) throw new Error(`Nothing in ${m.assets} to exclude at ${stale.map(({ path }) => path).join(", ")}`);
+  const stale = left.filter(({ used }) => !used), names = folders.map(({ from }) => relative(project, from).split(sep).join("/"));
+  if (stale.length) throw new Error(`Nothing in ${names.join(" or ") || "the project's assets"} to exclude at ${stale.map(({ path }) => path).join(", ")}`);
 }
 
 // Packages run in the browser-shaped native page. A standalone app
 // may instead receive raw Pocket events, so keep this default local.
 const pageInput = (m: AppManifest) => projectInput(m, projectControls(m.input, m.controls));
 
+/** The project's Vite, where that builds the entry. */
+function viteOf(project: string, m: AppManifest) {
+  const entry = resolve(project, m.entry), vite = viteProject(entry, project);
+  checkPage(entry, vite, m.html);
+  return vite;
+}
+
+/** The script files that the built page names and its package has, by their `src` (android/catalog/package-scripts.ts). */
+function pageScripts(html: string, folders: Mount[]) {
+  const root = "http://package.invalid";
+  const named: { getAttribute(name: string): string | null }[] = Array.from(parseHTML(html).document.querySelectorAll("script[src]:not([type=module])"));
+  return named.map(script => script.getAttribute("src")!).filter(src => {
+    if (!URL.canParse(src, root) || new URL(src, root).origin !== root) return false;
+    const path = decodeURIComponent(new URL(src, root).pathname);
+    return folders.some(({ from, at }) => { const inside = relative("/" + at, path); return !inside.startsWith("..") && existsSync(join(from, inside)); });
+  });
+}
+
 /** How the entry and everything it imports become game.js. */
-async function options(project: string, m: AppManifest, out: string, release: boolean, plugins: Plugin[] = []): Promise<BuildOptions> {
-  const entry = scriptEntry(project, m), input = pageInput(m), requirements = rendererRequirements(m);
+async function options(project: string, m: AppManifest, out: string, release: boolean, plugins: Plugin[] = [], vite?: ViteEntry): Promise<BuildOptions> {
+  const input = pageInput(m), requirements = rendererRequirements(m);
   // The player awaits the whole module. Place a self-contained check before
   // all bundled dependencies while keeping the entry's exports inspectable.
   const guard = requirements && await build({
@@ -111,7 +148,13 @@ async function options(project: string, m: AppManifest, out: string, release: bo
   return {
     metafile: true,
     banner: guard && { js: "await (async () => {\n" + guard.outputFiles[0].text + "\n})();" },
-    entryPoints: [entry],
+    // A page runs its own scripts before its modules.
+    ...(vite?.page ? {
+      stdin: {
+        contents: [join(import.meta.dirname, "../../android/catalog/package-scripts.ts"), vite.entry].map(file => `import ${JSON.stringify(file)};\n`).join(""),
+        resolveDir: vite.dist, sourcefile: "page.js",
+      },
+    } : { entryPoints: [vite?.entry ?? resolve(project, m.entry)] }),
     outfile: join(out, "game.js"),
     bundle: true,
     // An ES module without imports: the page evaluates it as an async function body.
@@ -124,7 +167,13 @@ async function options(project: string, m: AppManifest, out: string, release: bo
     logLevel: "silent",
     loader: Object.fromEntries(FILES.map(ext => [ext, "file"])),
     assetNames: "_imports/[name]-[hash]",
-    define: { "process.env.NODE_ENV": release ? '"production"' : '"development"', "__THREERT__": "true" },
+    define: {
+      "process.env.NODE_ENV": release ? '"production"' : '"development"', "__THREERT__": "true",
+      // Vite has already applied glob, env and hot. The rest is of the one module that the page evaluates, which has it by
+      // this name (android/runtime/modules.ts).
+      ...(vite && { "import.meta": "__trtMeta" }),
+      ...(vite?.page && { __PAGE_SCRIPTS__: JSON.stringify(pageScripts(vite.html!, [...mounts(project, m, vite.publicDir), { from: vite.dist, at: "" }])) }),
+    },
     plugins: [threeGlobals(), ...plugins],
     // Older mobile players forward hardware events but do not install a
     // pad for packages. Supply the same poller only for self-managed pads.
@@ -135,21 +184,23 @@ async function options(project: string, m: AppManifest, out: string, release: bo
 }
 
 /** The project's page, with the styles that its code imports, as Vite links them: last in the head. */
-export function pageOf(project: string, m: AppManifest, styles: boolean) {
-  const html = m.html ? readFileSync(resolve(project, m.html), "utf8") : blankPage(m.name);
-  if (!styles) return html;
+function pageOf(project: string, m: AppManifest, styles: string[], vite?: ViteEntry) {
+  // (The page that Vite has built links them itself.)
+  if (vite?.page) return vite.html!;
+  const html = m.html ? readFileSync(resolve(project, m.html), "utf8") : vite?.html ?? blankPage(m.name);
   const end = html.search(/<\/head\s*>/i), at = end >= 0 ? end : /^\s*(<!doctype[^>]*>)?\s*(<html[^>]*>)?\s*(<head[^>]*>)?/i.exec(html)![0].length;
-  return html.slice(0, at) + '<link rel="stylesheet" href="game.css">\n' + html.slice(at);
+  return html.slice(0, at) + styles.map(path => `<link rel="stylesheet" href="${path}">\n`).join("") + html.slice(at);
 }
 
 /** Writes index.html and files.json beside the script that was built, and says what is there. */
-function describe(project: string, m: AppManifest, out: string, result: BuildResult) {
+function describe(project: string, m: AppManifest, out: string, result: BuildResult, vite?: ViteEntry) {
   const code = readFileSync(join(out, "game.js"), "utf8");
   // The page evaluates the module as a function body: an entry that exports is a library, not a game.
   const exports = Object.values(result.metafile!.outputs).flatMap(o => o.entryPoint ? o.exports : []);
   if (exports.length) throw new Error(`${m.entry} exports ${exports.slice(0, 3).join(", ")}: the entry must be the game itself`);
   if (Buffer.byteLength(code) > MAX_SCRIPT) throw new Error(`game.js is ${(Buffer.byteLength(code) / 1048576).toFixed(1)} MiB; keep it under ${MAX_SCRIPT >> 20} MiB and fetch data from the assets folder`);
-  writeFileSync(join(out, "index.html"), pageOf(project, m, existsSync(join(out, "game.css"))));
+  const styles = vite ? vite.styles : existsSync(join(out, "game.css")) ? ["game.css"] : [];
+  writeFileSync(join(out, "index.html"), pageOf(project, m, styles, vite));
 
   const requirements = rendererRequirements(m), files: Record<string, { bytes: number; sha256: string }> = {};
   for (const path of walk(out)) {
@@ -179,32 +230,75 @@ function describe(project: string, m: AppManifest, out: string, result: BuildRes
   return { out, files: Object.keys(files).length, bytes: total, script: Buffer.byteLength(code) };
 }
 
-export async function packageProject(project: string, m: AppManifest, opts: PackageOptions = {}) {
-  const out = resolve(opts.out ?? join(project, ".threert", "package"));
-  rmSync(out, { recursive: true, force: true });
+/** Empties the folder. */
+function fresh(out: string) {
+  rmSync(out, { recursive: true, force: true, maxRetries: 3 });
   mkdirSync(out, { recursive: true });
-  const how = await options(project, m, out, opts.release ?? true);
-  let result: BuildResult;
-  try { result = await build(how); } catch (e) { throw new Error(formatErrors(e)); }
-  stageAssets(project, m, out, opts.exclude);
-  return describe(project, m, out, result);
 }
 
-/** Rebuilds on every change to the code (and calls back), for the dev server, which reads the asset folder where it lies. */
-export async function watchPackage(project: string, m: AppManifest, out: string, changed: (error?: string) => void): Promise<BuildContext> {
-  rmSync(out, { recursive: true, force: true });
-  mkdirSync(out, { recursive: true });
+/** Adds what is built to the assets that are staged in `out`, if any are. */
+async function make(project: string, m: AppManifest, out: string, release: boolean, vite?: ViteEntry) {
+  if (vite) {
+    if (vite.page && dirname(vite.page) !== vite.dist) throw new Error(`${m.entry} is not in the root folder of its Vite project, where a package has its page. Set "root" in the Vite config`);
+    cpSync(vite.dist, out, { recursive: true, filter: src => src !== vite.entry && src !== vite.page && !basename(src).startsWith(".") });
+  }
+  let result: BuildResult;
+  try { result = await build({ ...await options(project, m, out, release, [], vite), write: false }); } catch (e) { throw new Error(formatErrors(e)); }
+  const names = [...result.outputFiles!.map(file => file.path), join(out, "files.json")].filter(file => existsSync(file)).map(file => relative(out, file));
+  if (names.length) throw new Error(`The game has ${names.join(" and ")} at its site root, and so has every package. Rename the game's`);
+  for (const { path, contents } of result.outputFiles!) {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, contents);
+  }
+  return describe(project, m, out, result, vite);
+}
+
+export async function packageProject(project: string, m: AppManifest, opts: PackageOptions = {}) {
+  const out = resolve(opts.out ?? join(project, ".threert", "package")), release = opts.release ?? true, vite = viteOf(project, m);
+  fresh(out);
+  const all = (built?: ViteEntry) => {
+    stageAssets(project, mounts(project, m, built?.publicDir), out, opts.exclude);
+    return make(project, m, out, release, built);
+  };
+  return vite ? withViteEntry(vite, resolve(project, m.entry), {}, all) : all();
+}
+
+/** A build that follows the code. */
+export interface Watching {
+  /** Builds again, for a change that it does not see. */
+  rebuild(): Promise<unknown>;
+  dispose(): Promise<void>;
+}
+
+/** Where the dev server finds a game: what is built in `out`, and the project's other files where they lie. */
+export interface Built { out: string; folders: Mount[] }
+
+/** Rebuilds in `dir` on every change to the code, and calls back with what went wrong or with the build. */
+export async function watchPackage(project: string, m: AppManifest, dir: string, changed: (error?: string, built?: Built) => void): Promise<Watching> {
+  const vite = viteOf(project, m);
+  fresh(dir);
+  if (vite) {
+    // The game that runs still reads files of its build while the next is made, and after one that fails: they take turns
+    // in two folders.
+    let last: Built | undefined;
+    return watchViteEntry(vite, resolve(project, m.entry), {}, async app => {
+      const out = join(dir, last?.out === join(dir, "a") ? "b" : "a");
+      fresh(out);
+      await make(project, m, out, false, app);
+      last = { out, folders: mounts(project, m, app.publicDir) };
+    }, error => changed(error, error ? undefined : last));
+  }
   const report: Plugin = {
     name: "threert-report",
     setup(b) {
       b.onEnd(result => {
         if (result.errors.length) return changed(formatErrors({ errors: result.errors }));
-        try { describe(project, m, out, result); changed(); }
+        try { describe(project, m, dir, result); changed(undefined, { out: dir, folders: mounts(project, m) }); }
         catch (e) { changed((e as Error).message); }
       });
     },
   };
-  const ctx = await context(await options(project, m, out, false, [report]));
+  const ctx = await context(await options(project, m, dir, false, [report]));
   await ctx.watch();
   return ctx;
 }

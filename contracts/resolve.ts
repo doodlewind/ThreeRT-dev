@@ -42,7 +42,7 @@ export interface Plan {
 }
 export type Resolution = { ok: true; plan: Plan } | { ok: false; diagnostics: Diagnostic[] };
 
-export interface Resolvable extends HostFields { renderer?: unknown; rendererRequirements?: unknown; input?: unknown; html?: unknown }
+export interface Resolvable extends HostFields { renderer?: unknown; rendererRequirements?: unknown; input?: unknown; html?: unknown; entry?: unknown }
 
 const SMALLEST: Size = [1, 1], LARGEST: Size = [16384, 16384];
 const larger = (a: Size, b: Size): Size => [Math.max(a[0], b[0]), Math.max(a[1], b[1])], smaller = (a: Size, b: Size): Size => [Math.min(a[0], b[0]), Math.min(a[1], b[1])];
@@ -97,7 +97,7 @@ export function resolve(m: Resolvable, h: HostContract, sections: Record<string,
     if (!later.length) {
       const lacks = huds.map(w => `${w.entry} needs ${w.needs.filter(id => !here.has(id) && !some.has(id)).join(" and ")}`).join("; ");
       const other = here.has("ui.components") && !huds.some(w => w.needs.includes("ui.components")) ? ". It draws components: a HUD for it is a .tsx (docs/HUD.md)" : "";
-      say("error", "hud.unavailable", m.hud ? "/hud" : "/html", `${h.id} draws none of its HUDs (${lacks})${other}`);
+      say("error", "hud.unavailable", m.hud ? "/hud" : m.html ? "/html" : "/entry", `${h.id} draws none of its HUDs (${lacks})${other}`);
     } else if (m.hud) say("note", "hud.varies", "/hud", `${later.map(w => w.entry).join(" or ")} is its HUD there, which depends on the device or the person`);
   } else if (!huds && h.form !== "embedded" && !here.has("ui.html") && !some.has("ui.html")) say("note", "hud.undeclared", "", `does not say how it shows a HUD, and ${h.id} draws no HTML`);
 
