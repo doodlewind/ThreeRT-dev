@@ -108,10 +108,10 @@ final class Resources {
         return this;
     }
     private final java.util.concurrent.atomic.AtomicInteger webIds=new java.util.concurrent.atomic.AtomicInteger(1_000_000);
-    boolean allowed(URI u) { return pkg!=null ? pkg.allowed(u) : client!=null && client.allowed(u); }
+    boolean allowed(URI u) { return files!=null ? Bundled.path(u.toString())!=null : pkg!=null ? pkg.allowed(u) : client.allowed(u); }
     android.webkit.WebResourceResponse webResponse(String url) {
+        if(files!=null)return files.webResponse(url);
         if(pkg!=null)return pkg.webResponse(url);
-        if(client==null)return null;
         java.util.concurrent.CountDownLatch latch=new java.util.concurrent.CountDownLatch(1);
         int[] code={0};
         String[] contentType={null};

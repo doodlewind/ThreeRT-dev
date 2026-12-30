@@ -3,8 +3,8 @@
 //
 // The app on the device is a development build of the game's own shell (same
 // id, name, icon and input). Started with a dev server address it reads
-// game.js and every file from that server instead of from inside the app, so a
-// change to the code or to the assets needs no reinstall. The shell itself is
+// game.js, the page and every file from that server instead of from inside the
+// app, so a change to them needs no reinstall. The shell itself is
 // rebuilt only when what it bakes in changes: threert.json, the icon, the
 // splash image or the ThreeRT checkout (or with --rebuild).
 import { createServer, type Server } from "node:http";
@@ -14,9 +14,14 @@ import { existsSync, readFileSync, statSync, watch as watchFiles, writeFileSync,
 import { join, resolve, relative } from "node:path";
 import { REPO, watch } from "./bundle.ts";
 import { shellConfig, type AppManifest } from "./manifest.ts";
+import { assetsAt, beyond, excluded, watchPackage } from "./package.ts";
 
 export interface Target {
   label: string;
+  /** The most that one of these devices cools away. */
+  WATTS: number;
+  /** Whether the game is its package here, and not a script alone. */
+  paged(m: AppManifest): boolean;
   device(wanted?: string): string;
   build(project: string, m: AppManifest, opts: { release?: boolean }): Promise<string>;
   install(id: string, path: string): void;
@@ -37,21 +42,30 @@ const MIME: Record<string, string> = {
 
 export const mimeOf = (file: string) => MIME[file.slice(file.lastIndexOf(".") + 1).toLowerCase()] ?? "application/octet-stream";
 
+/** The asset folder as a package has it: its place on the page's site, and the files that the device never reads. */
+export interface PageAssets { at: string; without: RegExp[] }
+
 /** The file a dev-server path names: the staged build first, then the project's asset folder. */
-export function resolveDevPath(project: string, m: AppManifest, out: string, url: string): string | undefined {
+export function resolveDevPath(project: string, m: AppManifest, out: string, url: string, page?: PageAssets): string | undefined {
   let path: string;
   try { path = decodeURIComponent(new URL(url, "http://x").pathname).replace(/^\/+/, ""); }
   catch { return undefined; }
   const parts = path.split("/");
   if (!path || parts.some(p => !p || p === "." || p === ".." || p.startsWith(".")) || path.includes("\\") || path.includes("\0")) return undefined;
   const candidates = [join(out, path)];
-  if (m.assets && (path + "/").startsWith(m.assets.replace(/^\.\//, "").replace(/\/?$/, "/"))) candidates.push(join(project, path));
+  if (m.assets) {
+    const at = (page?.at ?? m.assets).replace(/^\.\//, "").replace(/([^/])$/, "$1/");
+    if ((path + "/").startsWith(at)) {
+      const file = join(project, m.assets, path.slice(at.length)), name = relative(project, file).replaceAll("\\", "/");
+      if (!page?.without.some(is => is.test(name))) candidates.push(file);
+    }
+  }
   return candidates.find(file => existsSync(file) && statSync(file).isFile());
 }
 
-export function serve(project: string, m: AppManifest, out: string, port: number): Promise<Server> {
+export function serve(project: string, m: AppManifest, out: string, port: number, page?: PageAssets): Promise<Server> {
   const server = createServer((req, res) => {
-    const file = req.method === "GET" || req.method === "HEAD" ? resolveDevPath(project, m, out, req.url ?? "/") : undefined;
+    const file = req.method === "GET" || req.method === "HEAD" ? resolveDevPath(project, m, out, req.url ?? "/", page) : undefined;
     if (!file) {
       res.writeHead(404, { "content-type": "text/plain" }).end(`Not in the game: ${req.url}\n`);
       if (!req.url?.endsWith("favicon.ico")) console.log(`  404 ${req.url}`);
@@ -68,8 +82,9 @@ export function serve(project: string, m: AppManifest, out: string, port: number
 }
 
 /** What the installed development shell was built from. */
-function shellStamp(project: string, m: AppManifest, platform: string) {
-  const hash = createHash("sha256").update(platform).update(JSON.stringify(shellConfig(m)));
+function shellStamp(project: string, m: AppManifest, platform: string, paged: boolean) {
+  // A package's player is in the app, and so is three.js, with ray tracing or without.
+  const hash = createHash("sha256").update(platform).update(JSON.stringify([shellConfig(m), paged && m.renderer === "hybrid" ? "hybrid" : paged]));
   if (m.icon) hash.update(readFileSync(resolve(project, m.icon)));
   if (typeof m.splash === "object" && m.splash.image) hash.update(readFileSync(resolve(project, m.splash.image)));
   try { hash.update(execFileSync("git", ["-C", REPO, "rev-parse", "HEAD"], { encoding: "utf8" })); } catch { /* not a checkout */ }
@@ -78,9 +93,9 @@ function shellStamp(project: string, m: AppManifest, platform: string) {
 
 export async function dev(project: string, m: AppManifest, target: Target, opts: { device?: string; port: number; rebuild?: boolean }) {
   const id = target.device(opts.device);
-  const platform = target.label.startsWith("iOS") ? "ios" : "android";
+  const platform = target.label.startsWith("iOS") ? "ios" : "android", paged = target.paged(m);
   const stampFile = join(project, ".threert", `${platform}-dev-shell.json`);
-  const stamp = shellStamp(project, m, platform);
+  const stamp = shellStamp(project, m, platform, paged);
   const previous = existsSync(stampFile) ? JSON.parse(readFileSync(stampFile, "utf8")) as Record<string, string> : {};
   if (opts.rebuild || previous[id] !== stamp || !target.installed(id, m)) {
     console.log(`Building the development app for ${target.label}`);
@@ -90,23 +105,29 @@ export async function dev(project: string, m: AppManifest, target: Target, opts:
   } else console.log(`The development app on ${target.label} is current`);
 
   const out = join(project, ".threert", "dev");
-  const server = await serve(project, m, out, opts.port);
+  const server = await serve(project, m, out, opts.port,
+    paged && m.assets ? { at: assetsAt(project, m), without: excluded(beyond(m, target.WATTS)).map(({ is }) => is) } : undefined);
   const url = target.forward(id, opts.port);
   console.log(`Serving ${relative(process.cwd(), project) || "."} at http://127.0.0.1:${opts.port}`);
   const logs = target.logs(id);
 
-  let timer: NodeJS.Timeout | undefined, launches = 0;
+  let timer: NodeJS.Timeout | undefined, launches = 0, builds = false;
   const reload = (why: string) => {
     clearTimeout(timer);
+    // A build that failed leaves no script to start with. The game that runs goes on.
+    if (!builds) return;
     timer = setTimeout(() => {
       console.log(launches++ ? `\n${why}: reloading ${m.name}` : `Starting ${m.name}`);
       try { target.launch(id, m, url); } catch (e) { console.error(`  could not launch: ${(e as Error).message}`); }
     }, 120);
   };
-  const ctx = await watch(project, m, out, error => {
+  const ctx = await (paged ? watchPackage : watch)(project, m, out, error => {
+    builds = !error;
     if (error) console.error(`\nThe game does not build:\n${error}\n(waiting for the next save)`);
-    else reload("Code changed");
+    reload("Code changed");
   });
+  // (A build that fails has said so above.)
+  const page = paged && m.html ? watchFiles(resolve(project, m.html), () => { ctx.rebuild().catch(() => {}); }) : undefined;
   const assets = m.assets ? watchFiles(resolve(project, m.assets), { recursive: true }, (_e, name) => {
     if (name && !String(name).split(/[\\/]/).some(p => p.startsWith("."))) reload(`${m.assets}/${name} changed`);
   }) : undefined;
@@ -116,7 +137,7 @@ export async function dev(project: string, m: AppManifest, target: Target, opts:
   console.log("Save a file to reload. Ctrl+C stops.");
   await new Promise<void>(done => process.once("SIGINT", () => done()));
   clearTimeout(timer);
-  assets?.close(); manifest.close();
+  assets?.close(); page?.close(); manifest.close();
   logs?.kill();
   target.stopLogs();
   try { target.unforward(id, opts.port); } catch { /* the device went away */ }

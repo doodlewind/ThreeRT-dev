@@ -128,7 +128,9 @@ test("a HUD is the first file the host can draw, and a host without one says wha
   assert.deepEqual(codes({ renderer: "console" }, zero), ["hud.undeclared"]);
   assert.deepEqual(codes({ renderer: "console", hud: [] }, zero), []);
   // What depends on the device is chosen there, and only a project that says so hears of it.
-  assert.deepEqual(codes({ hud: [{ entry: "two.html", needs: ["display.auxiliary"] }, "index.html"] }, host("android")), ["hud.varies"]);
+  const two = { entry: "two.html", needs: ["display.auxiliary"] };
+  assert.deepEqual(codes({ hud: [two] }, host("android")), ["hud.varies"]);
+  assert.equal(shown({ hud: [two, "index.html"] }, "android"), "index.html");
   assert.deepEqual(codes({ html: "index.html" }, host("android")), []);
   assert.deepEqual(codes({ renderer: "console" }, host("macos-window")), ["renderer.unavailable"]);
   const bad = (hud: unknown) => validateHostFields({ hud }).join("\n");

@@ -16,7 +16,7 @@ import static dev.threert.play.Support.*;
  * site root, so "/scene/a.bin" reads &lt;package&gt;/scene/a.bin. Large files reach the page as a path the native
  * side reads (NativeHost.eventFile), never as a Java array. Anything else on the origin is fetched as is.
  *
- * A packaged game (`threert build android`, renderer "hybrid") brings its package in the APK instead, under
+ * A packaged game with a page (`threert build android`) brings its package in the APK instead, under
  * assets/app/ and uncompressed. What it asks of other origins does not come here (android/runtime/files.ts).
  */
 final class PackageFiles {

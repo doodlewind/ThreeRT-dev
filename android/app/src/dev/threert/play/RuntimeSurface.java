@@ -50,9 +50,11 @@ final class RuntimeSurface extends SurfaceView implements SurfaceHolder.Callback
         pipeline=!library&&!"stock".equals(boot.optString("tune"));
         JSONObject game=boot.optJSONObject("game");
         boolean app=!library&&"app".equals(game.optString("slug"));
+        String server=boot.optString("devServer",null);
         resources=library ? null
-            : game.has("package") ? new Resources(app?new PackageFiles(a.getAssets(),a.getApplicationInfo().sourceDir,game):new PackageFiles(a.projects.blobs,game))
-            : app ? new Resources(new BundledFiles(a.getAssets(),boot.optString("devServer",null)))
+            : app&&(server!=null||!game.has("package")) ? new Resources(new BundledFiles(a.getAssets(),server))
+            : app ? new Resources(new PackageFiles(a.getAssets(),a.getApplicationInfo().sourceDir,game))
+            : game.has("package") ? new Resources(new PackageFiles(a.projects.blobs,game))
             : new Resources(a,a.getCacheDir(),game);
         if(resources!=null) {
             resources.setProgress(stage->a.runOnUiThread(()->{

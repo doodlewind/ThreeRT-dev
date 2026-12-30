@@ -49,11 +49,12 @@ const apkName = distribution ? `ThreeRT-${version}-android-arm64.apk` : preview 
 const profile = flags.has('--release')||distribution?'release':'device';
 // --app <dir>: one packaged game instead of the library (cli/README.md). The
 // folder is what `threert bundle` stages: game.js, app.json and the game's files.
-// A ray traced game (renderer "hybrid") comes as `threert package` makes it, with
-// app.json beside files.json, and runs as a project's package does in the library.
+// A game with a page comes as `threert package` makes it, with app.json beside
+// files.json, and runs as a project's package does in the library.
 const appDir = option('--app');
 const app = appDir ? JSON.parse(readFileSync(join(appDir,'app.json'),'utf8')) : null;
 const packaged = !!app && existsSync(join(appDir!,'files.json'));
+const traced = !app || packaged && JSON.parse(readFileSync(join(appDir!,'files.json'),'utf8')).renderer === 'hybrid';
 if (app && !/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/.test(app.id)) throw Error('app.json: id must be a reverse-DNS name');
 if (app && preview) throw Error('--app and --preview are separate builds');
 if (distribution && (app || preview)) throw Error('--distribution builds the library app');
@@ -86,10 +87,8 @@ await Promise.all([
   js('three','runtime/three.ts',{plugins:[nativeThree()]}),
   ...(app&&!packaged&&!app.controls&&!app.trial?[]:[js('pad','catalog/pad.ts')]),
   // What plays a project's package, with ThreeRT's ray traced lighting for "renderer": "hybrid" (docs/PROJECTS.md).
-  ...(app&&!packaged?[]:[
-    js('hud','runtime/hud.ts'),
-    js('three-hybrid','runtime/three-hybrid.ts',{plugins:[nativeThree()],target:'es2020'}),
-  ]),
+  ...(app&&!packaged?[]:[js('hud','runtime/hud.ts')]),
+  ...(traced?[js('three-hybrid','runtime/three-hybrid.ts',{plugins:[nativeThree()],target:'es2020'})]:[]),
   ...(app?packaged?[js('player','catalog/player.ts')]:[]:[
     js('ui','ui/index.ts',{target:'es2019'}),
     requirements.length ? js('player',null,{plugins:[threeGlobals({allowHostSources:true})],stdin:{
@@ -157,7 +156,7 @@ for(const game of hosted) {
 writeFileSync(join(assets,'catalog.json'),JSON.stringify(catalog));
 }
 if (flags.has('--js-only')) process.exit(0);
-if (!app || packaged) exec(process.execPath,join(root,'../tools/check-package-compat.ts'),join(assets,'three-hybrid.js'));
+if (traced) exec(process.execPath,join(root,'../tools/check-package-compat.ts'),join(assets,'three-hybrid.js'));
 if (!flags.has('--reuse-native')) {
   // From inside the repository: a game's build folder is outside it, where rustup would not find rust-toolchain.toml.
   // A game's own app reaches the network by itself. The library answers its pages' requests in its shell.

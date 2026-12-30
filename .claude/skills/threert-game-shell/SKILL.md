@@ -14,8 +14,12 @@ piece: copy its patterns.
 a page's DOM, so most of the porting checklist below is not for them. Their iPhone app is described in
 [iphone/README.md](../../../iphone/README.md#one-game-as-its-own-app). Run it on a real iPhone, never in the simulator.
 
+**Games for Android that have a page** keep it: name it in `threert.json` (`"html": "game.html"`) and leave the DOM, CSS and
+event listeners as they are. What such a page can use is in [docs/PROJECTS.md](../../../docs/PROJECTS.md#what-the-page-runs-in). On iOS a page
+is there for ray traced games only, so a game for both platforms goes through the checklist below.
+
 The game runs in a JavaScriptCore realm with three.js r188 and ThreeRT's native renderer, not in a browser. Most of a
-port is removing what assumed a page.
+port without a page is removing what assumed one.
 
 ## Workflow
 
@@ -54,7 +58,7 @@ port is removing what assumed a page.
   `renderer.setSize(innerWidth, innerHeight, false)`, `setPixelRatio`, and `await renderer.init()` before the first
   render. It is a `WebGPURenderer`: GLSL `ShaderMaterial` / `RawShaderMaterial` and `onBeforeCompile` do not work;
   rewrite them as TSL node materials. Standard materials, instancing, fog and lights work as in three.js.
-- **No DOM.** Remove `appendChild`, CSS, HTML overlays and DOM event listeners. `document.createElement("canvas")`
+- **No DOM** (without a page). Remove `appendChild`, CSS, HTML overlays and DOM event listeners. `document.createElement("canvas")`
   still returns an offscreen 2D canvas for canvas-drawn textures (check them on a device); every other element
   throws. Draw the HUD with `ThreeRT.extensions.get("pocket").hooks` (`panel`, `label`, `button`, `onInput`) on the
   960 × 540 logical screen. Labels and panels can `moveTo`; buttons take a controller key so a tap and the

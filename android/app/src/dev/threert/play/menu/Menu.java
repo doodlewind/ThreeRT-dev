@@ -83,14 +83,16 @@ public final class Menu implements DisplayManager.DisplayListener {
     boolean pointerLock;
     final Stats stats = new Stats();
     /** A packaged game (threert build): there is no library, and leaving quits the app. */
-    public boolean app;
+    final boolean app;
     /** The ray tracing switch's saved state: the preference, this GPU, the locks. */
     public final dev.threert.play.RayTracing rays;
 
     /** The kept compatibility reports (docs/DIAGNOSTICS.md). */
     final dev.threert.play.Reports reports;
 
-    public Menu(Activity activity, Host host, dev.threert.play.Reports reports) {
+    public Menu(Activity activity, Host host, dev.threert.play.Reports reports, boolean app) {
+        // (Its views read this as they are made.)
+        this.app = app;
         this.reports = reports;
         reports.changed = () -> { for (MenuView v : views()) v.reportsChanged(); };
         this.activity = activity;

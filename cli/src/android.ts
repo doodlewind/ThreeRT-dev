@@ -15,15 +15,20 @@ export function fileName(m: AppManifest, release: boolean) {
 }
 
 /** The most that one of these devices cools away, a handheld with a fan (HybridProfile.java tells each its own). */
-const WATTS = 10;
+export const WATTS = 10;
+
+/**
+ * Whether the game is its package (docs/PROJECTS.md), which the APK plays as the library plays a project: with a
+ * document, and what the page shows over the canvas. Any other is a script alone.
+ */
+export const paged = (m: AppManifest) => m.renderer === "hybrid" || !!m.html;
 
 /** Bundles the game and builds its APK. Returns the APK's path. */
 export async function build(project: string, m: AppManifest, opts: { release?: boolean }) {
   const release = !!opts.release;
-  // A ray traced game is its package (docs/PROJECTS.md): the APK plays it as the library plays a project.
-  const staged = m.renderer === "hybrid" ? await packageProject(project, m, { release, out: join(project, ".threert", "bundle"), exclude: beyond(m, WATTS) })
+  const staged = paged(m) ? await packageProject(project, m, { release, out: join(project, ".threert", "bundle"), exclude: beyond(m, WATTS) })
     : await bundle(project, m, { release });
-  if (m.renderer === "hybrid") stageIdentity(project, m, staged.out);
+  if (paged(m)) stageIdentity(project, m, staged.out);
   const apk = join(project, "build", "android", fileName(m, release));
   execFileSync("node", [join(REPO, "android/build.ts"), "--app", staged.out, "--out", apk, "--build-dir", join(project, ".threert", "android"),
     ...(release ? ["--release"] : [])], { stdio: "inherit" });

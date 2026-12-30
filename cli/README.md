@@ -79,6 +79,7 @@ star-hop/
 | `id` | Android application id and iOS bundle identifier: lowercase reverse-DNS such as `com.example.starhop`. `dev.threert.*` is reserved. On the desktop it names the folder a player's saves are in: keep it when the game changes its name, or they start again. |
 | `version`, `build` | Marketing version (`1.2.3`) and a whole build number that grows with every release (versionCode, CFBundleVersion) |
 | `entry` | The module bundled into `game.js`. A desktop build of a Vite project can name its page, `index.html`, instead. |
+| `html` | The game's page: markup and styles around the canvas, as in a browser. On iOS only a ray traced game has one so far. ([docs/PROJECTS.md](../docs/PROJECTS.md)) |
 | `assets` | A folder copied as-is. The game reads `assets/level.json` with `fetch("assets/level.json")`. |
 | `icon` | A square PNG, 1024 px. Without one the app uses the ThreeRT mark. |
 | `hosts`, `viewport`, `requires`, `enhances` | Which hosts it is for and what it needs of them: [docs/HOSTS.md](../docs/HOSTS.md). |
@@ -156,8 +157,8 @@ Options: `--project <dir>` (default: the current folder), `--release`, `--device
 ### The dev loop
 
 `threert dev` builds a development app with the game's own id, name, icon and input, and installs it. It rebuilds the
-app only when `threert.json`, the icon, the splash image or the ThreeRT checkout changes. Then it serves `game.js` and the asset folder
-on `127.0.0.1` and starts the app pointed at that server. Saving a source file rebuilds the script; saving an asset
+app only when `threert.json`, the icon, the splash image or the ThreeRT checkout changes. Then it serves `game.js`, the page and the asset folder
+on `127.0.0.1` and starts the app pointed at that server. Saving a source file or the page rebuilds the script; saving an asset
 needs no rebuild. Either one relaunches the game. A build error prints and keeps the running game.
 
 - On Android the server is reached through `adb reverse`, so USB or wireless debugging is enough. Logs (`ThreeRT` tag,
@@ -210,13 +211,18 @@ The game runs in a JavaScriptCore realm, not a browser. It has:
   a development build with `adb shell am start -S -n <id>/dev.threert.play.MainActivity --es capabilities input.touch`;
   in the simulator pass `-threertInput touch`.
 
-A ray traced game (`renderer: "hybrid"`) is the exception: it runs as its package does in the ThreeRT app, so it
-has what [docs/PROJECTS.md](../docs/PROJECTS.md) lists for a project: the browser-shaped DOM, sound, `navigator.getGamepads()`
-and no HUD hooks.
+**A game with a page** runs as its package does in the ThreeRT app, so it has what
+[docs/PROJECTS.md](../docs/PROJECTS.md#what-the-page-runs-in) lists for a project: the browser-shaped DOM, HTML and CSS over the picture,
+`<img>` and `TextureLoader`, DOM events, `navigator.getGamepads()`, and no HUD hooks. These have one:
 
-Other games have no DOM: `document.createElement("canvas")` makes an offscreen 2D canvas (useful for `CanvasTexture`), and
-nothing else exists: no `<img>` (so no `TextureLoader`), CSS or HTML overlay. The script may be up to 16 MiB; put larger
-data in the asset folder.
+| | Android | iOS |
+| --- | --- | --- |
+| `renderer: "hybrid"` | yes | yes |
+| `html`, or a page in `hud` | yes | not yet: it runs as a script alone |
+
+Any other game is a script alone, without a DOM: `document.createElement("canvas")` makes an offscreen 2D canvas (useful for
+`CanvasTexture`), and nothing else exists: no `<img>` (so no `TextureLoader`), CSS or HTML overlay. Its script may be up to
+16 MiB, that of a page up to 32 MiB; put larger data in the asset folder.
 
 ### Network
 
@@ -251,7 +257,7 @@ three.js game.
   version and icon are rewritten at link time. At launch the activity opens the game directly. The game's files are
   served at `https://app.threert.local/` from the APK, or from the dev server in a development build. Back opens the
   game menu (on a second screen when there is one) and its Quit button closes the app.
-  A game with `renderer: "hybrid"` is staged as `threert package` writes it, with `app.json` and the images beside
+  A game with a page is staged as `threert package` writes it, with `app.json` and the images beside
   `files.json`. Its files are stored in the APK uncompressed, and large ones are mapped from there instead of read into
   memory.
 - **iOS** ([ios/README.md](../ios/README.md)): the native page in `android/native` is built as a static library for

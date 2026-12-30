@@ -4,14 +4,18 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { validateManifest, loadManifest, shellConfig } from "../src/manifest.ts";
 import { manifestToCatalogGame } from "../../android/catalog/manifest.ts";
 import { bundle } from "../src/bundle.ts";
 import { resolveDevPath } from "../src/dev.ts";
+import * as android from "../src/android.ts";
+import * as ios from "../src/ios.ts";
 import { init, titleOf, idOf } from "../src/init.ts";
 import { parseArgs } from "../threert.ts";
 import { desktopArgs } from "../src/desktop.ts";
-import { beyond, packageProject } from "../src/package.ts";
+import { assetsAt, beyond, excluded, packageProject, watchPackage } from "../src/package.ts";
 import { fileName } from "../src/macos.ts";
 
 test("desktop markup resolves relative to the project and still needs an application", () => {
@@ -181,6 +185,33 @@ test("the dev server serves the build and the asset folder, nothing else", () =>
     assert.equal(resolveDevPath(root, m, out, bad), undefined, bad);
 });
 
+test("the dev server has the assets of a page where its package has them", () => {
+  const root = project({ "web/main.ts": "", "web/page.html": "", "web/scene/a.bin": "a", "web/scene/whole.bin": "b" }, { entry: "web/main.ts", root: "web", html: "web/page.html", assets: "web/scene" });
+  const m = loadManifest(root), out = join(root, ".threert/dev"), page = { at: assetsAt(root, m), without: excluded(["web/scene/whole*.bin"]).map(({ is }) => is) };
+  assert.equal(resolveDevPath(root, m, out, "/scene/a.bin", page), join(root, "web/scene/a.bin"));
+  for (const bad of ["/web/scene/a.bin", "/scene/whole.bin", "/page.html", "/scenery/a.bin", "/scene/../page.html"])
+    assert.equal(resolveDevPath(root, m, out, bad, page), undefined, bad);
+  assert.equal(resolveDevPath(root, m, out, "/web/scene/a.bin"), join(root, "web/scene/a.bin"), "a script finds them where the project has them");
+});
+
+test("a game with a page is its package on Android, any other a script alone", () => {
+  const root = project({ "src/main.ts": "", "page.html": "", "hud.tsx": "" });
+  const m = (extra: Record<string, unknown>) => {
+    writeFileSync(join(root, "threert.json"), JSON.stringify({ ...plain, ...extra }));
+    return loadManifest(root);
+  };
+  const plain = JSON.parse(readFileSync(join(root, "threert.json"), "utf8"));
+  for (const [extra, onAndroid, onIos] of [
+    [{}, false, false], [{ hud: "hud.tsx" }, false, false],
+    [{ html: "page.html" }, true, false], [{ hud: ["hud.tsx", "page.html"] }, true, false],
+    [{ renderer: "hybrid" }, true, true],
+  ] as const) {
+    assert.equal(android.paged(m(extra)), onAndroid, JSON.stringify(extra));
+    assert.equal(ios.paged(m(extra)), onIos, JSON.stringify(extra));
+  }
+  rmSync(root, { recursive: true, force: true });
+});
+
 test("init names the project from its folder and refuses a folder in use", () => {
   assert.equal(titleOf("star-hop_2"), "Star Hop 2");
   assert.equal(idOf("Star Hop 2"), "com.example.starhop2");
@@ -336,6 +367,79 @@ test("package bundles one module, keeps assets under the site root and lists eve
   assert.equal(plan.modules["game.js"].length, code.length);
   assert.doesNotMatch(code, /from\s*["']three["']/);
   assert.equal(readFileSync(join(result.out, "index.html"), "utf8"), "<!doctype html><title>Street</title>");
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("a package links the styles that the code imports, after the page's own", async () => {
+  const linked = async (html: string, code = 'import "./look.css";\n') => {
+    const root = project({ "src/main.ts": code, "src/look.css": "p { color: red }", "page.html": html }, { html: "page.html" });
+    const { out } = await packageProject(root, loadManifest(root));
+    const page = readFileSync(join(out, "index.html"), "utf8"), files = Object.keys(JSON.parse(readFileSync(join(out, "files.json"), "utf8")).files).sort();
+    rmSync(root, { recursive: true, force: true });
+    return { page, files };
+  };
+  const link = '<link rel="stylesheet" href="game.css">\n';
+  const { page, files } = await linked("<!doctype html><html><head><style>p{}</style></head><body><p>a</p></body></html>");
+  assert.equal(page, "<!doctype html><html><head><style>p{}</style>" + link + "</head><body><p>a</p></body></html>");
+  assert.deepEqual(files, ["game.css", "game.js", "index.html"]);
+  assert.equal((await linked("<!doctype html>\n<p>a</p>")).page, "<!doctype html>\n" + link + "<p>a</p>", "a page without a head");
+  assert.equal((await linked("<p>a</p>", "console.log(1);\n")).page, "<p>a</p>", "no styles, nothing to link");
+});
+
+test("the dev server's package follows the code and the page", async () => {
+  const root = project({ "src/main.ts": 'import "./look.css";\nconsole.log("one");\n', "src/look.css": "p { color: red }", "page.html": "<p>one</p>" }, { html: "page.html" });
+  const out = join(root, ".threert/dev"), said: (string | undefined)[] = [];
+  let heard = () => {};
+  const next = async (n: number) => { while (said.length < n) await new Promise<void>(done => { heard = done; }); return said[n - 1]; };
+  const ctx = await watchPackage(root, loadManifest(root), out, error => { said.push(error); heard(); });
+  const has = (file: string) => readFileSync(join(out, file), "utf8");
+  try {
+    assert.equal(await next(1), undefined);
+    assert.match(has("game.js"), /"one"/);
+    assert.match(has("index.html"), /game\.css">\n<p>one/);
+    writeFileSync(join(root, "page.html"), "<p>two</p>");
+    writeFileSync(join(root, "src/main.ts"), 'console.log("two");\n');
+    await ctx.rebuild();
+    assert.equal(said.at(-1), undefined);
+    assert.equal(has("index.html"), "<p>two</p>", "the styles are gone with their import");
+    const plan = JSON.parse(has("files.json"));
+    assert.deepEqual(Object.keys(plan.files).sort(), ["game.js", "index.html"]);
+    assert.equal(plan.modules["game.js"].length, has("game.js").length);
+    writeFileSync(join(root, "src/main.ts"), "console.log(;\n");
+    await ctx.rebuild().catch(() => {});
+    assert.match(said.at(-1)!, /main\.ts:1/);
+  } finally { await ctx.dispose(); }
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("the dev loop starts the game again when it can be built, and only then", { timeout: 60000 }, async () => {
+  const root = project({ "src/main.ts": 'console.log("one");\n', "page.html": "<p>a</p>", "assets/a.json": "1" }, { html: "page.html", assets: "assets" });
+  // A device that says when a game is started on it.
+  const code = `
+    const [{ dev }, { loadManifest }] = await Promise.all([import(${JSON.stringify(new URL("../src/dev.ts", import.meta.url).href)}), import(${JSON.stringify(new URL("../src/manifest.ts", import.meta.url).href)})]);
+    const root = process.argv[1], none = () => {};
+    await dev(root, loadManifest(root), { label: "Android", WATTS: 10, paged: () => true, device: () => "one", build: async () => "app", install: none, installed: () => true,
+      forward: () => "", unforward: none, launch: () => console.log("STARTED"), logs: none, stopLogs: none }, { port: 0 });`;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", code, root], { stdio: ["ignore", "pipe", "pipe"] });
+  let said = "";
+  for (const from of [child.stdout, child.stderr]) from.on("data", (text: Buffer) => { said += text; });
+  const starts = () => said.split("STARTED").length - 1;
+  const until = async (done: () => boolean) => { while (!done()) { assert.equal(child.exitCode, null, said); await new Promise(go => setTimeout(go, 20)); } };
+  try {
+    await until(() => starts() === 1 && said.includes("Save a file to reload"));
+    writeFileSync(join(root, "assets/a.json"), "2");
+    await until(() => starts() === 2);
+    writeFileSync(join(root, "src/main.ts"), "console.log(;\n");
+    await until(() => said.includes("does not build"));
+    writeFileSync(join(root, "assets/a.json"), "3");
+    await new Promise(go => setTimeout(go, 600));
+    assert.equal(starts(), 2, "there is no script to start with");
+    writeFileSync(join(root, "src/main.ts"), 'console.log("two");\n');
+    await until(() => starts() === 3);
+  } finally {
+    child.kill();
+    await once(child, "exit");
+  }
   rmSync(root, { recursive: true, force: true });
 });
 

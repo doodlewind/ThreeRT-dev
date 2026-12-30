@@ -82,6 +82,7 @@ node <ThreeRT>/cli/threert.ts package --project .        # writes .threert/packa
 | --- | --- |
 | `index.html` | The `html` file, or an empty page |
 | `game.js` | The entry and everything it imports, as one ES module. `three`, `three/webgpu`, `three/tsl` and the addons the runtime ships come from the app, not the bundle. Top-level `await` works; the entry must not `export`. Up to 32 MiB. |
+| `game.css` | The styles that the entry imports, where it does. `index.html` links them at the end of its head. |
 | `<assets>/…` | The asset folder, at the same path below `root` as in the repository |
 | `files.json` | Every file with its size and SHA-256, the renderer and its settings, and the page's module plan |
 
@@ -157,4 +158,5 @@ over the game ([android/README.md](../android/README.md)).
   shader; the Adreno 740's driver cannot link a physical material with clearcoat and about 20 lights or more, so the
   Android client draws such a material without its clearcoat while tracing is off.
 - **Size.** The page is a 960 × 540 CSS-pixel stage scaled to the window, 16:9 with bars if needed. The drawable is
-  up to `resolution` pixels tall.
+  up to `resolution` pixels tall. On Android a game without ray tracing gets as many pixels as the device keeps up with:
+  `devicePixelRatio` changes and the window gets `resize`, as in a browser. Give the renderer its new pixel ratio there.
