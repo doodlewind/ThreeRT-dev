@@ -290,6 +290,10 @@ async function buildWebGpu(renderer: "webgpu" | "hybrid", debug: boolean, jsOnly
   // Keep the two hosts alongside their own bundles for subsequent runs.
   const bin = join(out, "threert-" + renderer + suffix);
   copyFileSync(sampleBin, bin);
+  if (process.platform === "darwin") {
+    // JavaScriptCore has its JIT only in a program that is signed for it, as the Mac app is.
+    run("codesign", ["--force", "--sign", "-", "--entitlements", join(root, "macos/ThreeRT/ThreeRT.entitlements"), bin], root);
+  }
   console.log(`[build] ${bin} (${formatMiB(statSync(bin).size)})`);
   if (renderer === "hybrid") {
     stageVendors(opts, out);
