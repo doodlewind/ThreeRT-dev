@@ -232,6 +232,7 @@ and one whose server has gone gets its `close`.
 | Certificates | judged by Android, as for any app | judged by iOS, as for any app |
 | A proxy that the user has set | not used | used |
 | `statusText` | as the server sent it | empty, as over HTTP/2 |
+| The code of `close(code)` | reaches the server | is now and then missing there where something was sent or received just before |
 
 On iOS the connections are the system's own (`NSURLSession`), so the app has no encryption of its own to declare to Apple. The
 first time a game reaches for the local network iOS asks the player whether it may.

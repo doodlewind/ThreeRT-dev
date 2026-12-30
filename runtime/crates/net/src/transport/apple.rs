@@ -461,7 +461,8 @@ impl Socket {
         }
     }
 
-    /// Send the close frame.
+    /// Send the close frame. (Where something went over the connection a moment ago, the system now and then drops it
+    /// without one, and it offers apps no other way. The messages before it have arrived by then.)
     fn leave(&self, frame: Option<(u16, String)>) {
         let (code, reason) = match frame {
             // (With a reason of a single byte the system sends no frame at all. The code matters more.)
