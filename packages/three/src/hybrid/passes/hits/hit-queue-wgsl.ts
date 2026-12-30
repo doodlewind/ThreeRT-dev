@@ -2,6 +2,7 @@
 // there and then. The others wait and are shaded in the order of their materials, with the full path behind them. A
 // material program selects a bin, never a shader or a resource address. Collisions affect coherence only, including
 // slots beyond the fixed histogram.
+import { hitIn } from "../../tables/materials/layout.ts";
 import { mirrorMask, traceQuery, type Candidates } from "./alpha.ts";
 
 const bins = 256;
@@ -199,7 +200,7 @@ fn traceHit(origin: vec3f, direction: vec3f, address: u32, mirror: bool, spread:
     hitFrames[slot].inverse = transpose(hit.world_to_object);
   }
   keepRay(address, Ray(d, spread, vote, hit.front_face, mirror, leads));
-  let key = u32(resolved.row.emission.w) % ${bins}u;
+  let key = u32(${hitIn("resolved.row").program}) % ${bins}u;
   // Ranked here and not while sorting, so that rays traced together are shaded together.
   let rank = atomicAdd(&hitQueue.bins[key].count,1u);
   let k = atomicAdd(&hitQueue.size,1u);

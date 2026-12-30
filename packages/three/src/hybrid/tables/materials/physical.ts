@@ -2,7 +2,7 @@
 // independent of the ray-query lighting and transmission approximations.
 import * as THREE from "three/webgpu";
 import type { Surface } from "../../scene/sections.ts";
-import { materialAt as at, materialFlags } from "./layout.ts";
+import { hitIn, lightModel, materialAt as at, materialFlags, materialIn, MaterialVectors } from "./layout.ts";
 import { modelLighting, modelSurface } from "./models.ts";
 import type { HitTextures } from "../textures/surface.ts";
 
@@ -85,11 +85,6 @@ export function physicalCoordinates(m: Surface, flags: number, used?: readonly s
   return !!((flags & ~(spectral | thinFilm)) || m.anisotropy || used?.includes("anisotropyNode"));
 }
 
-export const physicalFields = /* wgsl */ `
-  spec: vec4f, specMaps: vec4f, sheen: vec4f, grain: vec4f, film: vec4f, filmMaps: vec4f,
-  relief: vec4f, baked: vec4f, glass: vec4f, bump: vec4f, model: vec4f
-`;
-
 export const physicalTypes = /* wgsl */ `
 struct PhysicalHit {
   model: vec4f, scatter: vec4f, scatterParams: vec4f,
@@ -106,44 +101,45 @@ fn unitOr(v: vec3f, fallback: vec3f) -> vec3f {
 }
 `;
 
+const row = hitIn("row"), m = materialIn("m"), fxModel = lightModel.fields("fx.model");
 export const physicalSurface = (flags: number, fades = false) => /* wgsl */ `
-  var fx = PhysicalHit(m.model, vec4f(0,0,0,0.1), vec4f(0,0.1,2,10),
-    m.spec.rgb, m.spec.w, m.specMaps.w,
-    m.sheen.rgb, m.sheen.a, m.grain.xy, m.film.xyw, mat3x3f(vec3f(0),vec3f(0),vec3f(0)), i.n, 1.0, vec3f(0), vec4f(0), true, m.coverage.y, false, true, false, vec4f(0),
-    ${fades ? "refraction(row)" : "max(1.0,row.optics.w)"}, select(0.0, row.optics.z, row.optics.z <= 1.0),
-    m.glass.z, m.attenuation, m.glass.w);
+  var fx = PhysicalHit(${lightModel.of("m")}, vec4f(0,0,0,0.1), vec4f(0,0.1,2,10),
+    ${m.specularColor}, ${m.diffuseRoughness}, ${m.retroreflectivity},
+    ${m.sheenColor}, ${m.sheenRoughness}, ${m.anisotropy}, ${MaterialVectors.part("iridescence", "iridescenceIOR", "iridescenceThicknessMaximum").of("m")}, mat3x3f(vec3f(0),vec3f(0),vec3f(0)), i.n, 1.0, vec3f(0), vec4f(0), true, ${m.alphaTest}, false, true, false, vec4f(0),
+    ${fades ? "refraction(row)" : `max(1.0,${row.ior})`}, select(0.0, ${row.transmission}, ${row.transmission} <= 1.0),
+    ${m.thickness}, ${MaterialVectors.part("attenuationColor", "attenuationDistance").of("m")}, ${m.dispersion});
   ${flags & modelLighting ? modelSurface : ""}
   ${flags & finishMaps ? `
-  if (m.specMaps.x > 0.0) { base.specular *= mapAt(m.specMaps.x,coords,true).a; }
-  if (m.specMaps.y > 0.0) { fx.specular *= mapAt(m.specMaps.y,coords,true).rgb; }
-  if (m.specMaps.z > 0.0) { fx.diffuseRoughness *= mapAt(m.specMaps.z,coords,true).r; }
-  if (m.grain.z > 0.0) { fx.sheen *= mapAt(m.grain.z,coords,true).rgb; }
-  if (m.grain.w > 0.0) { fx.sheenRoughness *= mapAt(m.grain.w,coords,true).a; }
-  if (m.filmMaps.x > 0.0) { fx.film.x *= mapAt(m.filmMaps.x,coords,true).r; }
-  if (m.filmMaps.y > 0.0) { fx.film.z = mix(m.film.z, m.film.w, mapAt(m.filmMaps.y,coords,true).g); }
-  if (m.filmMaps.z > 0.0) {
-    let a = mapAt(m.filmMaps.z,coords,true).rgb;
+  if (${m.specularIntensityMap} > 0.0) { base.specular *= mapAt(${m.specularIntensityMap},coords,true).a; }
+  if (${m.specularColorMap} > 0.0) { fx.specular *= mapAt(${m.specularColorMap},coords,true).rgb; }
+  if (${m.diffuseRoughnessMap} > 0.0) { fx.diffuseRoughness *= mapAt(${m.diffuseRoughnessMap},coords,true).r; }
+  if (${m.sheenColorMap} > 0.0) { fx.sheen *= mapAt(${m.sheenColorMap},coords,true).rgb; }
+  if (${m.sheenRoughnessMap} > 0.0) { fx.sheenRoughness *= mapAt(${m.sheenRoughnessMap},coords,true).a; }
+  if (${m.iridescenceMap} > 0.0) { fx.film.x *= mapAt(${m.iridescenceMap},coords,true).r; }
+  if (${m.iridescenceThicknessMap} > 0.0) { fx.film.z = mix(${m.iridescenceThicknessMinimum}, ${m.iridescenceThicknessMaximum}, mapAt(${m.iridescenceThicknessMap},coords,true).g); }
+  if (${m.anisotropyMap} > 0.0) {
+    let a = mapAt(${m.anisotropyMap},coords,true).rgb;
     let dir = a.xy*2.0 - 1.0;
     fx.grain = mat2x2f(fx.grain,vec2f(-fx.grain.y,fx.grain.x)) * dir * (a.b/max(length(dir),1e-6));
   }` : ""}
   ${flags & detailMaps ? `
-  if (m.relief.z > 0.0) {
-    let tn = mapAt(m.relief.z,coords,true).rgb * 2.0 - 1.0;
-    fx.coatNormal = mappedNormal(i, row, tn * vec3f(m.relief.xy,1.0));
+  if (${m.clearcoatNormalMap} > 0.0) {
+    let tn = mapAt(${m.clearcoatNormalMap},coords,true).rgb * 2.0 - 1.0;
+    fx.coatNormal = mappedNormal(i, row, tn * vec3f(${m.clearcoatNormalScale},1.0));
   }
-  if (m.relief.w > 0.0) {
+  if (${m.bumpMap} > 0.0) {
     // Three.js takes how much higher the next pixel is, not the slope of the map.
-    let rise = mapRise(m.relief.w,coords) * m.bump.z;
+    let rise = mapRise(${m.bumpMap},coords) * ${m.bumpScale};
     let x = unitOr(rtPixelDelta(i,0u),vec3f(0));
     let y = unitOr(rtPixelDelta(i,1u),vec3f(0));
     let area = dot(x,cross(y,i.n));
     base.normal = unitOr(abs(area)*i.n - (cross(y,i.n)*rise.x + cross(i.n,x)*rise.y) * sign(area) * select(1.0,-1.0,fromBehind(i)), i.n);
   }
-  if (m.baked.x > 0.0) { fx.ao = mix(1.0, mapAt(m.baked.x,coords,true).r, m.baked.y); }
-  if (m.baked.z > 0.0) { fx.irradiance = mapAt(m.baked.z,coords,true).rgb * m.baked.w; }` : ""}
+  if (${m.aoMap} > 0.0) { fx.ao = mix(1.0, mapAt(${m.aoMap},coords,true).r, ${m.aoMapIntensity}); }
+  if (${m.lightMap} > 0.0) { fx.irradiance = mapAt(${m.lightMap},coords,true).rgb * ${m.lightMapIntensity}; }` : ""}
   ${flags & volumeMaps ? `
-  if (m.glass.x > 0.0) { fx.transmission *= mapAt(m.glass.x,coords,true).r; }
-  if (m.glass.y > 0.0) { fx.thickness *= mapAt(m.glass.y,coords,true).g; }` : ""}
+  if (${m.transmissionMap} > 0.0) { fx.transmission *= mapAt(${m.transmissionMap},coords,true).r; }
+  if (${m.thicknessMap} > 0.0) { fx.thickness *= mapAt(${m.thicknessMap},coords,true).g; }` : ""}
 `;
 
 // What a thin film on a surface reflects at an angle.
@@ -283,7 +279,7 @@ fn creased(open: f32, color: vec3f) -> vec3f {
 }
 fn bodyOpen(fx: PhysicalHit, color: vec3f) -> vec3f {
   if (fx.ao >= 1.0) { return vec3f(1); }
-  ${flags & modelLighting ? "if (fx.model.x > 0.0 && u32(fx.model.x) != SSS) { return vec3f(saturate(fx.ao)); }" : ""}
+  ${flags & modelLighting ? `if (${fxModel.model} > 0.0 && u32(${fxModel.model}) != SSS) { return vec3f(saturate(fx.ao)); }` : ""}
   return creased(saturate(fx.ao),color);
 }
 fn glossOpen(fx: PhysicalHit, nov: f32, rough: f32) -> f32 {
@@ -332,7 +328,7 @@ struct IndirectSample { direction: vec3f, weight: vec3f }
 
 // What a surface sends back of light that arrives evenly over the lobe of each layer: diffuse, base and coat.
 fn evenLight(m: MatOut, fx: PhysicalHit, coatF: f32, nov: f32, transmit: f32, diffuse: vec3f, base: vec3f, coat: vec3f) -> vec3f {
-  ${models ? `let model = u32(fx.model.x);
+  ${models ? `let model = u32(${fxModel.model});
   if (model == MATCAP || model == NORMAL_VIEW || model == SHADOW_MASK || model == DIRECT_MODEL) { return vec3f(0); }
   let physical = model == 0u || model == SSS;` : "let physical = true;"}
   let body = diffuse * m.base * (1.0-m.metallic) * (1.0-transmit) * (1.0-fx.backdrop.a);

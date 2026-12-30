@@ -1,3 +1,5 @@
+import { groupIn, hitIn, HitVectors } from "./layout.ts";
+
 /** Whether instances have a record for each section or copy, and whether one also has sections with records of their own
  * (`HitRecords.addRuns`). */
 export type Groups = boolean | "runs";
@@ -17,20 +19,19 @@ export function isMarked(place: number) {
 const placesWGSL = /* wgsl */ `
 fn placeOf(x: f32) -> u32 { return bitcast<u32>(x) & ${MARK - 1}u; }
 fn isMarked(x: f32) -> bool { return (bitcast<u32>(x) & ${MARK}u) != 0u; }`;
+const row = hitIn("row"), own = groupIn("own"), section = HitVectors.part("normals", "flatShading"), run = section.fields("run");
 // Shared by committed hits, candidate coverage and projected decals.
 export const hitRowsWGSL = (groups: Groups, fades = false) => /* wgsl */ `
-// geometry.x, optics.x and inputs.x are places in tables. The first has a mark where it is one in groupMaterials, the second
-// where there are no texture coordinates, and the third where it is that of a particle or how many records one has.
-struct MaterialRow { albedo: vec4f, emission: vec4f, geometry: vec4f, maps: vec4f, optics: vec4f, inputs: vec4f }${placesWGSL}
-${fades ? `// optics.w is the index of refraction. Below zero it also has the opacity of the instance (HitRecords.add):
+${HitVectors.wgsl}${placesWGSL}
+${fades ? `// Below zero the index of refraction also has the opacity of the instance (HitRecords.add):
 // for an unlit one, which does not refract, that alone.
 fn instanceOpacity(row: MaterialRow) -> f32 {
-  let w = row.optics.w;
-  return select(1.0, select(floor(-0.25*w)/1023.0, -1.0-w, row.geometry.w > 0.5), w < 0.0);
+  let w = ${row.ior};
+  return select(1.0, select(floor(-0.25*w)/1023.0, -1.0-w, ${row.unlit} > 0.5), w < 0.0);
 }
 fn refraction(row: MaterialRow) -> f32 {
-  let w = row.optics.w;
-  return max(1.0, select(w, -w - 4.0*floor(-0.25*w), w < 0.0 && row.geometry.w <= 0.5));
+  let w = ${row.ior};
+  return max(1.0, select(w, -w - 4.0*floor(-0.25*w), w < 0.0 && ${row.unlit} <= 0.5));
 }` : ""}
 @group(0) var<storage, read> materials: array<MaterialRow>;
 ${groups ? "@group(0) var<storage,read> groupMaterials: array<MaterialRow>;" : ""}
@@ -41,24 +42,22 @@ struct ResolvedHit { row: MaterialRow, group: u32, triangle: u32, copyOffset: u3
 ${groups ? `// Without a branch: with one, rays next to those that take it lost color channels on Apple GPUs, whole blocks at a time.
 fn resolveHit(slot: u32, part: u32, primitive: u32) -> ResolvedHit {
   let own = materials[slot];
-  let grouped = isMarked(own.geometry.x);
-  let stride = select(0u, u32(abs(own.geometry.y)), grouped);
-  let single = grouped && own.geometry.y < 0.0;
+  let grouped = isMarked(${own.first});
+  let stride = select(0u, u32(abs(${own.triangles})), grouped);
+  let single = grouped && ${own.triangles} < 0.0;
   let copy = primitive / max(stride, 1u);
   let group = select(part, copy, stride != 0u);
   let triangle = select(primitive, primitive - copy * stride, stride != 0u);
-  ${groups === "runs" ? `let first = select(0u, placeOf(own.geometry.x) + select(group, 0u, single), grouped);
-  let run = groupMaterials[first].geometry.xy;
-  let runs = grouped && isMarked(run.x);
-  let span = select(1u, u32(run.y), runs);
-  let at = select(first, placeOf(run.x) + primitive / span, runs);
-  let member = groupMaterials[at];` : "let member = groupMaterials[select(0u, placeOf(own.geometry.x) + select(group, 0u, single), grouped)];"}
-  let row = MaterialRow(select(own.albedo, member.albedo, grouped), select(own.emission, member.emission, grouped),
-    select(own.geometry, member.geometry, grouped), select(own.maps, member.maps, grouped),
-    select(own.optics, member.optics, grouped), select(own.inputs, member.inputs, grouped));
-  return ResolvedHit(row, ${groups === "runs" ? "select(group, at, runs), select(triangle, primitive % span, runs)" : "group, triangle"}, select(0u, primitive - triangle, single), select(u32(row.inputs.z), group, single));
+  ${groups === "runs" ? `let first = select(0u, placeOf(${own.first}) + select(group, 0u, single), grouped);
+  let run = ${section.of("groupMaterials[first]")};
+  let runs = grouped && isMarked(${run.normals});
+  let span = select(1u, u32(${run.flatShading}), runs);
+  let at = select(first, placeOf(${run.normals}) + primitive / span, runs);
+  let member = groupMaterials[at];` : `let member = groupMaterials[select(0u, placeOf(${own.first}) + select(group, 0u, single), grouped)];`}
+  let row = MaterialRow(${HitVectors.members.map(vector => `select(own.${vector}, member.${vector}, grouped)`).join(", ")});
+  return ResolvedHit(row, ${groups === "runs" ? "select(group, at, runs), select(triangle, primitive % span, runs)" : "group, triangle"}, select(0u, primitive - triangle, single), select(u32(${row.copy}), group, single));
 }` : `fn resolveHit(slot: u32, part: u32, primitive: u32) -> ResolvedHit {
   let row = materials[slot];
-  return ResolvedHit(row, part, primitive, 0u, u32(row.inputs.z));
+  return ResolvedHit(row, part, primitive, 0u, u32(${row.copy}));
 }`}
 `;

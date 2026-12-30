@@ -13,7 +13,7 @@ import type { Decal } from "../scene/decals.ts";
 import { customBlendCode } from "../scene/blend.ts";
 import { isMarked, placeOf } from "./materials/hit-rows.ts";
 import {
-  decalAt, environmentAt, groupAt, hitAt, hitFlags, HitRow, inlineParameters, inlineTextures, layerAt, lightListShift, materialAt, MaterialProperties,
+  blendModes, decalAt, environmentAt, groupAt, hitAt, hitFlags, HitRow, inlineParameters, inlineTextures, layerAt, lightListShift, materialAt, MaterialProperties,
   moreAt, MoreParameters, MoreResources, particleAt, particleFlags, particleStrideShift, shadowPrograms, volumeAt,
 } from "./materials/layout.ts";
 import { coverageWGSL, type ShadowTint } from "../passes/hits/alpha.ts";
@@ -86,7 +86,6 @@ export type HitRecord = {
   shadowReceiver: boolean;
 };
 const hitNumbers = HitRow.size / 4, materialNumbers = MaterialProperties.size / 4;
-const layerBase: Record<Exclude<BlendLayer, "custom">, number> = { normal: 2, additive: 5, node: 8, multiply: 11, subtract: 14 };
 const surfaceMaps = [
   "map", "alphaMap", "normalMap", "emissiveMap", "metalnessMap", "roughnessMap",
   "clearcoatMap", "clearcoatRoughnessMap", ...physicalMaps,
@@ -338,8 +337,8 @@ export class BounceMaterials {
       const values = fn.params(this.frame);
       if (!values.every(Number.isFinite)) return bad("volume uniform");
       props.fill(0);
-      props.set(values,volumeAt.parameters);
-      props.set(maps,volumeAt.textures);
+      props.set(values,volumeAt.mp);
+      props.set(maps,volumeAt.mt);
     } catch (e) { return bad(String(e)); }
     // It has no surface, but the transform of the real object.
     o.matrixWorld.toArray(props,volumeAt.world);
@@ -400,7 +399,7 @@ export class BounceMaterials {
       const props = this.lightProps ??= new Float32Array(materialNumbers);
       props.fill(0);
       this.parameters(props,values);
-      props.set(maps,materialAt.textures);
+      props.set(maps,materialAt.mt);
       const properties = this.nextProperty++;
       this.materials.set(properties,props);
       const slot = this.functions.use(program);
@@ -525,14 +524,14 @@ export class BounceMaterials {
   // existing storage binding, without raising the device's binding limit.
   private parameters(props: Float32Array, values: number[]) {
     const { overflow } = this, step = inlineParameters;
-    if (values.length <= step) return props.set(values,materialAt.parameters);
-    props.set(values.slice(0,step),materialAt.parameters);
+    if (values.length <= step) return props.set(values,materialAt.mp);
+    props.set(values.slice(0,step),materialAt.mp);
     for (let start=step,row=0;start<values.length;start+=step,row++) {
       overflow.fill(0,0,MoreParameters.size/4);
       overflow.set(values.slice(start,start+step));
       // Dynamic array indexing uses the first row plus a block offset.
       // Small literal lookups have the first three directly.
-      if (row<3) props[materialAt.moreParameters+row] = this.nextProperty;
+      if (row<3) props[materialAt.spill+row] = this.nextProperty;
       this.materials.set(this.nextProperty++,overflow);
     }
   }
@@ -540,13 +539,13 @@ export class BounceMaterials {
   // The common layout is unchanged. Only a surface with additional
   // textures or storage nodes needs a row of indirect resource IDs.
   private resources(props:Float32Array, maps:number[], buffers:number[]) {
-    if (maps.length<=inlineTextures && !buffers.length) return props.set(maps,materialAt.textures);
-    props.set(maps.slice(0,inlineTextures),materialAt.textures);
+    if (maps.length<=inlineTextures && !buffers.length) return props.set(maps,materialAt.mt);
+    props.set(maps.slice(0,inlineTextures),materialAt.mt);
     const extra=this.overflow;
     extra.fill(0,0,MoreResources.size/4);
     extra.set(maps.slice(inlineTextures),moreAt.textures);
     extra.set(buffers,moreAt.buffers);
-    props[materialAt.moreResources]=this.nextProperty;
+    props[materialAt.spill+3]=this.nextProperty;
     this.materials.set(this.nextProperty++,extra);
   }
 
@@ -918,7 +917,7 @@ export class BounceMaterials {
       row[decalAt.facing] = decal.minNormalDot + 2 * side;
     }
     if (layer === "custom") row[layerAt.blend] += side;
-    else if (layer) row[layerAt.blend] = layerBase[layer] + side;
+    else if (layer) row[layerAt.blend] = blendModes[layer] + side;
     if (attr) {
       // The mark and the sign tag all three layouts without losing the zero offset.
       const offset = attr.offset + (firstTriangle+copyOffset) * attr.stride;

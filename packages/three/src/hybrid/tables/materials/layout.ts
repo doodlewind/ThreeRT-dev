@@ -1,6 +1,6 @@
-// What stands where in the tables of the materials. Script writes and reads them by these names. The shaders have the same
-// memory as vectors: `MaterialRow` in hit-rows.ts and `Material` in passes/hits/paths.ts.
-import { array, f32, mat4x4f, struct, vec2f, vec3f, vec4f } from "../../graph/struct.ts";
+// What stands where in the tables of the materials. Script writes and reads the rows by these names (`hitAt`), and so does the
+// text of the shaders (`hitIn`).
+import { array, f32, mat4x4f, struct, vec2f, vec3f, vec4f, Vectors } from "../../graph/struct.ts";
 
 /** What a ray finds at the instance that it has hit, or at a section or a copy of it. A place in another table is written
  * by `placeOf`. */
@@ -38,15 +38,29 @@ export const HitRow = struct("HitRow", {
 });
 export const hitAt = HitRow.words;
 
+/** The rows as the shaders have them. */
+export const HitVectors = new Vectors("MaterialRow", HitRow, ["albedo", "emission", "geometry", "maps", "optics", "inputs"]);
+/** What a shader writes for the fields of the hit that a variable has. */
+export const hitIn = (variable: string) => HitVectors.fields(variable);
+
 // No hit needs all of these fields. What only some have stands in a place that they have no other use for.
-/** Surfaces that blend. How they do, from 2 on: three numbers for each way (scene/blend.ts), for the sides that rays meet. */
-export const layerAt = { blend: hitAt.transmission };
+/** Other names for fields of a hit, for those that use them so. */
+function meaning<const M extends Record<string, keyof typeof hitAt>>(names: M) {
+  const all = <V>(values: { readonly [K in keyof typeof hitAt]: V }) =>
+    Object.fromEntries(Object.entries(names).map(([name, field]) => [name, values[field]])) as { readonly [K in keyof M]: V };
+  return { at: all(hitAt), of: (variable: string) => all(hitIn(variable)) };
+}
+/** Surfaces that blend. How they do, from 2 on: three numbers for each way (`blendModes`), for the sides that rays meet. */
+export const { at: layerAt, of: layerIn } = meaning({ blend: "transmission" });
 /** Decals. The depth is below zero, which tells them from all others. `facing` has the side as well. */
-export const decalAt = { order: hitAt.flatShading, depth: hitAt.transmission, facing: hitAt.ior };
+export const { at: decalAt, of: decalIn } = meaning({ order: "flatShading", depth: "transmission", facing: "ior" });
 /** Particles. The place of their stride has a mark. `triangles` is 0 for one that faces the camera. */
-export const particleAt = { stride: hitAt.attributes, kind: hitAt.firstTriangle, triangles: hitAt.copy };
+export const { at: particleAt, of: particleIn } = meaning({ stride: "attributes", kind: "firstTriangle", triangles: "copy" });
 /** An instance that has several rows. `triangles`: so many have a row each, or below zero only one for all. */
-export const groupAt = { first: hitAt.normals, triangles: hitAt.flatShading };
+export const { at: groupAt, of: groupIn } = meaning({ first: "normals", triangles: "flatShading" });
+
+/** Where each way to blend starts in `layerAt.blend`. A layer of the last one says itself how (scene/blend.ts). */
+export const blendModes = { normal: 2, additive: 5, node: 8, multiply: 11, subtract: 14, custom: 17 };
 
 export const hitFlags = {
   /** Its program decides what a ray passes. */
@@ -73,12 +87,23 @@ export const stochastic = hitFlags.alphaHash | hitFlags.alphaToCoverage;
 /** Where it is open depends on the place and the pixel. */
 export const spatialFlags = stochastic | hitFlags.wireframe;
 
+/** What many shaders ask about the hit that a variable has. */
+export const isLayer = (hit: string) => `${layerIn(hit).blend} >= ${blendModes.normal}.0`;
+export const hasFlags = (hit: string, flags: number | string) => `(u32(${hitIn(hit).flags}) & ${flags}u) != 0u`;
+export const lightsOf = (hit: string) => `u32(${hitIn(hit).flags}) >> ${lightListShift}u`;
+/** The row of its material. */
+export function materialOf(hit: string) {
+  const { material } = hitIn(hit);
+  return `properties[u32(select(${material}, -1.0-${material}, ${material} < 0.0))]`;
+}
+
 /** `particleAt.kind`. Those with triangles of a mesh have their stride above the first three. */
 export const particleFlags = { points: 1, line: 2, soft: 4, object: 8 };
 export const particleStrideShift = 3;
 
-/** What a program has in the row itself. More of it goes to rows of their own (`MoreParameters`, `MoreResources`). */
-const program = { parameters: array(vec4f, 8), textures: array(vec4f, 2) };
+/** What a program has in the row itself: its parameters and its textures, by the names that compiled programs have for
+ * them. More of it goes to rows of their own (`MoreParameters`, `MoreResources`). */
+const program = { mp: array(vec4f, 8), mt: array(vec4f, 2) };
 
 /** What does not depend on the mesh. Maps are numbers of textures, and 0 is none. */
 export const MaterialProperties = struct("MaterialProperties", {
@@ -138,11 +163,18 @@ export const MaterialProperties = struct("MaterialProperties", {
   modelMap: f32,
   shininess: f32,
   modelMapNearest: f32,
-  /** The rows of the next parameters of its program. All that follow come right after the first. */
-  moreParameters: vec3f,
-  moreResources: f32,
+  /** The rows of the next parameters of its program, of which all that follow come right after the first, and in the last
+   * number that of its other textures and buffers. */
+  spill: vec4f,
 });
 export const materialAt = MaterialProperties.words;
+export const MaterialVectors = new Vectors("Material", MaterialProperties, ["mp", "mt", "detail", "attenuation", "coverage", "coat", "spec",
+  "specMaps", "sheen", "grain", "film", "filmMaps", "relief", "baked", "glass", "bump", "model", "spill"]);
+export const materialIn = (variable: string) => MaterialVectors.fields(variable);
+/** What decides where a surface is open. */
+export const openings = MaterialVectors.part("opacity", "alphaTest", "alphaMap", "environment");
+/** What the functions of a light model need (models.ts). */
+export const lightModel = MaterialVectors.part("model", "modelMap", "shininess", "modelMapNearest");
 
 export const materialFlags = { noFog: 1, hidesBack: 2, hidesFront: 4 };
 
@@ -156,6 +188,7 @@ export const VolumeProperties = struct("VolumeProperties", {
   lights: f32,
 });
 export const volumeAt = VolumeProperties.words;
+export const volumeIn = (variable: string) => MaterialVectors.fields(variable, VolumeProperties);
 
 /** The environment that a material brings of its own. */
 export const EnvironmentProperties = struct("EnvironmentProperties", {
@@ -174,11 +207,12 @@ export const EnvironmentProperties = struct("EnvironmentProperties", {
   specularMap: f32,
 });
 export const environmentAt = EnvironmentProperties.words;
+export const environmentIn = (variable: string) => MaterialVectors.fields(variable, EnvironmentProperties);
 
-export const MoreParameters = struct("MoreParameters", { parameters: program.parameters });
+export const MoreParameters = struct("MoreParameters", { mp: program.mp });
 /** Textures after those in the row of the material, and the buffers. */
-export const MoreResources = struct("MoreResources", { textures: program.textures, buffers: array(vec4f, 6) });
+export const MoreResources = struct("MoreResources", { textures: array(vec4f, 2), buffers: array(vec4f, 6) });
 export const moreAt = MoreResources.words;
 
 /** So many numbers and textures of a program are in the row of the material. */
-export const inlineParameters = program.parameters.size / 4, inlineTextures = program.textures.size / 4;
+export const inlineParameters = program.mp.size / 4, inlineTextures = program.mt.size / 4;

@@ -40,7 +40,7 @@ export const vec2u = { name: "vec2u", size: 8, align: 8, view: integers(2) };
 export const vec4u = { name: "vec4u", size: 16, align: 16, view: integers(4) };
 /** Three columns, each with an unused fourth word. */
 export const mat3x3f = { name: "mat3x3f", size: 48, align: 16, view: floats(12) };
-export const mat4x4f = { name: "mat4x4f", size: 64, align: 16, view: floats(16) };
+export const mat4x4f = { name: "mat4x4f", size: 64, align: 16, view: floats(16), columns: 4 };
 
 const roundUp = (n: number, multiple: number) => Math.ceil(n / multiple) * multiple;
 
@@ -170,3 +170,61 @@ export class Struct<F extends Fields = Fields> implements Type<Block<F>> {
 
 /** Declares a struct of the shading language. */
 export const struct = <const F extends Fields>(name: string, fields: F) => new Struct(name, fields);
+
+/** The text that shaders have for each field of a row. A matrix has that of its columns. */
+export type Texts<F extends Fields> = { readonly [K in keyof F]: F[K] extends { columns: number } ? readonly string[] : string };
+
+/** The rows of a storage buffer, as vectors. Shaders load and select whole rows of a table, and one table has rows of several
+ * structs. So their text has only the vectors, each with a name, and what a row has in them is written by its fields:
+ *
+ *   const row = HitVectors.fields("row");      // the variable that has the row
+ *   `if (${row.roughness} > 0.5) { … }`        // row.geometry.z
+ *
+ * An array of the struct is one here too, and keeps its name. */
+export class Vectors<F extends Fields = Fields> {
+  readonly wgsl: string;
+  /** What the shaders have in place of the struct's fields. */
+  readonly members: readonly string[];
+  private readonly row: Struct<F>;
+  /** What each vector is called after the name of a variable. */
+  private readonly places: string[] = [];
+
+  constructor(name: string, row: Struct<F>, vectors: readonly string[]) {
+    this.row = row;
+    const arrays = new Map(Object.entries(row.fields).filter(([, type]) => type.name.startsWith("array")).map(([key, type]) => [key, type.size / 16]));
+    this.members = vectors;
+    for (const member of vectors) {
+      const count = arrays.get(member);
+      if (count && row.offset(member) !== 16 * this.places.length) throw new Error(`${member} is elsewhere in ${row.name}`);
+      this.places.push(...count ? Array.from({ length: count }, (_, i) => `${member}[${i}]`) : [member]);
+    }
+    if (16 * this.places.length !== row.size) throw new Error(`${row.name} has ${row.size / 16} vectors, and ${this.places.length} have a name`);
+    this.wgsl = `struct ${name} { ${vectors.map(member => `${member}: ${arrays.has(member) ? `array<vec4f,${arrays.get(member)}>` : "vec4f"}`).join(", ")} }`;
+  }
+
+  /** What the row in a variable has. `block` is another struct that this row can have. */
+  fields(variable: string): Texts<F>;
+  fields<G extends Fields>(variable: string, block: Struct<G>): Texts<G>;
+  fields(variable: string, block: Struct = this.row): Texts<Fields> {
+    return Object.fromEntries(Object.entries(block.fields).map(([key, type]) => {
+      const word = block.offset(key) / 4, vector = word >> 2;
+      if (type.name.startsWith("array")) return [key, `${variable}.${key}`];
+      const texts = this.places.slice(vector, vector + Math.ceil(type.size / 16)).map(place => `${variable}.${place}`);
+      return [key, type === mat4x4f ? texts : texts[0] + components(word, type)];
+    })) as Texts<Fields>;
+  }
+
+  /** Fields that stand in one vector, for shaders that use them together. */
+  part<K extends keyof F & string>(...fields: K[]) {
+    const words = fields.map(field => this.row.offset(field) / 4), place = this.places[words[0]! >> 2]!;
+    if (words.some(word => word >> 2 !== words[0]! >> 2)) throw new Error(`${fields.join(", ")} are not in one vector`);
+    const inside = fields.map((field, i) => components(words[i]!, this.row.fields[field]!)), all = "." + inside.map(part => part.slice(1)).join("");
+    return {
+      /** All of them, of the row in a variable. */
+      of: (variable: string) => `${variable}.${place}${all === ".xyzw" ? "" : all}`,
+      /** Each of them, where a variable has that vector alone. */
+      fields: (vector: string) => Object.fromEntries(fields.map((field, i) => [field, vector + inside[i]])) as { readonly [P in K]: string },
+    };
+  }
+}
+const components = (word: number, type: Type) => type.size < 16 ? "." + "xyzw".slice(word % 4, word % 4 + type.size / 4) : "";

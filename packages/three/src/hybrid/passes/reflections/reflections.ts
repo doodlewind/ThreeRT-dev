@@ -2,6 +2,7 @@ import { record } from "../../shared/counters.ts";
 import type { Handle, RenderGraph, Resources } from "../../graph/graph.ts";
 import type { ReflectionMode } from "../../settings/options.ts";
 import { Shader } from "../../graph/shader.ts";
+import { hitIn } from "../../tables/materials/layout.ts";
 
 // Optional first-specular-segment shortcuts. All visibility, diffuse and
 // deeper paths continue to use the same native acceleration structure.
@@ -267,7 +268,7 @@ export function reflectionWGSL(mode: ReflectionMode, counters: boolean) {
   // Generate only the requested path. Production shaders contain no atomics.
   const count = (key: Parameters<typeof record>[0]) => counters ? record(key) : "";
   const screen = mode === "screen-first";
-  const reuse = mode === "hit-reuse";
+  const reuse = mode === "hit-reuse", row = hitIn("row");
   return {
     // Both shortcuts already show what the last frame knew.
     lightsHits: !screen && !reuse,
@@ -284,9 +285,9 @@ export function reflectionWGSL(mode: ReflectionMode, counters: boolean) {
     hit: counters || reuse ? `
     if (specularRay && ix == 0u && band == 0.0) {
       ${count("hardwareHits")}
-      ${reuse ? `if (params.reusesPicture != 0u && row.optics.z == 0.0 &&
-          (row.geometry.w > 0.5 || (row.geometry.z >= 0.34 && row.albedo.w <= 0.45))) {
-        let value = projectHit(start + dir * hit.t, dir, hit.t, abs(row.geometry.y));
+      ${reuse ? `if (params.reusesPicture != 0u && ${row.transmission} == 0.0 &&
+          (${row.unlit} > 0.5 || (${row.roughness} >= 0.34 && ${row.metalness} <= 0.45))) {
+        let value = projectHit(start + dir * hit.t, dir, hit.t, abs(${row.flatShading}));
         if (value.w > 0.0) { ${count("reusedHits")} return value; }
       }` : ""}
     }` : "",

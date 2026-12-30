@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as d from "typegpu/data";
-import { array, f32, mat3x3f, mat4x4f, struct, Struct, u32, vec2f, vec2u, vec3f, vec4f, vec4u, type Type } from "../src/hybrid/graph/struct.ts";
+import { array, f32, mat3x3f, mat4x4f, struct, Struct, u32, vec2f, vec2u, vec3f, vec4f, vec4u, Vectors, type Type } from "../src/hybrid/graph/struct.ts";
 import * as table from "../src/hybrid/tables/lights/light-table.ts";
 import * as light from "../src/hybrid/shared/light.ts";
 import * as view from "../src/hybrid/shared/view.ts";
-import { tablesWGSL } from "../src/hybrid/passes/hits/paths.ts";
 import * as layout from "../src/hybrid/tables/materials/layout.ts";
 
 // Another implementation of the layout rules, made from the same fields.
@@ -33,29 +32,26 @@ test("fields are where the shading language puts them", () => {
   for (const type of Object.values({ ...view, ...light, ...table, ...layout })) if (type instanceof Struct) agrees(type as unknown as Struct);
 });
 
-test("the shaders have the rows of materials as vectors, each of which begins with a field", () => {
-  const wgsl = tablesWGSL("", 0, false, 0, [], false, false, false, false, false, false);
-  const agree = (struct: string, type: Struct, first: Record<string, number>) => {
-    let at = 0;
-    const found: Record<string, number> = {};
-    for (const [, name, count = "1"] of new RegExp(`struct ${struct} \\{([^}]*)\\}`).exec(wgsl)![1]!.matchAll(/(\w+): (?:array<vec4f,(\d+)>|vec4f)/g)) {
-      found[name!] = at;
-      at += 4 * Number(count);
-    }
-    assert.deepEqual(found, first);
-    assert.equal(type.size, 4 * at);
-  };
-  const { hitAt: hit, materialAt: material, volumeAt: volume, environmentAt: environment, moreAt: more } = layout;
-  agree("MaterialRow", layout.HitRow, { albedo: hit.color, emission: hit.emissive, geometry: hit.normals, maps: hit.map, optics: hit.corners, inputs: hit.attributes });
-  agree("Material", layout.MaterialProperties, {
-    mp: material.parameters, mt: material.textures, detail: material.normalScale, attenuation: material.attenuationColor, coverage: material.opacity,
-    coat: material.clearcoat, spec: material.specularColor, specMaps: material.specularIntensityMap, sheen: material.sheenColor, grain: material.anisotropy,
-    film: material.iridescence, filmMaps: material.iridescenceMap, relief: material.clearcoatNormalScale, baked: material.aoMap,
-    glass: material.transmissionMap, bump: material.unused, model: material.model, spill: material.moreParameters,
+test("a row of vectors gives each field its own numbers", () => {
+  const Row = struct("Row", { rows: array(vec4f, 2), axis: vec3f, near: f32, corner: vec2f, kind: f32, far: f32, turn: mat4x4f });
+  const vectors = new Vectors("Vectors", Row, ["rows", "a", "b", "c", "d", "e", "f"]);
+  assert.equal(vectors.wgsl, "struct Vectors { rows: array<vec4f,2>, a: vec4f, b: vec4f, c: vec4f, d: vec4f, e: vec4f, f: vec4f }");
+  assert.deepEqual(vectors.fields("hit.row"), {
+    rows: "hit.row.rows", axis: "hit.row.a.xyz", near: "hit.row.a.w", corner: "hit.row.b.xy", kind: "hit.row.b.z", far: "hit.row.b.w",
+    turn: ["hit.row.c", "hit.row.d", "hit.row.e", "hit.row.f"],
   });
-  // The other rows of that table are read through its vectors.
-  assert.deepEqual([volume.world, volume.inverse, volume.lights], [material.normalScale, material.specularColor, material.iridescence]);
-  assert.deepEqual([environment.map, environment.turnX, environment.turnY, environment.turnZ, more.textures, more.buffers], [0, 4, 8, 12, 0, 8]);
+  // Another struct in the same memory.
+  assert.deepEqual(vectors.fields("row", struct("Other", { size: vec2f, count: f32, flags: f32, color: vec3f, place: vec4f, end: vec3f, last: f32 })), {
+    size: "row.rows[0].xy", count: "row.rows[0].z", flags: "row.rows[0].w", color: "row.rows[1].xyz", place: "row.a", end: "row.b.xyz", last: "row.b.w",
+  });
+  const some = vectors.part("corner", "far"), all = vectors.part("axis", "near");
+  assert.deepEqual([some.of("row"), some.fields("v"), all.of("row")], ["row.b.xyw", { corner: "v.xy", far: "v.w" }, "row.a"]);
+  assert.throws(() => vectors.part("near", "far"), /not in one vector/);
+  assert.throws(() => new Vectors("Vectors", Row, ["rows", "a"]), /has 8 vectors/);
+  assert.throws(() => new Vectors("Vectors", Row, ["a", "rows", "b", "c", "d", "e", "f"]), /elsewhere/);
+});
+
+test("all rows of the table of materials fit into one", () => {
   for (const type of [layout.VolumeProperties, layout.EnvironmentProperties, layout.MoreParameters, layout.MoreResources])
     assert.ok(type.size <= layout.MaterialProperties.size, type.name);
 });

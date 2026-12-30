@@ -1,6 +1,6 @@
 // Common to visibility-only node cutouts and fully shaded secondary hits.
 import { particleHit, particleUV, readParticle } from "../../passes/prepare/particles.ts";
-import { hitAt, hitFlags, materialAt, particleStrideShift } from "./layout.ts";
+import { hitAt, hitFlags, hitIn, HitVectors, materialAt, materialIn, MaterialVectors, moreAt, particleIn, particleStrideShift } from "./layout.ts";
 import { physicalSurface, physicalTypes } from "./physical.ts";
 import { footprintWGSL } from "./footprint.ts";
 
@@ -12,7 +12,7 @@ export function storageWGSL(count:number) {
 ${indices.map(i=>`@group(0) var<storage,read> rtWords${i}: array<u32>;`).join("\n")}
 fn rtStorage(m: Material, k: u32, index: u32, stride: u32, offset: u32, size: u32) -> vec4u {
   var value = vec4u(0);
-  ${count ? `switch u32(properties[u32(m.spill.w)].mp[2u+(k>>2u)][k&3u]) {
+  ${count ? `switch u32(properties[u32(m.spill.w)].mp[${moreAt.buffers / 4}u+(k>>2u)][k&3u]) {
     ${indices.map(i=>`case ${i}u: {
       if (index < arrayLength(&rtWords${i}) / stride) {
         for (var j=0u; j<size; j++) { value[j]=rtWords${i}[index*stride+offset+j]; }
@@ -37,6 +37,7 @@ export function surfaceMapMask(row: Float32Array, props: Float32Array) {
     (props[materialAt.clearcoatMap] > 0 ? coatMap : 0) | (props[materialAt.clearcoatRoughnessMap] > 0 ? coatRoughMap : 0);
 }
 
+const row = hitIn("row"), particle = particleIn("row"), m = materialIn("m");
 export const inputsWGSL = (
   helpers: string, uv: boolean, physicalFlags: number, extra: boolean, particles: boolean, maps: number, fades = false,
   channels = false, sides = channels, tints = false
@@ -122,7 +123,7 @@ fn turned(normal: vec3f, face: vec3f, d: vec3f) -> vec3f {
   return select(-d, faceForward(normal * inverseSqrt(max(l,1e-18)), d, face), l > 1e-18 && l < 1e30);
 }
 fn oriented(face: vec3f, d: vec3f) -> vec3f { return turned(face, face, d); }
-fn flatShaded(row: MaterialRow) -> bool { return row.geometry.y > 0.5 && row.optics.z >= 0.0; }
+fn flatShaded(row: MaterialRow) -> bool { return ${row.flatShading} > 0.5 && ${row.transmission} >= 0.0; }
 fn fromBehind(i: MatIn) -> bool { return dot(object_normal_matrix(i)*rayNormal, i.n) < 0.0; }
 // The normal of a map in tangent space. From behind, Three.js turns the frame of a smooth surface and the scale of a flat one.
 fn mappedNormal(i: MatIn, row: MaterialRow, tn: vec3f) -> vec3f {
@@ -134,23 +135,23 @@ ${physicalTypes}
 struct HitMaterial { value: MatOut, coat: vec2f, localEnv: vec4f, fx: PhysicalHit }
 fn standardSurface(i: MatIn, row: MaterialRow, m: Material) -> HitMaterial {
   let coords = vec2f(i.uv.x, 1.0-i.uv.y);
-  let color = ${maps & colorMap ? "mapAt(row.maps.x, coords, true)" : "vec4f(1)"};
-  let emissive = ${maps & emissionMap ? "mapAt(row.maps.y, coords, true)" : "vec4f(1)"};
-  ${maps & roughMap ? "let rg = mapAt(row.maps.z, coords, true);" : ""}
-  let rough = row.geometry.z${maps & roughMap ? " * rg.g" : ""};
-  let metal = row.albedo.w${maps & metalMap ? (maps & distinctMaps ? " * mapAt(row.maps.w, coords, true).b" : " * rg.b") : ""};
+  let color = ${maps & colorMap ? `mapAt(${row.map}, coords, true)` : "vec4f(1)"};
+  let emissive = ${maps & emissionMap ? `mapAt(${row.emissiveMap}, coords, true)` : "vec4f(1)"};
+  ${maps & roughMap ? `let rg = mapAt(${row.roughnessMap}, coords, true);` : ""}
+  let rough = ${row.roughness}${maps & roughMap ? " * rg.g" : ""};
+  let metal = ${row.metalness}${maps & metalMap ? (maps & distinctMaps ? ` * mapAt(${row.metalnessMap}, coords, true).b` : " * rg.b") : ""};
   var normal = i.n;
-  ${maps & normalMap ? `if (m.detail.z > 0.0 && !isMarked(row.optics.x)) {
-    let tn = 2.0 * mapAt(m.detail.z, coords, true).rgb - 1.0;
-    normal = select(mappedNormal(i, row, tn * vec3f(m.detail.xy,1.0)),
-      unitOr(object_normal_matrix(i)*tn * select(1.0,-1.0,fromBehind(i)), i.n), m.filmMaps.w > 0.0);
+  ${maps & normalMap ? `if (${m.normalMap} > 0.0 && !isMarked(${row.corners})) {
+    let tn = 2.0 * mapAt(${m.normalMap}, coords, true).rgb - 1.0;
+    normal = select(mappedNormal(i, row, tn * vec3f(${m.normalScale},1.0)),
+      unitOr(object_normal_matrix(i)*tn * select(1.0,-1.0,fromBehind(i)), i.n), ${m.objectSpaceNormalMap} > 0.0);
   }` : ""}
-  var base = MatOut(row.albedo.xyz * color.rgb, rough, metal, m.detail.w, false,
-    row.emission.xyz * select(emissive.rgb, color.rgb, row.geometry.w > 0.5), normal, color.a);
+  var base = MatOut(${row.color} * color.rgb, rough, metal, ${m.specularIntensity}, false,
+    ${row.emissive} * select(emissive.rgb, color.rgb, ${row.unlit} > 0.5), normal, color.a);
   ${physicalSurface(physicalFlags, fades)}
-  var coat = m.coat.xy;
-  ${maps & coatMap ? "if (m.coat.z > 0.0) { coat.x *= mapAt(m.coat.z,coords,true).r; }" : ""}
-  ${maps & coatRoughMap ? "if (m.coat.w > 0.0) { coat.y *= mapAt(m.coat.w,coords,true).g; }" : ""}
+  var coat = ${MaterialVectors.part("clearcoat", "clearcoatRoughness").of("m")};
+  ${maps & coatMap ? `if (${m.clearcoatMap} > 0.0) { coat.x *= mapAt(${m.clearcoatMap},coords,true).r; }` : ""}
+  ${maps & coatRoughMap ? `if (${m.clearcoatRoughnessMap} > 0.0) { coat.y *= mapAt(${m.clearcoatRoughnessMap},coords,true).g; }` : ""}
   return HitMaterial(base, saturate(coat), vec4f(0), fx);
 }
 struct ShadedHit { input: MatIn, row: MaterialRow, uv: vec2f }
@@ -159,10 +160,10 @@ fn readSurface(hit: ResolvedHit, b: vec2f, p: vec3f, d: vec3f, depth: u32) -> Sh
   uvPixel = mat2x2f();
   var row = hit.row;
   var primitive = hit.triangle;${particles ? readParticle + /* wgsl */ `
-  if (isMarked(row.inputs.x)) { primitive = hit.triangle % u32(row.inputs.z); }` : ""}
-  let colored = row.optics.y < 0.0;
+  if (isMarked(${particle.stride})) { primitive = hit.triangle % u32(${particle.triangles}); }` : ""}
+  let colored = ${row.material} < 0.0;
   let record = hit.copyOffset + primitive;
-  let tri = triangles[placeOf(row.geometry.x) + record];
+  let tri = triangles[placeOf(${row.normals}) + record];
   let interpolated = unpack(tri.x) * (1.0-b.x-b.y) + unpack(tri.y)*b.x + unpack(tri.z)*b.y;
   rayNormal = interpolated;
   let frame = transpose(rayInverse);
@@ -180,12 +181,12 @@ fn readSurface(hit: ResolvedHit, b: vec2f, p: vec3f, d: vec3f, depth: u32) -> Sh
   i.power = 1.0;
   i.bary = b;
   i.inst = hit.instance;
-  i.object = select(placeOf(row.inputs.x), 0u, isMarked(row.inputs.x));
-  i.tri = u32(row.inputs.y) + primitive;
+  i.object = select(placeOf(${row.attributes}), 0u, isMarked(${row.attributes}));
+  i.tri = u32(${row.firstTriangle}) + primitive;
   ${particles ? /* wgsl */ `
-  if (isMarked(row.inputs.x)) {
-    let copy = hit.triangle / u32(row.inputs.z);
-    let address = placeOf(row.inputs.x) + copy*(u32(row.inputs.y) >> ${particleStrideShift}u);
+  if (isMarked(${particle.stride})) {
+    let copy = hit.triangle / u32(${particle.triangles});
+    let address = placeOf(${particle.stride}) + copy*(u32(${particle.kind}) >> ${particleStrideShift}u);
     let center = triangles[address];
     i.op = bitcast<vec3f>(center.xyz);
     i.object = address+1u;
@@ -200,19 +201,19 @@ fn readSurface(hit: ResolvedHit, b: vec2f, p: vec3f, d: vec3f, depth: u32) -> Sh
   uvSize = -1.0;` : ""}
   i.custom = vec4f(1);${tints ? `
   // The colors of the vertices come on top of it below.
-  rayTint = vec4f(select(row.albedo.xyz, row.emission.xyz, row.geometry.w > 0.5), ${fades ? "instanceOpacity(row)" : "1.0"});` : ""}
+  rayTint = vec4f(select(${row.color}, ${row.emissive}, ${row.unlit} > 0.5), ${fades ? "instanceOpacity(row)" : "1.0"});` : ""}
   ${uv ? `
-  let textured = !isMarked(row.optics.x);
-  var corner = placeOf(row.optics.x) +
-    record * (2u*u32(textured) + u32(colored) + ((u32(row.inputs.w)>>${Math.log2(hitFlags.wireframe)}u)&1u));
+  let textured = !isMarked(${row.corners});
+  var corner = placeOf(${row.corners}) +
+    record * (2u*u32(textured) + u32(colored) + ((u32(${row.flags})>>${Math.log2(hitFlags.wireframe)}u)&1u));
   if (colored) {
     let packed = corners[corner];
     let tint = (unpack4x8unorm(packed.x).xyz * (1.0-b.x-b.y) +
       unpack4x8unorm(packed.y).xyz * b.x + unpack4x8unorm(packed.z).xyz * b.y) * bitcast<f32>(packed.w);
     let alpha = 1.0 - dot(vec3f(1.0-b.x-b.y,b), vec3f(packed.xyz >> vec3u(24)) / 255.0);
     i.custom = vec4f(tint, alpha);
-    if (row.geometry.w == 1.0) { row.emission = vec4f(row.emission.xyz * tint, row.emission.w); }
-    if (row.geometry.w == 0.0) { row.albedo = vec4f(row.albedo.xyz * tint, row.albedo.w); }
+    if (${row.unlit} == 1.0) { ${HitVectors.part("emissive", "program").of("row")} = vec4f(${row.emissive} * tint, ${row.program}); }
+    if (${row.unlit} == 0.0) { ${HitVectors.part("color", "metalness").of("row")} = vec4f(${row.color} * tint, ${row.metalness}); }
     corner += 1u;
   }
   if (textured) {
@@ -240,7 +241,7 @@ fn readSurface(hit: ResolvedHit, b: vec2f, p: vec3f, d: vec3f, depth: u32) -> Sh
     i.t = x * unit;
     i.b = y * unit;
   }` : ""}
-  let coords = select(vec2f(i.uv.x,1.0-i.uv.y), vec2f(0), isMarked(row.optics.x));
+  let coords = select(vec2f(i.uv.x,1.0-i.uv.y), vec2f(0), isMarked(${row.corners}));
   return ShadedHit(i,row,coords);
 }
 

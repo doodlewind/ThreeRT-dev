@@ -1,5 +1,8 @@
 import { customBlendWGSL } from "../../scene/blend.ts";
-import { hitFlags, shadowPrograms, spatialFlags, stochastic } from "../../tables/materials/layout.ts";
+import { blendModes, decalIn, hasFlags, hitFlags, hitIn, isLayer, layerIn, materialIn, materialOf, openings, particleIn, shadowPrograms, spatialFlags, stochastic } from "../../tables/materials/layout.ts";
+
+// What the variables of these shaders have.
+const row = hitIn("row"), layer = layerIn("row"), decal = decalIn("row"), particle = particleIn("row"), props = materialIn("props"), m = openings.fields("m");
 
 /** An effect that only the rays for reflections meet. It has none of the other bits for paths. */
 export const mirrorMask = 64;
@@ -19,7 +22,7 @@ export function traceQuery(query: string, mask: string, distance: string, direct
     while (rayQueryProceed(&${query})) {
       let c = rayQueryGetCandidateIntersection(&${query});
       let resolved = resolveHit(c.instance_custom_data, c.geometry_index, c.primitive_index);
-      ${skipLayers ? "if (sheets >= layerBudget && resolved.row.optics.z >= 2.0) { continue; }" : ""}
+      ${skipLayers ? `if (sheets >= layerBudget && ${isLayer("resolved.row")}) { continue; }` : ""}
       if (covered(resolved, c.barycentrics, c.front_face, ${coverageMask}, origin+${direction}*c.t, ${direction}, c.object_to_world, c.world_to_object, ${pixel})) {
         ${passes}
         rayQueryConfirmIntersection(&${query});
@@ -55,13 +58,13 @@ fn alphaThreshold(local: vec3f, pixel: f32) -> f32 {
 fn spatiallyCovered(row: MaterialRow, triangle: u32, b: vec2f, p: vec3f, d: vec3f,
     model: mat4x3f, inverse: mat4x3f, alpha: f32) -> bool {
   if (alpha < 0.0) { return false; }
-  let bits = u32(row.inputs.w);
+  let bits = u32(${row.flags});
   let size = vec2f(textureDimensions(depth));
   let lens = max(length(params.worldFromClip[0].xyz)/size.x,length(params.worldFromClip[1].xyz)/size.y);
   let pixel = max(1e-8,2.0*lens*length(params.eye - p*params.perspective));
   ${corners ? `if ((bits & ${hitFlags.wireframe}u) != 0u) {
-    let fields = 2u*u32(!isMarked(row.optics.x)) + u32(row.optics.y < 0.0);
-    let start = placeOf(row.optics.x);
+    let fields = 2u*u32(!isMarked(${row.corners})) + u32(${row.material} < 0.0);
+    let start = placeOf(${row.corners});
     let packed = corners[start + (1u+fields)*triangle + fields];
     let x = unpack2x16float(packed.x);
     let y = unpack2x16float(packed.y);
@@ -95,28 +98,28 @@ ${spatial ? spatialCoverageWGSL(corners) : ""}
 // Specialize all candidate, shadow and continuation tests together. A
 // normal transparent layer never needs a second material evaluation for
 // destination-dependent factors, even at zero opacity.
-fn customLayer(z: f32) -> bool { return ${customBlending ? "z >= 17.0" : "false"}; }
+fn customLayer(z: f32) -> bool { return ${customBlending ? `z >= ${blendModes.custom}.0` : "false"}; }
 fn sampleCoverage(hit: ResolvedHit, b: vec2f, m: vec4f, inverse: mat4x3f, pixel: mat2x3f) -> vec4f {
   let row = hit.row;
   var triangle = hit.triangle;
-  ${particles && corners ? "if (isMarked(row.inputs.x) && row.inputs.z > 0.0) { triangle %= u32(row.inputs.z); }" : ""}
+  ${particles && corners ? `if (isMarked(${particle.stride}) && ${particle.triangles} > 0.0) { triangle %= u32(${particle.triangles}); }` : ""}
   setChannels(row,triangle,b);
-  var opacity = m.x;
+  var opacity = ${m.opacity};
   var coords = vec2f(0);
   var tint = vec3f(1);
   var covers = mat2x2f();${channels ? `
   // The size as below, instead of the sides at the surface that was read last.
   uvSize = length(pixel[1]) * max(length(inverse[0]),max(length(inverse[1]),length(inverse[2])));` : ""}
-  ${particles ? `if (isMarked(row.inputs.x) && row.inputs.z == 0.0) {
+  ${particles ? `if (isMarked(${particle.stride}) && ${particle.triangles} == 0.0) {
     coords = billboardUV(triangle,b);
     let size = length(pixel[1]) * particleDensity(row,triangle);
     covers = mat2x2f(size.x,0,0,size.y);
   }` + (corners ? " else {" : "") : ""}
   ${corners ? `
-  let colored = row.optics.y < 0.0;
-  let textured = !isMarked(row.optics.x);
-  var at = placeOf(row.optics.x) +
-    (hit.copyOffset + triangle) * (2u*u32(textured) + u32(colored)${spatial ? ` + ((u32(row.inputs.w)>>${Math.log2(hitFlags.wireframe)}u)&1u)` : ""});
+  let colored = ${row.material} < 0.0;
+  let textured = !isMarked(${row.corners});
+  var at = placeOf(${row.corners}) +
+    (hit.copyOffset + triangle) * (2u*u32(textured) + u32(colored)${spatial ? ` + ((u32(${row.flags})>>${Math.log2(hitFlags.wireframe)}u)&1u)` : ""});
   let weights = vec3f(1.0-b.x-b.y, b);
   if (colored) {
     let packed = corners[at];
@@ -134,22 +137,21 @@ fn sampleCoverage(hit: ResolvedHit, b: vec2f, m: vec4f, inverse: mat4x3f, pixel:
   }` : ""}
   ${particles && corners ? "}" : ""}
   // r187 MaterialNode.OPACITY converts alphaMap to float (red channel).
-  let color = mapGrad(row.maps.x, coords, true, covers, vec2f(0));
-  opacity *= color.a * mapGrad(m.z, coords, true, covers, vec2f(0)).r;${channels ? `
+  let color = mapGrad(${row.map}, coords, true, covers, vec2f(0));
+  opacity *= color.a * mapGrad(${m.alphaMap}, coords, true, covers, vec2f(0)).r;${channels ? `
   uvSize = -1.0;` : ""}
   return vec4f(color.rgb * tint, saturate(opacity));
 }
 fn coverageOf(row: MaterialRow) -> vec4f {
-  let colored = row.optics.y < 0.0;
-  ${fades ? "let m =" : "return"} properties[u32(select(row.optics.y, -1.0-row.optics.y, colored))].coverage;
-  ${fades ? "return vec4f(m.x * instanceOpacity(row), m.yzw);" : ""}
+  let colored = ${row.material} < 0.0;
+  ${fades ? "let m =" : "return"} ${openings.of(`properties[u32(select(${row.material}, -1.0-${row.material}, colored))]`)};
+  ${fades ? `return vec4f(${m.opacity} * instanceOpacity(row), m.yzw);` : ""}
 }
 ${layers ? `
 ${customBlendWGSL}
-// optics.z is 0 for opaque, (0,1] for glass, <0 for decals. Higher
-// values encode the blend equation in groups of three and Three's side (0..2).
+// The blend equation is encoded in groups of three, with Three's side (0..2).
 fn acceptsFace(row: MaterialRow, front: bool) -> bool {
-  let side = (u32(row.optics.z) - 2u) % 3u;
+  let side = (u32(${layer.blend}) - ${blendModes.normal}u) % 3u;
   return side == 2u || (front == (side == 0u));
 }` : ""}
 // The optional candidate program contains only materials that actually
@@ -157,7 +159,7 @@ fn acceptsFace(row: MaterialRow, front: bool) -> bool {
 fn candidateSample(hit: ResolvedHit, b: vec2f, front: bool, p: vec3f, d: vec3f,
     model: mat4x3f, inverse: mat4x3f, shadow: bool, pixel: mat2x3f) -> vec4f {
   let row = hit.row;
-  ${custom ? `let bits = u32(row.inputs.w);
+  ${custom ? `let bits = u32(${row.flags});
   if ((bits & select(${hitFlags.coverage}u,${shadowPrograms}u,shadow)) != 0u) {
     let prior = hitState();
     rayModel = model;
@@ -167,65 +169,65 @@ fn candidateSample(hit: ResolvedHit, b: vec2f, front: bool, p: vec3f, d: vec3f,
     let h = readSurface(hit,b,p,d,1u);
     // (A derivative always has a pixel.)
     if (all(pixel[1] == vec3f(0))) { rayPixel = pixelFrom(p,d) * pixelGrowth(distance(params.eye,p)); }
-    let props = properties[u32(select(row.optics.y,-1.0-row.optics.y,row.optics.y<0.0))];
+    let props = ${materialOf("row")};
     let finish = candidateSurface(h.input,h.row,props);
     let m = finish.value;
-    var opacity = m.opacity * h.input.custom.a * ${fades ? "instanceOpacity(row) * " : ""}props.coverage.x * mapAt(props.coverage.z,h.uv,true).r;
-    if (shadow && row.maps.x < 0.0) { opacity *= mapAt(-row.maps.x,h.uv,true).a; }
+    var opacity = m.opacity * h.input.custom.a * ${fades ? "instanceOpacity(row) * " : ""}${props.opacity} * mapAt(${props.alphaMap},h.uv,true).r;
+    if (shadow && ${row.map} < 0.0) { opacity *= mapAt(-${row.map},h.uv,true).a; }
     let a = saturate(opacity);
     restoreHit(prior);
     let fx = finish.fx;
-    let keep = select(fx.keep,fx.shadowKeep,shadow && (bits & 8u) != 0u);
+    let keep = select(fx.keep,fx.shadowKeep,shadow && (bits & ${hitFlags.maskShadowNode}u) != 0u);
     if (!keep || select(fx.drop,fx.shadowDrop,shadow)) { return vec4f(-1); }
-    if (shadow && (bits & 16u) != 0u) {
+    if (shadow && (bits & ${hitFlags.tintsShadow}u) != 0u) {
       let ink = saturate(a*fx.shadowInk.a);
       return vec4f(fx.shadowInk.rgb,select(0.0,ink,ink > fx.cut));
     }
-    let color = select(m.base,m.emissive,row.geometry.w > 0.5);
+    let color = select(m.base,m.emissive,${row.unlit} > 0.5);
     // Straight opacity alone does not cut holes in an opaque material.
-    let opaque = row.optics.z < 2.0 && (bits & ${stochastic}u) == 0u && fx.cut <= 0.0;
-    return vec4f(color,select(-1.0,select(a,1.0,opaque),opaque || a > fx.cut || (fx.cut <= 0.0 && customLayer(row.optics.z))));
+    let opaque = ${layer.blend} < ${blendModes.normal}.0 && (bits & ${stochastic}u) == 0u && fx.cut <= 0.0;
+    return vec4f(color,select(-1.0,select(a,1.0,opaque),opaque || a > fx.cut || (fx.cut <= 0.0 && customLayer(${layer.blend}))));
   }` : ""}
   let props = coverageOf(row);
   let sample = sampleCoverage(hit,b,props,inverse,pixel);
-  let pigment = select(row.albedo.rgb,row.emission.rgb,row.geometry.w > 0.5);
-  return vec4f(pigment*sample.rgb,select(-1.0,sample.a,sample.a > props.y || (props.y <= 0.0 && customLayer(row.optics.z))));
+  let pigment = select(${row.color},${row.emissive},${row.unlit} > 0.5);
+  return vec4f(pigment*sample.rgb,select(-1.0,sample.a,sample.a > ${openings.fields("props").alphaTest} || (${openings.fields("props").alphaTest} <= 0.0 && customLayer(${layer.blend}))));
 }
 fn candidateColor(hit: ResolvedHit, b: vec2f, front: bool, p: vec3f, d: vec3f,
     model: mat4x3f, inverse: mat4x3f, shadow: bool, pixel: mat2x3f) -> vec4f {
   let color = candidateSample(hit,b,front,p,d,model,inverse,shadow,pixel);
-  ${spatial ? `if ((u32(hit.row.inputs.w) & ${spatialFlags}u) != 0u && !spatiallyCovered(hit.row,hit.copyOffset+hit.triangle,b,p,d,model,inverse,color.a)) { return vec4f(-1); }` : ""}
+  ${spatial ? `if (${hasFlags("hit.row", spatialFlags)} && !spatiallyCovered(hit.row,hit.copyOffset+hit.triangle,b,p,d,model,inverse,color.a)) { return vec4f(-1); }` : ""}
   return color;
 }
 fn covered(hit: ResolvedHit, b: vec2f, front: bool, mask: u32, p: vec3f, d: vec3f,
     model: mat4x3f, inverse: mat4x3f, pixel: mat2x3f) -> bool {
   let row = hit.row;
-  if (row.optics.z < 0.0 || (mask < 4u && row.optics.z > 0.0) ||
-      (mask == 16u && row.optics.z > 0.0 && row.optics.z < 2.0)) { return false; }
+  if (${decal.depth} < 0.0 || (mask < 4u && ${row.transmission} > 0.0) ||
+      (mask == 16u && ${row.transmission} > 0.0 && ${layer.blend} < ${blendModes.normal}.0)) { return false; }
   // A shadow-specific mask has priority over the material mask only on light rays.
-  ${layers ? `if (row.optics.z >= 2.0 && !acceptsFace(row,front)) { return false; }` : ""}
+  ${layers ? `if (${isLayer("row")} && !acceptsFace(row,front)) { return false; }` : ""}
   // One dispatch for all programmable coverage. Drivers inline this
   // material switch into each query. Keep the constant mask test so
   // translucent-only programs disappear from opaque shadow and AO paths.
   ${spatial || layers || custom ? `if (${[
-    spatial && `(u32(row.inputs.w) & ${spatialFlags}u) != 0u`,
-    layers && "customLayer(row.optics.z)",
-    custom && "("+(solidCoverage ? "" : "mask >= 4u && ")+`(u32(row.inputs.w) & select(${hitFlags.coverage}u,${shadowPrograms}u,mask==1u)) != 0u)`,
+    spatial && hasFlags("row", spatialFlags),
+    layers && `customLayer(${layer.blend})`,
+    custom && "("+(solidCoverage ? "" : "mask >= 4u && ")+`(u32(${row.flags}) & select(${hitFlags.coverage}u,${shadowPrograms}u,mask==1u)) != 0u)`,
   ].filter(Boolean).join(" || ")}) {
     let a = candidateColor(hit,b,front,p,d,model,inverse,mask==1u,pixel).a;
-    return a > 0.0 || (a == 0.0 && customLayer(row.optics.z));
+    return a > 0.0 || (a == 0.0 && customLayer(${layer.blend}));
   }` : ""}
   let m = coverageOf(row);
   // Fully invisible texels must not consume a scarce compositing layer.
-  ${layers ? `if (row.optics.z >= 2.0) {
-    if (m.x <= 0.0) { return false; }
-    if (row.optics.y < 0.0 || row.maps.x > 0.0 || m.z > 0.0) {
-      return sampleCoverage(hit,b,m,inverse,pixel).a > m.y;
+  ${layers ? `if (${isLayer("row")}) {
+    if (${m.opacity} <= 0.0) { return false; }
+    if (${row.material} < 0.0 || ${row.map} > 0.0 || ${m.alphaMap} > 0.0) {
+      return sampleCoverage(hit,b,m,inverse,pixel).a > ${m.alphaTest};
     }
-    return m.x > m.y;
+    return ${m.opacity} > ${m.alphaTest};
   }` : ""}
-  if (m.y <= 0.0) { return true; }
-  return sampleCoverage(hit,b,m,inverse,pixel).a > m.y;
+  if (${m.alphaTest} <= 0.0) { return true; }
+  return sampleCoverage(hit,b,m,inverse,pixel).a > ${m.alphaTest};
 }
 `;
 }
@@ -272,18 +274,18 @@ fn lightVisibility(origin: vec3f, direction: vec3f, distance: f32, casterMask: u
     let c = rayQueryGetCandidateIntersection(&query);
     let resolved = resolveHit(c.instance_custom_data, c.geometry_index, c.primitive_index);
     let row = resolved.row;
-    let ink = (u32(row.inputs.w) & ${hitFlags.tintsShadow}u) != 0u;
-    if (row.optics.z >= 2.0 || (ink && row.optics.z >= 0.0)) {
-      if (row.optics.z >= 2.0 &&
-          ((row.optics.z >= 5.0 && row.optics.z < 8.0) || !acceptsFace(row,c.front_face))) { continue; }
+    let ink = ${hasFlags("row", hitFlags.tintsShadow)};
+    if (${isLayer("row")} || (ink && ${row.transmission} >= 0.0)) {
+      if (${isLayer("row")} &&
+          ((${layer.blend} >= ${blendModes.additive}.0 && ${layer.blend} < ${blendModes.node}.0) || !acceptsFace(row,c.front_face))) { continue; }
       let sampled = candidateColor(resolved,c.barycentrics,c.front_face,
         origin+direction*c.t,direction,c.object_to_world,c.world_to_object,true,mat2x3f());
       if (sampled.a < 0.0) { continue; }
       let dye = saturate(sampled.rgb);
       let filterColor = mix(vec3f(1),dye,sampled.a);
-      if (customLayer(row.optics.z)) { through *= saturate(customBlend(row.optics.z,dye,sampled.a).weight); }
-      else if (row.optics.z >= 14.0) { through *= 1.0-sampled.a*dye; }
-      else if (row.optics.z >= 11.0) { through *= filterColor; }
+      if (customLayer(${layer.blend})) { through *= saturate(customBlend(${layer.blend},dye,sampled.a).weight); }
+      else if (${layer.blend} >= ${blendModes.subtract}.0) { through *= 1.0-sampled.a*dye; }
+      else if (${layer.blend} >= ${blendModes.multiply}.0) { through *= filterColor; }
       else { through *= select((1.0-sampled.a)*filterColor,filterColor,ink); }
       if (max(max(through.r,through.g),through.b) < 0.001) { return vec3f(0); }
     } else if (covered(resolved,c.barycentrics,c.front_face,1u,origin+direction*c.t,direction,c.object_to_world,c.world_to_object,mat2x3f())) {

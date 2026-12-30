@@ -4,7 +4,7 @@ import * as T from "three/webgpu";
 import { environmentTexture, prefiltered } from "../../../three-compat.ts";
 import type { HitTextures } from "../textures/surface.ts";
 import { ownsEnvironment, tracedSky } from "../../shared/receiver.ts";
-import { environmentAt, EnvironmentProperties } from "./layout.ts";
+import { environmentAt, environmentIn, EnvironmentProperties, materialIn } from "./layout.ts";
 import type { HitModel } from "./models.ts";
 
 /** Shader variant bit, beside those of physical.ts and models.ts. */
@@ -48,15 +48,16 @@ export function environmentBlock(material: T.Material, model: HitModel, computed
   return !!(row[environmentAt.map] && row[environmentAt.combine]);
 }
 
+const props = materialIn("props"), e = environmentIn("e");
 export const environmentsWGSL = /* wgsl */ `
 // What comes from the environment of a material: \`light\` is added to the other light, which takes \`scale\`. With \`alone\`
 // it stands for all light from around, so that no ray goes on.
 struct OwnEnvironment { alone: bool, scale: vec3f, light: vec3f }
 fn ownMap(e: Material, direction: vec3f, level: f32) -> vec3f {
-  let l = mat3x3f(e.mp[1].xyz,e.mp[2].xyz,e.mp[3].xyz) * direction;
-  if (e.mp[0].x < 0.0) { return cubeAt(e.mp[0].x,vec3f(-l.x,l.yz),level).rgb; }
+  let l = mat3x3f(${e.turnX},${e.turnY},${e.turnZ}) * direction;
+  if (${e.map} < 0.0) { return cubeAt(${e.map},vec3f(-l.x,l.yz),level).rgb; }
   let st = env_uv(vec3f(l.z,l.y,-l.x));
-  return mapLevel(e.mp[0].x,vec2f(st.x,1.0-st.y),false,level).rgb;
+  return mapLevel(${e.map},vec2f(st.x,1.0-st.y),false,level).rgb;
 }
 // What ambient and hemisphere lights bring along a direction, as wide as the lobe of a roughness.
 fn ambientGloss(direction: vec3f, roughness: f32, list: LightList) -> vec3f {
@@ -75,21 +76,21 @@ fn ownGloss(e: Material, ray: vec3f, n: vec3f, rough: f32, list: LightList, node
   let r = clamp(rough,0.0525,1.0);
   let direction = normalize(mix(ray,n,r*r*r*r));
   var light = node.rgb;
-  if (node.w == 0.0) { light = ownMap(e,direction,e.mp[0].z*r*(2.0-r)); }
-  return light*e.mp[0].y + ambientGloss(direction,r,list);
+  if (node.w == 0.0) { light = ownMap(e,direction,${e.roughest}*r*(2.0-r)); }
+  return light*${e.intensity} + ambientGloss(direction,r,list);
 }
 fn ownEnvironment(props: Material, m: MatOut, fx: PhysicalHit, coat: vec2f, coatF: f32, nov: f32, transmit: f32, d: vec3f, uv: vec2f, list: LightList, node: vec4f) -> OwnEnvironment {
-  if (props.coverage.w <= 0.0) { return OwnEnvironment(false,vec3f(1),vec3f(0)); }
-  let e = properties[u32(props.coverage.w)];
-  let combine = u32(e.mp[0].w);
+  if (${props.environment} <= 0.0) { return OwnEnvironment(false,vec3f(1),vec3f(0)); }
+  let e = properties[u32(${props.environment})];
+  let combine = u32(${e.combine});
   if (combine > 0u) {
-    var share = e.mp[1].w;
-    if (e.mp[3].w > 0.0) { share *= mapAt(e.mp[3].w,uv,true).r; }
-    let color = ownMap(e,select(reflect(d,m.normal),refract(d,m.normal,e.mp[2].w),e.mp[2].w > 0.0),0.0);
+    var share = ${e.reflectivity};
+    if (${e.specularMap} > 0.0) { share *= mapAt(${e.specularMap},uv,true).r; }
+    let color = ownMap(e,select(reflect(d,m.normal),refract(d,m.normal,${e.refractionRatio}),${e.refractionRatio} > 0.0),0.0);
     if (combine == 1u) { return OwnEnvironment(false,mix(vec3f(1),color,share),vec3f(0)); }
     return OwnEnvironment(false,vec3f(select(1.0,1.0-share,combine == 2u)),color*share);
   }
-  if (node.w == 0.0 && e.mp[0].x == 0.0) { return OwnEnvironment(false,vec3f(1),vec3f(0)); }
+  if (node.w == 0.0 && ${e.map} == 0.0) { return OwnEnvironment(false,vec3f(1),vec3f(0)); }
   // At the full roughness there is only the normal, and light from everywhere around it.
   let diffuse = ownGloss(e,m.normal,m.normal,1.0,list,node);
   var gloss = ownGloss(e,reflect(d,m.normal),m.normal,m.roughness,list,node);

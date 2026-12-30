@@ -3,7 +3,7 @@
 import * as T from "three/webgpu";
 import type { HitTextures } from "../textures/surface.ts";
 import type { CompiledNodeMaterial } from "../../../types.ts";
-import { materialAt } from "./layout.ts";
+import { lightModel, materialAt, materialIn } from "./layout.ts";
 
 export type HitModel = "standard" | "physical" | "lambert" | "phong" | "toon" | "matcap" | "sss" | "normal" | "shadow" | "direct" | "unlit" | "fallback";
 const tags = { standard:0, physical:0, lambert:1, phong:2, toon:3, matcap:4, sss:5, normal:6, shadow:7, direct:8, unlit:0, fallback:0 } as const;
@@ -82,9 +82,10 @@ export function modelProperties(model: HitModel, material: T.Material, p: Float3
   return modelLighting | (model === "direct" ? directLighting : 0);
 }
 
+const m = materialIn("m"), model = lightModel.fields("model");
 export const modelSurface = /* wgsl */ `
-  if (m.model.x == ${tags.phong}.0 && m.model.y > 0.0) {
-    base.specular = modelTexture(m.model,coords,true).r;
+  if (${m.model} == ${tags.phong}.0 && ${m.modelMap} > 0.0) {
+    base.specular = modelTexture(${lightModel.of("m")},coords,true).r;
   }
 `;
 
@@ -114,13 +115,13 @@ fn normalColor(n: vec3f, v: vec3f) -> vec3f {
 
 fn captureColor(model: vec4f, n: vec3f, v: vec3f) -> vec3f {
   let st = hitNormalView(n,v).xy*0.495 + 0.5;
-  if (model.y > 0.0) { return modelTexture(model,st,false).rgb; }
+  if (${model.modelMap} > 0.0) { return modelTexture(model,st,false).rgb; }
   return vec3f(mix(0.2,0.8,st.y));
 }
 
 fn toonIrradiance(model: vec4f, cosine: f32) -> f32 {
   let u = saturate(0.5*cosine+0.5);
-  if (model.y > 0.0) { return modelTexture(model,vec2f(u,0),false).r; }
+  if (${model.modelMap} > 0.0) { return modelTexture(model,vec2f(u,0),false).r; }
   // The camera smooths the default step using fwidth. A ray has no quad.
   return select(0.7,1.0,u >= 0.7);
 }
@@ -128,7 +129,7 @@ fn toonIrradiance(model: vec4f, cosine: f32) -> f32 {
 fn phongLobe(fx: PhysicalHit, n: vec3f, h: vec3f, v: vec3f) -> vec3f {
   let x = saturate(dot(h,v));
   let fresnel = mix(fx.specular,vec3f(1),exp2((-5.55473*x-6.98316)*x));
-  let power = max(0.0001,fx.model.z);
+  let power = max(0.0001,${lightModel.fields("fx.model").shininess});
   let peak = pow(saturate(dot(n,h)),power);
   return fresnel * (peak * (power+2.0) / (8.0*PI));
 }

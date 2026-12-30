@@ -4,6 +4,7 @@
 import * as T from "three/webgpu";
 import { float, positionWorld, vec3 } from "three/tsl";
 import { compileNodeMaterial } from "../../../tsl.ts";
+import { volumeIn } from "./layout.ts";
 
 type Field = (args:{positionRay:T.Node<"vec3">})=>T.Node<"float"> | T.Node<"vec3">;
 
@@ -118,8 +119,8 @@ fn mediumAt(k: u32, point: vec3f, direction: vec3f) -> MatOut {
   let m = properties[u32(info.x)];
   let savedModel = rayModel;
   let savedInverse = rayInverse;
-  rayModel = mat4x3f(m.detail.xyz,m.attenuation.xyz,m.coverage.xyz,m.coat.xyz);
-  rayInverse = mat4x3f(m.spec.xyz,m.specMaps.xyz,m.sheen.xyz,m.grain.xyz);
+  rayModel = mat4x3f(${volumeIn("m").world.map(column => column + ".xyz").join()});
+  rayInverse = mat4x3f(${volumeIn("m").inverse.map(column => column + ".xyz").join()});
   var i: MatIn;
   i.view = -direction;
   i.n = -direction;
@@ -138,7 +139,7 @@ fn densityAt(k: u32, point: vec3f, direction: vec3f) -> Density {
   var scattering = vec3f(0);
   if (any(value.base > vec3f(0))) {
     let props = properties[u32(params.media[k].scattering.x)];
-    scattering = max(vec3f(0),value.base*incidentMedium(point,u32(props.film.x)))*0.01;
+    scattering = max(vec3f(0),value.base*incidentMedium(point,u32(${volumeIn("props").lights})))*0.01;
   }
   return Density(scattering,scattering+0.01*max(vec3f(0),value.emissive));
 }

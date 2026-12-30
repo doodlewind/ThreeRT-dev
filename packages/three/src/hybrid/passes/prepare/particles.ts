@@ -15,7 +15,7 @@ import { ParticleSets } from "./particle-sets.ts";
 import type { HybridEffect } from "../../scene/effects.ts";
 import type { HybridAttribute, NodeMaterialContext, NodeMaterialFrame } from "../../../types.ts";
 import type { TriangleBlock } from "../../scene/triangles.ts";
-import { particleFlags } from "../../tables/materials/layout.ts";
+import { hitIn, particleFlags, particleIn } from "../../tables/materials/layout.ts";
 
 type Source = T.Sprite | T.Points | T.Mesh | T.Line;
 type Attribute = NonNullable<HybridAttribute["source"]>;
@@ -385,21 +385,22 @@ fn axis(v: vec3f) -> u32 {
 // Particle hits share the normal table. Two 16-byte columns replace the
 // two triangles' normals. Additional columns only exist for values needed
 // in a color/mask graph. No per-particle instance rows or extra bindings.
+const row = hitIn("row"), particle = particleIn("row");
 export const particleUV = /* wgsl */ `
 fn billboardUV(triangle: u32, b: vec2f) -> vec2f {
   return select(vec2f(b.x+b.y,b.y),vec2f(b.x,b.x+b.y),(triangle & 1u) != 0u);
 }
 // How much of its texture a quad has in a unit of length.
 fn particleDensity(row: MaterialRow, triangle: u32) -> vec2f {
-  return unpack2x16float(triangles[placeOf(row.geometry.x) + (triangle/2u)*placeOf(row.inputs.x) + 1u].w);
+  return unpack2x16float(triangles[placeOf(${row.normals}) + (triangle/2u)*placeOf(${particle.stride}) + 1u].w);
 }
-fn isBillboard(row: MaterialRow) -> bool { return isMarked(row.inputs.x) && row.inputs.z == 0.0; }
+fn isBillboard(row: MaterialRow) -> bool { return isMarked(${particle.stride}) && ${particle.triangles} == 0.0; }
 // Whether its hits are the same for a material without the transforms of the instance.
-fn inWorldSpace(row: MaterialRow) -> bool { return isBillboard(row) && (u32(row.inputs.y) & ${particleFlags.object}u) == 0u; }
+fn inWorldSpace(row: MaterialRow) -> bool { return isBillboard(row) && (u32(${particle.kind}) & ${particleFlags.object}u) == 0u; }
 // Whether a ray meets a quad from the side where the camera is not.
 fn billboardBehind(row: MaterialRow, triangle: u32, d: vec3f) -> bool {
   return isBillboard(row) &&
-    dot(unpack(triangles[placeOf(row.geometry.x) + (triangle/2u)*placeOf(row.inputs.x) + 1u].x),d) > 0.0;
+    dot(unpack(triangles[placeOf(${row.normals}) + (triangle/2u)*placeOf(${particle.stride}) + 1u].x),d) > 0.0;
 }
 `;
 
@@ -412,8 +413,8 @@ ${lineHit}
 `;
 
 export const readParticle = /* wgsl */ `
-  if (isMarked(row.inputs.x) && row.inputs.z == 0.0) {
-    let address = placeOf(row.geometry.x) + (primitive/2u)*placeOf(row.inputs.x);
+  if (isMarked(${particle.stride}) && ${particle.triangles} == 0.0) {
+    let address = placeOf(${row.normals}) + (primitive/2u)*placeOf(${particle.stride});
     let center = triangles[address];
     let axes = triangles[address+1u];
     let st = billboardUV(primitive,b);
@@ -430,7 +431,7 @@ export const readParticle = /* wgsl */ `
     input.depth = depth;
     input.power = 1e20;
     input.bary = b;
-    input.inst = select(center.w,0u,(u32(row.inputs.y) & ${particleFlags.points}u) == ${particleFlags.points}u);
+    input.inst = select(center.w,0u,(u32(${particle.kind}) & ${particleFlags.points}u) == ${particleFlags.points}u);
     input.tri = center.w;
     input.object = address+2u;
     input.custom = vec4f(1);
