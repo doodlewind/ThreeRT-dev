@@ -2657,6 +2657,7 @@ dependencies = [
  "log",
  "meshopt",
  "ndk",
+ "ndk-context",
  "raw-window-handle",
  "serde_json",
  "sha2",

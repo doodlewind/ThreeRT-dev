@@ -80,7 +80,8 @@ channels, WebM and Opus where neither Core Audio (macOS) nor MediaCodec (Android
 Depend on `threert-audio` and call `threert_audio::install(ctx, native)` on the `__native` object before the runtime
 JS runs. `rt::set_waker`, `rt::drain()` and `rt::reset_page()` work as for any native module: decode results and `ended`
 events arrive through the first two, and the last silences and drops the page's graph. An app that goes to the
-background calls `suspend_for_background()` and hands the result to `resume_from_background` when it returns.
+background calls `suspend_for_background()` and hands the result to `resume_from_background` when it returns. On
+Android, first tell `ndk-context` of the app (`android/native/src/android.rs`): without it the device does not open.
 
 Desktop hybrid games have it (`audio` feature of `threert-webgpu-sample`, set by `tools/build.ts`). The plain
 `--renderer webgpu` host leaves it out, and `tools/check-webgpu-gate.ts` checks that no audio crate gets in.

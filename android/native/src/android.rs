@@ -72,7 +72,7 @@ fn errors_to_android() {
         });
 }
 
-fn init(env: &Env, class: &JClass) {
+fn init(env: &Env, class: &JClass, app: &JObject) {
     static INIT: Once = Once::new();
     INIT.call_once(|| {
         log_to_android();
@@ -80,6 +80,12 @@ fn init(env: &Env, class: &JClass) {
         log::info!("JSC locked group teardown enabled, worker interrupts enabled");
         std::panic::set_hook(Box::new(|panic| log::error!("native panic: {panic}")));
         webgpu::gpu::set_error_log(|kind, message| log::error!("WebGPU {kind:?}: {message}"));
+        // The sound device is opened through cpal, which asks ndk-context for the app and panics if nobody has said.
+        // The glue of an app that begins in Rust does that. This one begins in Java.
+        if let (Ok(vm), Ok(app)) = (env.get_java_vm(), env.new_global_ref(app)) {
+            // SAFETY: the app's object and the reference to it last as long as the process, and this runs once.
+            unsafe { ndk_context::initialize_android_context(vm.get_raw().cast(), app.into_raw().cast()) };
+        }
         if let (Ok(vm), Ok(host_class)) = (env.get_java_vm(), env.new_global_ref(class)) {
             let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
             if std::thread::Builder::new()
@@ -516,11 +522,9 @@ pub extern "system" fn Java_dev_threert_play_NativeHost_start<'j>(
     game: JByteArray<'j>,
 ) -> JString<'j> {
     invoke(env, class, |env, class| {
-        init(env, class);
+        init(env, class, &app);
         #[cfg(feature = "network")]
         net::init_trust(env, app).map_err(|e| e.to_string())?;
-        #[cfg(not(feature = "network"))]
-        let _ = app;
         drop(PAGE.take());
         crate::memory::reset();
         take_messages();
