@@ -169,7 +169,7 @@ type Copies = Surface & {
   ids: Float64Array;
 };
 
-type MotionBatch = {
+export type MotionBatch = {
   /** Without entries while there are `flat` ones. */
   instances: Previous[];
   flat?: Copies;

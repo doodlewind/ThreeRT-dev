@@ -17,6 +17,7 @@ import { NormalMaterials } from "../src/hybrid/passes/surfaces/prepass.ts";
 import { mutePrepassCallbacks } from "../src/hybrid/scene/callbacks.ts";
 import { updatesMaterial } from "../src/hybrid/shared/receiver.ts";
 import { MotionTable } from "../src/hybrid/tables/motion.ts";
+import type { InstanceReader, Placed } from "../src/hybrid/tables/rays/reader.ts";
 import type { NativeWorld, RayScene } from "../src/three-compat.ts";
 import {
   DIRTY_COLOR,
@@ -311,7 +312,8 @@ test("retained runs split at edits and singular transforms, then recover across 
   assert.deepEqual(ranges, [[0, 64]]);
   mesh.material.color.g = 0.25;
   assert.equal(frame().reusedInstances, 65);
-  assert.deepEqual(ranges, []);
+  // Another surface has other rows, and the ray scene still has the same copies.
+  assert.deepEqual(ranges, [[0, 64]]);
   assert.equal(frame(false).reusedInstances, 65);
   assert.equal(frame().reusedInstances, 0);
 });
@@ -1056,7 +1058,7 @@ test("the shapes of a group are to rays what meshes are, and only changes are se
   lit.color.setRGB(0.2, 0.4, 0.6);
   same(0, "an edit of the material is in the rows alone");
   // All of its records, and none of what left.
-  const offsets = group.shapes.map(s => (b.draws as unknown as { shapes: WeakMap<RayGroup, { hit: { normal: { offset: number; length: number; geometry: object } } }[]> }).shapes.get(group)![s.id].hit.normal);
+  const offsets = group.shapes.map(s => (b.draws as unknown as { shapes: { shapes: WeakMap<RayGroup, { hit: { normal: { offset: number; length: number; geometry: object } } }[]> } }).shapes.shapes.get(group)![s.id].hit.normal);
   group.shapes.forEach((s, i) => { assert.equal(offsets[i].geometry, s.geometry); assert.equal(offsets[i].length, s.geometry.index!.count / 3); });
   for (const s of [...group.shapes]) remove(s);
   same(0, "all leave");
@@ -1943,7 +1945,8 @@ function placing(f: ReturnType<typeof fixture>, memory: Map<GPUBuffer, Float32Ar
         const [flag, step] = told.get(i) ?? [0, still], lived = slots[i] >= 0, moves = lived && valid[i] && !!(flag & DIRTY_MOVED);
         if (moves) { steps.set(i, step); moved++; }
         else if (lived && valid[i] && flag & DIRTY_STOPPED) steps.set(i, undefined);
-        const comes = valid[i] && !lived, goes = lived && !valid[i];
+        // A copy that comes without a size is said as well.
+        const comes = valid[i] && !lived, goes = !valid[i] && (lived || i >= slots.length);
         if (!comes && !goes && !(valid[i] && (flag & DIRTY_COLOR || flags & SYNC_FORCE_ALL || moves && flags & SYNC_POSES))) continue;
         const at = WORLD_SYNC_STRIDE * entries++, e = prevWorld[i].elements;
         out[at] = i;
@@ -2436,4 +2439,96 @@ test("a batch keeps its own callback in the prepass, and not one of the applicat
   assert.equal(batch.onBeforeRender, own);
   restore();
   assert.equal(batch.onBeforeRender, calls);
+});
+
+const tintOf = (o: T.Object3D, i: number) =>
+  o instanceof T.InstancedMesh && o.instanceColor ? o.instanceColor.array.slice(3 * i, 3 * i + 3).join() : "";
+
+/** Knows the instances by nothing but what it hears of them. */
+class Listener implements InstanceReader {
+  /** The slot, the place and the tint of every copy that the last frame had, and of those that this one has had so far. */
+  was = new Map<string, { slot: number; place: number[]; tint: string }>();
+  now: typeof this.was = new Map();
+  readonly heard: string[] = [];
+  readonly deaf?: T.Object3D;
+
+  constructor(deaf?: T.Object3D) { this.deaf = deaf; }
+
+  begin() {
+    [this.was, this.now] = [this.now, new Map()];
+    this.heard.length = 0;
+  }
+
+  open(mesh: Placed) {
+    mesh.poses = true;
+    return mesh.traced && mesh.draw.o !== this.deaf;
+  }
+
+  keep({ draw: { o }, slots }: Placed, start: number, end: number) {
+    assert.ok(end > start);
+    this.heard.push(`${o.id} stays ${start}-${end}`);
+    for (let i = start; i < end; i++) {
+      const last = this.was.get(o.id + "/" + i);
+      assert.ok(last, `copy ${i} stays and was not there`);
+      assert.equal(slots[i], last.slot, "and at another slot");
+      this.now.set(o.id + "/" + i, last);
+    }
+  }
+
+  change({ draw: { o }, slot, rows, at, world: { elements: e }, turned, tinted, renewed }: Placed, i: number) {
+    this.heard.push(`${o.id} changes ${i}`);
+    this.now.set(o.id + "/" + i, {
+      slot, place: rows ? [...rows.subarray(at, at + 12)] : Array.from({ length: 12 }, (_, k) => e[4 * (k % 4) + (k >> 2)]),
+      tint: turned || tinted || renewed ? tintOf(o, i) : this.was.get(o.id + "/" + i)!.tint,
+    });
+  }
+
+  whole() { assert.fail("no program places these"); }
+}
+
+test("a reader knows every instance by what it hears, however the copies are compared", () => {
+  // By the script, by the host, and by the host while the GPU places them.
+  for (const make of [() => Object.assign(fixture(), { failSync: true }), fixture, placingFixture]) {
+    const f = make(), { scene, frame } = f, box = new T.BoxGeometry(), lit = () => new T.MeshStandardMaterial();
+    box.addGroup(0, 18, 0);
+    box.addGroup(18, 18, 1);
+    const crowd = new T.InstancedMesh(box, lit(), 9), two = new T.InstancedMesh(box, [lit(), lit()], 5), one = new T.Mesh(box, lit()), unheard = one.clone();
+    const meshes = [crowd, two, one, unheard];
+    scene.add(...meshes);
+    const readers = [new Listener(unheard), new Listener(unheard)], draws = f.draws as unknown as { readers(view: unknown): InstanceReader[] };
+    const { readers: usual } = draws;
+    draws.readers = view => [...usual.call(draws, view), ...readers];
+
+    let seed = 7;
+    const random = () => (seed = seed * 48271 % 0x7fffffff) / 0x7fffffff, int = (n: number) => Math.floor(random() * n), at = new T.Matrix4();
+    const edits = [
+      () => { for (let i = 0; i < 9; i++) crowd.setMatrixAt(i, at.makeTranslation(random(), i, 0)); },
+      () => { crowd.setMatrixAt(int(9), at.makeTranslation(random(), 0, 5)); },
+      () => { crowd.setMatrixAt(int(9), at.makeScale(0, 0, 0)); },
+      () => { two.setMatrixAt(int(5), random() < 0.3 ? at.makeScale(0, 0, 0) : at.makeRotationX(random())); },
+      () => { crowd.setColorAt(int(9), new T.Color(random(), 0, 0)); },
+      () => { if (crowd.instanceColor) crowd.instanceColor = new T.InstancedBufferAttribute(new Float32Array(27).fill(random()), 3); },
+      () => { meshes[int(4)].position.x = random(); },
+      () => { meshes[int(3)].visible = random() < 0.7; },
+      () => { crowd.count = 5 + int(5); },
+      () => { (one.material as T.MeshStandardMaterial).color.r = random(); },
+      () => { one.scale.setScalar(random() < 0.5 ? 0 : 1); },
+      () => { scene.children.reverse(); },
+    ];
+    for (let k = 0; k < 120; k++) {
+      for (let n = int(3); n-- > 0;) edits[int(edits.length)]();
+      // One of them has not been built, and the next has nothing to go on from.
+      frame(k % 29 !== 28);
+      const there = new Map<string, unknown[]>();
+      for (const o of [crowd, two, one]) for (let i = 0; o.visible && i < o.count; i++) {
+        if (o instanceof T.InstancedMesh) o.getMatrixAt(i, at); else at.identity();
+        const { elements: e } = at.premultiply(o.matrixWorld);
+        if (at.determinant()) there.set(o.id + "/" + i, [tintOf(o, i), ...Array.from({ length: 12 }, (_, j) => Math.fround(e[4 * (j % 4) + (j >> 2)]))]);
+      }
+      const [a, b] = readers, known = [...a.now].map(([copy, { place, tint }]) => [copy, [tint, ...place.map(Math.fround)]] as const);
+      assert.deepEqual(new Map(known), there, `frame ${k}`);
+      assert.equal(new Set([...a.now.values()].map(({ slot }) => slot)).size, there.size, "each at a slot of its own");
+      assert.deepEqual(b.heard, a.heard);
+    }
+  }
 });

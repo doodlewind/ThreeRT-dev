@@ -3,6 +3,7 @@ import type { EmitterFeedback, EmitterShape } from "./emitter-feedback.ts";
 import type { BatchedObjects, Shape as OwnShape } from "../../scene/batched.ts";
 import { emitterCapacity } from "../../shared/view.ts";
 import type { ViewParams } from "../../shared/view.ts";
+import type { InstanceReader, Placed } from "../../tables/rays/reader.ts";
 
 // Direction proposals only. A rejected or omitted source remains visible
 // to ordinary reflection rays. No proposal substitutes for a scene hit.
@@ -68,13 +69,17 @@ function fit(position: T.BufferAttribute, index: T.BufferAttribute | null, start
   return { regions, triangles, fallback, maxFill };
 }
 
-export class ReflectionEmitters {
+export class ReflectionEmitters implements InstanceReader {
   readonly feedback?: EmitterFeedback;
   private readonly shapes = new WeakMap<object,Shape>();
   private readonly sphere = new T.Sphere();
   private readonly local = new T.Matrix4();
   private readonly world = new T.Matrix4();
   private weakest = 0;
+  /** That of the mesh whose copies are placed, or of each shape if every copy has one of its own. */
+  private light?: Light;
+  private readonly lights = new Map<OwnShape, Light | undefined>();
+  private power = 0;
 
   private readonly params: ViewParams;
 
@@ -115,16 +120,41 @@ export class ReflectionEmitters {
       this.place(light, object, i, slots[i], this.feedback?.retained(slots[i], object.id, i));
   }
 
-  /** The objects of a batch, each with the light of its own shape. */
-  placeObjects(objects: BatchedObjects, geometry: T.BufferGeometry, power: number, slots: Int32Array) {
-    const { mesh, shapes } = objects, lights = new Map<OwnShape, Light | undefined>();
-    for (let i = 0; i < mesh.count; i++) {
-      const own = shapes[i];
-      if (!own || slots[i] < 0) continue;
-      if (!lights.has(own)) lights.set(own, this.prepare(geometry, power, mesh.count, own.start, own.count, own));
-      const light = lights.get(own);
-      if (light) this.place(light, mesh, i, slots[i]);
-    }
+  open(mesh: Placed) {
+    const { draw: { geometry, parts, deformed, batched }, traced, met, count } = mesh, [{ hit, start, count: length }] = parts;
+    if (!traced || !(met & 4) || parts.length > 1 || deformed || !hit) return false;
+    // Spend directional samples on HDR sources. Ordinary surface
+    // colours and weak self-lighting keep the same sample pattern
+    // whether the mesh is rigid, baked or deformed on the GPU.
+    const { values, info } = hit, power = this.power = Math.max(values[4], values[5], values[6]);
+    if (info.fn || !(power > 1)) return false;
+    this.lights.clear();
+    this.light = batched ? undefined : this.prepare(geometry, power, count, start, length);
+    if (this.light) mesh.poses = true;
+    return !!batched || !!this.light;
+  }
+
+  keep(mesh: Placed, start: number, end: number) {
+    if (this.light) this.retainRange(this.light, mesh.draw.o, mesh.slots, start, end);
+    else for (let i = start; i < end; i++) this.placeObject(mesh, i, mesh.slots[i]);
+  }
+
+  change(mesh: Placed, i: number) {
+    const { light } = this, { draw: { o }, slot, rows, at, world } = mesh;
+    if (!light) this.placeObject(mesh, i, slot);
+    else if (rows) this.placeRowMajor(light, o, i, slot, rows, at);
+    else this.place(light, o, i, slot, world);
+  }
+
+  /** Nothing that a program moves is among them. */
+  whole() {}
+
+  /** An object of a batch, with the light of its own shape. */
+  private placeObject({ draw: { o, geometry, batched }, count }: Placed, i: number, slot: number) {
+    const { lights, power } = this, own = batched!.shapes[i]!;
+    if (!lights.has(own)) lights.set(own, this.prepare(geometry, power, count, own.start, own.count, own));
+    const light = lights.get(own);
+    if (light) this.place(light, o, i, slot);
   }
 
   // Consume exactly the transform already resolved for the native ray scene.
@@ -154,6 +184,8 @@ export class ReflectionEmitters {
     if (this.params.emitterCount === emitterCapacity && Math.fround(power * shape.maxFill) <= this.params.emitterPower[this.weakest]) return;
     for (const region of shape.fallback) this.insert(region.sphere, world, power * region.fill);
   }
+
+  end() { this.feedback?.end(); }
 
   private insert(bounds: T.Sphere, matrix: T.Matrix4, power: number) {
     power = Math.fround(power);

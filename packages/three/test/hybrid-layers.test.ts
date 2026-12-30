@@ -55,10 +55,25 @@ test("the passes of a frame are in the graph", () => {
 
 test("how a mesh is drawn is decided in one place", () => {
   assert.deepEqual(having("._draw ="), ["view/draws/calls.ts"]);
-  // The poses of the batches belong to the view. Everything else goes through the one entry.
+  // The poses of the batches belong to the view, and two readers of the instances write into it. Everything else goes
+  // through the one entry.
   const users = files.filter(file => !file.startsWith("view/draws/")).flatMap(file =>
     [...readFileSync(join(root, file), "utf8").matchAll(/^import\s(?!type)[^;"]*?from\s"[^"]*view\/draws\/([^"]+)"/gm)].map(([, used]) => file + " -> " + used));
-  assert.deepEqual(users.sort(), ["pass.ts -> draws.ts", "pass.ts -> meshlet.ts"]);
+  assert.deepEqual(users.sort(), ["gather.ts -> meshlet.ts", "pass.ts -> draws.ts", "pass.ts -> meshlet.ts"]);
+});
+
+test("what puts meshes into the ray scene knows none of the tables that hear of them", () => {
+  const readers = files.filter(file => /class \w+ (?:extends \w+ )?implements InstanceReader/.test(readFileSync(join(root, file), "utf8")));
+  assert.deepEqual(readers.sort(), ["passes/reflections/emitter-sampling.ts", "tables/hit-reader.ts", "tables/motion-reader.ts",
+    "view/draws/meshlet.ts", "view/draws/visible.ts"]);
+  // They are named in one list.
+  const placing = readFileSync(join(root, "tables/rays/placing.ts"), "utf8"), gather = readFileSync(join(root, "gather.ts"), "utf8");
+  for (const file of readers) {
+    const name = file.split("/").at(-1)!;
+    assert.ok(!placing.includes("/" + name), "placing.ts uses " + name);
+    for (const [, reader] of readFileSync(join(root, file), "utf8").matchAll(/class (\w+) (?:extends \w+ )?implements InstanceReader/g))
+      assert.ok(gather.split("new " + reader + "(").length <= 2, reader + " is made more than once");
+  }
 });
 
 test("where a mesh was in the last frame is known in one place", () => {

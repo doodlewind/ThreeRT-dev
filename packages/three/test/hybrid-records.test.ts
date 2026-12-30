@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three/webgpu";
-import { contentOf, type GeometryContent } from "../src/hybrid/scene/geometry-content.ts";
-import { InstanceTracker, type MeshRecord } from "../src/hybrid/scene/instances.ts";
+import { contentOf } from "../src/hybrid/scene/geometry-content.ts";
+import { InstanceTracker } from "../src/hybrid/scene/instances.ts";
 import { RayChunks, type Traced } from "../src/hybrid/tables/rays/chunks.ts";
+import type { Placed } from "../src/hybrid/tables/rays/reader.ts";
 import { VisibleTriangles } from "../src/hybrid/view/draws/visible.ts";
 import type { RayScene } from "../src/three-compat.ts";
 
@@ -90,7 +91,6 @@ function crowd(count: number) {
   const material = new THREE.MeshStandardMaterial(), camera = new THREE.PerspectiveCamera();
   const meshes = Array.from({ length: count }, () => new THREE.Mesh(new THREE.SphereGeometry(1, 64, 40), material));
   let frame = 0;
-  const looks = new Map<THREE.Mesh, { record: MeshRecord; content: GeometryContent }>();
   return {
     meshes,
     /** The meshes whose triangles are in chunks, the places that the chunks came to, and the meshes that move to the camera. */
@@ -100,14 +100,14 @@ function crowd(count: number) {
       visible.begin();
       const traced = drawn.map((o): Traced => {
         const seen = { record: tracker.of(o), content: contentOf(o.geometry).look() };
-        looks.set(o, seen);
         seen.record.look(frame);
         return { o, ...seen, geometry: o.geometry, owner: o, mask: 7, solid: true, parts: [{}] };
       });
       chunks.arrange(traced, () => 7);
       chunks.submit(() => {});
       chunks.built();
-      const kinds = drawn.map(o => visible.kind(looks.get(o)!.record, looks.get(o)!.content, material, camera, true, true));
+      for (const [chunk, draw] of traced.entries()) visible.open({ draw: { ...draw, parts: [{ material }] }, camera, current: true, chunk } as unknown as Placed);
+      const { members: kinds } = visible as unknown as { members: (number | { flags: number })[] };
       return {
         members: drawn.map(o => chunks.member(o) !== undefined),
         added: added.map(place => place[0]), kept: retained.length,

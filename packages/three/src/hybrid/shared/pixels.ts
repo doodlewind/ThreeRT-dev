@@ -33,7 +33,7 @@ ${ViewParams.wgsl}${lightWGSL}@group(0) var<uniform> params: ViewParams;
 ${Light.loader("shadowLight", "params.lights[i]", "i: u32")}${Light.loader("sunNow", "params.sun")}@group(0) var depth: texture_depth_2d;
 @group(0) var normals: texture_2d<f32>;
 ${library}
-// The ray flag that culls the triangles facing away. The instances say which side is which (facesOf in gather.ts), and
+// The ray flag that culls the triangles facing away. The instances say which side is which (facesOf in scene/sections.ts), and
 // those with both sides are never culled. Light is blocked from both sides of any surface: shadow rays go without it.
 const DRAWN_SIDES = 0x10u;
 // Metres that the first ray of a path passes before it meets anything, see threeRTRayStart.

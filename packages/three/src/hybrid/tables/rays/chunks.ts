@@ -25,7 +25,7 @@ export interface Traced {
   geometry: THREE.BufferGeometry;
   content: GeometryContent;
   mask: number;
-  /** What belongs above the mask, see facesOf in gather.ts. */
+  /** What belongs above the mask, see facesOf in scene/sections.ts. */
   faces?: number;
   /** One opaque material over all of the mesh, in the page's own static buffers. */
   solid?: boolean;

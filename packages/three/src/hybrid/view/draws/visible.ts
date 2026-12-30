@@ -10,9 +10,9 @@
 // Anything the rays cannot vouch for draws as before, and hides nothing.
 import * as T from "three/webgpu";
 import type { RayScene } from "../../../three-compat.ts";
-import type { GeometryContent } from "../../scene/geometry-content.ts";
-import type { MeshRecord } from "../../scene/instances.ts";
+import { BACK_FACES } from "../../scene/sections.ts";
 import type { RayChunks } from "../../tables/rays/chunks.ts";
+import type { InstanceReader, Placed } from "../../tables/rays/reader.ts";
 import type { RenderGraph } from "../../graph/graph.ts";
 import { Shader } from "../../graph/shader.ts";
 import { f32, struct, u32, vec2u, vec3f } from "../../graph/struct.ts";
@@ -215,7 +215,7 @@ type Entry = {
   frame: number;
 };
 
-export class VisibleTriangles extends TriangleList {
+export class VisibleTriangles extends TriangleList implements InstanceReader {
   private readonly device: GPUDevice;
   private readonly rays: RayScene;
   private readonly chunks?: RayChunks;
@@ -252,23 +252,40 @@ export class VisibleTriangles extends TriangleList {
   }
   private readonly members: (number | Entry)[] = [];
 
-  /** A mesh whose triangles are traced as parts of chunks, by its number there. */
-  member(id: number, kind: number | Entry) { this.members[id] = kind; }
+  /** What the mesh is whose copies are placed. */
+  private placed: number | Entry = 0;
 
-  chunk(slot: number, number: number) { this.occupy(slot, CHUNK + number); }
+  open(mesh: Placed) {
+    this.placed = this.kind(mesh);
+    if (mesh.chunk !== undefined) this.members[mesh.chunk] = this.placed;
+    return mesh.traced;
+  }
+
+  keep({ slots }: Placed, start: number, end: number) {
+    for (let i = start; i < end; i++) this.occupy(slots[i], this.placed);
+  }
+
+  change({ slot }: Placed) { this.occupy(slot, this.placed); }
+
+  whole({ slot }: Placed) { this.occupy(slot, this.placed); }
+
+  /** What is no mesh is nothing to a camera ray, as every slot is until something says otherwise. */
+  other(slot: number, chunk?: number) { this.occupy(slot, chunk === undefined ? 0 : CHUNK + chunk); }
 
   /** What the instances of a mesh are to a camera ray. A whole mesh with one
    * material keeps its triangle numbers and can be drawn from the list. */
-  kind({ mesh: o, pose }: MeshRecord, { geometry, topology }: GeometryContent, m: T.Material, camera: T.Camera, solid: boolean, whole: boolean,
-      turned = false) {
-    if (!solid || !m.depthTest || !m.depthWrite || !o.layers.test(camera.layers)) return 0;
+  private kind({ draw, camera, current }: Placed) {
+    const { o } = draw, { material: m } = draw.parts[0];
+    // A camera ray goes through a figure whose traced pose is an old one. It hides other surfaces than the drawn one.
+    if (!draw.solid || !current || !m.depthTest || !m.depthWrite || !o.layers.test(camera.layers)) return 0;
     let kind = SOLID;
-    if (m.side !== T.DoubleSide) kind |= (m.side === T.FrontSide) !== turned ? FRONT : BACK;
-    const position = geometry.getAttribute("position"), index = geometry.index;
-    const count = index?.count ?? position.count, triangles = count / 3;
+    if (m.side !== T.DoubleSide) kind |= (m.side === T.FrontSide) !== (draw.faces === BACK_FACES) ? FRONT : BACK;
+    const { content: { geometry, topology }, record: { pose } } = draw;
+    const { index } = geometry, count = (index ?? geometry.getAttribute("position")).count, triangles = count / 3;
     const { start, count: limit } = o.geometry.drawRange;
     // The triangles of a moving figure are often smaller than a pixel, and others every frame.
-    if (!whole || (o as T.InstancedMesh).isInstancedMesh || (o as T.SkinnedMesh).isSkinnedMesh || start || limit < count ||
+    if (draw.owner !== o || draw.deformed?.instances || Array.isArray(o.material) || (o as T.InstancedMesh).isInstancedMesh ||
+        (o as T.SkinnedMesh).isSkinnedMesh || start || limit < count ||
         !Number.isInteger(triangles) || triangles < MIN_TRIANGLES || index !== o.geometry.index ||
         index?.usage === T.DynamicDrawUsage) return kind;
     let e = this.entries.get(o);
@@ -286,7 +303,7 @@ export class VisibleTriangles extends TriangleList {
     return e;
   }
 
-  occupy(slot: number, kind: number | Entry) {
+  private occupy(slot: number, kind: number | Entry) {
     if (slot < 0) return;
     this.reserve(slot + 1);
     this.highest = Math.max(this.highest, slot + 1);

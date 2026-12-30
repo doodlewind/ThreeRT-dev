@@ -3,6 +3,7 @@ import { instanceIndex, uniform, modelWorldMatrix, overrideNodes, positionGeomet
 import { cameFrom } from "../../../came-from.ts";
 import { nodeCoverage, untracedSurface, type Surface } from "../../scene/sections.ts";
 import type { MotionTable } from "../../tables/motion.ts";
+import type { InstanceReader, Placed } from "../../tables/rays/reader.ts";
 
 // Borrow the scene/camera list supplied by r188, including batches built
 // during compileAsync. The addon owns its entries, culling and materials.
@@ -350,6 +351,63 @@ export class MeshletVelocity {
 /** What a mesh is drawn with for the surfaces, or nothing if it is not among them. */
 export type Guide = (object: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.Material) => THREE.Material | undefined;
 /** Draws the surfaces. */
+/** Asks for the last places of what the camera draws. They stand in rows of the same numbers as the histories of the motion
+ * table, which comes before this. */
+export class VelocityReader implements InstanceReader {
+  private readonly velocity: MeshletVelocity;
+  private readonly receivers: { has(o: THREE.Mesh): boolean };
+  /** Where copies were that this has not seen before. */
+  private readonly last?: (mesh: Placed, out: Float32Array) => void;
+  /** Meshes that only the camera sees. */
+  private readonly others: readonly THREE.Mesh[];
+
+  constructor(velocity: MeshletVelocity, receivers: { has(o: THREE.Mesh): boolean }, others: readonly THREE.Mesh[] = [],
+      last?: (mesh: Placed, out: Float32Array) => void) {
+    this.velocity = velocity;
+    this.receivers = receivers;
+    this.others = others;
+    this.last = last;
+  }
+
+  open(mesh: Placed) {
+    const { draw: { o, parts, shadowOnly, deformed }, count } = mesh, { last } = this;
+    if (!shadowOnly && !deformed && this.receivers.has(o)) for (const { history } of parts) if (history)
+      this.velocity.add(o, count, history.offset, last && history.instances, last && (out => last(mesh, out)));
+    return false;
+  }
+
+  end() { for (const o of this.others) this.velocity.rigid(o); }
+
+  // It needs no copy of its own.
+  keep() {}
+  change() {}
+  whole() {}
+}
+
+/** Tells the drawn meshlets by which instance rays meet each copy. */
+export class RayNumbers implements InstanceReader {
+  private readonly view: MeshletView;
+  private numbers: Uint32Array = new Uint32Array(0);
+
+  constructor(view: MeshletView) {
+    this.view = view;
+  }
+
+  open({ draw: { o, shadowOnly, deformed }, count, traced }: Placed) {
+    if (shadowOnly || deformed?.instances || o.userData.threeRTTraced === false) return false;
+    this.numbers = this.view.instances(o, count);
+    return traced;
+  }
+
+  keep({ slots }: Placed, start: number, end: number) {
+    for (let i = start; i < end; i++) this.numbers[i] = slots[i] + 1;
+  }
+
+  change({ slot }: Placed, i: number) { this.numbers[i] = slot + 1; }
+
+  whole() {}
+}
+
 export class GuidePipeline extends THREE.StandardDrawingPipeline {
   private readonly guide: Guide;
   /** It has left out an opaque mesh. */
