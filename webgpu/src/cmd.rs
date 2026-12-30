@@ -620,7 +620,7 @@ fn compute_pass(enc: &mut wgpu::CommandEncoder, slab: &Slab, r: &mut Reader, cou
                 if let (Some(p), Some(label)) = (&mut profile, &pipeline.label) {
                     if p.labels.len() < 8 { p.labels.push(label.chars().take(80).collect()); }
                 }
-                pass.set_pipeline(&pipeline.pipeline);
+                pass.set_pipeline(pipeline.pipeline.get()?);
             }
             op::SET_BIND_GROUP => {
                 let index = r.u()?;

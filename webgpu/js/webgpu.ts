@@ -209,7 +209,7 @@ class GPURayScene extends GPUObjectBase {
     try { make(); } finally {
       if (wbOps) flushWriteBatch();
       for (let i = 0; i < 2; i++) {
-        const found = N.popErrorScope();
+        const found = N.popErrorScope(1);
         error ??= found;
         if (wbErrorScopeDepth > 0) wbErrorScopeDepth--;
       }
@@ -300,7 +300,8 @@ class GPURayScene extends GPUObjectBase {
 // -------------------------------------------------------------------------------------- async completion
 
 type PipelineResult = [number, string | null, ("internal" | "validation")?];
-type Completion = number | PipelineResult;
+type ScopeError = [number, string] | null;
+type Completion = number | PipelineResult | ScopeError;
 const waiting = new Map<number, (status: Completion) => void>();
 let pollTimer: number | undefined;
 
@@ -313,7 +314,7 @@ async function compilationResult(request: number | PipelineResult) {
   const [id, error, reason] = typeof request === "number"
     ? await new Promise<PipelineResult>((resolve, reject) => wait(request, result => {
       if (typeof result === "number") reject(new Error("Unexpected WebGPU compiler response"));
-      else resolve(result);
+      else resolve(result as PipelineResult);
     })) : request;
   if (error !== null) throw new GPUPipelineError(error, { reason: reason ?? "validation" });
   return id;
@@ -1407,7 +1408,10 @@ export class GPUDevice extends EventTarget {
     let r: any;
     try { r = N.popErrorScope(); } catch (e) { return Promise.reject(domError(String((e as any).message).replace(/^OperationError: /, ""), "OperationError")); }
     if (wbErrorScopeDepth > 0) wbErrorScopeDepth--;
-    return Promise.resolve(r ? new ERROR_KINDS[r[0]](r[1]) : null);
+    const outcome = (error: ScopeError) => error && new ERROR_KINDS[error[0]](error[1]);
+    // A number stands for a scope with pipelines that are still compiling.
+    if (typeof r === "number") return new Promise(resolve => wait(r, error => resolve(outcome(error as ScopeError))));
+    return Promise.resolve(outcome(r));
   }
   /** @internal */ _create(fn: string, desc: any, refs?: GPUObjectBase[]): number {
     try { return N[fn](toJSON(desc, refs)); } catch (e) { throw new TypeError(String((e as any)?.message ?? e)); }

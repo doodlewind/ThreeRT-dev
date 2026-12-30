@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::ops::Range;
 
 use crate::arguments::Arguments;
+use crate::pipelines::Later;
 
 pub const INDEX_BITS: u32 = 22;
 const INDEX_MASK: u32 = (1 << INDEX_BITS) - 1;
@@ -63,14 +64,14 @@ pub struct ShaderRes {
 
 #[derive(Clone)]
 pub struct RenderRes {
-    pub pipeline: wgpu::RenderPipeline,
+    pub pipeline: Arc<Later<wgpu::RenderPipeline>>,
     /// For a profile: whose material it is.
     pub label: Option<Arc<str>>,
 }
 
 #[derive(Clone)]
 pub struct ComputeRes {
-    pub pipeline: wgpu::ComputePipeline,
+    pub pipeline: Arc<Later<wgpu::ComputePipeline>>,
     pub label: Option<String>,
 }
 
@@ -398,10 +399,10 @@ impl Slab {
     getter!(compute_resource, ComputePipeline, ComputeRes);
 
     pub fn render_pipeline(&self, id: u32) -> Result<&wgpu::RenderPipeline, String> {
-        Ok(&self.render_resource(id)?.pipeline)
+        self.render_resource(id)?.pipeline.get()
     }
     pub fn compute_pipeline(&self, id: u32) -> Result<&wgpu::ComputePipeline, String> {
-        Ok(&self.compute_resource(id)?.pipeline)
+        self.compute_resource(id)?.pipeline.get()
     }
     getter!(query_set, QuerySet, QuerySetRes);
 

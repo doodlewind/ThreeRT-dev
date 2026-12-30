@@ -21,17 +21,18 @@ pub(super) struct CompilerFxc {
     fxc: FxcLib,
 }
 
+// A DXC compiler object has to be created and used on the same thread, so every compilation makes its own.
 pub(super) struct CompilerDynamicDxc {
     max_shader_model: wgt::DxcShaderModel,
-    compiler: Dxc::IDxcCompiler3,
     // Has to be held onto for the lifetime of the device otherwise shaders will fail to compile.
     // Only needed when using dynamic linking.
-    _dxc: DxcLib,
+    dxc: DxcLib,
 }
 
 pub(super) struct CompilerStaticDxc {
     max_shader_model: wgt::DxcShaderModel,
-    compiler: Dxc::IDxcCompiler3,
+    #[cfg_attr(not(static_dxc), allow(unused))]
+    create: fn() -> Result<Dxc::IDxcCompiler3, crate::DeviceError>,
 }
 
 #[derive(Debug, Error)]
@@ -63,8 +64,7 @@ impl CompilerContainer {
 
         Ok(Self::DynamicDxc(CompilerDynamicDxc {
             max_shader_model: wgt::DxcShaderModel::from_dxc_version(major, minor),
-            compiler,
-            _dxc: dxc,
+            dxc,
         }))
     }
 
@@ -72,20 +72,23 @@ impl CompilerContainer {
     pub(super) fn new_static_dxc() -> Result<CompilerContainer, crate::DeviceError> {
         #[cfg(static_dxc)]
         {
-            unsafe {
-                let compiler = dxc_create_instance::<Dxc::IDxcCompiler3>(|clsid, iid, ppv| {
-                    windows_core::HRESULT(mach_dxcompiler_rs::DxcCreateInstance(
-                        clsid.cast(),
-                        iid.cast(),
-                        ppv,
-                    ))
-                })?;
-
-                Ok(CompilerContainer::StaticDxc(CompilerStaticDxc {
-                    max_shader_model: wgt::DxcShaderModel::V6_7,
-                    compiler,
-                }))
+            fn create() -> Result<Dxc::IDxcCompiler3, crate::DeviceError> {
+                unsafe {
+                    dxc_create_instance::<Dxc::IDxcCompiler3>(|clsid, iid, ppv| {
+                        windows_core::HRESULT(mach_dxcompiler_rs::DxcCreateInstance(
+                            clsid.cast(),
+                            iid.cast(),
+                            ppv,
+                        ))
+                    })
+                }
             }
+            create()?;
+
+            Ok(CompilerContainer::StaticDxc(CompilerStaticDxc {
+                max_shader_model: wgt::DxcShaderModel::V6_7,
+                create,
+            }))
         }
         #[cfg(not(static_dxc))]
         {
@@ -124,15 +127,23 @@ impl CompilerContainer {
                 full_stage,
                 fxc,
             ),
-            CompilerContainer::DynamicDxc(CompilerDynamicDxc { compiler, .. })
-            | CompilerContainer::StaticDxc(CompilerStaticDxc { compiler, .. }) => compile_dxc(
+            CompilerContainer::DynamicDxc(CompilerDynamicDxc { dxc, .. }) => compile_dxc(
                 device,
                 source,
                 source_name,
                 raw_ep,
                 stage_bit,
                 full_stage,
-                compiler,
+                &dxc.create_instance::<Dxc::IDxcCompiler3>()?,
+            ),
+            CompilerContainer::StaticDxc(CompilerStaticDxc { create, .. }) => compile_dxc(
+                device,
+                source,
+                source_name,
+                raw_ep,
+                stage_bit,
+                full_stage,
+                &create()?,
             ),
         }
     }

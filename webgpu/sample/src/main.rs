@@ -543,8 +543,7 @@ fn main() {
                     }
                 }
                 if let Some(before) = first_pipelines {
-                    // Includes descriptor decoding and synchronous driver work.
-                    // Asynchronous work deferred until submission is separate.
+                    // How long the commands waited. Driver work deferred until submission is separate.
                     let after = webgpu::stats();
                     eprintln!(
                         "[first-pipelines] count={} create_us={}",

@@ -316,10 +316,10 @@ pub struct Stats {
     pub cached_draws: u64,
     pub bundle_builds: u64,
     pub submits: u64,
-    /// Pipeline construction (including descriptor validation), measured on the CPU.
+    /// Pipelines that the page had at once, counted when they are made, and how long commands waited for them.
     pub pipelines: u64,
     pub pipeline_ns: u64,
-    /// Worker time is separate from the CPU time charged to a frame.
+    /// Asked for ahead of time. No picture waited for them.
     pub async_shaders: u64,
     pub async_shader_ns: u64,
     pub async_pipelines: u64,
@@ -412,6 +412,19 @@ pub(crate) struct State {
     /// command buffers finished since the last flush, each replayed into its own encoder (an
     /// invalid one fails alone, as in WebGPU), submitted together at the flush
     pub finished: Vec<wgpu::CommandBuffer>,
+}
+
+impl State {
+    pub(crate) fn compiler(&mut self, g: &Gpu) -> &pipelines::Compiler {
+        self.compiler.get_or_insert_with(|| pipelines::Compiler::new(g.device.clone()))
+    }
+
+    /// See [`pipelines::Compiler::settle`].
+    pub(crate) fn settle_pipelines(&mut self) {
+        if let Some(compiler) = &self.compiler {
+            compiler.settle(&mut self.stats, false);
+        }
+    }
 }
 
 /// Host-side window state (survives page navigations).
@@ -1077,6 +1090,7 @@ pub fn stats() -> Stats {
     STATE.with(|s| {
         let mut st = s.borrow_mut();
         replay::snapshot(&mut st);
+        st.settle_pipelines();
         st.stats
     })
 }
@@ -1091,6 +1105,7 @@ pub fn take_stats() -> Stats {
     STATE.with(|s| {
         let mut st = s.borrow_mut();
         replay::snapshot(&mut st);
+        st.settle_pipelines();
         std::mem::take(&mut st.stats)
     })
 }
@@ -1100,6 +1115,7 @@ pub fn known_stats() -> Stats {
     STATE.with(|s| {
         let mut st = s.borrow_mut();
         replay::poll_present(&mut st);
+        st.settle_pipelines();
         st.stats
     })
 }

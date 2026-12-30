@@ -45,7 +45,7 @@ a number the backend cannot measure is `null`.
 | --- | --- |
 | Time | `interval`, `cpu`, of it `script` and `encode`, `worker` (draws on a thread of their own), `wait`, `gpu`, and `geometry` (vertices and tiles, where a GPU does them beside the pixels of another frame) |
 | Work | `draws`, `states` (draws that share pipeline and bindings count once), `triangles`, `vertices`, `passes`, `lights` |
-| Changes | `uploads`, `uploadBytes`, `pipelines` and `pipelineMs` (shaders built in the frame: the first-time stutter) |
+| Changes | `uploads`, `uploadBytes`, `pipelines` and `pipelineMs` (shaders built, and how long the frame waited for them: the first-time stutter) |
 | Picture | `renderWidth` × `renderHeight` (the scene), `width` × `height` (the screen) |
 | Rays | `rayInstances`, `rayTriangles` |
 | Memory | `memory`, `memoryFree`, `geometryBytes`, `textureBytes` |

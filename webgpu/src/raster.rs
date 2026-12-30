@@ -177,7 +177,7 @@ pub fn upload(id: u32, offset: u64, bytes: &[u8]) -> bool {
 }
 
 pub fn insert_pipeline(pipeline: wgpu::RenderPipeline) -> u32 {
-    insert(Res::RenderPipeline(crate::res::RenderRes { pipeline, label: None }))
+    insert(Res::RenderPipeline(crate::res::RenderRes { pipeline: crate::pipelines::Later::ready(pipeline), label: None }))
 }
 
 pub fn insert_bind_group(group: wgpu::BindGroup) -> u32 {

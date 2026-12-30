@@ -38,7 +38,7 @@ async function main() {
     check(error?.name==="GPUPipelineError" && error.reason==="validation","bad pipeline rejection "+error);
   }
   check((await device.popErrorScope())===null,"worker errors leaked to WebGPU error scope");
-  const dst = device.createBuffer({size:4,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
+  const dst = device.createBuffer({size:4,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST});
   const read = device.createBuffer({size:4,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
   const entries = [{binding:0,resource:{buffer:dst}}];
   const group = device.createBindGroup({layout:compiled.getBindGroupLayout(0),entries});
@@ -57,7 +57,47 @@ async function main() {
   await Promise.all([first, mapped, last, device.createRenderPipelineAsync(draw)]);
   check(order[2] === "last", "queue completion order " + order);
   check(new Uint32Array(read.getMappedRange())[0]===12345,"wrong pipeline binding or completion");
-  read.unmap(); read.destroy(); dst.destroy();
+  read.unmap(); read.destroy();
+  // A pipeline that is made at once may compile later. Its error still belongs to the scope that it was created in, and
+  // to none that is open by the time it is known.
+  const make = (entryPoint: string) => device.createComputePipeline({layout:"auto",compute:{module,entryPoint}});
+  device.pushErrorScope("validation");
+  device.pushErrorScope("validation");
+  const wrong = make("nowhere");
+  const inner = device.popErrorScope();
+  const right = make("main");
+  const outer = device.popErrorScope();
+  device.pushErrorScope("validation");
+  const drawing = device.createRenderPipeline({...draw,vertex:{module,entryPoint:"unavailable"}});
+  const drawn = device.popErrorScope();
+  check(drawing instanceof GPURenderPipeline,"a pipeline is there at once");
+  for (const error of [await inner, await drawn]) check(error instanceof GPUValidationError,"bad pipeline in a scope "+error);
+  check((await outer)===null,"an error reached a scope around its own");
+  // Commands with the bad one fail alone.
+  const run = (pipeline: GPUComputePipeline, words: Uint32Array<ArrayBuffer>) => {
+    device.queue.writeBuffer(dst,0,words);
+    const encoder = device.createCommandEncoder(), pass = encoder.beginComputePass();
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0,device.createBindGroup({layout:right.getBindGroupLayout(0),entries}));
+    pass.dispatchWorkgroups(1);
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+  };
+  const result = async () => {
+    const buffer = device.createBuffer({size:4,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST}), encoder = device.createCommandEncoder();
+    encoder.copyBufferToBuffer(dst,0,buffer,0,4);
+    device.queue.submit([encoder.finish()]);
+    await buffer.mapAsync(GPUMapMode.READ);
+    return new Uint32Array(buffer.getMappedRange())[0];
+  };
+  device.pushErrorScope("validation");
+  run(wrong,new Uint32Array([7]));
+  const failed = device.popErrorScope();
+  check(await result()===7,"commands with a bad pipeline ran");
+  check(await failed instanceof GPUValidationError,"commands with a bad pipeline have no error");
+  run(right,new Uint32Array([7]));
+  check(await result()===12345,"commands after a bad pipeline");
+  dst.destroy();
   console.log("pipeline API checks passed",!!__native.gpu.queuePipeline,submitMs,readyMs);
   __native.sys.exit(0);
 }

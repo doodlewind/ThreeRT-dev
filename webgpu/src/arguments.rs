@@ -119,7 +119,7 @@ mod tests {
             vertex: wgpu::VertexState { module: &module, entry_point: None, compilation_options: Default::default(), buffers: &[] },
             fragment: Some(wgpu::FragmentState { module: &module, entry_point: None, compilation_options: Default::default(), targets: &[Some(format.into())] }),
         });
-        let pipeline = slab.insert(Res::RenderPipeline(RenderRes { pipeline, label: None }));
+        let pipeline = slab.insert(Res::RenderPipeline(RenderRes { pipeline: crate::pipelines::Later::ready(pipeline), label: None }));
         let view = device.create_texture(&wgpu::TextureDescriptor {
             label: None, size: Default::default(), mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[], texture_binding_view_dimension: None,

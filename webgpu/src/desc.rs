@@ -638,12 +638,6 @@ impl PipelineInputs {
 }
 
 impl RenderPipelineSpec {
-    pub fn create(&self, dev: &wgpu::Device, slab: &Slab) -> R<wgpu::RenderPipeline> {
-        self.create_cached(dev, slab, None)
-    }
-    pub(crate) fn create_cached(&self, dev: &wgpu::Device, slab: &Slab, cache: Option<&wgpu::PipelineCache>) -> R<wgpu::RenderPipeline> {
-        self.build(dev, &self.resolve(slab)?, cache)
-    }
     pub(crate) fn resolve(&self, slab: &Slab) -> R<PipelineInputs> {
         PipelineInputs::new(slab, self.layout, self.vertex.module, self.fragment.as_ref().map(|(f, _)| f.module))
     }
@@ -690,12 +684,6 @@ pub fn compute_pipeline(j: &J) -> R<ComputePipelineSpec> {
 }
 
 impl ComputePipelineSpec {
-    pub fn create(&self, dev: &wgpu::Device, slab: &Slab) -> R<wgpu::ComputePipeline> {
-        self.create_cached(dev, slab, None)
-    }
-    pub(crate) fn create_cached(&self, dev: &wgpu::Device, slab: &Slab, cache: Option<&wgpu::PipelineCache>) -> R<wgpu::ComputePipeline> {
-        self.build(dev, &self.resolve(slab)?, cache)
-    }
     pub(crate) fn resolve(&self, slab: &Slab) -> R<PipelineInputs> {
         PipelineInputs::new(slab, self.layout, self.stage.module, None)
     }

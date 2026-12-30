@@ -210,10 +210,34 @@ impl ErrKind {
     }
 }
 
+struct Scope {
+    id: u64,
+    filter: ErrKind,
+    /// The first one.
+    error: Option<(ErrKind, String)>,
+    /// How much was created in it and may still fail.
+    open: u32,
+}
+
+/// The scopes that an error goes to which is only known later, for each kind that it can be of.
+pub(crate) struct Late([(ErrKind, Option<u64>); 2]);
+
+/// What the page gets for a scope: its error, or a token for it.
+#[derive(Debug, PartialEq)]
+pub enum Popped {
+    Now(Option<(ErrKind, String)>),
+    Later(f64),
+}
+
 #[derive(Default)]
 struct Sink {
-    /// WebGPU error scopes of the page (innermost last): filter and first captured error
-    scopes: Vec<(ErrKind, Option<(ErrKind, String)>)>,
+    /// WebGPU error scopes of the page, innermost last.
+    scopes: Vec<Scope>,
+    /// Those that the page has popped while something in them was still compiling, and their tokens.
+    popped: Vec<(Scope, f64)>,
+    /// The outcome of those, for the page's next poll.
+    settled: Vec<(f64, Option<(ErrKind, String)>)>,
+    last_scope: u64,
     uncaptured: Vec<(ErrKind, String)>,
     /// >0 while the binding performs internal operations whose errors must not reach the page
     suppress: u32,
@@ -221,7 +245,9 @@ struct Sink {
     seen: Vec<(ErrKind, String)>,
 }
 
-static SINK: Mutex<Sink> = Mutex::new(Sink { scopes: Vec::new(), uncaptured: Vec::new(), suppress: 0, logged: 0, seen: Vec::new() });
+static SINK: Mutex<Sink> = Mutex::new(Sink {
+    scopes: Vec::new(), popped: Vec::new(), settled: Vec::new(), last_scope: 0, uncaptured: Vec::new(), suppress: 0, logged: 0, seen: Vec::new(),
+});
 static HAS_UNCAPTURED: AtomicBool = AtomicBool::new(false);
 static SCOPE_DEPTH: AtomicU32 = AtomicU32::new(0);
 
@@ -242,12 +268,16 @@ fn with_causes(e: &(dyn std::error::Error + 'static)) -> String {
     out
 }
 
-pub(crate) fn sink_wgpu(e: wgpu::Error) {
-    let (kind, msg) = match e {
+pub(crate) fn describe(e: wgpu::Error) -> (ErrKind, String) {
+    match e {
         wgpu::Error::OutOfMemory { source } => (ErrKind::OutOfMemory, with_causes(&*source)),
         wgpu::Error::Validation { description, .. } => (ErrKind::Validation, description),
         wgpu::Error::Internal { description, .. } => (ErrKind::Internal, description),
-    };
+    }
+}
+
+pub(crate) fn sink_wgpu(e: wgpu::Error) {
+    let (kind, msg) = describe(e);
     report(kind, msg);
 }
 
@@ -278,12 +308,14 @@ pub fn report(kind: ErrKind, msg: String) {
     if s.suppress > 0 {
         return;
     }
-    if let Some(scope) = s.scopes.iter_mut().rev().find(|(f, _)| *f == kind && !LOCAL_UNSCOPED.get()) {
-        if scope.1.is_none() {
-            scope.1 = Some((kind, msg));
-        }
+    if let Some(scope) = s.scopes.iter_mut().rev().find(|scope| scope.filter == kind && !LOCAL_UNSCOPED.get()) {
+        scope.error.get_or_insert((kind, msg));
         return;
     }
+    uncaptured(&mut s, kind, msg);
+}
+
+fn uncaptured(s: &mut Sink, kind: ErrKind, msg: String) {
     if kind == ErrKind::OutOfMemory {
         let mut o = OUT_OF_MEMORY.lock().unwrap_or_else(|e| e.into_inner());
         o.0 += 1;
@@ -328,16 +360,60 @@ pub(crate) fn has_scope() -> bool {
 
 pub fn push_scope(filter: ErrKind) {
     let mut s = sink();
-    s.scopes.push((filter, None));
+    s.last_scope += 1;
+    let id = s.last_scope;
+    s.scopes.push(Scope { id, filter, error: None, open: 0 });
     SCOPE_DEPTH.store(s.scopes.len() as u32, Ordering::Relaxed);
 }
 
 /// `Err` when the stack is empty (an OperationError for the page).
-pub fn pop_scope() -> Result<Option<(ErrKind, String)>, ()> {
+pub fn pop_scope() -> Result<Popped, ()> {
     let mut s = sink();
-    let popped = s.scopes.pop().map(|(_, e)| e).ok_or(());
+    let scope = s.scopes.pop().ok_or(())?;
     SCOPE_DEPTH.store(s.scopes.len() as u32, Ordering::Relaxed);
-    popped
+    if scope.open == 0 {
+        return Ok(Popped::Now(scope.error));
+    }
+    let token = crate::token();
+    s.popped.push((scope, token));
+    Ok(Popped::Later(token))
+}
+
+/// How much of what was created in the innermost scope may still fail.
+pub(crate) fn open_in_scope() -> u32 {
+    sink().scopes.last().map_or(0, |scope| scope.open)
+}
+
+/// Something is created now, and what is wrong with it is known later ([`settle`]). A scope that the page pops until then
+/// has no outcome yet.
+pub(crate) fn late() -> Late {
+    let mut s = sink();
+    Late([ErrKind::Validation, ErrKind::OutOfMemory].map(|kind| {
+        let scope = s.scopes.iter_mut().rev().find(|scope| scope.filter == kind);
+        (kind, scope.map(|scope| { scope.open += 1; scope.id }))
+    }))
+}
+
+pub(crate) fn settle(late: Late, mut error: Option<(ErrKind, String)>) {
+    let mut s = sink();
+    let s = &mut *s;
+    for (kind, id) in late.0 {
+        let Some(id) = id else { continue };
+        let Some(scope) = s.scopes.iter_mut().chain(s.popped.iter_mut().map(|(scope, _)| scope)).find(|scope| scope.id == id) else { continue };
+        scope.open -= 1;
+        if let Some(error) = error.take_if(|(k, _)| *k == kind) {
+            scope.error.get_or_insert(error);
+        }
+    }
+    s.settled.extend(s.popped.extract_if(.., |(scope, _)| scope.open == 0).map(|(scope, token)| (token, scope.error)));
+    // Nobody watched for it then. A scope that is open by now has nothing to do with it.
+    if let Some((kind, msg)) = error {
+        uncaptured(s, kind, msg);
+    }
+}
+
+pub(crate) fn take_settled() -> Vec<(f64, Option<(ErrKind, String)>)> {
+    std::mem::take(&mut sink().settled)
 }
 
 pub fn take_uncaptured() -> Vec<(ErrKind, String)> {
@@ -382,11 +458,22 @@ pub fn capture<R>(f: impl FnOnce() -> R) -> (R, Option<String>) {
 pub fn reset_errors() {
     let mut s = sink();
     s.scopes.clear();
+    s.popped.clear();
+    s.settled.clear();
     s.uncaptured.clear();
     s.logged = 0;
     s.seen.clear();
     SCOPE_DEPTH.store(0, Ordering::Relaxed);
     HAS_UNCAPTURED.store(false, Ordering::Relaxed);
+}
+
+/// The errors of the page are those of the process, for one test at a time.
+#[cfg(test)]
+pub(crate) fn alone() -> std::sync::MutexGuard<'static, ()> {
+    static ALONE: Mutex<()> = Mutex::new(());
+    let guard = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    reset_errors();
+    guard
 }
 
 #[cfg(test)]
@@ -416,13 +503,13 @@ mod tests {
 
     #[test]
     fn scopes_capture_by_filter() {
-        reset_errors();
+        let _alone = alone();
         push_scope(ErrKind::Validation);
         push_scope(ErrKind::OutOfMemory);
         report(ErrKind::Validation, "a".into());
         report(ErrKind::Validation, "b".into());
-        assert_eq!(pop_scope(), Ok(None), "the OOM scope saw nothing");
-        assert_eq!(pop_scope(), Ok(Some((ErrKind::Validation, "a".into()))), "first error wins");
+        assert_eq!(pop_scope(), Ok(Popped::Now(None)), "the OOM scope saw nothing");
+        assert_eq!(pop_scope(), Ok(Popped::Now(Some((ErrKind::Validation, "a".into())))), "first error wins");
         assert_eq!(pop_scope(), Err(()), "empty stack");
         report(ErrKind::Internal, "c".into());
         assert!(has_uncaptured());
@@ -432,5 +519,32 @@ mod tests {
         let ((), e) = capture(|| validation("e"));
         assert_eq!(e.as_deref(), Some("e"));
         assert!(!has_uncaptured());
+    }
+
+    #[test]
+    fn a_popped_scope_waits_for_what_was_created_in_it() {
+        let _alone = alone();
+        let bad = |message: &str| Some((ErrKind::Validation, message.to_string()));
+        let outside = late();
+        push_scope(ErrKind::OutOfMemory);
+        push_scope(ErrKind::Validation);
+        let (first, second) = (late(), late());
+        assert_eq!(open_in_scope(), 2);
+        let Ok(Popped::Later(token)) = pop_scope() else { panic!("nothing is open") };
+        // The next one has nothing to do with it.
+        push_scope(ErrKind::Validation);
+        settle(first, bad("a"));
+        assert_eq!(take_settled(), vec![], "one is still open");
+        settle(second, bad("b"));
+        assert_eq!(take_settled(), vec![(token, bad("a"))]);
+        settle(outside, bad("c"));
+        assert_eq!(take_uncaptured(), vec![(ErrKind::Validation, "c".into())]);
+        assert_eq!(pop_scope(), Ok(Popped::Now(None)));
+        assert_eq!(pop_scope(), Ok(Popped::Now(None)), "what was open in it is done");
+        // An error of a kind that nobody watches.
+        push_scope(ErrKind::Validation);
+        settle(late(), Some((ErrKind::OutOfMemory, "d".into())));
+        assert_eq!(pop_scope(), Ok(Popped::Now(None)));
+        assert_eq!(take_uncaptured(), vec![(ErrKind::OutOfMemory, "d".into())]);
     }
 }

@@ -883,12 +883,14 @@ fn map_async(c: Ctx, a: &[Value]) -> NativeResult {
 /// poll() → [token, status, token, status, …] (status 0 ok, 1 failed) or null. Settles the
 /// map state of buffers whose mapAsync completed. A pipeline status is a
 /// tuple [pipeline id, error | null, reason] consumed only by new adapters.
+/// That of an error scope is null or [kind, message], as from popErrorScope.
 fn poll(c: Ctx, _a: &[Value]) -> NativeResult {
     let g = gpu()?;
     let _ = g.device.poll(wgpu::PollType::Poll);
     let events = completions::take();
     let mut out = Vec::with_capacity(events.len() * 2);
     with(|st| {
+        st.settle_pipelines();
         if let Some(compiler) = &st.compiler {
             for done in compiler.take() {
                 if done.shader {
@@ -921,6 +923,10 @@ fn poll(c: Ctx, _a: &[Value]) -> NativeResult {
             }
         }
     });
+    for (token, error) in gpu::take_settled() {
+        out.push(args::num_val(c, token));
+        out.push(scope_error(c, error));
+    }
     for (t, s, _) in events {
         out.push(args::num_val(c, t));
         out.push(args::int_val(c, s as i32));
@@ -1517,40 +1523,28 @@ fn create_bind_group(c: Ctx, a: &[Value]) -> NativeResult {
     }
 }
 
-/// A pipeline the driver could not build is an internal error (wgpu-hal reports the Adreno 740's VK_ERROR_UNKNOWN as
-/// a linkage failure). three.js watches only validation scopes around createRenderPipeline and keeps drawing with a
-/// pipeline it did not see fail, which fails every later command buffer: report it as a validation error, so three.js
-/// marks the pipeline failed and skips that material's draws.
-fn driver_failure_as_validation<T>(device: &wgpu::Device, f: impl FnOnce() -> T) -> T {
-    let scope = device.push_error_scope(wgpu::ErrorFilter::Internal);
-    let r = f();
-    if let Some(e) = pollster::block_on(scope.pop()) {
-        gpu::validation(e.to_string());
-    }
-    r
-}
-
+/// The page has its pipeline at once, and hears of what is wrong with it through the error scopes that are open now.
 fn render_pipeline(c: Ctx, a: &[Value]) -> Result<Result<u32, String>, String> {
     let g = gpu()?;
-    let begin = Instant::now();
     let spec = desc::render_pipeline(&json(c, a, 0)?)?;
     Ok(with(|st| -> Result<u32, String> {
-        let p = driver_failure_as_validation(&g.device, || spec.create_cached(&g.device, &st.slab, st.pipeline_cache.as_ref().or_else(|| g.cache())))?;
-        st.stats.pipelines += 1;
-        st.stats.pipeline_ns += begin.elapsed().as_nanos() as u64;
-        Ok(st.slab.insert(Res::RenderPipeline(crate::res::RenderRes { pipeline: p, label: spec.label.as_deref().map(Into::into) })))
+        let inputs = spec.resolve(&st.slab)?;
+        let label = spec.label.as_deref().map(Into::into);
+        let cache = st.pipeline_cache.as_ref().or_else(|| g.cache()).cloned();
+        let pipeline = st.compiler(&g).later(move |device| spec.build(device, &inputs, cache.as_ref()));
+        Ok(st.slab.insert(Res::RenderPipeline(crate::res::RenderRes { pipeline, label })))
     }))
 }
 
 fn compute_pipeline(c: Ctx, a: &[Value]) -> Result<Result<u32, String>, String> {
     let g = gpu()?;
-    let begin = Instant::now();
     let spec = desc::compute_pipeline(&json(c, a, 0)?)?;
     Ok(with(|st| -> Result<u32, String> {
-        let p = driver_failure_as_validation(&g.device, || spec.create_cached(&g.device, &st.slab, st.pipeline_cache.as_ref().or_else(|| g.cache())))?;
-        st.stats.pipelines += 1;
-        st.stats.pipeline_ns += begin.elapsed().as_nanos() as u64;
-        Ok(st.slab.insert(Res::ComputePipeline(crate::res::ComputeRes { pipeline: p, label: spec.label })))
+        let inputs = spec.resolve(&st.slab)?;
+        let label = spec.label.clone();
+        let cache = st.pipeline_cache.as_ref().or_else(|| g.cache()).cloned();
+        let pipeline = st.compiler(&g).later(move |device| spec.build(device, &inputs, cache.as_ref()));
+        Ok(st.slab.insert(Res::ComputePipeline(crate::res::ComputeRes { pipeline, label })))
     }))
 }
 
@@ -1587,16 +1581,10 @@ fn queue_shader_module(c: Ctx, a: &[Value]) -> NativeResult {
 }
 
 fn queue_compile(c: Ctx, spec: crate::pipelines::Spec) -> NativeResult {
-    use crate::pipelines::Compiler;
     let g = gpu()?;
     let tok = token();
     with(|st| {
-        if st.compiler.is_none() {
-            match Compiler::new(g.device.clone()) {
-                Ok(worker) => st.compiler = Some(worker),
-                Err(error) => return Ok(c.array(&[id_val(c, 0), c.str(&error.to_string()), c.str("internal")])),
-            }
-        }
+        st.compiler(&g);
         let cache = st.pipeline_cache.as_ref().or_else(|| g.cache());
         match st.compiler.as_ref().unwrap().enqueue(tok, spec, &st.slab, cache) {
             Ok(()) => Ok(args::num_val(c, tok)),
@@ -1609,8 +1597,8 @@ fn get_bind_group_layout(c: Ctx, a: &[Value]) -> NativeResult {
     let (id, index) = (u(c, a, 0), u(c, a, 1));
     let r = with(|st| -> Result<u32, String> {
         let l = match st.slab.get(id) {
-            Some(Res::RenderPipeline(p)) => p.pipeline.get_bind_group_layout(index),
-            Some(Res::ComputePipeline(p)) => p.pipeline.get_bind_group_layout(index),
+            Some(Res::RenderPipeline(p)) => p.pipeline.get()?.get_bind_group_layout(index),
+            Some(Res::ComputePipeline(p)) => p.pipeline.get()?.get_bind_group_layout(index),
             _ => return Err(format!("invalid pipeline id {id}")),
         };
         Ok(st.slab.insert(Res::BindGroupLayout(l)))
@@ -1860,6 +1848,7 @@ fn submit_one_core(id: u32) -> u32 {
         if let (Some(t0), Some(b)) = (t0, &mut st.stats.bridge) {
             b.submit_work_ns += t0.elapsed().as_nanos() as u64;
         }
+        st.settle_pipelines();
     });
     gpu::has_uncaptured() as u32
 }
@@ -1954,6 +1943,7 @@ fn submit(c: Ctx, a: &[Value]) -> NativeResult {
         if let (Some(read), Some(b)) = (read, &mut st.stats.bridge) {
             b.submit_work_ns += t0.elapsed().as_nanos() as u64 - read;
         }
+        st.settle_pipelines();
     });
     Ok(args::int_val(c, gpu::has_uncaptured() as i32))
 }
@@ -2166,12 +2156,27 @@ fn push_error_scope(c: Ctx, a: &[Value]) -> NativeResult {
     Ok(args::undef(c))
 }
 
-/// → null | [kind, message]; throws when the stack is empty.
-fn pop_error_scope(c: Ctx, _a: &[Value]) -> NativeResult {
+/// popErrorScope(wait) → null | [kind, message]; throws when the stack is empty. While pipelines of this scope are still
+/// compiling, it is a token for [`poll`], or with `wait` it takes until they are done.
+fn pop_error_scope(c: Ctx, a: &[Value]) -> NativeResult {
+    with(|st| {
+        st.settle_pipelines();
+        while u(c, a, 0) == 1 && gpu::open_in_scope() > 0 {
+            let Some(compiler) = &st.compiler else { break };
+            compiler.settle(&mut st.stats, true);
+        }
+    });
     match gpu::pop_scope() {
         Err(()) => Err("OperationError: the error scope stack is empty".into()),
-        Ok(None) => Ok(args::null(c)),
-        Ok(Some((k, m))) => Ok(c.array(&[args::int_val(c, k as i32), c.str(&m)])),
+        Ok(gpu::Popped::Now(error)) => Ok(scope_error(c, error)),
+        Ok(gpu::Popped::Later(token)) => Ok(args::num_val(c, token)),
+    }
+}
+
+fn scope_error(c: Ctx, error: Option<(ErrKind, String)>) -> Value {
+    match error {
+        None => args::null(c),
+        Some((k, m)) => c.array(&[args::int_val(c, k as i32), c.str(&m)]),
     }
 }
 

@@ -199,7 +199,7 @@ pub fn after(c: Ctx, m: Measured, s: &webgpu::Stats) -> Result<(), String> {
         }
         // The page waits for a picture to draw into, and for the worker that is still busy with the frame before.
         let join = Duration::from_nanos(w.waited);
-        let native = Duration::from_nanos((s.finish_ns + s.submit_ns + s.write_ns + s.pipeline_ns).saturating_sub(s.replay_wait_ns));
+        let native = Duration::from_nanos((s.finish_ns + s.submit_ns + s.write_ns).saturating_sub(s.replay_wait_ns));
         let wait = m.wait + join;
         let cpu = m.total.saturating_sub(wait);
         f.set(Metric::Cpu, ms(cpu)).set(Metric::Wait, ms(wait));
