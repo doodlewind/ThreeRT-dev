@@ -22,7 +22,7 @@ For HTML controls on macOS and Windows, build [Knot studio](../webgpu/sample/dom
 
 The ThreeRT app on a handheld is a player: it subscribes to catalogs and opens the games they list. `threert` packages
 **one** game as its own app instead. The app has the game's name, icon, id and version, and it opens straight into
-the game with no library, catalog or network. The game is ordinary three.js r188 code (WebGPU renderer, TSL) bundled
+the game with no library and no catalog. The game is ordinary three.js r188 code (WebGPU renderer, TSL) bundled
 into one script. ThreeRT's native renderer and UI layer run it on Vulkan (Android) or Metal (iOS).
 
 ```sh
@@ -200,7 +200,7 @@ The game runs in a JavaScriptCore realm, not a browser. It has:
 - The HUD hooks from `ThreeRT.extensions.get("pocket").hooks`: `panel`, `label`, `button` and `onInput`, on a 960 × 540
   logical screen ([android/examples/README.md](../android/examples/README.md)). A button bound to `"a"` is pressed by a
   tap or by the controller's A.
-- `fetch` for the game's own files, `ImageBitmapLoader` / `createImageBitmap`, `localStorage`, `requestAnimationFrame`,
+- `fetch` for the game's own files, and on Android `fetch` and `WebSocket` to any address ([below](#network)), `ImageBitmapLoader` / `createImageBitmap`, `localStorage`, `requestAnimationFrame`,
   timers, `TextDecoder` and `console`.
 - `navigator.languages`: the user's, as the system has them. `crypto`: random values, `randomUUID()` and
   `subtle.digest()`; the other methods of `subtle` reject with `NotSupportedError`.
@@ -215,8 +215,19 @@ has what [docs/PROJECTS.md](../docs/PROJECTS.md) lists for a project: the browse
 and no HUD hooks.
 
 Other games have no DOM: `document.createElement("canvas")` makes an offscreen 2D canvas (useful for `CanvasTexture`), and
-nothing else exists: no `<img>` (so no `TextureLoader`), CSS or HTML overlay. They cannot reach the network: `fetch`
-reads only files inside the app. The script may be up to 16 MiB; put larger data in the asset folder.
+nothing else exists: no `<img>` (so no `TextureLoader`), CSS or HTML overlay. The script may be up to 16 MiB; put larger
+data in the asset folder.
+
+### Network
+
+An Android game has `fetch` and `WebSocket` as in a browser, to any address, with nothing to declare. Its own address,
+`https://app.threert.local`, is what servers see as the `Origin`. Requests to that address read the files inside the app;
+all others go to the network. Certificates are judged by Android, as for any app. Plain `http://` and `ws://` work too,
+which a game on the local network may need. A proxy set in Android is not used. While the game is in the background Android
+may stop it, and with it its sockets: when it comes back they are checked, and one whose server has gone gets its `close`.
+
+An iOS game reads only its own files. `ThreeRT.capabilities.network` ([docs/CAPABILITIES.md](../docs/CAPABILITIES.md))
+says which of the two a game runs on.
 
 The template game shows each of these. The skill in
 [.claude/skills/threert-game-shell](../.claude/skills/threert-game-shell/SKILL.md) walks through porting an existing

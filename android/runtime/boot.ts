@@ -11,6 +11,7 @@ import { resizeViewport } from './scaler.ts';
 import { installReport } from './report.ts';
 import { installRumble } from './rumble.ts';
 import { installHost } from './host.ts';
+import { installFiles } from './files.ts';
 import { installStats } from './stats.ts';
 const g=globalThis as any;
 const post=(msg:unknown)=>g.__androidPost(JSON.stringify(msg));
@@ -21,16 +22,14 @@ const profileBridge=installProfileBridge(g,post,statistics?.declare);
 if(statistics)Object.defineProperty(g.ThreeRT,'stats',{value:statistics.api,configurable:true,enumerable:true});
 if (g.__native.sys.readDatabase) g.indexedDB=pageRecords(g.__native.sys);
 const net=g.__native.net;
-if(net){
-  net.fetch=(id:number,method:string,url:string)=>post({type:'fetch',id,method,url});
-  net.fetchAbort=(id:number)=>post({type:'abort',id});
-  net.wsOpen=(id:number)=>queueMicrotask(()=>net.dispatch(13,id,1006,'Use the official room service',false));
-}
+if(net)installFiles(net,post);
 let suspended=false;
 g.__androidEvent=(event:any,data:ArrayBuffer|null)=>{
   if(event.type==='resume'){
     if(suspended){
       suspended=false;
+      // A server may have given up on a phone that slept.
+      net?.probeSockets();
       fire(window,new Event('focus'));
     }
     return;

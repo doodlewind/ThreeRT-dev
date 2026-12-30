@@ -34,6 +34,8 @@ const WS_CLOSE: f64 = 13.0;
 
 /// Requests at once to one server, as in every browser; the others wait for their turn.
 const PER_SERVER: usize = 6;
+/// As much as Android gives its own threads: there the system checks a server's certificate on them, in Java.
+const STACK: usize = 1 << 20;
 
 thread_local! {
     static FETCHES: RefCell<HashMap<u32, Arc<conn::Cancel>>> = RefCell::new(HashMap::new());
@@ -104,7 +106,7 @@ fn enqueue(server: String, job: Job) -> std::io::Result<()> {
         line.waiting.push_back(job);
         return Ok(());
     }
-    std::thread::Builder::new().name("net-fetch".into()).stack_size(512 * 1024).spawn(move || {
+    std::thread::Builder::new().name("net-fetch".into()).stack_size(STACK).spawn(move || {
         let mut job = Some(job);
         while let Some(run) = job.take() {
             run();

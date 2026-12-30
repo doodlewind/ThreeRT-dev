@@ -14,6 +14,8 @@ crate-type = ["cdylib"]
 [features]
 # Development-only native stack sampling for stalled operations.
 stall-stack = []
+# The page reaches the network by itself: a game as its own app (android/build.ts --app). The library's pages do not.
+network = ["net/transport"]
 # The page is compiled ahead of time (tools/tsn/build.ts), for iPhones.
 tsn = ["jsc/tsn", "webgpu/tsn"]
 

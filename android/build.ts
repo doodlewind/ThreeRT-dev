@@ -60,6 +60,7 @@ if (distribution && (app || preview)) throw Error('--distribution builds the lib
 const roster = app ? undefined : readSources();
 const requirements = roster?.catalog.games.flatMap(game => game.rendererRequirements ? [game.rendererRequirements] : []) ?? [];
 const env = {...process.env, JAVA_HOME:jdk, PATH:bin+':'+process.env.PATH,
+  CC_aarch64_linux_android:join(pre,'bin/aarch64-linux-android29-clang'),
   CXX_aarch64_linux_android:join(pre,'bin/aarch64-linux-android29-clang++'),
   AR_aarch64_linux_android:join(pre,'bin/llvm-ar'),
   THREERT_JSC_LIB_DIR:jsc, CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER:join(pre,'bin/aarch64-linux-android29-clang'),
@@ -159,7 +160,9 @@ if (flags.has('--js-only')) process.exit(0);
 if (!app || packaged) exec(process.execPath,join(root,'../tools/check-package-compat.ts'),join(assets,'three-hybrid.js'));
 if (!flags.has('--reuse-native')) {
   // From inside the repository: a game's build folder is outside it, where rustup would not find rust-toolchain.toml.
-  execFileSync('cargo',['build','--locked','--profile',profile,'--manifest-path',join(root,'native/Cargo.toml'),'--target','aarch64-linux-android'],
+  // A game's own app reaches the network by itself. The library answers its pages' requests in its shell.
+  execFileSync('cargo',['build','--locked','--profile',profile,'--manifest-path',join(root,'native/Cargo.toml'),'--target','aarch64-linux-android',
+    ...(app?['--features','network']:[])],
     {cwd:join(root,'native'),env,stdio:'inherit'});
 }
 const libs=fresh('lib/arm64-v8a');

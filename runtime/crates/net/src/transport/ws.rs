@@ -129,7 +129,7 @@ pub fn open(p: Params, notify: impl Fn() + Send + 'static) -> io::Result<Arc<Sha
     });
     let mut io = Io { shared: shared.clone(), notify: Box::new(notify), pending: Vec::new() };
     let open = super::Open::new();
-    std::thread::Builder::new().name("net-websocket".into()).stack_size(256 * 1024).spawn(move || {
+    std::thread::Builder::new().name("net-websocket".into()).stack_size(super::STACK).spawn(move || {
         io.run(p);
         drop(open);
     })?;

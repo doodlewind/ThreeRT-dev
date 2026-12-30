@@ -6,11 +6,11 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-# Connections of the crate's own, for a host whose pages reach the network by themselves. (The Android, iOS and Windows
-# clients have shells that do: theirs decide what a page may reach.)
+# Connections of the crate's own, for a host whose pages reach the network by themselves: the desktop, and a game that is
+# an Android app of its own. (The library's clients answer requests in their shells, which decide what a page may reach.)
 transport = [
-    "dep:brotli-decompressor", "dep:flate2", "dep:httparse", "dep:libc", "dep:polling", "dep:rustls", "dep:rustls-platform-verifier", "dep:socket2",
-    "dep:tungstenite", "dep:windows-sys",
+    "dep:brotli-decompressor", "dep:flate2", "dep:httparse", "dep:libc", "dep:polling", "dep:rustls", "dep:rustls-platform-verifier",
+    "dep:socket2", "dep:tungstenite", "dep:windows-sys",
 ]
 
 [dependencies]
@@ -29,8 +29,10 @@ objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
 
-[target.'cfg(not(any(target_os = "macos", target_os = "android")))'.dependencies]
+[target.'cfg(not(target_os = "macos"))'.dependencies]
 flate2 = { version = "1", optional = true }
+
+[target.'cfg(not(any(target_os = "macos", target_os = "android")))'.dependencies]
 brotli-decompressor = { version = "6", optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]

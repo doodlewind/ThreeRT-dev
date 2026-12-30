@@ -12,6 +12,8 @@ use ndk::native_window::NativeWindow;
 use std::{
     cell::RefCell,
     ffi::{CString, c_char},
+    io::{BufRead, BufReader},
+    os::fd::AsRawFd,
     sync::{Mutex, Once},
     thread::ThreadId,
     time::Instant,
@@ -51,10 +53,30 @@ fn log_to_android() {
     }
 }
 
+/// The runtime's crates write why something failed to the error output, which Android throws away.
+fn errors_to_android() {
+    let Ok((read, write)) = std::io::pipe() else {
+        return;
+    };
+    let _ = std::thread::Builder::new()
+        .name("ThreeRT-errors".into())
+        .spawn(move || {
+            // SAFETY: both are open, and the error output becomes a second name of the pipe's end.
+            if unsafe { libc::dup2(write.as_raw_fd(), libc::STDERR_FILENO) } < 0 {
+                return;
+            }
+            drop(write);
+            for line in BufReader::new(read).split(b'\n').map_while(Result::ok) {
+                log::warn!("{}", String::from_utf8_lossy(&line));
+            }
+        });
+}
+
 fn init(env: &Env, class: &JClass) {
     static INIT: Once = Once::new();
     INIT.call_once(|| {
         log_to_android();
+        errors_to_android();
         log::info!("JSC locked group teardown enabled, worker interrupts enabled");
         std::panic::set_hook(Box::new(|panic| log::error!("native panic: {panic}")));
         webgpu::gpu::set_error_log(|kind, message| log::error!("WebGPU {kind:?}: {message}"));
@@ -482,6 +504,7 @@ fn invoke<'j>(
 pub extern "system" fn Java_dev_threert_play_NativeHost_start<'j>(
     env: EnvUnowned<'j>,
     class: JClass<'j>,
+    app: JObject<'j>,
     surface: JObject<'j>,
     w: i32,
     h: i32,
@@ -494,6 +517,10 @@ pub extern "system" fn Java_dev_threert_play_NativeHost_start<'j>(
 ) -> JString<'j> {
     invoke(env, class, |env, class| {
         init(env, class);
+        #[cfg(feature = "network")]
+        net::init_trust(env, app).map_err(|e| e.to_string())?;
+        #[cfg(not(feature = "network"))]
+        let _ = app;
         drop(PAGE.take());
         crate::memory::reset();
         take_messages();

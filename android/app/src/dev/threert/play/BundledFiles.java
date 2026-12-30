@@ -9,7 +9,7 @@ import org.json.JSONObject;
 import static dev.threert.play.Support.*;
 
 /** Serves a packaged game's fetches from the APK, or from the CLI's dev server
- * in a development build. Nothing outside the game's folder is reachable. */
+ * in a development build. What goes to other addresses does not come here (android/runtime/files.ts). */
 final class BundledFiles {
     private final AssetManager assets;
     private final String dev;

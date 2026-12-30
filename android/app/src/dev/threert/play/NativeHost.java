@@ -27,7 +27,7 @@ final class NativeHost {
         if (run != null) run.run();
     }
 
-    static native String start(Surface surface, int w, int h, float scale, String boot,
+    static native String start(android.content.Context app, Surface surface, int w, int h, float scale, String boot,
                                byte[] runtime, byte[] ui, byte[] pak, byte[] game);
     static native String attach(Surface surface, int w, int h, float scale);
     static native String resize(Surface surface, int w, int h, float scale);

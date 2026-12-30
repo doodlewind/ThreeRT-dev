@@ -169,7 +169,7 @@ final class RuntimeSurface extends SurfaceView implements SurfaceHolder.Callback
                 put(config,"gpuTiming",boot.optBoolean("benchmark")||budget!=null||boot.optBoolean("gpuTiming"));
                 put(config,"renderWorker",boot.optBoolean("renderWorker"));
                 put(config,"gpuPasses",boot.optBoolean("profile")||boot.optBoolean("gpuPasses"));
-                check(NativeHost.start(surface,w,h,scale,config.toString(),asset(activity,"runtime.js"),
+                check(NativeHost.start(activity.getApplicationContext(),surface,w,h,scale,config.toString(),asset(activity,"runtime.js"),
                     library?asset(activity,"ui.js"):null,null,null));
                 started=true;
                 if(boot.optBoolean("gpuClock"))clock=new GpuClock.Client(activity).start();

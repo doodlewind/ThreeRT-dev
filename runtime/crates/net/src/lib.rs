@@ -2,7 +2,8 @@
 //!
 //! With the feature `transport` a page's connections are this crate's own (`transport/`). Without it they are the
 //! host's: the Android, iOS and Windows clients answer requests in their shells, under their own rules, and feed the
-//! results into the same handler, `handler(kind, id, ...)`.
+//! results into the same handler, `handler(kind, id, ...)`. A host may do both: a game that is an Android app of its own
+//! gets its files from the shell and the rest from here (android/runtime/files.ts).
 
 #[cfg_attr(not(feature = "transport"), allow(dead_code))]
 mod clipboard;
@@ -16,6 +17,9 @@ use jsc::{Ctx, Persistent, TypedArrayType, Value};
 
 #[cfg(feature = "transport")]
 pub use transport::finish;
+/// On Android it is Java that says whom to trust. This is the way to it, from before the first connection.
+#[cfg(all(feature = "transport", target_os = "android"))]
+pub use rustls_platform_verifier::android::init_with_env as init_trust;
 
 #[cfg(target_os = "android")]
 /// Decodes a Brotli stream from `input` into `output`, at most `max_bytes` decoded bytes; returns how many. For files

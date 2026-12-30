@@ -5,7 +5,9 @@ import {dirname, join} from 'node:path';
 
 const cwd = import.meta.dirname;
 const {packages} = JSON.parse(execFileSync('cargo', [
-  'metadata','--locked','--offline','--format-version','1','--filter-platform','aarch64-linux-android'
+  'metadata','--locked','--offline','--format-version','1','--filter-platform','aarch64-linux-android',
+  // What only the app of one game has is listed too.
+  '--features','network'
 ], {cwd,encoding:'utf8',maxBuffer:32*1024*1024}));
 const dirOf = pkg => dirname(pkg.manifest_path);
 const read = (...path) => readFileSync(join(...path),'utf8').replace(/\r\n?/g,'\n').replace(/[ \t]+$/gm,'').trim();

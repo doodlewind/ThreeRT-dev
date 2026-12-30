@@ -17,7 +17,7 @@ import static dev.threert.play.Support.*;
  * side reads (NativeHost.eventFile), never as a Java array. Anything else on the origin is fetched as is.
  *
  * A packaged game (`threert build android`, renderer "hybrid") brings its package in the APK instead, under
- * assets/app/ and uncompressed, and has no other origin.
+ * assets/app/ and uncompressed. What it asks of other origins does not come here (android/runtime/files.ts).
  */
 final class PackageFiles {
     /** Bodies up to this size travel as arrays (the game menu reads scripts for their keys); larger ones as paths. */
