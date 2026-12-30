@@ -25,6 +25,12 @@ compile_error!("threert-jsc requires the `jsc`, `v8` or `tsn` feature");
 #[cfg(all(feature = "v8", feature = "tsn"))]
 compile_error!("threert-jsc has one engine: `v8` or `tsn`");
 
+// (A page that was compiled before runs no other scripts, so it has no workers.)
+#[cfg(not(feature = "tsn"))]
+mod thread;
+#[cfg(not(feature = "tsn"))]
+pub use thread::{Rest, Stop, Waker, Watch};
+
 /// An ArrayBuffer that takes `bytes` over (freed by the engine's collector): no copy.
 #[cfg(all(feature = "jsc", not(any(feature = "v8", feature = "tsn"))))]
 pub fn array_buffer(c: Ctx, bytes: Vec<u8>) -> Value {
@@ -43,6 +49,27 @@ pub fn array_buffer(c: Ctx, bytes: Vec<u8>) -> Value {
         return c.undefined();
     }
     Value(o)
+}
+
+/// Runs a script. If it throws, this gives the value, for which `Ctx::eval` gives a text.
+#[cfg(all(feature = "jsc", not(any(feature = "v8", feature = "tsn"))))]
+pub fn run(c: Ctx, script: &str, url: &str) -> Result<Value, Value> {
+    // (Text may have zeros in it.)
+    let [script, url] = [script, url].map(|text| {
+        let text = text.encode_utf16().collect::<Vec<_>>();
+        unsafe { JSStringCreateWithCharacters(text.as_ptr(), text.len()) }
+    });
+    let mut thrown = std::ptr::null();
+    let value = unsafe { JSEvaluateScript(c.0, script, std::ptr::null_mut(), url, 1, &mut thrown) };
+    for text in [script, url] {
+        unsafe { JSStringRelease(text) };
+    }
+    if thrown.is_null() { Ok(Value(value)) } else { Err(Value(thrown)) }
+}
+
+#[cfg(feature = "v8")]
+pub fn run(c: Ctx, script: &str, url: &str) -> Result<Value, Value> {
+    c.run(script, url)
 }
 
 #[cfg(any(feature = "v8", feature = "tsn"))]

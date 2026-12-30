@@ -63,7 +63,8 @@ path/                          threert-path          JavaScriptCore host bridgin
                                path/js/              JS path-tracer runtime entrypoint (`__engine`, `blob:`/`fetch`)
                                path/sample/          threert-path-sample (vanilla three.js r188 + `GLTFLoader` studio)
 runtime/                       runtime/crates/*      threert-jsc, threert-rt, threert-canvas2d-core,
-                                                     threert-canvas2d, threert-net, threert-pocket-host
+                                                     threert-canvas2d, threert-net, threert-worker,
+                                                     threert-pocket-host
                                runtime/js/           web-platform globals (events, timers, window,
                                                      Canvas 2D, net, Web Audio; never imports webgpu/, renderer/, or path/)
 webgpu/                        threert-webgpu        WebGPU (`navigator.gpu`) over wgpu for JSC,

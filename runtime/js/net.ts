@@ -926,13 +926,21 @@ function onSocketEvent(kind: number, id: number, a: any, b: any, c: any, d: any)
 // ---------------------------------------------------------------- install
 
 const blobs = new Map<string, Blob>();
-let nextBlobId = 1;
+const packaged = (url: URL) => __native.sys.files?.[decodeURIComponent(url.pathname)];
+
+/** The text at an address, at once: for a worker's `importScripts`. Null for one that is not here. */
+export function loadNow(url: URL): string | null {
+  if (url.protocol === "data:") return decodeUtf8(dataUrlResponse(url)._src as Uint8Array);
+  const file = url.origin === location.origin ? packaged(url) : undefined;
+  const bytes = blobs.get(url.href)?.[BYTES] ?? (file && __native.sys.readAsset!(file[0]));
+  return bytes ? decodeUtf8(bytes) : null;
+}
 
 /** What a packaged page finds at its own address: the files that came with it, and the blobs it gave an address. */
 async function packagedResponse(req: Request, url: URL): Promise<Response> {
   if (req.method !== "GET" && req.method !== "HEAD") return new Response(null, { status: 405 });
   const sys = __native.sys;
-  const local = sys.files?.[decodeURIComponent(url.pathname)];
+  const local = packaged(url);
   const blob = blobs.get(url.href);
   if (!blob && !local) return new Response(null, { status: 404 });
   /** `bytes` belong to the answer from here on: a page may read a gigabyte a minute, and is not to wait for a copy of it. */
@@ -970,7 +978,8 @@ function installPackage() {
   navigator.userAgent = "ThreeRT/0.1 (JavaScriptCore; WebGPU)";
   URL.createObjectURL = (value: unknown) => {
     if (!(value instanceof Blob)) throw new TypeError("Expected a Blob");
-    const url = location.origin + "/__threert_blob/" + nextBlobId++;
+    // (A worker's is not to be taken for one of its page: each is known where it was made.)
+    const url = location.origin + "/__threert_blob/" + crypto.randomUUID();
     blobs.set(url, value);
     return url;
   };

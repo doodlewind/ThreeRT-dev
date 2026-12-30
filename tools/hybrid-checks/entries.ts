@@ -177,3 +177,11 @@ check("project", async () => {
     upscaler: "off", renderWidth: 641, renderHeight: 401 });
   compare("nativeModel", "model");
 });
+check("workers", async () => {
+  const log = await run(["--script", await entry("workers"), "--frames", "8", "--shot", file("workers")], true);
+  assert.match(log, /decoded 4096 triangles, 7 levels/);
+  assert.partialDeepStrictEqual(readings(log).at(-1), { active: true, instances: 2, sampledTextures: 1, fallbackMaterials: 0 });
+  // The worker has turned the rings by three quarters of a circle: one is above the other. Each is red above and blue below.
+  const shot = picture("workers"), redness = (y: number) => shot.data[(y * shot.width + 320) * 4] / shot.data[(y * shot.width + 320) * 4 + 2];
+  assert.deepEqual([40, 170, 225, 360].map(y => redness(y) > 2 ? "red" : redness(y) < 0.5 ? "blue" : redness(y)), ["red", "blue", "red", "blue"]);
+});

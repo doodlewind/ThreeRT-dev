@@ -1,5 +1,6 @@
 // Messages: a page to itself (`postMessage`), the two ports of a channel, and all channels of a name. What is sent is a
-// copy made at once (clone.ts), and each message arrives in a turn of its own.
+// copy made at once (clone.ts), and each message arrives in a turn of its own. A port can go to another thread, and a
+// channel's name is known in all of them (line.ts).
 import { copy, deserialize, HELD, serialize } from "./clone.ts";
 import { defineHandlers, DOMExceptionImpl as DOMException, EventTarget, MessageEvent } from "./events.ts";
 import { fire } from "./fire.ts";
@@ -8,30 +9,33 @@ import { URL } from "./web.ts";
 
 const g = globalThis as any;
 
-const needsOne = (what: string, there: number) => {
+export const needsOne = (what: string, there: number) => {
   if (!there) throw new TypeError(`Failed to execute '${what}': 1 argument required, but only 0 present.`);
 };
 
-// What the standard takes for options, and for a list (Web IDL: a dictionary, a sequence).
+// What the standard takes for options, and for a list of what is handed over (Web IDL: a dictionary, a `sequence<object>`).
 const isOptions = (v: any): boolean => v === undefined || v === null || typeof v === "object" || typeof v === "function";
-const options = (v: any): any => {
+export const options = (v: any): any => {
   if (!isOptions(v)) throw new TypeError("The provided value is not an object.");
   return v ?? {};
 };
-const list = (v: any): unknown[] => {
+export const list = (v: any): unknown[] => {
   if (v === undefined) return [];
   if (v === null || !isOptions(v) || !v[Symbol.iterator]) throw new TypeError("The provided value cannot be converted to a sequence.");
-  return [...v];
+  const all = [...v];
+  if (all.some(one => Object(one) !== one)) throw new TypeError("Only objects can be transferred.");
+  return all;
 };
 
 /** What arrives of a message, and the ports that were handed over with it. */
-function sent(message: unknown, transfer: unknown[]) {
+export interface Arrived { data: any; ports: MessagePort[] }
+function sent(message: unknown, transfer: unknown[]): Arrived {
   if (!transfer.length) return { data: copy(message), ports: [] };
   const parts = serialize(message, transfer), ports = parts.held.map(end => new MessagePort(end as End));
   return { data: deserialize(parts, ports), ports };
 }
 
-function deliver(to: EventTarget, message: MessageEventInit<unknown> | ReturnType<typeof sent>) {
+export function deliver(to: EventTarget, message: MessageEventInit<unknown> | Arrived) {
   const event = new MessageEvent("message", message);
   // (An event that is made without data has null. One that was sent `undefined` has that.)
   (event as { data: unknown }).data = message.data;
@@ -43,15 +47,33 @@ export function structuredClone<T>(value: T, how?: StructuredSerializeOptions): 
   return sent(value, list(options(how).transfer)).data;
 }
 
-/** One end of a channel. A port that is handed over leaves its end, with what has not been read, to a new one. */
-class End {
-  far: End | null = null;
-  port: MessagePort | null = null;
-  private waiting: ReturnType<typeof sent>[] = [];
+/** One of two places that are joined: what is sent at one arrives at the other. */
+export interface Place {
+  /** The other one, if it is still there. */
+  far: Place | null;
+  /** Takes what is sent at the other one. */
+  accept(message: unknown, transfer: unknown[]): void;
+  arrives(message: Arrived): void;
+}
+export function join(one: Place, two: Place) { one.far = two; two.far = one; }
 
-  arrives(message: ReturnType<typeof sent>) {
+/** One end of a channel. A port that is handed over leaves its end, with what has not been read, to a new one. */
+export class End implements Place {
+  far: Place | null = null;
+  port: MessagePort | null = null;
+  private waiting: Arrived[] = [];
+
+  accept(message: unknown, transfer: unknown[]) { this.arrives(sent(message, transfer)); }
+  arrives(message: Arrived) {
     this.waiting.push(message);
     if (this.port) this.later();
+  }
+  /** Another place stands here from now on, and gets what has not been read. */
+  leave(to: Place) {
+    if (this.far) join(this.far, to);
+    for (const message of this.waiting) to.arrives(message);
+    if (!this.far) to.far = null;
+    this.waiting = [];
   }
   read(port: MessagePort) {
     this.port = port;
@@ -84,9 +106,9 @@ export class MessagePort extends EventTarget {
     needsOne("postMessage' on 'MessagePort", arguments.length);
     const transfer = list(options(how)[Symbol.iterator] ? how : options(how).transfer), far = this[HELD]?.far;
     if (transfer.includes(this)) throw new DOMException("A port cannot be sent through itself.", "DataCloneError");
-    const goes = sent(message, transfer);
     // (With the other end among what it sends, nobody is left to read it.)
-    if (far && !goes.ports.some(port => port[HELD] === far)) far.arrives(goes);
+    if (far && !transfer.some((v: any) => v?.[HELD] === far)) far.accept(message, transfer);
+    else sent(message, transfer);
   }
   start() { const end = this[HELD]; if (end && end.port !== this) end.read(this); }
   close() { this[HELD]?.close(); }
@@ -112,7 +134,19 @@ export class MessageChannel {
   get [Symbol.toStringTag]() { return "MessageChannel"; }
 }
 
+/** The ways to other threads. */
+export const lines = new Set<{ say(to: string, message: unknown): void }>();
 const names = new Map<string, Set<BroadcastChannel>>();
+/** To every channel of a name but the one it comes from, and to every thread but the one that it comes from. */
+export function broadcast(name: string, data: unknown, from: unknown) {
+  const { origin } = g.location;
+  for (const channel of names.get(name) ?? []) {
+    if (channel === from) continue;
+    const own = copy(data);
+    setTimeout(() => { if (names.get(name)?.has(channel)) deliver(channel, { data: own, origin }); }, 0);
+  }
+  for (const line of lines) if (line !== from) line.say("broadcast", [name, data]);
+}
 export class BroadcastChannel extends EventTarget {
   readonly name: string;
   declare onmessage: ((e: MessageEvent) => void) | null;
@@ -128,12 +162,7 @@ export class BroadcastChannel extends EventTarget {
     needsOne("postMessage' on 'BroadcastChannel", arguments.length);
     const same = names.get(this.name);
     if (!same?.has(this)) throw new DOMException("Channel is closed", "InvalidStateError");
-    const { origin } = g.location, data = copy(message);
-    for (const channel of same) {
-      if (channel === this) continue;
-      const own = copy(data);
-      setTimeout(() => { if (names.get(this.name)?.has(channel)) deliver(channel, { data: own, origin }); }, 0);
-    }
+    broadcast(this.name, copy(message), this);
   }
   close() {
     const same = names.get(this.name);

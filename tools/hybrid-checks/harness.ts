@@ -123,7 +123,7 @@ export function sample(name: string, { as = name, define = {}, ...options }: Bui
 /** Bundles an application in the way of a game that is built with these `defaults`. `before` runs ahead of it. */
 export function entry(name: string, defaults: HybridBuildDefaults = {}, { as = name, before = "", from = "webgpu/tests/entries" } = {}) {
   return bundle(as, before + JSON.stringify(defaults), async path => writeFileSync(path,
-    before + await bundleHybridEntry(join(root, from, name + ".ts"), { defaults })));
+    before + await bundleHybridEntry(join(root, from, name + ".ts"), { defaults, out: join(out, "test") })));
 }
 /** The demonstration scenes without the radiance cache: the order in which rays reach it differs from run to run. */
 export const uncached = () => sample("hybrid", {

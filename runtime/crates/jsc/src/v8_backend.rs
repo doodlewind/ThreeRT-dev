@@ -336,18 +336,22 @@ impl Ctx {
     }
 
     pub fn eval(self, src: &str, url: &str) -> NativeResult {
+        self.run(src, url).map_err(|thrown| self.describe(thrown))
+    }
+
+    /// (`crate::run`.)
+    pub(crate) fn run(self, src: &str, url: &str) -> Result<Value, Value> {
         let (_dg, depth) = unsafe { DepthGuard::enter(self.0) };
         let outer = unsafe { self.scope() };
         let hs = std::pin::pin!(v8::EscapableHandleScope::new(outer));
         let mut hs = hs.init();
-        let ret: Result<v8::Local<v8::Value>, String> = {
+        let ret: Result<v8::Local<v8::Value>, v8::Local<v8::Value>> = {
             let tc = std::pin::pin!(v8::TryCatch::new(&mut hs));
             let mut tc = tc.init();
             let tc_scope_ptr: *mut v8::PinScope<'static, 'static> =
                 unsafe { std::mem::transmute(&mut *tc as &mut v8::PinScope) };
             let _sg = unsafe { ScopeGuard::push(self.0, tc_scope_ptr) };
 
-            let code = v8::String::new(&tc, src).ok_or_else(|| "script string too large".to_string())?;
             let name = v8::String::new(&tc, url).unwrap_or_else(|| v8::String::empty(&tc));
             let origin = v8::ScriptOrigin::new(
                 &tc,
@@ -362,16 +366,13 @@ impl Ctx {
                 false,
                 None,
             );
-            let res = match v8::Script::compile(&tc, code, Some(&origin)) {
-                Some(script) => script.run(&tc),
-                None => None,
-            };
-            if tc.has_caught() {
-                let msg = tc
-                    .exception()
-                    .map(|e| self.describe(Value::from_local(e)))
-                    .unwrap_or_else(|| "JS exception".to_string());
-                Err(msg)
+            let code = v8::String::new(&tc, src);
+            let res = code.and_then(|code| v8::Script::compile(&tc, code, Some(&origin))).and_then(|script| script.run(&tc));
+            let text = |text: &str| v8::String::new(&tc, text).unwrap().into();
+            if code.is_none() {
+                Err(text("The script is too large"))
+            } else if tc.has_caught() {
+                Err(tc.exception().unwrap_or_else(|| text("JS exception")))
             } else {
                 if depth == 1 {
                     tc.perform_microtask_checkpoint();
@@ -381,7 +382,7 @@ impl Ctx {
         };
         match ret {
             Ok(v) => Ok(Value::from_local(hs.escape(v))),
-            Err(e) => Err(e),
+            Err(e) => Err(Value::from_local(hs.escape(e))),
         }
     }
 
@@ -453,6 +454,10 @@ impl Ctx {
     pub fn gc(self) {
         let scope = unsafe { self.scope() };
         scope.low_memory_notification();
+    }
+
+    pub(crate) fn isolate_handle(self) -> v8::IsolateHandle {
+        unsafe { self.scope() }.thread_safe_handle()
     }
 
     /// Drain pending V8 foreground platform tasks (concurrent TurboFan code

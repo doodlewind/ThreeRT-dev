@@ -13,8 +13,8 @@ into game-specific monoliths.
 ## Hard invariant: the ~10 MB desktop runtime never links path tracing
 
 The `--renderer webgpu` desktop runtime has a hard binary-size budget enforced by
-`node tools/check-webgpu-gate.ts` (`<= 4.50 MiB` native sample binary on macOS; ~9.9 MB total
-installed desktop app).
+`node tools/check-webgpu-gate.ts` (`<= 7 MiB` native sample binary on macOS, `<= 12 MiB` on Linux, where it brings
+its own image decoders).
 
 - **No multi-renderer bloat:** `webgpu/` links **zero** path-tracer, denoiser, upscaler, voxel, or
   physics crates.

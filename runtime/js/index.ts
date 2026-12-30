@@ -18,6 +18,7 @@ import { installAudio } from "./audio.ts";
 import { installThreeRTCapabilities } from "./core/capabilities.ts";
 import { installOS } from "./os.ts";
 import { installWasm } from "./core/wasm.ts";
+import { installWorkerScope, Worker } from "./worker.ts";
 
 export * from "./core/capabilities.ts";
 export type * from "./os.ts";
@@ -67,36 +68,24 @@ class RuntimeImage extends events.EventTarget implements ImageHost {
 }
 events.defineHandlers(RuntimeImage.prototype, ["load", "error"]);
 
-export function installRuntime() {
-  if (installed) return;
-  installed = true;
-
-  const g = globalThis as any;
-  g.window = g; g.self = g; g.top = g; g.parent = g; g.frames = g;
+/** What a window and a worker both have. */
+function installShared(g: any) {
+  g.self = g;
   g.console = console;
 
   // events
-  for (const k of ["Event", "CustomEvent", "UIEvent", "FocusEvent", "MouseEvent", "PointerEvent", "WheelEvent", "KeyboardEvent",
-    "InputEvent", "CompositionEvent", "SubmitEvent", "ToggleEvent", "ErrorEvent", "MessageEvent", "CloseEvent", "ProgressEvent", "EventTarget"] as const) {
-    g[k] = (events as any)[k];
-  }
+  for (const k of ["Event", "CustomEvent", "ErrorEvent", "MessageEvent", "CloseEvent", "ProgressEvent", "EventTarget"] as const) g[k] = (events as any)[k];
   g.DOMException = events.DOMExceptionImpl;
-  Object.assign(g, session.sessionEvents);
 
-  // window is the global object, and an EventTarget whose methods are called without it too
-  const windowTarget: events.EventTarget = g, { addEventListener, removeEventListener, dispatchEvent, _fire, _eventParent } = events.EventTarget.prototype;
+  // the global object is an EventTarget whose methods are called without it too
+  const { addEventListener, removeEventListener, dispatchEvent, _fire, _eventParent } = events.EventTarget.prototype;
   for (const [name, method] of Object.entries({ addEventListener, removeEventListener, dispatchEvent, _fire, _eventParent })) g[name] = (method as Function).bind(g);
-  session.installSession(windowTarget);
-  events.defineHandlers(g, [...events.HANDLER_TYPES, "beforeunload", "unload", "pagehide", "pageshow", "message", "messageerror", "online", "offline", "popstate", "hashchange", "storage", "unhandledrejection"]);
 
   // timers
   Object.assign(g, {
     setTimeout: timers.setTimeout, setInterval: timers.setInterval, clearTimeout: timers.clearTimeout, clearInterval: timers.clearInterval,
-    requestAnimationFrame: timers.requestAnimationFrame, cancelAnimationFrame: timers.cancelAnimationFrame,
     queueMicrotask: timers.queueMicrotask,
     reportError: events.reportError,
-    requestIdleCallback: (cb: any) => timers.setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 8 }), 1),
-    cancelIdleCallback: timers.clearTimeout,
   });
 
   // performance
@@ -115,9 +104,51 @@ export function installRuntime() {
   };
 
   // web utilities
+  const { structuredClone, MessagePort, MessageChannel, BroadcastChannel } = messages;
   Object.assign(g, {
     URL: web.URL, URLSearchParams: web.URLSearchParams, TextEncoder: web.TextEncoder, TextDecoder: web.TextDecoder,
     atob: web.atob, btoa: web.btoa, crypto: web.crypto, AbortController: web.AbortController, AbortSignal: web.AbortSignal,
+    location: session.location, navigator: win.navigator, structuredClone, MessagePort, MessageChannel, BroadcastChannel,
+  });
+  Object.defineProperties(g, {
+    isSecureContext: { value: true, configurable: true },
+    origin: { get: () => session.location.origin, configurable: true },
+  });
+
+  // WebAssembly's promise APIs settle without the platform run loop (see core/wasm.ts)
+  installWasm();
+
+  if (__native.net || __native.sys.readAsset) installNet();
+  if (__native.workers) g.Worker = Worker;
+}
+
+/** The global object of a worker, on its own thread (worker.ts). The renderers' runtimes put nothing else there. */
+export function installWorker() {
+  const g = globalThis as any;
+  installShared(g);
+  g.__rt = { timers: timers.runTimers, ...installWorkerScope(g) };
+}
+
+export function installRuntime() {
+  if (installed) return;
+  installed = true;
+
+  const g = globalThis as any;
+  installShared(g);
+  g.window = g; g.top = g; g.parent = g; g.frames = g;
+
+  for (const k of ["UIEvent", "FocusEvent", "MouseEvent", "PointerEvent", "WheelEvent", "KeyboardEvent",
+    "InputEvent", "CompositionEvent", "SubmitEvent", "ToggleEvent"] as const) g[k] = (events as any)[k];
+  Object.assign(g, session.sessionEvents);
+
+  const windowTarget: events.EventTarget = g;
+  session.installSession(windowTarget);
+  events.defineHandlers(g, [...events.HANDLER_TYPES, "beforeunload", "unload", "pagehide", "pageshow", "message", "messageerror", "online", "offline", "popstate", "hashchange", "storage", "unhandledrejection"]);
+
+  Object.assign(g, {
+    requestAnimationFrame: timers.requestAnimationFrame, cancelAnimationFrame: timers.cancelAnimationFrame,
+    requestIdleCallback: (cb: any) => timers.setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 8 }), 1),
+    cancelIdleCallback: timers.clearTimeout,
   });
 
   // window surface
@@ -130,27 +161,21 @@ export function installRuntime() {
     scrollX: { value: 0, configurable: true }, scrollY: { value: 0, configurable: true },
     pageXOffset: { value: 0, configurable: true }, pageYOffset: { value: 0, configurable: true },
     screenX: { value: 0, configurable: true }, screenY: { value: 0, configurable: true },
-    isSecureContext: { value: true, configurable: true },
-    origin: { get: () => session.location.origin, configurable: true },
     closed: { value: false, configurable: true },
     name: { value: "", writable: true, configurable: true },
   });
   Object.assign(g, {
-    location: session.location, history: session.history, navigator: win.navigator, screen: win.screen,
+    history: session.history, screen: win.screen,
     localStorage: win.localStorage, sessionStorage: win.sessionStorage, Storage: win.Storage,
     matchMedia: win.matchMedia, MediaQueryList: win.MediaQueryList, MediaQueryListEvent: win.MediaQueryListEvent,
     alert: win.alert, confirm: win.confirm, prompt: win.prompt, open: win.open,
     close: () => __native.sys.closeWindow(), focus: () => {}, blur: () => {}, scrollTo: () => {}, scroll: () => {}, scrollBy: () => {},
-    print: () => {}, stop: () => {}, ...messages,
+    print: () => {}, stop: () => {}, postMessage: messages.postMessage,
   });
-
-  // WebAssembly's promise APIs settle without the platform run loop (see core/wasm.ts)
-  installWasm();
 
   // optional native subsystems (only mounted when the host installs them on __native)
   installCanvas2D();
   if (__native.c2d && !g.Image) Object.assign(g, { Image: RuntimeImage, HTMLImageElement: RuntimeImage });
-  if (__native.net || __native.sys.readAsset) installNet();
   installThreeRTCapabilities().setStorageFeatures(win.localStoragePersists ? ["local", "persistent"] : ["local"]);
   if (__native.sys.memory) installThreeRTCapabilities().addMemorySource(__native.sys.memory);
   if (__native.audio) installAudio();

@@ -27,6 +27,8 @@ export function setTimeout(fn: any, ms?: any, ...args: any[]) { return addTimer(
 export function setInterval(fn: any, ms?: any, ...args: any[]) { return addTimer(fn, ms, args, true); }
 export function clearTimeout(id: any) { if (timers.delete(Number(id))) reschedule(); }
 export const clearInterval = clearTimeout;
+/** Nothing runs any more, nor what was already due. */
+export function cancelTimers() { timers.clear(); reschedule(); }
 
 let due: Timer[] = [];
 const skipCleared = () => { while (due.length && !timers.has(due[0].id)) due.shift(); };

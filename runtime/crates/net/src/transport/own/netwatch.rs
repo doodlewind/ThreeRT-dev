@@ -5,6 +5,7 @@
 mod imp {
     use std::ffi::c_void;
     use std::ptr::null;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     type CFTypeRef = *const c_void;
     type CFStringRef = *const c_void;
@@ -65,14 +66,12 @@ mod imp {
 
     static mut ROOT_PORT: u32 = 0;
 
-    thread_local! {
-        static INSTALLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    }
+    static INSTALLED: AtomicBool = AtomicBool::new(false);
 
-    fn on_change(why: &str) {
+    fn on_change(why: &'static str) {
         super::super::proxy::invalidate();
         super::super::http::clear_pool();
-        crate::transport::probe_sockets(why);
+        crate::transport::probe_all(why);
     }
 
     unsafe extern "C" fn store_changed(_store: CFTypeRef, _keys: CFArrayRef, _info: *mut c_void) {
@@ -90,7 +89,7 @@ mod imp {
     }
 
     pub fn install() {
-        if INSTALLED.with(|i| i.replace(true)) {
+        if INSTALLED.swap(true, Ordering::Relaxed) {
             return;
         }
         unsafe {
@@ -131,7 +130,7 @@ mod imp {
     pub fn install() {}
 }
 
-/// Main thread, once per process.
+/// Once per process, from any thread. The changes are heard on the main thread.
 pub fn install() {
     imp::install();
 }

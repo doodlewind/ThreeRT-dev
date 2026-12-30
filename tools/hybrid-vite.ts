@@ -285,6 +285,8 @@ async function buildProject({ entry, stage, vite: vitePath, config: configFile, 
     entryFileNames: "assets/entry.js",
     ...(rolldown ? { codeSplitting: false } : { inlineDynamicImports: true }),
   };
+  /** A worker's script is one chunk as well: the engine takes scripts, and loads no modules for them. */
+  const workers = rolldown ? { rolldownOptions: { output: { codeSplitting: false } } } : { rollupOptions: { output: { inlineDynamicImports: true } } };
   let root = process.cwd(),
     publicDir: string | undefined,
     files: Built[] = [];
@@ -400,6 +402,7 @@ async function buildProject({ entry, stage, vite: vitePath, config: configFile, 
       ...(customLogger && { customLogger }),
       clearScreen: false,
       plugins: [native],
+      worker: workers,
       build: {
         outDir,
         emptyOutDir: false,

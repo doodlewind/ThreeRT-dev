@@ -1,7 +1,7 @@
 // Opt-in adaptation of a source entry using the r188 three/webgpu export.
 // Resolve the app and the pass against the same Three.js instance, even
 // when the supplied source tree is outside this workspace.
-import { build, transform, type Loader } from "esbuild";
+import { build } from "esbuild";
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync, constants, copyFileSync, linkSync, statSync } from "node:fs";
@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { rayTracingOptions, type RayTracingOptions } from "../packages/three/src/hybrid/settings/options.ts";
 import type { HybridSetting } from "../packages/three/src/hybrid/settings/settings.ts";
 import type { RendererPreference } from "../runtime/js/core/capabilities.ts";
+import { type NamedFiles, USES_ADDRESS, withAddress } from "./hybrid-files.ts";
 import { checkPage, checkScriptOutput, entryRoot, viteProject, withViteEntry, type EntryBundler, type ViteEntry } from "./hybrid-vite.ts";
 import { rendererEntry } from "./renderer-entry.ts";
 
@@ -37,7 +38,7 @@ interface EntryOptions {
 }
 
 const types: Record<string, string> = {
-  css: "text/css", svg: "image/svg+xml", gif: "image/gif", avif: "image/avif",
+  js: "text/javascript", mjs: "text/javascript", css: "text/css", svg: "image/svg+xml", gif: "image/gif", avif: "image/avif",
   ttf: "font/ttf", otf: "font/otf", woff: "font/woff", woff2: "font/woff2",
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", ktx2: "image/ktx2",
   json: "application/json", glb: "model/gltf-binary", gltf: "model/gltf+json", wasm: "application/wasm",
@@ -78,12 +79,42 @@ function scriptRoot(entry: string, assets?: string, html?: string) {
 /** Bytes from which an asset is linked into the output, not copied. */
 const LINKED = 32 << 20;
 
-function collectAssets(base: string, options: EntryOptions, vite?: ViteEntry) {
+function collectAssets(base: string, options: EntryOptions, named: NamedFiles, vite?: ViteEntry) {
   const files: Record<string, [string,string]> = {};
   const out = options.out && join(options.out, "_assets");
   const existingDir = out && lstatSync(out, { throwIfNoEntry: false });
   if (existingDir && !existingDir.isDirectory()) throw new Error("Expected a dedicated _assets output directory");
   const written = new Set<string>();
+  /** Puts a file into the package, or a script that was made of it. Returns what stands for it there. */
+  function add(file: string, script?: string): [string, string] {
+    if (!out) throw new Error("Bundled assets require an output directory");
+    const type = script === undefined ? types[extname(file).slice(1).toLowerCase()] ?? "application/octet-stream" : types.js;
+    const info = statSync(file);
+    if (script === undefined && info.size >= LINKED) {
+      // Packs that a page streams can be larger than memory. They are named by where and when they were written,
+      // and linked: a build neither reads nor copies them.
+      const id = createHash("sha256").update(`${realpathSync(file)}\n${info.size}\n${info.mtimeMs}`).digest("hex"), target = join(out, id);
+      if (!written.has(id)) {
+        if (!written.size) mkdirSync(out, { recursive: true });
+        if (!lstatSync(target, { throwIfNoEntry: false })) try { linkSync(file, target); } catch { copyFileSync(file, target, constants.COPYFILE_FICLONE); }
+        written.add(id);
+      }
+      return [id, type];
+    }
+    const bytes = script === undefined ? readFileSync(file) : Buffer.from(script);
+    const id = createHash("sha256").update(bytes).digest("hex");
+    if (!written.has(id)) {
+      if (!written.size) mkdirSync(out, { recursive: true });
+      const target = join(out, id);
+      const existing = lstatSync(target, { throwIfNoEntry: false });
+      if (existing && !existing.isFile()) throw new Error("Expected a regular asset output file: " + target);
+      // Rebuilds may share immutable content-addressed files by hard link.
+      if (!existing) writeFileSync(target, bytes, { flag: "wx" });
+      else if (!readFileSync(target).equals(bytes)) throw new Error("Damaged asset in output directory: " + target);
+      written.add(id);
+    }
+    return [id, type];
+  }
   function collect(directory: string, roots: string[]) {
     for (const f of readdirSync(directory, { withFileTypes: true })) {
       // Keep Vite's browser manifest, env files and plugin bookkeeping out
@@ -93,34 +124,8 @@ function collectAssets(base: string, options: EntryOptions, vite?: ViteEntry) {
       if (f.isSymbolicLink()) throw new Error("Asset links are not bundled: " + file);
       if (f.isDirectory()) collect(file, roots);
       else if (f.isFile() && file !== vite?.entry) {
-        if (!out) throw new Error("Bundled assets require an output directory");
-        const type = types[extname(file).slice(1).toLowerCase()] ?? "application/octet-stream";
-        const info = statSync(file);
-        if (info.size >= LINKED) {
-          // Packs that a page streams can be larger than memory. They are named by where and when they were written,
-          // and linked: a build neither reads nor copies them.
-          const id = createHash("sha256").update(`${realpathSync(file)}\n${info.size}\n${info.mtimeMs}`).digest("hex"), target = join(out, id);
-          if (!written.has(id)) {
-            if (!written.size) mkdirSync(out, { recursive: true });
-            if (!lstatSync(target, { throwIfNoEntry: false })) try { linkSync(file, target); } catch { copyFileSync(file, target, constants.COPYFILE_FICLONE); }
-            written.add(id);
-          }
-          for (const root of roots) files[localPath(root, file)] = [id, type];
-          continue;
-        }
-        const bytes = readFileSync(file);
-        const id = createHash("sha256").update(bytes).digest("hex");
-        if (!written.has(id)) {
-          if (!written.size) mkdirSync(out, { recursive: true });
-          const target = join(out, id);
-          const existing = lstatSync(target, { throwIfNoEntry: false });
-          if (existing && !existing.isFile()) throw new Error("Expected a regular asset output file: " + target);
-          // Rebuilds may share immutable content-addressed files by hard link.
-          if (!existing) writeFileSync(target, bytes, { flag: "wx" });
-          else if (!readFileSync(target).equals(bytes)) throw new Error("Damaged asset in output directory: " + target);
-          written.add(id);
-        }
-        for (const root of roots) files[localPath(root, file)] = [id, type];
+        const said = add(file);
+        for (const root of roots) files[localPath(root, file)] = said;
       }
     }
   }
@@ -147,6 +152,7 @@ function collectAssets(base: string, options: EntryOptions, vite?: ViteEntry) {
   }
   // Emitted assets and files copied by plugins take precedence over public/.
   if (vite) collect(vite.dist, [vite.dist]);
+  for (const [path, { file, script }] of named) files[path] = add(file, script);
   return files;
 }
 
@@ -179,7 +185,7 @@ async function linkEntry(path: string, base: string, opts: EntryOptions, vite?: 
   if (html !== undefined && !/<html[\s>]/i.test(html)) {
     html = /<(head|body)[\s>]/i.test(html) ? `<html>${html}</html>` : `<html><head></head><body>${html}</body></html>`;
   }
-  const shim = join(root, "webgpu/entry/renderer.ts");
+  const shim = join(root, "webgpu/entry/renderer.ts"), named: NamedFiles = new Map();
   const run = opts.renderer
     ? "async()=>{" + rendererEntry(path, opts.renderer, "webgpu") + "}"
     : "()=>import(" + JSON.stringify(path) + ")";
@@ -227,17 +233,10 @@ async function linkEntry(path: string, base: string, opts: EntryOptions, vite?: 
         // Let esbuild do the substitution so strings and comments stay intact.
         build.onLoad({ filter: /\.(?:[cm]?[jt]sx?|json)$/ }, async ({ path: file }) => {
           if (opts.out) checkScriptOutput(file, opts.out, opts.stageApp);
-          if (file.endsWith(".json")) return;
-          const rel = relative(base, file);
-          if (file === path || isAbsolute(rel) || rel.startsWith(".." + sep) || rel.split(sep).includes("node_modules")) return;
-          const source = readFileSync(file, "utf8");
-          if (!/import\s*\.\s*meta\s*\.\s*url/.test(source)) return;
-          const loader = extname(file).replace(/^\.[cm]?/, "") as Loader;
-          const js = await transform(source, {
-            loader, sourcefile: file, target: "es2022",
-            define: { "import.meta.url": JSON.stringify(moduleURL(base, file)) },
-          });
-          return { contents: js.code, loader: "js" };
+          // (Vite has done this for the script that it has made.)
+          if (file.endsWith(".json") || vite && file === path || !USES_ADDRESS.test(readFileSync(file, "utf8"))) return;
+          const own = inside(base, file) && !relative(base, file).split(sep).includes("node_modules");
+          return { contents: await withAddress(file, named, own ? moduleURL(base, file) : undefined, entryURL), loader: "js" };
         });
         // Explicit and legacy entry points share the same native window and pass.
         build.onResolve({ filter: /^@threert\/three\/hybrid$/ }, ({ importer }) => {
@@ -270,7 +269,7 @@ async function linkEntry(path: string, base: string, opts: EntryOptions, vite?: 
   if (output.imports.length || output.exports.length || bundle.outputFiles.length !== (css !== undefined ? 2 : 1)) {
     throw new Error("The native entry must bundle into a single JavaScript module");
   }
-  const page = { files: collectAssets(base, opts, vite), html, css: vite?.css ?? css, documentURL };
+  const page = { files: collectAssets(base, opts, named, vite), html, css: vite?.css ?? css, documentURL };
   const source = bundle.outputFiles.find(file => file.path.endsWith(".js"))!.text;
   const start = vite?.page ? "__native.sys.loadPage(__native.sys._run)" : "__native.sys._run()";
   return "Object.assign(__native.sys," + JSON.stringify(page) + ");\n" + source +

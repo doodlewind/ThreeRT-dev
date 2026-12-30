@@ -7,6 +7,9 @@
 //! A "page" is one JS global context (one navigation). Everything a host module keeps for a page
 //! — protected callbacks, timers, sockets — must be dropped in `reset_page` before the context is
 //! released, so modules register a reset hook when they install themselves.
+//!
+//! A worker's context is a page as well, on a thread of its own (`Page`, `begin_worker`): everything here is per thread,
+//! and what is posted to a page runs on the thread of that page.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -19,7 +22,7 @@ use jsc::Ctx;
 
 type Task = Box<dyn FnOnce() + Send>;
 
-type Queued = (Option<Weak<()>>, Task);
+type Queued = (Option<Weak<Page>>, Task);
 static QUEUE: Mutex<Vec<Queued>> = Mutex::new(Vec::new());
 // Jobs can complete after an Android Activity is replaced on another render
 // thread. A completion in this process-wide queue must never claim the next
@@ -38,23 +41,43 @@ pub fn post(task: impl FnOnce() + Send + 'static) {
     enqueue(None, Box::new(task));
 }
 
+/// What stands for a page as long as it is open. A worker's says how its thread is woken.
+#[derive(Default)]
+pub struct Page(Option<Box<dyn Fn() + Send + Sync>>);
+
+impl Page {
+    /// For a worker, before its thread runs. What is sent to it waits for `begin_worker`.
+    pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Arc<Self> {
+        Arc::new(Self(Some(Box::new(wake))))
+    }
+
+    pub fn sender(self: &Arc<Self>) -> PageSender {
+        PageSender(Arc::downgrade(self))
+    }
+}
+
 /// A weak route back to the page that started a worker. Closing the page
 /// releases queued binary payloads even if no render thread ever drains again.
 #[derive(Clone)]
-pub struct PageSender(Weak<()>);
+pub struct PageSender(Weak<Page>);
 
 /// Capture on the page thread before starting background work.
 pub fn page_sender() -> PageSender {
-    PageSender(PAGE_TOKEN.with_borrow(Arc::downgrade))
+    PAGE_TOKEN.with_borrow(Page::sender)
 }
 
 impl PageSender {
     pub fn post(&self, task: impl FnOnce() + Send + 'static) {
         enqueue(Some(self.0.clone()), Box::new(task));
     }
+
+    pub fn is_open(&self) -> bool {
+        self.0.strong_count() > 0
+    }
 }
 
-fn enqueue(owner: Option<Weak<()>>, task: Task) {
+fn enqueue(owner: Option<Weak<Page>>, task: Task) {
+    let to = owner.clone();
     {
         let mut queue = QUEUE.lock().unwrap();
         // Check while holding the queue lock so reset cannot finish removing
@@ -64,18 +87,26 @@ fn enqueue(owner: Option<Weak<()>>, task: Task) {
         }
         queue.push((owner, task));
     }
-    if let Some(w) = WAKER.get() {
-        w();
+    match to.and_then(|page| page.upgrade()).as_deref() {
+        Some(Page(Some(wake))) => wake(),
+        _ => if let Some(w) = WAKER.get() {
+            w();
+        }
     }
 }
 
-/// Main thread: run everything posted so far. Returns how many tasks ran.
+/// Run everything posted so far to the page of this thread. What was posted to no page is for the main thread. Returns how
+/// many tasks ran.
 pub fn drain() -> usize {
     let tasks = {
         let mut queue = QUEUE.lock().unwrap();
         if queue.is_empty() { return 0; }
         let page = page_sender();
-        let here = |q: &Queued| q.0.as_ref().is_none_or(|p| p.ptr_eq(&page.0) || p.strong_count() == 0);
+        let worker = PAGE_TOKEN.with_borrow(|page| page.0.is_some());
+        let here = |q: &Queued| match &q.0 {
+            Some(p) => p.ptr_eq(&page.0) || (!worker && p.strong_count() == 0),
+            None => !worker,
+        };
         if queue.iter().all(here) {
             std::mem::take(&mut *queue)
         } else {
@@ -131,7 +162,7 @@ type Continuation = Box<dyn FnOnce(Ctx, Box<dyn Any + Send>)>;
 
 thread_local! {
     static CTX: Cell<Option<Ctx>> = const { Cell::new(None) };
-    static PAGE_TOKEN: RefCell<Arc<()>> = RefCell::default();
+    static PAGE_TOKEN: RefCell<Arc<Page>> = RefCell::default();
     static GEN: Cell<u64> = const { Cell::new(0) };
     static PAGE_START: Cell<f64> = const { Cell::new(0.0) };
     static EXECUTOR: Cell<Option<fn(Task)>> = const { Cell::new(None) };
@@ -146,6 +177,18 @@ pub fn begin_page(c: Ctx) {
     GEN.with(|g| g.set(g.get() + 1));
     CTX.with(|x| x.set(Some(c)));
     PAGE_START.with(|p| p.set(now_ms()));
+}
+
+/// A worker's thread: its context is live. `reset_page` ends it, as it does any page.
+pub fn begin_worker(c: Ctx, page: Arc<Page>) {
+    PAGE_TOKEN.set(page);
+    begin_page(c);
+}
+
+/// Nothing more of what is posted to this thread's page runs, nor what waits for it. What the page has stays until
+/// `reset_page`.
+pub fn close_page() {
+    drop(PAGE_TOKEN.take());
 }
 
 /// Main thread: drop every per-page resource (before the context is released).
@@ -346,6 +389,44 @@ mod tests {
         // SAFETY: waits for no handle, and not at all.
         let waited = unsafe { MsgWaitForMultipleObjectsEx(0, std::ptr::null(), 0, 0x4ff, 4) };
         assert_eq!(waited, 258, "the loop of the app can rest"); // `WAIT_TIMEOUT`
+    }
+
+    #[test]
+    fn each_thread_runs_what_is_posted_to_its_page() {
+        let (tell, told) = std::sync::mpsc::channel();
+        let say = |what: &'static str| {
+            let tell = tell.clone();
+            move || tell.send((what, std::thread::current().id())).unwrap()
+        };
+        let page = Page::new(say("woken"));
+        let (worker, main, here) = (page.sender(), page_sender(), std::thread::current().id());
+        worker.post(say("before it begins"));
+        assert_eq!(drain(), 0, "not for this thread");
+        let (hello, there) = (say("from the page"), std::thread::spawn({
+            let worker = worker.clone();
+            let again = say("in turn");
+            move || {
+                let cx = jsc::Context::new("worker");
+                begin_worker(cx.ctx(), page);
+                main.post(|| {});
+                worker.post(again);
+                assert_eq!(drain(), 2, "and nothing of the page's");
+                page_sender().post(close_page);
+                page_sender().post(|| panic!("it is closed"));
+                assert_eq!(drain(), 1);
+                reset_page();
+            }
+        }));
+        let id = there.thread().id();
+        there.join().unwrap();
+        assert!(!worker.is_open());
+        worker.post(|| panic!("it is gone"));
+        page_sender().post(hello);
+        assert_eq!(drain(), 2);
+        assert_eq!(told.try_iter().collect::<Vec<_>>(), [
+            ("woken", here), ("woken", id), ("before it begins", id), ("in turn", id), ("woken", id), ("woken", id),
+            ("from the page", here),
+        ]);
     }
 
     /// A window in the middle of an event cannot paint and asks for it again. That must not keep anybody waiting.

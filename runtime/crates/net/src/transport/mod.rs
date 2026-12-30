@@ -1,7 +1,7 @@
 //! The host's own connections behind `fetch` and `WebSocket` (feature `transport`).
 //!
-//! Network I/O never runs on the page's thread and never touches JavaScript; results are posted to the main thread and
-//! delivered through the page's handler, unless the page went away meanwhile. Bodies and binary messages cross as
+//! Network I/O never runs on the page's thread and never touches JavaScript; results are posted to the page and delivered
+//! through its handler, unless it went away meanwhile. A worker is a page here. Bodies and binary messages cross as
 //! ArrayBuffers that adopt the Rust allocation (no copy, no per-byte JS work).
 //!
 //! Who carries it: the crate itself (`own`), or on iOS the system (`apple`). Both offer the same `fetch` and `open`.
@@ -49,7 +49,20 @@ thread_local! {
     static SOCKETS: RefCell<HashMap<u32, Arc<Socket>>> = RefCell::new(HashMap::new());
 }
 
-/// Ask every open socket to check that its peer is still there (network change, wake).
+/// Whoever may have sockets: the page and its workers.
+static PAGES: Mutex<Vec<rt::PageSender>> = Mutex::new(Vec::new());
+
+/// Has every open socket of the program check its peer.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn probe_all(why: &'static str) {
+    let mut pages = PAGES.lock().unwrap();
+    pages.retain(rt::PageSender::is_open);
+    for page in &*pages {
+        page.post(move || probe_sockets(why));
+    }
+}
+
+/// Ask every open socket of this page to check that its peer is still there (network change, wake).
 fn probe_sockets(why: &str) {
     let n = SOCKETS.with(|s| {
         let s = s.borrow();
@@ -63,13 +76,11 @@ fn probe_sockets(why: &str) {
     }
 }
 
-/// Run `f` on the main thread with the page context, unless the page changed since `generation`.
-fn post_page(generation: u64, f: impl FnOnce(Ctx) + Send + 'static) {
-    rt::post(move || {
-        if rt::page_gen() == generation {
-            if let Some(c) = rt::ctx() {
-                f(c);
-            }
+/// Run `f` on the page's thread with its context, unless the page is gone.
+fn post_page(page: &rt::PageSender, f: impl FnOnce(Ctx) + Send + 'static) {
+    page.post(move || {
+        if let Some(c) = rt::ctx() {
+            f(c);
         }
     });
 }
@@ -107,9 +118,10 @@ fn start_fetch(c: Ctx, a: &[Value]) -> jsc::NativeResult {
         _ => RedirectMode::Follow,
     };
     let req = Request { method, url, headers, body, redirect };
-    let generation = rt::page_gen();
-    let on_head = move |head: Head| {
-        post_page(generation, move |c| {
+    let page = rt::page_sender();
+    let on_head = {
+        let page = page.clone();
+        move |head: Head| post_page(&page, move |c| {
             if !FETCHES.with(|f| f.borrow().contains_key(&id)) {
                 return;
             }
@@ -129,10 +141,10 @@ fn start_fetch(c: Ctx, a: &[Value]) -> jsc::NativeResult {
                 c.bool(head.opaque_redirect),
             ];
             dispatch(c, &args);
-        });
+        })
     };
     let on_end = move |result: Result<Vec<u8>, NetError>| {
-        post_page(generation, move |c| {
+        post_page(&page, move |c| {
             if FETCHES.with(|f| f.borrow_mut().remove(&id)).is_none() {
                 return;
             }
@@ -153,11 +165,7 @@ fn start_fetch(c: Ctx, a: &[Value]) -> jsc::NativeResult {
 
 // ---------------------------------------------------------------- WebSocket
 
-fn deliver_ws(id: u32, generation: u64) {
-    if rt::page_gen() != generation {
-        return;
-    }
-    let Some(c) = rt::ctx() else { return };
+fn deliver_ws(c: Ctx, id: u32) {
     let Some(sh) = SOCKETS.with(|s| s.borrow().get(&id).cloned()) else { return };
     for ev in sh.take_events() {
         let idv = c.num(id as f64);
@@ -186,8 +194,8 @@ fn ws_open(c: Ctx, a: &[Value]) -> jsc::NativeResult {
         user_agent: crate::user_agent(),
         accept_language: arg(a, 4, c).to_string(c),
     };
-    let generation = rt::page_gen();
-    let socket = carrier::open(params, move || rt::post(move || deliver_ws(id, generation))).map_err(|e| e.to_string())?;
+    let page = rt::page_sender();
+    let socket = carrier::open(params, move || post_page(&page, move |c| deliver_ws(c, id))).map_err(|e| e.to_string())?;
     SOCKETS.with(|s| s.borrow_mut().insert(id, socket));
     Ok(c.undefined())
 }
@@ -199,6 +207,7 @@ fn socket(id: u32) -> Option<Arc<Socket>> {
 // ---------------------------------------------------------------- install
 
 pub(crate) fn install(c: Ctx, net: Value) {
+    PAGES.lock().unwrap().push(rt::page_sender());
     let def = |name: &str, f: Value| net.set(c, name, f);
     def("features", c.array(&["fetch", "websocket"].map(|f| c.str(f))));
     // fetch(id, method, url, [name, value, …], body, redirect: 0 follow | 1 error | 2 manual)

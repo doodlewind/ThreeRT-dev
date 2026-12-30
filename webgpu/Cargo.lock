@@ -4116,10 +4116,19 @@ dependencies = [
  "threert-saves",
  "threert-system",
  "threert-webgpu",
+ "threert-worker",
  "wgpu",
  "windows",
  "winit",
  "wry",
+]
+
+[[package]]
+name = "threert-worker"
+version = "0.1.0"
+dependencies = [
+ "threert-jsc",
+ "threert-rt",
 ]
 
 [[package]]

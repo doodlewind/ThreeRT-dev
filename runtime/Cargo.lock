@@ -3194,6 +3194,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "threert-worker"
+version = "0.1.0"
+dependencies = [
+ "threert-jsc",
+ "threert-rt",
+]
+
+[[package]]
 name = "time"
 version = "0.3.55"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -9,8 +9,8 @@ interface NativeSys {
    *  there. The end of the file cuts the range short. */
   readAssetRange?(id: string, offset: number, bytes: number): number;
   takeAssetRange?(ticket: number): ArrayBuffer | null;
-  /** Runs a classic script. What it declares at the top level is there for the scripts after it. */
-  evaluate?(source: string, url: string): void;
+  /** Runs a classic script. What it declares at the top level is there for the scripts after it. Gives what it throws. */
+  evaluate?(source: string, url: string): [thrown: unknown] | undefined;
   /** The memory of this process, and what is left of the machine's (runtime/crates/system/src/memory.rs). */
   memory?: { features: string[]; footprint(): number | null; available(): number | null; collect?(): void };
   /** page time in ms (performance.now()) */
@@ -185,8 +185,32 @@ interface NativeAudio {
   decode(data: ArrayBuffer, f: (id: number, channels: any, length?: number, sampleRate?: number) => void): void;
 }
 
+/** Threads with an engine of their own (runtime/crates/worker, runtime/js/worker.ts). */
+interface NativeWorkers {
+  /** How many threads run at once on this machine. */
+  cores: number;
+  /** Starts one, which runs this runtime with `boot` as its `__boot`. `hears` is called with what the worker says, and
+   *  with nothing when it has ended. Returns its number. */
+  start(boot: string, hears: (text?: string, buffers?: ArrayBuffer[]) => void): number;
+  /** The bytes are copied before this returns. */
+  post(id: number, text: string, buffers: ArrayBuffer[]): void;
+  /** Ends it at once, also in the middle of a script. */
+  stop(id: number): void;
+}
+
+/** What a worker has to whoever started it. */
+interface NativeOwner {
+  post(text: string, buffers: ArrayBuffer[]): void;
+  /** Ends this worker when its script returns. */
+  close(): void;
+}
+
 interface NativeHost {
   sys: NativeSys;
+  /** absent where the host has no workers */
+  workers?: NativeWorkers;
+  /** in a worker */
+  owner?: NativeOwner;
   /** WebGPU over wgpu (webgpu/, webgpu/js/webgpu.ts); absent without a GPU device */
   gpu?: any;
   /** Canvas 2D + image decoding/encoding (runtime/crates/canvas2d, runtime/js/canvas2d.ts) */
@@ -206,7 +230,11 @@ declare var __boot: { platform?: string; arch?: string; url: string; width: numb
   /** The user's, the most wanted first, by the names the system has for them. */
   languages?: string[];
   /** What the page before this one in the same window returned from `__rt.unload()`. */
-  visit?: string };
+  visit?: string;
+  /** In a worker: the name it was given. */
+  worker?: string;
+  /** In a worker: `NativeSys.files` of its page. */
+  files?: Record<string, [string, string]> };
 
 /** Entry points the host calls (defined by runtime/index.ts). */
 interface RuntimeEntry {
@@ -219,6 +247,8 @@ interface RuntimeEntry {
   windowEvent(name: string, ...data: number[]): void;
   /** The page goes. Returns what a next one in its place starts from. */
   unload(): string;
+  /** In a worker: what whoever started it says (worker.ts). */
+  receive?(text: string, buffers: ArrayBuffer[]): void;
   /** UI engine → DOM events (see runtime/dom/events) */
   [key: string]: any;
 }

@@ -47,9 +47,9 @@ const FORBIDDEN_CRATES = [
 ];
 
 // Budget for the release, fat-LTO, stripped `threert-webgpu-sample` native binary.
-// Skia and HarfBuzz's port are in it on every platform. macOS (6.35 MiB) decodes images with the system's ImageIO; Linux
-// (9.53 MiB) links decoders of its own.
-const MAX_SAMPLE_BYTES = Math.round((process.platform === "darwin" ? 7 : 10) * 1024 * 1024);
+// Skia and HarfBuzz's port are in it on every platform. macOS (6.7 MiB) decodes images with the system's ImageIO; Linux
+// (10 MiB) links decoders of its own.
+const MAX_SAMPLE_BYTES = Math.round((process.platform === "darwin" ? 7 : 12) * 1024 * 1024);
 
 function walkTs(dir: string): string[] {
   const out: string[] = [];

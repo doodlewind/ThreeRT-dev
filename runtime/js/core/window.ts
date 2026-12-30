@@ -121,7 +121,7 @@ export const navigator = {
   appName: "Netscape", appVersion: "5.0", vendor: "ThreeRT", product: "Gecko",
   platform: "MacIntel",
   language: languages[0], languages,
-  hardwareConcurrency: 8, deviceMemory: 8, maxTouchPoints: 0,
+  hardwareConcurrency: __native.workers?.cores ?? 8, deviceMemory: 8, maxTouchPoints: 0,
   onLine: true, cookieEnabled: false, webdriver: false,
   clipboard: {
     // A page that is told its text is not there can show it, to be copied by hand.

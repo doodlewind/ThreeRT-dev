@@ -8,6 +8,7 @@ members = [
     "crates/net",
     "crates/saves",
     "crates/system",
+    "crates/worker",
     "crates/audio",
     "crates/pocket-host",
     "crates/os",

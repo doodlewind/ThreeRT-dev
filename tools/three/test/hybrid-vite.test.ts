@@ -175,6 +175,38 @@ test("standalone CLI entries respect nested package boundaries and asset mounts"
   );
 });
 
+test("a worker is packaged as one script, and what a module names beside itself comes along", async t => {
+  const { root, save, out } = fixture(t);
+  const entry = save("src/main.ts", [
+    sample, 'import { decoder } from "decoder";',
+    'const solver = new Worker(new URL("./sim/solver.ts", import.meta.url), { type: "module" });',
+    'const table = new URL("./table.bin?v=1", import.meta.url), absent = new URL("./absent.bin", import.meta.url);',
+    'console.log(solver, table.href, absent.href, decoder.href, "new Worker(new URL(\\"./quoted.ts\\", import.meta.url))");',
+  ].join("\n"));
+  save("src/table.bin", "table");
+  save("src/sim/solver.ts", 'import { step } from "./step.ts"; const wasm: URL = new URL("./step.wasm", import.meta.url); postMessage([step, wasm.href, () => new Worker(new URL("./solver.ts", import.meta.url))]);');
+  save("src/sim/step.ts", 'export const step = "marker-step";');
+  save("src/sim/step.wasm", "wasm");
+  save("node_modules/decoder/package.json", JSON.stringify({ name: "decoder", main: "lib/index.js", type: "module" }));
+  save("node_modules/decoder/lib/index.js", 'export const decoder = new URL("../bin/decoder.js", import.meta.url);');
+  save("node_modules/decoder/bin/decoder.js", "var Decoder = {};");
+  const code = await bundleHybridEntry(entry, { out, base: root, bundler: "esbuild" }), { files } = pageOf(code);
+  const read = (path: string) => readFileSync(join(out, "_assets", files[path][0]), "utf8");
+  const [worker, wasm, decoder] = ["solver.js", "step.wasm", "decoder.js"].map(name => Object.keys(files).find(path => new RegExp(`^/_files/\\w{8}/${name}$`).test(path))!);
+  assert.deepEqual(Object.keys(files).sort(), ["/src/table.bin", worker, wasm, decoder].sort());
+  assert.deepEqual([read("/src/table.bin"), read(wasm), read(decoder)], ["table", "wasm", "var Decoder = {};"]);
+  assert.equal(files[worker][1], "text/javascript");
+  for (const path of [worker, decoder]) assert.ok(code.includes(path), path);
+  // (It may start itself again: that is the same script.)
+  const script = read(worker);
+  new Script(script);
+  assert.match(script, /marker-step/);
+  assert.ok(script.includes(wasm) && script.includes(worker));
+  save("src/sim/step.ts", 'export const step = await Promise.resolve("marker-wait");');
+  const { files: again } = pageOf(await bundleHybridEntry(entry, { out, base: root, bundler: "esbuild" }));
+  assert.match(readFileSync(join(out, "_assets", again[worker][0]), "utf8"), /await Promise/);
+});
+
 test("explicit esbuild skips Vite, the HTML adapter and automatic public assets", async t => {
   const { root, save, entry, out } = fixture(t);
   save("package.json", manifest);
@@ -339,6 +371,7 @@ test(
     save("src/data/scene.ts", 'export default "marker-scene"');
     save("src/mark.svg", '<svg xmlns="http://www.w3.org/2000/svg"/>');
     save("src/styles.css", "body { color: red }");
+    save("src/solver.ts", 'import * as step from "./data/scene"; import("./data/scene").then(late => postMessage([step, late]));');
     save(
       "src/main.ts",
       [
@@ -351,6 +384,7 @@ test(
         'const files = import.meta.glob("./data/*.ts", { eager: true });',
         'if (import.meta.hot) console.log("marker-hot");',
         'const logo = new URL("./mark.svg", import.meta.url);',
+        'new Worker(new URL("./solver.ts", import.meta.url), { type: "module" });',
         "console.log(HybridRenderer, THREE.WebGPURenderer, float, feature, alias, files, import.meta.env.VITE_MARKER, logo, import.meta.url);",
       ].join("\r\n")
     );
@@ -366,7 +400,10 @@ test(
     assert.deepEqual(files["/level one.txt"], files["/public/level one.txt"]);
     assert.equal(readFileSync(join(out, "_assets", files["/plugin.txt"][0]), "utf8"), "generated");
     for (const ext of [".svg", ".css"]) assert.ok(Object.keys(files).some(file => file.endsWith(ext)));
-    assert.ok(!files["/assets/entry.js"]);
+    const [solver, ...others] = Object.keys(files).filter(file => file.endsWith(".js"));
+    assert.match(solver, /^\/assets\/solver-.*\.js$/);
+    assert.deepEqual(others, [], "a worker is one script");
+    assert.match(readFileSync(join(out, "_assets", files[solver][0]), "utf8"), /marker-scene/);
     assert.ok(!files["/.env"] && !files["/public/.env"] && !files["/.vite/manifest.json"]);
     for (const marker of [
       "12345678",

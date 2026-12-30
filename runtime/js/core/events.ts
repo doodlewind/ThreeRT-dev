@@ -155,8 +155,13 @@ export class ToggleEvent extends Event {
 }
 
 export class ErrorEvent extends Event {
-  readonly message: string; readonly error: any; readonly filename = ""; readonly lineno = 0; readonly colno = 0;
-  constructor(type: string, init: ErrorEventInit = {}) { super(type, init); this.message = init.message ?? ""; this.error = init.error; }
+  readonly message: string; readonly error: any; readonly filename: string; readonly lineno: number; readonly colno: number;
+  constructor(type: string, init: ErrorEventInit = {}) {
+    super(type, init);
+    this.message = init.message ?? ""; this.error = init.error;
+    this.filename = init.filename ?? ""; this.lineno = init.lineno ?? 0; this.colno = init.colno ?? 0;
+  }
+  get [Symbol.toStringTag]() { return "ErrorEvent"; }
 }
 
 export class MessageEvent<T = any> extends Event {
@@ -166,6 +171,7 @@ export class MessageEvent<T = any> extends Event {
     this.data = (init.data ?? null) as T; this.origin = init.origin ?? ""; this.lastEventId = init.lastEventId ?? "";
     this.source = init.source ?? null; this.ports = Object.freeze([...init.ports ?? []]);
   }
+  get [Symbol.toStringTag]() { return "MessageEvent"; }
 }
 
 export class CloseEvent extends Event {
@@ -297,30 +303,42 @@ function invoke(target: EventTarget, event: Event, phase: number, capture: boole
 export function reportError(e: unknown) {
   const err = e as any;
   try { console.error(err?.stack ? `${err.message}\n${err.stack}` : String(err)); } catch { /* */ }
-  try {
-    const g = globalThis as any;
-    if (typeof g.onerror === "function") g.onerror(String(err?.message ?? err), "", 0, 0, err);
-  } catch { /* */ }
+  try { uncaught(err); } catch { /* */ }
 }
 
-/** Define `on<type>` handler properties on a prototype. */
+/** Where an error comes from. (JavaScriptCore's say so. V8's have it in their text: `at name (address:line:column)`.) */
+export function placeOf(error: any) {
+  const [, file = "", row = 0, at = 0] = /([^\s(]+):(\d+):(\d+)/.exec(String(error?.stack ?? "")) ?? [];
+  const { sourceURL = file, line = row, column = at } = error ?? {};
+  return { filename: String(sourceURL), lineno: Number(line), colno: Number(column) };
+}
+
+/** Tells the page of an error that no script has caught, once the log has it. A worker tells whoever started it. */
+export let uncaught = (error: any) => {
+  const g = globalThis as any, { filename, lineno, colno } = placeOf(error);
+  if (typeof g.onerror === "function") g.onerror(String(error?.message ?? error), filename, lineno, colno, error);
+};
+export function onUncaught(f: typeof uncaught) { uncaught = f; }
+
+/** Define `on<type>` handler properties on a prototype. (JavaScriptCore names no object where a script says only
+ *  `onmessage = …`: it means the global one.) */
 export function defineHandlers(proto: object, types: string[]) {
   for (const type of types) {
     Object.defineProperty(proto, "on" + type, {
       configurable: true,
       enumerable: true,
-      get(this: EventTarget) { return this[HANDLERS]?.get(type)?.value ?? null; },
-      set(this: EventTarget, value: any) {
-        const handlers = (this[HANDLERS] ??= new Map());
+      get(this: EventTarget | undefined) { return (this ?? globalThis as unknown as EventTarget)[HANDLERS]?.get(type)?.value ?? null; },
+      set(this: EventTarget | undefined, value: any) {
+        const self = this ?? globalThis as unknown as EventTarget;
+        const handlers = (self[HANDLERS] ??= new Map());
         const existing = handlers.get(type);
         const fn = typeof value === "function" ? value : null;
         if (existing) {
           existing.value = fn;
-          if (!fn) { this.removeEventListener(type, existing.wrapper.fn); handlers.delete(type); }
+          if (!fn) { self.removeEventListener(type, existing.wrapper.fn); handlers.delete(type); }
           return;
         }
         if (!fn) return;
-        const self = this;
         const wrapper: Listener = {
           fn: function (this: any, e: Event) {
             const h = self[HANDLERS]?.get(type)?.value;
@@ -331,7 +349,7 @@ export function defineHandlers(proto: object, types: string[]) {
           capture: false, once: false, passive: false,
         };
         handlers.set(type, { value: fn, wrapper });
-        this.addEventListener(type, wrapper.fn);
+        self.addEventListener(type, wrapper.fn);
       },
     });
   }

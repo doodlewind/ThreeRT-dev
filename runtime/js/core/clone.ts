@@ -86,7 +86,7 @@ type Row = [kind: string, ...parts: any[]];
 export interface Parts {
   value: Said;
   list: Row[];
-  /** The bytes of the value, its own from now on. */
+  /** The bytes of the value, its own from now on. (With `lent`, those that were not handed over are still the sender's.) */
   buffers: ArrayBuffer[];
   /** What was handed over besides buffers, in the order it was named: what `HELD` had. */
   held: unknown[];
@@ -94,7 +94,8 @@ export interface Parts {
 /** Where an object that can be handed over has what it stands for. Null: it was handed over. */
 export const HELD: unique symbol = Symbol("held");
 
-export function serialize(value: unknown, transfer: readonly unknown[] = []): Parts {
+/** `lent`: whoever gets the parts copies the bytes before the sender goes on. */
+export function serialize(value: unknown, transfer: readonly unknown[] = [], lent = false): Parts {
   const list: Row[] = [], buffers: ArrayBuffer[] = [], held: unknown[] = [], places = new Map<unknown, [number]>();
   const add = (row: Row): [number] => [list.push(row) - 1];
   transfer.forEach((v: any, i) => {
@@ -123,7 +124,7 @@ export function serialize(value: unknown, transfer: readonly unknown[] = []): Pa
     if (Array.isArray(v)) { row[0] = "array"; return [Array.from(v, (x, i) => x !== undefined || i in v ? say(x) : [])]; }
     if (v instanceof Map) { row[0] = "map"; return [[...v].map(([key, x]) => [say(key), say(x)])]; }
     if (v instanceof Set) { row[0] = "set"; return [[...v].map(say)]; }
-    if (v instanceof ArrayBuffer) { row[0] = "buffer"; return [buffers.push(attached(v).slice(0)) - 1]; }
+    if (v instanceof ArrayBuffer) { row[0] = "buffer"; return [buffers.push(lent ? attached(v) : attached(v).slice(0)) - 1]; }
     const kind = kindOf(v);
     row[0] = kind ? "kind" : "object";
     return kind ? [kind.name, say(kind.take(v))] : [Object.keys(v).map(key => [key, say((v as any)[key])])];
