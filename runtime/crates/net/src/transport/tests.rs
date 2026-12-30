@@ -28,6 +28,15 @@ pub fn roots() -> RootCertStore {
     roots
 }
 
+pub fn tls_server() -> Arc<ServerConfig> {
+    let key = PrivateKeyDer::try_from(certificate().signing_key.serialize_der()).unwrap();
+    let config = ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+        .with_safe_default_protocol_versions().unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![certificate().cert.der().clone()], key).unwrap();
+    Arc::new(config)
+}
+
 trait Peer: Read + Write + Send {}
 impl<T: Read + Write + Send> Peer for T {}
 
@@ -44,12 +53,7 @@ fn server(tls: bool, serve: impl Fn(Box<dyn Peer>, TcpStream) + Send + Sync + 's
                 if !tls {
                     return serve(Box::new(tcp), raw);
                 }
-                let key = PrivateKeyDer::try_from(certificate().signing_key.serialize_der()).unwrap();
-                let config = ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
-                    .with_safe_default_protocol_versions().unwrap()
-                    .with_no_client_auth()
-                    .with_single_cert(vec![certificate().cert.der().clone()], key).unwrap();
-                serve(Box::new(StreamOwned::new(ServerConnection::new(Arc::new(config)).unwrap(), tcp)), raw);
+                serve(Box::new(StreamOwned::new(ServerConnection::new(tls_server()).unwrap(), tcp)), raw);
             });
         }
     });

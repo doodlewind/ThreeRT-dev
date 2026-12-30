@@ -179,7 +179,7 @@ impl Write for Stream {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         match self {
             Stream::Plain(s) => s.write(buf),
-            Stream::Tls(t) => t.write(buf),
+            Stream::Tls(t) => write_tls(t, buf),
         }
     }
     fn flush(&mut self) -> io::Result<()> {
@@ -187,6 +187,14 @@ impl Write for Stream {
             Stream::Plain(s) => s.flush(),
             Stream::Tls(t) => t.flush(),
         }
+    }
+}
+
+/// TLS takes nothing while its buffer is full, and says 0. To whoever writes, 0 is the end of the connection.
+fn write_tls(tls: &mut StreamOwned<ClientConnection, impl Read + Write>, buf: &[u8]) -> io::Result<usize> {
+    match tls.write(buf) {
+        Ok(0) if !buf.is_empty() => Err(io::ErrorKind::WouldBlock.into()),
+        result => result,
     }
 }
 
@@ -540,4 +548,71 @@ fn socks5(tcp: &mut Sock, ep: &Endpoint) -> Result<(), NetError> {
 /// stray bytes; any of them makes it unusable.
 pub fn idle_socket_alive(tcp: &TcpStream) -> bool {
     matches!(tcp.peek(&mut [0]), Err(e) if e.kind() == io::ErrorKind::WouldBlock)
+}
+
+#[cfg(test)]
+mod tests {
+    use rustls::ServerConnection;
+
+    use super::*;
+
+    /// A server at the end of a socket that takes `room` more bytes.
+    struct Narrow {
+        server: ServerConnection,
+        room: usize,
+        heard: Vec<u8>,
+    }
+
+    impl Read for Narrow {
+        fn read(&mut self, mut buf: &mut [u8]) -> io::Result<usize> {
+            if self.server.wants_write() { self.server.write_tls(&mut buf) } else { Err(io::ErrorKind::WouldBlock.into()) }
+        }
+    }
+
+    impl Write for Narrow {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            let taken = buf.len().min(self.room);
+            if taken == 0 {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            let taken = self.server.read_tls(&mut &buf[..taken])?;
+            self.server.process_new_packets().unwrap();
+            let _ = self.server.reader().read_to_end(&mut self.heard);
+            self.room -= taken;
+            Ok(taken)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_full_buffer_is_not_the_end_of_a_connection() {
+        let server = ServerConnection::new(crate::transport::tests::tls_server()).unwrap();
+        let mut narrow = Narrow { server, room: usize::MAX, heard: Vec::new() };
+        let mut client = ClientConnection::new(tls_config().unwrap(), "localhost".try_into().unwrap()).unwrap();
+        while client.is_handshaking() {
+            client.complete_io(&mut narrow).unwrap();
+        }
+        let mut tls = StreamOwned::new(client, narrow);
+        let message: Vec<u8> = (0..300_000u32).map(|i| (i * 7) as u8).collect();
+        let mut sent = 0;
+        // The socket takes a little at a time, less than what TLS adds to a message at first.
+        for room in [0, 10, 40, 1_000, 70_000, usize::MAX] {
+            tls.sock.room = room;
+            while sent < message.len() {
+                match write_tls(&mut tls, &message[sent..]) {
+                    Ok(0) => panic!("the end, after {sent} bytes, with room for {room} more"),
+                    Ok(n) => sent += n,
+                    Err(e) => {
+                        assert_eq!(e.kind(), io::ErrorKind::WouldBlock);
+                        break;
+                    }
+                }
+            }
+        }
+        assert_eq!(sent, message.len());
+        tls.flush().unwrap();
+        assert!(tls.sock.heard == message);
+    }
 }
