@@ -136,8 +136,11 @@ private final class Engine: NSObject {
         }
         var presented = false
         let begin = CACurrentMediaTime()
-        // What the processor saves is the GPU's: the phone has one budget for both.
+        #if !targetEnvironment(simulator)
+        // What the processor saves is the GPU's: the phone has one budget for both. (In the simulator the thread would be of
+        // a class for which macOS calls the link six times a second.)
         if let link { threert_pace(link.targetTimestamp - link.timestamp) }
+        #endif
         guard check(threert_frame(&presented)) else { return }
         frames += 1
         if presented { shown += 1 }
