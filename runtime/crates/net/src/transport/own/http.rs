@@ -5,34 +5,8 @@ use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::conn::{self, Cancel, Conn, Endpoint, NetError, Purpose, Stream};
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum RedirectMode {
-    Follow,
-    Error,
-    Manual,
-}
-
-pub struct Request {
-    pub method: String,
-    pub url: String,
-    /// Header names and values as Latin-1 byte strings, in the page's order.
-    pub headers: Vec<(String, String)>,
-    pub body: Option<Vec<u8>>,
-    pub redirect: RedirectMode,
-}
-
-pub struct Head {
-    pub status: u16,
-    pub status_text: String,
-    /// Lower-case names, in arrival order (`set-cookie` removed, as in browsers).
-    pub headers: Vec<(String, String)>,
-    pub url: String,
-    pub redirected: bool,
-    /// `redirect: "manual"` met a redirect: an opaque-redirect response.
-    pub opaque_redirect: bool,
-}
+use super::conn::{self, Cancel, Conn, Endpoint, Purpose, Stream};
+use crate::transport::types::{Head, MAX_BODY, MAX_REDIRECTS, NetError, RedirectMode, Request, readable};
 
 /// A parsed absolute http(s) URL (the page already normalised it with its URL class).
 #[derive(Clone, Debug)]
@@ -489,9 +463,6 @@ impl Response {
 
 // ---------------------------------------------------------------- fetch
 
-const MAX_REDIRECTS: usize = 20;
-const MAX_BODY: usize = 1 << 30;
-
 /// Run a request to completion: `on_head` gets the final response head (before the body is
 /// read, so the page's `fetch()` resolves as soon as headers arrive), then the decoded body is
 /// returned.
@@ -499,22 +470,17 @@ pub fn fetch(req: Request, cancel: &Arc<Cancel>, on_head: impl FnOnce(Head)) -> 
     follow(req, cancel, on_head).map_err(|e| if cancel.is_cancelled() { NetError::aborted() } else { e })
 }
 
-fn follow(req: Request, cancel: &Arc<Cancel>, on_head: impl FnOnce(Head)) -> Result<Vec<u8>, NetError> {
+fn follow(mut req: Request, cancel: &Arc<Cancel>, on_head: impl FnOnce(Head)) -> Result<Vec<u8>, NetError> {
     let mut url = Url::parse(&req.url)?;
-    let mut method = req.method.clone();
-    let mut headers = req.headers.clone();
-    let mut body = req.body.clone();
-    let mut redirected = false;
     for hop in 0..=MAX_REDIRECTS {
-        let resp = exchange(&url, &method, &headers, body.as_deref(), cancel)?;
+        let resp = exchange(&url, &req.method, &req.headers, req.body.as_deref(), cancel)?;
         let status = resp.status;
         let location = header(&resp.headers, "location").map(|s| s.to_string());
         if matches!(status, 301 | 302 | 303 | 307 | 308) && location.is_some() {
             let next = url.join(location.as_deref().unwrap_or("")).ok_or_else(|| NetError::new("ERR_INVALID_REDIRECT", ""))?;
             if req.redirect == RedirectMode::Manual {
-                let head = Head { status: 0, status_text: String::new(), headers: Vec::new(), url: url.href(), redirected, opaque_redirect: true };
                 let _ = resp.read_body(64 * 1024);
-                on_head(head);
+                on_head(Head::opaque(url.href()));
                 return Ok(Vec::new());
             }
             if req.redirect == RedirectMode::Error {
@@ -526,27 +492,17 @@ fn follow(req: Request, cancel: &Arc<Cancel>, on_head: impl FnOnce(Head)) -> Res
             let next_url = Url::parse(&next).map_err(|_| NetError::new("ERR_UNSAFE_REDIRECT", next.clone()))?;
             // Drain small bodies so the connection can be reused; drop it otherwise.
             let _ = resp.read_body(64 * 1024);
-            if (matches!(status, 301 | 302) && method == "POST") || (status == 303 && method != "GET" && method != "HEAD") {
-                method = "GET".into();
-                body = None;
-                headers.retain(|(k, _)| {
-                    !matches!(k.to_ascii_lowercase().as_str(), "content-type" | "content-encoding" | "content-language" | "content-location")
-                });
-            }
-            if next_url.origin() != url.origin() {
-                headers.retain(|(k, _)| !k.eq_ignore_ascii_case("authorization"));
-            }
+            req.follow(status, next, next_url.origin() == url.origin());
             url = next_url;
-            redirected = true;
             continue;
         }
         let encoding = header(&resp.headers, "content-encoding").map(|s| s.to_string());
         let head = Head {
             status,
             status_text: resp.reason.clone(),
-            headers: resp.headers.iter().filter(|(k, _)| k != "set-cookie" && k != "set-cookie2").cloned().collect(),
+            headers: resp.headers.iter().filter(|(k, _)| readable(k)).cloned().collect(),
             url: url.href(),
-            redirected,
+            redirected: hop > 0,
             opaque_redirect: false,
         };
         on_head(head);

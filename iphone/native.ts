@@ -16,6 +16,8 @@ export interface NativePage {
   device: boolean;
   /** Makes the page's scripts and the modules of a built package machine code. `work`: where; the next build uses its objects again. */
   compiled?: { package: string; work: string };
+  /** Lets the page reach the network by itself: a game that is an app of its own. The library's shell answers its pages. */
+  network?: boolean;
   /** Takes the native page that is in `lib` already. */
   skipCargo?: boolean;
 }
@@ -23,10 +25,10 @@ export interface NativePage {
 export const triple = (device: boolean) => device ? "aarch64-apple-ios" : "aarch64-apple-ios-sim";
 
 /** Builds it into `lib` and returns the linker's flags for what goes with it. */
-export async function nativePage({ page, lib, device, compiled, skipCargo }: NativePage): Promise<string[]> {
+export async function nativePage({ page, lib, device, compiled, network, skipCargo }: NativePage): Promise<string[]> {
   // An iPhone's JavaScriptCore only interprets: with `compiled`, the scripts the client evaluates (ThreeRT/Page.swift) and the
   // package's modules are a static library of their own, and the native page runs those.
-  const linkArgs: string[] = [], features: string[] = [], env: Record<string, string> = {}, target = triple(device);
+  const linkArgs: string[] = [], features = network ? ["--features", "network"] : [], env: Record<string, string> = {}, target = triple(device);
   mkdirSync(lib, { recursive: true });
   if (compiled) {
     const built = await buildPage({ out: compiled.work, units: clientUnits(page, compiled.package), target, log: line => console.log(`[compiled] ${line}`) });

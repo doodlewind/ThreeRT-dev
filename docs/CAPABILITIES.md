@@ -84,8 +84,8 @@ it keeps is there on the next visit). Without `persistent` a game runs all the s
 not saved. `indexedDB` is not among them: test for it as in a browser.
 
 `ThreeRT.capabilities.network` says what a page can reach of the network: `fetch` and `websocket`. A desktop game has both,
-to any address, and so has a game that is an Android app of its own. The list is empty in the library's clients, which
-answer `fetch` by rules of their own, and in a game's iOS app, which reads only its own files.
+and so has a game that is a phone's app of its own ([cli/README.md](../cli/README.md#network)). The list is empty in the
+library's clients, which answer `fetch` by rules of their own.
 
 `ThreeRT.capabilities.streaming` says how parts of a game's own files can reach the GPU beside `fetch`. With `direct`,
 the host reads byte ranges, unpacks them (meshopt) on threads of its own and puts them into buffers that the GPU copies

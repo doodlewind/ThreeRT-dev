@@ -4014,8 +4014,10 @@ dependencies = [
 name = "threert-net"
 version = "0.1.0"
 dependencies = [
+ "block2 0.6.2",
  "brotli-decompressor",
  "clipboard-win",
+ "dispatch2",
  "flate2",
  "httparse",
  "libc",

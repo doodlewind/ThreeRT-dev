@@ -462,7 +462,10 @@ static void Sink(const char *message, void *context) {
 
 - (void)foreground {
     _background = NO;
-    if (_started && !_failed) [self check:threert_visible(true)];
+    if (_started && !_failed) {
+        [self check:threert_visible(true)];
+        [self send:@{@"type": @"resume"}];
+    }
     _link.paused = NO;
 }
 

@@ -70,8 +70,8 @@ mod imp {
     }
 
     fn on_change(why: &str) {
-        crate::transport::proxy::invalidate();
-        crate::transport::http::clear_pool();
+        super::super::proxy::invalidate();
+        super::super::http::clear_pool();
         crate::transport::probe_sockets(why);
     }
 

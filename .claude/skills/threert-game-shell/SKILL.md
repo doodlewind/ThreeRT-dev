@@ -67,9 +67,9 @@ port is removing what assumed a page.
   `new THREE.ImageBitmapLoader().loadAsync("assets/x.png")` (set `texture.flipY = false` for bitmaps), `GLTFLoader`
   with relative paths. `TextureLoader` and anything that creates an `<img>` will not load. Files imported from code
   (`import url from "./x.png"`) are copied and work too.
-- **Network.** On Android `fetch` and `WebSocket` reach any address, as in a browser. On iOS a packaged game reads only
-  its own files: ask `ThreeRT.capabilities.network` before using a server, and let the game run without one. Copy remote
-  assets into the asset folder either way.
+- **Network.** `fetch` and `WebSocket` reach any server, as in a browser. Use `https://` and `wss://`: iOS allows the
+  plain ones only in the local network. A phone is often offline, so let the game run without its server, and copy
+  remote assets into the asset folder.
 - **Size.** `game.js` may be up to 16 MiB. Large data belongs in the asset folder.
 - **Timing and saves.** Drive the loop with `requestAnimationFrame` and real elapsed time (clamp large steps after a
   pause). `localStorage` persists per app.

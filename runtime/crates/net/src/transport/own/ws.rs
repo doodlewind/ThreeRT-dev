@@ -4,11 +4,6 @@
 //! The thread owns the tungstenite state machine. After the handshake its socket never blocks: a message that does not
 //! fit the socket waits for room while frames still come in. Events go to the main thread through an inbox; a task is
 //! posted only when the inbox goes from empty to non-empty, so a burst of frames costs one wake-up.
-//!
-//! Liveness: Chromium relies on TCP to notice a dead peer, which after sleep or a Wi-Fi change can
-//! take minutes. Here a ping goes out after `IDLE_PING` of silence, and right away when the network
-//! changes or the machine wakes (`Cmd::Probe`); no answer within the deadline closes the socket
-//! with 1006, so the page's reconnect logic runs promptly.
 
 use std::collections::VecDeque;
 use std::io;
@@ -22,36 +17,16 @@ use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::protocol::{CloseFrame, WebSocketConfig};
 use tungstenite::{Message, WebSocket};
 
-use super::conn::{self, Cancel, NetError, Purpose, Stream};
+use super::conn::{self, Cancel, Purpose, Stream};
 use super::http::Url;
+use crate::transport::types::{CLOSE_TIMEOUT, Cmd, Event, HANDSHAKE_TIMEOUT, NetError, Params, Pulse};
 
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
-const IDLE_PING: Duration = Duration::from_secs(30);
-const PING_TIMEOUT: Duration = Duration::from_secs(10);
-const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long we wait for the server's close frame after `close()` (Chromium's closing-handshake
-/// timeout; then the socket closes with 1006 and no error event).
-const CLOSE_TIMEOUT: Duration = Duration::from_secs(60);
 /// After the closing handshake the server should drop TCP; Chromium waits 2 s before doing it.
 const CLOSE_LINGER: Duration = Duration::from_secs(2);
 /// The library's own limit is 16 MiB; a browser has none to speak of.
 const MAX_MESSAGE: usize = 1 << 30;
 /// Messages taken from a busy socket before the page's own get their turn.
 const BURST: usize = 256;
-
-pub enum Cmd {
-    Text(String),
-    Binary(Vec<u8>),
-    Close(Option<(u16, String)>),
-    Probe,
-}
-
-pub enum Event {
-    Open { protocol: String, extensions: String },
-    Text(String),
-    Binary(Vec<u8>),
-    Close { code: u16, reason: String, clean: bool, error: bool },
-}
 
 pub struct Shared {
     cmds: Mutex<VecDeque<Cmd>>,
@@ -108,14 +83,6 @@ impl Shared {
     }
 }
 
-pub struct Params {
-    pub url: String,
-    pub protocols: Vec<String>,
-    pub origin: String,
-    pub user_agent: String,
-    pub accept_language: String,
-}
-
 /// Open a socket. `notify` runs on the I/O thread whenever events become available; it posts a
 /// main-thread task that calls `take_events`.
 pub fn open(p: Params, notify: impl Fn() + Send + 'static) -> io::Result<Arc<Shared>> {
@@ -128,7 +95,7 @@ pub fn open(p: Params, notify: impl Fn() + Send + 'static) -> io::Result<Arc<Sha
         teardown: AtomicBool::new(false),
     });
     let mut io = Io { shared: shared.clone(), notify: Box::new(notify), pending: Vec::new() };
-    let open = super::Open::new();
+    let open = crate::transport::Open::new();
     std::thread::Builder::new().name("net-websocket".into()).stack_size(super::STACK).spawn(move || {
         io.run(p);
         drop(open);
@@ -148,12 +115,6 @@ enum Flow {
     /// There may be more to read.
     Again,
     Done(Event),
-}
-
-/// The end of a socket whose peer did not take its leave. The page hears of an error where the connection never came
-/// about or broke the protocol, and not where it was lost.
-fn abnormal(error: bool) -> Event {
-    Event::Close { code: 1006, reason: String::new(), clean: false, error }
 }
 
 fn would_block(e: &tungstenite::Error) -> bool {
@@ -188,7 +149,7 @@ impl Io {
                 if !self.shared.cancel.is_cancelled() {
                     eprintln!("[net] WebSocket connection to '{}' failed: {e}", p.url);
                 }
-                abnormal(true)
+                Event::abnormal(true)
             }
         };
         self.emit(end);
@@ -204,22 +165,10 @@ impl Io {
         let bad = |e: tungstenite::Error| NetError::new("ERR_INVALID_URL", e.to_string());
         let mut req = p.url.as_str().into_client_request().map_err(bad)?;
         let h = req.headers_mut();
-        let mut put = |k: &'static str, v: &str| {
-            if let Ok(v) = v.parse() {
-                h.insert(k, v);
+        for (name, value) in p.headers() {
+            if let Ok(value) = value.parse() {
+                h.insert(name, value);
             }
-        };
-        put("Pragma", "no-cache");
-        put("Cache-Control", "no-cache");
-        put("User-Agent", &p.user_agent);
-        if !p.origin.is_empty() {
-            put("Origin", &p.origin);
-        }
-        if !p.accept_language.is_empty() {
-            put("Accept-Language", &p.accept_language);
-        }
-        if !p.protocols.is_empty() {
-            put("Sec-WebSocket-Protocol", &p.protocols.join(", "));
         }
         let config = WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE));
         let (mut ws, resp) = match tungstenite::client::client_with_config(req, stream, Some(config)) {
@@ -266,17 +215,17 @@ impl Io {
         let _ = poller.delete(ws.get_ref().tcp());
         end.unwrap_or_else(|e| {
             eprintln!("[net] WebSocket error: {e}");
-            abnormal(false)
+            Event::abnormal(false)
         })
     }
 
     fn talk(&mut self, ws: &mut WebSocket<Stream>, poller: &polling::Poller) -> io::Result<Event> {
-        let mut st = State { heard: Instant::now(), ping_deadline: None, close_deadline: None, peer_close: None, we_closed: false, sending: None };
+        let mut st = State { pulse: Pulse::new(), close_deadline: None, peer_close: None, we_closed: false, sending: None };
         let mut events = Events::new();
         loop {
             if self.shared.teardown.load(Ordering::SeqCst) {
                 let _ = ws.close(Some(CloseFrame { code: CloseCode::Away, reason: "".into() }));
-                return Ok(abnormal(false));
+                return Ok(Event::abnormal(false));
             }
             let read = self.receive(ws, &mut st);
             if let Flow::Done(end) = read {
@@ -290,21 +239,21 @@ impl Io {
             let now = Instant::now();
             if st.close_deadline.is_some_and(|c| now >= c) {
                 // Closing handshake done but the server kept TCP open: clean. No reply: 1006.
-                return Ok(st.goodbye().unwrap_or(abnormal(false)));
+                return Ok(st.goodbye().unwrap_or(Event::abnormal(false)));
             }
             // A message on its way says more than a ping behind it would: whether the peer still takes it.
             let silence = if st.sending.is_some() {
-                st.heard + conn::WRITE_TIMEOUT
+                st.pulse.heard + conn::WRITE_TIMEOUT
             } else {
-                st.ping_deadline.unwrap_or(st.heard + IDLE_PING)
+                st.pulse.due()
             };
             if now >= silence {
-                if st.sending.is_some() || st.ping_deadline.is_some() {
+                if st.sending.is_some() || st.pulse.deadline.is_some() {
                     eprintln!("[net] WebSocket peer stopped answering; closing");
-                    return Ok(abnormal(false));
+                    return Ok(Event::abnormal(false));
                 }
                 if st.close_deadline.is_none() {
-                    st.ping_deadline = Some(now + PING_TIMEOUT);
+                    st.pulse.asked();
                     if let Flow::Done(end) = self.post(ws, &mut st, 0, Message::Ping(Default::default())) {
                         return Ok(end);
                     }
@@ -320,7 +269,7 @@ impl Io {
             poller.wait(&mut events, Some(until.saturating_duration_since(now)))?;
             if events.iter().any(|e| e.writable) {
                 // There is room again: the peer has taken some of it.
-                st.heard();
+                st.pulse.heard();
             }
         }
     }
@@ -330,13 +279,13 @@ impl Io {
         for _ in 0..BURST {
             match ws.read() {
                 Ok(msg) => {
-                    st.heard();
+                    st.pulse.heard();
                     match msg {
                         Message::Text(t) => self.emit(Event::Text(t.as_str().to_owned())),
                         Message::Binary(b) => self.emit(Event::Binary(b.to_vec())),
                         Message::Close(frame) => {
                             st.peer_close = Some(frame.map(|f| (u16::from(f.code), f.reason.as_str().to_owned())).unwrap_or((1005, String::new())));
-                            st.close_deadline = Some(st.heard + CLOSE_LINGER);
+                            st.close_deadline = Some(st.pulse.heard + CLOSE_LINGER);
                         }
                         Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
                     }
@@ -370,19 +319,15 @@ impl Io {
                     if !closing {
                         st.we_closed = true;
                         st.close_deadline = Some(Instant::now() + CLOSE_TIMEOUT);
-                        st.ping_deadline = None;
+                        st.pulse.deadline = None;
                     }
                     (0, Message::Close(frame.map(|(code, reason)| CloseFrame { code: CloseCode::from(code), reason: reason.into() })))
                 }
                 Cmd::Probe => {
-                    let soon = Instant::now() + PROBE_TIMEOUT;
-                    let asked = st.ping_deadline;
-                    if !closing {
-                        st.ping_deadline = Some(asked.map_or(soon, |p| p.min(soon)));
-                    }
-                    if asked.is_some() {
+                    if closing {
                         continue;
                     }
+                    st.pulse.asked();
                     (0, Message::Ping(Default::default()))
                 }
             };
@@ -407,10 +352,8 @@ impl Io {
 }
 
 struct State {
-    /// The peer was there: a frame of it came, or it took more of ours.
-    heard: Instant,
-    /// A ping is outstanding; the peer is dead if nothing arrives by then.
-    ping_deadline: Option<Instant>,
+    /// (Taking more of what is on its way is a sign of life too.)
+    pulse: Pulse,
     close_deadline: Option<Instant>,
     /// The peer's close frame (code, reason).
     peer_close: Option<(u16, String)>,
@@ -420,11 +363,6 @@ struct State {
 }
 
 impl State {
-    fn heard(&mut self) {
-        self.heard = Instant::now();
-        self.ping_deadline = None;
-    }
-
     /// The end the peer announced, if it did.
     fn goodbye(&mut self) -> Option<Event> {
         self.peer_close.take().map(|(code, reason)| Event::Close { code, reason, clean: true, error: false })
@@ -439,10 +377,10 @@ impl State {
         }
         match e {
             Error::ConnectionClosed | Error::AlreadyClosed => Event::Close { code: 1005, reason: String::new(), clean: true, error: false },
-            Error::Protocol(ProtocolError::ResetWithoutClosingHandshake) => abnormal(false),
+            Error::Protocol(ProtocolError::ResetWithoutClosingHandshake) => Event::abnormal(false),
             e => {
                 eprintln!("[net] WebSocket error: {e}");
-                abnormal(!matches!(e, Error::Io(_)))
+                Event::abnormal(!matches!(e, Error::Io(_)))
             }
         }
     }

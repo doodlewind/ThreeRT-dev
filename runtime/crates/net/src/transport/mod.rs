@@ -1,25 +1,34 @@
 //! The host's own connections behind `fetch` and `WebSocket` (feature `transport`).
 //!
-//! Network I/O runs on worker threads and never touches JavaScript; results are posted to the main thread and
+//! Network I/O never runs on the page's thread and never touches JavaScript; results are posted to the main thread and
 //! delivered through the page's handler, unless the page went away meanwhile. Bodies and binary messages cross as
 //! ArrayBuffers that adopt the Rust allocation (no copy, no per-byte JS work).
+//!
+//! Who carries it: the crate itself (`own`), or on iOS the system (`apple`). Both offer the same `fetch` and `open`.
 
-mod conn;
-mod decode;
-mod http;
-mod netwatch;
-mod proxy;
+// (A Mac has the crate's own, and the system's for the tests.)
+#[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
+mod apple;
+#[cfg(not(target_os = "ios"))]
+mod own;
 #[cfg(test)]
 mod tests;
-mod ws;
+mod types;
 
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use jsc::{Ctx, Value};
+
+#[cfg(target_os = "ios")]
+use apple as carrier;
+#[cfg(not(target_os = "ios"))]
+use own as carrier;
+use carrier::{Cancel, Socket};
+use types::{Cmd, Event, Head, NetError, Params, RedirectMode, Request};
 
 use crate::{arg, dispatch, utf8};
 
@@ -34,12 +43,10 @@ const WS_CLOSE: f64 = 13.0;
 
 /// Requests at once to one server, as in every browser; the others wait for their turn.
 const PER_SERVER: usize = 6;
-/// As much as Android gives its own threads: there the system checks a server's certificate on them, in Java.
-const STACK: usize = 1 << 20;
 
 thread_local! {
-    static FETCHES: RefCell<HashMap<u32, Arc<conn::Cancel>>> = RefCell::new(HashMap::new());
-    static SOCKETS: RefCell<HashMap<u32, Arc<ws::Shared>>> = RefCell::new(HashMap::new());
+    static FETCHES: RefCell<HashMap<u32, Arc<Cancel>>> = RefCell::new(HashMap::new());
+    static SOCKETS: RefCell<HashMap<u32, Arc<Socket>>> = RefCell::new(HashMap::new());
 }
 
 /// Ask every open socket to check that its peer is still there (network change, wake).
@@ -47,7 +54,7 @@ fn probe_sockets(why: &str) {
     let n = SOCKETS.with(|s| {
         let s = s.borrow();
         for sh in s.values() {
-            sh.push(ws::Cmd::Probe);
+            sh.push(Cmd::Probe);
         }
         s.len()
     });
@@ -87,44 +94,6 @@ fn string_list(c: Ctx, v: Value) -> Vec<String> {
 
 // ---------------------------------------------------------------- fetch
 
-type Job = Box<dyn FnOnce() + Send>;
-
-/// The threads of one server, and the requests that wait for one.
-#[derive(Default)]
-struct Line {
-    threads: usize,
-    waiting: VecDeque<Job>,
-}
-
-static LINES: Mutex<Option<HashMap<String, Line>>> = Mutex::new(None);
-
-/// Run a request to `server` on a thread of its own, or on the next one that is done.
-fn enqueue(server: String, job: Job) -> std::io::Result<()> {
-    let mut lines = LINES.lock().unwrap();
-    let line = lines.get_or_insert_default().entry(server.clone()).or_default();
-    if line.threads == PER_SERVER {
-        line.waiting.push_back(job);
-        return Ok(());
-    }
-    std::thread::Builder::new().name("net-fetch".into()).stack_size(STACK).spawn(move || {
-        let mut job = Some(job);
-        while let Some(run) = job.take() {
-            run();
-            let mut lines = LINES.lock().unwrap();
-            let line = lines.as_mut().and_then(|l| l.get_mut(&server)).expect("a thread's line outlives it");
-            job = line.waiting.pop_front();
-            if job.is_none() {
-                line.threads -= 1;
-                if line.threads == 0 {
-                    lines.as_mut().unwrap().remove(&server);
-                }
-            }
-        }
-    })?;
-    line.threads += 1;
-    Ok(())
-}
-
 fn start_fetch(c: Ctx, a: &[Value]) -> jsc::NativeResult {
     let id = arg(a, 0, c).to_u32(c);
     let method = arg(a, 1, c).to_string(c);
@@ -133,39 +102,36 @@ fn start_fetch(c: Ctx, a: &[Value]) -> jsc::NativeResult {
     let headers: Vec<(String, String)> = flat.chunks(2).filter(|p| p.len() == 2).map(|p| (p[0].clone(), p[1].clone())).collect();
     let body = body_bytes(c, arg(a, 4, c));
     let redirect = match arg(a, 5, c).to_u32(c) {
-        1 => http::RedirectMode::Error,
-        2 => http::RedirectMode::Manual,
-        _ => http::RedirectMode::Follow,
+        1 => RedirectMode::Error,
+        2 => RedirectMode::Manual,
+        _ => RedirectMode::Follow,
     };
-    let server = http::Url::parse(&url).map(|u| u.origin()).unwrap_or_default();
-    let req = http::Request { method, url, headers, body, redirect };
+    let req = Request { method, url, headers, body, redirect };
     let generation = rt::page_gen();
-    let cancel = conn::Cancel::new().map_err(|e| e.to_string())?;
-    FETCHES.with(|f| f.borrow_mut().insert(id, cancel.clone()));
-    let run = move || {
-        let result = http::fetch(req, &cancel, |head| {
-            post_page(generation, move |c| {
-                if !FETCHES.with(|f| f.borrow().contains_key(&id)) {
-                    return;
-                }
-                let mut hv = Vec::with_capacity(head.headers.len() * 2);
-                for (k, v) in &head.headers {
-                    hv.push(c.str(k));
-                    hv.push(c.str(v));
-                }
-                let args = [
-                    c.num(FETCH_HEAD),
-                    c.num(id as f64),
-                    c.num(head.status as f64),
-                    c.str(&head.status_text),
-                    c.array(&hv),
-                    c.str(&head.url),
-                    c.bool(head.redirected),
-                    c.bool(head.opaque_redirect),
-                ];
-                dispatch(c, &args);
-            });
+    let on_head = move |head: Head| {
+        post_page(generation, move |c| {
+            if !FETCHES.with(|f| f.borrow().contains_key(&id)) {
+                return;
+            }
+            let mut hv = Vec::with_capacity(head.headers.len() * 2);
+            for (k, v) in &head.headers {
+                hv.push(c.str(k));
+                hv.push(c.str(v));
+            }
+            let args = [
+                c.num(FETCH_HEAD),
+                c.num(id as f64),
+                c.num(head.status as f64),
+                c.str(&head.status_text),
+                c.array(&hv),
+                c.str(&head.url),
+                c.bool(head.redirected),
+                c.bool(head.opaque_redirect),
+            ];
+            dispatch(c, &args);
         });
+    };
+    let on_end = move |result: Result<Vec<u8>, NetError>| {
         post_page(generation, move |c| {
             if FETCHES.with(|f| f.borrow_mut().remove(&id)).is_none() {
                 return;
@@ -179,10 +145,9 @@ fn start_fetch(c: Ctx, a: &[Value]) -> jsc::NativeResult {
             }
         });
     };
-    if enqueue(server, Box::new(run)).is_err() {
-        FETCHES.with(|f| f.borrow_mut().remove(&id));
-        return Err("could not start a network thread".into());
-    }
+    // (Neither gets to the page before this function has returned: both are posted to this thread.)
+    let cancel = carrier::fetch(req, on_head, on_end).map_err(|e| format!("could not start a request: {e}"))?;
+    FETCHES.with(|f| f.borrow_mut().insert(id, cancel));
     Ok(c.undefined())
 }
 
@@ -197,13 +162,13 @@ fn deliver_ws(id: u32, generation: u64) {
     for ev in sh.take_events() {
         let idv = c.num(id as f64);
         match ev {
-            ws::Event::Open { protocol, extensions } => dispatch(c, &[c.num(WS_OPEN), idv, c.str(&protocol), c.str(&extensions)]),
-            ws::Event::Text(s) => dispatch(c, &[c.num(WS_TEXT), idv, c.str(&s)]),
-            ws::Event::Binary(b) => {
+            Event::Open { protocol, extensions } => dispatch(c, &[c.num(WS_OPEN), idv, c.str(&protocol), c.str(&extensions)]),
+            Event::Text(s) => dispatch(c, &[c.num(WS_TEXT), idv, c.str(&s)]),
+            Event::Binary(b) => {
                 let buf = jsc::array_buffer(c, b);
                 dispatch(c, &[c.num(WS_BINARY), idv, buf]);
             }
-            ws::Event::Close { code, reason, clean, error } => {
+            Event::Close { code, reason, clean, error } => {
                 SOCKETS.with(|s| s.borrow_mut().remove(&id));
                 dispatch(c, &[c.num(WS_CLOSE), idv, c.num(code as f64), c.str(&reason), c.bool(clean), c.bool(error)]);
                 return;
@@ -214,21 +179,20 @@ fn deliver_ws(id: u32, generation: u64) {
 
 fn ws_open(c: Ctx, a: &[Value]) -> jsc::NativeResult {
     let id = arg(a, 0, c).to_u32(c);
-    let params = ws::Params {
+    let params = Params {
         url: arg(a, 1, c).to_string(c),
         protocols: string_list(c, arg(a, 2, c)),
         origin: arg(a, 3, c).to_string(c),
         user_agent: crate::user_agent(),
         accept_language: arg(a, 4, c).to_string(c),
     };
-    netwatch::install();
     let generation = rt::page_gen();
-    let shared = ws::open(params, move || rt::post(move || deliver_ws(id, generation))).map_err(|e| e.to_string())?;
-    SOCKETS.with(|s| s.borrow_mut().insert(id, shared));
+    let socket = carrier::open(params, move || rt::post(move || deliver_ws(id, generation))).map_err(|e| e.to_string())?;
+    SOCKETS.with(|s| s.borrow_mut().insert(id, socket));
     Ok(c.undefined())
 }
 
-fn socket(id: u32) -> Option<Arc<ws::Shared>> {
+fn socket(id: u32) -> Option<Arc<Socket>> {
     SOCKETS.with(|s| s.borrow().get(&id).cloned())
 }
 
@@ -253,8 +217,8 @@ pub(crate) fn install(c: Ctx, net: Value) {
         let id = arg(a, 0, c).to_u32(c);
         let data = arg(a, 1, c);
         let cmd = match data.bytes(c) {
-            Some(b) => ws::Cmd::Binary(b.to_vec()),
-            None => ws::Cmd::Text(utf8(c, data)),
+            Some(b) => Cmd::Binary(b.to_vec()),
+            None => Cmd::Text(utf8(c, data)),
         };
         if let Some(s) = socket(id) {
             s.push(cmd);
@@ -266,7 +230,7 @@ pub(crate) fn install(c: Ctx, net: Value) {
         let code = arg(a, 1, c).to_i32(c);
         let frame = (code > 0).then(|| (code as u16, arg(a, 2, c).to_string(c)));
         if let Some(s) = socket(id) {
-            s.push(ws::Cmd::Close(frame));
+            s.push(Cmd::Close(frame));
         }
         Ok(c.undefined())
     }));

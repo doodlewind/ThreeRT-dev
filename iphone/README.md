@@ -54,7 +54,8 @@ games themselves only run on a device.
 ## One game as its own app
 
 A ray traced game (`"renderer": "hybrid"` in `threert.json`) becomes an app that anybody can publish under their own name:
-its icon, its id, its package inside. A tap opens the game itself. There is no library, and it needs no network.
+its icon, its id, its package inside. A tap opens the game itself. There is no library. The game reaches the network
+by itself ([cli/README.md](../cli/README.md#network)).
 
 ```sh
 threert init my-game --template raytraced        # templates/raytraced: a room, a lamp, touch

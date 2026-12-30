@@ -37,9 +37,10 @@ game in `app/`, the icons, an asset catalog with the launch screen's colour, and
    device gets the error card with the reason.
 2. The page starts at the drawable size (the game's `resolution`, or the screen's height if smaller) and evaluates
    `three.js`, then `game.js`, in a fresh JavaScriptCore realm.
-3. Every frame the display link drives the page. The game's `fetch` calls come to the shell, which answers only with
-   files inside `app/` (or the dev server in a development build).
-4. Going to the background sends `suspend` to the game and stops drawing; coming back resumes.
+3. Every frame the display link drives the page. The game's own files come from the shell, which reads them in `app/` (or
+   from the dev server in a development build). For everything else the native page has connections of its own
+   ([cli/README.md](../cli/README.md#network)).
+4. Going to the background sends `suspend` to the game and stops drawing; coming back sends `resume`.
 
 Controller buttons map to `a b x y l1 r1 l2 r2`, the D-pad, `start` (Menu) and `select` (Options). A keyboard maps
 arrows, Space and Return (A), Escape (B), X and Y.
@@ -54,7 +55,7 @@ A build without `--release` adds three launch arguments (simulator, `xcrun simct
 | `-threertInput touch` or `gamepad` | Force a mode, for trying touch controls in a simulator that has the Mac's controller |
 | `-threertDrive '[[ms, event], …]'` | Send input events at times after the first frame, for smoke tests nobody touches: `[[800, {"type":"touch","id":1,"phase":"down","x":480,"y":320}], [900, {"type":"touch","id":1,"phase":"up","x":480,"y":320}]]` |
 
-Release builds ignore all three and do not allow local networking.
+Release builds ignore all three.
 
 ## On an iPhone or iPad
 
@@ -67,5 +68,4 @@ upload) are not automated yet.
 ## Limits
 
 - No sound: the shell has no audio output yet.
-- No network: a packaged game reads only its own files.
 - No Xcode project means no Xcode debugging of the shell. Use `threert run ios` and read the console it prints.

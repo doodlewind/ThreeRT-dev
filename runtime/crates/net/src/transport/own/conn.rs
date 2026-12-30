@@ -15,27 +15,15 @@ use rustls::{CertificateError, ClientConfig, ClientConnection, StreamOwned};
 use socket2::{Domain, Protocol, Socket, Type};
 
 use super::proxy::{self, Proxy};
+use crate::transport::types::{NetError, READ_TIMEOUT};
 
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long one address of a server has before the next one is tried beside it (RFC 8305).
 const NEXT_ADDRESS: Duration = Duration::from_millis(250);
-/// Longest wait for the next byte of a response (Chromium has no fetch timeout; this only stops a
-/// dead peer from pinning a worker thread forever).
-pub const READ_TIMEOUT: Duration = Duration::from_secs(300);
 /// A send that cannot make progress for this long means the peer is gone.
 pub const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// A failure, named like Chromium's net errors (`net::ERR_…`) so logs read the same.
-#[derive(Debug, Clone)]
-pub struct NetError {
-    pub code: &'static str,
-    pub detail: String,
-}
-
 impl NetError {
-    pub fn new(code: &'static str, detail: impl Into<String>) -> Self {
-        NetError { code, detail: detail.into() }
-    }
     pub fn io(e: &io::Error) -> Self {
         use io::ErrorKind::*;
         let code = match e.kind() {
@@ -50,18 +38,9 @@ impl NetError {
         };
         NetError::new(code, e.to_string())
     }
-    pub fn aborted() -> Self {
-        NetError::new("ERR_ABORTED", "aborted")
-    }
     /// The connection went away, and nobody said more than that.
     pub fn lost(&self) -> bool {
         matches!(self.code, "ERR_CONNECTION_RESET" | "ERR_CONNECTION_CLOSED" | "ERR_CONNECTION_ABORTED" | "ERR_EMPTY_RESPONSE")
-    }
-}
-
-impl std::fmt::Display for NetError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.detail.is_empty() { write!(f, "net::{}", self.code) } else { write!(f, "net::{} ({})", self.code, self.detail) }
     }
 }
 
@@ -443,7 +422,7 @@ fn trust(builder: rustls::ConfigBuilder<ClientConfig, rustls::WantsVerifier>) ->
 /// (The tests have a server of their own, whose certificate no system knows.)
 #[cfg(test)]
 fn trust(builder: rustls::ConfigBuilder<ClientConfig, rustls::WantsVerifier>) -> Result<Trusting, String> {
-    Ok(builder.with_root_certificates(super::tests::roots()))
+    Ok(builder.with_root_certificates(crate::transport::tests::roots()))
 }
 
 fn tls_handshake(host: &str, mut sock: Sock) -> Result<StreamOwned<ClientConnection, Sock>, NetError> {

@@ -1,9 +1,10 @@
-//! The transport against servers of this process, over plain TCP and TLS.
+//! What a page gets from a server, whoever carries it. The servers are of this process.
 
+use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Barrier, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -12,16 +13,99 @@ use rustls::pki_types::PrivateKeyDer;
 use rustls::{RootCertStore, ServerConfig, ServerConnection, StreamOwned};
 use tungstenite::Message;
 
-use super::conn::Cancel;
-use super::http::{Head, RedirectMode, Request, fetch};
-use super::ws::{Cmd, Event, Params, Shared, open};
+use super::types::*;
 
-fn certificate() -> &'static CertifiedKey<rcgen::KeyPair> {
+/// One of the two sides of `carrier`.
+trait Carrier {
+    /// With and without TLS, where the tests' certificate is trusted.
+    const TLS: &'static [bool];
+    type Cancel: Send + Sync + 'static;
+    type Socket: Send + Sync + 'static;
+    fn fetch(req: Request, on_head: impl FnOnce(Head) + Send + 'static, on_end: impl FnOnce(Result<Vec<u8>, NetError>) + Send + 'static) -> Arc<Self::Cancel>;
+    fn cancel(cancel: &Self::Cancel);
+    fn open(params: Params, notify: impl Fn() + Send + Sync + 'static) -> Arc<Self::Socket>;
+    fn push(socket: &Arc<Self::Socket>, cmd: Cmd);
+    fn take_events(socket: &Self::Socket) -> Vec<Event>;
+    fn teardown(socket: &Self::Socket);
+    fn buffered(socket: &Self::Socket) -> &AtomicU64;
+}
+
+macro_rules! carriers {
+    ($($(#[$attr:meta])* $name:ident = $module:ident, $tls:expr;)*) => {$(
+        $(#[$attr])*
+        struct $name;
+        $(#[$attr])*
+        impl Carrier for $name {
+            const TLS: &'static [bool] = $tls;
+            type Cancel = super::$module::Cancel;
+            type Socket = super::$module::Socket;
+            fn fetch(req: Request, on_head: impl FnOnce(Head) + Send + 'static, on_end: impl FnOnce(Result<Vec<u8>, NetError>) + Send + 'static) -> Arc<Self::Cancel> {
+                super::$module::fetch(req, on_head, on_end).unwrap()
+            }
+            fn cancel(cancel: &Self::Cancel) {
+                cancel.cancel();
+            }
+            fn open(params: Params, notify: impl Fn() + Send + Sync + 'static) -> Arc<Self::Socket> {
+                super::$module::open(params, notify).unwrap()
+            }
+            fn push(socket: &Arc<Self::Socket>, cmd: Cmd) {
+                socket.push(cmd);
+            }
+            fn take_events(socket: &Self::Socket) -> Vec<Event> {
+                socket.take_events()
+            }
+            fn teardown(socket: &Self::Socket) {
+                socket.teardown();
+            }
+            fn buffered(socket: &Self::Socket) -> &AtomicU64 {
+                &socket.buffered
+            }
+        }
+    )*};
+}
+
+carriers! {
+    Own = own, &[false, true];
+    #[cfg(target_os = "macos")]
+    Apple = apple, &[false];
+}
+
+/// Each of these is a test of every carrier.
+macro_rules! tests {
+    ($($name:ident)*) => {
+        mod by_the_crate {
+            $(#[test] fn $name() { super::$name::<super::Own>(); })*
+        }
+        #[cfg(target_os = "macos")]
+        mod by_the_system {
+            $(#[test] fn $name() { super::$name::<super::Apple>(); })*
+        }
+    };
+}
+
+tests! {
+    a_page_gets_what_the_server_says
+    a_connection_serves_the_next_request_too
+    a_redirect_is_followed_as_the_page_wants
+    a_certificate_that_nobody_vouches_for_is_refused
+    a_refused_connection_says_so
+    an_abort_ends_the_wait_for_an_answer
+    a_server_gets_six_requests_at_once
+    messages_come_back_whole_and_in_order
+    frames_come_in_while_a_message_waits_for_room
+    the_last_words_arrive
+    a_server_hears_why_the_page_leaves
+    the_ways_a_socket_ends
+    a_page_that_goes_takes_leave
+    a_peer_that_does_not_answer_is_given_up
+}
+
+pub fn certificate() -> &'static CertifiedKey<rcgen::KeyPair> {
     static KEY: OnceLock<CertifiedKey<rcgen::KeyPair>> = OnceLock::new();
     KEY.get_or_init(|| generate_simple_self_signed(["localhost".into()]).unwrap())
 }
 
-/// What the client trusts here (conn.rs).
+/// What the crate's own TLS trusts here (own/conn.rs).
 pub fn roots() -> RootCertStore {
     let mut roots = RootCertStore::empty();
     roots.add(certificate().cert.der().clone()).unwrap();
@@ -37,11 +121,11 @@ pub fn tls_server() -> Arc<ServerConfig> {
     Arc::new(config)
 }
 
-trait Peer: Read + Write + Send {}
+pub trait Peer: Read + Write + Send {}
 impl<T: Read + Write + Send> Peer for T {}
 
 /// A server that gives each connection to `serve` on a thread of its own. Returns its port.
-fn server(tls: bool, serve: impl Fn(Box<dyn Peer>, TcpStream) + Send + Sync + 'static) -> u16 {
+pub fn server(tls: bool, serve: impl Fn(Box<dyn Peer>, TcpStream) + Send + Sync + 'static) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let serve = Arc::new(serve);
@@ -60,9 +144,7 @@ fn server(tls: bool, serve: impl Fn(Box<dyn Peer>, TcpStream) + Send + Sync + 's
     port
 }
 
-// ---------------------------------------------------------------- fetch
-
-fn request_head(peer: &mut dyn Peer) -> Option<String> {
+pub fn request_head(peer: &mut dyn Peer) -> Option<String> {
     let mut head = Vec::new();
     let mut byte = [0];
     while !head.ends_with(b"\r\n\r\n") {
@@ -74,24 +156,68 @@ fn request_head(peer: &mut dyn Peer) -> Option<String> {
     Some(String::from_utf8(head).unwrap())
 }
 
-fn get(url: String) -> Result<(Head, Vec<u8>), String> {
-    get_until(url, &Cancel::new().unwrap())
+fn field<'a>(head: &'a str, name: &str) -> Option<&'a str> {
+    head.lines().find_map(|line| line.split_once(": ").filter(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v))
 }
 
-fn get_until(url: String, cancel: &Arc<Cancel>) -> Result<(Head, Vec<u8>), String> {
-    ask("GET", url, cancel)
+// ---------------------------------------------------------------- fetch
+
+type Answer = Result<(Head, Vec<u8>), String>;
+
+/// Send a request, and wait for its end elsewhere.
+fn begin<C: Carrier>(req: Request) -> (Arc<C::Cancel>, impl FnOnce() -> Answer) {
+    let (heads, head) = channel();
+    let (ends, end) = channel();
+    let cancel = C::fetch(req, move |h| heads.send(h).unwrap(), move |e| ends.send(e).unwrap());
+    (cancel, move || {
+        let body = end.recv_timeout(Duration::from_secs(20)).expect("no answer and no error").map_err(|e| e.to_string())?;
+        Ok((head.try_recv().expect("a body without its head"), body))
+    })
 }
 
-fn ask(method: &str, url: String, cancel: &Arc<Cancel>) -> Result<(Head, Vec<u8>), String> {
-    let mut head = None;
-    let req = Request { method: method.into(), url, headers: vec![], body: None, redirect: RedirectMode::Follow };
-    let body = fetch(req, cancel, |h| head = Some(h)).map_err(|e| e.to_string())?;
-    Ok((head.unwrap(), body))
+fn ask(method: &str, url: String) -> Request {
+    Request { method: method.into(), url, headers: vec![], body: None, redirect: RedirectMode::Follow }
 }
 
-#[test]
-fn a_connection_serves_the_next_request_too() {
-    for tls in [false, true] {
+fn answer<C: Carrier>(req: Request) -> Answer {
+    begin::<C>(req).1()
+}
+
+fn a_page_gets_what_the_server_says<C: Carrier>() {
+    let port = server(false, |mut peer, _| {
+        while let Some(head) = request_head(&mut *peer) {
+            let mut body = vec![0; field(&head, "content-length").map_or(0, |n| n.parse().unwrap())];
+            peer.read_exact(&mut body).unwrap();
+            // Its own head, and the body turned round.
+            let text = head.trim_end().replace("\r\n", "\n");
+            body.reverse();
+            write!(peer, "HTTP/1.1 418 I'm a teapot\r\nX-One: 1\r\nx-two: a\r\nX-Two: b\r\nSet-Cookie: secret=1\r\nContent-Length: {}\r\n\r\n{text}\n", text.len() + 1 + body.len()).unwrap();
+            peer.write_all(&body).unwrap();
+        }
+    });
+    let body: Vec<u8> = (0..3_000_000u32).map(|i| (i * 7) as u8).collect();
+    let mut req = ask("PUT", format!("http://127.0.0.1:{port}/a%20b|c?q={{1}}&%C3%A9"));
+    req.headers = [("X-Mine", "caf\u{e9}"), ("origin", "http://game"), ("user-agent", "test"), ("accept-language", "en"), ("content-type", "game/save")]
+        .map(|(k, v)| (k.to_string(), v.to_string()))[1..]
+        .to_vec();
+    req.body = Some(body.clone());
+    let (head, answer) = answer::<C>(req).unwrap();
+    assert_eq!((head.status, head.redirected, head.opaque_redirect), (418, false, false));
+    assert_eq!(head.url, format!("http://127.0.0.1:{port}/a%20b|c?q={{1}}&%C3%A9"));
+    let header = |name: &str| head.headers.iter().filter(|(k, _)| k == name).map(|(_, v)| v.as_str()).collect::<Vec<_>>().join(", ");
+    assert_eq!((header("x-one"), header("x-two"), header("set-cookie")), ("1".into(), "a, b".into(), String::new()));
+    let (sent, echo) = answer.split_at(answer.len() - body.len());
+    assert!(echo.iter().rev().eq(body.iter()));
+    let sent = str::from_utf8(sent).unwrap();
+    assert!(sent.starts_with("PUT /a%20b|c?q={1}&%C3%A9 HTTP/1.1\n"), "{sent}");
+    for (name, value) in [("origin", "http://game"), ("user-agent", "test"), ("accept-language", "en"), ("content-type", "game/save")] {
+        assert_eq!(field(sent, name), Some(value), "{sent}");
+    }
+    assert_eq!((field(sent, "cookie"), field(sent, "referer")), (None, None), "{sent}");
+}
+
+fn a_connection_serves_the_next_request_too<C: Carrier>() {
+    for &tls in C::TLS {
         let connections = Arc::new(AtomicUsize::new(0));
         let count = connections.clone();
         let port = server(tls, move |mut peer, _| {
@@ -104,202 +230,192 @@ fn a_connection_serves_the_next_request_too() {
         });
         let scheme = if tls { "https" } else { "http" };
         for path in ["/a", "/bc"] {
-            let (head, body) = get(format!("{scheme}://localhost:{port}{path}")).unwrap();
+            let (head, body) = answer::<C>(ask("GET", format!("{scheme}://localhost:{port}{path}"))).unwrap();
             assert_eq!((head.status, body.as_slice()), (200, path.as_bytes()));
         }
         assert_eq!(connections.load(Ordering::SeqCst), 1, "tls {tls}");
     }
 }
 
-/// The server closes a kept connection when the next request comes, with or without the start of an answer.
-#[test]
-fn a_request_goes_out_again_only_when_its_connection_was_lost() {
-    for (answer, asked, result) in [("", 3, "fine"), ("HTTP/1.1 200", 2, "ERR_RESPONSE_HEADERS_TRUNCATED"), ("hello\r\n\r\n", 2, "ERR_INVALID_HTTP_RESPONSE")] {
-        let requests = Arc::new(AtomicUsize::new(0));
-        let count = requests.clone();
-        let port = server(false, move |mut peer, _| {
-            while request_head(&mut *peer).is_some() {
-                if count.fetch_add(1, Ordering::SeqCst) == 1 {
-                    return peer.write_all(answer.as_bytes()).unwrap();
-                }
-                peer.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nfine").unwrap();
+fn a_redirect_is_followed_as_the_page_wants<C: Carrier>() {
+    // `/<status>/<where to>`, and at `/end` what came there.
+    let serve = |mut peer: Box<dyn Peer>, _: TcpStream| {
+        while let Some(head) = request_head(&mut *peer) {
+            let mut body = vec![0; field(&head, "content-length").map_or(0, |n| n.parse().unwrap())];
+            peer.read_exact(&mut body).unwrap();
+            let mut words = head.split(' ');
+            let (method, path) = (words.next().unwrap(), words.next().unwrap());
+            if let Some((status, to)) = path[1..].split_once('/') {
+                write!(peer, "HTTP/1.1 {status} Moved\r\nLocation: {}\r\nContent-Length: 0\r\n\r\n", to.replace('~', "/")).unwrap();
+            } else {
+                let came = format!("{method} {} {:?} {:?}", String::from_utf8(body).unwrap(), field(&head, "content-type"), field(&head, "authorization"));
+                write!(peer, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{came}", came.len()).unwrap();
             }
-        });
-        let post = || ask("POST", format!("http://127.0.0.1:{port}/"), &Cancel::new().unwrap());
-        assert_eq!(post().unwrap().1, b"fine");
-        let second = post().map(|(_, body)| String::from_utf8(body).unwrap()).unwrap_or_else(|e| e);
-        assert!(second.contains(result), "{answer:?}: {second}");
-        assert_eq!(requests.load(Ordering::SeqCst), asked, "{answer:?}");
-    }
-}
-
-#[test]
-fn a_chunked_body_says_the_truth_about_its_size() {
-    let port = server(false, |mut peer, _| {
-        let head = request_head(&mut *peer).unwrap();
-        let body = head.split(' ').nth(1).unwrap()[1..].replace('_', "\r\n").replace('~', " ");
-        write!(peer, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{body}").unwrap();
-    });
-    let body = |chunks: &str| get(format!("http://127.0.0.1:{port}/{chunks}")).map(|(_, b)| String::from_utf8(b).unwrap()).unwrap_or_else(|e| e);
-    assert_eq!(body("5_hello_1~~;name=x_!_0__"), "hello!");
-    for (chunks, error) in [
-        ("ffffffffffffffff_hello_0__", "ERR_FILE_TOO_BIG"),
-        ("1_h_ffffffffffffffff_hello_0__", "ERR_FILE_TOO_BIG"),
-        ("1ffffffffffffffff_hello_0__", "ERR_INVALID_CHUNKED_ENCODING"),
-        ("+5_hello_0__", "ERR_INVALID_CHUNKED_ENCODING"),
-        ("_hello_0__", "ERR_INVALID_CHUNKED_ENCODING"),
-        ("4_hello_0__", "ERR_INVALID_CHUNKED_ENCODING"),
-        ("5_hel", "ERR_INCOMPLETE_CHUNKED_ENCODING"),
+        }
+    };
+    let (port, elsewhere) = (server(false, serve), server(false, serve));
+    let send = |method: &str, path: &str, redirect| {
+        let body = (method != "GET").then(|| b"save".to_vec());
+        let headers = [("content-type", "game/save"), ("authorization", "me")].map(|(k, v)| (k.to_string(), v.to_string())).to_vec();
+        answer::<C>(Request { method: method.into(), url: format!("http://127.0.0.1:{port}{path}"), headers, body, redirect })
+    };
+    let kept = r#"Some("game/save") Some("me")"#;
+    for (method, path, came) in [
+        ("GET", "/302/~end", format!("GET  {kept}")),
+        ("POST", "/301/~end", r#"GET  None Some("me")"#.into()),
+        ("POST", "/302/~end", r#"GET  None Some("me")"#.into()),
+        ("PUT", "/302/~end", format!("PUT save {kept}")),
+        ("PUT", "/303/~end", r#"GET  None Some("me")"#.into()),
+        ("POST", "/307/~end", format!("POST save {kept}")),
+        ("POST", "/308/~307~~end", format!("POST save {kept}")),
+        ("POST", &format!("/307/http:~~127.0.0.1:{elsewhere}~end"), r#"POST save Some("game/save") None"#.into()),
     ] {
-        let e = body(chunks);
-        assert!(e.contains(error), "{chunks}: {e}");
+        let (head, body) = send(method, path, RedirectMode::Follow).unwrap();
+        assert_eq!((head.status, head.redirected, String::from_utf8(body).unwrap()), (200, true, came), "{method} {path}");
+        assert!(head.url.ends_with("/end"), "{}", head.url);
     }
-}
-
-/// As many servers end: without the TLS goodbye.
-#[test]
-fn a_body_ends_with_its_connection() {
-    let port = server(true, |mut peer, raw| {
-        let head = request_head(&mut *peer).unwrap();
-        let length = if head.starts_with("GET /short") { "Content-Length: 9\r\n" } else { "" };
-        write!(peer, "HTTP/1.1 200 OK\r\n{length}\r\nhello").unwrap();
-        peer.flush().unwrap();
-        raw.shutdown(std::net::Shutdown::Write).unwrap();
-        let _ = peer.read(&mut [0]);
+    let (head, body) = send("GET", "/302/~end", RedirectMode::Manual).unwrap();
+    assert_eq!((head.status, head.opaque_redirect, head.headers.len(), body.len()), (0, true, 0, 0));
+    assert!(head.url.ends_with("/302/~end"), "{}", head.url);
+    let error = send("GET", "/302/~end", RedirectMode::Error).err().unwrap();
+    assert!(error.contains("ERR_UNSAFE_REDIRECT"), "{error}");
+    // It leads to itself.
+    let port = server(false, |mut peer, _| {
+        while request_head(&mut *peer).is_some() {
+            peer.write_all(b"HTTP/1.1 302 Found\r\nLocation: /again\r\nContent-Length: 0\r\n\r\n").unwrap();
+        }
     });
-    assert_eq!(get(format!("https://localhost:{port}/")).unwrap().1, b"hello");
-    let short = get(format!("https://localhost:{port}/short")).err().unwrap();
-    assert!(short.contains("ERR_CONTENT_LENGTH_MISMATCH"), "{short}");
+    let error = answer::<C>(ask("GET", format!("http://127.0.0.1:{port}/"))).err().unwrap();
+    assert!(error.contains("ERR_TOO_MANY_REDIRECTS"), "{error}");
 }
 
-#[test]
-fn a_certificate_for_another_name_is_refused() {
+fn a_certificate_that_nobody_vouches_for_is_refused<C: Carrier>() {
     let port = server(true, |mut peer, _| {
         let _ = peer.read(&mut [0]);
     });
-    let e = get(format!("https://127.0.0.1:{port}/")).err().unwrap();
-    assert!(e.contains("ERR_CERT_COMMON_NAME_INVALID"), "{e}");
+    let error = answer::<C>(ask("GET", format!("https://127.0.0.1:{port}/"))).err().unwrap();
+    assert!(error.contains("ERR_CERT_"), "{error}");
 }
 
-#[test]
-fn a_refused_connection_says_so() {
+fn a_refused_connection_says_so<C: Carrier>() {
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let start = Instant::now();
-    let e = get(format!("http://127.0.0.1:{port}/")).err().unwrap();
-    assert!(e.contains("ERR_CONNECTION_REFUSED"), "{e}");
+    let error = answer::<C>(ask("GET", format!("http://127.0.0.1:{port}/"))).err().unwrap();
+    assert!(error.contains("ERR_CONNECTION_REFUSED"), "{error}");
     assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
 }
 
-/// No answer at all comes from this address (RFC 5737), and the next one is not kept waiting for it.
-#[test]
-fn an_address_that_leads_nowhere_does_not_hold_up_the_next() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let cancel = Cancel::new().unwrap();
-    let start = Instant::now();
-    let addrs = ["192.0.2.1:9".parse().unwrap(), listener.local_addr().unwrap()];
-    let tcp = super::conn::first(&addrs, &cancel).unwrap();
-    assert_eq!(tcp.peer_addr().unwrap(), addrs[1]);
-    assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
-
-    let start = Instant::now();
-    std::thread::scope(|s| {
-        let connection = s.spawn(|| super::conn::first(&addrs[..1], &cancel));
-        std::thread::sleep(Duration::from_millis(100));
-        cancel.cancel();
-        assert!(connection.join().unwrap().is_err());
-    });
-    assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
-}
-
-#[test]
-fn an_abort_ends_the_wait_for_an_answer() {
-    for tls in [false, true] {
+fn an_abort_ends_the_wait_for_an_answer<C: Carrier>() {
+    for &tls in C::TLS {
         let (asked, was_asked) = channel();
         let port = server(tls, move |mut peer, _| {
             request_head(&mut *peer);
             asked.send(()).unwrap();
             let _ = peer.read(&mut [0]);
         });
-        let cancel = Cancel::new().unwrap();
-        std::thread::scope(|s| {
-            let request = s.spawn(|| get_until(format!("{}://localhost:{port}/", if tls { "https" } else { "http" }), &cancel));
-            was_asked.recv().unwrap();
-            // (The client is at its read by then.)
-            std::thread::sleep(Duration::from_millis(50));
-            let start = Instant::now();
-            cancel.cancel();
-            let e = request.join().unwrap().err().unwrap();
-            assert!(e.contains("ERR_ABORTED"), "{e}");
-            assert!(start.elapsed() < Duration::from_secs(1), "tls {tls}: {:?}", start.elapsed());
-        });
+        let (cancel, end) = begin::<C>(ask("GET", format!("{}://localhost:{port}/", if tls { "https" } else { "http" })));
+        was_asked.recv().unwrap();
+        // (The client is at its read by then.)
+        std::thread::sleep(Duration::from_millis(50));
+        let start = Instant::now();
+        C::cancel(&cancel);
+        let error = end().err().unwrap();
+        assert!(error.contains("ERR_ABORTED"), "{error}");
+        assert!(start.elapsed() < Duration::from_secs(1), "tls {tls}: {:?}", start.elapsed());
     }
 }
 
-#[test]
-fn a_server_gets_six_requests_at_once() {
+/// Another server's do not wait for them, and neither do they wait for its sockets.
+fn a_server_gets_six_requests_at_once<C: Carrier>() {
     let (now, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
-    let (done, finished) = channel();
-    for _ in 0..20 {
-        let (now, most, done) = (now.clone(), most.clone(), done.clone());
-        super::enqueue("http://six".into(), Box::new(move || {
-            most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
-            std::thread::sleep(Duration::from_millis(20));
-            now.fetch_sub(1, Ordering::SeqCst);
-            done.send(()).unwrap();
-        })).unwrap();
-    }
-    // Another server's do not wait for them.
-    let (other, others) = channel();
-    super::enqueue("http://other".into(), Box::new(move || other.send(()).unwrap())).unwrap();
-    others.recv_timeout(Duration::from_secs(5)).unwrap();
-    for _ in 0..20 {
-        finished.recv_timeout(Duration::from_secs(5)).unwrap();
+    let (count, peak) = (now.clone(), most.clone());
+    let slow = server(false, move |mut peer, _| {
+        while let Some(head) = request_head(&mut *peer) {
+            if let Some(key) = field(&head, "sec-websocket-key") {
+                let accept = tungstenite::handshake::derive_accept_key(key.as_bytes());
+                write!(peer, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n").unwrap();
+                let _ = peer.read(&mut [0]);
+                return;
+            }
+            peak.fetch_max(count.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(100));
+            count.fetch_sub(1, Ordering::SeqCst);
+            peer.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").unwrap();
+        }
+    });
+    let sockets: Vec<_> = (0..8).map(|_| Socket::<C>::to(format!("ws://localhost:{slow}/"), &[])).collect();
+    let sockets: Vec<_> = sockets.into_iter().map(|mut s| { assert!(matches!(s.next(), Event::Open { .. })); s }).collect();
+    let ends: Vec<_> = (0..20).map(|_| begin::<C>(ask("GET", format!("http://localhost:{slow}/"))).1).collect();
+    let quick = server(false, |mut peer, _| {
+        request_head(&mut *peer);
+        peer.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").unwrap();
+    });
+    let start = Instant::now();
+    answer::<C>(ask("GET", format!("http://localhost:{quick}/"))).unwrap();
+    assert!(start.elapsed() < Duration::from_millis(300), "{:?}", start.elapsed());
+    for end in ends {
+        end().unwrap();
     }
     assert_eq!(most.load(Ordering::SeqCst), 6);
+    for s in &sockets {
+        C::teardown(&s.socket);
+    }
 }
 
 // ---------------------------------------------------------------- WebSocket
 
 /// A socket, and what happens to it.
-struct Socket {
-    shared: Arc<Shared>,
+struct Socket<C: Carrier> {
+    socket: Arc<C::Socket>,
     ready: Receiver<()>,
-    events: std::collections::VecDeque<Event>,
+    events: VecDeque<Event>,
 }
 
-impl Socket {
-    fn open(tls: bool, port: u16) -> Self {
+impl<C: Carrier> Socket<C> {
+    fn to(url: String, protocols: &[&str]) -> Self {
         let (notify, ready) = channel();
-        let shared = open(
-            Params {
-                url: format!("{}://localhost:{port}/room?x=1", if tls { "wss" } else { "ws" }),
-                protocols: vec!["one".into(), "two".into()],
-                origin: "http://localhost".into(),
-                user_agent: "test".into(),
-                accept_language: "en".into(),
-            },
-            move || notify.send(()).unwrap(),
-        )
-        .unwrap();
-        Self { shared, ready, events: Default::default() }
+        let params = Params {
+            url,
+            protocols: protocols.iter().map(|p| p.to_string()).collect(),
+            origin: "http://localhost".into(),
+            user_agent: "test".into(),
+            accept_language: "en".into(),
+        };
+        let socket = C::open(params, move || {
+            let _ = notify.send(());
+        });
+        Self { socket, ready, events: VecDeque::new() }
+    }
+
+    fn open(tls: bool, port: u16) -> Self {
+        Self::to(format!("{}://localhost:{port}/room?x=1", if tls { "wss" } else { "ws" }), &["one", "two"])
+    }
+
+    fn push(&self, cmd: Cmd) {
+        C::push(&self.socket, cmd);
     }
 
     fn next(&mut self) -> Event {
         while self.events.is_empty() {
             self.ready.recv_timeout(Duration::from_secs(20)).expect("nothing happened");
-            self.events.extend(self.shared.take_events());
+            self.events.extend(C::take_events(&self.socket));
         }
         self.events.pop_front().unwrap()
     }
 
     fn opened(&mut self) {
-        assert!(matches!(self.next(), Event::Open { protocol, .. } if protocol == "two"));
+        match self.next() {
+            Event::Open { protocol, extensions } => assert_eq!((protocol.as_str(), extensions.as_str()), ("two", "")),
+            _ => panic!("not open"),
+        }
     }
 
     fn closed(&mut self) -> (u16, String, bool, bool) {
         match self.next() {
             Event::Close { code, reason, clean, error } => (code, reason, clean, error),
-            _ => panic!("still talking"),
+            Event::Open { .. } => panic!("open"),
+            Event::Text(t) => panic!("still talking: {t}"),
+            Event::Binary(b) => panic!("still talking: {} bytes", b.len()),
         }
     }
 }
@@ -312,7 +428,7 @@ fn room(tls: bool, serve: impl Fn(Room, TcpStream) + Send + Sync + 'static) -> u
         #[allow(clippy::result_large_err)]
         let choose = |req: &Request, mut res: Response| {
             assert_eq!((req.uri().to_string().as_str(), &req.headers()["origin"]), ("/room?x=1", &"http://localhost".parse().unwrap()));
-            assert_eq!(req.headers()["sec-websocket-protocol"], "one, two");
+            assert_eq!((&req.headers()["sec-websocket-protocol"], &req.headers()["user-agent"]), (&"one, two".parse().unwrap(), &"test".parse().unwrap()));
             res.headers_mut().insert("sec-websocket-protocol", "two".parse().unwrap());
             Ok(res)
         };
@@ -328,30 +444,46 @@ fn echo(mut ws: Room) {
     }
 }
 
-#[test]
-fn messages_come_back_whole_and_in_order() {
-    for tls in [false, true] {
-        let mut s = Socket::open(tls, room(tls, |ws, _| echo(ws)));
+/// What the page's close frame says, if one comes.
+type Farewell = Result<Option<(u16, String)>, String>;
+
+/// Tells how the page leaves, and how many messages came before.
+fn listen(mut ws: Room, tell: &Sender<(usize, Farewell)>) {
+    let mut messages = 0;
+    let farewell = loop {
+        match ws.read() {
+            Ok(Message::Close(frame)) => break Ok(frame.map(|f| (u16::from(f.code), f.reason.to_string()))),
+            Ok(m) => messages += (m.is_text() || m.is_binary()) as usize,
+            Err(e) => break Err(e.to_string()),
+        }
+    };
+    let _ = tell.send((messages, farewell));
+    // (Its own close frame goes out as it reads on.)
+    while ws.read().is_ok() {}
+}
+
+fn messages_come_back_whole_and_in_order<C: Carrier>() {
+    for &tls in C::TLS {
+        let mut s = Socket::<C>::open(tls, room(tls, |ws, _| echo(ws)));
         s.opened();
         // Sizes on both sides of a TLS record, and one that no socket takes at once.
         let sizes = [0, 1, 125, 126, 16_383, 16_385, 70_000, 6_000_000, 3];
         for (i, n) in sizes.iter().enumerate() {
-            s.shared.push(Cmd::Text(format!("héllo {i}")));
-            s.shared.push(Cmd::Binary((0..*n).map(|b| (b * 7 + i) as u8).collect()));
+            s.push(Cmd::Text(format!("héllo {i}")));
+            s.push(Cmd::Binary((0..*n).map(|b| (b * 7 + i) as u8).collect()));
         }
         for (i, n) in sizes.iter().enumerate() {
             assert!(matches!(s.next(), Event::Text(t) if t == format!("héllo {i}")), "tls {tls}, {n}");
             assert!(matches!(s.next(), Event::Binary(b) if b.len() == *n && b.iter().enumerate().all(|(b, v)| *v == (b * 7 + i) as u8)), "tls {tls}, {n}");
         }
-        assert_eq!(s.shared.buffered.load(Ordering::SeqCst), 0);
-        s.shared.push(Cmd::Close(Some((4001, "bye".into()))));
+        assert_eq!(C::buffered(&s.socket).load(Ordering::SeqCst), 0);
+        s.push(Cmd::Close(Some((4001, "bye".into()))));
         assert_eq!(s.closed(), (4001, "bye".into(), true, false), "tls {tls}");
     }
 }
 
 /// Each side has more to send than the other's socket holds, and neither reads until it has sent it.
-#[test]
-fn frames_come_in_while_a_message_waits_for_room() {
+fn frames_come_in_while_a_message_waits_for_room<C: Carrier>() {
     const BYTES: usize = 15_000_000;
     let (sent, server_sent) = channel();
     let port = room(false, move |mut ws, _| {
@@ -359,32 +491,82 @@ fn frames_come_in_while_a_message_waits_for_room() {
         sent.send(()).unwrap();
         echo(ws);
     });
-    let mut s = Socket::open(false, port);
-    s.shared.push(Cmd::Binary(vec![2; BYTES]));
+    let mut s = Socket::<C>::open(false, port);
     s.opened();
+    s.push(Cmd::Binary(vec![2; BYTES]));
     server_sent.recv_timeout(Duration::from_secs(20)).expect("the client did not read while it was sending");
     assert!(matches!(s.next(), Event::Binary(b) if b.len() == BYTES && b[0] == 1));
     assert!(matches!(s.next(), Event::Binary(b) if b.len() == BYTES && b[0] == 2));
 }
 
-#[test]
-fn the_ways_a_socket_ends() {
+/// Of either side, before it closes.
+fn the_last_words_arrive<C: Carrier>() {
+    const WORDS: usize = 300;
+    let (heard, server_heard) = channel();
+    let mut s = Socket::<C>::open(false, room(false, move |ws, _| listen(ws, &heard)));
+    s.opened();
+    for _ in 0..WORDS {
+        s.push(Cmd::Binary(vec![7; 20_000]));
+    }
+    s.push(Cmd::Close(Some((3001, "é".into()))));
+    assert_eq!(server_heard.recv_timeout(Duration::from_secs(20)).unwrap(), (WORDS, Ok(Some((3001, "é".into())))));
+    assert_eq!(s.closed(), (3001, "é".into(), true, false));
+
+    let port = room(false, |mut ws, _| {
+        for i in 0..WORDS {
+            ws.send(Message::text(i.to_string())).unwrap();
+        }
+        ws.close(None).unwrap();
+        while ws.read().is_ok() {}
+    });
+    let mut s = Socket::<C>::open(false, port);
+    s.opened();
+    for i in 0..WORDS {
+        assert!(matches!(s.next(), Event::Text(t) if t == i.to_string()), "{i}");
+    }
+    assert_eq!(s.closed(), (1005, String::new(), true, false));
+}
+
+fn a_server_hears_why_the_page_leaves<C: Carrier>() {
+    let longest = "é".repeat(61) + "e";
+    for frame in [None, Some((1000, "")), Some((3001, "x")), Some((4999, "bye")), Some((4999, &*longest))] {
+        let frame = frame.map(|(code, reason)| (code, reason.to_string()));
+        let (say, heard) = channel();
+        let mut s = Socket::<C>::open(false, room(false, move |ws, _| listen(ws, &say)));
+        s.opened();
+        s.push(Cmd::Close(frame.clone()));
+        let said = heard.recv_timeout(Duration::from_secs(5)).unwrap().1.unwrap();
+        assert_eq!(said.as_ref().map(|f| f.0), frame.as_ref().map(|f| f.0));
+        // (iOS cannot say a single byte.)
+        assert!(said == frame || frame.as_ref().is_some_and(|f| f.1.len() == 1), "{said:?}");
+        let (code, _, clean, error) = s.closed();
+        assert_eq!((code, clean, error), (frame.map_or(1005, |f| f.0), true, false));
+    }
+}
+
+fn the_ways_a_socket_ends<C: Carrier>() {
     use tungstenite::protocol::{CloseFrame, frame::coding::CloseCode};
-    for tls in [false, true] {
+    for &tls in C::TLS {
         // The server says why.
         let port = room(tls, |mut ws, _| {
             ws.send(Message::text("last")).unwrap();
             ws.close(Some(CloseFrame { code: CloseCode::Library(4100), reason: "full".into() })).unwrap();
             while ws.read().is_ok() {}
         });
-        let mut s = Socket::open(tls, port);
+        let mut s = Socket::<C>::open(tls, port);
         s.opened();
         assert!(matches!(s.next(), Event::Text(t) if t == "last"));
         assert_eq!(s.closed(), (4100, "full".into(), true, false));
 
-        // It is gone.
+        // The page gives no reason.
+        let mut s = Socket::<C>::open(tls, room(tls, |ws, _| echo(ws)));
+        s.opened();
+        s.push(Cmd::Close(None));
+        assert_eq!(s.closed(), (1005, String::new(), true, false));
+
+        // The server is gone.
         let port = room(tls, |_, raw| raw.shutdown(std::net::Shutdown::Both).unwrap());
-        let mut s = Socket::open(tls, port);
+        let mut s = Socket::<C>::open(tls, port);
         s.opened();
         assert_eq!(s.closed(), (1006, String::new(), false, false));
 
@@ -394,7 +576,7 @@ fn the_ways_a_socket_ends() {
             ws.get_mut().flush().unwrap();
             let _ = ws.read();
         });
-        let mut s = Socket::open(tls, port);
+        let mut s = Socket::<C>::open(tls, port);
         s.opened();
         assert_eq!(s.closed(), (1006, String::new(), false, true));
 
@@ -404,40 +586,38 @@ fn the_ways_a_socket_ends() {
             peer.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n").unwrap();
             peer.flush().unwrap();
         });
-        assert_eq!(Socket::open(tls, port).closed(), (1006, String::new(), false, true));
+        assert_eq!(Socket::<C>::open(tls, port).closed(), (1006, String::new(), false, true));
+
+        // The page does not wait for it to answer.
+        let port = server(tls, |mut peer, _| {
+            request_head(&mut *peer);
+            let _ = peer.read(&mut [0]);
+        });
+        let mut s = Socket::<C>::open(tls, port);
+        s.push(Cmd::Close(None));
+        assert_eq!(s.closed(), (1006, String::new(), false, true));
     }
 }
 
-#[test]
-fn a_page_that_goes_takes_leave() {
-    let (left, code) = channel();
-    let port = room(true, move |mut ws, _| {
-        let last = loop {
-            match ws.read() {
-                Ok(Message::Close(f)) => break f.map(|f| u16::from(f.code)),
-                Ok(_) => {}
-                Err(_) => break None,
-            }
-        };
-        left.send(last).unwrap();
-    });
-    let mut s = Socket::open(true, port);
+fn a_page_that_goes_takes_leave<C: Carrier>() {
+    let (left, farewell) = channel();
+    let port = room(C::TLS.contains(&true), move |ws, _| listen(ws, &left));
+    let mut s = Socket::<C>::open(C::TLS.contains(&true), port);
     s.opened();
-    s.shared.teardown();
-    assert_eq!(code.recv_timeout(Duration::from_secs(5)).unwrap(), Some(1001));
+    C::teardown(&s.socket);
+    assert_eq!(farewell.recv_timeout(Duration::from_secs(5)).unwrap(), (0, Ok(Some((1001, String::new())))));
 }
 
-#[test]
-fn a_peer_that_does_not_answer_is_given_up() {
+fn a_peer_that_does_not_answer_is_given_up<C: Carrier>() {
     let hold = Arc::new(Barrier::new(2));
     let held = hold.clone();
     let port = room(false, move |_ws, _raw| {
         held.wait();
     });
-    let mut s = Socket::open(false, port);
+    let mut s = Socket::<C>::open(false, port);
     s.opened();
     let start = Instant::now();
-    s.shared.push(Cmd::Probe);
+    s.push(Cmd::Probe);
     assert_eq!(s.closed(), (1006, String::new(), false, false));
     let waited = start.elapsed();
     assert!(waited > Duration::from_secs(4) && waited < Duration::from_secs(8), "{waited:?}");

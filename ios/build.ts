@@ -39,7 +39,7 @@ run("node", [join(root, "android/build.ts"), "--js-only", "--app", resolve(appDi
 // 2. The native page as a static library.
 const targetDir = process.env.THREERT_IOS_TARGET_DIR ?? join(root, "android/native/target");
 run("cargo", ["rustc", "--locked", "--lib", "--crate-type", "staticlib", "--profile", profile, "--target", triple,
-  "--manifest-path", join(root, "android/native/Cargo.toml")], { ...process.env, CARGO_TARGET_DIR: targetDir, IPHONEOS_DEPLOYMENT_TARGET: minimum });
+  "--manifest-path", join(root, "android/native/Cargo.toml"), "--features", "network"], { ...process.env, CARGO_TARGET_DIR: targetDir, IPHONEOS_DEPLOYMENT_TARGET: minimum });
 const library = join(targetDir, triple, profile, "libthreert_android.a");
 
 // 3. The app bundle.
@@ -109,8 +109,8 @@ const plist: Record<string, unknown> = {
   ITSAppUsesNonExemptEncryption: false,
   ...(icons[""] ? { CFBundleIcons: { CFBundlePrimaryIcon: { CFBundleIconFiles: icons[""], CFBundleIconName: "AppIcon" } } } : {}),
   ...(icons["~ipad"] ? { "CFBundleIcons~ipad": { CFBundlePrimaryIcon: { CFBundleIconFiles: [...icons[""], ...icons["~ipad"]], CFBundleIconName: "AppIcon" } } } : {}),
-  // The CLI's dev server on this Mac (simulator) or through a tunnel (device).
-  ...(release ? {} : { NSAppTransportSecurity: { NSAllowsLocalNetworking: true } }),
+  // Without TLS only in the local network (cli/README.md, "Network"), where the CLI's dev server is too.
+  NSAppTransportSecurity: { NSAllowsLocalNetworking: true },
 };
 const json = join(tmpdir(), `threert-info-${process.pid}.json`);
 writeFileSync(json, JSON.stringify(plist));

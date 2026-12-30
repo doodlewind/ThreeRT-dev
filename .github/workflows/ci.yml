@@ -431,6 +431,8 @@ jobs:
       # The iOS Metal surface and Android Vulkan surface share the native host crate.
       - run: rustup target add aarch64-apple-ios
       - run: IPHONEOS_DEPLOYMENT_TARGET=16.0 cargo check --locked --manifest-path android/native/Cargo.toml --target aarch64-apple-ios
+      # As a game's own app has it, with the system's connections.
+      - run: IPHONEOS_DEPLOYMENT_TARGET=16.0 cargo check --locked --manifest-path android/native/Cargo.toml --target aarch64-apple-ios --features network
       # Offline cargo metadata reads the full lockfile before applying its Android target filter.
       - run: cargo fetch --locked --manifest-path android/native/Cargo.toml
       - run: cd android && npm ci && npm test

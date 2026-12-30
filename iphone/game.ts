@@ -1,5 +1,5 @@
 // Builds one game as an iPhone app of its own (README.md, "One game as its own app"): the player of ThreeRT for iPhone
-// without its library, and the game's package inside. It opens straight into the game and needs no network.
+// without its library, and the game's package inside. It opens straight into the game.
 //
 //   node iphone/game.ts --app <package> --out <Name.app | Name.xcarchive>
 //
@@ -53,7 +53,7 @@ if (!flag("--skip-js")) {
 
 // 2. The native page, with the scripts and the game as machine code.
 const lib = join(work, "lib");
-const linkArgs = await nativePage({ page, lib, device: true, compiled: compiled ? { package: from, work: join(work, "compiled") } : undefined, skipCargo: flag("--skip-cargo") });
+const linkArgs = await nativePage({ page, lib, device: true, compiled: compiled ? { package: from, work: join(work, "compiled") } : undefined, network: true, skipCargo: flag("--skip-cargo") });
 
 // 3. What the app carries: the game's files, its icon, the launch screen's colour, what it uses of the system.
 const game = join(work, "game");
@@ -91,6 +91,8 @@ const spec = {
       CFBundleDisplayName: app.name, CFBundleName: app.name, CFBundleShortVersionString: app.version, CFBundleVersion: String(app.build),
       CFBundleExecutable: "$(EXECUTABLE_NAME)", CFBundleIdentifier: "$(PRODUCT_BUNDLE_IDENTIFIER)",
       LSRequiresIPhoneOS: true, LSApplicationCategoryType: "public.app-category.games", ITSAppUsesNonExemptEncryption: false,
+      // Without TLS only in the local network (cli/README.md, "Network").
+      NSAppTransportSecurity: { NSAllowsLocalNetworking: true },
       // Less work in the background while it runs, and steadier clocks. The second key is for iOS before 18.6.
       LSSupportsGameMode: true, GCSupportsGameMode: true,
       GCSupportsControllerUserInteraction: true, GCSupportedGameControllers: [{ ProfileName: "ExtendedGamepad" }],

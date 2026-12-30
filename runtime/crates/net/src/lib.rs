@@ -1,8 +1,8 @@
 //! `__native.net`: fetch, WebSocket and clipboard for `runtime/js/net.ts`.
 //!
-//! With the feature `transport` a page's connections are this crate's own (`transport/`). Without it they are the
+//! With the feature `transport` this crate makes a page's connections (`transport/`). Without it they are the
 //! host's: the Android, iOS and Windows clients answer requests in their shells, under their own rules, and feed the
-//! results into the same handler, `handler(kind, id, ...)`. A host may do both: a game that is an Android app of its own
+//! results into the same handler, `handler(kind, id, ...)`. A host may do both: a game that is a phone's app of its own
 //! gets its files from the shell and the rest from here (android/runtime/files.ts).
 
 #[cfg_attr(not(feature = "transport"), allow(dead_code))]

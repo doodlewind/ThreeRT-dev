@@ -200,8 +200,8 @@ The game runs in a JavaScriptCore realm, not a browser. It has:
 - The HUD hooks from `ThreeRT.extensions.get("pocket").hooks`: `panel`, `label`, `button` and `onInput`, on a 960 × 540
   logical screen ([android/examples/README.md](../android/examples/README.md)). A button bound to `"a"` is pressed by a
   tap or by the controller's A.
-- `fetch` for the game's own files, and on Android `fetch` and `WebSocket` to any address ([below](#network)), `ImageBitmapLoader` / `createImageBitmap`, `localStorage`, `requestAnimationFrame`,
-  timers, `TextDecoder` and `console`.
+- `fetch` for the game's own files, `fetch` and `WebSocket` for the network ([below](#network)), `ImageBitmapLoader` /
+  `createImageBitmap`, `localStorage`, `requestAnimationFrame`, timers, `TextDecoder` and `console`.
 - `navigator.languages`: the user's, as the system has them. `crypto`: random values, `randomUUID()` and
   `subtle.digest()`; the other methods of `subtle` reject with `NotSupportedError`.
 - `__boot.input.scheme`: `"touch"` or `"gamepad"`, how this device plays the game. Show touch controls only in touch
@@ -220,14 +220,21 @@ data in the asset folder.
 
 ### Network
 
-An Android game has `fetch` and `WebSocket` as in a browser, to any address, with nothing to declare. Its own address,
-`https://app.threert.local`, is what servers see as the `Origin`. Requests to that address read the files inside the app;
-all others go to the network. Certificates are judged by Android, as for any app. Plain `http://` and `ws://` work too,
-which a game on the local network may need. A proxy set in Android is not used. While the game is in the background Android
-may stop it, and with it its sockets: when it comes back they are checked, and one whose server has gone gets its `close`.
+A game has `fetch` and `WebSocket` as in a browser, with nothing to declare. Its own address, `https://app.threert.local`,
+is what servers see as the `Origin`. Requests to that address read the files inside the app; all others go to the network.
+While the game is in the background the system may stop it, and with it its sockets: when it comes back they are checked,
+and one whose server has gone gets its `close`.
 
-An iOS game reads only its own files. `ThreeRT.capabilities.network` ([docs/CAPABILITIES.md](../docs/CAPABILITIES.md))
-says which of the two a game runs on.
+| | Android | iOS |
+| --- | --- | --- |
+| `https://`, `wss://` | any address | any address |
+| `http://`, `ws://` | any address | the local network only, as Apple has it for every app |
+| Certificates | judged by Android, as for any app | judged by iOS, as for any app |
+| A proxy that the user has set | not used | used |
+| `statusText` | as the server sent it | empty, as over HTTP/2 |
+
+On iOS the connections are the system's own (`NSURLSession`), so the app has no encryption of its own to declare to Apple. The
+first time a game reaches for the local network iOS asks the player whether it may.
 
 The template game shows each of these. The skill in
 [.claude/skills/threert-game-shell](../.claude/skills/threert-game-shell/SKILL.md) walks through porting an existing

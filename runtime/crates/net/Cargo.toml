@@ -6,16 +6,19 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-# Connections of the crate's own, for a host whose pages reach the network by themselves: the desktop, and a game that is
-# an Android app of its own. (The library's clients answer requests in their shells, which decide what a page may reach.)
+# Connections, for a host whose pages reach the network by themselves: the desktop, and a game that is a phone's app of its
+# own. (The library's clients answer requests in their shells, which decide what a page may reach.) On iOS they are the
+# system's, elsewhere the crate's own.
 transport = [
-    "dep:brotli-decompressor", "dep:flate2", "dep:httparse", "dep:libc", "dep:polling", "dep:rustls", "dep:rustls-platform-verifier",
-    "dep:socket2", "dep:tungstenite", "dep:windows-sys",
+    "dep:block2", "dep:brotli-decompressor", "dep:dispatch2", "dep:flate2", "dep:httparse", "dep:libc", "dep:objc2", "dep:objc2-foundation",
+    "dep:polling", "dep:rustls", "dep:rustls-platform-verifier", "dep:socket2", "dep:tungstenite", "dep:windows-sys",
 ]
 
 [dependencies]
 jsc.workspace = true
 rt.workspace = true
+
+[target.'cfg(not(target_os = "ios"))'.dependencies]
 httparse = { version = "1.10", optional = true }
 polling = { version = "3", optional = true }
 # The same TLS on every system; whom to trust is the system's to say.
@@ -24,21 +27,30 @@ rustls-platform-verifier = { version = "0.7", optional = true }
 socket2 = { version = "0.6", optional = true }
 tungstenite = { version = "0.30", optional = true, default-features = false, features = ["handshake"] }
 
+[target.'cfg(target_os = "ios")'.dependencies]
+block2 = { version = "0.6", optional = true }
+dispatch2 = { version = "0.3", optional = true, default-features = false, features = ["std"] }
+objc2 = { version = "0.6", optional = true }
+objc2-foundation = { version = "0.3", optional = true, default-features = false, features = [
+    "std", "block2", "NSData", "NSDate", "NSDictionary", "NSEnumerator", "NSError", "NSHTTPCookieStorage", "NSObject", "NSOperation",
+    "NSString", "NSURL", "NSURLCache", "NSURLCredentialStorage", "NSURLError", "NSURLRequest", "NSURLResponse", "NSURLSession", "NSValue",
+] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
 
-[target.'cfg(not(target_os = "macos"))'.dependencies]
+[target.'cfg(not(any(target_os = "macos", target_os = "ios")))'.dependencies]
 flate2 = { version = "1", optional = true }
 
-[target.'cfg(not(any(target_os = "macos", target_os = "android")))'.dependencies]
+[target.'cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))'.dependencies]
 brotli-decompressor = { version = "6", optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 brotli-decompressor = "6"
 
-[target.'cfg(unix)'.dependencies]
+[target.'cfg(all(unix, not(target_os = "ios")))'.dependencies]
 libc = { version = "0.2", optional = true }
 
 [target.'cfg(windows)'.dependencies]
@@ -50,6 +62,15 @@ windows-sys = { version = "0.61", optional = true, features = [
 [dev-dependencies]
 jsc = { package = "threert-jsc", path = "../jsc", features = ["jsc"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+
+# The connections of iOS are tried on a Mac.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+block2 = "0.6"
+dispatch2 = { version = "0.3", default-features = false, features = ["std"] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std", "block2", "NSData", "NSDate", "NSDictionary", "NSEnumerator", "NSError", "NSHTTPCookieStorage", "NSObject", "NSOperation",
+    "NSString", "NSURL", "NSURLCache", "NSURLCredentialStorage", "NSURLError", "NSURLRequest", "NSURLResponse", "NSURLSession", "NSValue",
+] }
 
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61", features = [

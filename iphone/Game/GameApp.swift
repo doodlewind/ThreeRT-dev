@@ -1,6 +1,6 @@
 // One game as an app of its own (`threert build ios`, iphone/game.ts): the player of ThreeRT for iPhone (ThreeRT/Page.swift)
-// without its library. It opens the game it carries, shows nothing of its own beside it, and needs no network: a game that
-// wants a menu or a ray tracing switch draws it.
+// without its library. It opens the game it carries and shows nothing of its own beside it: a game that wants a menu or a ray
+// tracing switch draws it.
 import SwiftUI
 import UIKit
 
