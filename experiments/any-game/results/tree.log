@@ -1,0 +1,121 @@
+== the whole world in Node
+$OUT/tree/node.mjs 1812 KiB 46 words of TSL
+world made in 3517 ms; tiles so far { ms: 2643.4583369999996, n: 18 }
+streamed 12 ms { ms: 2643.4583369999996, n: 18 }
+333 objects; memory 658 MB
+frame ms 1.0599224041666748 seen 122.62788144895718 renders a frame 3.0366666666666666 s 7128.236312812569
+== what it holds, and who asks for it
+$OUT/tree/parts.mjs 1814 KiB 46 words of TSL
+heap 16 arrays 372 of the tree 303 MB
+     59.9 MB    1 Glacier valley index
+     36.7 MB   16 Valley floor index
+     31.4 MB    1 Glacier valley position
+     16.6 MB   16 Valley floor state
+     12.5 MB   16 Valley floor position
+     12.5 MB   16 Valley floor normal
+     10.5 MB    1 Glacier valley crownShade
+     10.5 MB    1 Glacier valley sector
+      8.3 MB   16 Valley floor uv
+      8.0 MB  120 Mesh position
+      8.0 MB  115 Mesh normal
+      6.7 MB  110 Mesh index
+      5.3 MB  120 Mesh uv
+      4.8 MB    1 Dolomite cirque index
+drive 0.0229 director 0.0025 render 0.8881 ms; world.update 0.1109, world.reflect 0.0363, world.stream 0.6447
+all matrices 0.0327 ms; tiles made on the way 2 in 348 ms; s 7307
+$OUT/tree/make.mjs 1779 KiB 46 words of TSL
+made 3527 { ms: 2646.6517469999994, n: 18 }
+allocated in big arrays 396 MB
+   59.9    1 new <anonymous> :26190 < compact3 :37910 < massif :37770 < assemble :43835
+   37.4   48 strip :3274 < makeTile :3295 < prepare :3842 < self.onmessage :3839
+   31.4    1 mountainGrid :2742 < compact3 :37903 < massif :37770 < assemble :43835
+   15.7   16 Object.construct :20 < imprint :3188 < makeTile :3624 < prepare :3842
+   15.7   16 imprint :3188 < makeTile :3624 < prepare :3842 < self.onmessage :3839
+   12.5   16 normals :136 < prepare :3851 < self.onmessage :3839 < tell :3872
+   12.4   16 strip :3275 < makeTile :3295 < prepare :3842 < self.onmessage :3839
+   10.8   16 swardData :3766 < prepare :3846 < self.onmessage :3839 < tell :3872
+   10.5    1 mountainGrid :2743 < compact3 :37903 < massif :37770 < assemble :43835
+   10.5    1 postShadows :37160 < compact3 :37907 < massif :37770 < assemble :43835
+    7.8   15 addBore :31364 < :31372 < Array.map (<anonymous>) < portals :31370
+    7.1   16 makeTile :3612 < prepare :3842 < self.onmessage :3839 < tell :3872
+    5.9   18 mergeAttributes :33631 < mergeGeometries :33573 < consolidate :42818 < cabin2 :41967
+    4.8    1 new <anonymous> :26190 < compact3 :37910 < massif :37771 < assemble :43835
+    4.2    2 mountainGrid :2742 < compact3 :37903 < massif :37771 < assemble :43835
+    4.2   16 makeTile :3297 < prepare :3842 < self.onmessage :3839 < tell :3872
+    4.2   16 makeTile :3298 < prepare :3842 < self.onmessage :3839 < tell :3872
+    4.2   16 Object.construct :20 < makeTile :3299 < prepare :3842 < self.onmessage :3839
+    4.2   16 makeTile :3299 < prepare :3842 < self.onmessage :3839 < tell :3872
+    4.2   16 makeTile :3300 < prepare :3842 < self.onmessage :3839 < tell :3872
+    4.1   11 :27103 < Mesh.traverse :11129 < _Object3D.traverse :11132 < Group.traverse :11132
+    4.1   11 Uint32Array.slice (<anonymous>) < swardData :3816 < prepare :3846 < self.onmessage :3839
+== the recording: files, the worker, the simplifier
+$OUT/tree/record.mjs 1842 KiB 46 words of TSL
+replies 21 157 MB; simplified 13 until s 7669
+replies 21 157 MB; simplified 13 until s 7669
+45 files 25.895004 MB
+45 files 25.895004 MB
+== the console's script in Node, then compiled ahead of time (tsn); unmoved objects keep their matrix: 0
+$OUT/tree/near0.mjs 1607 KiB 46 words of TSL
+first word
+script is up
+making the world; heap 11.52 MB, used 7.42
+world made in 727.28 ms, reading the worker's answers 3.29 ms, told 17 missing  heap 209.78 MB, used 112.97
+333 objects 230 meshes; heap 209.78 MB, used 116.45
+per frame: drive 0.02 director 0.00 render 0.29 ms; median 0.31 p95 0.40 worst 1.09 ; pictures 3.00 meshes in one 123.13 s 7342.90
+renderer.render 0.16, scene.updateMatrixWorld 0.14, update 0.11, sun.render 0.07, reflect 0.05, props.update 0.02, props.camera 0.01, auto.update 0.01, light.update 0.00, volume.update 0.00, stream 0.00, reflection.update 0.00, mist.update 0.00, pavementCache.update 0.00, probe.update 0.00
+nothing moved 0.03
+all matrices 0.03 ms; heap 152.03 MB, used 26.46 worker told 19 in 4.14 missing 
+done
+1607 KiB -> 996
+first word
+script is up
+making the world; heap 1.18 MB, used 0.92
+world made in 1683.73 ms, reading the worker's answers 5.68 ms, told 17 missing  heap 173.38 MB, used 87.02
+333 objects 230 meshes; heap 173.38 MB, used 93.34
+per frame: drive 0.03 director 0.00 render 0.62 ms; median 0.63 p95 0.70 worst 1.40 ; pictures 3.00 meshes in one 123.13 s 7342.90
+renderer.render 0.36, scene.updateMatrixWorld 0.35, update 0.22, sun.render 0.17, reflect 0.12, props.update 0.03, props.camera 0.02, auto.update 0.01, light.update 0.00, volume.update 0.00, stream_ 0.00, reflection.update 0.00, mist.update 0.00, pavementCache.update 0.00, probe.update 0.00
+nothing moved 0.09
+all matrices 0.09 ms; heap 175.51 MB, used 103.47 worker told 19 in 6.67 missing 
+done
+== the console's script in Node, then compiled ahead of time (tsn); unmoved objects keep their matrix: 1
+$OUT/tree/near1.mjs 1607 KiB 46 words of TSL
+first word
+script is up
+making the world; heap 11.78 MB, used 7.43
+world made in 719.23 ms, reading the worker's answers 3.59 ms, told 17 missing  heap 213.14 MB, used 114.54
+333 objects 230 meshes; heap 213.14 MB, used 118.01
+per frame: drive 0.02 director 0.00 render 0.24 ms; median 0.26 p95 0.36 worst 0.97 ; pictures 3.00 meshes in one 123.13 s 7342.90
+renderer.render 0.11, update 0.11, scene.updateMatrixWorld 0.08, sun.render 0.07, reflect 0.04, props.update 0.02, props.camera 0.01, auto.update 0.01, light.update 0.00, volume.update 0.00, stream 0.00, reflection.update 0.00, mist.update 0.00, pavementCache.update 0.00, probe.update 0.00
+nothing moved 0.02
+all matrices 0.03 ms; heap 152.03 MB, used 24.26 worker told 19 in 4.40 missing 
+done
+1607 KiB -> 996
+first word
+script is up
+making the world; heap 1.18 MB, used 0.92
+world made in 1676.44 ms, reading the worker's answers 5.00 ms, told 17 missing  heap 147.74 MB, used 112.87
+333 objects 230 meshes; heap 147.74 MB, used 119.19
+per frame: drive 0.03 director 0.00 render 0.46 ms; median 0.47 p95 0.54 worst 1.60 ; pictures 3.00 meshes in one 123.13 s 7342.90
+update 0.21, renderer.render 0.21, scene.updateMatrixWorld 0.20, sun.render 0.16, reflect 0.07, props.update 0.03, props.camera 0.02, auto.update 0.01, light.update 0.00, stream_ 0.00, volume.update 0.00, reflection.update 0.00, mist.update 0.00, pavementCache.update 0.00, probe.update 0.00
+nothing moved 0.04
+all matrices 0.10 ms; heap 151.97 MB, used 109.16 worker told 19 in 6.32 missing 
+done
+== what is held at the end
+$OUT/tree/held.mjs 1608 KiB 46 words of TSL
+held in big arrays 79.8 MB
+   7.8   15 addBore :28782 < :28790 < Array.map (<anonymous>) < portals :28788 < assemble :40723
+   6.2   25 mergeAttributes :31307 < mergeGeometries :31249 < consolidate :39685 < cabin2 :38834 < automobile :39927
+   6.1   22 batch :29471 < Object.update :29590 < o.<computed> [as update] :41764 < Object.update :40822 < o.<computed> [as update] :41764
+   4.2    2 mountainGrid :25519 < compact3 :35328 < massif :35196 < assemble :40702 < async prepare :40652
+   4.1   13 :23576 < Mesh.traverse :7417 < _Object3D.traverse :7420 < Group.traverse :7420 < sightlines :23563
+   3.9    1 shade :25835 < assemble :40710 < async prepare :40652 < async realtime :40927 < async begin :41772
+   3.4   39 Float32Array.slice (<anonymous>) < get :326 < get :329 < get :329 < told :334
+   2.8   21 new <anonymous> :22478 < output2 :29449 < batch :29482 < Object.update :29590 < o.<computed> [as update] :41764
+   2.3    2 :33307 < async Promise.all (index 4) < async Promise.all (index 0) < async Promise.all (index 1) < async Promise.all (index 0)
+== one stretch of ground by its own worker
+$OUT/tree/tile.mjs 174 KiB 46 words of TSL
+tile 36 184.6 ms, 7.2 MB; heap 29.1 MB used 15.2
+tile 37 165.4 ms, 6.7 MB; heap 51.7 MB used 26.3
+tile 44 235.5 ms, 7.5 MB; heap 53.6 MB used 20.2
+tile 51 0.0 ms, 0.0 MB; heap 53.6 MB used 20.2
+done

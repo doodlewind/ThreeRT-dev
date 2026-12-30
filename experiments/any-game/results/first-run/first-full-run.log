@@ -1,0 +1,9 @@
+   1.352 app: first word
+   1.386 app: script is up
+   1.387 app started in 148 ms, 10 MiB of main memory left
+   1.387 app: making the world; heap 1.00 MB, used 0.54
+  85.410 app: world made in 84022.99 ms, reading the worker's answers 924.48 ms, told 17 missing  heap 151.51 MB, used 119.10
+  85.700 app: 333 objects 230 meshes; heap 151.51 MB, used 121.11
+  87.874 app: error THREE.BufferGeometry.computeBoundingSphere(): Computed radius is NaN. The "position" attribute is likely to have NaN values. [object Object]
+  88.226 app: error THREE.BufferGeometry.computeBoundingSphere(): Computed radius is NaN. The "position" attribute is likely to have NaN values. [object Object]
+ 112.688 app: per frame: drive 1.48 director 0.14 render 32.21 ms; median 32.85 p95 36.39 worst 136.22 ; pictures 3.00 meshes in one 123.13 s 7342.90

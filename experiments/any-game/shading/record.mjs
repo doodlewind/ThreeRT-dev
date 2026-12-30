@@ -1,0 +1,26 @@
+// node record.mjs PORT NAME QUERY SECONDS [view]
+import fs from 'node:fs'
+import { browser, HERE, OUT } from '../paths.mjs'
+const [port, name, query, seconds] = process.argv.slice(2)
+const b = await browser()
+const page = await b.newPage({ viewport: { width: 1280, height: 720 }, reducedMotion: 'no-preference' })
+page.on('pageerror', (e) => console.log('[pageerror]', String(e.stack).slice(0, 300)))
+let n = 0; page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && n++ < 5) console.log('[' + m.type() + ']', m.text().slice(0, 300)) })
+await page.addInitScript({ path: HERE + '/shading/hook.js' })
+const t0 = Date.now()
+await page.goto(`http://localhost:${port}/?${query}`)
+await page.waitForFunction(() => window.longway?.started, null, { timeout: 100000 })
+console.log(name, 'started after', Date.now() - t0, 'ms')
+await page.waitForTimeout(2500)
+await page.evaluate(() => { __watch.wide = 1280; __watch.high = 720; __watch.want = 1 })
+await page.waitForTimeout(1500)
+await page.evaluate(() => { __watch.seen.length = 0; __watch.on = true })
+for (let i = 0; i < 5; i++) { await page.waitForTimeout(+seconds * 200); await page.evaluate(() => { __watch.want = 1 }) }
+await page.evaluate(() => { __watch.on = false })
+await page.waitForTimeout(500)
+await page.screenshot({ path: `${OUT}/shots/${name}.png` })
+const text = await page.evaluate(() => JSON.stringify(__watch.dump()))
+fs.writeFileSync(`${OUT}/rec/${name}.json`, text)
+const d = JSON.parse(text)
+console.log(name, 'frames', d.frames, 'modules', d.modules.length, 'pipelines', d.pipelines.length, 'draws', d.draws.length, 'MB', (text.length / 1e6).toFixed(1), 'errors', d.errors.slice(0, 3), 's', await page.evaluate(() => longway.drive.state.s))
+await b.close()

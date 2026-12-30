@@ -1,0 +1,219 @@
+up
+== what each program computes
+valley started after 4230 ms
+falls started after 4248 ms
+valley frames 847 modules 392 pipelines 259 draws 224 MB 6.1 errors [] s 1213.0731825313487
+falls frames 848 modules 396 pipelines 262 draws 235 MB 6.4 errors [] s 13163.791717380358
+cabin started after 4081 ms
+forest started after 4580 ms
+cabin frames 831 modules 425 pipelines 291 draws 979 MB 12.8 errors [] s 2932.0204911935202
+forest frames 866 modules 398 pipelines 269 draws 334 MB 6.9 errors [] s 17928.12480630639
+tunnel started after 4414 ms
+coast started after 4607 ms
+tunnel frames 845 modules 427 pipelines 294 draws 809 MB 11.2 errors [] s 19066.857034937246
+coast frames 860 modules 392 pipelines 265 draws 317 MB 6.8 errors [] s 24500.09329344069
+lake started after 4292 ms
+lake frames 849 modules 397 pipelines 270 draws 597 MB 9.4 errors [] s 7163.185365641358
+warning: unused dependency `serde`
+ --> Cargo.toml:8:1
+  |
+8 | serde = { version = "1", features = ["derive"] }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `serde`
+cabin 87 programs; 0 errors; covered 100%; live operations a pixel 569; 2.0% of the pixels with fewer than 60
+ 40.9% MeshBasicNodeMaterial_155        distance+footprint+camera+changing+object+picture    still   68 live  216 corner   39 tex 2/1 channels 19
+ 16.0% MeshStandardNodeMaterial_181     distance+footprint+camera+changing+object+shadow+picture still  189 live  881 corner   34 tex 2/7 channels 61
+  6.8% MeshStandardNodeMaterial_225     distance+footprint+camera+changing+object+shadow+picture still  416 live  976 corner  122 tex 5/7 channels 87
+  5.8% MeshPhysicalNodeMaterial_207     distance+footprint+camera+changing+object+shadow+picture still  194 live  875 corner   34 tex 2/7 channels 62
+  4.2% MeshStandardNodeMaterial_142     footprint+camera+changing+object+shadow              still  165 live  764 corner   34 tex 3/6 channels 40
+  2.6% MeshStandardNodeMaterial_145     footprint+camera+changing+object+shadow              still  165 live  764 corner   34 tex 3/6 channels 40
+  2.3% MeshStandardNodeMaterial_194     distance+footprint+camera+changing+object+shadow+picture still  189 live  881 corner   34 tex 2/7 channels 61
+  2.2% MeshStandardMaterial_168         footprint+camera+changing+object+shadow              still  176 live  727 corner   34 tex 1/6 channels 30
+  2.0% MeshStandardNodeMaterial_209     distance+footprint+camera+changing+object+shadow+picture still  245 live  913 corner   34 tex 1/7 channels 48
+  2.0% MeshBasicNodeMaterial_203        camera+object+picture                                still    4 live  132 corner   34 tex 0/1 channels 0
+  1.9% MeshBasicNodeMaterial_223        picture                                              still    6 live    6 corner    0 tex 0/1 channels 2
+  1.9% MeshStandardNodeMaterial_192     distance+footprint+camera+changing+object+shadow+picture still  189 live  881 corner   34 tex 2/7 channels 61
+  1.7% MeshStandardNodeMaterial_198     distance+footprint+camera+changing+object+shadow+picture still  189 live  881 corner   34 tex 2/7 channels 61
+  1.6% MeshStandardNodeMaterial_184     footprint+camera+changing+object+shadow+picture      still  175 live  845 corner   34 tex 1/7 channels 30
+coast 63 programs; 0 errors; covered 98%; live operations a pixel 740; 0.0% of the pixels with fewer than 60
+ 29.9% MeshBasicNodeMaterial_94         distance+camera+changing+object                      still   41 live  334 corner    4 tex 0/4 channels 0
+ 25.3% MeshBasicNodeMaterial_103        distance+footprint+camera+changing+object+shadow     still 2259 live  990 corner    6 tex 14/5 channels 222
+ 18.6% MeshPhysicalNodeMaterial_99      distance+footprint+camera+changing+object+shadow+picture still  385 live 1244 corner  215 tex 9/9 channels 130
+  5.6% MeshBasicNodeMaterial_228        distance+camera+object+shadow                        still  312 live  441 corner   19 tex 1/5 channels 31
+  5.5% MeshBasicNodeMaterial_115        distance+footprint+camera+object+shadow              still  912 live  605 corner    6 tex 10/4 channels 74
+  5.4% MeshBasicNodeMaterial_105        distance+camera+changing+object+shadow               still  257 live  411 corner    0 tex 4/5 channels 35
+  3.6% MeshBasicNodeMaterial_132        distance+footprint+camera+object+shadow+picture      still 1436 live 1167 corner    0 tex 4/8 channels 143
+  1.3% MeshBasicNodeMaterial_107        distance+camera+changing+object+shadow               still  249 live  418 corner    6 tex 3/5 channels 49
+  0.8% MeshBasicNodeMaterial_230        camera+changing+object+shadow                        still  251 live  299 corner    0 tex 3/5 channels 31
+  0.5% MeshPhysicalNodeMaterial_133     footprint+camera+changing+object+shadow+picture      still  173 live  980 corner   39 tex 3/7 channels 40
+  0.4% MeshStandardNodeMaterial_120     distance+footprint+camera+changing+object+shadow     still  333 live  742 corner   26 tex 3/5 channels 72
+  0.4% MeshBasicNodeMaterial_114        distance+camera+changing+object+shadow               still  347 live  524 corner    6 tex 4/4 channels 50
+  0.2% MeshBasicNodeMaterial_111        distance+footprint+camera+object+shadow              still  903 live  606 corner    6 tex 11/4 channels 77
+  0.2% MeshBasicNodeMaterial_155        distance+footprint+camera+changing+object+picture    still   66 live  217 corner   39 tex 2/1 channels 19
+falls 58 programs; 0 errors; covered 100%; live operations a pixel 911; 8.3% of the pixels with fewer than 60
+ 46.6% MeshBasicNodeMaterial_101        distance+footprint+camera+changing+object+shadow     still 2363 live  934 corner    6 tex 17/4 channels 220
+ 18.8% MeshBasicNodeMaterial_94         distance+camera+changing+object                      still   41 live  334 corner    4 tex 0/4 channels 0
+  9.1% MeshBasicNodeMaterial_95         distance+footprint+camera+changing                   still  379 live 2503 corner  171 tex 6/11 channels 212
+  9.1% MeshPhysicalNodeMaterial_100     distance+footprint+camera+changing+object+shadow+picture still  401 live 1290 corner  215 tex 9/10 channels 141
+  8.3% MeshBasicNodeMaterial_131        STILL                                                still   28 live    0 corner    0 tex 1/0 channels 0
+  3.5% MeshBasicNodeMaterial_115        distance+footprint+camera+object+shadow              still  912 live  605 corner    6 tex 10/4 channels 74
+  2.4% MeshPhysicalNodeMaterial_99      distance+footprint+camera+changing+object+shadow+picture still  391 live 1238 corner  215 tex 9/9 channels 135
+  0.6% MeshPhysicalNodeMaterial_133     footprint+camera+changing+object+shadow+picture      still  174 live  979 corner   39 tex 3/7 channels 40
+  0.3% MeshBasicNodeMaterial_114        distance+camera+changing+object+shadow               still  347 live  524 corner    6 tex 4/4 channels 50
+  0.3% MeshBasicNodeMaterial_155        distance+footprint+camera+changing+object+picture    still   67 live  216 corner   39 tex 2/1 channels 19
+  0.2% MeshStandardNodeMaterial_20      distance+footprint+camera+changing+object+shadow     still  312 live  741 corner   26 tex 2/5 channels 69
+  0.1% MeshStandardNodeMaterial_137     footprint+camera+changing+object+shadow+picture      still  149 live  809 corner   34 tex 1/7 channels 36
+  0.1% MeshPhysicalNodeMaterial_153     footprint+camera+changing+object+shadow              still  204 live  811 corner   34 tex 2/6 channels 47
+  0.1% MeshBasicNodeMaterial_111        distance+footprint+camera+object+shadow              still  903 live  606 corner    6 tex 11/4 channels 77
+forest 69 programs; 0 errors; covered 99%; live operations a pixel 700; 0.0% of the pixels with fewer than 60
+ 36.0% MeshBasicNodeMaterial_106        distance+camera+changing+object+shadow               still  340 live  366 corner    0 tex 4/4 channels 51
+ 20.5% MeshPhysicalNodeMaterial_99      distance+footprint+camera+changing+object+shadow+picture still  354 live 1275 corner  215 tex 8/10 channels 132
+ 20.3% MeshBasicNodeMaterial_102        distance+footprint+camera+changing+object+shadow     still 2315 live  934 corner    6 tex 14/4 channels 219
+  5.5% MeshBasicNodeMaterial_94         distance+camera+changing+object                      still   41 live  334 corner    4 tex 0/4 channels 0
+  5.2% MeshBasicNodeMaterial_105        distance+camera+changing+object+shadow               still  313 live  355 corner    0 tex 4/4 channels 40
+  3.3% MeshBasicNodeMaterial_228        distance+camera+object+shadow                        still  312 live  441 corner   19 tex 1/5 channels 31
+  1.6% MeshStandardNodeMaterial_119     distance+footprint+camera+changing+object+shadow     still  314 live  761 corner   26 tex 3/5 channels 73
+  1.3% MeshPhysicalNodeMaterial_133     footprint+camera+changing+object+shadow+picture      still  173 live  980 corner   39 tex 3/7 channels 40
+  0.8% MeshBasicNodeMaterial_155        distance+footprint+camera+changing+object+picture    still   66 live  217 corner   39 tex 2/1 channels 19
+  0.8% MeshStandardNodeMaterial_121     distance+footprint+camera+changing+object+shadow     still  314 live  761 corner   26 tex 3/5 channels 73
+  0.7% MeshBasicNodeMaterial_115        distance+footprint+camera+object+shadow              still  912 live  605 corner    6 tex 10/4 channels 74
+  0.6% MeshStandardNodeMaterial_120     distance+footprint+camera+changing+object+shadow     still  314 live  761 corner   26 tex 3/5 channels 73
+  0.3% MeshStandardNodeMaterial_137     footprint+camera+changing+object+shadow+picture      still  148 live  810 corner   34 tex 1/7 channels 36
+  0.3% MeshBasicNodeMaterial_111        distance+footprint+camera+object+shadow              still  903 live  606 corner    6 tex 11/4 channels 77
+lake 65 programs; 0 errors; covered 99%; live operations a pixel 1025; 0.0% of the pixels with fewer than 60
+ 35.8% MeshBasicNodeMaterial_104        distance+footprint+camera+changing+object+shadow     still 2271 live 1011 corner    6 tex 15/6 channels 228
+ 20.5% MeshPhysicalNodeMaterial_100     distance+footprint+camera+changing+object+shadow+picture still  395 live 1296 corner  215 tex 9/10 channels 136
+ 15.7% MeshBasicNodeMaterial_94         distance+camera+changing+object                      still   41 live  334 corner    4 tex 0/4 channels 0
+  7.8% MeshBasicNodeMaterial_95         distance+footprint+camera+changing                   still  379 live 2503 corner  171 tex 6/11 channels 212
+  6.4% MeshBasicNodeMaterial_115        distance+footprint+camera+object+shadow              still  912 live  605 corner    6 tex 10/4 channels 74
+  3.3% MeshBasicNodeMaterial_132        distance+footprint+camera+object+shadow+picture      still 1436 live 1167 corner    0 tex 4/8 channels 143
+  2.2% MeshStandardNodeMaterial_120     distance+footprint+camera+changing+object+shadow     still  333 live  742 corner   26 tex 3/5 channels 72
+  1.4% MeshBasicNodeMaterial_228        distance+camera+object+shadow                        still  312 live  441 corner   19 tex 1/5 channels 31
+  1.3% MeshPhysicalNodeMaterial_133     footprint+camera+changing+object+shadow+picture      still  173 live  980 corner   39 tex 3/7 channels 40
+  0.8% MeshBasicNodeMaterial_155        distance+footprint+camera+changing+object+picture    still   66 live  217 corner   39 tex 2/1 channels 19
+  0.7% MeshBasicNodeMaterial_114        distance+camera+object+shadow                        still  362 live  509 corner    6 tex 4/4 channels 40
+  0.6% MeshStandardNodeMaterial_119     distance+footprint+camera+changing+object+shadow     still  333 live  742 corner   26 tex 3/5 channels 72
+  0.3% MeshBasicNodeMaterial_230        camera+changing+object+shadow                        still  251 live  299 corner    0 tex 3/5 channels 31
+  0.3% MeshStandardNodeMaterial_137     footprint+camera+changing+object+shadow+picture      still  148 live  810 corner   34 tex 1/7 channels 36
+tunnel 89 programs; 0 errors; covered 100%; live operations a pixel 572; 2.0% of the pixels with fewer than 60
+ 40.8% MeshBasicNodeMaterial_155        distance+footprint+camera+changing+object+picture    still   67 live  217 corner   39 tex 2/1 channels 19
+ 15.6% MeshStandardNodeMaterial_181     distance+footprint+camera+changing+object+shadow+picture still  185 live  885 corner   34 tex 2/7 channels 61
+  6.8% MeshStandardNodeMaterial_225     distance+footprint+camera+changing+object+shadow+picture still  412 live  980 corner  122 tex 5/7 channels 87
+  5.8% MeshPhysicalNodeMaterial_207     distance+footprint+camera+changing+object+shadow+picture still  190 live  879 corner   34 tex 2/7 channels 62
+  4.2% MeshStandardNodeMaterial_142     footprint+camera+changing+object+shadow              still  161 live  768 corner   34 tex 3/6 channels 40
+  2.6% MeshStandardNodeMaterial_145     footprint+camera+changing+object+shadow              still  161 live  768 corner   34 tex 3/6 channels 40
+  2.3% MeshStandardNodeMaterial_194     distance+footprint+camera+changing+object+shadow+picture still  185 live  885 corner   34 tex 2/7 channels 61
+  2.2% MeshStandardNodeMaterial_209     distance+footprint+camera+changing+object+shadow+picture still  241 live  917 corner   34 tex 1/7 channels 48
+  2.2% MeshStandardMaterial_168         footprint+camera+changing+object+shadow              still  172 live  731 corner   34 tex 1/6 channels 30
+  2.0% MeshBasicNodeMaterial_203        camera+object+picture                                still    4 live  132 corner   34 tex 0/1 channels 0
+  1.9% MeshBasicNodeMaterial_223        picture                                              still    6 live    6 corner    0 tex 0/1 channels 2
+  1.9% MeshStandardNodeMaterial_192     distance+footprint+camera+changing+object+shadow+picture still  185 live  885 corner   34 tex 2/7 channels 61
+  1.7% MeshStandardNodeMaterial_198     distance+footprint+camera+changing+object+shadow+picture still  185 live  885 corner   34 tex 2/7 channels 61
+  1.7% MeshStandardNodeMaterial_184     footprint+camera+changing+object+shadow+picture      still  171 live  849 corner   34 tex 1/7 channels 30
+valley 63 programs; 0 errors; covered 99%; live operations a pixel 1011; 0.0% of the pixels with fewer than 60
+ 26.8% MeshBasicNodeMaterial_94         distance+camera+changing+object                      still   41 live  334 corner    4 tex 0/4 channels 0
+ 21.5% MeshPhysicalNodeMaterial_99      distance+footprint+camera+changing+object+shadow+picture still  513 live 1116 corner  215 tex 10/8 channels 135
+ 17.8% MeshBasicNodeMaterial_95         distance+footprint+camera+changing                   still  379 live 2503 corner  171 tex 6/11 channels 212
+ 17.6% MeshBasicNodeMaterial_104        distance+footprint+camera+changing+object+shadow     still 2416 live  866 corner    6 tex 16/4 channels 225
+  5.7% MeshBasicNodeMaterial_228        distance+camera+changing+object+shadow               still  312 live  441 corner   32 tex 1/5 channels 31
+  1.9% MeshBasicNodeMaterial_229        footprint+changing+object+shadow                     still  336 live  161 corner    0 tex 4/3 channels 34
+  1.3% MeshPhysicalNodeMaterial_133     footprint+camera+changing+object+shadow+picture      still  179 live  974 corner   39 tex 3/7 channels 40
+  0.9% MeshBasicNodeMaterial_115        distance+footprint+camera+changing+object+shadow     still  984 live  533 corner    6 tex 11/3 channels 82
+  0.9% MeshBasicNodeMaterial_118        distance+footprint+camera+changing+object+shadow     still  988 live  534 corner    6 tex 11/3 channels 85
+  0.9% MeshBasicNodeMaterial_155        distance+footprint+camera+changing+object+picture    still   58 live  225 corner   39 tex 1/2 channels 18
+  0.7% MeshBasicNodeMaterial_105        distance+camera+changing+object+shadow               still  402 live  266 corner    0 tex 5/3 channels 40
+  0.5% MeshBasicNodeMaterial_230        camera+changing+object+shadow                        still  215 live  335 corner   22 tex 1/6 channels 10
+  0.4% MeshBasicNodeMaterial_117        distance+footprint+camera+changing+object+shadow     still  987 live  534 corner    6 tex 11/3 channels 85
+  0.3% MeshStandardNodeMaterial_137     footprint+camera+changing+object+shadow+picture      still  154 live  804 corner   34 tex 1/7 channels 36
+== the eye moves, the colour stays
+valley at0,on2,on10,on40,by2,by10,by40,who  1280 720 mean 0.07854838234966999
+forest at0,on2,on10,on40,by2,by10,by40,who  1280 720 mean 0.027026832444632488
+lake at0,on2,on10,on40,by2,by10,by40,who  1280 720 mean 0.06689862845294012
+falls at0,on2,on10,on40,by2,by10,by40,who  1280 720 mean 0.17919080592785216
+cabin at0,on2,on10,on40,by2,by10,by40,who  1280 720 mean 0.031162780522304267
+tunnel at0,on2,on10,on40,by2,by10,by40,who  1280 720 mean 0.014676325414323631
+coast at0,on2,on10,on40,by2,by10,by40,who  1280 720 mean 0.10356531894037153
+cabin on2   mean 10.0  over3% 73.4  over10% 27.0 | corrected   1.2  over3%  9.6  of 22% of the picture
+      on10  mean  8.1  over3% 56.6  over10% 18.0 | corrected   0.4  over3%  0.8  of 17% of the picture
+      on40  mean  8.9  over3% 54.4  over10% 16.5 | corrected   0.4  over3%  0.6  of 16% of the picture
+      by2   mean  3.6  over3% 44.3  over10%  5.8 | corrected   0.8  over3%  4.5  of 22% of the picture
+      by10  mean  7.8  over3% 55.9  over10% 32.5 | corrected   1.3  over3% 11.1  of 17% of the picture
+      by40  mean  8.4  over3% 59.5  over10% 36.6 | corrected   1.4  over3% 10.3  of 16% of the picture
+coast on2   mean  0.1  over3%  0.8  over10%  0.1 | corrected   0.1  over3%  0.5  of 83% of the picture
+      on10  mean  0.5  over3%  2.9  over10%  1.2 | corrected   0.4  over3%  2.9  of 44% of the picture
+      on40  mean  1.5  over3%  6.2  over10%  2.7 | corrected   0.8  over3%  5.3  of 25% of the picture
+      by2   mean  0.2  over3%  1.3  over10%  0.2 | corrected   0.2  over3%  0.9  of 83% of the picture
+      by10  mean  0.8  over3%  5.8  over10%  2.0 | corrected   0.5  over3%  3.6  of 44% of the picture
+      by40  mean  1.1  over3%  6.1  over10%  2.2 | corrected   0.5  over3%  4.1  of 25% of the picture
+falls on2   mean  0.4  over3%  4.1  over10%  1.4 | corrected   0.2  over3%  2.2  of 85% of the picture
+      on10  mean  0.4  over3%  2.9  over10%  0.9 | corrected   0.3  over3%  2.2  of 42% of the picture
+      on40  mean  0.1  over3%  1.0  over10%  0.3 | corrected   0.2  over3%  1.1  of 16% of the picture
+      by2   mean  0.2  over3%  2.2  over10%  0.4 | corrected   0.2  over3%  1.1  of 85% of the picture
+      by10  mean  0.4  over3%  3.8  over10%  1.4 | corrected   0.5  over3%  3.9  of 42% of the picture
+      by40  mean  0.3  over3%  1.5  over10%  0.8 | corrected   0.3  over3%  2.2  of 16% of the picture
+forest on2   mean  0.3  over3%  1.0  over10%  0.3 | corrected   0.1  over3%  0.9  of 83% of the picture
+      on10  mean  0.3  over3%  1.6  over10%  0.3 | corrected   0.2  over3%  1.2  of 52% of the picture
+      on40  mean  0.9  over3%  5.3  over10%  1.7 | corrected   0.8  over3%  5.8  of 27% of the picture
+      by2   mean  0.4  over3%  3.9  over10%  0.4 | corrected   0.2  over3%  1.2  of 83% of the picture
+      by10  mean  0.4  over3%  2.6  over10%  0.3 | corrected   0.3  over3%  1.5  of 52% of the picture
+      by40  mean  0.9  over3%  5.0  over10%  2.1 | corrected   0.9  over3%  6.7  of 27% of the picture
+lake on2   mean  0.4  over3%  2.4  over10%  0.5 | corrected   0.3  over3%  2.0  of 89% of the picture
+      on10  mean  0.7  over3%  4.7  over10%  2.2 | corrected   0.7  over3%  5.6  of 46% of the picture
+      on40  mean  0.4  over3%  2.2  over10%  0.4 | corrected   0.3  over3%  1.8  of 23% of the picture
+      by2   mean  0.7  over3%  4.6  over10%  1.3 | corrected   0.5  over3%  3.6  of 89% of the picture
+      by10  mean  0.9  over3%  6.1  over10%  2.8 | corrected   0.9  over3%  7.2  of 46% of the picture
+      by40  mean  0.6  over3%  4.0  over10%  1.0 | corrected   0.4  over3%  3.4  of 23% of the picture
+tunnel on2   mean  4.1  over3% 69.1  over10%  0.5 | corrected   0.2  over3%  0.7  of 20% of the picture
+      on10  mean  2.5  over3% 25.0  over10%  0.0 | corrected   0.1  over3%  0.1  of 2% of the picture
+      on40  mean  2.9  over3% 28.4  over10%  0.4 | corrected   0.3  over3%  1.0  of 0% of the picture
+      by2   mean  2.4  over3% 35.6  over10%  1.0 | corrected   0.5  over3%  1.8  of 20% of the picture
+      by10  mean  6.3  over3% 70.9  over10% 17.9 | corrected   2.0  over3% 12.8  of 2% of the picture
+      by40  mean  6.0  over3% 70.0  over10% 21.3 | corrected   1.0  over3%  2.6  of 0% of the picture
+valley on2   mean  0.2  over3%  0.7  over10%  0.3 | corrected   0.1  over3%  0.7  of 89% of the picture
+      on10  mean  0.3  over3%  1.4  over10%  0.5 | corrected   0.3  over3%  1.6  of 48% of the picture
+      on40  mean  0.3  over3%  1.7  over10%  0.6 | corrected   0.2  over3%  2.0  of 38% of the picture
+      by2   mean  0.2  over3%  1.0  over10%  0.4 | corrected   0.1  over3%  0.8  of 89% of the picture
+      by10  mean  0.2  over3%  1.2  over10%  0.5 | corrected   0.2  over3%  1.5  of 48% of the picture
+      by40  mean  0.1  over3%  0.6  over10%  0.2 | corrected   0.1  over3%  0.7  of 38% of the picture
+== only time goes on (mean % / pixels over 3 % / over 10 %)
+valley  0.1s 0.86/1.89/0.11   1s 0.91/2.64/0.22   5s 1.26/7.82/0.36   15s 0.90/2.54/0.25
+valley time went on by 15.2
+falls   0.1s 0.82/1.54/0.25   1s 0.91/2.40/0.51   5s 1.20/6.14/0.86   15s 0.97/3.39/0.66
+falls time went on by 15.2
+forest  0.1s 0.94/3.12/0.28   1s 1.01/4.09/0.45   5s 1.37/8.80/0.90   15s 1.01/4.17/0.46
+forest time went on by 15.2
+lake    0.1s 0.85/1.92/0.12   1s 0.90/2.52/0.22   5s 0.93/2.98/0.23   15s 0.93/3.12/0.27
+lake time went on by 15.2
+coast   0.1s 0.96/3.73/0.32   1s 1.52/9.14/2.70   5s 1.75/11.32/3.40   15s 1.56/9.42/2.87
+coast time went on by 15.2
+== what moves in the scene tree
+cabin {
+  objects: 388,
+  meshes: 284,
+  seen: 207,
+  moved: 243,
+  own: 26,
+  update: 0.5370834271113077,
+  matrices: 0.023679999589920044
+}
+lake {
+  objects: 388,
+  meshes: 284,
+  seen: 155,
+  moved: 243,
+  own: 16,
+  update: 0.4554166595141093,
+  matrices: 0.023182499647140503
+}
+tunnel {
+  objects: 388,
+  meshes: 284,
+  seen: 221,
+  moved: 325,
+  own: 55,
+  update: 0.5567391229712445,
+  matrices: 0.023637498140335084
+}
+exit 0

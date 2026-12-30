@@ -1,0 +1,25 @@
+   0.000 TILE00001
+   0.623 gpu: 1920x1080, 234 MiB video memory, io 24 MiB
+   1.049 streams: 0 KiB of places and 0 of what moves in main memory, 43 KiB in video memory
+   1.052 scene: scene.pak, 7 MiB in 0.4 s
+   1.100 scene: 6 textures, 2 materials, 3 models, 2 parts
+   1.114 scene: no rays.pak
+   1.114 work: the SPUs are at it
+   1.147 scene: /dev_hdd0/game/TILE00001/USRDIR/shaders/small.fpo is missing
+   1.160 scene: 14 programs, 182 MiB of video memory left, 160 of main memory
+   1.273 app: first word
+   1.305 app: script is up
+   1.305 app started in 144 ms, 10 MiB of main memory left
+   1.305 app: making the world; heap 1.00 MB, used 0.54
+  76.053 app: world made in 74748.27 ms, reading the worker's answers 955.56 ms, told 17 missing  heap 140.66 MB, used 109.73
+  76.326 app: 333 objects 230 meshes; heap 140.66 MB, used 111.74
+  78.121 app: geometry BufferGeometry 1572 Float32Array of 4716 first NaN 0 : NaN NaN NaN ; position,normal,uv
+  78.121 app: error THREE.BufferGeometry.computeBoundingSphere(): Computed radius is NaN. The "position" attribute is likely to have NaN values. [object Object]
+  78.425 app: geometry SphereGeometry 925 Float32Array of 2775 first NaN 0 : NaN 0.027499999850988388 NaN ; position,normal,uv
+  78.425 app: error THREE.BufferGeometry.computeBoundingSphere(): Computed radius is NaN. The "position" attribute is likely to have NaN values. [object Object]
+ 101.143 app: per frame: drive 1.34 director 0.13 render 29.97 ms; median 30.48 p95 33.51 worst 156.78 ; pictures 3.00 meshes in one 123.13 s 7342.90
+ 101.143 app: scene.updateMatrixWorld 17.83, renderer.render 17.21, update 10.69, sun.render 8.91, reflect 5.88, props.camera 0.84, props.update 0.74, auto.update 0.48, stream_ 0.37, light.update 0.14, volume.update 0.08, reflection.update 0.06, mist.update 0.04, pavementCache.update 0.02, probe.update 0.00
+ 101.362 app: nothing moved 4.37
+ 101.580 app: all matrices 4.37 ms; heap 136.85 MB, used 115.72 worker told 19 in 1175.79 missing 
+ 101.580 app: done
+

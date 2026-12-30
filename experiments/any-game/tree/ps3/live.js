@@ -1,0 +1,7 @@
+// Which big arrays are still held when the world stands? Only for Node.
+const list = []
+for (const n of ['Float32Array', 'Uint32Array', 'Uint16Array', 'Uint8Array', 'Int16Array', 'Int8Array', 'Float64Array']) { const A = globalThis[n]; const B = new Proxy(A, { construct(t, a, nt) { const r = Reflect.construct(t, a, nt === B ? A : nt); if (r.buffer.byteLength > 32768) list.push([new WeakRef(r.buffer), new Error().stack.split('\n').slice(2, 7).map((l) => l.trim().replace(/^at /, '').replace(/\(?file.*mjs:/, ':').replace(/:\d+\)?$/, '')).join(' < ')]); return r } }); A.prototype.constructor = B; globalThis[n] = B }
+export function live() { globalThis.gc(); const seen = new Set(), by = new Map(); let all = 0; for (const [w, at] of list) { const b = w.deref(); if (!b || seen.has(b)) continue; seen.add(b); const e = by.get(at) ?? [0, 0]; e[0]++; e[1] += b.byteLength; by.set(at, e); all += b.byteLength } console.log('held in big arrays', (all / 1e6).toFixed(1), 'MB'); for (const [k, [n, b]] of [...by].sort((a, b) => b[1][1] - a[1][1]).slice(0, 22)) console.log((b / 1e6).toFixed(1).padStart(6), String(n).padStart(4), k.slice(0, 200)); const m = process.memoryUsage(); console.log('heap', m.heapUsed / 1e6, 'arrays', m.arrayBuffers / 1e6) }
+globalThis.live = live
+// It tells when the app has said its last numbers.
+const write = process.stdout.write; process.stdout.write = function (t, ...a) { if (String(t).startsWith('nothing moved')) live(); return write.call(this, t, ...a) }

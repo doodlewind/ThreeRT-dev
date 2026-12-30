@@ -1,0 +1,16 @@
+   0.000 TILE00001
+   0.549 gpu: 1920x1080, 234 MiB video memory, io 24 MiB
+   0.958 streams: 0 KiB of places and 0 of what moves in main memory, 43 KiB in video memory
+   0.961 scene: scene.pak, 7 MiB in 0.4 s
+   1.012 scene: 6 textures, 2 materials, 3 models, 2 parts
+   1.012 scene: no rays.pak
+   1.013 work: the SPUs are at it
+   1.037 scene: /dev_hdd0/game/TILE00001/USRDIR/shaders/small.fpo is missing
+   1.050 scene: 14 programs, 182 MiB of video memory left, 169 of main memory
+   1.180 app started in 130 ms, 19 MiB of main memory left
+   9.988 app: tile 36 8807.9 ms, 7.2 MB; heap 13.9 MB used 12.3
+  18.690 app: tile 37 8701.0 ms, 6.7 MB; heap 16.2 MB used 12.6
+  29.680 app: tile 44 10989.9 ms, 7.5 MB; heap 20.1 MB used 16.0
+  29.681 app: tile 51 0.0 ms, 0.0 MB; heap 20.1 MB used 16.0
+  29.681 app: done
+

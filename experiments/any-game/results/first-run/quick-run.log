@@ -1,0 +1,25 @@
+   0.000 TILE00001
+   0.542 gpu: 1920x1080, 234 MiB video memory, io 24 MiB
+   0.960 streams: 0 KiB of places and 0 of what moves in main memory, 43 KiB in video memory
+   0.963 scene: scene.pak, 7 MiB in 0.4 s
+   1.023 scene: 6 textures, 2 materials, 3 models, 2 parts
+   1.023 scene: no rays.pak
+   1.024 work: the SPUs are at it
+   1.047 scene: /dev_hdd0/game/TILE00001/USRDIR/shaders/small.fpo is missing
+   1.061 scene: 14 programs, 182 MiB of video memory left, 160 of main memory
+   1.175 app: first word
+   1.206 app: script is up
+   1.206 app started in 145 ms, 10 MiB of main memory left
+   1.207 app: making the world; heap 1.00 MB, used 0.54
+  76.820 app: world made in 75613.13 ms, reading the worker's answers 1075.64 ms, told 17 missing  heap 154.89 MB, used 96.27
+  77.441 app: 333 objects 230 meshes; heap 154.89 MB, used 98.28
+  79.299 app: geometry BufferGeometry 1572 Float32Array of 4716 first NaN 0 : NaN NaN NaN ; position,normal,uv
+  79.300 app: error THREE.BufferGeometry.computeBoundingSphere(): Computed radius is NaN. The "position" attribute is likely to have NaN values. [object Object]
+  79.627 app: geometry SphereGeometry 925 Float32Array of 2775 first NaN 0 : NaN 0.027499999850988388 NaN ; position,normal,uv
+  79.627 app: error THREE.BufferGeometry.computeBoundingSphere(): Computed radius is NaN. The "position" attribute is likely to have NaN values. [object Object]
+  97.111 app: per frame: drive 1.35 director 0.13 render 21.93 ms; median 21.20 p95 24.31 worst 485.95 ; pictures 3.00 meshes in one 123.13 s 7342.90
+  97.111 app: update 10.02, renderer.render 8.56, scene.updateMatrixWorld 8.27, sun.render 8.23, reflect 3.04, stream_ 1.48, props.camera 0.85, props.update 0.74, auto.update 0.48, light.update 0.14, volume.update 0.08, reflection.update 0.06, mist.update 0.04, pavementCache.update 0.02, probe.update 0.00
+  97.180 app: nothing moved 1.37
+  97.413 app: all matrices 4.66 ms; heap 154.89 MB, used 109.19 worker told 19 in 1964.37 missing 
+  97.413 app: done
+

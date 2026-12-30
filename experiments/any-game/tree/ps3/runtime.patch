@@ -1,0 +1,43 @@
+--- a/aot/aot.c
++++ b/aot/aot.c
+@@ -105,6 +105,7 @@
+   if (count > 16) count = 16;
+   for (int i = 0; i < count; i++) v[i] = tsn2_num(args[i]);
+   tsn2_call(frame_fn, TSN2_UNDEF, count, v);
++  if (!tsn2_pend) tsn2_ticks_and_rejections();
+   return tsn2_pend ? take_error() : NULL;
+ }
+ void aot_idle(void) { tsn2_gc_turn(); }
+--- a/native/Makefile
++++ b/native/Makefile
+@@ -13,7 +13,7 @@
+               -DHOST_APPID='"$(APPID)"' $(LIBPSL1GHT_INC)
+ # The runtime's own warnings are upstream's business. An app has one table of addresses, with room for 8192: its numbers and
+ # sums of addresses stay out of that.
+-TSN_FLAGS := -w -O2 -std=gnu11 -mcpu=cell -mminimal-toc -mno-fp-in-toc -mno-sum-in-toc -fno-math-errno -fno-trapping-math -DTSN2_CONSOLE \
++TSN_FLAGS := -w -O2 -std=gnu11 -mcpu=cell -mminimal-toc -mno-fp-in-toc -mno-sum-in-toc -fno-math-errno -fno-trapping-math -DTSN2_CONSOLE -DTSN2_CONSOLE_HEAP=0x9000000u \
+              -include $(AOT)/compat/console_compat.h -I$(AOT) -I$(RT) -I$(RT)/third_party/libregexp -I$(RT)/third_party/llhttp
+ LIBS := $(LIBPSL1GHT_LIB) -lrsx -lgcm_sys -lio -lsysutil -lnet -laudio -lsysmodule -lrt -llv2 -lm
+ SOURCES := main host shell gpu scene work streams trim trace areas voices
+--- a/native/shell.c
++++ b/native/shell.c
+@@ -72,6 +72,11 @@
+   if (send_all(fd, head, sizeof head)) send_all(fd, shot.pixels, head[4]);
+   shot_state = 0;
+ }
++u64 *main_base;
++unsigned fn_seq, fn_last[8192];
++// When each function of the script was entered last.
++#include "../aot/aot.h"
++static void send_stack(int fd) { aot_stats h; aot_get_stats(&h); fn_last[8191] = h.live_kib; fn_last[8190] = h.major; fn_last[8189] = h.minor; send_all(fd, fn_last, sizeof fn_last); }
+ static void serve(int fd) {
+   char line[256];
+   size_t n = 0;
+@@ -88,6 +93,7 @@
+   else if (!strcmp(line, "LOG")) send_log(fd);
+   else if (!strcmp(line, "SHOT")) send_shot(fd);
+   else if (!strcmp(line, "WHERE")) reply(fd, "%s\n", host_stage);
++  else if (!strcmp(line, "STACK")) send_stack(fd);
+   else if (!strcmp(line, "EXIT")) { reply(fd, "{\"ok\":true}\n"); exit_wanted = true; }
+   else if (!strcmp(line, "RELOAD")) {
+     reload_wanted = true;
