@@ -18,7 +18,9 @@ a page's DOM, so most of the porting checklist below is not for them. Their iPho
 `threert` runs the project's own Vite: nothing in the game changes ([cli/README.md](../../../cli/README.md#a-project-of-vite)).
 Otherwise name it beside the script (`"html": "game.html"`). Leave the DOM, CSS and event listeners as they are. What such a page can use is in [docs/PROJECTS.md](../../../docs/PROJECTS.md#what-the-page-runs-in). For
 the checks on iOS see [iphone/README.md](../../../iphone/README.md#one-game-as-its-own-app): `threert dev ios` and `threert run ios`
-play it in the simulator, and a real iPhone runs its scripts compiled ahead of time, without WebAssembly.
+play it in the simulator, and a real iPhone runs its scripts compiled ahead of time. For a game with WebAssembly (Rapier,
+meshopt) play it in the simulator before each device build that follows a library update, and commit the
+`threert-wasm/` folder that this fills.
 
 The game runs in a JavaScriptCore realm with three.js r188 and ThreeRT's native renderer, not in a browser. Most of a
 port without a page is removing what assumed one.

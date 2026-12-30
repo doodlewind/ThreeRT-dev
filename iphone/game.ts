@@ -11,11 +11,12 @@
 //   --dev                can play the game from a dev server on this Mac in place of its package (-threertDev <address>)
 //   --interpreted        leaves the scripts to the iPhone's JavaScriptCore, which has no compiler and takes several times as
 //                        long. Without it they are compiled ahead of time (tools/tsn/build.ts)
+//   --wasm <dir>         the WebAssembly modules (*.wasm) that the game uses. They are compiled with its scripts
 //   --id <bundle id>     instead of the game's own, for a test beside the published app
 //   --team <id>          the Apple team that signs for a device (or THREERT_TEAM). THREERT_ASC_* as for build.ts
 //   --skip-js --skip-cargo   take the page's scripts or the native page that the last build made
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, copyFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, copyFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import sharp from "sharp";
 import { appIcon } from "../brand/draw.ts";
@@ -56,7 +57,8 @@ if (!flag("--skip-js")) {
 
 // 2. The native page, with the scripts and the game as machine code.
 const lib = join(work, "lib");
-const linkArgs = await nativePage({ page, lib, device: !simulator, compiled: compiled ? { package: from, work: join(work, "compiled") } : undefined, network: true, skipCargo: flag("--skip-cargo") });
+const modules = option("--wasm"), wasm = modules ? readdirSync(modules).filter(f => f.endsWith(".wasm")).sort().map(f => join(modules, f)) : [];
+const linkArgs = await nativePage({ page, lib, device: !simulator, compiled: compiled ? { package: from, work: join(work, "compiled"), wasm } : undefined, network: true, skipCargo: flag("--skip-cargo") });
 
 // 3. What the app carries: the game's files, its icon, the launch screen's colour, what it uses of the system.
 const game = join(work, "game");

@@ -54,7 +54,7 @@ export function install(serial: string, apk: string) {
 }
 
 /** Starts the app from scratch, optionally pointed at a dev server on the device's loopback. */
-export function launch(serial: string, m: AppManifest, dev?: string) {
+export function launch(serial: string, m: AppManifest, _project: string, dev?: string) {
   adb(serial, "shell", "am", "start", "-S", "-n", `${m.id}/${ACTIVITY}`, ...(dev ? ["--es", "dev", dev] : []));
 }
 
@@ -84,7 +84,7 @@ export async function run(project: string, m: AppManifest, opts: { release?: boo
   const serial = device(opts.device);
   const apk = await build(project, m, opts);
   install(serial, apk);
-  launch(serial, m);
+  launch(serial, m, project);
   console.log(`Started ${m.name} on ${serial}.`);
   if (process.stdout.isTTY) { console.log("Logs follow; Ctrl+C stops watching (the app keeps running)."); logs(serial); }
 }

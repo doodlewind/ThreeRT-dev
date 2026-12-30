@@ -25,6 +25,19 @@ globalThis.page = {
     log.push("end");
   },
   reject: () => { Promise.reject(new Error("nobody listens")); },
+  // A WebAssembly module that the build was given (divide.wasm: f(a, b) puts b at a in its memory and returns a / b), and one
+  // that it was not.
+  wasm: (bytes, other) => {
+    const said = run => { try { return run(); } catch (e) { return String(e); } };
+    // (As the page's runtime does it: an object of its own.)
+    globalThis.WebAssembly = Object.defineProperties({}, Object.getOwnPropertyDescriptors(WebAssembly));
+    const { f, m } = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports, before = new Uint32Array(m.buffer);
+    const out = [f(12, 4), before[3], said(() => f(8, 0)), said(() => f(65536, 1))];
+    m.grow(1);
+    out.push(before.length, f(65536, 1), new Uint32Array(m.buffer)[3], WebAssembly.validate(bytes), WebAssembly.validate(other));
+    out.push(said(() => new WebAssembly.Module(other)));
+    return out;
+  },
   // Native objects among many of the page's own, so that every collection finds both.
   churn: n => {
     let sum = 0;

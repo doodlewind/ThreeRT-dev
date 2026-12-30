@@ -128,19 +128,44 @@ describe("ThreeRT.os", () => {
 
 describe("WebAssembly promise APIs", () => {
   it("settle without a run loop (synchronous compile under the promise)", async () => {
-    const W = (globalThis as any).WebAssembly;
-    const saved = { instantiate: W.instantiate, compile: W.compile, compileStreaming: W.compileStreaming, instantiateStreaming: W.instantiateStreaming };
+    const g = globalThis as any, engine = g.WebAssembly;
     try {
       installWasm();
+      const W = g.WebAssembly;
+      assert.notEqual(W, engine);
+      assert.equal(engine.Module, W.Module);
       const bytes = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
       const { module, instance } = await W.instantiate(bytes, {});
       assert.ok(module instanceof W.Module);
       assert.ok(instance instanceof W.Instance);
       assert.ok((await W.instantiate(module, {})) instanceof W.Instance);
       await assert.rejects(W.compile(new Uint8Array([1, 2, 3])));
-    } finally {
-      Object.assign(W, saved);
-      delete W.__threertSync;
-    }
+    } finally { g.WebAssembly = engine; }
+  });
+
+  it("give a host that asks for them the modules that are loaded, whatever they came as", async () => {
+    const g = globalThis as any, engine = g.WebAssembly, native = g.__native, kept: string[] = [], said: string[] = [];
+    const module = (name: number) => Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0, 0, 2, 1, name);
+    g.__native = { sys: {
+      recordWasm(b: Uint8Array) { assert.ok(b instanceof Uint8Array); if (b[11] === 0x65) throw "disk full"; kept.push(String.fromCharCode(b[11])); return b[11] === 0x61 ? "a.wasm" : null; },
+      log: (level: string, text: string) => said.push(`${level}: ${text}`),
+    } };
+    try {
+      installWasm();
+      const W = g.WebAssembly, inside = new Uint8Array(40);
+      inside.set(module(0x62), 5);
+      const a = new W.Module(module(0x61));
+      assert.ok(a instanceof W.Module && a instanceof engine.Module);
+      assert.ok((await W.instantiate(a)) instanceof W.Instance);
+      await W.instantiate(new Uint8Array(inside.buffer, 5, 12));
+      await W.compileStreaming({ arrayBuffer: async () => module(0x63).buffer });
+      assert.equal(W.validate(module(0x64)), true);
+      // What the engine refuses is not kept, and what the host cannot keep is played.
+      assert.equal(W.validate(new Uint8Array(3)), false);
+      assert.throws(() => new W.Module(new Uint8Array(3)), engine.CompileError);
+      assert.ok(new W.Module(module(0x65)));
+      assert.deepEqual(kept, ["a", "b", "c", "d"]);
+      assert.deepEqual(said, ["info: WebAssembly module kept: a.wasm", "error: WebAssembly module not kept: disk full"]);
+    } finally { g.WebAssembly = engine; g.__native = native; }
   });
 });

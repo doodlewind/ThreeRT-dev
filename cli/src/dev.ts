@@ -28,7 +28,7 @@ export interface Target {
   installed(id: string, m: AppManifest): boolean;
   forward(id: string, port: number): string;
   unforward(id: string, port: number): void;
-  launch(id: string, m: AppManifest, dev?: string): void;
+  launch(id: string, m: AppManifest, project: string, dev?: string): void;
   logs(id: string): ChildProcess | undefined;
   stopLogs(): void;
 }
@@ -120,7 +120,7 @@ export async function dev(project: string, m: AppManifest, target: Target, opts:
     if (!builds) return;
     timer = setTimeout(() => {
       console.log(launches++ ? `\n${why}: reloading ${m.name}` : `Starting ${m.name}`);
-      try { target.launch(id, m, url); } catch (e) { console.error(`  could not launch: ${(e as Error).message}`); }
+      try { target.launch(id, m, project, url); } catch (e) { console.error(`  could not launch: ${(e as Error).message}`); }
     }, 120);
   };
   const assets = new Map<string, FSWatcher>();

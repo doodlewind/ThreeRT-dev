@@ -14,8 +14,8 @@ export interface NativePage {
   /** Where the libraries go. */
   lib: string;
   device: boolean;
-  /** Makes the page's scripts and the modules of a built package machine code. `work`: where; the next build uses its objects again. */
-  compiled?: { package: string; work: string };
+  /** Makes the page's scripts and the modules of a built package machine code, with the WebAssembly modules (files) that they use. `work`: where; the next build uses its objects again. */
+  compiled?: { package: string; work: string; wasm?: string[] };
   /** Lets the page reach the network by itself: a game that is an app of its own. The library's shell answers its pages. */
   network?: boolean;
   /** Takes the native page that is in `lib` already. */
@@ -31,7 +31,7 @@ export async function nativePage({ page, lib, device, compiled, network, skipCar
   const linkArgs: string[] = [], features = network ? ["--features", "network"] : [], env: Record<string, string> = {}, target = triple(device);
   mkdirSync(lib, { recursive: true });
   if (compiled) {
-    const built = await buildPage({ out: compiled.work, units: clientUnits(page, compiled.package), target, log: line => console.log(`[compiled] ${line}`) });
+    const built = await buildPage({ out: compiled.work, units: clientUnits(page, compiled.package), wasm: compiled.wasm, target, log: line => console.log(`[compiled] ${line}`) });
     copyFileSync(built.library, join(lib, "libthreert_page.a"));
     cpSync(built.notices, join(page, "licenses/tsn"), { recursive: true });
     linkArgs.push("-lthreert_page", ...built.linkArgs);

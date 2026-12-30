@@ -153,6 +153,12 @@ fn compiled_page() {
     assert_eq!((asked.borrow().as_str(), namespace.get().get(c, "value").to_num(c)), ("./math.js", 42.0));
     assert!(c.compiled("export {}", "gone.js").unwrap_err().contains("gone.js"));
 
+    // WebAssembly, by the bytes of a module
+    let module = |bytes: &[u8]| c.typed_array(T::Uint8, bytes.len(), bytes);
+    let answers = call("wasm", &[module(include_bytes!("tsn/divide.wasm")), module(b"\0asm\x01\0\0\0")]).unwrap().to_json(c).unwrap();
+    let known = r#"[3,4,"RuntimeError: divide by zero","RuntimeError: memory access out of bounds",0,65536,4,true,false,"CompileError: "#;
+    assert!(answers.starts_with(known) && answers.contains("the app was built without this module"), "{answers}");
+
     // The collector: what native code holds stays, what it does not hold goes, and takes its memory with it.
     let held = Persistent::new(c, c.str(&"held ".repeat(3)));
     let n = if stress { 300 } else { 20000 };

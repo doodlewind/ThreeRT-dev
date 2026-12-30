@@ -2,6 +2,7 @@
 //! the languages the user reads (runtime/js/core/window.ts), the memory its process takes and the memory that is left.
 
 pub mod memory;
+mod wasm;
 
 use std::sync::OnceLock;
 use std::sync::mpsc::{self, Sender};
@@ -17,8 +18,9 @@ pub fn languages() -> Vec<String> {
     sys_locale::get_locales().collect()
 }
 
-/// Mounts `randomBytes`, `digest` and `memory` on `__native.sys`.
+/// Mounts `randomBytes`, `digest` and `memory` on `__native.sys`, and `recordWasm` where it is asked for.
 pub fn install(c: Ctx, sys: Value) {
+    wasm::install(c, sys);
     // (A system that does not tell has no `memory`.)
     if memory::footprint().is_some() {
         let o = c.object();

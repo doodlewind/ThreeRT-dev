@@ -8,6 +8,7 @@
 // Any other is a script in the shell of ios/, built by ios/build.ts with clang and
 // signed for a device with --identity and --profile (ios/README.md).
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { iphone } from "../../iphone/native.ts";
 import { bundle, REPO, stageIdentity } from "./bundle.ts";
@@ -46,6 +47,12 @@ export async function build(project: string, m: AppManifest, opts: IosOptions) {
 /** The most that one of these devices cools away, an iPad (iphone/ThreeRT/Page.swift tells each its own). */
 export const WATTS = 8;
 
+/**
+ * Where a project keeps the WebAssembly modules that its game uses, for the build that compiles them (tools/tsn/build.ts).
+ * The simulator writes each one here when the game loads it: what a script makes one of is nowhere to be read.
+ */
+const WASM = "threert-wasm";
+
 /** Whether the app is for a real iPhone. */
 const forDevice = (m: AppManifest, opts: IosOptions) => m.renderer === "hybrid" || !!opts.iphone || !!opts.archive;
 
@@ -58,9 +65,10 @@ async function buildPackage(project: string, m: AppManifest, opts: IosOptions) {
   const compiled = device && !opts.interpreted;
   const staged = await packageProject(project, m, { release, compiled, out: join(project, ".threert", "bundle"), exclude: beyond(m, WATTS) });
   stageIdentity(project, m, staged.out);
+  const wasm = join(project, WASM);
   const name = fileName(m, release), app = join(project, "build", device ? "iphone" : "ios", opts.archive ? name.replace(/app$/, "xcarchive") : name);
   execFileSync("node", [join(REPO, "iphone/game.ts"), "--app", staged.out, "--out", app, "--build-dir", join(project, ".threert", device ? "iphone" : "simulator"),
-    ...(device ? ["--team", team!, ...(opts.id ? ["--id", opts.id] : []), ...(compiled ? [] : ["--interpreted"])] : ["--simulator", ...(release ? [] : ["--dev"])])], { stdio: "inherit" });
+    ...(device ? ["--team", team!, ...(opts.id ? ["--id", opts.id] : []), ...(!compiled ? ["--interpreted"] : existsSync(wasm) ? ["--wasm", wasm] : [])] : ["--simulator", ...(release ? [] : ["--dev"])])], { stdio: "inherit" });
   return app;
 }
 
@@ -109,12 +117,15 @@ export function forward(_udid: string, port: number) {
 let console_: ChildProcess | undefined;
 
 /** Starts the app from scratch. With a TTY its output (and the game's console) follows. */
-export function launch(udid: string, m: AppManifest, dev?: string) {
+export function launch(udid: string, m: AppManifest, project: string, dev?: string) {
+  // (simctl hands these on without their prefix. The compiled game has no SIMD: a library that asks gets the same answer
+  // here, and loads the module it will load there.)
+  const env = { ...process.env, SIMCTL_CHILD_THREERT_WASM: join(project, WASM), SIMCTL_CHILD_JSC_useWasmSIMD: "0" };
   const args = ["simctl", "launch", "--terminate-running-process", ...(process.stdout.isTTY ? ["--console-pty"] : []), udid, m.id,
     ...(dev ? ["-threertDev", dev] : [])];
-  if (!process.stdout.isTTY) return void execFileSync("xcrun", args, { stdio: "inherit" });
+  if (!process.stdout.isTTY) return void execFileSync("xcrun", args, { stdio: "inherit", env });
   console_?.kill();
-  console_ = spawn("xcrun", args, { stdio: ["ignore", "inherit", "inherit"] });
+  console_ = spawn("xcrun", args, { stdio: ["ignore", "inherit", "inherit"], env });
 }
 
 /** Output arrives through launch; nothing to start separately. */
@@ -136,6 +147,6 @@ export async function run(project: string, m: AppManifest, opts: IosOptions) {
   const udid = device(opts.device);
   const app = await build(project, m, opts);
   install(udid, app);
-  launch(udid, m);
+  launch(udid, m, project);
   console.log(`Started ${m.name} in the simulator.`);
 }

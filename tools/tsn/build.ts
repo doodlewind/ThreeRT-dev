@@ -6,6 +6,7 @@
 //
 //   --script <file>    a script the host evaluates, exactly as it will hand it over (its text is its identity)
 //   --package <dir>    a built package (.threert/package): the modules of its files.json, with their edits applied
+//   --wasm <file>      a WebAssembly module the page may instantiate
 //   --target <triple>  aarch64-apple-darwin (default), aarch64-apple-ios or aarch64-apple-ios-sim
 //   --opt <level>      the C compiler's (default -O2)
 //   --cflag=<flag>     one more for the C compiler
@@ -31,6 +32,8 @@ const here = import.meta.dirname;
 export interface Unit { name: string; source: string; parameters?: string[] }
 export interface Options {
   out: string; units: Unit[]; target?: string; opt?: string; cflags?: string[]; jobs?: number; tsn?: string;
+  /** WebAssembly modules (files) the page may instantiate: they are compiled with it, and found by their bytes. */
+  wasm?: string[];
   log?: (line: string) => void;
 }
 /** `notices`: a folder with the licences of what of tsn is in the library. They go with every program that links it. */
@@ -64,8 +67,11 @@ const LANGUAGE = new Set(`undefined NaN Infinity eval arguments Object Function 
 // The modules of tsn's library that define Node's and the web's names. They would be compiled into every page that has a
 // property called `fetch`.
 const UNUSED = ["process", "crypto", "buffer", "url", "events", "stream/web", "internal/messaging", "internal/navigator", "internal/structured_clone",
-  "internal/webassembly", "internal/fetch", "internal/fetch_net", "internal/blob", "internal/blob_stream", "internal/webstreams",
+  "internal/fetch", "internal/fetch_net", "internal/blob", "internal/blob_stream", "internal/webstreams",
   "internal/event_target", "internal/crypto_jwk", "internal/crypto_keys", "internal/intl", "internal/errors", "internal/validators"];
+
+/** What a game's `new WebAssembly.Module` says of a module that is not in `Options.wasm`. */
+const UNKNOWN_WASM = "the app was built without this module. Play the game in the simulator (threert run ios), which keeps each module it uses, and build it again";
 
 // The program's way to page.c. tsn takes natives (`__tsn2_…`) only from modules of its library, so this takes the place of one.
 const HOST_MODULE = "node:wasi";
@@ -108,6 +114,28 @@ function headers(tsn: string, out: string, target: string) {
     const f = join(out, "tsn2_gc.h");
     writeFileSync(f, replaceOnce(readFileSync(f, "utf8"), "#define TSN2_HEAP_RESERVE (16ull << 30)", "#define TSN2_HEAP_RESERVE (2ull << 30)", "the heap's reservation"));
   }
+}
+
+// tsn writes a WebAssembly module as one file, every function in it: 31 MB for a physics engine, and one core at work. Cut
+// between its functions, it is as many files as the machine has work for. What stands before the first function (types,
+// declarations, data) goes into each, what stands after the last (the module's tables) into the last.
+const PART = 1_000_000;
+export function wasmParts(code: string, name: string): string[] {
+  const head = new RegExp(`^static [^\\n]*\\b${name}_f\\d+\\([^\\n]*\\) \\{`, "gm"), ends: number[] = [];
+  let first = -1;
+  for (let m; (m = head.exec(code));) {
+    if (first < 0) first = m.index;
+    else if (m.index !== ends.at(-1)) throw new Error(`tsn's output changed: ${name} has more than functions between its functions`);
+    const line = code.indexOf("\n", m.index);
+    ends.push(head.lastIndex = code[line - 1] === "}" ? line + 1 : code.indexOf("\n}\n", m.index) + 3);
+  }
+  if (first < 0) return [code];
+  const shared = (text: string) => text.replace(new RegExp(`^static (?=[^\\n]*\\b${name}_f\\d+\\()`, "gm"), '__attribute__((visibility("hidden"))) ');
+  const before = shared(code.slice(0, first)), parts: string[] = [];
+  let at = first;
+  for (const end of ends) if (end - at >= PART || end === ends.at(-1)) { parts.push(before + shared(code.slice(at, end))); at = end; }
+  parts[parts.length - 1] += code.slice(at);
+  return parts;
 }
 
 // A module's body runs once and three.js' is 5 MB of C in one function: the optimizer's time grows faster than its size
@@ -170,7 +198,7 @@ function fetched(log: (line: string) => void): string {
 }
 
 export async function buildPage(options: Options): Promise<Page> {
-  const { units, target = "aarch64-apple-darwin", opt = "-O2", log = () => {} } = options;
+  const { units, target = "aarch64-apple-darwin", opt = "-O2", wasm = [], log = () => {} } = options;
   const out = resolve(options.out), tsn = resolve(options.tsn ?? process.env.THREERT_TSN ?? fetched(log));
   const jobs = options.jobs ?? Math.max(2, availableParallelism() - 4);
   const found = existsSync(join(tsn, "VERSION")) ? readFileSync(join(tsn, "VERSION"), "utf8").trim().replace(/^v/, "") : "none";
@@ -184,6 +212,9 @@ export async function buildPage(options: Options): Promise<Page> {
   cpSync(join(tsn, "lib"), lib, { recursive: true });
   for (const name of UNUSED) writeFileSync(join(lib, "node", name + ".ts"), "export {};\n");
   writeFileSync(join(lib, "node/wasi.ts"), HOST_SOURCE);
+  // (Its `validate` throws for a module it does not know, by the end of this message. The answer is no: it cannot run here.)
+  const wasmModule = join(lib, "node/internal/webassembly.ts");
+  writeFileSync(wasmModule, replaceOnce(readFileSync(wasmModule, "utf8"), "not supported: WebAssembly module not known at build time", UNKNOWN_WASM, "the error for an unknown WebAssembly module"));
   const seen = new Map<string, Unit>();
   for (const unit of units) seen.set(digest(unit.source), unit);
   const table = [...seen].map(([sha256, unit]) => ({ name: unit.name, sha256, length: unit.source.length, unit }));
@@ -192,13 +223,13 @@ export async function buildPage(options: Options): Promise<Page> {
     ...table.map((_, i) => `import u${i} from "./unit${i}.js";`),
     `builtins(JSON.parse, JSON.stringify, [${VIEWS.split(" ").join(", ")}]);`,
     // The page's runtime starts from a bare engine, and asks what is missing.
-    `const language = ${JSON.stringify([...LANGUAGE, "globalThis"])};`,
+    `const language = ${JSON.stringify([...LANGUAGE, "globalThis", "WebAssembly"])};`,
     `for (const name of Object.getOwnPropertyNames(global)) if (!language.includes(name)) delete global[name];`,
     ...table.map(({ sha256, name }, i) => `unit(${JSON.stringify(sha256)}, ${JSON.stringify(name)}, u${i});`), ""].join("\n"));
 
   // 2. JavaScript to C, in units a C compiler can take side by side.
   execFileSync(join(tsn, "bin/tsn"), ["build", join(src, "entry.ts")], { cwd: out, stdio: ["ignore", "ignore", "inherit"],
-    env: { ...process.env, TSN_HOME: tsn, TSN_LIB: lib, TSN_OUT: join(out, "main.c"), TSN_V2_SPLIT: c, TSN_NO_TYPECHECK: "1", TSN_NO_TELEMETRY: "1", DO_NOT_TRACK: "1" } });
+    env: { ...process.env, TSN_HOME: tsn, TSN_LIB: lib, TSN_OUT: join(out, "main.c"), TSN_V2_SPLIT: c, TSN_V2_WASM: wasm.map(f => resolve(f)).join(":"), TSN_NO_TYPECHECK: "1", TSN_NO_TELEMETRY: "1", DO_NOT_TRACK: "1" } });
   rmSync(join(out, "main.c"), { force: true });
   log(`${table.length} units to C: ${time()}`);
 
@@ -213,6 +244,16 @@ export async function buildPage(options: Options): Promise<Page> {
   for (const file of readdirSync(c).filter(f => f.endsWith(".c"))) {
     const code = readFileSync(join(c, file), "utf8");
     if (code.includes("__tsn2_host_")) writeFileSync(join(c, file), replaceOnce(code, '#include "tsn2_node.h"\n', '#include "tsn2_node.h"\n' + NATIVES, `${file}'s includes`));
+  }
+  for (const file of readdirSync(c)) {
+    const name = file.match(/^(wasm[0-9a-f]{16})\.c$/)?.[1];
+    if (!name) continue;
+    const code = readFileSync(join(c, file), "utf8"), parts = wasmParts(code, name);
+    // (tsn also takes in what it finds in the scripts. Of those a few bytes only ask what the engine can do.)
+    const [, size, status] = code.match(/_def = \{ \w+, \w+, (\d+), (0|TSN2_WASM_\w+|"[^"]*"),/) ?? [], from = wasm.find(f => statSync(f).size === Number(size));
+    if (from) log(status === "0" ? `${basename(from)}: ${(Number(size) / 1024).toFixed(0)} KB of WebAssembly` : `${basename(from)} will not load: ${status === "TSN2_WASM_SIMD" ? "it uses SIMD" : status}`);
+    rmSync(join(c, file));
+    parts.forEach((part, i) => writeFileSync(join(c, `${name}-${i}.c`), part));
   }
   const defs = readFileSync(join(c, "rt.defs"), "utf8").trim().split(/\s+/).filter(Boolean);
   const wants = defs.filter(d => /TSN2_(NET|OSSL|ICU|ICUSEG|SQLITE)=/.test(d));
@@ -276,7 +317,7 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   const all = (name: string) => argv.flatMap((a, i) => a === name && argv[i + 1] ? [argv[i + 1]] : []);
   const one = (name: string) => all(name).at(-1);
   const out = one("--out");
-  const units: Unit[] = [...all("--script").map(file => ({ name: basename(file), source: readFileSync(file, "utf8") })), ...all("--package").flatMap(packageUnits)];
+  const wasm = all("--wasm"), units: Unit[] = [...all("--script").map(file => ({ name: basename(file), source: readFileSync(file, "utf8") })), ...all("--package").flatMap(packageUnits)];
   if (!out || !units.length) { console.error("usage: node tools/tsn/build.ts --out <dir> [--target <triple>] --script <file> … [--package <dir>]"); process.exit(2); }
-  await buildPage({ out, units, target: one("--target"), opt: one("--opt"), cflags: argv.filter(a => a.startsWith("--cflag=")).map(a => a.slice(8)), jobs: one("--jobs") ? Number(one("--jobs")) : undefined, log: console.log });
+  await buildPage({ out, units, wasm, target: one("--target"), opt: one("--opt"), cflags: argv.filter(a => a.startsWith("--cflag=")).map(a => a.slice(8)), jobs: one("--jobs") ? Number(one("--jobs")) : undefined, log: console.log });
 }

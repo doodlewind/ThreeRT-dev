@@ -79,9 +79,16 @@ It is a usual Xcode project (`.threert/iphone/<Name>.xcodeproj`, made anew by ea
   therefore compiles the player's scripts and the game's ahead of time with [tsn](../tools/tsn/build.ts) 0.7.0, which it
   fetches once. So a change to a script is a new build and, for players, a new version of the app. `--interpreted` leaves the
   compiler out, for a look at a game that does not compile: several times slower.
-- **What the compiled game cannot do:** `eval` and `new Function`, WebAssembly (so no physics or decoder that is made of it),
-  `Worker` (so no three.js loader for DRACO or KTX2), PocketJS interfaces, and running twice in a process. After a failure the
-  app asks to be opened again.
+- **WebAssembly** (a physics engine, a decoder) is compiled with the scripts, so the build needs every module that the game
+  loads. The game does not name them: play it once in the simulator (`threert run ios` or `threert dev ios`), as far as it
+  loads all of them. Each one it loads is kept in `threert-wasm/` in the project. Commit that folder: every build for a
+  device takes the modules from it. After an update of such a library delete it and play again. A module that the build did
+  not have is a `CompileError` that says so. There is no SIMD, threads or exceptions in them. The simulator says no to SIMD
+  as well, and a library that has a second version without it loads that.
+- **A ray traced game** does not run in the simulator. Play its desktop build on the Mac instead, with
+  `THREERT_WASM=<project>/threert-wasm JSC_useWasmSIMD=0` in the environment.
+- **What the compiled game cannot do:** `eval` and `new Function`, `Worker` (so no three.js loader for DRACO or KTX2), PocketJS
+  interfaces, and running twice in a process. After a failure the app asks to be opened again.
 - **Files.** The asset folder is in the app and is read from there. What only a stronger device
   reads stays out: `"needs": { "scene/whole*.bin": { "watts": 20 } }` in `threert.json`.
 - **Ray tracing** needs an iPhone 15 Pro, an iPhone 16 or later, or an iPad with M3 or later. Elsewhere three.js draws the
