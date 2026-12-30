@@ -6,6 +6,7 @@ import { environmentBlock } from "../src/hybrid/tables/materials/environments.ts
 import { surfaceRevision } from "../src/hybrid/tables/materials/material-cache.ts";
 import type { HitModel } from "../src/hybrid/tables/materials/models.ts";
 import type { Surface } from "../src/hybrid/scene/sections.ts";
+import { environmentAt as at } from "../src/hybrid/tables/materials/layout.ts";
 import { environmentTexture } from "../src/three-compat.ts";
 import { compileNodeMaterial } from "../src/tsl.ts";
 
@@ -45,10 +46,10 @@ test("a standard material reads the filtered copy of its environment, as strong 
   const { found, row, seen } = write(material, "standard", scene);
   assert.equal(found, true);
   assert.deepEqual(seen, [filtered]);
-  assert.deepEqual(row.slice(0, 4), [1, 2, 3, 0]);
+  assert.deepEqual([row[at.map], row[at.intensity], row[at.roughest], row[at.combine]], [1, 2, 3, 0]);
   const x = new T.Vector3(1, 0, 0).applyEuler(material.envMapRotation).toArray();
   // It turns the map, so a direction turns back.
-  assert.deepEqual([row[4], row[8], row[12]].map(v => Math.round(v!)), x.map(v => Math.round(v)));
+  assert.deepEqual([row[at.turnX], row[at.turnY], row[at.turnZ]].map(v => Math.round(v!)), x.map(v => Math.round(v)));
   // The sky of the scene comes from the rays.
   scene.environment = filtered;
   assert.equal(write(material, "standard", scene).found, undefined);
@@ -66,11 +67,11 @@ test("an environment node takes the strength and the turn of the scene", () => {
   scene.environmentRotation.set(0, 0, Math.PI);
   const { found, row } = write(material, "physical", scene);
   assert.equal(found, true);
-  assert.deepEqual([row[1], row[4], row[9], row[14]].map(v => Math.round(v!)), [3, -1, -1, 1]);
+  assert.deepEqual([row[at.intensity], row[at.turnX], row[at.turnY + 1], row[at.turnZ + 2]].map(v => Math.round(v!)), [3, -1, -1, 1]);
   material.envNode = vec3(1) as unknown as T.Node<"vec3">;
   const computed = write(material, "physical", scene, true);
   assert.equal(computed.found, true);
-  assert.deepEqual(computed.row.slice(0, 4), [0, 3, 0, 0]);
+  assert.deepEqual([computed.row[at.map], computed.row[at.intensity], computed.row[at.roughest], computed.row[at.combine]], [0, 3, 0, 0]);
 });
 
 test("the other materials combine a sharp environment with their color", () => {
@@ -78,9 +79,9 @@ test("the other materials combine a sharp environment with their color", () => {
   const { found, row, seen } = write(material, "unlit");
   assert.equal(found, true);
   assert.deepEqual(seen, [cube, map]);
-  assert.deepEqual([row[0], row[3], row[7], row[11], row[15]], [1, 2, 0.5, 0, 2]);
+  assert.deepEqual([at.map, at.combine, at.reflectivity, at.refractionRatio, at.specularMap].map(i => row[i]), [1, 2, 0.5, 0, 2]);
   const glass = new T.MeshPhongMaterial({ envMap: new T.CubeTexture([], T.CubeRefractionMapping), refractionRatio: 0.75 });
-  assert.deepEqual([3, 7, 11, 15].map(i => write(glass, "phong").row[i]), [1, 1, 0.75, 0]);
+  assert.deepEqual([at.combine, at.reflectivity, at.refractionRatio, at.specularMap].map(i => write(glass, "phong").row[i]), [1, 1, 0.75, 0]);
   assert.equal(write(new T.MeshLambertMaterial({ envMap: cube }), "lambert", null, false, false).found, false);
   assert.equal(write(new T.MeshLambertMaterial({ envMap: cube }), "direct").found, false);
   // Three has no environment for these.

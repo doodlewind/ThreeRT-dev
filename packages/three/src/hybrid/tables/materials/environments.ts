@@ -4,6 +4,7 @@ import * as T from "three/webgpu";
 import { environmentTexture, prefiltered } from "../../../three-compat.ts";
 import type { HitTextures } from "../textures/surface.ts";
 import { ownsEnvironment, tracedSky } from "../../shared/receiver.ts";
+import { environmentAt, EnvironmentProperties } from "./layout.ts";
 import type { HitModel } from "./models.ts";
 
 /** Shader variant bit, beside those of physical.ts and models.ts. */
@@ -22,29 +23,29 @@ export function environmentBlock(material: T.Material, model: HitModel, computed
     textures: Pick<HitTextures, "add">, row: Float32Array) {
   const m = material as Fields, { envMap } = m, texture = environmentTexture(m);
   if (!texture && !computed) return;
-  row.fill(0, 0, 16);
+  row.fill(0, 0, EnvironmentProperties.size / 4);
   // A node takes the strength and the turn of the scene.
   const shared = !envMap && !!scene;
   const { elements: r } = turn.makeRotationFromEuler((shared && (scene.environment || scene.environmentNode) ? scene.environmentRotation : m.envMapRotation) ?? unturned).transpose();
-  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) row[4 * i + 4 + j] = r[4 * i + j]!;
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) row[environmentAt.turnX + 4 * i + j] = r[4 * i + j]!;
   if (model === "standard" || model === "physical" || model === "sss") {
-    row[1] = (shared ? scene.environmentIntensity : m.envMapIntensity) ?? 1;
+    row[environmentAt.intensity] = (shared ? scene.environmentIntensity : m.envMapIntensity) ?? 1;
     if (computed) return true;
     if (!ownsEnvironment(material, tracedSky(scene, true))) return;
     const map = prefiltered(texture!, renderer);
-    row[0] = map ? textures.add(map.texture) : 0;
-    row[2] = map?.last ?? 0;
-    return !!row[0];
+    row[environmentAt.map] = map ? textures.add(map.texture) : 0;
+    row[environmentAt.roughest] = map?.last ?? 0;
+    return !!row[environmentAt.map];
   }
   if (model === "direct") return false;
   if (model !== "lambert" && model !== "phong" && !(material as T.MeshBasicMaterial).isMeshBasicMaterial) return;
   if (!texture) return false;
-  row[0] = textures.add(texture);
-  row[3] = combines[m.combine!] ?? 0;
-  row[7] = m.reflectivity ?? 1;
-  row[11] = texture.mapping === T.CubeRefractionMapping || texture.mapping === T.EquirectangularRefractionMapping ? m.refractionRatio ?? 0.98 : 0;
-  row[15] = m.specularMap ? textures.add(m.specularMap) : 0;
-  return !!(row[0] && row[3]);
+  row[environmentAt.map] = textures.add(texture);
+  row[environmentAt.combine] = combines[m.combine!] ?? 0;
+  row[environmentAt.reflectivity] = m.reflectivity ?? 1;
+  row[environmentAt.refractionRatio] = texture.mapping === T.CubeRefractionMapping || texture.mapping === T.EquirectangularRefractionMapping ? m.refractionRatio ?? 0.98 : 0;
+  row[environmentAt.specularMap] = m.specularMap ? textures.add(m.specularMap) : 0;
+  return !!(row[environmentAt.map] && row[environmentAt.combine]);
 }
 
 export const environmentsWGSL = /* wgsl */ `

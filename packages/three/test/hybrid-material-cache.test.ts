@@ -19,6 +19,7 @@ import {
 } from "three/tsl";
 import { BounceMaterials } from "../src/hybrid/tables/bounce.ts";
 import { ViewParams } from "../src/hybrid/shared/view.ts";
+import { hitAt } from "../src/hybrid/tables/materials/layout.ts";
 
 function table(previous?: BounceMaterials) {
   const device = { limits: { maxTextureArrayLayers: 256 } } as GPUDevice;
@@ -299,7 +300,7 @@ test("shader UV requirements follow program changes and live texture bindings", 
   const textured = draw();
   assert.equal(textured.info.fn, changed);
   assert.ok(textured.attr);
-  assert.equal(textured.values[12], 2);
+  assert.equal(textured.values[hitAt.map], 2);
   map.channel = 1;
   slot = 0;
   const missing = draw();
@@ -309,7 +310,7 @@ test("shader UV requirements follow program changes and live texture bindings", 
   slot = 3;
   const rebound = draw();
   assert.ok(rebound.attr);
-  assert.equal(rebound.values[12], 3);
+  assert.equal(rebound.values[hitAt.map], 3);
 });
 
 test("UV streams follow the selected shader when a texture becomes unavailable", () => {

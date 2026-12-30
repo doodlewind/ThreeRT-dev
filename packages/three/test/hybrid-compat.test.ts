@@ -14,6 +14,7 @@ import { compileNodeMaterial } from "../src/tsl.ts";
 import { hitModel } from "../src/hybrid/tables/materials/models.ts";
 import { placeOf } from "../src/hybrid/tables/materials/hit-rows.ts";
 import { ViewParams } from "../src/hybrid/shared/view.ts";
+import { hitAt, hitFlags } from "../src/hybrid/tables/materials/layout.ts";
 
 test("shadow graph ownership is local to a renderer and is released once per client",()=>{
   const a=Object.assign(new T.MeshBasicNodeMaterial(),{tint:new T.Color()});
@@ -127,8 +128,8 @@ test("alpha hash, coverage and wires opt into candidate queries and leave the pl
   const part=hits.reserve(wire,geometry,new T.Mesh(geometry,wire));
   hits.layout(1<<24);
   const row=hits.surface(part,1);
-  assert.equal(row[23],128);
-  assert.equal(row[16],placeOf(1,true));
+  assert.equal(row[hitAt.flags],hitFlags.wireframe);
+  assert.equal(row[hitAt.corners],placeOf(1,true));
   hits.candidates=true;
   hits.assemble();
   assert.match(hits.coverage,/spatiallyCovered/);

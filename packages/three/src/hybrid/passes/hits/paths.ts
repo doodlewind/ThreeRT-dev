@@ -11,6 +11,7 @@ import { fieldsWGSL, loadedMap, type Field } from "../../tables/materials/fields
 import { textureTable } from "../../tables/textures/surface.ts";
 import { diskWGSL } from "./highlights.ts";
 import { type Groups, hitRowsWGSL } from "../../tables/materials/hit-rows.ts";
+import { hitFlags, lightListShift, materialFlags, particleFlags } from "../../tables/materials/layout.ts";
 import { lightWalkWGSL } from "../../tables/lights/light-grid.ts";
 import { lightListsWGSL } from "../../tables/lights/light-table.ts";
 import { mediaWGSL } from "../../tables/materials/media.ts";
@@ -322,7 +323,7 @@ fn lighting(p: vec3f, m: MatOut, ng: vec3f, view: vec3f, f0: vec3f, coat: vec2f,
   ${physicalFlags & modelLighting ? `let model = u32(fx.model.x);
   if (model == MATCAP) { return vec4f(m.base * captureColor(fx.model,n,view),1); }
   if (model == NORMAL_VIEW) { return vec4f(normalColor(n,view),1); }
-  if (model == SHADOW_MASK && (flags & 512u) == 0u) { return vec4f(m.base,0); }
+  if (model == SHADOW_MASK && (flags & ${hitFlags.receivesShadow}u) == 0u) { return vec4f(m.base,0); }
   var unshadowed = 1.0;` : ""}
   let nov = max(1e-4, dot(view, n));
   let diffuse = m.base * (1.0-m.metallic) * (1.0-transmit) / PI;
@@ -332,7 +333,7 @@ fn lighting(p: vec3f, m: MatOut, ng: vec3f, view: vec3f, f0: vec3f, coat: vec2f,
   let bounced = 1.0 + f0*laterBounces(m.roughness,nov);
   let clear = dielectricBase(m,fx);
   let sheenV = clothAlbedo(fx.sheenRoughness,nov);
-  let ownLights = flags >> 10u;
+  let ownLights = flags >> ${lightListShift}u;
   let list = lightList(ownLights);
   var ambient = vec3f(0);
   if (open > 0.0) { ambient = open * ambientIrradiance(n,list); }
@@ -488,13 +489,13 @@ fn pathSeed(cell: vec2u, sampleSlot: u32, mirror: bool) -> u32 {
 }` : ""}
 ${sharesRadiance ? `// Opaque lit surfaces share their light between rays. A narrow lobe or a nearby hit needs more detail than a cell holds.
 fn shares(row: MaterialRow) -> bool {
-  return row.geometry.w <= 0.5 && (u32(row.inputs.w) & 2u) == 0u${layers ? " && row.optics.z < 2.0" : ""};
+  return row.geometry.w <= 0.5 && (u32(row.inputs.w) & ${hitFlags.blends}u) == 0u${layers ? " && row.optics.z < 2.0" : ""};
 }
 // The light that leaves a surface towards the ray, and one in w if its cell knows it.
 fn sharedLight(row: MaterialRow, p: vec3f, ng: vec3f, d: vec3f) -> vec4f {
   let light = hitLight(p, ng, d, false);
   if (pathTrains || light.w == 0.0) {
-    markCell(findCell(p, ng, d, true, false), pathMarks | ASKS_LEAVING, p, ng, u32(row.inputs.w) >> 10u);
+    markCell(findCell(p, ng, d, true, false), pathMarks | ASKS_LEAVING, p, ng, u32(row.inputs.w) >> ${lightListShift}u);
   }
   countLookup(light.w > 0.0);
   return light;
@@ -507,7 +508,7 @@ fn sharedAtHit(resolved: ResolvedHit, bary: vec2f, t: f32, origin: vec3f, d: vec
   let light = sharedLight(resolved.row, p, ng, d);
   ${sceneFog && !localMedia ? `let optics = resolved.row.optics;
   let props = properties[u32(select(optics.y, -1.0-optics.y, optics.y < 0.0))];
-  let air = mediumSegment(origin + d * rayStart, p, 0.0, (u32(props.bump.w) & 1u) == 0u);
+  let air = mediumSegment(origin + d * rayStart, p, 0.0, (u32(props.bump.w) & ${materialFlags.noFog}u) == 0u);
   return vec4f(air.rgb + air.w * light.rgb, light.w);` : "return light;"}
 }` : ""}
 ${stacks ? `${queued ? "" : surfaceIntersection}
@@ -587,7 +588,7 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, shar
     ${sceneFog ? `var inFog = false;
     if (hit.kind != 0u) {
       let opt = resolveHit(hit.instance_custom_data,hit.geometry_index,hit.primitive_index).row.optics;
-      inFog = (u32(properties[u32(select(opt.y,-1.0-opt.y,opt.y<0.0))].bump.w) & 1u) == 0u;
+      inFog = (u32(properties[u32(select(opt.y,-1.0-opt.y,opt.y<0.0))].bump.w) & ${materialFlags.noFog}u) == 0u;
     }` : ""}
     let endpoint = origin+d*select(hit.t,reach,hit.kind==0u);
     let air = mediumSegment(origin+d*${layers ? "passed" : "begin"},endpoint,travelled,${sceneFog ? "inFog" : "false"}${volumes && ",sharp"});
@@ -606,11 +607,11 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, shar
     rayInverse = hit.world_to_object;
     rayPixel = pixelFrom(start,d) * pixelGrowth(walked + hit.t);
     ${soft ? "var" : "let"} h = readSurface(resolved, hit.barycentrics, p, d, step+1u);
-    ${soft ? "if (isMarked(row.inputs.x) && (u32(row.inputs.y) & 4u) != 0u) { h.input.power = nextOpaqueDistance(p,d); }" : ""}
+    ${soft ? `if (isMarked(row.inputs.x) && (u32(row.inputs.y) & ${particleFlags.soft}u) != 0u) { h.input.power = nextOpaqueDistance(p,d); }` : ""}
     let ng = h.input.ng;
     let props = properties[u32(select(row.optics.y, -1.0-row.optics.y, row.optics.y < 0.0))];
     ${sharesRadiance ? `// A mesh that only shows its back is turned round for the rays, unless its rows are a group's (gather.ts).
-    let hides = u32(props.bump.w) >> 1u;
+    let hides = u32(props.bump.w) >> ${Math.log2(materialFlags.hidesBack)}u;
     let kept = hides == 2u && (DRAWN_SIDES == 0u || isMarked(materials[hit.instance_custom_data].geometry.x));
     if (stops && row.optics.z <= 0.0 && hides != 0u && hit.front_face == kept) {
       pathBehind = true;
@@ -618,7 +619,7 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, shar
     }` : ""}
     ${sceneFog && !localMedia ? `// The air in front of a surface belongs to the ray. The cache holds
     // what leaves the surface, so this comes before any use of it.
-    let air = mediumSegment(origin+d*${layers ? "passed" : "begin"},p,travelled,(u32(props.bump.w) & 1u) == 0u);
+    let air = mediumSegment(origin+d*${layers ? "passed" : "begin"},p,travelled,(u32(props.bump.w) & ${materialFlags.noFog}u) == 0u);
     result += throughput * air.rgb;
     throughput *= air.w;` : ""}
     ${sceneFog ? (layers ? "travelled += hit.t - passed;" : "travelled += hit.t - begin;") : ""}
@@ -644,7 +645,7 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, shar
     let baseWeight = 1.0 - coatF;
     let sheet = ${layers ? "row.optics.z >= 2.0" : "false"};
     var coverage = 1.0;
-    if (sheet || (u32(row.inputs.w) & 2u) != 0u) {
+    if (sheet || (u32(row.inputs.w) & ${hitFlags.blends}u) != 0u) {
       setChannels(row,resolved.triangle,hit.barycentrics);
       let vertexAlpha = ${fades ? "instanceOpacity(row)" : "select(1.0,-1.0-row.optics.w,sheet && row.optics.w < 0.0)"};
       coverage = saturate(vertexAlpha * m.opacity * h.input.custom.a * props.coverage.x * mapAt(props.coverage.z,h.uv,true).r);
@@ -676,7 +677,7 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, shar
       m.specular = 0.0;
       f0 = vec3f(0);
     }` : ""}
-    ${ownSkies ? `let around = ownEnvironment(props,m,fx,coat,coatF,nov,transmission,d,h.uv,lightList(u32(row.inputs.w) >> 10u),finish.localEnv);
+    ${ownSkies ? `let around = ownEnvironment(props,m,fx,coat,coatF,nov,transmission,d,h.uv,lightList(u32(row.inputs.w) >> ${lightListShift}u),finish.localEnv);
     if (row.geometry.w > 0.5) { m.emissive = m.emissive*around.scale + around.light; }` : ""}
     ${continued ? `// The first segment selects the budget. The material at this hit
     // selects the next lobe. A diffuse receiver can see the environment
@@ -701,10 +702,10 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, shar
         // nearer than about half of it.
         if (arriving.w == 0.0 && (stores || hit.t > 0.5 * cellWidth(p))) {
           arriving = hitLight(p, ng, d, true);
-          if (pathMarks != 0u && (pathTrains || arriving.w == 0.0)) { markCell(findCell(p, ng, d, true, true), pathMarks | ASKS_ARRIVING, p, ng, u32(row.inputs.w) >> 10u); }
+          if (pathMarks != 0u && (pathTrains || arriving.w == 0.0)) { markCell(findCell(p, ng, d, true, true), pathMarks | ASKS_ARRIVING, p, ng, u32(row.inputs.w) >> ${lightListShift}u); }
         }
       }
-      if (stores && arriving.w == 0.0${ownSkies ? " && !around.alone" : ""}) { arriving = vec4f(ambientIrradiance(ng, lightList(u32(row.inputs.w) >> 10u)) / PI, 1.0); }
+      if (stores && arriving.w == 0.0${ownSkies ? " && !around.alone" : ""}) { arriving = vec4f(ambientIrradiance(ng, lightList(u32(row.inputs.w) >> ${lightListShift}u)) / PI, 1.0); }
       if (arriving.w > 0.0) { fill = 0.0; }` : ""}
       lit = lighting(p,m,ng,-d,f0,coat,baseWeight,fx,tangent,transmission,fill,u32(row.inputs.w)${directCases || lightCases ? ",h.input" : ""}${directCases ? ",props,u32(h.row.emission.w)" : ""});
       ${sharesRadiance ? `if (arriving.w > 0.0) {
@@ -765,7 +766,7 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, shar
     if (row.geometry.w > 0.5) { break; }`}
     let shaded = lit.rgb;
     ${outputCases ? `let adjusted = finalColor(h.input,h.row,props,vec4f(radiance+shaded,coverage));
-    if ((u32(row.inputs.w) & 2u) != 0u) { coverage = saturate(adjusted.a); }
+    if ((u32(row.inputs.w) & ${hitFlags.blends}u) != 0u) { coverage = saturate(adjusted.a); }
     result += throughput * coverage * adjusted.rgb;` : "result += throughput * coverage * shaded;"}
     if (transmission > 0.0 || coverage < 1.0) {
       if (crossings >= crossingBudget) { break; }
@@ -792,7 +793,7 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, shar
         if (fx.attenuation.w > 0.0) {
           let thickness = max(0.0,fx.thickness)/max(length(rayInverse*vec4f(next,0)),1e-6);
           let lengthInGlass = select(select(${layers ? "hit.t - passed" : "hit.t"},0.0,hit.front_face),
-            select(0.0,thickness,hit.front_face), (u32(row.inputs.w) & 4u) != 0u);
+            select(0.0,thickness,hit.front_face), (u32(row.inputs.w) & ${hitFlags.thick}u) != 0u);
           transmitted *= pow(clamp(fx.attenuation.rgb,vec3f(0.0001),vec3f(1)),vec3f(lengthInGlass/fx.attenuation.w));
         }
         throughput *= mix(vec3f(1),transmitted,coverage);
@@ -805,7 +806,7 @@ fn spectralPath(start: vec3f, dir: vec3f, segments: u32, specularRay: bool, shar
     }
     step++;
     walked += hit.t;
-    lights = u32(row.inputs.w) >> 10u;
+    lights = u32(row.inputs.w) >> ${lightListShift}u;
     ${continued ? `if (onward) {
       let pair = sobol_pair(params.frame, hash_hp(diffuseSeed ^ step));
       if (standard) {

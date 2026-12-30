@@ -15,6 +15,7 @@ import { ParticleSets } from "./particle-sets.ts";
 import type { HybridEffect } from "../../scene/effects.ts";
 import type { HybridAttribute, NodeMaterialContext, NodeMaterialFrame } from "../../../types.ts";
 import type { TriangleBlock } from "../../scene/triangles.ts";
+import { particleFlags } from "../../tables/materials/layout.ts";
 
 type Source = T.Sprite | T.Points | T.Mesh | T.Line;
 type Attribute = NonNullable<HybridAttribute["source"]>;
@@ -394,7 +395,7 @@ fn particleDensity(row: MaterialRow, triangle: u32) -> vec2f {
 }
 fn isBillboard(row: MaterialRow) -> bool { return isMarked(row.inputs.x) && row.inputs.z == 0.0; }
 // Whether its hits are the same for a material without the transforms of the instance.
-fn inWorldSpace(row: MaterialRow) -> bool { return isBillboard(row) && (u32(row.inputs.y) & 8u) == 0u; }
+fn inWorldSpace(row: MaterialRow) -> bool { return isBillboard(row) && (u32(row.inputs.y) & ${particleFlags.object}u) == 0u; }
 // Whether a ray meets a quad from the side where the camera is not.
 fn billboardBehind(row: MaterialRow, triangle: u32, d: vec3f) -> bool {
   return isBillboard(row) &&
@@ -429,7 +430,7 @@ export const readParticle = /* wgsl */ `
     input.depth = depth;
     input.power = 1e20;
     input.bary = b;
-    input.inst = select(center.w,0u,(u32(row.inputs.y) & 1u) == 1u);
+    input.inst = select(center.w,0u,(u32(row.inputs.y) & ${particleFlags.points}u) == ${particleFlags.points}u);
     input.tri = center.w;
     input.object = address+2u;
     input.custom = vec4f(1);

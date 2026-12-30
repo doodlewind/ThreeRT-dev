@@ -71,6 +71,8 @@ export class Struct<F extends Fields = Fields> implements Type<Block<F>> {
   /** The declaration, after those of the structs that it has inside. */
   readonly wgsl: string;
   readonly fields: F;
+  /** Where each field starts, counted in numbers of four bytes. For tables whose rows are written as one array. */
+  readonly words: { readonly [K in keyof F]: number };
   private readonly offsets = new Map<PropertyKey, number>();
   private readonly prototype: object;
   private readonly views: [string, Type, number][] = [];
@@ -99,6 +101,7 @@ export class Struct<F extends Fields = Fields> implements Type<Block<F>> {
     }
     this.align = align;
     this.size = roundUp(end, align);
+    this.words = Object.fromEntries(Array.from(this.offsets, ([key, offset]) => [key, offset / 4])) as { [K in keyof F]: number };
     this.wgsl = `${[...inner].join("")}struct ${name} {\n${Object.entries(fields).map(([key, type]) => `  ${key}: ${type.name},\n`).join("")}}\n`;
   }
 

@@ -18,6 +18,7 @@ import { BounceMaterials, missingCoverage } from "../src/hybrid/tables/bounce.ts
 import { HybridInspector } from "../src/hybrid/tables/diagnostics.ts";
 import { compileNodeMaterial } from "../src/tsl.ts";
 import { ViewParams } from "../src/hybrid/shared/view.ts";
+import { hitAt } from "../src/hybrid/tables/materials/layout.ts";
 
 function materials(visibilityOnly = false) {
   const hits = new BounceMaterials(
@@ -129,7 +130,7 @@ test("an RGB-only derivative leaves an independent opacity mask in both ray path
     assert.deepEqual([...values.slice(0, 3)], [0.25, 0.5, 0.75]);
     // The base map must not replace colorNode's implicit unit alpha.
     // Its alpha still participates in Three's shadow override.
-    assert.equal(values[12], -7);
+    assert.equal(values[hitAt.map], -7);
     assert.match(info.fn!.code, /o\.opacity = o\.opacity \*/);
     assert.doesNotMatch(info.fn!.code, /dpdx/);
     const inspector = new HybridInspector();

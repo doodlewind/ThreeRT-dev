@@ -5,7 +5,7 @@ import * as T from "three/webgpu";
 import { float, lights, screenUV, uniform, uv, vec3, vec4 } from "three/tsl";
 import { compileNodeMaterial } from "../src/tsl.ts";
 import { hitModel, modelProperties, modelLighting } from "../src/hybrid/tables/materials/models.ts";
-import { physicalCoordinates, physicalProperties, propertyFloats } from "../src/hybrid/tables/materials/physical.ts";
+import { physicalCoordinates, physicalProperties } from "../src/hybrid/tables/materials/physical.ts";
 import { LightLists } from "../src/hybrid/tables/lights/light-lists.ts";
 import { LightList, SkyLight } from "../src/hybrid/tables/lights/light-table.ts";
 import { sunOf } from "../src/hybrid/tables/lights/lights.ts";
@@ -18,6 +18,7 @@ import { compileVolume } from "../src/hybrid/tables/materials/volumes.ts";
 import { Line2 } from "three/addons/lines/webgpu/Line2.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
 import { ViewParams } from "../src/hybrid/shared/view.ts";
+import { materialAt as at, materialFlags, MaterialProperties } from "../src/hybrid/tables/materials/layout.ts";
 
 const slots = (m: T.Material) => Object.keys(m).filter(k=>k.endsWith("Node")).sort();
 const scatter = ["thicknessColorNode","thicknessDistortionNode","thicknessAmbientNode",
@@ -105,24 +106,25 @@ test("physical hit vectors overwrite their full range without touching the neigh
   m.transmission = 0.75;
   m.dispersion = 0.25;
   const maps = { add: (t?: T.Texture | null) => t === map ? 13 : 0 };
-  const p = new Float32Array(propertyFloats).fill(-1);
+  const p = new Float32Array(MaterialProperties.size / 4).fill(-1);
   assert.ok(physicalCoordinates(m, physicalProperties(m, p, maps)));
-  assert.ok(p.subarray(0, 56).every(v => v === -1));
-  assert.ok(p.subarray(96).every(v => v === -1));
-  assert.deepEqual([...p.subarray(56, 64)], [0.125, 0.25, 0.75, 0, 0, 13, 0, 0]);
-  assert.deepEqual([...p.subarray(80, 96)], [1, 1, 13, 13, 0, 1, 13, 3, 13, 0, 0.5, 0.25, 0, 0, 0.5, 2]);
+  assert.ok(p.subarray(0, at.specularColor).every(v => v === -1));
+  assert.ok(p.subarray(at.model).every(v => v === -1));
+  assert.deepEqual([...p.subarray(at.specularColor, at.sheenColor)], [0.125, 0.25, 0.75, 0, 0, 13, 0, 0]);
+  assert.deepEqual([...p.subarray(at.clearcoatNormalScale, at.unused)], [1, 1, 13, 13, 0, 1, 13, 3, 13, 0, 0.5, 0.25]);
+  assert.deepEqual([p[at.bumpScale], p[at.flags]], [0.5, materialFlags.hidesBack]);
   const plain = new T.MeshPhysicalNodeMaterial();
-  const fresh = new Float32Array(propertyFloats);
+  const fresh = new Float32Array(MaterialProperties.size / 4).fill(-1);
   physicalProperties(plain, fresh, maps);
   assert.equal(physicalCoordinates(plain, physicalProperties(plain, p, maps)), false);
-  assert.deepEqual(p.subarray(56, 96), fresh.subarray(56, 96));
+  assert.deepEqual(p, fresh);
 });
 
 test("regular and node material properties select the same hit models and maps",()=>{
   const map=new T.Texture();
   map.magFilter=T.NearestFilter;
   const maps={add:(t?:T.Texture|null)=>t===map?9:0};
-  const p=new Float32Array(propertyFloats);
+  const p=new Float32Array(MaterialProperties.size/4);
   for(const [kind,key,a,b] of [
     ["phong","specularMap",new T.MeshPhongMaterial(),new T.MeshPhongNodeMaterial()],
     ["toon","gradientMap",new T.MeshToonMaterial(),new T.MeshToonNodeMaterial()],
@@ -134,8 +136,8 @@ test("regular and node material properties select the same hit models and maps",
       Object.assign(m,{[key]:map});
       assert.equal(hitModel(m),kind);
       assert.equal(modelProperties(kind,m,p,maps),modelLighting);
-      assert.equal(p[97],9);
-      assert.equal(p[99],1);
+      assert.equal(p[at.modelMap],9);
+      assert.equal(p[at.modelMapNearest],1);
       samples.push(p.slice());
     }
     assert.deepEqual(samples[0],samples[1]);
@@ -143,8 +145,8 @@ test("regular and node material properties select the same hit models and maps",
   const m=new T.MeshPhongMaterial({shininess:55});
   m.specular.setRGB(0.5,0.25,0.75);
   modelProperties("phong",m,p,maps);
-  assert.equal(p[98],55);
-  assert.deepEqual([...p.slice(56,59)],[0.5,0.25,0.75]);
+  assert.equal(p[at.shininess],55);
+  assert.deepEqual([...p.slice(at.specularColor,at.diffuseRoughness)],[0.5,0.25,0.75]);
   const basic=new T.MeshBasicNodeMaterial();
   assert.equal(hitModel(basic),"unlit");
   assert.equal(hitModel(new T.MeshLambertMaterial()),"lambert");

@@ -2,17 +2,15 @@
 // independent of the ray-query lighting and transmission approximations.
 import * as THREE from "three/webgpu";
 import type { Surface } from "../../scene/sections.ts";
+import { materialAt as at, materialFlags } from "./layout.ts";
 import { modelLighting, modelSurface } from "./models.ts";
 import type { HitTextures } from "../textures/surface.ts";
 
-export const propertyFloats = 104; // last vec4 addresses optional parameter blocks
-
-// Write each WGSL vector into the upload row without allocating a JS array.
-export function storeVec4(row: Float32Array, offset: number, x: number, y: number, z: number, w: number) {
-  row[offset] = x;
-  row[offset + 1] = y;
-  row[offset + 2] = z;
-  row[offset + 3] = w;
+/** A color or a direction in a row, without an array for it. */
+export function storeVec3(row: Float32Array, at: number, x: number, y: number, z: number) {
+  row[at] = x;
+  row[at + 1] = y;
+  row[at + 2] = z;
 }
 
 export const physicalMaps = [
@@ -38,56 +36,47 @@ export function physicalProperties(m: Surface, p: Float32Array, textures: Maps, 
   const film = m.iridescence ?? 0;
   const glass = m.transmission || used?.includes("transmissionNode");
   const bump = !m.normalMap && !used?.includes("normalNode") ? m.bumpMap : null;
-  storeVec4(p, 56, m.specularColor?.r ?? 1, m.specularColor?.g ?? 1, m.specularColor?.b ?? 1, m.diffuseRoughness ?? 0);
-  storeVec4(p, 60,
-    mapSlot(textures, used, m.specularIntensityMap, "specularIntensityNode"),
-    mapSlot(textures, used, m.specularColorMap, "specularColorNode"),
-    mapSlot(textures, used, m.diffuseRoughnessMap, "diffuseRoughnessNode"),
-    m.retroreflectivity ?? 0
-  );
-  storeVec4(p, 64,
-    (m.sheenColor?.r ?? 0) * sheen,
-    (m.sheenColor?.g ?? 0) * sheen,
-    (m.sheenColor?.b ?? 0) * sheen,
-    m.sheenRoughness ?? 1
-  );
-  storeVec4(p, 68,
-    Math.cos(rotation) * strength,
-    Math.sin(rotation) * strength,
-    sheen ? mapSlot(textures, used, m.sheenColorMap, "sheenNode") : 0,
-    sheen || used?.includes("sheenNode") ? mapSlot(textures, used, m.sheenRoughnessMap, "sheenRoughnessNode") : 0
-  );
-  storeVec4(p, 72,
-    film,
-    m.iridescenceIOR ?? 1.3,
-    m.iridescenceThicknessMinimum ?? 100,
-    m.iridescenceThicknessMaximum ?? 400
-  );
-  storeVec4(p, 76,
-    film ? mapSlot(textures, used, m.iridescenceMap, "iridescenceNode") : 0,
-    film || used?.includes("iridescenceNode") ? mapSlot(textures, used, m.iridescenceThicknessMap, "iridescenceThicknessNode") : 0,
-    strength ? mapSlot(textures, used, m.anisotropyMap, "anisotropyNode") : 0,
-    Number(m.normalMapType === THREE.ObjectSpaceNormalMap)
-  );
-  storeVec4(p, 80,
-    m.clearcoatNormalScale?.x ?? 1,
-    m.clearcoatNormalScale?.y ?? 1,
-    m.clearcoat || used?.includes("clearcoatNode") ? mapSlot(textures, used, m.clearcoatNormalMap, "clearcoatNormalNode") : 0,
-    mapSlot(textures, used, bump, "normalNode")
-  );
-  storeVec4(p, 84, mapSlot(textures, used, m.aoMap, "aoNode"), m.aoMapIntensity ?? 1, textures.add(m.lightMap), m.lightMapIntensity ?? 1);
-  storeVec4(p, 88,
-    glass ? mapSlot(textures, used, m.transmissionMap, "transmissionNode") : 0,
-    glass ? mapSlot(textures, used, m.thicknessMap, "thicknessNode") : 0,
-    m.thickness ?? 0,
-    m.dispersion ?? 0
-  );
-  storeVec4(p, 92, 0, 0, m.bumpScale ?? 1,
-    // Then twice the side that nobody sees: one for the back, two for the front.
-    Number(m.fog === false) + (m.side === THREE.DoubleSide ? 0 : m.side === THREE.BackSide ? 4 : 2));
-  return (p[60] || p[61] || p[62] || p[70] || p[71] || p[76] || p[77] || p[78] ? finishMaps : 0) |
-    (p[82] || p[83] || p[84] || p[86] ? detailMaps : 0) | (p[88] || p[89] ? volumeMaps : 0) |
-    (glass && (p[91] || used?.includes("dispersionNode")) ? spectral : 0) |
+  storeVec3(p, at.specularColor, m.specularColor?.r ?? 1, m.specularColor?.g ?? 1, m.specularColor?.b ?? 1);
+  p[at.diffuseRoughness] = m.diffuseRoughness ?? 0;
+  p[at.specularIntensityMap] = mapSlot(textures, used, m.specularIntensityMap, "specularIntensityNode");
+  p[at.specularColorMap] = mapSlot(textures, used, m.specularColorMap, "specularColorNode");
+  p[at.diffuseRoughnessMap] = mapSlot(textures, used, m.diffuseRoughnessMap, "diffuseRoughnessNode");
+  p[at.retroreflectivity] = m.retroreflectivity ?? 0;
+  storeVec3(p, at.sheenColor, (m.sheenColor?.r ?? 0) * sheen, (m.sheenColor?.g ?? 0) * sheen, (m.sheenColor?.b ?? 0) * sheen);
+  p[at.sheenRoughness] = m.sheenRoughness ?? 1;
+  p[at.anisotropy] = Math.cos(rotation) * strength;
+  p[at.anisotropy + 1] = Math.sin(rotation) * strength;
+  p[at.sheenColorMap] = sheen ? mapSlot(textures, used, m.sheenColorMap, "sheenNode") : 0;
+  p[at.sheenRoughnessMap] = sheen || used?.includes("sheenNode") ? mapSlot(textures, used, m.sheenRoughnessMap, "sheenRoughnessNode") : 0;
+  p[at.iridescence] = film;
+  p[at.iridescenceIOR] = m.iridescenceIOR ?? 1.3;
+  p[at.iridescenceThicknessMinimum] = m.iridescenceThicknessMinimum ?? 100;
+  p[at.iridescenceThicknessMaximum] = m.iridescenceThicknessMaximum ?? 400;
+  p[at.iridescenceMap] = film ? mapSlot(textures, used, m.iridescenceMap, "iridescenceNode") : 0;
+  p[at.iridescenceThicknessMap] = film || used?.includes("iridescenceNode")
+    ? mapSlot(textures, used, m.iridescenceThicknessMap, "iridescenceThicknessNode") : 0;
+  p[at.anisotropyMap] = strength ? mapSlot(textures, used, m.anisotropyMap, "anisotropyNode") : 0;
+  p[at.objectSpaceNormalMap] = Number(m.normalMapType === THREE.ObjectSpaceNormalMap);
+  p[at.clearcoatNormalScale] = m.clearcoatNormalScale?.x ?? 1;
+  p[at.clearcoatNormalScale + 1] = m.clearcoatNormalScale?.y ?? 1;
+  p[at.clearcoatNormalMap] = m.clearcoat || used?.includes("clearcoatNode") ? mapSlot(textures, used, m.clearcoatNormalMap, "clearcoatNormalNode") : 0;
+  p[at.bumpMap] = mapSlot(textures, used, bump, "normalNode");
+  p[at.aoMap] = mapSlot(textures, used, m.aoMap, "aoNode");
+  p[at.aoMapIntensity] = m.aoMapIntensity ?? 1;
+  p[at.lightMap] = textures.add(m.lightMap);
+  p[at.lightMapIntensity] = m.lightMapIntensity ?? 1;
+  p[at.transmissionMap] = glass ? mapSlot(textures, used, m.transmissionMap, "transmissionNode") : 0;
+  p[at.thicknessMap] = glass ? mapSlot(textures, used, m.thicknessMap, "thicknessNode") : 0;
+  p[at.thickness] = m.thickness ?? 0;
+  p[at.dispersion] = m.dispersion ?? 0;
+  p[at.bumpScale] = m.bumpScale ?? 1;
+  p[at.flags] = (m.fog === false ? materialFlags.noFog : 0) |
+    (m.side === THREE.DoubleSide ? 0 : m.side === THREE.BackSide ? materialFlags.hidesFront : materialFlags.hidesBack);
+  return (p[at.specularIntensityMap] || p[at.specularColorMap] || p[at.diffuseRoughnessMap] || p[at.sheenColorMap] || p[at.sheenRoughnessMap] ||
+      p[at.iridescenceMap] || p[at.iridescenceThicknessMap] || p[at.anisotropyMap] ? finishMaps : 0) |
+    (p[at.clearcoatNormalMap] || p[at.bumpMap] || p[at.aoMap] || p[at.lightMap] ? detailMaps : 0) |
+    (p[at.transmissionMap] || p[at.thicknessMap] ? volumeMaps : 0) |
+    (glass && (p[at.dispersion] || used?.includes("dispersionNode")) ? spectral : 0) |
     (film || used?.includes("iridescenceNode") ? thinFilm : 0);
 }
 

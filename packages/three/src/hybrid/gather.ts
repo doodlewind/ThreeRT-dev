@@ -21,6 +21,7 @@ import { compositeOnly } from "./tables/diagnostics.ts";
 import { HitReader } from "./tables/hit-reader.ts";
 import { type LightInput, SceneLights } from "./tables/lights/scene-lights.ts";
 import { MotionReader } from "./tables/motion-reader.ts";
+import { hitAt } from "./tables/materials/layout.ts";
 import type { RayChunks } from "./tables/rays/chunks.ts";
 import { Placing } from "./tables/rays/placing.ts";
 import type { InstanceReader } from "./tables/rays/reader.ts";
@@ -35,7 +36,7 @@ const parked = (o: THREE.Object3D) => o.userData.threeRTTraced === "soon";
 const identity = new THREE.Matrix4();
 // Outside of the loops over the scene, where a function would be made again for every mesh.
 function waits(parts: readonly Part[], pending: ReadonlySet<number>) {
-  for (const { hit } of parts) if (hit && pending.has(hit.values[7])) return true;
+  for (const { hit } of parts) if (hit && pending.has(hit.values[hitAt.program])) return true;
   return false;
 }
 

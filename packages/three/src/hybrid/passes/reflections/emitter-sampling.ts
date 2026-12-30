@@ -3,6 +3,7 @@ import type { EmitterFeedback, EmitterShape } from "./emitter-feedback.ts";
 import type { BatchedObjects, Shape as OwnShape } from "../../scene/batched.ts";
 import { emitterCapacity } from "../../shared/view.ts";
 import type { ViewParams } from "../../shared/view.ts";
+import { hitAt } from "../../tables/materials/layout.ts";
 import type { InstanceReader, Placed } from "../../tables/rays/reader.ts";
 
 // Direction proposals only. A rejected or omitted source remains visible
@@ -126,7 +127,7 @@ export class ReflectionEmitters implements InstanceReader {
     // Spend directional samples on HDR sources. Ordinary surface
     // colours and weak self-lighting keep the same sample pattern
     // whether the mesh is rigid, baked or deformed on the GPU.
-    const { values, info } = hit, power = this.power = Math.max(values[4], values[5], values[6]);
+    const { values, info } = hit, { emissive: at } = hitAt, power = this.power = Math.max(values[at], values[at + 1], values[at + 2]);
     if (info.fn || !(power > 1)) return false;
     this.lights.clear();
     this.light = batched ? undefined : this.prepare(geometry, power, count, start, length);

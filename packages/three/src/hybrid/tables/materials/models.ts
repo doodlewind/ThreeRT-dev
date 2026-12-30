@@ -3,6 +3,7 @@
 import * as T from "three/webgpu";
 import type { HitTextures } from "../textures/surface.ts";
 import type { CompiledNodeMaterial } from "../../../types.ts";
+import { materialAt } from "./layout.ts";
 
 export type HitModel = "standard" | "physical" | "lambert" | "phong" | "toon" | "matcap" | "sss" | "normal" | "shadow" | "direct" | "unlit" | "fallback";
 const tags = { standard:0, physical:0, lambert:1, phong:2, toon:3, matcap:4, sss:5, normal:6, shadow:7, direct:8, unlit:0, fallback:0 } as const;
@@ -63,21 +64,20 @@ export function modelMap(model: HitModel, material: T.Material) {
 
 export const modelMapNames = { phong:"specularMap", matcap:"matcap", toon:"gradientMap" };
 
-// Four words per material, never per triangle or per instance. Phong also
-// uses the existing specular color field, with its own Fresnel calculation.
+// Never per triangle or per instance. Phong also uses the specular color, with its own Fresnel calculation.
 export function modelProperties(model: HitModel, material: T.Material, p: Float32Array, textures: Pick<HitTextures,"add">) {
   const tag = tags[model];
   if (!tag) return 0;
-  p[96] = tag;
+  p[materialAt.model] = tag;
   if (model==="phong") {
     const m = material as ModelFields;
-    m.specular?.toArray(p,56);
-    p[98] = Math.max(1e-4,m.shininess ?? 30);
+    m.specular?.toArray(p,materialAt.specularColor);
+    p[materialAt.shininess] = Math.max(1e-4,m.shininess ?? 30);
   }
   const map = modelMap(model,material);
   if (map && !(map as T.CubeTexture).isCubeTexture) {
-    p[97] = textures.add(map);
-    p[99] = Number(map.magFilter === T.NearestFilter);
+    p[materialAt.modelMap] = textures.add(map);
+    p[materialAt.modelMapNearest] = Number(map.magFilter === T.NearestFilter);
   }
   return modelLighting | (model === "direct" ? directLighting : 0);
 }

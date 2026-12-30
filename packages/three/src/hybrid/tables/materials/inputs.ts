@@ -1,5 +1,6 @@
 // Common to visibility-only node cutouts and fully shaded secondary hits.
 import { particleHit, particleUV, readParticle } from "../../passes/prepare/particles.ts";
+import { hitAt, hitFlags, materialAt, particleStrideShift } from "./layout.ts";
 import { physicalSurface, physicalTypes } from "./physical.ts";
 import { footprintWGSL } from "./footprint.ts";
 
@@ -29,10 +30,11 @@ fn rtStorage(m: Material, k: u32, index: u32, stride: u32, offset: u32, size: u3
 const colorMap = 1, emissionMap = 2, roughMap = 4, metalMap = 8, distinctMaps = 16;
 const normalMap = 32, coatMap = 64, coatRoughMap = 128;
 export function surfaceMapMask(row: Float32Array, props: Float32Array) {
-  return (row[12] > 0 ? colorMap : 0) | (row[13] > 0 ? emissionMap : 0) |
-    (row[14] > 0 ? roughMap : 0) | (row[15] > 0 ? metalMap : 0) |
-    (row[14] !== row[15] ? distinctMaps : 0) | (props[42] > 0 ? normalMap : 0) |
-    (props[54] > 0 ? coatMap : 0) | (props[55] > 0 ? coatRoughMap : 0);
+  const rough = row[hitAt.roughnessMap], metal = row[hitAt.metalnessMap];
+  return (row[hitAt.map] > 0 ? colorMap : 0) | (row[hitAt.emissiveMap] > 0 ? emissionMap : 0) |
+    (rough > 0 ? roughMap : 0) | (metal > 0 ? metalMap : 0) | (rough !== metal ? distinctMaps : 0) |
+    (props[materialAt.normalMap] > 0 ? normalMap : 0) |
+    (props[materialAt.clearcoatMap] > 0 ? coatMap : 0) | (props[materialAt.clearcoatRoughnessMap] > 0 ? coatRoughMap : 0);
 }
 
 export const inputsWGSL = (
@@ -183,7 +185,7 @@ fn readSurface(hit: ResolvedHit, b: vec2f, p: vec3f, d: vec3f, depth: u32) -> Sh
   ${particles ? /* wgsl */ `
   if (isMarked(row.inputs.x)) {
     let copy = hit.triangle / u32(row.inputs.z);
-    let address = placeOf(row.inputs.x) + copy*(u32(row.inputs.y) >> 3u);
+    let address = placeOf(row.inputs.x) + copy*(u32(row.inputs.y) >> ${particleStrideShift}u);
     let center = triangles[address];
     i.op = bitcast<vec3f>(center.xyz);
     i.object = address+1u;
@@ -202,7 +204,7 @@ fn readSurface(hit: ResolvedHit, b: vec2f, p: vec3f, d: vec3f, depth: u32) -> Sh
   ${uv ? `
   let textured = !isMarked(row.optics.x);
   var corner = placeOf(row.optics.x) +
-    record * (2u*u32(textured) + u32(colored) + ((u32(row.inputs.w)>>7u)&1u));
+    record * (2u*u32(textured) + u32(colored) + ((u32(row.inputs.w)>>${Math.log2(hitFlags.wireframe)}u)&1u));
   if (colored) {
     let packed = corners[corner];
     let tint = (unpack4x8unorm(packed.x).xyz * (1.0-b.x-b.y) +

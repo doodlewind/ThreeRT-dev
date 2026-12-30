@@ -1,4 +1,5 @@
 import { customBlendWGSL } from "../../scene/blend.ts";
+import { hitFlags, shadowPrograms, spatialFlags, stochastic } from "../../tables/materials/layout.ts";
 
 /** An effect that only the rays for reflections meet. It has none of the other bits for paths. */
 export const mirrorMask = 64;
@@ -58,7 +59,7 @@ fn spatiallyCovered(row: MaterialRow, triangle: u32, b: vec2f, p: vec3f, d: vec3
   let size = vec2f(textureDimensions(depth));
   let lens = max(length(params.worldFromClip[0].xyz)/size.x,length(params.worldFromClip[1].xyz)/size.y);
   let pixel = max(1e-8,2.0*lens*length(params.eye - p*params.perspective));
-  ${corners ? `if ((bits & 128u) != 0u) {
+  ${corners ? `if ((bits & ${hitFlags.wireframe}u) != 0u) {
     let fields = 2u*u32(!isMarked(row.optics.x)) + u32(row.optics.y < 0.0);
     let start = placeOf(row.optics.x);
     let packed = corners[start + (1u+fields)*triangle + fields];
@@ -73,7 +74,7 @@ fn spatiallyCovered(row: MaterialRow, triangle: u32, b: vec2f, p: vec3f, d: vec3
     let edges = vec3f(length(cross(v-u,d)),length(cross(v,d)),length(cross(u,d)));
     if (all(area * vec3f(1.0-b.x-b.y,b) > edges * (0.5*pixel) * (1.0+open))) { return false; }
   }` : ""}
-  if ((bits & 320u) != 0u && alpha < 1.0) {
+  if ((bits & ${stochastic}u) != 0u && alpha < 1.0) {
     let localPixel = pixel * max(length(inverse[0]),max(length(inverse[1]),length(inverse[2])));
     return alpha >= alphaThreshold(inverse * vec4f(p,1),localPixel);
   }
@@ -115,7 +116,7 @@ fn sampleCoverage(hit: ResolvedHit, b: vec2f, m: vec4f, inverse: mat4x3f, pixel:
   let colored = row.optics.y < 0.0;
   let textured = !isMarked(row.optics.x);
   var at = placeOf(row.optics.x) +
-    (hit.copyOffset + triangle) * (2u*u32(textured) + u32(colored)${spatial ? " + ((u32(row.inputs.w)>>7u)&1u)" : ""});
+    (hit.copyOffset + triangle) * (2u*u32(textured) + u32(colored)${spatial ? ` + ((u32(row.inputs.w)>>${Math.log2(hitFlags.wireframe)}u)&1u)` : ""});
   let weights = vec3f(1.0-b.x-b.y, b);
   if (colored) {
     let packed = corners[at];
@@ -157,7 +158,7 @@ fn candidateSample(hit: ResolvedHit, b: vec2f, front: bool, p: vec3f, d: vec3f,
     model: mat4x3f, inverse: mat4x3f, shadow: bool, pixel: mat2x3f) -> vec4f {
   let row = hit.row;
   ${custom ? `let bits = u32(row.inputs.w);
-  if ((bits & select(1u,41u,shadow)) != 0u) {
+  if ((bits & select(${hitFlags.coverage}u,${shadowPrograms}u,shadow)) != 0u) {
     let prior = hitState();
     rayModel = model;
     rayInverse = inverse;
@@ -182,7 +183,7 @@ fn candidateSample(hit: ResolvedHit, b: vec2f, front: bool, p: vec3f, d: vec3f,
     }
     let color = select(m.base,m.emissive,row.geometry.w > 0.5);
     // Straight opacity alone does not cut holes in an opaque material.
-    let opaque = row.optics.z < 2.0 && (bits & 320u) == 0u && fx.cut <= 0.0;
+    let opaque = row.optics.z < 2.0 && (bits & ${stochastic}u) == 0u && fx.cut <= 0.0;
     return vec4f(color,select(-1.0,select(a,1.0,opaque),opaque || a > fx.cut || (fx.cut <= 0.0 && customLayer(row.optics.z))));
   }` : ""}
   let props = coverageOf(row);
@@ -193,7 +194,7 @@ fn candidateSample(hit: ResolvedHit, b: vec2f, front: bool, p: vec3f, d: vec3f,
 fn candidateColor(hit: ResolvedHit, b: vec2f, front: bool, p: vec3f, d: vec3f,
     model: mat4x3f, inverse: mat4x3f, shadow: bool, pixel: mat2x3f) -> vec4f {
   let color = candidateSample(hit,b,front,p,d,model,inverse,shadow,pixel);
-  ${spatial ? `if ((u32(hit.row.inputs.w) & 448u) != 0u && !spatiallyCovered(hit.row,hit.copyOffset+hit.triangle,b,p,d,model,inverse,color.a)) { return vec4f(-1); }` : ""}
+  ${spatial ? `if ((u32(hit.row.inputs.w) & ${spatialFlags}u) != 0u && !spatiallyCovered(hit.row,hit.copyOffset+hit.triangle,b,p,d,model,inverse,color.a)) { return vec4f(-1); }` : ""}
   return color;
 }
 fn covered(hit: ResolvedHit, b: vec2f, front: bool, mask: u32, p: vec3f, d: vec3f,
@@ -207,9 +208,9 @@ fn covered(hit: ResolvedHit, b: vec2f, front: bool, mask: u32, p: vec3f, d: vec3
   // material switch into each query. Keep the constant mask test so
   // translucent-only programs disappear from opaque shadow and AO paths.
   ${spatial || layers || custom ? `if (${[
-    spatial && "(u32(row.inputs.w) & 448u) != 0u",
+    spatial && `(u32(row.inputs.w) & ${spatialFlags}u) != 0u`,
     layers && "customLayer(row.optics.z)",
-    custom && "("+(solidCoverage ? "" : "mask >= 4u && ")+"(u32(row.inputs.w) & select(1u,41u,mask==1u)) != 0u)",
+    custom && "("+(solidCoverage ? "" : "mask >= 4u && ")+`(u32(row.inputs.w) & select(${hitFlags.coverage}u,${shadowPrograms}u,mask==1u)) != 0u)`,
   ].filter(Boolean).join(" || ")}) {
     let a = candidateColor(hit,b,front,p,d,model,inverse,mask==1u,pixel).a;
     return a > 0.0 || (a == 0.0 && customLayer(row.optics.z));
@@ -271,7 +272,7 @@ fn lightVisibility(origin: vec3f, direction: vec3f, distance: f32, casterMask: u
     let c = rayQueryGetCandidateIntersection(&query);
     let resolved = resolveHit(c.instance_custom_data, c.geometry_index, c.primitive_index);
     let row = resolved.row;
-    let ink = (u32(row.inputs.w) & 16u) != 0u;
+    let ink = (u32(row.inputs.w) & ${hitFlags.tintsShadow}u) != 0u;
     if (row.optics.z >= 2.0 || (ink && row.optics.z >= 0.0)) {
       if (row.optics.z >= 2.0 &&
           ((row.optics.z >= 5.0 && row.optics.z < 8.0) || !acceptsFace(row,c.front_face))) { continue; }

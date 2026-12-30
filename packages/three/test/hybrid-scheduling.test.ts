@@ -10,6 +10,7 @@ import { inputsWGSL, surfaceMapMask } from "../src/hybrid/tables/materials/input
 import { checkHybridOptions, emptyStats } from "../src/hybrid/settings/options.ts";
 import { SurfacePrograms } from "../src/hybrid/tables/materials/programs.ts";
 import { type Kernel, Shader } from "../src/hybrid/graph/shader.ts";
+import { hitAt, HitRow, materialAt, MaterialProperties } from "../src/hybrid/tables/materials/layout.ts";
 import { compileNodeMaterial } from "../src/tsl.ts";
 
 test("scheduling options accept zero and reject invalid budgets and switches", () => {
@@ -21,23 +22,24 @@ test("scheduling options accept zero and reject invalid budgets and switches", (
 });
 
 test("map specialization keeps shadow reads separate and shares only identical ORM lookups", () => {
-  const row = new Float32Array(24);
-  const props = new Float32Array(104);
+  const row = new Float32Array(HitRow.size / 4);
+  const props = new Float32Array(MaterialProperties.size / 4);
   const surface = (mask: number) => inputsWGSL("", true, 0, false, false, mask).split("fn standardSurface")[1]
     .split("struct ShadedHit")[0];
-  row[12] = -1;
+  row[hitAt.map] = -1;
   assert.doesNotMatch(surface(surfaceMapMask(row, props)), /mapAt\(/);
-  row[14] = row[15] = 1;
+  row[hitAt.roughnessMap] = row[hitAt.metalnessMap] = 1;
   const shared = surfaceMapMask(row, props);
   assert.equal(surface(shared).match(/mapAt\(/g)?.length, 1);
   assert.match(surface(shared), /rg\.b/);
-  row[14] = row[15] = 8;
+  row[hitAt.roughnessMap] = row[hitAt.metalnessMap] = 8;
   assert.equal(surfaceMapMask(row, props), shared);
-  row[14] = 0;
+  row[hitAt.roughnessMap] = 0;
   const mixed = surface(shared | surfaceMapMask(row, props));
   assert.equal(mixed.match(/mapAt\(/g)?.length, 2);
   assert.match(mixed, /mapAt\(row\.maps\.w/);
-  row[12] = row[13] = row[14] = props[42] = props[54] = props[55] = 2;
+  row[hitAt.map] = row[hitAt.emissiveMap] = row[hitAt.roughnessMap] = 2;
+  props[materialAt.normalMap] = props[materialAt.clearcoatMap] = props[materialAt.clearcoatRoughnessMap] = 2;
   assert.equal(surface(surfaceMapMask(row, props)).match(/mapAt\(/g)?.length, 7);
 });
 

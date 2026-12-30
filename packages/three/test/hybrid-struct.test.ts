@@ -5,6 +5,8 @@ import { array, f32, mat3x3f, mat4x4f, struct, Struct, u32, vec2f, vec2u, vec3f,
 import * as table from "../src/hybrid/tables/lights/light-table.ts";
 import * as light from "../src/hybrid/shared/light.ts";
 import * as view from "../src/hybrid/shared/view.ts";
+import { tablesWGSL } from "../src/hybrid/passes/hits/paths.ts";
+import * as layout from "../src/hybrid/tables/materials/layout.ts";
 
 // Another implementation of the layout rules, made from the same fields.
 function twin(type: Type): d.AnyWgslData {
@@ -28,7 +30,34 @@ test("fields are where the shading language puts them", () => {
     flag: u32, corner: vec2u, axis: vec3f, near: f32, far: f32, turn: mat3x3f, after: f32, project: mat4x4f, one: f32,
     ids: vec4u, rows: array(vec4f, 3), last: u32, inner: array(Inner, 2), end: vec3f,
   }));
-  for (const type of Object.values({ ...view, ...light, ...table })) if (type instanceof Struct) agrees(type as unknown as Struct);
+  for (const type of Object.values({ ...view, ...light, ...table, ...layout })) if (type instanceof Struct) agrees(type as unknown as Struct);
+});
+
+test("the shaders have the rows of materials as vectors, each of which begins with a field", () => {
+  const wgsl = tablesWGSL("", 0, false, 0, [], false, false, false, false, false, false);
+  const agree = (struct: string, type: Struct, first: Record<string, number>) => {
+    let at = 0;
+    const found: Record<string, number> = {};
+    for (const [, name, count = "1"] of new RegExp(`struct ${struct} \\{([^}]*)\\}`).exec(wgsl)![1]!.matchAll(/(\w+): (?:array<vec4f,(\d+)>|vec4f)/g)) {
+      found[name!] = at;
+      at += 4 * Number(count);
+    }
+    assert.deepEqual(found, first);
+    assert.equal(type.size, 4 * at);
+  };
+  const { hitAt: hit, materialAt: material, volumeAt: volume, environmentAt: environment, moreAt: more } = layout;
+  agree("MaterialRow", layout.HitRow, { albedo: hit.color, emission: hit.emissive, geometry: hit.normals, maps: hit.map, optics: hit.corners, inputs: hit.attributes });
+  agree("Material", layout.MaterialProperties, {
+    mp: material.parameters, mt: material.textures, detail: material.normalScale, attenuation: material.attenuationColor, coverage: material.opacity,
+    coat: material.clearcoat, spec: material.specularColor, specMaps: material.specularIntensityMap, sheen: material.sheenColor, grain: material.anisotropy,
+    film: material.iridescence, filmMaps: material.iridescenceMap, relief: material.clearcoatNormalScale, baked: material.aoMap,
+    glass: material.transmissionMap, bump: material.unused, model: material.model, spill: material.moreParameters,
+  });
+  // The other rows of that table are read through its vectors.
+  assert.deepEqual([volume.world, volume.inverse, volume.lights], [material.normalScale, material.specularColor, material.iridescence]);
+  assert.deepEqual([environment.map, environment.turnX, environment.turnY, environment.turnZ, more.textures, more.buffers], [0, 4, 8, 12, 0, 8]);
+  for (const type of [layout.VolumeProperties, layout.EnvironmentProperties, layout.MoreParameters, layout.MoreResources])
+    assert.ok(type.size <= layout.MaterialProperties.size, type.name);
 });
 
 test("a loader reads a block of a uniform buffer field by field, never as a whole", () => {
