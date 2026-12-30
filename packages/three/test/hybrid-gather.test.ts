@@ -173,7 +173,7 @@ test("the parameters of a view have the sun with or without a shadow, and lose i
   sun.position.set(0, 3, 4);
   scene.add(lamp, sun);
   frame();
-  assert.equal(draws.sun, sun);
+  assert.equal(draws.lights.sun, sun);
   assert.deepEqual([...params.sun.position].map(x => +x.toFixed(6)), [0, 0.6, 0.8]);
   assert.deepEqual([...params.sun.color], [2, 2, 2]);
   assert.equal(params.sun.shadow, 0);
@@ -183,7 +183,7 @@ test("the parameters of a view have the sun with or without a shadow, and lose i
   assert.notEqual(params.sun.kind >> 8, 0);
   sun.visible = false;
   frame();
-  assert.equal(draws.sun, undefined);
+  assert.equal(draws.lights.sun, undefined);
   assert.deepEqual([...params.sun.color], [0, 0, 0]);
 });
 
@@ -899,7 +899,7 @@ test("what only rays meet, and nodes of a hit material, are classified once unti
   const { scene, frame, draws, hits } = fixture();
   const light = Object.assign(new T.DirectionalLight(), { castShadow: true });
   scene.add(light);
-  const plan = (o: T.Mesh) => (draws as unknown as { opaqueCache: WeakMap<T.Mesh, object> }).opaqueCache.get(o);
+  const plan = (o: T.Mesh) => (draws as unknown as { meshes: { plans: { plans: WeakMap<T.Mesh, object> } } }).meshes.plans.plans.get(o);
   const lit = new T.MeshStandardNodeMaterial({ roughness: 0.8 });
   lit.emissiveNode = T.TSL.vec3(1, 0, 0);
   const shell = new T.Mesh(new T.BoxGeometry(), lit);

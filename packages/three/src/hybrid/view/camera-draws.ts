@@ -1,4 +1,6 @@
-import type * as THREE from "three/webgpu";
+import * as THREE from "three/webgpu";
+import { type DrawSection, transmits } from "../scene/sections.ts";
+import { reflectivePane, sharpPane, type Sky, takesAirLight } from "../shared/receiver.ts";
 import type { DirectLight } from "../tables/lights/lights.ts";
 
 /** The see-through materials of a draw that have sharp spots. */
@@ -21,6 +23,52 @@ export class CameraDraws {
   // Preserve the candidate list only for oversubscribed views. The material
   // graph sees the candidates, while the ray passes keep the selected list.
   readonly shadowCandidates: DirectLight[] = [];
+  private readonly frustum = new THREE.Frustum();
+  private readonly clip = new THREE.Matrix4();
+
+  /** A mesh has light from the rays, at least on its solid parts. `whole`: these are all of its parts. */
+  receive(object: THREE.Object3D, parts: readonly (DrawSection & { traced: THREE.Material })[], whole: boolean) {
+    if (whole && parts.length === 1) {
+      this.receivers.set(object, parts[0].material);
+      return;
+    }
+    const previous = this.receivers.get(object);
+    const receivers = previous instanceof Set ? previous : new Set<THREE.Material>();
+    for (const part of parts)
+      if (!part.layer && !part.decal && !transmits(part.traced)) receivers.add(part.material);
+    this.receivers.set(object, receivers);
+  }
+
+  /** It cannot have it with this material after all. */
+  refuse(object: THREE.Object3D, material: THREE.Material) {
+    const receivers = this.receivers.get(object);
+    if (receivers instanceof Set) receivers.delete(material);
+    else this.receivers.delete(object);
+  }
+
+  /** Whether the camera sees something see-through here that takes light. */
+  inAir(o: THREE.Mesh, camera: THREE.Camera, sky: Sky) {
+    const lit = (m: THREE.Material) => m.visible && m.opacity > 0 && takesAirLight(m, sky);
+    if (Array.isArray(o.material) ? !o.material.some(lit) : !lit(o.material)) return false;
+    return !o.frustumCulled || this.frustum.setFromProjectionMatrix(this.clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+      camera.coordinateSystem, camera.reversedDepth).intersectsObject(o);
+  }
+
+  /** False: none of the parts has sharp spots. */
+  addPanes(o: THREE.Mesh, parts: readonly { material: THREE.Material }[], sky: Sky) {
+    const { draws, mapped } = this.panes;
+    let found = false;
+    for (const { material } of parts) {
+      const sharp = reflectivePane(material, sky) && sharpPane(material, o);
+      if (!sharp) continue;
+      found = true;
+      const selected = draws.get(o);
+      if (selected) selected.add(material);
+      else draws.set(o, new Set([material]));
+      if (sharp === "some") mapped.add(material);
+    }
+    return found;
+  }
 
   receives(object: THREE.Object3D, material: THREE.Material) {
     const selection = this.receivers.get(object);

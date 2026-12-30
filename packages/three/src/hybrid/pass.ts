@@ -55,7 +55,8 @@ import type { DirectLight as Light } from "./tables/lights/lights.ts";
 import { BounceMaterials } from "./tables/bounce.ts";
 import type { SurfaceDispatch } from "./tables/materials/programs.ts";
 import { clamp, emptyStats, planSampling, type RasterReason, type RayGrid, type HybridOptions, type HybridStats } from "./settings/options.ts";
-import { SceneDraws, type Preview, type TraceEstimate } from "./gather.ts";
+import { SceneDraws } from "./gather.ts";
+import type { Preview, TraceEstimate } from "./passes/prepare/drawn.ts";
 
 /** What the passes of the camera are drawn with. */
 interface CameraView {
@@ -884,7 +885,7 @@ export class VisibilityPass {
     params.clock = this.draws.frame;
     params.textureBias = plan.textureBias;
     params.lightCount = stats.lights;
-    if (variant.stillOcclusion) writeStillLamps(params, this.draws.stillLamps, hits.lightWriter.lampRadius);
+    if (variant.stillOcclusion) writeStillLamps(params, this.draws.lights.still, hits.lightWriter.lampRadius);
     // Keep the shadow budget independent from a large world-space camera.
     const far = (camera as THREE.PerspectiveCamera).far;
     params.secondaryDistance = this.secondaryDistance ?? (Number.isFinite(far) ? clamp(far, 1000, 1e8) : 1000);
@@ -900,7 +901,7 @@ export class VisibilityPass {
     params.exposure = Math.max(renderer.toneMappingExposure, 1e-5);
     // Shadows-only views have no list for the rays. Include all candidates
     // even when the view budget selects a different subset this frame.
-    const { sun, camera: { shadowCandidates } } = this.draws;
+    const { lights: { sun }, camera: { shadowCandidates } } = this.draws;
     let sources: readonly Light[] = shadowCandidates.length ? shadowCandidates : lights;
     // Their interleaved light is that of the sun, with or without a shadow.
     if (variant.interleavedGI && sun && !sources.includes(sun)) sources = [...sources, sun];

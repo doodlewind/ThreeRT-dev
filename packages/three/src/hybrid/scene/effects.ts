@@ -17,7 +17,7 @@ const axisY = new T.Vector3();
 const axisZ = new T.Vector3();
 
 /** Without a `threeRTEffect` a larger effect stays out of rays. A cloud of a million splats needs two million triangles. */
-export const unmarkedParticles = 1 << 15;
+const unmarkedParticles = 1 << 15;
 
 function particles(o: T.Object3D) {
   if (!(o instanceof T.Points || o instanceof T.Line)) return drawInstances(o as T.Mesh | T.Sprite);
@@ -30,6 +30,14 @@ export function effectSettings(o: T.Object3D, m: T.Material, unmarked = 0): Hybr
   const opt = o.userData.threeRTEffect ?? m.userData.threeRTEffect;
   if (opt === true || (opt === undefined && unmarked && particles(o) <= unmarked)) return {};
   if (opt && typeof opt === "object" && !Array.isArray(opt)) return opt;
+}
+
+/** How many particles an effect can have in rays that nobody marked. */
+export const unmarkedLimit = { marked: 0, reflections: unmarkedParticles, world: Infinity };
+
+/** Whether only the rays for reflections meet this effect. */
+export function mirroredOnly(effects: keyof typeof unmarkedLimit, o: T.Object3D, m: T.Material) {
+  return effects === "reflections" && !effectSettings(o, m);
 }
 
 /** Whether an effect says something for itself, next to its material. */
