@@ -323,6 +323,17 @@ After the budget fills, new files pass through. A cache cannot guarantee offline
 Use one writer per application. Choose either this cache or the content library below for a given
 store. An application managing installed packs should use the library.
 
+For a startup sequence with many small reads, pass a fourth argument such as
+`{ pageBytes: 2 * 1024 * 1024 }`. The writer combines payloads in arrival order up to that
+size or the host's block limit. Larger payloads stay separate. `close()` saves the last partial
+page. Only completed checkpoints survive an interrupted capture. Omitting the option keeps one
+write per resource.
+
+Choose a page size based on which resources the application reads together. A hit reads and verifies
+the whole page, then gives the caller an independent slice. Up to 16 recently used pages can share
+16 MiB of memory during capture. A damaged page refetches its members as requested. Existing
+single-resource entries remain usable. Earlier SDKs skip a cache with grouped entries.
+
 ### Optional content groups
 
 Use `@threert/three/content` with a host-provided `ThreeRT.content` to install independently versioned
