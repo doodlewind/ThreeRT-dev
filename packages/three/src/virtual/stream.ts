@@ -67,6 +67,8 @@ type State = {
   errorScale: number;
   /** 0 in the picture, 1 well beside it. */
   beside: number;
+  /** The smallest prefix that may be installed or retained. */
+  minimum: number;
   wanted: number;
   loading: number;
   failures: number;
@@ -185,21 +187,32 @@ export class VirtualStore {
 
   /** A mesh of a pack. `proxy` is what rays meet and what is drawn nowhere: a cut of the same mesh. `errorScale`: what
    *  its errors count for. In a crown of leaves nobody sees that each is a few pixels off: with 0.4 there are far fewer. */
-  geometry(record: MeshRecord, read: ReadRange, proxy: MeshData & { color?: Float32Array }, { errorScale = 1 }: { errorScale?: number } = {}) {
-    if (this.delivery === "resident") {
-      const end = record.steps.at(-1);
-      if (!end || end.offset + end.bytes !== record.bytes || record.steps[0].offset !== 0) throw new RangeError(`Incomplete mesh record: ${record.name}`);
+  geometry(record: MeshRecord, read: ReadRange, proxy: MeshData & { color?: Float32Array }, { errorScale = 1, minimumSteps = 1 }: {
+    errorScale?: number;
+    /** Stream the first N steps as one unit. Even under pressure this mesh will never expose a shorter prefix.
+     *  Budget these prefixes together with the roots of the rest of the scene. A resident store always takes every step. */
+    minimumSteps?: number;
+  } = {}) {
+    if (!Number.isSafeInteger(minimumSteps) || minimumSteps < 1 || minimumSteps > record.steps.length)
+      throw new RangeError(`Invalid minimum steps for ${record.name}`);
+    const fixed = this.delivery === "resident", minimum = fixed ? record.steps.length : minimumSteps;
+    if (fixed || minimum > 1) {
+      const end = record.steps[minimum - 1];
+      if (record.steps[0].offset !== 0 || (fixed && end.offset + end.bytes !== record.bytes)) throw new RangeError(`Incomplete mesh record: ${record.name}`);
       const d = this.demand;
       if (d.vertices + end.vertices > this.pool.vertices.size || d.clusters + end.clusters > this.pool.clusters.size) {
+        if (!fixed) throw new RangeError(`Minimum mesh detail exceeds the GPU budget at ${record.name}`);
         throw new RangeError(`Resident scene exceeds its GPU budget at ${record.name}. Choose a smaller scene.`);
       }
       d.vertices += end.vertices;
       d.clusters += end.clusters;
+    }
+    if (fixed) {
       this.preparation.total += record.bytes;
       this.preparation.complete = false;
     }
     const g = new VirtualGeometry(record, proxy);
-    const s: State = { geometry: g, read, at: this.all.length, meshes: [], distance: Infinity, scale: 1, errorScale, beside: 0, wanted: 1, loading: 0, failures: 0, checked: -1, gain: 0 };
+    const s: State = { geometry: g, read, at: this.all.length, meshes: [], distance: Infinity, scale: 1, errorScale, beside: 0, minimum, wanted: minimum, loading: 0, failures: 0, checked: -1, gain: 0 };
     this.states.set(g, s);
     this.all.push(s);
     return g;
@@ -227,12 +240,14 @@ export class VirtualStore {
     g.resident = undefined;
     const s = this.states.get(g);
     if (s) {
-      if (this.delivery === "resident") {
-        const end = g.record.steps.at(-1)!;
-        for (const w of s.waiting ?? []) w.fail(new Error("Resident mesh was removed during preparation"));
-        s.waiting = undefined;
+      if (this.delivery === "resident" || s.minimum > 1) {
+        const end = g.record.steps[s.minimum - 1];
         this.demand.vertices -= end.vertices;
         this.demand.clusters -= end.clusters;
+      }
+      if (this.delivery === "resident") {
+        for (const w of s.waiting ?? []) w.fail(new Error("Resident mesh was removed during preparation"));
+        s.waiting = undefined;
         this.preparation.total -= g.record.bytes;
         if (r) this.preparation.installed -= g.record.bytes;
         this.preparation.complete = false;
@@ -252,7 +267,7 @@ export class VirtualStore {
     return !!(s && g.resident && g.resident.steps >= (this.delivery === "resident" ? g.record.steps.length : s.wanted));
   }
 
-  /** Resolves when the first step of a mesh is on the GPU (the full mesh in resident mode). */
+  /** Resolves when the initial prefix is on the GPU (one step by default, every step in resident mode). */
   ready(g: VirtualGeometry): Promise<void> {
     const s = this.states.get(g);
     if (this.delivery === "resident" && (!s || s.failures)) return Promise.reject(new Error("Resident mesh is unavailable"));
@@ -379,7 +394,7 @@ export class VirtualStore {
       const want = s.wanted;
       vertices += steps[want - 1].vertices;
       clusters += steps[want - 1].clusters;
-      finer ||= want > 1;
+      finer ||= want > s.minimum;
       const r = s.geometry.resident;
       if (!r) continue;
       stats.resident++;
@@ -399,7 +414,7 @@ export class VirtualStore {
 
   private want(s: State) {
     const { steps } = s.geometry.record;
-    s.wanted = 1;
+    s.wanted = s.minimum;
     while (s.wanted < steps.length && this.seen(s, steps[s.wanted - 1].error, 1) > this.allowed) s.wanted++;
   }
 
@@ -460,7 +475,7 @@ export class VirtualStore {
       if (this.flying >= this.inFlight) break;
       // Not all at once where the mesh is far off its target: a part of it is on screen much sooner. A small one comes whole.
       const have = s.geometry.resident?.steps ?? 0, { steps: all } = s.geometry.record, begin = all[have].offset;
-      let steps = have + 1;
+      let steps = Math.max(have + 1, s.minimum);
       while (steps < s.wanted && all[steps].offset + all[steps].bytes - begin < AT_ONCE) steps++;
       const last = all[steps - 1];
       const more = last.vertices - (have ? all[have - 1].vertices : 0), { pool } = this;
