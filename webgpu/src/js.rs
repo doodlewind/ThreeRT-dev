@@ -3031,6 +3031,8 @@ extern "C" fn world_sync_instanced_fast(
 #[cfg(all(test, feature = "ray-query"))]
 #[test]
 fn retained_world_is_scoped_to_the_live_ray_scene() {
+    // Page teardown resets the process-wide error scopes.
+    let _alone = gpu::alone();
     let cx = jsc::Context::new("world-views");
     let c = cx.ctx();
     rt::begin_page(c);
@@ -3087,6 +3089,8 @@ fn retained_world_is_scoped_to_the_live_ray_scene() {
 #[test]
 fn world_bridge_preserves_parent_precision_and_rejects_incompatible_views() {
     // Exercise the actual JS bindings without a device or any GPU allocations.
+    // Page teardown resets the process-wide error scopes.
+    let _alone = gpu::alone();
     let cx = jsc::Context::new("world-bridge");
     let c = cx.ctx();
     rt::begin_page(c);

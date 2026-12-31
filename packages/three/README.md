@@ -294,6 +294,35 @@ the selected triangles and decoded attributes unchanged. Ship a matching reader 
 `@threert/three/virtual/slice` with those assets. Existing encodings remain readable and prediction is
 off by default.
 
+### Reusing public files across launches
+
+An app can dedicate its private `ThreeRT.content` store to a bounded startup cache. Open it once and
+pass only immutable public resources. Use a new generation whenever the same name can refer to
+different bytes. Choose short ASCII identifiers made of letters, digits and `_./:-`. Do not include
+passwords, signed links or user data. The caller supplies a validated source and the expected number
+of bytes in the representation being stored. A compressed file can stay compressed.
+
+```ts
+import { openBlockCache } from "@threert/three/content";
+
+const cache = await openBlockCache(ThreeRT.content, "gallery/7", 128 * 1024 * 1024);
+const read = () => fetchCheckedTile(tile);
+const data = await (cache ? cache.load(tile.id, tile.bytes, read) : read());
+// End capture once the scene can be used. Further loads go straight to the source.
+await cache?.close();
+// On an explicit request to free space, call await cache?.clear().
+```
+
+Storage is optional. Unavailable storage, a foreign index or a host with no content support leaves
+the ordinary reader in charge. The store verifies each block on read. A missing or damaged file
+uses the source again. Network failures still reach the caller. Checkpoints retain completed work
+across an interrupted load. `cache.bytes` counts the admitted payloads, `cache.reused` counts local reads.
+Each key consumes its full size against the budget even when the store deduplicates identical blocks.
+After the budget fills, new files pass through. A cache cannot guarantee offline availability.
+
+Use one writer per application. Choose either this cache or the content library below for a given
+store. An application managing installed packs should use the library.
+
 ### Optional content groups
 
 Use `@threert/three/content` with a host-provided `ThreeRT.content` to install independently versioned

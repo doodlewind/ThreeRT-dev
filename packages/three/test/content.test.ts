@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { openContent } from "../../../runtime/js/core/content.ts";
-import { installGroup, library, removeGroup, type ContentGroup, type ContentStore, type InstallOptions, type Source } from "../src/content.ts";
+import { installGroup, library, openBlockCache, removeGroup, type ContentGroup, type ContentStore, type InstallOptions, type Source } from "../src/content.ts";
 
 const hash = (b: Uint8Array | string) => createHash("sha256").update(b).digest("hex");
 const bytes = (s: string) => new TextEncoder().encode(s);
@@ -56,6 +56,147 @@ function fixture(limit = 65536, maxBlocks = 256) {
   const options: InstallOptions = { fetch, bake: async b => new Uint8Array([1, ...b]) };
   return { server, store, options, fetch, group, requests, batches, disk };
 }
+
+test("an immutable startup cache keeps independent buffers, ends on close, and resets on rebuild", async () => {
+  const { store, disk } = fixture();
+  const first = (await openBlockCache(store, "/r1", 32))!;
+  let reads = 0;
+  const get = async () => { reads++; return bytes("one").buffer; };
+  const a = await first.load("asset-1", 3, get);
+  new Uint8Array(a).fill(0);
+  await first.close();
+  await first.load("asset-2", 3, get);
+  assert.equal(first.bytes, 3);
+  const next = (await openBlockCache(store, "/r1", 32))!;
+  assert.deepEqual(await next.load("asset-1", 3, get), bytes("one").buffer);
+  assert.equal(reads, 2);
+  assert.equal(next.reused, 3);
+  await next.load("asset-2", 3, get);
+  assert.equal(reads, 3);
+  await next.close();
+  assert.equal(disk.size, 1);
+  const rebuilt = (await openBlockCache(store, "/r2", 32))!;
+  assert.equal(disk.size, 0);
+  assert.deepEqual(await rebuilt.load("asset-1", 3, get), bytes("one").buffer);
+  assert.equal(reads, 4);
+  assert.ok(await rebuilt.clear());
+  assert.equal(rebuilt.bytes, 0);
+  assert.equal((await store.status()).text, "");
+  assert.equal(disk.size, 0);
+});
+
+test("no takeover of unindexed downloads, a library, or an unknown index", async () => {
+  const { store, options, group, disk } = fixture();
+  assert.equal(await openBlockCache(undefined, "r1", 12), undefined);
+  assert.equal(await openBlockCache({ ...store, status: async () => { throw Error("busy"); } }, "r1", 12), undefined);
+  const unclaimed = await store.put(bytes("kept"));
+  assert.equal(await openBlockCache(store, "r1", 12), undefined);
+  assert.ok(disk.has(unclaimed));
+  await installGroup(store, group("one", ["a"]), options);
+  const prior = await store.status();
+  assert.equal(await openBlockCache(store, "r1", 12), undefined);
+  assert.deepEqual(await store.status(), prior);
+  for (const text of ["{}", "{", '{"format":"threert-block-cache-1","generation":"r1","blocks":[1]}']) {
+    await store.commit({ revision: (await store.status()).revision, text, keep: [unclaimed] });
+    assert.equal(await openBlockCache(store, "r1", 12), undefined);
+    assert.equal((await store.status()).text, text);
+    assert.ok(disk.has(unclaimed));
+  }
+});
+
+test("only complete blocks within the budget are saved, missing and damaged data refetch", async () => {
+  const { store, disk } = fixture(6, 2);
+  const cache = (await openBlockCache(store, "rev", 99))!;
+  assert.equal(cache.limit, 6);
+  const read = async () => bytes("new").buffer;
+  await cache.load("token?key=test", 3, read);
+  assert.equal(cache.bytes, 0);
+  await cache.load("short", 4, read);
+  assert.equal(disk.size, 0);
+  await assert.rejects(cache.load("err", 4, async () => { throw Error("Network"); }), /Network/);
+  await cache.load("a", 3, read);
+  disk.get(hash("new"))![0]++;
+  assert.deepEqual(await cache.load("a", 3, read), bytes("new").buffer);
+  assert.equal(cache.reused, 0);
+  assert.deepEqual(await store.read(hash("new")), bytes("new").buffer);
+  disk.clear();
+  assert.deepEqual(await cache.load("a", 3, read), bytes("new").buffer);
+  await cache.load("b", 3, async () => bytes("two").buffer);
+  await cache.load("c", 3, async () => bytes("out").buffer);
+  await cache.close();
+  assert.equal(cache.bytes, 6);
+  assert.equal(disk.size, 2);
+  disk.delete(hash("new"));
+  const next = (await openBlockCache(store, "rev", 6))!;
+  assert.equal(next.bytes, 3);
+  assert.deepEqual(await next.load("b", 3, read), bytes("two").buffer);
+  assert.equal(next.reused, 3);
+});
+
+test("writes and commits serialize, an interrupted batch resumes at its last checkpoint", async () => {
+  const { store, disk } = fixture();
+  let busy = 0, max = 0;
+  const strict = { ...store, async put(b: Uint8Array) {
+    max = Math.max(++busy, max);
+    await Promise.resolve();
+    try { return await store.put(b); } finally { busy--; }
+  } };
+  const blocks = Array.from({ length: 68 }, (_, i) => bytes("file-" + i));
+  const cache = (await openBlockCache(strict, "r1", 1024))!;
+  await Promise.all(blocks.map((b,i) => cache.load(String(i), b.byteLength, async () => b.buffer)));
+  assert.equal(max, 1);
+  assert.equal(disk.size, 68);
+  const next = (await openBlockCache(store, "r1", 1024))!;
+  assert.equal(disk.size, 64);
+  assert.deepEqual(await next.load("0", 6, async () => { throw Error("Offline"); }), blocks[0].buffer);
+  await next.close();
+});
+
+test("warm reads are bounded and independent of a source waiting for the network", async () => {
+  const { store } = fixture();
+  const cold = (await openBlockCache(store, "r1", 128))!;
+  await cold.load("chunk", 3, async () => bytes("one").buffer);
+  await cold.close();
+  let busy = 0, max = 0;
+  const warm = (await openBlockCache({ ...store, async read(key) {
+    max = Math.max(++busy, max);
+    await Promise.resolve();
+    try { return await store.read(key); } finally { busy--; }
+  } }, "r1", 128))!;
+  let end!: (b: ArrayBuffer) => void;
+  const slow = warm.load("slow", 3, () => new Promise(done => { end = done; }));
+  const hits = await Promise.all(Array.from({ length: 20 }, () =>
+    warm.load("chunk", 3, async () => { throw Error("Miss"); })));
+  assert.equal(new Set(hits).size, hits.length);
+  assert.equal(max, 3);
+  assert.equal(warm.reused, 60);
+  end(bytes("two").buffer);
+  await slow;
+  await warm.close();
+});
+
+test("quota errors, changed owners and an in-flight clear leave the source usable", async () => {
+  const { store, disk } = fixture();
+  const data = bytes("fresh").buffer;
+  const bad = (await openBlockCache({ ...store, put: async () => { throw Error("full"); } }, "one", 1024))!;
+  assert.equal(await bad.load("x", 5, async () => data), data);
+  await bad.close();
+  assert.equal(disk.size, 0);
+  const cache = (await openBlockCache(store, "one", 1024))!;
+  let returned!: (b: ArrayBuffer) => void;
+  const request = cache.load("x", 5, () => new Promise(done => { returned = done; }));
+  assert.ok(await cache.clear());
+  returned(data);
+  assert.equal(await request, data);
+  assert.equal(disk.size, 0);
+  const second = (await openBlockCache(store, "two", 1024))!;
+  await second.load("x", 5, async () => data);
+  await store.commit({ revision: (await store.status()).revision, text: "other", keep: [hash("fresh")] });
+  await second.close();
+  assert.equal(await second.clear(), false);
+  assert.ok(disk.has(hash("fresh")));
+  assert.equal((await store.status()).text, "other");
+});
 
 test("multiple independent groups share compiled outputs and only the final owner releases them", async () => {
   const { store, options, group, disk } = fixture();
