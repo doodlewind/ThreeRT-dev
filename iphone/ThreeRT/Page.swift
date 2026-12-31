@@ -19,36 +19,6 @@ private let sink: threert_sink = { message, context in
     engine.message(String(cString: message))
 }
 
-/// The page's thread: a run loop for the page's calls (in the order they were posted) and its display link.
-final class PageThread: Thread {
-    static let shared: PageThread = {
-        let thread = PageThread()
-        thread.name = "ThreeRT page"
-        thread.qualityOfService = .userInteractive
-        // JavaScriptCore without a JIT and naga recurse deeply; a secondary thread's stack is 512 KB by default.
-        thread.stackSize = 16 << 20
-        thread.start()
-        thread.ready.wait()
-        return thread
-    }()
-
-    private var loop: CFRunLoop?
-    private let ready = DispatchSemaphore(value: 0)
-
-    override func main() {
-        loop = CFRunLoopGetCurrent()
-        RunLoop.current.add(Port(), forMode: .default)
-        ready.signal()
-        while true { _ = autoreleasepool { RunLoop.current.run(mode: .default, before: .distantFuture) } }
-    }
-
-    /// Runs `block` on the page's thread after what was posted before it.
-    func post(_ block: @escaping () -> Void) {
-        CFRunLoopPerformBlock(loop, CFRunLoopMode.commonModes.rawValue) { autoreleasepool { block() } }
-        CFRunLoopWakeUp(loop)
-    }
-}
-
 /// One started page, on the page's thread. It reaches the Page (main thread) with DispatchQueue.main.async, the Page
 /// reaches it with PageThread.post; what a closed page still had on its way is dropped on either side.
 private final class Engine: NSObject {
@@ -226,7 +196,9 @@ private final class Engine: NSObject {
             let reason = (m["message"] as? String) ?? "The game stopped"
             main { $0.fail(reason) }
         case "status":
-            if let s = m["message"] as? String, !s.isEmpty {
+            if let label = m["label"] as? String, let percent = m["percent"] as? Int, (0...100).contains(percent) {
+                main { $0.state.preparation = (String(label.prefix(120)), percent) }
+            } else if let s = m["message"] as? String, !s.isEmpty {
                 let short = s.components(separatedBy: "·").last?.trimmingCharacters(in: .whitespaces) ?? s
                 main { $0.status(short) }
             }
@@ -445,6 +417,7 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         background = UIApplication.shared.applicationState == .background
         drawable = .zero
         state.stage = "Opening"
+        state.preparation = nil
         state.presented = false
         state.drawn = false
         state.served = 0

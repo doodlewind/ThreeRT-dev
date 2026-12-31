@@ -4,14 +4,107 @@ import GameController
 import QuartzCore
 import WebKit
 
-// One running title: the Android host's page (android/native, src/ios.rs C ABI)
-// presenting into a CAMetalLayer. The library opens one page at a time; the
-// Rust side keeps it on the main thread, where the display link ticks.
-
+// Rust keeps one page in thread-local storage. Run every native call on the
+// same thread, even across retries. AppKit owns input, HUD and display link.
+// At most one frame is in flight, even if a pipeline takes seconds to build.
 private let sink: threert_sink = { message, context in
     guard let message, let context else { return }
-    let page = Unmanaged<Page>.fromOpaque(context).takeUnretainedValue()
-    page.message(String(cString: message))
+    let engine = Unmanaged<Engine>.fromOpaque(context).takeUnretainedValue()
+    let text = String(cString: message)
+    engine.main { $0.message(text) }
+}
+
+private final class Engine {
+    private unowned let page: Page
+    private let layer: CAMetalLayer
+    private let lock = NSLock()
+    private var closed = false
+    private var running = false // page thread only
+
+    init(page: Page, layer: CAMetalLayer) {
+        self.page = page
+        self.layer = layer
+    }
+
+    /// Drop late events, including errors and frame completions, after a close or retry.
+    func main(_ receive: @escaping (Page) -> Void) {
+        DispatchQueue.main.async { [self] in
+            guard page.engine === self else { return }
+            receive(page)
+        }
+    }
+
+    @discardableResult
+    private func check(_ error: UnsafeMutablePointer<CChar>?) -> Bool {
+        guard let error else { return true }
+        let text = String(cString: error)
+        threert_free(error)
+        lock.withLock { closed = true }
+        main { $0.fail(text) }
+        return false
+    }
+
+    private func post(_ work: @escaping () -> Void) {
+        PageThread.shared.post { [self] in
+            guard !lock.withLock({ closed }) else { return }
+            work()
+        }
+    }
+
+    func start(_ size: CGSize, boot: String, runtime: String, scripts: [(String, String)]) {
+        post { [self] in
+            threert_set_sink(sink, Unmanaged.passUnretained(self).toOpaque())
+            running = true
+            let target = Unmanaged.passUnretained(layer).toOpaque()
+            guard check(threert_start(target, Int32(size.width), Int32(size.height), Float(size.height / StageHeight), boot, runtime)) else { return }
+            for (code, name) in scripts {
+                guard !lock.withLock({ closed }), check(threert_eval(code, name)) else { return }
+            }
+        }
+    }
+
+    func stop() {
+        lock.withLock { closed = true }
+        PageThread.shared.post { [self] in
+            if running { threert_stop() }
+            running = false
+            // Keep the surface alive through stop, release it on the main thread.
+            DispatchQueue.main.async { [self] in withExtendedLifetime(layer) {} }
+        }
+    }
+
+    func frame() {
+        post { [self] in
+            var presented = false
+            let begin = CACurrentMediaTime()
+            guard check(threert_frame(&presented)) else { return }
+            main { [presented] in $0.finished(presented, begin) }
+        }
+    }
+
+    func resize(_ size: CGSize) {
+        post { [self] in check(threert_resize(Int32(size.width), Int32(size.height), Float(size.height / StageHeight))) }
+    }
+
+    func visible(_ on: Bool) {
+        post { [self] in check(threert_visible(on)) }
+    }
+
+    func event(_ text: String, data: Data? = nil) {
+        post { [self] in
+            if let data, !data.isEmpty {
+                _ = data.withUnsafeBytes { raw in
+                    check(threert_event(text, raw.bindMemory(to: UInt8.self).baseAddress, data.count))
+                }
+            } else if data != nil {
+                // NULL means "no body", even an empty response needs a pointer.
+                var zero: UInt8 = 0
+                check(threert_event(text, &zero, 0))
+            } else {
+                check(threert_event(text, nil, 0))
+            }
+        }
+    }
 }
 
 /// The CAMetalLayer view the page draws into. Its coordinates are flipped so y grows down, as on the page.
@@ -106,7 +199,9 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     private var link: CADisplayLink?
     private var stamp = CACurrentMediaTime()
     private var busy: CFTimeInterval = 0
-    private var started = false
+    fileprivate var engine: Engine?
+    private var started: Bool { engine != nil }
+    private var framePending = false
     private var failed = false
     private var drawable = CGSize.zero
     private var hudReady = false
@@ -122,9 +217,7 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     private var frames = 0, shown = 0
     /// The page answered the ray tracing switch: the next frame on screen has the change.
     private var rayFramePending = false, rayReportAt: CFTimeInterval = 0
-    /// No frames after the switch until the pill shows it switching (RayPill tells: raySwitchShown), 250 ms at most:
-    /// the frame that rebuilds the pipelines holds the main thread (up to a second on an M3 Max), and SwiftUI doesn't
-    /// always update the bar within a tick.
+    /// Give the ray switch a chance to show its pending state before a pipeline rebuild.
     private var holdUntil: CFTimeInterval = 0
     /// Package files the page has read (each counted once), and the page's fetches still open.
     private var servedURLs: Set<String> = []
@@ -145,6 +238,7 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         visible = true
         drawable = .zero
         state.stage = "Opening"
+        state.preparation = nil
         state.presented = false
         state.drawn = false
         state.served = 0
@@ -181,8 +275,7 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         link = nil
         progress?.invalidate()
         progress = nil
-        if started { threert_stop() }
-        started = false
+        stopEngine()
         Reports.shared.end()
         state.reportShown = false
         resources?.close()
@@ -211,7 +304,7 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         guard size.width >= 16, size != drawable else { return }
         drawable = size
         view.game.metal.drawableSize = size
-        if started { _ = check(threert_resize(Int32(size.width), Int32(size.height), Float(size.height / StageHeight))) }
+        if let engine { engine.resize(size) }
         else { start() }
     }
 
@@ -267,19 +360,14 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         if ProcessInfo.processInfo.environment["THREERT_DIAGNOSTIC"] == "1" { boot["diagnostic"] = true }
         boot["client"] = ClientFacts.json
         boot["package"] = launch.package
-        threert_set_sink(sink, Unmanaged.passUnretained(self).toOpaque())
-        started = true
-        let layer = Unmanaged.passUnretained(view.game.metal).toOpaque()
+        let engine = Engine(page: self, layer: view.game.metal)
+        self.engine = engine
+        var scripts = [(RayDevice.probe, "gpu-probe.js")]
+        if let three { scripts.append((three, hybrid ? "three-hybrid.js" : "three.js")) }
+        scripts.append((pad, "pad.js"))
+        scripts.append((player, "player.js"))
         trace("start \(Int(drawable.width))x\(Int(drawable.height))")
-        guard check(threert_start(layer, Int32(drawable.width), Int32(drawable.height), Float(drawable.height / StageHeight), json(boot), runtime)) else { return }
-        trace("runtime started")
-        // What the page's GPU is and whether it traces (Settings' capability line).
-        guard check(threert_eval(RayDevice.probe, "gpu-probe.js")) else { return }
-        if let three {
-            guard check(threert_eval(three, hybrid ? "three-hybrid.js" : "three.js")) else { return }
-        }
-        guard check(threert_eval(pad, "pad.js")), check(threert_eval(player, "player.js")) else { return }
-        trace("three.js and player evaluated")
+        engine.start(drawable, boot: json(boot), runtime: runtime, scripts: scripts)
         tellDevice()
         let link = view.game.displayLink(target: self, selector: #selector(tick))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 120, preferred: 60)
@@ -301,18 +389,20 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     }
 
     @objc private func tick() {
-        guard started, !failed else { return }
-        // A new loading line reaches the screen before a frame that may hold the main thread for seconds.
-        if building() { return }
+        guard let engine, !failed, !framePending else { return }
+        building()
         if CACurrentMediaTime() < holdUntil { return }
-        var presented = false
-        let begin = CACurrentMediaTime()
-        guard check(threert_frame(&presented)) else { return }
+        framePending = true
+        engine.frame()
+    }
+
+    fileprivate func finished(_ presented: Bool, _ begin: CFTimeInterval) {
+        framePending = false
         frames += 1
         if presented { shown += 1 }
         if presented, !state.drawn {
             state.drawn = true
-            state.stage = "Playing"
+            if state.preparation == nil || state.preparation?.percent == 100 { state.stage = "Playing" }
             view?.drawn()
             // Revealed by the HUD's first layout, the page may have answered before it made its renderer: ask again.
             if state.presented { askRayTracing() }
@@ -320,7 +410,7 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         if presented, rayFramePending {
             rayFramePending = false
             trace(String(format: "ray tracing: a frame on screen %.0f ms after the report", (CACurrentMediaTime() - rayReportAt) * 1000))
-            DispatchQueue.main.async { self.state.rayFrame() }
+            state.rayFrame()
         }
         if diagnostic {
             let now = CACurrentMediaTime()
@@ -354,13 +444,10 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         send(["type": "rayTracing", "enabled": rayTracingWanted])
     }
 
-    @discardableResult
-    private func check(_ error: UnsafeMutablePointer<CChar>?) -> Bool {
-        guard let error else { return true }
-        let text = String(cString: error)
-        threert_free(error)
-        fail(text)
-        return false
+    private func stopEngine() {
+        engine?.stop()
+        engine = nil
+        framePending = false
     }
 
     func fail(_ reason: String) {
@@ -373,8 +460,7 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         link?.invalidate()
         link = nil
         resources?.close()
-        if started { threert_stop() }
-        started = false
+        stopEngine()
         if !traced, lockAndReopen(reason) { return }
         state.failure = reason
     }
@@ -401,57 +487,46 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     // ---- To and from the page ----------------------------------------------------------
 
     func send(_ event: [String: Any]) {
-        guard started, !failed else { return }
-        _ = check(threert_event(json(event), nil, 0))
-    }
-
-    private func reply(_ event: [String: Any], _ data: Data?) {
-        guard started, !failed else { return }
-        if let data, !data.isEmpty {
-            data.withUnsafeBytes { raw in
-                _ = check(threert_event(json(event), raw.bindMemory(to: UInt8.self).baseAddress, data.count))
-            }
-        } else if data != nil {
-            // An empty body still needs a pointer: NULL means "no body".
-            var zero: UInt8 = 0
-            _ = check(threert_event(json(event), &zero, 0))
-        } else {
-            _ = check(threert_event(json(event), nil, 0))
-        }
+        engine?.event(json(event))
     }
 
     fileprivate func message(_ text: String) {
         guard let m = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any], let type = m["type"] as? String else { return }
         switch type {
         case "fetch":
-            guard let id = m["id"] as? Int, let url = m["url"] as? String else { return }
+            guard let engine, let id = m["id"] as? Int, let url = m["url"] as? String else { return }
             let asked = CACurrentMediaTime()
             reading(+1)
-            resources?.fetch(id: id, method: (m["method"] as? String) ?? "GET", url: url) { [weak self] event, data in
-                guard let self else { return }
+            resources?.fetch(id: id, method: (m["method"] as? String) ?? "GET", url: url) { [weak self, weak engine] event, data in
+                guard let self, let engine, self.engine === engine else { return }
                 self.trace(String(format: "fetched %@ %@ in %.0f ms", URL(string: url)?.lastPathComponent ?? url, bytes(Int64(data?.count ?? 0)), (CACurrentMediaTime() - asked) * 1000))
                 if let data, self.servedURLs.insert(url).inserted { self.state.served = min(self.state.expected, self.state.served + Int64(data.count)) }
                 self.reading(-1)
-                self.reply(event, data)
+                engine.event(json(event), data: data)
             }
         case "abort":
             if let id = m["id"] as? Int { resources?.abort(id) }
         case "error":
             let reason = (m["message"] as? String) ?? "The game stopped"
-            DispatchQueue.main.async { self.fail(reason) }
+            fail(reason)
         case "status":
-            if let s = m["message"] as? String, !s.isEmpty {
+            if let label = m["label"] as? String, let percent = m["percent"] as? Int, (0...100).contains(percent) {
+                // A preparation pass can present an intermediate frame. Track
+                // the publisher's progress through its explicit ready signal.
+                let short = String(label.prefix(120))
+                state.preparation = (short, percent)
+                state.stage = state.drawn && percent == 100 ? "Playing" : short
+                trace("preparation \(percent)% \(short)")
+            } else if let s = m["message"] as? String, !s.isEmpty {
                 let short = s.components(separatedBy: "·").last?.trimmingCharacters(in: .whitespaces) ?? s
-                DispatchQueue.main.async {
-                    self.trace("status \(short)")
-                    if !self.state.reading, self.servedURLs.isEmpty { self.state.stage = short }
-                }
+                trace("status \(short)")
+                if !state.reading, servedURLs.isEmpty { state.stage = short }
             }
         case "overlay":
-            DispatchQueue.main.async { self.overlay(m, raw: text) }
+            overlay(m, raw: text)
         case "cursor":
             let grab = (m["grab"] as? Bool) ?? false
-            DispatchQueue.main.async { grab ? self.grab() : self.release(notify: true) }
+            grab ? self.grab() : release(notify: true)
         case "stats":
             // A page that shows or hides the panel itself, or the answer to a question (Hooks).
             if let shown = m["shown"] as? Bool { state.statsShown = shown }
@@ -468,10 +543,10 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             trace("ray tracing report: \(available ? "available" : "unavailable"), \(on ? "on" : "off")\(reason.map { " (\($0))" } ?? "")")
             rayFramePending = true
             rayReportAt = CACurrentMediaTime()
-            DispatchQueue.main.async { self.state.rayReport(enabled: on, available: available, reason: reason) }
+            state.rayReport(enabled: on, available: available, reason: reason)
         case "gpu":
             let name = (m["name"] as? String) ?? "", rays = (m["rayQueries"] as? Bool) ?? false
-            DispatchQueue.main.async { RayDevice.shared.report(gpu: name, rayQueries: rays) }
+            RayDevice.shared.report(gpu: name, rayQueries: rays)
         case "compatibility":
             Reports.shared.page(m)
         case "diagnostic":
@@ -486,16 +561,15 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         pending = max(0, pending + change)
         guard !state.drawn, let launch, pending > 0, !state.reading else { return }
         state.reading = true
-        state.stage = launch.kind == .package ? "Loading the scene" : "Downloading"
+        if state.preparation == nil { state.stage = launch.kind == .package ? "Loading the scene" : "Downloading" }
     }
 
-    /// The page has the files it asked for and works on them: its first frame compiles the shaders and builds the ray
-    /// tracing structures, which holds the main thread for seconds (EdinburghRT: 5–6 s on an M3 Max). Says so first.
-    private func building() -> Bool {
-        guard !state.drawn, state.reading, pending == 0, let launch else { return false }
+    /// Fallback for titles without a loading hook.
+    private func building() {
+        guard !state.drawn, state.reading, pending == 0, let launch else { return }
         state.reading = false
+        guard state.preparation == nil else { return }
         state.stage = launch.renderer == "hybrid" ? "Building the scene: shaders and ray tracing structures" : "Building the scene: shaders"
-        return true
     }
 
     /// The switch (the pill, ⌘T, Settings): one preference for every hybrid project; a running one follows it.
@@ -627,7 +701,7 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         guard on != visible else { return }
         visible = on
         if diagnostic { NSLog("ThreeRT window %@", on ? "visible" : "occluded") }
-        if started && !failed { _ = check(threert_visible(on)) }
+        engine?.visible(on)
     }
 
     /// The window lost the keyboard: release pointer lock and every key and button still down.

@@ -1,6 +1,6 @@
 //! iOS: the UIKit shell in ios/Shell drives one page through this C ABI, all on
-//! one thread (its CADisplayLink ticks there): the shell's and the Mac client's
-//! main thread, the iPhone client's page thread. The page's state is
+//! one thread: the shell's main thread, or the Mac and iPhone clients' dedicated
+//! page thread. The page's state is
 //! thread-local, so every call must come from that thread. It is the Android host's page
 //! (android.rs) without JNI and Vulkan: the same JavaScriptCore realm, WebGPU,
 //! raster renderer and PocketJS overlay, presenting into a CAMetalLayer.

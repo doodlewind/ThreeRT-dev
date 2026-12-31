@@ -222,6 +222,9 @@ enum Hooks {
             "locked": s.locked, "received": s.received, "notice": AppState.shared.notice ?? NSNull(),
             "drawn": s.drawn, "served": s.served, "expected": s.expected, "wire": HTTP.shared.wire,
         ]
+        if let progress = s.preparation {
+            now["preparation"] = ["label": progress.label, "percent": progress.percent]
+        }
         now.merge(library) { $1 }
         now["ray"] = s.raySwitch(preference: Preferences.shared.rayTracing)?.name ?? NSNull()
         now["rayNotice"] = s.rayNotice?.text ?? NSNull()

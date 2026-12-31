@@ -258,6 +258,8 @@ export interface HostInfo {
 }
 
 export interface ThreeRTRuntimeAPI {
+  /** Native player loading card. Use before the first frame, with a fraction in [0,1]. */
+  readonly loading?: (progress: { stage: string; fraction: number }) => void;
   readonly version: 1;
   readonly capabilities: ThreeRTCapabilitiesSnapshot;
   readonly host: HostInfo;

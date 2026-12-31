@@ -31,7 +31,8 @@ public sealed partial class PlayerState
     }
     public DateTime Since = DateTime.UtcNow;
     /// The loading line: the stage, with how long it has taken once that is more than a moment.
-    public string Line => (DateTime.UtcNow - Since).TotalSeconds is var s and >= 5 ? $"{Stage} · {s:0} s" : Stage;
+    public (string Label, int Percent)? Preparation;
+    public string Line => Preparation?.Label ?? ((DateTime.UtcNow - Since).TotalSeconds is var s and >= 5 ? $"{Stage} · {s:0} s" : Stage);
     /// Something to show: the first frame, or the HUD's first layout (a page may show its CSS menu before it draws).
     public bool Presented;
     /// The first WebGPU frame reached the screen. Until then the player shows the title's poster and the loading line
@@ -217,6 +218,7 @@ public sealed class Page
         holdUntil = 0;
         State.Received = 0;
         State.Drawn = false;
+        State.Preparation = null;
         State.Served = 0;
         State.Expected = launch.Bytes;
         State.Reading = false;
@@ -596,7 +598,13 @@ public sealed class Page
                 ui?.TryEnqueue(() => Fail(reason));
                 break;
             case "status":
-                if (J.S(m["message"]) is { Length: > 0 } s && !State.Reading && servedUrls.Count == 0)
+                if (J.I(m["percent"]) is int percent and >= 0 and <= 100 && J.S(m["label"]) is { Length: > 0 } label)
+                {
+                    State.Preparation = (label[..Math.Min(label.Length, 120)], percent);
+                    moved = DateTime.UtcNow;
+                    State.Notify();
+                }
+                else if (J.S(m["message"]) is { Length: > 0 } s && !State.Reading && servedUrls.Count == 0)
                 {
                     State.Stage = s.Split('·').Last().Trim();
                     moved = DateTime.UtcNow;

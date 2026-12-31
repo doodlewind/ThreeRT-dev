@@ -66,6 +66,8 @@ extension Launch {
 
 /// What the SwiftUI player shows around the game.
 final class PlayerState: ObservableObject {
+    /// A publisher's preparation job takes priority over the file-only fallback until first draw.
+    @Published var preparation: (label: String, percent: Int)?
     @Published var stage = "Opening"
     /// Something to show: the first frame, or the HUD's first layout (a page may show its CSS menu before it draws).
     @Published var presented = false

@@ -25,6 +25,8 @@ targets:
         group: Shared
       - path: ../macos/ThreeRT/Controls.swift
         group: Shared
+      - path: ../macos/ThreeRT/PageThread.swift
+        group: Shared
       - path: ../macos/ThreeRT/Launch.swift
         group: Shared
       - path: ../macos/ThreeRT/Library.swift
