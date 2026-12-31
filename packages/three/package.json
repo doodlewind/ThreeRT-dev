@@ -21,6 +21,7 @@
     "./nodes": "./src/nodes.ts",
     "./start": "./src/start.ts", "./controls": "./src/controls.ts",
     "./prepare": "./src/prepare/prepare.ts",
+    "./content": "./src/content.ts",
     "./preview": "./src/preview/index.ts",
     "./preview/build": "./src/preview/build.ts",
     "./preview/render": "./src/preview/render.ts",

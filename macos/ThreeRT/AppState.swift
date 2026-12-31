@@ -21,6 +21,8 @@ final class AppState: ObservableObject {
     @Published var notice: String?
     @Published var playerView: PlayerView?
 
+    var pendingLink: String?
+    private var linkGeneration = 0
     var playing: Bool { if case .player = screen { return true } else { return false } }
 
     func show(_ id: String) { screen = .detail(id) }
@@ -33,10 +35,12 @@ final class AppState: ObservableObject {
     func play(_ id: String) {
         let library = Library.shared
         do {
-            let launch: Launch
+            var launch: Launch
             if let t = library.titles.first(where: { $0.id == id }) { launch = try library.launch(t) }
             else if let p = library.project(id) { launch = try library.launch(p) }
             else { throw Failure("Nothing called \(id) in the library") }
+            launch.openLink = pendingLink
+            pendingLink = nil
             if !playing { returnTo = screen }
             playerView = Page.shared.open(launch)
             screen = .player(id)
@@ -88,13 +92,18 @@ final class AppState: ObservableObject {
             return
         }
         if playing { stop() }
+        linkGeneration &+= 1
+        let generation = linkGeneration
+        pendingLink = url.absoluteString
         let id = "github.com/" + repo
         if Library.shared.project(id) != nil { screen = .detail(Library.shared.project(id)!.id) }
         Task {
             do {
                 let p = try await Library.shared.add(repo: repo)
+                guard generation == linkGeneration, !playing else { return }
                 screen = .detail(p.id)
             } catch {
+                guard generation == linkGeneration, !playing else { return }
                 if Library.shared.project(id) == nil { notice = error.localizedDescription }
             }
         }

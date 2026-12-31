@@ -197,6 +197,8 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     private(set) var view: PlayerView?
     private var resources: Resources?
     private var link: CADisplayLink?
+    // A window covered during a scripted test stops receiving display callbacks.
+    private var scriptedFrames: Timer?
     private var stamp = CACurrentMediaTime()
     private var busy: CFTimeInterval = 0
     fileprivate var engine: Engine?
@@ -271,6 +273,8 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     /// Stops the page and forgets the title.
     func close() {
         release()
+        scriptedFrames?.invalidate()
+        scriptedFrames = nil
         link?.invalidate()
         link = nil
         progress?.invalidate()
@@ -351,6 +355,7 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             "desktop": "macos",
             "input": ["capabilities": device.capabilities.sorted(), "mode": device.mode.rawValue, "scheme": scheme.rawValue],
         ]
+        boot["openLink"] = launch.openLink
         if hybrid { boot["rayTracing"] = rayTracingWanted }
         // The rendering statistics (docs/STATS.md): the panel's switch, and what a measuring run sets.
         var stats = (ProcessInfo.processInfo.environment["THREERT_STATS"].flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) } as? [String: Any]) ?? [:]
@@ -369,6 +374,12 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         trace("start \(Int(drawable.width))x\(Int(drawable.height))")
         engine.start(drawable, boot: json(boot), runtime: runtime, scripts: scripts)
         tellDevice()
+        if Hooks.installedOnly && ProcessInfo.processInfo.environment["THREERT_TEST_FRAMES"] == "1" {
+            scriptedFrames = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.tick() }
+            }
+            return
+        }
         let link = view.game.displayLink(target: self, selector: #selector(tick))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 120, preferred: 60)
         link.add(to: .main, forMode: .common)
@@ -457,6 +468,8 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         Reports.shared.failed(reason)
         let traced = state.rayTracing != false
         release()
+        scriptedFrames?.invalidate()
+        scriptedFrames = nil
         link?.invalidate()
         link = nil
         resources?.close()
@@ -698,7 +711,7 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     private var visible = true
 
     private func setVisible(_ on: Bool) {
-        guard on != visible else { return }
+        guard scriptedFrames == nil, on != visible else { return }
         visible = on
         if diagnostic { NSLog("ThreeRT window %@", on ? "visible" : "occluded") }
         engine?.visible(on)

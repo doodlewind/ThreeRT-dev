@@ -258,8 +258,12 @@ export interface HostInfo {
 }
 
 export interface ThreeRTRuntimeAPI {
+  /** Application-private content, where the host supports installation. */
+  readonly content?: import("./content.ts").ContentStore;
   /** Native player loading card. Use before the first frame, with a fraction in [0,1]. */
   readonly loading?: (progress: { stage: string; fraction: number }) => void;
+  /** Opaque, untrusted selection for this launch. Resolve only against an application-owned list. */
+  readonly entry?: string;
   readonly version: 1;
   readonly capabilities: ThreeRTCapabilitiesSnapshot;
   readonly host: HostInfo;

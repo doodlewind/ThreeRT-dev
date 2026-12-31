@@ -543,6 +543,8 @@ final class Page: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             "companion": false,
             "input": ["capabilities": device.capabilities.sorted(), "mode": device.mode.rawValue, "scheme": scheme.rawValue],
         ]
+        boot["openLink"] = launch.openLink
+        if Resources.ownGame { boot["contentApp"] = true }
         if hybrid { boot["rayTracing"] = rayTracingWanted }
         if diagnostic { boot["diagnostic"] = true }
         // What it can cool away without a fan, with the display on: a game chooses the scene it loads by it (docs/STATS.md).

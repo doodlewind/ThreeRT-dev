@@ -129,6 +129,7 @@ public sealed record Launch(
 {
     /// A package's files as stored (its files.json total), for the loading card's progress; 0 for a hosted title.
     public long Bytes { get; init; }
+    public string? OpenLink { get; init; }
     /// Where it comes from and what it declares, for the compatibility report (Reports.cs, `boot.package`).
     public JsonObject Package { get; init; } = new();
 }

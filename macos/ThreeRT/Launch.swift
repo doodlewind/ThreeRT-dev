@@ -31,6 +31,8 @@ struct Launch {
     let resolution: Int
     /// A package's files as stored (its files.json total), for the loading card's progress; 0 for a hosted title.
     var bytes: Int64 = 0
+    /// Consumed by the shared runtime. Only the matching project can receive a validated entry key.
+    var openLink: String?
     /// Where it comes from and what it declares, for the compatibility report (Reports.swift, `boot.package`).
     var package: [String: Any] = [:]
 }

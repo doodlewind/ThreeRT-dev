@@ -2,7 +2,11 @@
 //
 //   THREERT_OPEN=<id>          open a title (a catalog slug) or a GitHub project
 //                              (github.com/owner/repo; installed first if needed) at launch
+//   THREERT_TEST_FRAMES=1      macOS only, with THREERT_INSTALLED. Drive a covered test window with a timer.
+//                              For functional checks only. Do not measure frame rate with this option.
 //   THREERT_INSTALLED=1        with THREERT_DATA, play the cached package without refreshing it first
+//   THREERT_TEST_PORT=<port>  with THREERT_INSTALLED, test unpinned assets on a loopback HTTP server.
+//                              Applies only to a test package ending in .invalid, after its normal URL checks.
 //   THREERT_DRIVE='[[ms,{…}]]' events to the page at times after its first frame
 //                              (the shell's own: key, hover, touch, button, axis, rayTracing…;
 //                              {"type":"back"} returns to the library, {"type":"open","id":…} plays a title,
@@ -61,7 +65,12 @@ enum Hooks {
     static func start() {
         let env = ProcessInfo.processInfo.environment
         #if !THREERT_GAME
+        if installedOnly, Paths.given("THREERT_DATA") != nil,
+           let port = Int(env["THREERT_TEST_PORT"] ?? ""), (1024...65535).contains(port) {
+            Resources.fixturePort = port
+        }
         if let open = env["THREERT_OPEN"], !open.isEmpty {
+            AppState.shared.pendingLink = open
             if Library.shared.titles.contains(where: { $0.id == open }) { AppState.shared.play(open) }
             else if installedOnly, let repo = Library.repo(from: open) {
                 // Open through the real launch path. An old fixture must not silently become today's package.

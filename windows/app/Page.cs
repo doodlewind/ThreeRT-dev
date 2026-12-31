@@ -340,6 +340,7 @@ public sealed class Page
         {
             ["game"] = launch.Game.DeepClone(),
             ["url"] = launch.Url.AbsoluteUri,
+            ["openLink"] = launch.OpenLink,
             ["title"] = launch.Title,
             ["resolution"] = drawable.Item2,
             ["benchmark"] = false,

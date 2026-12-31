@@ -252,6 +252,67 @@ The page can offer a live button when `canStart` is true. An explicit `request: 
 conservation. The budget and graphics probe still apply. Supply `supports` for another renderer or
 `sample` to reuse a different first-paint request. There is no second speed test during play.
 
+For links within the same site, call `rememberPoster(image)` on the first page and opt in to
+`remember: true` in `choosePreview`. A cached image can then reuse a recent transfer measurement.
+The hint contains the body size, duration and timestamp, expires after 90 seconds and is scoped to
+the tab. A storage failure is harmless. No URL or image content is stored.
+
+`loadingPanorama({ host, faces, signal, ready, onTurn })` can enable a draggable still while the live
+scene is loading. The six faces are fetched only after a delay (900 ms by default). Use `needed` to
+skip that work on a short load. The returned cleanup function releases the still. Keep the cover
+visible until the live surface has drawn an accepted frame. Apply the yaw offset and pitch from
+`onTurn` to the live camera so that the handoff preserves the direction of view.
+
+In the publisher, `sliceMesh(record, data, { error, predict: true })` optionally writes a predictive
+encoding for a fixed virtual-geometry cut. It reduces repeated values before compression while keeping
+the selected triangles and decoded attributes unchanged. Ship a matching reader from
+`@threert/three/virtual/slice` with those assets. Existing encodings remain readable and prediction is
+off by default.
+
+### Optional content groups
+
+Use `@threert/three/content` with a host-provided `ThreeRT.content` to install independently versioned
+data behind a small startup package. The application chooses the group and the transformation. Resolve
+its identity, metadata, byte counts and SHA-256 digests from a trusted, pinned directory.
+
+```ts
+import { installGroup, library, removeGroup } from "@threert/three/content";
+import { progressRange } from "@threert/three/preview";
+
+const store = ThreeRT.content;
+if (!store) return showLimitedView();
+const { groups, status } = await library(store);
+showInstalled(groups, status.bytes, status.limit);
+
+// "revision" was verified against the signed-off application directory.
+// Change the recipe when any input to the transform other than the block changes.
+const result = await installGroup(store, {
+  id: revision.id, version: revision.version, digest: revision.digest,
+  recipe: "decoder-v1", sources: revision.blocks, data: revision.metadata
+}, {
+  async fetch({ sha256 }, signal) {
+    const reply = await fetch(new URL("objects/" + sha256 + ".bin", location.href), { signal });
+    if (!reply.ok) throw Error("Download failed");
+    return new Uint8Array(await reply.arrayBuffer());
+  },
+  bake: (bytes, signal) => pool.prepare(bytes, signal),
+  signal, downloads: 3, compilers: 2, report: progressRange(onProgress, 0, 0.8)
+});
+await showInstalledGroup(result.installed, progressRange(onProgress, 0.8, 1));
+```
+
+The fetch callback returns exactly one block. `bake` is an optional deterministic transform supplied
+by the application. Keep expensive work in a worker. Each concurrency option is 1–4. The installer
+checks existing outputs, reuses verified blocks across groups with the same recipe and checkpoints
+prepared work in batches. Cancelling leaves the previous version playable. Retrying continues with
+verified work. The counters `received`, `reused` and `prepared` cover content blocks only. The
+application handles the directory and metadata requests.
+
+Read `installed.outputs` with `store.read` in source order. Retry the same installation to repair missing
+or damaged blocks. Reusing a version with a different digest or downgrading a group is rejected.
+`removeGroup(store, id)` removes one installation and retains shared blocks. `removeGroup(store)`
+discards unfinished work while keeping installed groups.
+
 ### Reading while the scene is shown
 
 `@threert/three/streaming` is how a scene takes in what comes near, with the means of the host it runs on:

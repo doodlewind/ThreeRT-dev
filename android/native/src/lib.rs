@@ -31,6 +31,8 @@ mod clock;
 mod cores;
 mod decode_pool;
 mod page_data;
+mod open_entry;
+mod content;
 mod stats;
 #[cfg(target_os = "android")]
 mod jsc_android;
@@ -297,6 +299,7 @@ fn install(c: Ctx, boot: &serde_json::Value, runtime: &str) -> Result<(), String
     // them from the JSON visible to the guest.
     let mut public_boot = boot.clone();
     if let Some(values) = public_boot.as_object_mut() {
+        open_entry::strip(values);
         values.remove("cacheDir");
         values.remove("databaseDir");
         values.remove("saves");
@@ -362,6 +365,7 @@ fn install(c: Ctx, boot: &serde_json::Value, runtime: &str) -> Result<(), String
         }),
     );
     page_data::install(c, sys, boot);
+    content::install(c, sys, boot);
     canvas2d::install(c, native);
     net::install(c, native);
     audio::install(c, native);
@@ -565,7 +569,8 @@ mod tests {
                 size:[128,64], format:'rgba8unorm', mipLevelCount:2, usage:16
             }));
             const view = gpu.createView(tex, '{"baseMipLevel":1}');
-            const pass = [1,1, view,0,1,1, 0,0,0,0, 0,0,0,-1,-1,3];
+            // Color attachment includes depthSlice before resolveTarget.
+            const pass = [1,1, view,-1,0,1,1, 0,0,0,0, 0,0,0,-1,-1,3];
             function record(n) {
                 const words = new Uint32Array(Array(n).fill(pass).flat());
                 gpu.submit([gpu.finish(words, words.length)], 1);

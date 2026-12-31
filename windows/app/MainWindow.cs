@@ -314,6 +314,9 @@ public sealed class MainWindow : Window
     }
 
     /// Opens a title or project in the player.
+    internal string? PendingLink { get; set; }
+    private int linkGeneration;
+
     public void Play(string id)
     {
         var lib = Library.Shared;
@@ -323,6 +326,8 @@ public sealed class MainWindow : Window
             if (lib.Titles.FirstOrDefault(t => t.Id == id) is { } t) launch = lib.Launch(t);
             else if (lib.Project(id) is { } p) launch = lib.Launch(p);
             else throw new Failure($"Nothing called {id} in the library");
+            launch = launch with { OpenLink = PendingLink };
+            PendingLink = null;
             if (!Playing) returnTo = (Screen, ScreenId);
             Page.Shared.Presented -= Hooks.OnPresented;
             Page.Shared.Presented += Hooks.OnPresented;
@@ -476,16 +481,18 @@ public sealed class MainWindow : Window
         // threert://host:port and threerts:// package links are ThreeRT 0.5's scenes and dev servers.
         if (Library.Repo(text) is not { } repo) { Notify($"This version opens GitHub projects (threert://github.com/owner/repo). {text} is a link for ThreeRT 0.5's scenes and dev servers."); return; }
         if (Playing) Stop();
+        var generation = ++linkGeneration;
+        PendingLink = text;
         var id = "github.com/" + repo;
         if (Library.Shared.Project(id) is { } known) Show(known.Id);
         try
         {
             var p = await Library.Shared.Add(repo);
-            Show(p.Id);
+            if (generation == linkGeneration && !Playing) Show(p.Id);
         }
         catch (Exception e)
         {
-            if (Library.Shared.Project(id) == null) Notify(e.Message);
+            if (generation == linkGeneration && !Playing && Library.Shared.Project(id) == null) Notify(e.Message);
         }
     }
 
