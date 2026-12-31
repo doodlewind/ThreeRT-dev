@@ -26,7 +26,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import sharp from "sharp";
 import { nativeThree } from "../android/tools/three-plugin.ts";
-import { msvc } from "../tools/windows-jsc.ts";
+import { msvc, windowsJscDef } from "../tools/windows-jsc.ts";
 
 const here = import.meta.dirname;
 const root = resolve(here, "..");
@@ -119,17 +119,19 @@ if (!existsSync(join(webkit, "JavaScriptCore.dll"))) {
   else run("unzip", ["-q", zip, "-d", webkit]);
 }
 const jscLib = join(cache, `JavaScriptCore-${revision}.lib`);
-if (!existsSync(jscLib)) {
-  // The C API the page calls; the import library comes from the DLL's own export table.
-  const exports = windows
-    ? read(join(vc, "dumpbin.exe"), ["/exports", join(webkit, "JavaScriptCore.dll")])
-    : read(join(llvm, "llvm-readobj"), ["--coff-exports", join(webkit, "JavaScriptCore.dll")]);
-  const names = [...new Set([...exports.matchAll(windows ? /\s(JS\w+)\s*$/gm : /Name: (JS\w+)/g)].map(m => m[1]))].sort();
-  if (!names.includes("JSEvaluateScript")) throw new Error("No JavaScriptCore C API in Playwright's WebKit");
-  const def = join(cache, "JavaScriptCore.def");
-  writeFileSync(def, ["LIBRARY JavaScriptCore.dll", "EXPORTS", ...names, ""].join("\n"));
-  if (windows) run(join(vc, "lib.exe"), ["/nologo", "/machine:x64", `/def:${def}`, `/out:${jscLib}`]);
-  else run(join(llvm, "llvm-lib"), ["/machine:x64", `/def:${def}`, `/out:${jscLib}`]);
+const jscDll = join(webkit, "JavaScriptCore.dll");
+const exports = windows
+  ? read(join(vc, "dumpbin.exe"), ["/exports", jscDll])
+  : read(join(llvm, "llvm-readobj"), ["--coff-exports", jscDll]);
+const contents = windowsJscDef(exports, jscDll);
+const def = join(cache, `JavaScriptCore-${revision}.def`);
+// A cached library from an earlier client may contain only the C exports built from this same DLL.
+if (!existsSync(jscLib) || !existsSync(def) || readFileSync(def, "utf8") !== contents) {
+  const pending = def + ".tmp.def";
+  writeFileSync(pending, contents);
+  if (windows) run(join(vc, "lib.exe"), ["/nologo", "/machine:x64", `/def:${pending}`, `/out:${jscLib}`]);
+  else run(join(llvm, "llvm-lib"), ["/machine:x64", `/def:${pending}`, `/out:${jscLib}`]);
+  renameSync(pending, def);
 }
 // JavaScriptCore's own imports: ICU and the Visual C++ runtime it was built with, which threert_android.dll takes too
 // (Skia's built library is linked against the DLLs, and one module has one runtime).
