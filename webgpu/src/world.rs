@@ -171,6 +171,8 @@ pub const SYNC_RAY_BATCH: u32 = 1 << 4;
 pub const SYNC_PLACE: u32 = 1 << 5;
 /// Of a batch that the GPU places: there is an entry with the pose for every copy that moves.
 pub const SYNC_POSES: u32 = 1 << 6;
+/// Nobody has written to the matrices and colors since the last time. Those of a batch that rests are not read then.
+pub const SYNC_UNWRITTEN: u32 = 1 << 7;
 /// Copies have come to rest that the GPU has moved.
 pub const RAY_BATCH_STOPPED: u32 = 1 << 27;
 /// The GPU places the copies. Entries are for those that come or go, or that look different, and none is `DIRTY_MOVED`.
@@ -455,10 +457,13 @@ struct InstanceShadow {
     away: bool,
     /// The epoch and the number of its last entry in [`placed::Placed`].
     listed: (u64, usize),
+    /// The last time had nothing to say of any copy, so the same matrices have nothing to say either.
+    rests: bool,
 }
 
 impl InstanceShadow {
     fn resize(&mut self, count: usize, instanced: bool, has_color: bool) {
+        self.rests = false;
         if instanced {
             self.local_bits.resize(count * 16, 0);
         } else {
@@ -1058,6 +1063,7 @@ impl RetainedWorld {
         let previous = &mut self.prims.ray_slots[idx];
         changes.replace(id, previous, &slots);
         *previous = slots;
+        self.prims.shadow[idx].rests = false;
         true
     }
 
@@ -1411,6 +1417,7 @@ impl RetainedWorld {
         let shadow = &mut self.prims.shadow[idx];
         let slots = &self.prims.ray_slots[idx];
         let returns = std::mem::take(&mut shadow.away);
+        shadow.rests = false;
         shadow.ray_epoch = 0;
         shadow.ray_moves.clear();
         let was_instanced = !shadow.local_bits.is_empty();

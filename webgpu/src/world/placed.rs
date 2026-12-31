@@ -218,6 +218,11 @@ impl RetainedWorld {
         let size = volume([0, 4, 8, 1, 5, 9, 2, 6, 10].map(|i| parent[i]));
         let stands = parent.iter().all(|v| (*v as f32).is_finite());
         let had_colors = !shadow.color_bits.is_empty();
+        let same = flags & (SYNC_UNWRITTEN | SYNC_FORCE_ALL) == SYNC_UNWRITTEN && !turned && had_colors == colors.is_some();
+        if shadow.rests && same {
+            shadow.ray_epoch = 0;
+            return Some(RAY_BATCH_READY | RAY_BATCH_PLACED);
+        }
         shadow.color_bits.resize(if colors.is_some() { count * 3 } else { 0 }, 0);
 
         let placed = &mut self.placed;
@@ -288,6 +293,7 @@ impl RetainedWorld {
         shadow.ray_moves.clear();
         let mut result = emitted as u32 | RAY_BATCH_READY | RAY_BATCH_PLACED;
         let listed = placed.copies.len() - first;
+        shadow.rests = emitted == 0 && !edits && listed == 0;
         if listed > 0 {
             shadow.listed = (self.epoch, batch);
             placed.batches.push((first, moved));
@@ -474,6 +480,47 @@ pub(crate) mod tests {
         assert_eq!((entries, f32::from_bits(wood.entries[5])), (vec![[0, DIRTY_VALID]], 6.));
         let mut known = vec![0f32; COUNT * 16];
         assert!(wood.world.poses(wood.id, &mut known) && known[12] == 6. && known[30 * 16 + 15] == 0.);
+    }
+
+    /// Nobody reads the matrices of a batch that rests until someone has written to them, or what else it depends on changes.
+    #[test]
+    fn a_batch_that_rests_costs_nothing() {
+        const SAID: u32 = RAY_BATCH_READY | RAY_BATCH_PLACED;
+        let mut wood = Wood::new(&HERE, &poses(0., 5.));
+        let mut local = poses(1., 5.);
+        let quiet = SYNC_PLACE | SYNC_UNWRITTEN;
+        let frame = |wood: &mut Wood, flags, parent: &[f64; 16], local: &[u32], colors: Option<&[u32]>| {
+            let said = wood.frame(flags, parent, local, colors);
+            wood.world.commit_ray_frame();
+            (said, wood.world.placed.copies.len())
+        };
+        // They have moved, and have to be told once that they rest, whoever says that nothing was written.
+        assert_eq!(frame(&mut wood, SYNC_PLACE, &HERE, &local, None), (SAID | RAY_BATCH_MOVED, COUNT - 1));
+        assert_eq!(frame(&mut wood, quiet, &HERE, &local, None), (SAID | RAY_BATCH_STOPPED, COUNT - 1));
+        assert_eq!(frame(&mut wood, quiet, &HERE, &local, None), (SAID, 0));
+        // From here on the matrices are not read.
+        local[12] = 9f32.to_bits();
+        assert_eq!(frame(&mut wood, quiet, &HERE, &local, None), (SAID, 0));
+        assert_eq!(frame(&mut wood, SYNC_PLACE, &HERE, &local, None), (SAID | RAY_BATCH_MOVED, 1));
+        assert_eq!(frame(&mut wood, quiet, &HERE, &local, None), (SAID | RAY_BATCH_STOPPED, 1));
+        assert_eq!(frame(&mut wood, quiet, &HERE, &local, None), (SAID, 0));
+        assert_eq!(frame(&mut wood, quiet, &HERE, &local, None), (SAID, 0));
+        // The parent, colors, and who asks for all.
+        let mut there = HERE;
+        there[12] = 2.;
+        assert_eq!(frame(&mut wood, quiet, &there, &local, None), (SAID | RAY_BATCH_MOVED, COUNT - 1));
+        for _ in 0..3 { frame(&mut wood, quiet, &there, &local, None); }
+        let colors = vec![0; COUNT * 3];
+        assert_eq!(frame(&mut wood, quiet, &there, &local, Some(&colors)), (SAID | (COUNT - 1) as u32, 0));
+        for _ in 0..3 { assert_eq!(frame(&mut wood, quiet, &there, &local, Some(&colors)), (SAID, 0)); }
+        assert_eq!(frame(&mut wood, quiet | SYNC_FORCE_ALL, &there, &local, Some(&colors)), (SAID | (COUNT - 1) as u32, 0));
+        // Fewer of them, and other slots.
+        wood.resize(40);
+        assert_eq!(frame(&mut wood, SYNC_PLACE, &there, &local[..40 * 16], Some(&colors)), (SAID, 0));
+        local[0] = 0;
+        assert_eq!(frame(&mut wood, quiet, &there, &local[..40 * 16], Some(&colors)), (SAID, 0));
+        assert!(wood.world.bind_ray_slots(wood.id, wood.slots.clone()));
+        assert_eq!(frame(&mut wood, quiet, &there, &local[..40 * 16], Some(&colors)), (SAID | RAY_BATCH_MOVED, 1));
     }
 
     /// After any changes, the script can take a batch back as if the GPU had never had it.

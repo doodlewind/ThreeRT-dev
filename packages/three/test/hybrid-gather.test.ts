@@ -35,6 +35,7 @@ import {
   SYNC_FORCE_ALL,
   SYNC_HAS_COLORS,
   SYNC_RESET_HISTORY,
+  SYNC_UNWRITTEN,
   SYNC_WORLD_UNCHANGED,
   WORLD_SYNC_STRIDE,
 } from "../src/hybrid/scene/instances.ts";
@@ -53,13 +54,16 @@ function gatherer(gpu?: GPUDevice) {
   const camera = new T.PerspectiveCamera();
   const device = gpu ?? { limits: { maxSampledTexturesPerShaderStage: 16 } } as GPUDevice;
   const buffers = new WeakMap<object, GPUBuffer>();
+  /** Attributes that three.js has not drawn with. */
+  const unsent = new Set<object>();
   const renderer = {
     getDrawingBufferSize: (v: T.Vector2) => v.set(64, 64),
     getRenderTarget: () => null,
     initTexture() {},
     shadowMap: { transmitted: false },
-    _attributes: { get: () => ({}), update() {}, delete(a: object) { buffers.delete(a); } },
+    _attributes: { has: (a: object) => !unsent.has(a), get: () => ({}), update() {}, delete(a: object) { buffers.delete(a); } },
     backend: {
+      device: { limits: { maxUniformBufferBindingSize: 65536 } },
       get(a: object) {
         if (!buffers.has(a)) buffers.set(a, {} as GPUBuffer);
         return { buffer: buffers.get(a) };
@@ -144,7 +148,7 @@ function gatherer(gpu?: GPUDevice) {
     assert.equal(stats.reusedInstances, retained.length + direct.live - direct.changed);
     return { ...stats, air: view.air };
   }
-  return { scene, camera, frame, draws, params, hits, submitted, retained, ranges, motion, buffers, rays, input, updates, direct };
+  return { unsent, scene, camera, frame, draws, params, hits, submitted, retained, ranges, motion, buffers, rays, input, updates, direct };
 }
 
 test("the light volume runs while the camera sees something that takes its light", () => {
@@ -2007,6 +2011,87 @@ function placingFixture() {
   return Object.assign(f, { placing: placing(f, new Map()) });
 }
 
+test("a cloud of points that has rested is followed when it moves again", () => {
+  const f = fixture();
+  placing(f, onGpu(f).memory);
+  const cloud = new T.Points(new T.BufferGeometry(), new T.PointsMaterial({ vertexColors: true }));
+  for (const name of ["position", "color"]) cloud.geometry.setAttribute(name, new T.Float32BufferAttribute(new Float32Array(3 * 1025), 3));
+  cloud.userData.threeRTEffect = { diameter: 1, batch: false };
+  f.scene.add(cloud);
+  let unwritten: boolean | undefined;
+  const { syncInstanced: sync } = f.world;
+  f.world.syncInstanced = (...args) => {
+    if (args[5] === 1025) unwritten = (args[1] & SYNC_UNWRITTEN) !== 0;
+    return sync(...args);
+  };
+  const next = () => { unwritten = undefined; f.frame(); return unwritten; };
+  for (let i = 0; i < 4; i++) next();
+  cloud.position.x = 3;
+  cloud.updateMatrixWorld();
+  assert.equal(next(), false);
+  for (let i = 0; i < 4; i++) next();
+  cloud.geometry.attributes.color.setX(7, 1);
+  assert.equal(next(), false);
+  f.draws.dispose();
+  cloud.geometry.dispose();
+  cloud.material.dispose();
+});
+
+test("copies are compared when the camera can have other ones than in the last frame", () => {
+  for (const places of [true, false]) {
+    const f = fixture(), { memory } = onGpu(f), place = new T.Matrix4();
+    if (places) placing(f, memory);
+    const make = (room: number) => {
+      const mesh = new T.InstancedMesh(new T.BoxGeometry(), new T.MeshStandardMaterial(), room);
+      mesh.count = 4;
+      f.scene.add(mesh);
+      return mesh;
+    };
+    const few = make(1024), many = make(1025), quiet = new Set<number>();
+    const { syncInstanced: sync } = f.world;
+    f.world.syncInstanced = (...args) => {
+      if (args[1] & SYNC_UNWRITTEN) quiet.add(args[3].length / 16);
+      return sync(...args);
+    };
+    const next = () => {
+      quiet.clear();
+      f.frame();
+      // Those of a few copies are uniforms, which three.js sends for every draw.
+      assert.ok(!quiet.has(1024));
+      return quiet.has(1025);
+    };
+    assert.equal(next(), false);
+    assert.equal(next(), true);
+    // The camera never gets this.
+    many.setMatrixAt(2, place.makeTranslation(8, 0, 0));
+    assert.equal(next(), true);
+    many.instanceMatrix.needsUpdate = true;
+    assert.equal(next(), false);
+    assert.equal(next(), true);
+    many.setColorAt(1, new T.Color(1, 0, 0));
+    assert.equal(next(), false);
+    assert.equal(next(), true);
+    many.instanceColor!.needsUpdate = true;
+    assert.equal(next(), false);
+    assert.equal(next(), true);
+    // Three.js reads a new attribute when it first draws it, with all that was written until then.
+    f.unsent.add(many.instanceMatrix);
+    assert.equal(next(), false);
+    assert.equal(next(), true);
+    f.unsent.clear();
+    assert.equal(next(), false);
+    assert.equal(next(), true);
+    many.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    assert.equal(next(), false);
+    assert.equal(next(), false);
+    f.draws.dispose();
+    for (const mesh of [few, many]) {
+      mesh.geometry.dispose();
+      (mesh.material as T.Material).dispose();
+    }
+  }
+});
+
 test("copies that the GPU places have the motion that the script would give them", context => {
   Object.assign(globalThis, { GPUBufferUsage: { STORAGE: 1, COPY_DST: 2 } });
   context.after(() => { Reflect.deleteProperty(globalThis, "GPUBufferUsage"); });
@@ -2145,7 +2230,9 @@ test("each material of a batch that the GPU places has the motion of its copies"
 
 test("copies that only the camera sees keep their motion history while they stand still", () => {
   const { scene, frame, motion } = fixture();
-  const mesh = new T.InstancedMesh(new T.BoxGeometry(), new T.MeshStandardMaterial(), 40), at = new T.Matrix4();
+  // It has room for more than fit into uniforms, so its versions count.
+  const mesh = new T.InstancedMesh(new T.BoxGeometry(), new T.MeshStandardMaterial(), 1025), at = new T.Matrix4();
+  mesh.count = 40;
   mesh.userData.threeRTTraced = false;
   for (let i = 0; i < 40; i++) mesh.setMatrixAt(i, at.makeTranslation(i, 0, 0));
   scene.add(mesh);
@@ -2190,6 +2277,17 @@ test("copies that only the camera sees keep their motion history while they stan
   mesh.visible = true;
   assert.equal(next(), 40);
   assert.equal(motion.moving, 0);
+
+  // Three.js sends the matrices of a few copies for every draw, whether their version is another one or not.
+  scene.remove(mesh);
+  const few = new T.InstancedMesh(mesh.geometry, mesh.material, 40);
+  few.userData.threeRTTraced = false;
+  scene.add(few);
+  assert.equal(next(), 40);
+  few.setMatrixAt(7, at.makeTranslation(7, 1, 0));
+  assert.equal(next(), 1);
+  assert.equal(motion.moving, 1);
+  assert.equal(next(), 0);
 });
 
 /** Two shapes and four objects, the last one behind the camera. */

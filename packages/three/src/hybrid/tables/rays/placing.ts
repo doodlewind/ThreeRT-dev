@@ -2,7 +2,7 @@
 // Puts the meshes of a frame into the ray scene, each copy at a slot of its own. A copy that is as it was in the last frame
 // keeps its slot. Whoever has something at the slots hears of both kinds, see `InstanceReader`.
 import * as THREE from "three/webgpu";
-import { attributeBuffer, geometryManagers, type NativeWorld, type RayScene } from "../../../three-compat.ts";
+import { attributeBuffer, geometryManagers, nativeBackend, type NativeWorld, type RayScene } from "../../../three-compat.ts";
 import { drawInstances } from "../../scene/attributes.ts";
 import { type InstanceVertices, ObjectVertices } from "../../scene/instance-vertices.ts";
 import {
@@ -14,6 +14,7 @@ import {
   InstanceTracker,
   type MeshRecord,
   type NativeSyncResult,
+  type Sent,
   WORLD_SYNC_STRIDE,
 } from "../../scene/instances.ts";
 import type { HybridStats } from "../../settings/options.ts";
@@ -42,6 +43,9 @@ export class Placing {
   private readonly instances = new InstanceTracker();
   private readonly renderer: THREE.WebGPURenderer;
   private readonly rays: RayScene;
+  private readonly attributes: ReturnType<typeof geometryManagers>["_attributes"];
+  /** The most bytes that a uniform buffer can have. */
+  private readonly uniforms: number;
   /** Metres from which a figure's acceleration structure can lag behind its pose. */
   private readonly distantRefits?: number;
   private readonly poses = new WeakMap<THREE.Mesh, { geometry: THREE.BufferGeometry; revision: number }>();
@@ -68,6 +72,8 @@ export class Placing {
     this.rays = rays;
     this.distantRefits = distantRefits;
     const { _attributes, _geometries } = geometryManagers(renderer);
+    this.attributes = _attributes;
+    this.uniforms = nativeBackend(renderer).device!.limits.maxUniformBufferBindingSize;
     this.geometry = new RayGeometry(_attributes, _geometries?.attributeCall);
   }
 
@@ -179,7 +185,14 @@ export class Placing {
     const { mesh, vertices } = this, { draw: { record, content, sections, deformed }, met, history, tracks, chunk } = mesh;
     if (!mesh.own || deformed) return;
     return this.instances.begin(record, mesh.frame, content, positions, vertices.indices, met, history,
-      chunk === undefined ? sections : undefined, tracks, chunk !== undefined);
+      chunk === undefined ? sections : undefined, tracks, chunk !== undefined, this.sent);
+  }
+
+  private get sent(): Sent {
+    const { o } = this.mesh.draw, matrices = o instanceof THREE.InstancedMesh ? o.instanceMatrix : undefined;
+    // The matrices of a few copies are uniforms, and three.js does not ask those for their version.
+    if (!matrices || matrices.usage === THREE.DynamicDrawUsage || 64 * matrices.count <= this.uniforms) return "always";
+    return this.attributes.has(matrices) ? "by version" : "not yet";
   }
 
   /** Copies that only the camera sees, and a mesh in a chunk. Their slots only say that they are what they were. */
@@ -285,7 +298,7 @@ export class Placing {
     const { record, content, deformed, batched, sections } = draw, { positions, indices, index, version, indexVersion } = vertices;
     const { world: host } = rays;
     const native = this.instances.syncNative(record, mesh.frame, content, positions!, indices, met, version, indexVersion, host,
-      history, sections, tracks, batched?.reshaped, mesh.poses);
+      history, sections, tracks, batched?.reshaped, mesh.poses, this.sent);
     if (!native) return false;
     const { dirty, outU32, outF32, placed: gpu } = native, { slots } = record, { key } = this;
     // The ray scene has these copies already.

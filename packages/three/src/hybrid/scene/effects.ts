@@ -118,6 +118,8 @@ export class RayEffects {
       axisZ.crossVectors(axisX,axisY).normalize();
       mesh.setMatrixAt(i,matrix.makeBasis(axisX,axisY,axisZ).setPosition(center));
     }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     return mesh;
   }
 

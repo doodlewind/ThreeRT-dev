@@ -12,6 +12,7 @@ export const SYNC_HAS_COLORS = 1 << 3;
 export const SYNC_RAY_BATCH = 1 << 4;
 export const SYNC_PLACE = 1 << 5;
 export const SYNC_POSES = 1 << 6;
+export const SYNC_UNWRITTEN = 1 << 7;
 export const RAY_BATCH_STOPPED = 1 << 27;
 export const RAY_BATCH_PLACED = 1 << 28;
 export const RAY_BATCH_READY = 1 << 29;
@@ -61,6 +62,10 @@ export const CHANGED = -2;
 const none = new Int32Array(0);
 let lastPose = 0;
 
+/** What the camera has of the matrices of a mesh. "always": three.js sends them for every draw, so it has whatever is written
+ * to them. Those of any other mesh it sends once, and then when their version says so. */
+export type Sent = "always" | "not yet" | "by version";
+
 /** What is known of a mesh: where it is, and the instances that rays meet. A pass has one for each mesh, and only this one
  * compares the mesh with what it was in the last frame. Whoever makes something of a mesh keeps the numbers that it has
  * seen: `pose` here, and those of a `GeometryContent`. */
@@ -85,8 +90,10 @@ export class MeshRecord {
   private colorView?: Uint32Array;
   /** The place that the slots stand for. */
   private at = 0;
-  /** The matrices' version of the last frame. */
+  /** The versions of the matrices and of the colors in the last frame, and what three.js had of the matrices. */
   private revision = -1;
+  private tints = -1;
+  private sent?: Sent;
   /** Nothing has changed since the last frame. Only known of copies that no ray meets. */
   steady = false;
   private present?: number[];
@@ -198,16 +205,22 @@ export class MeshRecord {
     }
   }
 
-  // Copies that only the camera sees are drawn from what was uploaded, so an
-  // unannounced write changes nothing. A pool of a hundred thousand places
+  /** Whether the camera has the matrices of the last frame, without a look at them. Then so do the rays. */
+  private unwritten({ version }: THREE.InstancedBufferAttribute, sent: Sent) {
+    const same = sent !== "always" && sent === this.sent && version === this.revision;
+    this.sent = sent;
+    this.revision = version;
+    return same;
+  }
+
+  // Copies that only the camera sees. A pool of a hundred thousand places
   // costs nothing while none of them changes, and else what was announced.
-  private follow(a: THREE.InstancedBufferAttribute, count: number) {
+  private follow(a: THREE.InstancedBufferAttribute, count: number, sent: Sent) {
     const known = this.revision;
-    this.revision = a.version;
-    if (a.version === known) { this.steady = true; return; }
+    if (this.unwritten(a, sent)) { this.steady = true; return; }
     this.present = undefined;
     // Ranges tell of one write. Were there more, some may have been consumed.
-    if (a.version !== known + 1 || !a.updateRanges.length) { this.diff(a, this.local!, count, true, false); return; }
+    if (sent === "always" || a.version !== known + 1 || !a.updateRanges.length) { this.diff(a, this.local!, count, true, false); return; }
     const src = a.array, previous = this.local!, { slots } = this;
     let now = this.localView;
     if (!now || now.buffer !== src.buffer || now.byteOffset !== src.byteOffset || now.length !== count * 16)
@@ -255,7 +268,7 @@ export class MeshRecord {
 
   begin(continuous: boolean, { revision: content }: GeometryContent, positions: GPUBuffer | null,
       indices: GPUBuffer | null, mask: number, history?: object, sections?: Uint32Array,
-      groups?: ReadonlyMap<THREE.Material,object>, chunked = false) {
+      groups?: ReadonlyMap<THREE.Material,object>, chunked = false, sent: Sent = "always") {
     const { mesh } = this;
     const instances = mesh instanceof THREE.InstancedMesh ? mesh : undefined;
     const material = mesh.material;
@@ -283,9 +296,9 @@ export class MeshRecord {
     this.slots.fill(CHANGED, reuse ? this.count : 0, mesh.count);
     this.count = mesh.count;
     this.singularCount = 0;
-    if (same && !instances.instanceColor) this.follow(instances.instanceMatrix, mesh.count);
+    if (same && !instances.instanceColor) this.follow(instances.instanceMatrix, mesh.count, sent);
     else {
-      this.revision = instances.instanceMatrix.version;
+      this.unwritten(instances.instanceMatrix, sent);
       this.present = undefined;
       this.diff(instances.instanceMatrix, this.local!, mesh.count, reuse, false);
     }
@@ -312,7 +325,8 @@ export class MeshRecord {
     sections?: Uint32Array,
     groups?: ReadonlyMap<THREE.Material, object>,
     reshaped = false,
-    poses = false
+    poses = false,
+    sent: Sent = "always"
   ): Pick<NativeSyncResult, "dirty" | "placed"> | undefined {
     const mesh = this.mesh as THREE.InstancedMesh, { material } = mesh;
     const version = Array.isArray(material) ? undefined : material.version;
@@ -390,8 +404,10 @@ export class MeshRecord {
     if (!reuse) syncFlags |= SYNC_FORCE_ALL;
     if (!poseContinuous) syncFlags |= SYNC_RESET_HISTORY;
     if (worldSame) syncFlags |= SYNC_WORLD_UNCHANGED;
-    const colAttr = mesh.instanceColor;
+    const matrices = mesh.instanceMatrix, colAttr = mesh.instanceColor, tints = colAttr?.version ?? -1;
     if (colAttr) syncFlags |= SYNC_HAS_COLORS;
+    if (this.unwritten(matrices, sent) && this.tints === tints && colAttr?.usage !== THREE.DynamicDrawUsage) syncFlags |= SYNC_UNWRITTEN;
+    this.tints = tints;
     this.rayHighest = undefined;
     // Copies that only move go to the native scene without their geometry.
     if (places) syncFlags |= poses ? SYNC_PLACE | SYNC_POSES : SYNC_PLACE;
@@ -400,7 +416,7 @@ export class MeshRecord {
       h.primId,
       syncFlags,
       worldMatF64,
-      mesh.instanceMatrix.array as Float32Array,
+      matrices.array as Float32Array,
       colAttr ? (colAttr.array as Float32Array) : null,
       mesh.count,
       outU32
@@ -488,14 +504,14 @@ export class InstanceTracker {
    * mesh that is `chunked`: the rays meet its triangles in a chunk. */
   begin(record: MeshRecord, frame: number, content: GeometryContent, positions: GPUBuffer | null,
       indices: GPUBuffer | null, mask: number, history?: object, sections?: Uint32Array,
-      groups?: ReadonlyMap<THREE.Material,object>, chunked = false) {
+      groups?: ReadonlyMap<THREE.Material,object>, chunked = false, sent?: Sent) {
     const { mesh } = record, instances = mesh instanceof THREE.InstancedMesh ? mesh : undefined;
     // What goes on moving comes anew in every frame, whatever else has become of it.
     if (record.moving && !instances) return;
     if ((instances ? !comparable(instances) : mesh.count !== 1) || content.dynamic) return;
     record.ensureCapacity(mesh.count, instances?.instanceMatrix.count ?? 1, !!instances, false);
     record.begin(this.committed === frame - 1 && record.frame === frame - 1,
-      content, positions, indices, mask, history, sections, groups, chunked);
+      content, positions, indices, mask, history, sections, groups, chunked, sent);
     record.frame = frame;
     return record;
   }
@@ -514,7 +530,8 @@ export class InstanceTracker {
     sections?: Uint32Array,
     groups?: ReadonlyMap<THREE.Material, object>,
     reshaped = false,
-    poses = false
+    poses = false,
+    sent?: Sent
   ): NativeSyncResult | undefined {
     const mesh = batch.mesh as THREE.InstancedMesh;
     if (!comparable(mesh) || mesh.morphTexture || content.dynamic) return;
@@ -538,7 +555,8 @@ export class InstanceTracker {
       sections,
       groups,
       reshaped,
-      poses
+      poses,
+      sent
     );
     if (!synced) return;
     batch.frame = frame;

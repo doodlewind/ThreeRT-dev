@@ -97,7 +97,7 @@ function fixture(limit: number, options: HybridOptions = {}, cutout = false,
   const size = (v: T.Vector2) => v.set(640, 480);
   const renderer = {
     backend: { device, get: () => ({ texture, buffer: {} }) },
-    _attributes: { get: () => ({}), update() {}, delete() {} },
+    _attributes: { has: () => true, get: () => ({}), update() {}, delete() {} },
     initTexture() {},
     contextNode: context(),
     shadowMap: { transmitted: false },
