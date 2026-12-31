@@ -9,6 +9,8 @@ type Host<V, I, O> = {
   /** The same module, for browsers which expose graphics APIs only on the page. */
   inline: () => Promise<{ connect(send: (out: PreviewMessage<O>) => void): PreviewPort<V, I> }>;
   message: (out: PreviewMessage<O>) => void;
+  /** Own canvas.hidden for this visit. Size the renderer from the container, not the hidden canvas. */
+  revealOnReady?: boolean;
   stalledMs?: number;
 };
 
@@ -21,9 +23,15 @@ export function mountPreview<V, I, O>(options: Host<V, I, O>) {
   let timeout: ReturnType<typeof setTimeout> | undefined;
   let stopped = false, started = false, ready = false;
   const queue: I[] = [];
+  // A transferred canvas composited under a second canvas can stay transparent
+  // on first reveal even after a GPU fence. Attach it to the visible page only
+  // when the scene is ready, before the host dismisses the cover or focuses it.
+  const managed = options.revealOnReady;
+  if (managed) canvas.hidden = true;
   const stop = () => {
     if (stopped) return;
     stopped = true;
+    if (managed) canvas.hidden = true;
     clearTimeout(timeout);
     worker?.terminate();
     port?.stop();
@@ -57,7 +65,9 @@ export function mountPreview<V, I, O>(options: Host<V, I, O>) {
     if (out && typeof out === "object" && "type" in out) {
       if (out.type === "error") { fault((out as { message: string }).message); return; }
       if (out.type === "progress") {
-        ready = (out as { progress: Progress }).progress.ready;
+        const next = (out as { progress: Progress }).progress.ready;
+        if (managed && next !== ready) canvas.hidden = !next;
+        ready = next;
         watchdog();
       }
     }

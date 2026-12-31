@@ -250,6 +250,43 @@ test("a hidden pipeline discovery pass always restores the backend, including ex
   await assert.rejects(preparePipelines(backend, discover, () => {}), /compile/);
 });
 
+test("a managed canvas is visible only during a ready visit", async () => {
+  const canvas = { hidden: false } as HTMLCanvasElement;
+  const visible: boolean[] = [];
+  let receive!: (event: PreviewMessage<never>) => void;
+  const mount = (revealOnReady?: boolean) => mountPreview<string, never, never>({
+    canvas, revealOnReady, visit: "one", module: "unused",
+    message: () => visible.push(!canvas.hidden),
+    inline: async () => ({ connect(send) {
+      receive = send;
+      return { input() {}, stop() {} };
+    } })
+  });
+  const progress = (ready: boolean) => receive({ type: "progress", progress: { ready } as Progress });
+  const first = mount(true);
+  assert.ok(canvas.hidden);
+  await wait(1);
+  progress(false);
+  progress(true);
+  first.stop();
+  assert.ok(canvas.hidden);
+  progress(true); // Late progress must not reveal a cancelled visit.
+  assert.ok(canvas.hidden);
+  const failed = mount(true);
+  await wait(1);
+  receive({ type: "error", message: "lost" });
+  failed.stop();
+  assert.deepEqual(visible, [false, true, false]);
+  const manual = mount();
+  await wait(1);
+  progress(true);
+  assert.ok(canvas.hidden);
+  canvas.hidden = false;
+  manual.stop();
+  assert.ok(!canvas.hidden);
+});
+
+
 test("inline visit queues early input and drops late events after cancellation", async () => {
   const sent: string[] = [], received: string[] = [];
   let late: (m: PreviewMessage<{ type: "stats" }>) => void;
