@@ -389,7 +389,7 @@ impl VulkanWindow {
         presentation_ns: i64,
         frame_id: u32,
     ) -> Result<(bool, bool), String> {
-        let surface = &mut *self.0.borrow_mut();
+        let mut surface = self.0.borrow_mut();
         crate::trace::submit();
         // A page whose commands are replayed on a thread doesn't wait for it: the thread presents, too.
         if surface.error.is_none() && surface.current.is_some() && matches!(guest, Guest::Script(_)) {
@@ -403,8 +403,11 @@ impl VulkanWindow {
                 return Ok((out.drew, out.blitted));
             }
         }
+        // Finishing a deferred canvas can still invoke next() through the lazy surface binding.
+        drop(surface);
         let out = webgpu::end_window_frame();
         check_device()?;
+        let surface = &mut *self.0.borrow_mut();
         if let Some(error) = surface.error.take() {
             return Err(error);
         }
