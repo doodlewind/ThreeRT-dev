@@ -1,18 +1,21 @@
 # Cargo's downloads and the target directories of the given workspaces, kept between runs with GitHub's own cache
 # action. (The organization's policy allows GitHub's actions and verified creators' only, so CI uses no other.)
 #
-# The key: the runner's OS, the compiler, the job, `key` (what else the build depends on), and the lock files of the
-# workspaces. A run whose lock files changed starts from the newest cache of the same job, compiler and `key`, and
-# saves its own; a run with the same lock files saves nothing. Cargo rebuilds the checkout's own crates each run (their
-# sources are newer than the cached build), so what the cache saves is the dependencies.
+# The key: the runner's OS, the compiler, the job, the `vendored` sources and the lock files of the workspaces. A run
+# where one of the last two changed starts from the newest cache of the same job and compiler, and saves its own; a run
+# with the same saves nothing. Cargo rebuilds the checkout's own crates each run (their sources are newer than the
+# cached build), so what the cache saves is the dependencies, with those that `vendored` names.
 name: cargo cache
 description: Keeps Cargo's registry and the workspaces' target directories between runs (actions/cache).
 inputs:
   workspaces:
     description: Directories with a Cargo.lock and a target directory, one a line.
     required: true
-  key:
-    description: More for the key (a hash of sources the cached build depends on).
+  vendored:
+    description: >-
+      Directories of patched dependencies, one a line. A checkout makes them newer than any build, too. They get the
+      time at which the cache first saw these very sources instead: what it has of other ones is older and is built
+      again, and what it has of these is newer and is kept.
     default: ""
   of:
     description: >-
@@ -26,6 +29,7 @@ runs:
       shell: bash
       env:
         WORKSPACES: ${{ inputs.workspaces }}
+        VENDORED: ${{ inputs.vendored }}
       run: |
         paths=$'~/.cargo/registry/index\n~/.cargo/registry/cache\n~/.cargo/git/db'
         locks=()
@@ -36,17 +40,41 @@ runs:
         { echo 'paths<<END_OF_PATHS'; echo "$paths"; echo END_OF_PATHS; } >> "$GITHUB_OUTPUT"
         echo "rustc=$(rustc -vV | sed -n 's/^commit-hash: //p' | cut -c1-12)" >> "$GITHUB_OUTPUT"
         echo "locks=$(cat "${locks[@]}" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+        vendored=
+        for v in $VENDORED; do vendored+=$(git rev-parse --short=12 "HEAD:$v"); done
+        echo "vendored=$vendored" >> "$GITHUB_OUTPUT"
     - if: inputs.of == ''
       uses: actions/cache@v6
       with:
         path: ${{ steps.k.outputs.paths }}
-        key: cargo-${{ runner.os }}-${{ steps.k.outputs.rustc }}-${{ github.job }}-${{ inputs.key }}-${{ steps.k.outputs.locks }}
+        key: cargo-${{ runner.os }}-${{ steps.k.outputs.rustc }}-${{ github.job }}-${{ steps.k.outputs.vendored }}-${{ steps.k.outputs.locks }}
         restore-keys: |
-          cargo-${{ runner.os }}-${{ steps.k.outputs.rustc }}-${{ github.job }}-${{ inputs.key }}-
+          cargo-${{ runner.os }}-${{ steps.k.outputs.rustc }}-${{ github.job }}-${{ steps.k.outputs.vendored }}-
+          cargo-${{ runner.os }}-${{ steps.k.outputs.rustc }}-${{ github.job }}-
     - if: inputs.of != ''
       uses: actions/cache/restore@v6
       with:
         path: ${{ steps.k.outputs.paths }}
-        key: cargo-${{ runner.os }}-${{ steps.k.outputs.rustc }}-${{ inputs.of }}-${{ inputs.key }}-${{ steps.k.outputs.locks }}
+        key: cargo-${{ runner.os }}-${{ steps.k.outputs.rustc }}-${{ inputs.of }}-${{ steps.k.outputs.vendored }}-${{ steps.k.outputs.locks }}
         restore-keys: |
-          cargo-${{ runner.os }}-${{ steps.k.outputs.rustc }}-${{ inputs.of }}-${{ inputs.key }}-
+          cargo-${{ runner.os }}-${{ steps.k.outputs.rustc }}-${{ inputs.of }}-${{ steps.k.outputs.vendored }}-
+          cargo-${{ runner.os }}-${{ steps.k.outputs.rustc }}-${{ inputs.of }}-
+    - if: inputs.vendored != ''
+      shell: bash
+      env:
+        WORKSPACES: ${{ inputs.workspaces }}
+        VENDORED: ${{ inputs.vendored }}
+        SOURCES: ${{ steps.k.outputs.vendored }}
+        TZ: UTC
+      run: |
+        # (Kept in the cache, beside the first workspace's build.)
+        read -r first _ <<< "$(echo $WORKSPACES)"
+        seen=$first/target/.vendored sources= since=
+        if [ -f "$seen" ]; then read -r sources since < "$seen"; fi
+        if [ "$sources" != "$SOURCES" ]; then
+          since=$(date +%Y%m%d%H%M.%S)
+          mkdir -p "$first/target"
+          echo "$SOURCES $since" > "$seen"
+        fi
+        echo "The sources in" $VENDORED "are of $since"
+        find $VENDORED -exec touch -t "$since" {} +

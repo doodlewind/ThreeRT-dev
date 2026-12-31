@@ -334,20 +334,15 @@ jobs:
         with:
           node-version: 24
       - run: rustup target add wasm32-unknown-unknown
-      # Cargo takes a path dependency's sources as changed when they are newer than its build, which a checkout always
-      # makes them: third_party/glamx, the patched crate under Rapier's (a path dependency), was rebuilt in each of the
-      # four builds of physics-core below, and Rapier's crates on top of it with it. Its sources get one fixed old
-      # time instead, and the cache's key holds their hash: it is only restored from a run with the same third_party, so
-      # the build of glamx it keeps is of these sources (a change to them starts from no cache).
-      - run: find renderer/third_party -exec touch -d 2000-01-01T00:00:00Z {} +
       # physics-core's own target directory, and the renderer's (the determinism check builds the renderer's crate graph
       # for wasm32 there).
       - uses: ./.github/actions/cargo-cache
         with:
-          key: third-party-${{ hashFiles('renderer/third_party/**') }}
           workspaces: |
             renderer/physics-core
             renderer
+          # (glamx is under Rapier's crates, in each of the four builds of physics-core below.)
+          vendored: renderer/third_party
       # The physics core (Rapier) builds for the browser too, passes its tests, and steps to the same bits natively and
       # in wasm32.
       - run: cd renderer/physics-core && cargo build --release --locked --target wasm32-unknown-unknown && cargo test --release --locked
@@ -426,10 +421,13 @@ jobs:
             runtime
             webgpu
             android/native
-      - run: cd runtime && cargo test --release --locked
-      - run: cd runtime && cargo test --release --locked -p threert-net --features transport
+          vendored: |
+            renderer/third_party
+            runtime/third_party
+      - run: cd runtime && cargo test --profile ci --locked
+      - run: cd runtime && cargo test --profile ci --locked -p threert-net --features transport
       - run: cd gpu && cargo test --locked --workspace --features threert-reconstruction/hybrid
-      - run: cd webgpu && cargo test --release --locked
+      - run: cd webgpu && cargo test --profile ci --locked
       - run: cd webgpu && cargo test --locked --workspace --features threert-webgpu-sample/hybrid
       - run: node tools/build.ts --renderer hybrid --js-only
       - run: node tools/build.ts --renderer webgpu
@@ -468,10 +466,13 @@ jobs:
             runtime
             webgpu
             webgpu/wallpaper
-      - run: cd runtime && cargo test --release --locked
-      - run: cd runtime && cargo test --release --locked -p threert-net --features transport
+          vendored: |
+            renderer/third_party
+            runtime/third_party
+      - run: cd runtime && cargo test --profile ci --locked
+      - run: cd runtime && cargo test --profile ci --locked -p threert-net --features transport
       - run: cd gpu && cargo test --locked --workspace --features threert-reconstruction/hybrid
-      - run: cd webgpu && cargo test --release --locked
+      - run: cd webgpu && cargo test --profile ci --locked
       - run: cd webgpu && cargo test --locked --workspace --features threert-webgpu-sample/hybrid
       - run: node tools/build.ts --renderer hybrid --js-only
       # The Omarchy wallpaper host (webgpu/wallpaper, its own workspace; Wayland, so Linux only): it compiles.

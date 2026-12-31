@@ -50,6 +50,12 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
+# What CI runs the tests with: a release without the pass over the whole program, which every test program would take.
+[profile.ci]
+inherits = "release"
+lto = false
+codegen-units = 16
+
 [patch.crates-io]
 # Use the same wgpu build as the path tracer, including sparse TLAS writes.
 wgpu = { path = "../renderer/third_party/wgpu" }
