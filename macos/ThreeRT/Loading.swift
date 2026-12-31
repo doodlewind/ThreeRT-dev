@@ -36,14 +36,19 @@ struct LoadingCard: View {
         VStack(spacing: 10) {
             HStack(spacing: 10) {
                 ProgressView().controlSize(.small).tint(Ink.bone2)
-                Text(state.stage).font(.caption).foregroundStyle(Ink.bone2).lineLimit(1)
-                if reading {
+                Text(state.preparation?.label ?? state.stage).font(.caption).foregroundStyle(Ink.bone2).lineLimit(1)
+                if let job = state.preparation {
+                    Text("\(job.percent)%").font(.mono(11)).foregroundStyle(Ink.mute).fixedSize()
+                } else if reading {
                     Text("\(bytes(state.served)) of \(bytes(state.expected))").font(.mono(11)).foregroundStyle(Ink.mute).lineLimit(1).fixedSize()
                 } else if state.expected == 0, state.received > 0 {
                     Text(bytes(state.received)).font(.mono(11)).foregroundStyle(Ink.mute).lineLimit(1).fixedSize()
                 }
             }
-            if reading {
+            if let job = state.preparation {
+                ProgressView(value: Double(job.percent), total: 100)
+                    .progressViewStyle(.linear).tint(Ink.tungsten).frame(width: 280)
+            } else if reading {
                 ProgressView(value: Double(state.served), total: Double(max(state.expected, 1)))
                     .progressViewStyle(.linear).tint(Ink.tungsten).frame(width: 280)
             }

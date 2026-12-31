@@ -148,6 +148,32 @@ set `package` to its address and push `threert.json`. The app reads `threert.jso
   there, or why this app cannot open it: see [content updates](CONTENT-UPDATES.md).
 - The page fetches only from the package's origin. It cannot load other sites, so keep every file in the package.
 
+## Selecting an entry and storing optional content
+
+A native project can accept a link such as `threert://github.com/studio/album/open/exhibition/evening`.
+The client still resolves `studio/album` as a normal project. After it starts, a matching project may read
+`ThreeRT.entry` as `"exhibition/evening"`. An entry contains one to four slash-separated keys. Each key
+matches `[a-z0-9][a-z0-9-]{0,47}`. The original link stays in the host. Only a well-formed key for the
+opened repository reaches the page. Unknown entries should return the user to a chooser. Always resolve
+keys against the application's own trusted directory. Let the user confirm a large download.
+
+Keep the assets needed to open the chooser in `files.json`. An application can also publish immutable
+optional data under its package origin and list its hashes and sizes in a small pinned file. These objects
+are fetched only on demand. The project's normal network restrictions still apply. Verify optional files
+against the pinned hashes before decoding. Store verified inputs or locally prepared outputs with
+`ThreeRT.content` when `ThreeRT.capabilities.storage` includes `"content"`. A browser, an older client
+or an unscoped session may have no such store.
+
+The native host owns the namespace and exposes asynchronous `status`, `read`, `put` and `commit` operations.
+It checks hashes on read and on write, and accepts an index replacement only if its revision matches and
+all the requested blocks are present. Query the reported limits before starting. The current host allows
+2 GiB of blocks per project, 8,192 files of up to 16 MiB each and a 4 MiB index. Downloads and old revisions
+also count until collected. A guest has no access to other projects' objects or to a filesystem path.
+
+See [optional content groups](../packages/three/README.md#optional-content-groups) for a cancellable
+installation helper. Directory schemas, content categories, author approvals and interactive modes belong
+to the application. They add no fields to `threert.json`.
+
 ## What the page runs in
 
 The package plays in the same native page as the Meshy Land titles on Android: JavaScriptCore with a browser-shaped

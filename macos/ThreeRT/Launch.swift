@@ -31,6 +31,8 @@ struct Launch {
     let resolution: Int
     /// A package's files as stored (its files.json total), for the loading card's progress; 0 for a hosted title.
     var bytes: Int64 = 0
+    /// Consumed by the shared runtime. Only the matching project can receive a validated entry key.
+    var openLink: String?
     /// Where it comes from and what it declares, for the compatibility report (Reports.swift, `boot.package`).
     var package: [String: Any] = [:]
 }
@@ -66,6 +68,8 @@ extension Launch {
 
 /// What the SwiftUI player shows around the game.
 final class PlayerState: ObservableObject {
+    /// A publisher's preparation job takes priority over the file-only fallback until first draw.
+    @Published var preparation: (label: String, percent: Int)?
     @Published var stage = "Opening"
     /// Something to show: the first frame, or the HUD's first layout (a page may show its CSS menu before it draws).
     @Published var presented = false

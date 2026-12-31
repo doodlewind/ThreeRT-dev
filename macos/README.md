@@ -70,6 +70,23 @@ Launch with `open -n macos/build/ThreeRT.app --env …` rather than from an agen
 shell runs at background priority, with throttled I/O and GPU time. Capture the window with
 `screencapture -x -l<window number from THREERT_STATE>`.
 
+## Preview a trusted local package
+
+Build the client first. For local development use a copy of the project with a package URL under
+a reserved host such as `https://studio.invalid/demo/`. Build its package, then run the following
+from the repository root. The final entry key is optional.
+
+```sh
+node macos/preview.ts /project /package studio/album /tmp/album-preview exhibition/evening
+```
+
+The preview checks the local package index against the project, verifies each startup file, and creates
+a private library in an empty folder. Reuse that folder for subsequent updates to the same test project.
+The helper runs the local client directly. Only optional digest-named `.bin` and `.json` resources in
+the package directory are served on a temporary loopback port. Closing the client stops the server.
+The helper does not install a URL handler or publish anything. Use trusted local builds only. The
+package index identifies the bytes to test and cannot establish who authored them.
+
 ## Release
 
 ```sh

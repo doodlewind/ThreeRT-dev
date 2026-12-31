@@ -14,6 +14,9 @@ import { VirtualPool, virtualLayout, type Range } from "./pool.ts";
 import { share, shortage, ViewCone } from "./view.ts";
 
 export type VirtualStoreOptions = VirtualPipelineOptions & {
+  /** Stream to the view on a fast drive (default), or install an entire bounded scene before presentation.
+   *  A resident store never evicts, partially reveals or reduces the requested meshes to fit. */
+  delivery?: "stream" | "resident";
   /** GPU memory for vertices and triangles together. Default 1 GB. */
   memoryMiB?: number;
   /** Error in pixels that a mesh is refined below. Default 1. */
@@ -74,7 +77,7 @@ type State = {
    *  ones come first. So a mesh that changes its detail, as some do in every frame, copies nothing that it has. */
   chunks?: Float32Array;
   errors?: Float32Array;
-  waiting?: (() => void)[];
+  waiting?: { done: () => void; fail: (error: Error) => void }[];
 };
 /** Brings a mesh from `from` steps to `steps`. */
 type Job = {
@@ -122,6 +125,10 @@ const growthOf = (e: ArrayLike<number>) => Math.sqrt(Math.max(e[0] * e[0] + e[1]
 const byGain = (a: State, b: State) => b.gain - a.gain;
 
 export class VirtualStore {
+  readonly delivery: "stream" | "resident";
+  /** Actual bytes of complete meshes installed in this store. Wait for complete, then render a warm frame. */
+  readonly preparation = { installed: 0, total: 0, complete: false };
+  private readonly demand = { vertices: 0, clusters: 0 };
   readonly pool: VirtualPool;
   readonly pipeline: VirtualGeometryPipeline;
   readonly stats: VirtualStats = { meshes: 0, resident: 0, triangles: 0, clusters: 0, memory: 0, loading: 0, queued: 0, worstPixels: 0, behind: 0, pressure: 1, beside: 1, readMiB: 0, frameMs: 0, moved: 0 };
@@ -157,12 +164,14 @@ export class VirtualStore {
   private readonly velocity = new THREE.Vector3();
 
   constructor(renderer: THREE.WebGPURenderer, options: VirtualStoreOptions = {}) {
-    const { memoryMiB = 1024, pixelError = 1, lookahead = 1.5, inFlightMiB = 64, budgetMs = 2, uploadMiB = 16, directMiB, beside = 6, ...pipeline } = options;
+    const { delivery = "stream", memoryMiB = 1024, pixelError = 1, lookahead = 1.5, inFlightMiB = 64, budgetMs = 2, uploadMiB = 16, directMiB, beside = 6, ...pipeline } = options;
+    this.delivery = delivery;
+    if (delivery === "resident" && (![memoryMiB, inFlightMiB, budgetMs, uploadMiB].every(x => Number.isFinite(x) && x > 0))) throw new RangeError("Resident scene budgets must be positive");
     // A cluster takes room for all of its triangles, 12 bytes each. Over the levels of a mesh there are 1.1 vertices of 32
     // bytes to one: a city seen from its streets has 0.8 in its nearest houses, 1.2 in the far ones, and 1.4 in its leaves.
     const bytes = memoryMiB * 2 ** 20;
     this.pool = new VirtualPool(renderer, { vertices: Math.floor(bytes * 0.74 / VERTEX_BYTES), clusters: Math.floor(bytes * 0.26 / PER_CLUSTER) });
-    this.pipeline = new VirtualGeometryPipeline(this.pool, { lodThreshold: pixelError, ...pipeline });
+    this.pipeline = new VirtualGeometryPipeline(this.pool, { lodThreshold: pixelError, prebuiltOnly: delivery === "resident", ...pipeline });
     this.pixelError = pixelError;
     this.lookahead = lookahead;
     this.mostBeside = Math.max(1, beside);
@@ -177,6 +186,18 @@ export class VirtualStore {
   /** A mesh of a pack. `proxy` is what rays meet and what is drawn nowhere: a cut of the same mesh. `errorScale`: what
    *  its errors count for. In a crown of leaves nobody sees that each is a few pixels off: with 0.4 there are far fewer. */
   geometry(record: MeshRecord, read: ReadRange, proxy: MeshData & { color?: Float32Array }, { errorScale = 1 }: { errorScale?: number } = {}) {
+    if (this.delivery === "resident") {
+      const end = record.steps.at(-1);
+      if (!end || end.offset + end.bytes !== record.bytes || record.steps[0].offset !== 0) throw new RangeError(`Incomplete mesh record: ${record.name}`);
+      const d = this.demand;
+      if (d.vertices + end.vertices > this.pool.vertices.size || d.clusters + end.clusters > this.pool.clusters.size) {
+        throw new RangeError(`Resident scene exceeds its GPU budget at ${record.name}. Choose a smaller scene.`);
+      }
+      d.vertices += end.vertices;
+      d.clusters += end.clusters;
+      this.preparation.total += record.bytes;
+      this.preparation.complete = false;
+    }
     const g = new VirtualGeometry(record, proxy);
     const s: State = { geometry: g, read, at: this.all.length, meshes: [], distance: Infinity, scale: 1, errorScale, beside: 0, wanted: 1, loading: 0, failures: 0, checked: -1, gain: 0 };
     this.states.set(g, s);
@@ -206,6 +227,17 @@ export class VirtualStore {
     g.resident = undefined;
     const s = this.states.get(g);
     if (s) {
+      if (this.delivery === "resident") {
+        const end = g.record.steps.at(-1)!;
+        for (const w of s.waiting ?? []) w.fail(new Error("Resident mesh was removed during preparation"));
+        s.waiting = undefined;
+        this.demand.vertices -= end.vertices;
+        this.demand.clusters -= end.clusters;
+        this.preparation.total -= g.record.bytes;
+        if (r) this.preparation.installed -= g.record.bytes;
+        this.preparation.complete = false;
+        for (const job of this.jobs.slice()) if (job.state === s) this.cancel(job);
+      }
       const last = this.all.pop()!;
       if (last !== s) this.all[last.at = s.at] = last;
       this.states.delete(g);
@@ -213,11 +245,19 @@ export class VirtualStore {
     g.dispose();
   }
 
-  /** Resolves when the first step of a mesh is on the GPU, so that it can enter the scene without a gap. */
+  /** Is the measured target for this view on the GPU? Call after update, for
+   * example before revealing a foreground object in a streaming scene. */
+  atTarget(g: VirtualGeometry): boolean {
+    const s = this.states.get(g);
+    return !!(s && g.resident && g.resident.steps >= (this.delivery === "resident" ? g.record.steps.length : s.wanted));
+  }
+
+  /** Resolves when the first step of a mesh is on the GPU (the full mesh in resident mode). */
   ready(g: VirtualGeometry): Promise<void> {
     const s = this.states.get(g);
+    if (this.delivery === "resident" && (!s || s.failures)) return Promise.reject(new Error("Resident mesh is unavailable"));
     if (!s || g.resident) return Promise.resolve();
-    return new Promise(done => (s.waiting ??= []).push(done));
+    return new Promise((done, fail) => (s.waiting ??= []).push({ done, fail }));
   }
 
   /** Once a frame, before the scene is rendered. `height` is that of the picture drawn, in pixels. */
@@ -236,14 +276,48 @@ export class VirtualStore {
     const pixels = this.pixels = camera.projectionMatrix.elements[5] * height / 2;
     this.view.update(camera, dt);
     this.direct?.to.take();
-    this.measure(pixels, jumped);
-    this.request(pixels);
-    this.install(performance.now());
+    if (this.delivery === "resident") this.prepareSet();
+    else {
+      this.measure(pixels, jumped);
+      this.request(pixels);
+      this.install(performance.now());
+    }
     stats.meshes = this.states.size;
     stats.memory = 1 - Math.min(this.pool.vertices.free / this.pool.vertices.size, this.pool.clusters.free / this.pool.clusters.size);
     stats.pressure = this.pressure;
     stats.beside = this.aside;
     stats.frameMs = performance.now() - start;
+  }
+
+  /** One read per mesh, even if its DAG has many steps. Admission was checked for the entire set at registration.
+   *  In particular a missing file, a short read or a fragmented pool must never reveal the coarse step after a timeout. */
+  private prepareSet() {
+    const { stats, preparation: p } = this;
+    if (p.complete) return;
+    const start = performance.now();
+    let queued = 0, admitted = false;
+    for (const s of this.all) {
+      if (s.loading || s.geometry.resident) continue;
+      const r = s.geometry.record;
+      if (s.failures) throw new Error(`Could not read the complete mesh ${r.name}`);
+      if ((this.flying && this.flying + r.bytes > this.inFlight) || (admitted && performance.now() - start >= this.budgetMs)) { queued++; continue; }
+      s.wanted = r.steps.length;
+      if (!this.fetch(s, 0, s.wanted)) throw new RangeError(`No contiguous space for ${r.name}. Use a fresh resident store.`);
+      admitted = true;
+    }
+    this.install(start);
+    stats.loading = this.jobs.length;
+    stats.queued = queued;
+    stats.resident = stats.triangles = stats.clusters = 0;
+    for (const s of this.all) {
+      const r = s.geometry.resident;
+      if (!r) continue;
+      stats.resident++;
+      stats.triangles += s.geometry.record.steps[r.steps - 1].triangles;
+      stats.clusters += r.chunkCount;
+    }
+    stats.behind = this.all.length - stats.resident;
+    p.complete = !stats.behind && p.installed === p.total;
   }
 
   /** The error of a mesh as it would be drawn now, in pixels: Infinity before it has arrived. For whoever shows one mesh
@@ -418,7 +492,15 @@ export class VirtualStore {
     s.loading = steps;
     this.flying += bytes;
     this.jobs.push(job);
-    const fail = () => { if (job.over) return; this.cancel(job); s.failures++; };
+    const fail = () => {
+      if (job.over) return;
+      this.cancel(job);
+      s.failures++;
+      if (this.delivery === "resident") {
+        for (const w of s.waiting ?? []) w.fail(new Error(`Could not read the complete mesh ${record.name}`));
+        s.waiting = undefined;
+      }
+    };
     const file = this.direct?.file(s.read);
     if (file !== undefined) {
       const totals = [had?.vertices ?? 0, had?.clusters ?? 0, had?.refs ?? 0, 0], ranges: number[] = [];
@@ -436,8 +518,14 @@ export class VirtualStore {
     }
     try {
       const got = s.read(record.offset + offset, bytes);
-      if (got instanceof Uint8Array) { job.bytes = got; this.stats.readMiB += bytes / 2 ** 20; }
-      else got.then(b => { job.bytes = b; this.stats.readMiB += bytes / 2 ** 20; }, fail);
+      const accept = (b: Uint8Array) => {
+        if (job.over) return;
+        if (b.byteLength !== bytes) return fail();
+        job.bytes = b;
+        this.stats.readMiB += bytes / 2 ** 20;
+      };
+      if (got instanceof Uint8Array) accept(got);
+      else got.then(accept, fail);
     } catch { fail(); }
     return true;
   }
@@ -546,7 +634,9 @@ export class VirtualStore {
   // Unpacking is spread over frames by the milliseconds it takes. A mesh changes hands between two frames as a whole.
   private install(start: number) {
     let bytes = this.uploadMiB * 2 ** 20;
-    const left = () => bytes > 0 && performance.now() - start < this.budgetMs;
+    // Even a sub-timer budget must make progress on one unit of a resident upload.
+    let started = false;
+    const left = () => !started && this.delivery === "resident" || bytes > 0 && performance.now() - start < this.budgetMs;
     const here = this.jobs.filter(j => j.bytes).map(job => ({ job, gain: this.lack(job.state, this.pixels) }));
     here.sort((a, b) => b.gain - a.gain);
     this.copy();
@@ -557,6 +647,7 @@ export class VirtualStore {
       while (job.phase === "unpack") {
         if (!left()) return;
         readStep(record, job.step, p);
+        started = true;
         if (++job.step === job.steps) { job.phase = "write"; job.step = job.from; }
       }
       const slice = 2 ** 15;
@@ -571,6 +662,7 @@ export class VirtualStore {
           const n = Math.min(slice, first + r.count - job.sent, s.vertices - v);
           this.pool.writeVertices(r.at + job.sent - first, p.bytes, s.offset - p.base + (v - from) * VERTEX_BYTES, n * VERTEX_BYTES);
           job.sent += n;
+          started = true;
           bytes -= n * VERTEX_BYTES;
         }
         first += r.count;
@@ -583,6 +675,7 @@ export class VirtualStore {
         this.pool.writeTriangles(job.clusterBase + job.at, corners, 0, n * CLUSTER_TRIANGLES * 3);
         bytes -= n * PER_CLUSTER;
         job.at += n;
+        started = true;
       }
       this.end(job);
       this.swap(job, tableOf(p, job.state.errorScale));
@@ -600,8 +693,9 @@ export class VirtualStore {
       this.retired.push({ resident: r, vertices: [], clusterBase: r.clusterBase, clusters: job.inPlace ? 0 : r.chunkCount });
     }
     g.resident = this.resident(s, job.steps, r ? [...r.vertices, ...job.vertices] : job.vertices, job.clusterBase, all);
+    if (this.delivery === "resident") this.preparation.installed += job.size;
     s.failures = 0;
-    for (const done of s.waiting ?? []) done();
+    for (const w of s.waiting ?? []) w.done();
     s.waiting = undefined;
   }
 
@@ -645,6 +739,7 @@ export class VirtualStore {
   }
 
   dispose() {
+    for (const job of this.jobs.slice()) this.cancel(job);
     for (const g of [...this.states.keys()]) this.forget(g);
     this.pipeline.dispose();
     this.pool.dispose();

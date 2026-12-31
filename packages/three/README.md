@@ -20,6 +20,10 @@ npm install three @threert/three
 | `@threert/three/tsl` | The same renderer with three.js node materials (TSL) compiled. |
 | `@threert/three/hybrid` | Hybrid ray tracing: `enableHybridRayTracing(renderer)` keeps three.js's own `WebGPURenderer` drawing the image and adds ray-traced lighting. |
 | `@threert/three/virtual` | [Virtual geometry](#virtual-geometry): meshes of any size, streamed so that no error on the screen exceeds a pixel. |
+| `@threert/three/preview` | [Bounded previews](#bounded-previews), verified downloads, loading progress, camera limits and a still panorama. |
+| `@threert/three/preview/build` | Node tools to package a finite set of content-addressed files. |
+| `@threert/three/preview/render` | Offscreen material preparation and an optional check of the rendered view before revealing a canvas. |
+| `@threert/three/virtual/slice-build`, `@threert/three/virtual/slice` | Cut a mesh at a chosen tolerance offline and decode it for the regular virtual pipeline. |
 | `@threert/three/start` | `start()` gives a page the finest of its versions that the device has the memory for, in ThreeRT and in browsers, phones included. [A page that fits every device](../../docs/HOSTS.md#a-page-that-fits-every-device). |
 | `@threert/three/controls` | `createWalkControls()`: walking about in a scene by keys and mouse, controller or two thumbs, read in the same way whichever it is. The stick for the thumb shows where `ThreeRT.device.inputScheme` is `touch`. |
 
@@ -149,6 +153,201 @@ store.update(camera, height, dt); // once a frame, before the scene is drawn; he
 - **Masks and fades.** `maskNode` works on the material of a virtual mesh, in the depth pass too. Two meshes that take turns over a few tenths of a second, each with one half of the same dither pattern as its mask, change without a jump where no geometric error can hide it.
 - **To show the clusters**, a material of a virtual mesh with `userData.threeRTDrawn = true` can read `drawnTriangle` and `drawnInstance` in TSL: the number of a pixel's triangle in the pool (a cluster is 64 of them), and that of the copy.
 - **Rays** meet `proxy`, an ordinary small mesh, usually a cut (`cutMesh`). `hybrid.proxyTolerance` is how far it may be off from what is drawn: a ray that starts under the stand-in passes it. It holds for each way a mesh can be drawn, and `hybrid.reserveTriangles` makes room for as many as there will be at once. Leave some air: a table that has to grow stands beside the old one until it is copied, for a moment twice the memory. Where other meshes stand for one to rays (`userData.threeRTTraced = false`), `userData.threeRTRayStart` is how many metres its own rays pass first: foliage needs that, or the few large leaves that rays meet take the light from the small ones that are drawn. What rays alone meet (`"only"`, on a layer the camera does not see) can come in without a stall: with `"soon"` its triangles are packed and its acceleration structure is built, and no ray meets it. Bring in a few tens of thousands of triangles a frame that way, and turn all that belong together to `"only"` at once, in the frame in which what they replace is hidden.
+
+### Bounded previews
+
+For a short visit over a slow connection, choose where the camera can go and which surfaces must hold up at that distance. Include everything needed to look in any direction, move the actors and change the light. Publish each visit independently. A smaller playable area can keep the same vehicle models. The default store continues to stream for open worlds.
+
+Build the assets with Node 24 or later. For a record in a larger file, pass bytes starting at `record.offset`. Only the first `slicePrefix(record, error).bytes` are needed. The optional `allowance` callback should depend only on the group sphere and the entire allowed camera area. Positions use a shared local grid of 1/2048 unit.
+
+```ts
+import { sliceMesh } from "@threert/three/virtual/slice-build";
+import { bundle, writeParts } from "@threert/three/preview/build";
+
+const cut = sliceMesh(record, bytes, { error: 0.01, normalBits: 14 });
+const file = bundle(cut.record, new Map([["surface", cut.data]]));
+const resources = writeParts(folder, "hall", file);
+const preview = { resources, budget: {
+  transfer: resources.reduce((sum, a) => sum + a.bytes, 0),
+  unpacked: resources.reduce((sum, a) => sum + a.raw, 0),
+  gpu: poolAndTextureBytes
+} };
+```
+
+Serve the manifest and immutable `.vgb` files over HTTPS or localhost. Keep the files byte-for-byte intact, including their inner compression. Use the default gzip, raw or Zstd. Each part is length-checked and verified with SHA-256. `readBundle` provides views into the decoded buffer. Keep only what you use.
+
+Give the host its own byte limits and an absolute asset directory URL ending in a slash. In this example the application provides an initialized renderer, GPU device, scene, camera, material, proxy, capability check and progress view. Keep the cover visible until the promise resolves.
+
+```ts
+import { VirtualStore, type MeshRecord } from "@threert/three/virtual";
+import { unpackSlice } from "@threert/three/virtual/slice";
+import { preparePreview, presentProgress, readBundle } from "@threert/three/preview";
+import { preparePreviewSurface } from "@threert/three/preview/render";
+
+const store = new VirtualStore(renderer, { delivery: "resident", memoryMiB: 96 });
+renderer.drawingPipeline = store.pipeline;
+await preparePreview(base, preview, { limit, transfer: { concurrency: 3, retries: 1 } }, {
+  check: checkDevice,
+  stages: [{ name: "geometry", weight: 20 }, { name: "materials", weight: 10 }],
+  async prepare([data], work) {
+    work.next();
+    const { meta, get } = readBundle<MeshRecord>(data);
+    const raw = unpackSlice({ record: meta, data: get("surface") });
+    const geometry = store.geometry(meta, (at, n) => raw.subarray(at, at + n), proxy);
+    const mesh = new THREE.Mesh(geometry, material);
+    store.add(mesh);
+    scene.add(mesh);
+    while (!store.preparation.complete) {
+      store.update(camera, height, 0);
+      const { installed, total } = store.preparation;
+      work.report(installed, total, "bytes");
+      await work.yield(0);
+    }
+    work.next();
+    const draw = () => renderer.render(scene, camera);
+    await preparePreviewSurface(renderer, draw,
+      (done, total) => work.report(done, total, "pipelines"), { signal });
+    return scene;
+  },
+  async present(scene) {
+    renderer.render(scene, camera);
+    await device.queue.onSubmittedWorkDone();
+  }
+}, p => presentProgress(p, view), signal);
+```
+
+A resident store installs the whole selected set, including hidden meshes. Size the pool for it, leaving room for render targets and transient allocations. A failed transfer, insufficient space, or a rejected frame keeps the scene closed. Dispose of the failed visit, and offer retry, a different scene, a panorama or the native player. Cancel the previous visit before changing scenes. `mountPreview` manages a replaceable canvas and worker.
+
+Run `preparePreviewSurface` on an initialized renderer before starting its animation loop. Pass a draw function that respects the current render target, including any post-processing. The helper discovers material variants offscreen, advances the renderer frame to invalidate cached passes, and restores the original target. Add `check: { draw, accept }` alongside `signal` to draw a second, complete frame and check a 128 × 72 sRGB RGBA sample. Choose a check appropriate for the entry camera. For example, exclude a distant background and verify that the foreground contains recognizable detail. The helper reads back only this one sample. Always draw the final view on the presentation surface and wait for the GPU before revealing it.
+
+Apply `confine([left, top, right, bottom], x, z, warningDistance)` after movement and collision. Use the returned coordinates and show a warning or an app link on `near` and `blocked`. This boundary controls navigation. Excluding the rest of the world from the published files controls transfer size.
+
+Before starting a download, `preferStill(scene.budget, { connection, sample, budgetMs })` checks an optional data-saving hint and estimates the time to transfer the selected scene using a recent same-origin resource timing entry. A previously loaded cover can supply the sample. Cached replies and tiny measurements are ignored. Keep an explicit route to the live view for users who elect to wait. `canDrawPreview(navigator.gpu)` checks for a usable adapter before importing the renderer.
+
+Use `Preparation` on its own for other long jobs. Call `next()` for each named phase, report measured work, yield between chunks and call `finish()` only when the result is usable. Phase weights estimate the overall fraction. `presentProgress` updates optional page elements and forwards the same record to hosts that implement `ThreeRT.loading`.
+
+#### Share a selection
+
+### Optional still views
+
+A still can remain interactive while the visitor switches cameras or lighting. Prepare six square WebP images in
+front, right, back, left, up and down order, starting at a level camera. Serve them from the same origin, or allow
+CORS reads. An optional `variants` array on the media contains `{key, faces, pitch?}` entries. Each set of faces
+gets immutable URLs and a byte count. Only request an alternative when the visitor selects it.
+
+```ts
+import { openPanorama } from "@threert/three/preview";
+
+const still = await openPanorama(host, selected.faces, progress, signal);
+// Changing the appearance keeps the angle, including any turns made during the request.
+await still.replace(evening.faces, progress);
+// Changing position resets to the chosen vertical angle.
+await still.replace(detail.faces, progress, detail.pitch ?? 0);
+```
+
+Both calls reject on failure. The previous view stays interactive during replacement.
+Use `still.cancel()` to stop a pending replacement. Abort the original signal to release all images and input
+handlers. Projection uses a small WebGL 2 surface with a Canvas 2D fallback and does not require WebGPU.
+The one-shot `panorama()` function retains its original signature.
+
+### Publishing a bounded selection
+
+Use `validatePreviews(scenes, limit)` from `@threert/three/preview/build` for a publisher's list of
+`{ key, resources, budget, ... }`. Repeated resources must agree on bytes, codec and digest. The builder checks
+the totals, safe names and per-scene limits. `publishPreviews({ root, prefix, source, scenes, limit, media, page })`
+copies the selected .vgb files after verifying them, gives images immutable URLs and writes a default document
+and one per key. `prefix` is a mount path such as `/try/`. Return the encoded poster and thumbnail in WebP, a
+JPEG social card and optionally six WebP panorama faces from `media(scene)`. Return HTML from
+`page(scene, selection)`. Escape authored strings in the template. Wrap the build in
+`stagePreview(output, async root => { ... })` with a **dedicated output directory** to preserve the previous
+site on failure.
+
+```ts
+import { choosePreview } from "@threert/three/preview";
+const choice = await choosePreview({
+  budget: selected.budget, limit, poster, panorama: selected.faces.length === 6,
+  request: "auto", budgetMs: 35000, signal
+});
+if (choice.mode === "live") await startLive();
+else showFallback(choice.mode, choice.canStart);
+```
+
+The page can offer a live button when `canStart` is true. An explicit `request: "live"` overrides
+conservation. The budget and graphics probe still apply. Supply `supports` for another renderer or
+`sample` to reuse a different first-paint request. There is no second speed test during play.
+
+For links within the same site, call `rememberPoster(image)` on the first page and opt in to
+`remember: true` in `choosePreview`. A cached image can then reuse a recent transfer measurement.
+The hint contains the body size, duration and timestamp, expires after 90 seconds and is scoped to
+the tab. A storage failure is harmless. No URL or image content is stored.
+
+`loadingPanorama({ host, faces, signal, ready, onTurn })` can enable a draggable still while the live
+scene is loading. The six faces are fetched only after a delay (900 ms by default). Use `needed` to
+skip that work on a short load. The returned cleanup function releases the still. Keep the cover
+visible until the live surface has drawn an accepted frame. Apply the yaw offset and pitch from
+`onTurn` to the live camera so that the handoff preserves the direction of view.
+
+In the publisher, `sliceMesh(record, data, { error, predict: true })` optionally writes a predictive
+encoding for a fixed virtual-geometry cut. It reduces repeated values before compression while keeping
+the selected triangles and decoded attributes unchanged. Ship a matching reader from
+`@threert/three/virtual/slice` with those assets. Existing encodings remain readable and prediction is
+off by default.
+
+### Optional content groups
+
+Use `@threert/three/content` with a host-provided `ThreeRT.content` to install independently versioned
+data behind a small startup package. The application chooses the group and the transformation. Resolve
+its identity, metadata, byte counts and SHA-256 digests from a trusted, pinned directory.
+
+```ts
+import { installGroup, library, removeGroup } from "@threert/three/content";
+import { progressRange } from "@threert/three/preview";
+
+const store = ThreeRT.content;
+if (!store) return showLimitedView();
+const { groups, status } = await library(store);
+showInstalled(groups, status.bytes, status.limit);
+
+// "revision" was verified against the signed-off application directory.
+// Change the recipe when any input to the transform other than the block changes.
+const result = await installGroup(store, {
+  id: revision.id, version: revision.version, digest: revision.digest,
+  recipe: "decoder-v1", sources: revision.blocks, data: revision.metadata
+}, {
+  async fetch({ sha256 }, signal) {
+    const reply = await fetch(new URL("objects/" + sha256 + ".bin", location.href), { signal });
+    if (!reply.ok) throw Error("Download failed");
+    return new Uint8Array(await reply.arrayBuffer());
+  },
+  bake: (bytes, signal) => pool.prepare(bytes, signal),
+  signal, downloads: 3, compilers: 2, pipeline: true, report: progressRange(onProgress, 0, 0.8)
+});
+await showInstalledGroup(result.installed, progressRange(onProgress, 0.8, 1));
+```
+
+With `pipeline: true`, a pure local transform can start on the first verified block while
+other downloads continue. A bounded window holds at most six active tasks, with separate
+limits on network and compiler concurrency. Each group of up to 32 blocks settles before
+a checkpoint. The result always follows the declared source order. A block is kept on
+disk until its output is saved. The previous installation stays readable until activation.
+
+During this combined phase `completed` and `total` count blocks being prepared. The optional
+`transfer` field reports `received` and `total` in verified network bytes, excluding cached data.
+The bar uses the sum of verified download bytes and processed source bytes as a work estimate.
+The remaining time estimate covers the current stage. Omit `pipeline` to
+finish all downloads before starting the worker pool.
+
+The fetch callback returns exactly one block. `bake` is an optional deterministic transform supplied
+by the application. Keep expensive work in a worker. Each concurrency option is 1–4. The installer
+checks existing outputs, reuses verified blocks across groups with the same recipe and checkpoints
+prepared work in batches. Cancelling leaves the previous version playable. Retrying continues with
+verified work. The counters `received`, `reused` and `prepared` cover content blocks only. The
+application handles the directory and metadata requests.
+
+Read `installed.outputs` with `store.read` in source order. Retry the same installation to repair missing
+or damaged blocks. Reusing a version with a different digest or downgrading a group is rejected.
+`removeGroup(store, id)` removes one installation and retains shared blocks. `removeGroup(store)`
+discards unfinished work while keeping installed groups.
 
 ### Reading while the scene is shown
 

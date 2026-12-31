@@ -15,10 +15,16 @@
     "./streaming": "./src/streaming/index.ts",
     "./virtual": "./src/virtual/index.ts",
     "./virtual/build": "./src/virtual/build.ts",
+    "./virtual/slice": "./src/virtual/slice.ts",
+    "./virtual/slice-build": "./src/virtual/slice-build.ts",
     "./tsl": "./src/tsl.ts",
     "./nodes": "./src/nodes.ts",
     "./start": "./src/start.ts", "./controls": "./src/controls.ts",
     "./prepare": "./src/prepare/prepare.ts",
+    "./content": "./src/content.ts",
+    "./preview": "./src/preview/index.ts",
+    "./preview/build": "./src/preview/build.ts",
+    "./preview/render": "./src/preview/render.ts",
     "./play": "./src/prepare/play.ts",
     "./still": "./src/prepare/still.ts"
   }

@@ -50,6 +50,7 @@ public static class Hooks
             if (p == null) throw new Failure($"No project {repo}");
             if (lib.IsInstalled(p)) await lib.UpdateIfNeeded(p.Id);
             else await lib.Install(p.Id);
+            w.PendingLink = open;
             w.Play(p.Id);
         }
         catch (Exception e)

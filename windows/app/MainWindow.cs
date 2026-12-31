@@ -314,6 +314,9 @@ public sealed class MainWindow : Window
     }
 
     /// Opens a title or project in the player.
+    internal string? PendingLink { get; set; }
+    private int linkGeneration;
+
     public void Play(string id)
     {
         var lib = Library.Shared;
@@ -323,6 +326,8 @@ public sealed class MainWindow : Window
             if (lib.Titles.FirstOrDefault(t => t.Id == id) is { } t) launch = lib.Launch(t);
             else if (lib.Project(id) is { } p) launch = lib.Launch(p);
             else throw new Failure($"Nothing called {id} in the library");
+            launch = launch with { OpenLink = PendingLink };
+            PendingLink = null;
             if (!Playing) returnTo = (Screen, ScreenId);
             Page.Shared.Presented -= Hooks.OnPresented;
             Page.Shared.Presented += Hooks.OnPresented;
@@ -422,13 +427,14 @@ public sealed class MainWindow : Window
         stageLine = UI.Caption(state.Line, Ink.Bone2);
         var line = UI.H(10, new ProgressRing { IsActive = true, Width = 16, Height = 16, Foreground = Ink.Bone2 }, stageLine);
         var reading = state.Reading && state.Expected > 0;
-        if (reading) line.Children.Add(UI.Text($"{Format.Bytes(state.Served)} of {Format.Bytes(state.Expected)}", 11, false, Ink.Mute, mono: true));
+        if (state.Preparation is { } job) line.Children.Add(UI.Text($"{job.Percent}%", 11, false, Ink.Mute, mono: true));
+        else if (reading) line.Children.Add(UI.Text($"{Format.Bytes(state.Served)} of {Format.Bytes(state.Expected)}", 11, false, Ink.Mute, mono: true));
         else if (state.Expected == 0 && state.Received > 0) line.Children.Add(UI.Text(Format.Bytes(state.Received), 11, false, Ink.Mute, mono: true));
         line.HorizontalAlignment = HorizontalAlignment.Center;
         var stack = UI.V(10, line);
-        if (reading)
+        if (state.Preparation.HasValue || reading)
         {
-            var bar = new ProgressBar { Maximum = state.Expected, Value = state.Served, Width = 280, Foreground = Ink.Tungsten, HorizontalAlignment = HorizontalAlignment.Center };
+            var bar = new ProgressBar { Maximum = state.Preparation.HasValue ? 100 : state.Expected, Value = state.Preparation?.Percent ?? state.Served, Width = 280, Foreground = Ink.Tungsten, HorizontalAlignment = HorizontalAlignment.Center };
             stack.Children.Add(bar);
         }
         stack.HorizontalAlignment = HorizontalAlignment.Center;
@@ -475,16 +481,18 @@ public sealed class MainWindow : Window
         // threert://host:port and threerts:// package links are ThreeRT 0.5's scenes and dev servers.
         if (Library.Repo(text) is not { } repo) { Notify($"This version opens GitHub projects (threert://github.com/owner/repo). {text} is a link for ThreeRT 0.5's scenes and dev servers."); return; }
         if (Playing) Stop();
+        var generation = ++linkGeneration;
+        PendingLink = text;
         var id = "github.com/" + repo;
         if (Library.Shared.Project(id) is { } known) Show(known.Id);
         try
         {
             var p = await Library.Shared.Add(repo);
-            Show(p.Id);
+            if (generation == linkGeneration && !Playing) Show(p.Id);
         }
         catch (Exception e)
         {
-            if (Library.Shared.Project(id) == null) Notify(e.Message);
+            if (generation == linkGeneration && !Playing && Library.Shared.Project(id) == null) Notify(e.Message);
         }
     }
 

@@ -45,7 +45,7 @@ test('in the library the shell answers every request, and there are no sockets',
   net.fetchAbort(2);
   assert.deepEqual(shell.map(m => [m.type, m.id]), [['fetch', 1], ['fetch', 2], ['abort', 2]]);
   net.wsOpen(3, 'wss://rooms.test/');
-  assert.deepEqual(events, []);
+  assert.equal(events.length, 0);
   await Promise.resolve();
   assert.deepEqual(events[0].slice(0, 3), [13, 3, 1006]);
   assert.deepEqual(network, []);

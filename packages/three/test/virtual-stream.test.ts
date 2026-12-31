@@ -176,3 +176,72 @@ test("where not even the coarsest meshes fit, the store asks for those and for n
   store.update(camera, 1000, 1 / 60);
   assert.equal(store.stats.pressure, pressure);
 });
+
+test("resident delivery admits one complete mesh at a time, never a coarser prefix", async () => {
+  const { renderer, count } = device(), built = sheet(72);
+  assert.ok(built.record.steps.length > 1);
+  const store = new VirtualStore(renderer, { delivery: "resident", memoryMiB: 16, budgetMs: 1e-9, inFlightMiB: 0.01, uploadMiB: 0.01 });
+  const calls: number[][] = [];
+  const add = () => store.geometry(built.record, (at, n) => {
+    calls.push([at, n]);
+    return built.bytes.subarray(at, at + n);
+  }, proxy());
+  const a = add(), b = add(), bytes = built.record.bytes;
+  const opened = Promise.all([store.ready(a), store.ready(b)]);
+  assert.equal(store.atTarget(a), false);
+  assert.deepEqual(store.preparation, { installed: 0, total: 2 * bytes, complete: false });
+  for (let k = 0; k < 500 && !store.preparation.complete; k++) {
+    store.update(camera, 1, 0);
+    for (const g of [a, b]) if (g.resident) assert.equal(g.resident.steps, built.record.steps.length);
+    assert.ok([0, bytes, 2 * bytes].includes(store.preparation.installed));
+  }
+  assert.equal(store.preparation.complete, true);
+  await opened;
+  same(store, a, built); same(store, b, built);
+  assert.equal(store.atTarget(a), true);
+  const written = count.written;
+  store.pixelError = 1e6;
+  for (let i = 0; i < 60; i++) store.update(camera, 10, 0.1);
+  assert.equal(count.written, written);
+  assert.equal(store.stats.pressure, 1);
+  assert.equal(store.stats.behind, 0);
+  assert.equal(store.stats.triangles, 2 * built.record.steps.at(-1)!.triangles);
+  assert.deepEqual(calls, [[0, bytes], [0, bytes]]);
+  store.forget(a);
+  store.update(camera, 500, 0);
+  assert.deepEqual(store.preparation, { installed: bytes, total: bytes, complete: true });
+  store.dispose();
+});
+
+test("resident delivery rejects capacity and incomplete data before revealing a surface", async () => {
+  const { renderer } = device(), built = sheet(40), record = built.record;
+  const store = new VirtualStore(renderer, { delivery: "resident", memoryMiB: 8 });
+  assert.throws(() => store.geometry({ ...record, bytes: record.bytes + 1 }, () => built.bytes, proxy()), /Incomplete/);
+  assert.throws(() => store.geometry({ ...record, steps: record.steps.map(s => ({ ...s, vertices: 1e8 })) }, () => built.bytes, proxy()), /budget/);
+  assert.equal(store.preparation.total, 0);
+  const g = store.geometry(record, async () => built.bytes.subarray(1), proxy());
+  const failed = assert.rejects(store.ready(g), /complete mesh/);
+  store.update(camera, 500, 1 / 60);
+  await failed;
+  assert.throws(() => store.update(camera, 500, 1 / 60), /complete mesh/);
+  assert.equal(store.preparation.complete, false);
+  assert.equal(g.resident, undefined);
+  store.dispose();
+});
+
+test("a late resident read cannot install after cancellation", async () => {
+  const { renderer, count } = device(), built = sheet(30);
+  const store = new VirtualStore(renderer, { delivery: "resident", memoryMiB: 4 });
+  let send!: (data: Uint8Array) => void;
+  const g = store.geometry(built.record, () => new Promise<Uint8Array>(resolve => { send = resolve; }), proxy());
+  const closed = assert.rejects(store.ready(g), /removed/);
+  store.update(camera, 600, 0);
+  store.forget(g);
+  send(built.bytes);
+  await closed;
+  store.update(camera, 600, 0);
+  assert.equal(count.written, 0);
+  assert.equal(store.preparation.total, 0);
+  assert.equal(store.stats.loading, 0);
+  store.dispose();
+});

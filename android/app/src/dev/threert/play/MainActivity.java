@@ -41,6 +41,8 @@ public final class MainActivity extends Activity implements Menu.Host {
     // The project download under way, if any: Back in the library stops it.
     private java.util.concurrent.atomic.AtomicBoolean opening;
     private boolean library;
+    private String pendingLink;
+    private int linkGeneration;
     private String selected="",target="native",quality="auto";
     private boolean direct;
     private static final int DEFAULT_HEIGHT=720;
@@ -159,9 +161,11 @@ public final class MainActivity extends Activity implements Menu.Host {
         if(repo==null||appMode)return;
         intent.removeExtra("link");
         String slug="github.com/"+repo;
+        int generation=++linkGeneration;
+        pendingLink=uri;
         if(library)input(json("type","status","busy",false,"message","Adding github.com/"+repo+"…"));
         projects.add(repo,error->runOnUiThread(()->{
-            if(stopped)return;
+            if(stopped||generation!=linkGeneration)return;
             if(error!=null){if(library)input(json("type","status","busy",false,"message",error));return;}
             catalogChanged();
             JSONObject game=find(slug);
@@ -424,6 +428,8 @@ public final class MainActivity extends Activity implements Menu.Host {
             "presentation",debug,
             "tune",tune,"seed",option("seed",71523,1,2147483647),
             "companion",true,"rumble",Rumble.available(this),"input",json("capabilities",Capabilities.json(caps),"mode",inputMode,"scheme",admission.scheme));
+        if(pendingLink!=null){put(boot,"openLink",pendingLink);pendingLink=null;}
+        if(appMode)put(boot,"contentApp",true);
         // A game keeps its saves by the name the library knows it by, whatever its version and address. A script opened
         // from the device has none, so its own text tells it apart. A benchmark starts the same every time.
         if(!bench)put(boot,"saves",json("folder",new File(getFilesDir(),"saves").getAbsolutePath(),

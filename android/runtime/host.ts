@@ -5,6 +5,7 @@ import android from '../../hosts/android/threert.host.json' with { type: 'json' 
 import mac from '../../hosts/macos-window/threert.host.json' with { type: 'json' };
 import windows from '../../hosts/windows-window/threert.host.json' with { type: 'json' };
 import type { HostInfo, ThreeRTRuntimeAPI } from '../../runtime/js/core/capabilities.ts';
+import { openContent } from '../../runtime/js/core/content.ts';
 import { installWidget } from './widget.ts';
 
 interface Contract { id:string; platform:string; form:string; capabilities:string[]; varies?:string[] }
@@ -25,6 +26,11 @@ export function hostOf(boot:any):HostInfo{
 export function installHost(g:any,boot:any,post:(message:object)=>void){
   const api=g.ThreeRT as ThreeRTRuntimeAPI&{widget?:object},info=hostOf(boot);
   api.setHost(info);
+  if(g.__native?.sys?.content) {
+    Object.defineProperty(api,"content",{value:openContent(g.__native.sys.content),enumerable:true});
+    api.setStorageFeatures([...api.capabilities.storage,"content"]);
+  }
+  if(boot?.openEntry)Object.defineProperty(api,"entry",{value:boot.openEntry,enumerable:true});
   // A program with pages of its own inside (boot.host.messages) talks with them: JSON both ways, and bytes to the page.
   const heard=new Set<(value:unknown,data:ArrayBuffer|null)=>void>(),early:[unknown,ArrayBuffer|null][]=[];
   if(boot?.host?.messages){

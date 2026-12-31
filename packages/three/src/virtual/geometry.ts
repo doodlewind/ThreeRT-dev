@@ -47,6 +47,8 @@ export class VirtualGeometry extends THREE.BufferGeometry {
     this.setAttribute("normal", new THREE.BufferAttribute(proxy.normal, 3));
     if (proxy.color) this.setAttribute("color", new THREE.BufferAttribute(proxy.color, 3));
     if (proxy.uv) this.setAttribute("uv", new THREE.BufferAttribute(proxy.uv, 2));
+    if (proxy.surf) this.setAttribute("surf", new THREE.BufferAttribute(proxy.surf, 4, true));
+    if (proxy.paint) this.setAttribute("paint", new THREE.BufferAttribute(proxy.paint, 4, true));
     const count = proxy.position.length / 3;
     this.setIndex(new THREE.BufferAttribute(count < 65536 ? Uint16Array.from(proxy.index) : proxy.index, 1));
     this.boundingSphere = new THREE.Sphere(new THREE.Vector3(...record.center), record.radius);

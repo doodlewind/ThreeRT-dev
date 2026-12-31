@@ -178,6 +178,9 @@ final class Resources {
     }
     /// `threert dev`: the server that has the files of a game's own app (iphone/Game), in place of those it carries.
     static var server: URL?
+    /// Local test fixtures of an installed package. The hook is opt-in and
+    /// independent from the single-game dev server (which carries the shell).
+    static var fixturePort: Int?
     /// The app is one game. Nobody but the app itself answers for the game's files.
     static var ownGame: Bool { server != nil || !Blobs.carried.isEmpty }
 
@@ -253,6 +256,12 @@ final class Resources {
                 answer(["type": "net", "id": id, "url": text, "status": 200, "mime": mime], method == "HEAD" ? Data() : data)
             }
             return
+        }
+        if case .package = scope, let port = Resources.fixturePort, url.host?.hasSuffix(".invalid") == true,
+           var at = URLComponents(url: url, resolvingAgainstBaseURL: true) {
+            (at.scheme, at.host, at.port) = ("http", "127.0.0.1", port)
+            guard let local = at.url else { return answer(["type": "net", "id": id, "error": "Invalid fixture address"], nil) }
+            return load(URLRequest(url: local, cachePolicy: .reloadIgnoringLocalCacheData), from: local)
         }
         // As a web server answers for a file it does not have.
         if !Blobs.carried.isEmpty { return answer(["type": "net", "id": id, "url": text, "status": 404, "mime": "text/plain"], Data()) }
