@@ -274,3 +274,117 @@ test("checkpoints reclaim source bytes in bounded batches and can be explicitly 
   assert.equal(good.prepared,64);
   assert.equal(other.disk.size,64);
 });
+
+test("pipeline prepares verified inputs while a slow download is still in flight", async () => {
+  const { store, group, fetch, options, disk } = fixture();
+  const names = Array.from({ length: 71 }, (_, n) => n + "x".repeat(1 + ((n * 17) % 45)));
+  const item = group("stream", names);
+  const largest = Math.max(...item.sources.slice(0, 32).map(r => r.bytes));
+  const pause = () => new Promise(r => setTimeout(r, 1));
+  let unblock!: () => void;
+  const slow = new Promise<void>(r => { unblock = r; });
+  let baking = 0, fetching = 0, peakBaking = 0, peakFetching = 0, overlapped = false, ready = 0;
+  let last = 0, verified = 0, transformed = 0;
+  const sourceBytes = item.sources.reduce((n, s) => n + s.bytes, 0);
+  const result = await installGroup(store, item, {
+    pipeline: true, downloads: 3, compilers: 2,
+    async fetch(s) {
+      peakFetching = Math.max(peakFetching, ++fetching);
+      if (s.bytes === largest) await slow;
+      await pause();
+      fetching--;
+      return fetch(s);
+    },
+    async bake(input) {
+      assert.ok(disk.has(hash(input)), "the input must already be verified and durable");
+      if (fetching) overlapped = true;
+      peakBaking = Math.max(peakBaking, ++baking);
+      unblock();
+      await pause();
+      baking--;
+      return options.bake!(input);
+    },
+    report(p) {
+      assert.ok(p.fraction >= last && p.fraction <= 1);
+      last = p.fraction;
+      if (p.ready) ready++;
+      if (p.transfer) {
+        assert.equal(p.transfer.total, sourceBytes);
+        assert.ok(p.transfer.received >= verified);
+        assert.ok(p.completed >= transformed);
+        verified = p.transfer.received;
+        transformed = p.completed;
+      }
+    }
+  });
+  assert.deepEqual([overlapped, peakBaking, peakFetching, ready, last], [true, 2, 3, 1, 1]);
+  assert.deepEqual([result.received, verified, transformed], [sourceBytes, sourceBytes, names.length]);
+  assert.deepEqual(result.installed.outputs, names.map(n => hash(new Uint8Array([1, ...bytes(n)]))));
+  assert.equal(disk.size, names.length);
+});
+
+test("pipeline never transforms damaged traffic and checkpoints only complete outputs", async () => {
+  const { store, group, fetch, options, requests } = fixture();
+  const old = await installGroup(store, group("a", ["first"]), options);
+  const item = group("a", ["first", "second", "third", "fourth", "bad"], 2);
+  const empty = bytes("xxx");
+  const pipeline = { ...options, pipeline: true, downloads: 1, compilers: 1 };
+  await assert.rejects(installGroup(store, item, {
+    ...pipeline,
+    async fetch(s) { return s.sha256 === hash(bytes("bad")) ? empty : fetch(s); },
+    async bake(input) {
+      assert.notEqual(hash(input), hash(empty));
+      return options.bake!(input);
+    }
+  }), /Digest mismatch/);
+  const resumed = await library(store);
+  assert.deepEqual(resumed.groups, [old.installed]);
+  assert.ok(resumed.pending[0].pairs.length > 0);
+  requests.length = 0;
+  const result = await installGroup(store, item, pipeline);
+  assert.equal(result.received, 3);
+  assert.deepEqual(requests, [hash(bytes("bad"))]);
+  assert.equal(result.reused, 1 + resumed.pending[0].pairs.length);
+  assert.equal((await library(store)).pending.length, 0);
+});
+
+test("cancel a pipelined update without queuing the rest or dropping a previous installation", async () => {
+  const { group, options, store, requests, disk } = fixture();
+  const first = await installGroup(store, group("a", ["original"]), options);
+  const names = Array.from({ length: 87 }, (_, n) => "asset-" + n);
+  const item = group("a", names, 2);
+  const controller = new AbortController();
+  const pipeline = { ...options, pipeline: true, downloads: 4, compilers: 3 };
+  requests.length = 0;
+  await assert.rejects(installGroup(store, item, {
+    ...pipeline, signal: controller.signal,
+    report(p) { if (p.transfer && p.completed === 35) controller.abort(); }
+  }), /abort/i);
+  const saved = await library(store), count = saved.pending[0].pairs.length, n = requests.length;
+  assert.deepEqual(saved.groups, [first.installed]);
+  assert.ok(count >= 35 && count <= 38);
+  assert.ok(n >= count && n < 45);
+  const result = await installGroup(store, item, pipeline);
+  assert.equal(result.reused, count);
+  assert.equal(result.prepared + result.reused, names.length);
+  assert.ok(requests.length <= n + names.length - count);
+  assert.equal(disk.size, names.length);
+});
+
+test("pipelining neither changes raw downloads nor shares a caller's mutable buffer with a compiler", async () => {
+  const { group, store, fetch, server } = fixture();
+  const raw = await installGroup(store, group("raw", ["one"]), { pipeline: true, fetch });
+  assert.equal(raw.prepared, 0);
+  assert.equal(raw.installed.outputs[0], hash(bytes("one")));
+  const copy = group("transformed", ["two"], 1, "new-codec");
+  const id = copy.sources[0].sha256;
+  const { installed } = await installGroup(store, copy, {
+    pipeline: true, fetch,
+    async bake(input) {
+      server.get(id)!.fill(7);
+      assert.equal(hash(input), id);
+      return input;
+    }
+  });
+  assert.equal(installed.outputs[0], id);
+});

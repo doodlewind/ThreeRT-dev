@@ -31,6 +31,8 @@ export type InstallOptions = {
   /** Bounded parallelism for independent reads and for a trusted compiler pool. */
   downloads?: number;
   compilers?: number;
+  /** Start each local transform as soon as its source is verified and durable. */
+  pipeline?: boolean;
   signal?: AbortSignal;
   report?: Reporter;
 };
@@ -139,17 +141,52 @@ export function removeGroup(store: ContentStore, id?: string) {
   });
 }
 
+/** Independent stages can share a bounded window. A failure stops waiting
+ * callers. All in-flight work settles before a checkpoint takes inventory. */
+function stage(width: number) {
+  const waiting: (() => void)[] = [];
+  let busy = 0, failure: { reason: unknown } | undefined;
+  return async function run<V>(f: () => Promise<V>): Promise<V> {
+    if (busy < width) busy++;
+    else await new Promise<void>(resume => waiting.push(resume));
+    try {
+      if (failure) throw failure.reason;
+      return await f();
+    } catch (e) {
+      failure ??= { reason: e };
+      throw e;
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else busy--;
+    }
+  };
+}
+
 /** Check a revision, resume its downloads from disk, prepare the blocks and
  * activate once. Partial results cannot replace a playable version. */
 export function installGroup<T>(store: ContentStore, group: ContentGroup<T>, options: InstallOptions) {
   return changing(store, async () => {
     const { fetch, bake, signal } = options;
+    const pipeline = !!(options.pipeline && bake);
+    const network = options.downloads ?? 1, workers = options.compilers ?? 1;
+    let received = 0, prepared = 0, total = 0, inputBytes = 0, preparedBytes = 0;
+    const prepare: number[] = [];
+    const work = pipeline
+      ? [{ name: "Downloading and preparing", weight: 94 }]
+      : [{ name: "Downloading content", weight: 47 }, { name: "Preparing local data", weight: 47 }];
     const job = new Preparation([
-      { name: "Checking installed content", weight: 4 }, { name: "Downloading content", weight: 47 },
-      { name: "Preparing local data", weight: 47 }, { name: "Saving content", weight: 2 }
-    ], options.report ?? (() => {}));
+      { name: "Checking installed content", weight: 4 }, ...work, { name: "Saving content", weight: 2 }
+    ], p => {
+      // The bar and ETA count actual verified and transformed source bytes.
+      // Expose both counters separately so the UI never calls bake work traffic.
+      options.report?.(pipeline && p.index === 1
+        ? { ...p, stage: total ? p.stage : "Preparing local data", completed: prepared,
+            total: prepare.length, unit: "blocks", transfer: { received, total } }
+        : p);
+    });
     const checkAbort = () => signal?.throwIfAborted();
-    for (const n of [options.downloads ?? 1, options.compilers ?? 1]) {
+    for (const n of [network, workers]) {
       if (!Number.isInteger(n) || n < 1 || n > 4) throw new RangeError("Invalid installation concurrency");
     }
     async function tasks<V>(items: V[], width: number, f: (item: V, slot: number) => Promise<void>) {
@@ -177,8 +214,8 @@ export function installGroup<T>(store: ContentStore, group: ContentGroup<T>, opt
     for (const g of groups) if (g.recipe === group.recipe) {
       g.sources.forEach((s, i) => { if (!cache.has(s.sha256)) cache.set(s.sha256, g.outputs[i]); });
     }
-    const outputs: string[] = [], prepare: number[] = [], download: Source[] = [];
-    let reused = 0, received = 0;
+    const outputs: string[] = [], download: Source[] = [];
+    let reused = 0;
     const hits = group.sources.map(s => cache.get(s.sha256));
     async function verify(keys: (string | undefined)[]) {
       const pending = [...new Set(keys.filter((key): key is string => !!key && !!status.objects[key]))];
@@ -210,37 +247,62 @@ export function installGroup<T>(store: ContentStore, group: ContentGroup<T>, opt
       job.report(start + part.length, group.sources.length, "blocks");
     }
     checkAbort();
-    const total = download.reduce((v, s) => v + s.bytes, 0);
+    total = download.reduce((v, s) => v + s.bytes, 0);
     const replaced = download.reduce((v, s) => v + (status.objects[s.sha256] ?? 0), 0);
     const count = Object.keys(status.objects).length + download.filter(s => !(s.sha256 in status.objects)).length;
     if (count > status.maxBlocks || total + status.bytes - replaced > status.limit) throw new Error("Not enough space to stage content");
-    job.next();
-    await tasks(download, options.downloads ?? 1, async s => {
+    const neededDownloads = new Set(download.map(s => s.sha256));
+    const receive = stage(network), compile = stage(workers);
+    inputBytes = prepare.reduce((n, i) => n + group.sources[i].bytes, 0);
+    const progress = () => job.report(received + preparedBytes, total + inputBytes, "bytes");
+    const get = async (s: Source) => {
       checkAbort();
-      const bytes = await fetch(s, signal);
+      const fetched = await fetch(s, signal);
       checkAbort();
-      if (bytes.byteLength !== s.bytes) throw new Error("Incomplete content block");
+      if (fetched.byteLength !== s.bytes) throw new Error("Incomplete content block");
+      // The caller can reuse its buffer. Only pass a private, verified copy to the compiler.
+      const bytes = pipeline ? new Uint8Array(fetched) : fetched;
       await store.put(bytes, s.sha256);
       received += s.bytes;
-      job.report(received, total, "bytes");
-    });
+      if (pipeline) progress();
+      else job.report(received, total, "bytes");
+      return bytes;
+    };
     job.next();
-    let prepared = 0;
+    if (!pipeline) {
+      await tasks(download, network, async s => { await get(s); });
+      job.next();
+    }
     for (let first = 0; first < prepare.length; first += 32) {
       const batch = prepare.slice(first, first + 32);
       const done: Checkpoint["pairs"] = [];
       let complete = false;
       try {
-        await tasks(batch, options.compilers ?? 1, async i => {
-          const key = group.sources[i].sha256;
-          const input = await store.read(key);
+        // Start larger items first within this checkpoint. Positions in the
+        // final output always follow the declaration, independent of timing.
+        if (pipeline) batch.sort((a, b) => group.sources[b].bytes - group.sources[a].bytes);
+        const transform = async (i: number, bytes?: Uint8Array) => {
+          checkAbort();
+          const s = group.sources[i], key = s.sha256;
+          const input = bytes ?? await store.read(key);
           if (!input) throw new Error("Missing downloaded block");
-          const output = await bake!(new Uint8Array(input), signal);
+          checkAbort();
+          const output = await bake!(input instanceof Uint8Array ? input : new Uint8Array(input), signal);
           checkAbort();
           outputs[i] = await store.put(output);
           done.push([key, outputs[i]]);
-          job.report(++prepared, prepare.length, "blocks");
+          prepared++;
+          if (pipeline) { preparedBytes += s.bytes; progress(); }
+          else job.report(prepared, prepare.length, "blocks");
           await job.yield();
+        };
+        // Each lane owns at most one store operation. Leave excess work on
+        // disk and never queue an entire collection in memory.
+        await tasks(batch, pipeline ? Math.min(6, workers + network) : workers, async i => {
+          if (!pipeline) return transform(i);
+          const source = group.sources[i];
+          const bytes = neededDownloads.has(source.sha256) ? await receive(() => get(source)) : undefined;
+          await compile(() => transform(i, bytes));
         });
         checkAbort();
         complete = first + batch.length === prepare.length;

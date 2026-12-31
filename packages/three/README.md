@@ -296,10 +296,22 @@ const result = await installGroup(store, {
     return new Uint8Array(await reply.arrayBuffer());
   },
   bake: (bytes, signal) => pool.prepare(bytes, signal),
-  signal, downloads: 3, compilers: 2, report: progressRange(onProgress, 0, 0.8)
+  signal, downloads: 3, compilers: 2, pipeline: true, report: progressRange(onProgress, 0, 0.8)
 });
 await showInstalledGroup(result.installed, progressRange(onProgress, 0.8, 1));
 ```
+
+With `pipeline: true`, a pure local transform can start on the first verified block while
+other downloads continue. A bounded window holds at most six active tasks, with separate
+limits on network and compiler concurrency. Each group of up to 32 blocks settles before
+a checkpoint. The result always follows the declared source order. A block is kept on
+disk until its output is saved. The previous installation stays readable until activation.
+
+During this combined phase `completed` and `total` count blocks being prepared. The optional
+`transfer` field reports `received` and `total` in verified network bytes, excluding cached data.
+The bar uses the sum of verified download bytes and processed source bytes as a work estimate.
+The remaining time estimate covers the current stage. Omit `pipeline` to
+finish all downloads before starting the worker pool.
 
 The fetch callback returns exactly one block. `bake` is an optional deterministic transform supplied
 by the application. Keep expensive work in a worker. Each concurrency option is 1–4. The installer

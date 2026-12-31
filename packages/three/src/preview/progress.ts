@@ -3,6 +3,8 @@
 export type Work = { name: string; weight: number };
 export type Progress = {
   stage: string; index: number; stages: number; completed: number; total: number;
+  /** Verified network payload so far when this phase overlaps local work. */
+  transfer?: { received: number; total: number };
   unit: string; fraction: number; elapsed: number; remaining?: number; ready: boolean;
 };
 export type Reporter = (step: Progress) => void;
