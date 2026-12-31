@@ -500,6 +500,10 @@ pub fn install(c: Ctx, native: Value) {
         ("worldDiscardBindings", world_discard_bindings),
         #[cfg(feature = "ray-query")]
         ("worldBindSlots", world_bind_slots),
+        #[cfg(feature = "ray-query")]
+        ("worldRebindSlots", world_rebind_slots),
+        #[cfg(feature = "ray-query")]
+        ("worldWritten", world_written),
         ("worldUpsertMesh", world_upsert_mesh),
         ("worldRemoveMesh", world_remove_mesh),
         ("worldUpsertMaterial", world_upsert_material),
@@ -2627,6 +2631,29 @@ fn world_bind_slots(c: Ctx, a: &[Value]) -> NativeResult {
             ray.bind_world_slots(id, slots)
         });
     Ok(c.bool(bound))
+}
+
+/// worldRebindSlots(scene, id, pairs of a copy and its slot, how many pairs) -> bound
+#[cfg(feature = "ray-query")]
+fn world_rebind_slots(c: Ctx, a: &[Value]) -> NativeResult {
+    let id = crate::world::PrimitiveId(u(c, a, 1));
+    let count = 2 * u(c, a, 3) as usize;
+    let words = ids(c, arg(a, 2), count);
+    let changed: Vec<_> = words.as_chunks::<2>().0.iter().map(|&[copy, slot]| (copy, slot)).collect();
+    let bound = words.len() == count
+        && with(|st| match st.slab.get_mut(u(c, a, 0)) {
+            Some(Res::RayScene(ray)) => ray.rebind_world_slots(id, &changed),
+            _ => false,
+        });
+    Ok(c.bool(bound))
+}
+
+/// worldWritten(scene, id, pairs of the first copy and the one after the last, how many pairs)
+#[cfg(feature = "ray-query")]
+fn world_written(c: Ctx, a: &[Value]) -> NativeResult {
+    let words = ids(c, arg(a, 2), 2 * u(c, a, 3) as usize);
+    with_world(u(c, a, 0), (), |world| world.written(crate::world::PrimitiveId(u(c, a, 1)), words.as_chunks::<2>().0));
+    Ok(args::undef(c))
 }
 
 /// worldUpsertMesh(id, posBuf, posRev, verts, idxBuf, idxRev, idxCount, idxWidth[, scene]) -> MeshId

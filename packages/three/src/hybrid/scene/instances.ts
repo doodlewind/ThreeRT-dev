@@ -1,5 +1,6 @@
 import * as THREE from "three/webgpu";
 import type { NativeWorld } from "../../three-compat.ts";
+import { type Range, type Sent, Written } from "./attributes.ts";
 import type { GeometryContent } from "./geometry-content.ts";
 
 // Must stay in sync with `webgpu/src/world.rs`.
@@ -33,7 +34,8 @@ type NativeHandle = {
   layers: number;
   seen: number;
   committed: boolean;
-  pendingSlots?: Int32Array;
+  /** Slots that the host has to hear of once the ray scene is built: of all copies, or of those in `changed`. */
+  pending?: { slots: Int32Array; changed?: number[] };
 };
 
 function releaseNative(handles: Set<NativeHandle>, h: NativeHandle) {
@@ -62,9 +64,8 @@ export const CHANGED = -2;
 const none = new Int32Array(0);
 let lastPose = 0;
 
-/** What the camera has of the matrices of a mesh. "always": three.js sends them for every draw, so it has whatever is written
- * to them. Those of any other mesh it sends once, and then when their version says so. */
-export type Sent = "always" | "not yet" | "by version";
+/** Whoever does not know how three.js sends the values of copies. */
+const always = (): Sent => "always";
 
 /** What is known of a mesh: where it is, and the instances that rays meet. A pass has one for each mesh, and only this one
  * compares the mesh with what it was in the last frame. Whoever makes something of a mesh keeps the numbers that it has
@@ -90,10 +91,9 @@ export class MeshRecord {
   private colorView?: Uint32Array;
   /** The place that the slots stand for. */
   private at = 0;
-  /** The versions of the matrices and of the colors in the last frame, and what three.js had of the matrices. */
-  private revision = -1;
-  private tints = -1;
-  private sent?: Sent;
+  /** What was written since the last frame. The camera has no more than that, and so do the rays. */
+  private readonly placed = new Written();
+  private readonly tinted = new Written();
   /** Nothing has changed since the last frame. Only known of copies that no ray meets. */
   steady = false;
   private present?: number[];
@@ -162,78 +162,36 @@ export class MeshRecord {
 
   setSlot(index: number, value: number) {
     const prev = this.slots[index];
-    if (value !== prev) this.native!.pendingSlots = this.slots;
+    if (value !== prev) {
+      const { changed } = this.native!.pending ??= { slots: this.slots, changed: [] };
+      changed?.push(index);
+    }
     if (prev === -1 && value !== -1) this.singularCount--;
     else if (prev !== -1 && value === -1) this.singularCount++;
     this.slots[index] = value;
   }
 
-  // A raster upload can consume updateRanges before us. Compare exact words,
-  // including unannounced writes, without materializing Matrix4s or hashing.
-  private diff(a: THREE.InstancedBufferAttribute, previous: Uint32Array, count: number, reuse: boolean, color: boolean) {
-    const width = a.itemSize;
-    const len = count * width;
-    const src = a.array;
+  /** Compares the words of a value of the copies with those of the last frame, in these ranges or all of them. */
+  private diff(a: THREE.InstancedBufferAttribute, previous: Uint32Array, ranges: readonly Range[] | undefined, reuse: boolean, color: boolean) {
+    const { itemSize: width, array: src } = a, { count, slots } = this, length = count * width;
     let now = color ? this.colorView : this.localView;
-    if (!now || now.buffer !== src.buffer || now.byteOffset !== src.byteOffset || now.length !== len) {
-      now = new Uint32Array(src.buffer, src.byteOffset, len);
+    if (!now || now.buffer !== src.buffer || now.byteOffset !== src.byteOffset || now.length !== length) {
+      now = new Uint32Array(src.buffer, src.byteOffset, length);
       if (color) this.colorView = now;
       else this.localView = now;
     }
     if (!reuse) { previous.set(now); return; }
-    const slots = this.slots;
-    if (width === 16) {
-      for (let i = 0; i < len; i++) {
-        const v = now[i];
-        if (previous[i] !== v) {
-          previous[i] = v;
-          slots[i >>> 4] = CHANGED;
-        }
-      }
-    } else {
-      for (let inst = 0, off = 0; inst < count; inst++, off += width) {
-        let dirty = false;
-        for (let k = 0; k < width; k++) {
-          const v = now[off + k];
-          if (previous[off + k] !== v) {
-            previous[off + k] = v;
-            dirty = true;
-          }
-        }
-        if (dirty) slots[inst] = CHANGED;
-      }
-    }
-  }
-
-  /** Whether the camera has the matrices of the last frame, without a look at them. Then so do the rays. */
-  private unwritten({ version }: THREE.InstancedBufferAttribute, sent: Sent) {
-    const same = sent !== "always" && sent === this.sent && version === this.revision;
-    this.sent = sent;
-    this.revision = version;
-    return same;
-  }
-
-  // Copies that only the camera sees. A pool of a hundred thousand places
-  // costs nothing while none of them changes, and else what was announced.
-  private follow(a: THREE.InstancedBufferAttribute, count: number, sent: Sent) {
-    const known = this.revision;
-    if (this.unwritten(a, sent)) { this.steady = true; return; }
-    this.present = undefined;
-    // Ranges tell of one write. Were there more, some may have been consumed.
-    if (sent === "always" || a.version !== known + 1 || !a.updateRanges.length) { this.diff(a, this.local!, count, true, false); return; }
-    const src = a.array, previous = this.local!, { slots } = this;
-    let now = this.localView;
-    if (!now || now.buffer !== src.buffer || now.byteOffset !== src.byteOffset || now.length !== count * 16)
-      now = this.localView = new Uint32Array(src.buffer, src.byteOffset, count * 16);
-    for (const range of a.updateRanges) {
-      const end = Math.min(count * 16, range.start + range.count);
+    for (const range of ranges ?? [{ start: 0, count: length }]) {
+      const end = Math.min(length, range.start + range.count);
       for (let i = range.start; i < end; i++) {
-        if (previous[i] === now[i]) continue;
-        previous[i] = now[i];
-        slots[i >>> 4] = CHANGED;
+        const v = now[i];
+        if (previous[i] === v) continue;
+        previous[i] = v;
+        slots[Math.floor(i / width)] = CHANGED;
       }
     }
   }
+
   /** Where copies stand, as pairs of the first and the one after the last. Of a steady batch. */
   runs(): readonly number[] {
     if (this.present) return this.present;
@@ -268,7 +226,7 @@ export class MeshRecord {
 
   begin(continuous: boolean, { revision: content }: GeometryContent, positions: GPUBuffer | null,
       indices: GPUBuffer | null, mask: number, history?: object, sections?: Uint32Array,
-      groups?: ReadonlyMap<THREE.Material,object>, chunked = false, sent: Sent = "always") {
+      groups?: ReadonlyMap<THREE.Material,object>, chunked = false, sent: (a: THREE.InstancedBufferAttribute) => Sent = always) {
     const { mesh } = this;
     const instances = mesh instanceof THREE.InstancedMesh ? mesh : undefined;
     const material = mesh.material;
@@ -292,20 +250,19 @@ export class MeshRecord {
     // A pool can grow or shrink without touching the surviving prefix. Tail
     // slots may have been freed and assigned to a different mesh in between.
     const same = reuse && this.count === mesh.count;
-    this.steady = false;
     this.slots.fill(CHANGED, reuse ? this.count : 0, mesh.count);
     this.count = mesh.count;
     this.singularCount = 0;
-    if (same && !instances.instanceColor) this.follow(instances.instanceMatrix, mesh.count, sent);
-    else {
-      this.unwritten(instances.instanceMatrix, sent);
-      this.present = undefined;
-      this.diff(instances.instanceMatrix, this.local!, mesh.count, reuse, false);
-    }
-    if (instances.instanceColor) {
-      this.colors ??= new Uint32Array(this.slots.length * 3);
-      this.diff(instances.instanceColor, this.colors, mesh.count, reuse, true);
-    } else this.colors = this.colorView = undefined;
+    const { instanceMatrix: matrices, instanceColor: colors } = instances;
+    let poses = this.placed.look(matrices, sent(matrices)), tints = colors ? this.tinted.look(colors, sent(colors)) : [];
+    if (!same) poses = tints = undefined;
+    // A pool of a hundred thousand places costs nothing while nobody writes to it.
+    this.steady = poses?.length === 0 && tints?.length === 0;
+    if (this.steady) return;
+    this.present = undefined;
+    this.diff(matrices, this.local!, poses, reuse, false);
+    if (colors) this.diff(colors, this.colors ??= new Uint32Array(this.slots.length * 3), tints, reuse, true);
+    else this.colors = this.colorView = undefined;
   }
 
   syncNative(
@@ -326,7 +283,7 @@ export class MeshRecord {
     groups?: ReadonlyMap<THREE.Material, object>,
     reshaped = false,
     poses = false,
-    sent: Sent = "always"
+    sent: (a: THREE.InstancedBufferAttribute) => Sent = always
   ): Pick<NativeSyncResult, "dirty" | "placed"> | undefined {
     const mesh = this.mesh as THREE.InstancedMesh, { material } = mesh;
     const version = Array.isArray(material) ? undefined : material.version;
@@ -382,12 +339,12 @@ export class MeshRecord {
     for (let k = 0; k < 16; k++) worldMatF64[k] = elems[k];
 
     // The ray scene still has all of the copies that were there in the last frame.
-    const kept = continuous && met && h.committed && !h.pendingSlots && !reshaped && world.holds(h.primId, this.slots);
+    const kept = continuous && met && h.committed && !h.pending && !reshaped && world.holds(h.primId, this.slots);
     const before = this.count, places = kept && world.places;
     const direct = kept && !places && reuse && mesh.count === before;
     // No slot transfer on ordinary movement, stops or tint changes. Keep
     // the array local until the matching build actually succeeds.
-    if (!(places || direct) || mesh.count !== before) h.pendingSlots = this.slots;
+    if (!(places || direct) || mesh.count !== before) h.pending = { slots: this.slots };
     if (!reuse && !places) {
       this.slots.fill(CHANGED, 0, mesh.count);
       this.singularCount = 0;
@@ -404,10 +361,16 @@ export class MeshRecord {
     if (!reuse) syncFlags |= SYNC_FORCE_ALL;
     if (!poseContinuous) syncFlags |= SYNC_RESET_HISTORY;
     if (worldSame) syncFlags |= SYNC_WORLD_UNCHANGED;
-    const matrices = mesh.instanceMatrix, colAttr = mesh.instanceColor, tints = colAttr?.version ?? -1;
+    const matrices = mesh.instanceMatrix, colAttr = mesh.instanceColor;
     if (colAttr) syncFlags |= SYNC_HAS_COLORS;
-    if (this.unwritten(matrices, sent) && this.tints === tints && colAttr?.usage !== THREE.DynamicDrawUsage) syncFlags |= SYNC_UNWRITTEN;
-    this.tints = tints;
+    const moved = this.placed.look(matrices, sent(matrices)), tinted = colAttr ? this.tinted.look(colAttr, sent(colAttr)) : [];
+    if (moved && tinted) {
+      syncFlags |= SYNC_UNWRITTEN;
+      const copies: number[] = [];
+      for (const [ranges, width] of [[moved, 16], [tinted, 3]] as const) for (const { start, count } of ranges)
+        copies.push(Math.floor(start / width), Math.min(mesh.count, Math.ceil((start + count) / width)));
+      if (copies.length) world.written(h.primId, copies);
+    }
     this.rayHighest = undefined;
     // Copies that only move go to the native scene without their geometry.
     if (places) syncFlags |= poses ? SYNC_PLACE | SYNC_POSES : SYNC_PLACE;
@@ -504,7 +467,7 @@ export class InstanceTracker {
    * mesh that is `chunked`: the rays meet its triangles in a chunk. */
   begin(record: MeshRecord, frame: number, content: GeometryContent, positions: GPUBuffer | null,
       indices: GPUBuffer | null, mask: number, history?: object, sections?: Uint32Array,
-      groups?: ReadonlyMap<THREE.Material,object>, chunked = false, sent?: Sent) {
+      groups?: ReadonlyMap<THREE.Material,object>, chunked = false, sent?: (a: THREE.InstancedBufferAttribute) => Sent) {
     const { mesh } = record, instances = mesh instanceof THREE.InstancedMesh ? mesh : undefined;
     // What goes on moving comes anew in every frame, whatever else has become of it.
     if (record.moving && !instances) return;
@@ -531,7 +494,7 @@ export class InstanceTracker {
     groups?: ReadonlyMap<THREE.Material, object>,
     reshaped = false,
     poses = false,
-    sent?: Sent
+    sent?: (a: THREE.InstancedBufferAttribute) => Sent
   ): NativeSyncResult | undefined {
     const mesh = batch.mesh as THREE.InstancedMesh;
     if (!comparable(mesh) || mesh.morphTexture || content.dynamic) return;
@@ -578,10 +541,11 @@ export class InstanceTracker {
         releaseNative(this.nativeHandles, h);
         continue;
       }
-      if (h.pendingSlots && this.committed === frame) {
+      if (h.pending && this.committed === frame) {
+        const { slots, changed } = h.pending;
         let bound = false;
         try {
-          bound = h.world.bindSlots(h.primId, h.pendingSlots, h.count);
+          bound = !!changed && h.world.rebindSlots(h.primId, slots, changed) || h.world.bindSlots(h.primId, slots, h.count);
         } finally {
           if (!bound) {
             // The TLAS is live. Discard the entire delta before releasing
@@ -594,7 +558,7 @@ export class InstanceTracker {
         }
         if (!bound) continue;
       }
-      h.pendingSlots = undefined;
+      h.pending = undefined;
       h.committed = true;
     }
     return this.committed === frame;
@@ -608,7 +572,7 @@ export class InstanceTracker {
   abort() {
     this.invalidate();
     for (const h of this.nativeHandles) {
-      h.pendingSlots = undefined;
+      h.pending = undefined;
       if (!h.committed) releaseNative(this.nativeHandles, h);
     }
   }

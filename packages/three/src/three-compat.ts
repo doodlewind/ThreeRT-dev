@@ -54,6 +54,11 @@ export interface NativeWorld {
   commitFrame(): void;
   /** Physical instance-buffer offsets can move independently of ray slots. */
   bindSlots(id: number, slots: Int32Array, count: number): boolean;
+  /** The same when only these copies of a bound batch have come or gone. False: all have to be bound. */
+  rebindSlots(id: number, slots: Int32Array, copies: readonly number[]): boolean;
+  /** Before `syncInstanced` with `SYNC_UNWRITTEN`: copies that someone has written to after all, as pairs of the first and
+   * the one after the last. */
+  written(id: number, copies: readonly number[]): void;
   /** Whether the committed slots are still those of the batch alone. */
   holds(id: number, slots: Int32Array): boolean;
   /** Visit the committed slots as one group. Undefined requests individual submission. */

@@ -6,7 +6,7 @@ import * as T from "three/webgpu";
 import type { Handle, RenderGraph } from "../../graph/graph.ts";
 import { Shader, type Kernel } from "../../graph/shader.ts";
 import { array, struct, u32, vec4f, vec4u, type View } from "../../graph/struct.ts";
-import { stored } from "../../scene/attributes.ts";
+import { stored, Written } from "../../scene/attributes.ts";
 import { BUCKET, GROUP, keptWGSL } from "../../shared/kept.ts";
 import { callsBack } from "../../scene/callbacks.ts";
 import type { Chosen, Pass, Range, RenderObject, Values } from "./calls.ts";
@@ -93,7 +93,7 @@ fn write(@builtin(local_invocation_index) local: u32, @builtin(workgroup_id) id:
 `);
 
 type Backend = { get(resource: object): { buffer?: GPUBuffer } };
-type Attributes = { has(attribute: object): boolean; update(attribute: object, type: number): void };
+type Attributes = { has(attribute: object): boolean; get(attribute: object): { version?: number }; update(attribute: object, type: number): void };
 const VERTEX = 1;
 
 /** One value of every copy. */
@@ -104,7 +104,7 @@ type Column = {
   /** The last frame that drew with it, and the last that has it packed. */
   drawn: number; packed: number;
   /** What was copied last. */
-  buffer?: GPUBuffer; version: number;
+  buffer?: GPUBuffer; version: number; readonly written: Written;
 };
 type Entry = {
   columns: Column[];
@@ -266,7 +266,7 @@ export class CopiesInView {
       if (!ofCopies(data)) continue;
       let column = e.columns.find(c => c.values === data);
       if (!column) {
-        e.columns.push(column = { values: data, words: wordsOf(data), at: 0, drawn: 0, packed: 0, version: -1 });
+        e.columns.push(column = { values: data, words: wordsOf(data), at: 0, drawn: 0, packed: 0, version: -1, written: new Written() });
         this.crowded = true;
       }
       column.drawn = frame;
@@ -281,11 +281,21 @@ export class CopiesInView {
     for (const c of e.columns) {
       const { values } = c;
       if (!attributes.has(values)) continue;
+      const always = values.usage === T.DynamicDrawUsage || values.isStorageInstancedBufferAttribute;
+      const ranges = c.written.look(values, always ? "always" : attributes.get(values).version);
+      let first = 0, end = Infinity;
+      // One stretch around all that was written. Values smaller than a word have other places on the GPU.
+      if (ranges?.length && values.array.BYTES_PER_ELEMENT === 4) {
+        first = 4 * ranges.reduce((least, r) => Math.min(least, r.start), Infinity);
+        end = 4 * ranges.reduce((most, r) => Math.max(most, r.start + r.count), 0);
+      }
       // Three.js sends what is new when it draws, which is too late here.
       attributes.update(values, VERTEX);
       const buffer = this.backend.get(values).buffer!;
-      if (c.buffer !== buffer || c.version !== values.version || values.usage === T.DynamicDrawUsage || values.isStorageInstancedBufferAttribute) {
-        graph.addBufferCopy(graph.import("values of copies", buffer), 0, packed, Math.min(buffer.size, 4 * c.words * e.room), 4 * c.at);
+      if (c.buffer !== buffer || c.version !== values.version || always) {
+        if (c.buffer !== buffer) [first, end] = [0, Infinity];
+        end = Math.min(end, buffer.size, 4 * c.words * e.room);
+        if (end > first) graph.addBufferCopy(graph.import("values of copies", buffer), first, packed, end - first, 4 * c.at + first);
         c.buffer = buffer;
         c.version = values.version;
       }

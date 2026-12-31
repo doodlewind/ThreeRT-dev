@@ -370,18 +370,37 @@ test("copies come to a retained batch and go from it, while the others are visit
     return built(1);
   });
   assert.deepEqual(sent, [[came, 3], [0x8000_0000 + 1, 0]]);
-  // Bound again, it has the slots of those that are there.
-  assert.equal(u.holds(8, slots), false);
+  // It has not got the one that came before it is told.
+  assert.ok(u.holds(8, slots));
   slots.set([-1, slots[2], came], 1);
-  assert.ok(u.bindBatch(8, slots, 4));
-  u.begin();
-  assert.equal(u.retainBatch(8, slots, false), 3);
-  assert.equal(u.build(() => assert.fail("nothing has changed")), -1);
+  assert.equal(u.rebindBatch(9, slots, [3]), false);
+  assert.ok(u.rebindBatch(8, slots, [1, 3]) && u.rebindBatch(8, slots, [3]));
+  const rests = () => {
+    u.begin();
+    assert.equal(u.retainBatch(8, slots, false), 3);
+    assert.equal(u.build(() => assert.fail("nothing has changed")), -1);
+  };
+  rests();
   // The one that went can come back, in the slot that it left.
   u.begin();
   u.retainBatch(8, slots, false);
   assert.equal(add(2), 1);
   assert.equal(u.build(() => built(0)), 0);
+  assert.ok(u.bindBatch(7, new Int32Array([1]), 1));
+  // That is another batch's now.
+  slots[1] = 1;
+  assert.equal(u.rebindBatch(8, slots, [1]), false);
+  slots[1] = -1;
+  u.begin();
+  u.retainBatch(8, slots, false);
+  u.leave(3);
+  // Something else has gone in the same frame.
+  assert.equal(u.build((words, count) => {
+    assert.deepEqual([count, words[0], words[RAY_STRIDE]], [2 * RAY_STRIDE, 0x8000_0000 + 1, 0x8000_0000 + 3]);
+    return built(0);
+  }), 0);
+  slots[3] = -1;
+  rests();
 });
 
 test("aborted retained moves leave the JS shadow intact and slot reuse retires the old owner", () => {

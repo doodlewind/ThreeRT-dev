@@ -164,6 +164,18 @@ impl Scene {
         self.world.bind_ray_slots(id, slots)
     }
 
+    /// The same for copies alone that have come to a batch or left it.
+    pub(crate) fn rebind_world_slots(&mut self, id: crate::world::PrimitiveId, changed: &[(u32, u32)]) -> bool {
+        let came = || changed.iter().map(|&(_, slot)| slot as usize).filter(|&slot| slot != u32::MAX as usize);
+        if came().any(|slot| !matches!(self.slots.get(slot), Some(Some(_)))) {
+            return false;
+        }
+        if let Some(top) = self.tlas.as_mut().filter(|top| top.placeable()) {
+            came().for_each(|slot| top.leave_to_shader(slot));
+        }
+        self.world.rebind_ray_slots(id, changed)
+    }
+
     pub(crate) fn binding(&self) -> Result<wgpu::BindingResource<'_>, String> {
         let tlas = self
             .tlas

@@ -54,14 +54,14 @@ function gatherer(gpu?: GPUDevice) {
   const camera = new T.PerspectiveCamera();
   const device = gpu ?? { limits: { maxSampledTexturesPerShaderStage: 16 } } as GPUDevice;
   const buffers = new WeakMap<object, GPUBuffer>();
-  /** Attributes that three.js has not drawn with. */
-  const unsent = new Set<object>();
+  /** The version of an attribute that three.js has sent, and null while it has not drawn with it. */
+  const uploads = new Map<object, number | null>();
   const renderer = {
     getDrawingBufferSize: (v: T.Vector2) => v.set(64, 64),
     getRenderTarget: () => null,
     initTexture() {},
     shadowMap: { transmitted: false },
-    _attributes: { has: (a: object) => !unsent.has(a), get: () => ({}), update() {}, delete(a: object) { buffers.delete(a); } },
+    _attributes: { has: (a: object) => uploads.get(a) !== null, get: (a: object) => ({ version: uploads.get(a) ?? 0 }), update() {}, delete(a: object) { buffers.delete(a); } },
     backend: {
       device: { limits: { maxUniformBufferBindingSize: 65536 } },
       get(a: object) {
@@ -148,7 +148,7 @@ function gatherer(gpu?: GPUDevice) {
     assert.equal(stats.reusedInstances, retained.length + direct.live - direct.changed);
     return { ...stats, air: view.air };
   }
-  return { unsent, scene, camera, frame, draws, params, hits, submitted, retained, ranges, motion, buffers, rays, input, updates, direct };
+  return { uploads, scene, camera, frame, draws, params, hits, submitted, retained, ranges, motion, buffers, rays, input, updates, direct };
 }
 
 test("the light volume runs while the camera sees something that takes its light", () => {
@@ -1227,6 +1227,8 @@ function fixture(gpu?: GPUDevice) {
     dst[off + 4] = 0; dst[off + 5] = 1; dst[off + 6] = 0; dst[off + 7] = 0;
     dst[off + 8] = 0; dst[off + 9] = 0; dst[off + 10] = 1; dst[off + 11] = 0;
   };
+  /** Copies that someone has written to, of a batch that is called unwritten. The host looks at no others. */
+  const told = new Set<string>();
   let beginFrames = 0;
   let removedPrims = 0;
   let nativeLayers = 0;
@@ -1235,6 +1237,8 @@ function fixture(gpu?: GPUDevice) {
     commitFrame() {},
     discardBindings() {},
     bindSlots: () => true,
+    rebindSlots: () => false,
+    written(id, copies) { for (let i = 0; i < copies.length; i += 2) for (let copy = copies[i]; copy < copies[i + 1]; copy++) told.add(id + "/" + copy); },
     // The slots are never those of the batch alone, so every copy is visited. Tests that want it otherwise say so.
     holds: () => false,
     retainBatch: () => undefined,
@@ -1305,18 +1309,20 @@ function fixture(gpu?: GPUDevice) {
       if (p.parent && (syncFlags & SYNC_WORLD_UNCHANGED)) mWorld.copy(p.parent);
       else mWorld.fromArray(worldMat);
       const parentChanged = !p.parent?.equals(mWorld);
+      const some = (syncFlags & SYNC_UNWRITTEN) !== 0 && !forceAll && !parentChanged && p.hasColor === hasCols;
       if (parentChanged) (p.parent ??= new T.Matrix4()).copy(mWorld);
       let emitted = 0;
       for (let i = 0; i < count; i++) {
         let localChanged = !p.hasPrev[i];
-        for (let k = 0; k < 16; k++) {
+        const looks = !some || told.has(primId + "/" + i) || localChanged;
+        for (let k = 0; looks && k < 16; k++) {
           const v = localU32[i * 16 + k];
           if (p.localBits[i * 16 + k] !== v) { p.localBits[i * 16 + k] = v; localChanged = true; }
         }
         let colorChanged = false;
         if (colU32) {
           if (!p.hasColor || !p.hasPrev[i]) colorChanged = true;
-          for (let k = 0; k < 3; k++) {
+          for (let k = 0; looks && k < 3; k++) {
             const v = colU32[i * 3 + k];
             if (p.colorBits[i * 3 + k] !== v) { p.colorBits[i * 3 + k] = v; colorChanged = true; }
           }
@@ -1371,6 +1377,7 @@ function fixture(gpu?: GPUDevice) {
         emitted++;
       }
       p.hasColor = hasCols;
+      told.clear();
       return emitted;
     },
   };
@@ -1932,7 +1939,7 @@ function onGpu(f: ReturnType<typeof fixture>) {
 
 /** Lets the host place every batch whose slots are bound, as webgpu/src/world/placed.rs does. */
 function placing(f: ReturnType<typeof fixture>, memory: Map<GPUBuffer, Float32Array>) {
-  const { world, updates, direct } = f, seen = { placed: 0, lost: false };
+  const { world, updates, direct } = f, seen = { placed: 0, rebound: 0, lost: false };
   const bound = new Map<number, Int32Array>(), batches = new Map<number, { moved: number; steps: Map<number, Float32Array | undefined> }>();
   const { syncInstanced: sync, beginFrame: begin } = world;
   Object.assign(world, {
@@ -1941,6 +1948,11 @@ function placing(f: ReturnType<typeof fixture>, memory: Map<GPUBuffer, Float32Ar
     bindSlots(id: number, slots: Int32Array, count: number) {
       bound.set(id, slots.slice(0, count));
       return updates.bindBatch(id, slots, count);
+    },
+    rebindSlots(id: number, slots: Int32Array, copies: readonly number[]) {
+      for (const copy of copies) bound.get(id)![copy] = slots[copy];
+      seen.rebound++;
+      return updates.rebindBatch(id, slots, copies);
     },
     holds: (id: number, slots: Int32Array) => !seen.lost && updates.holds(id, slots),
     retainBatch(id: number, slots: Int32Array, moved: boolean) {
@@ -1978,7 +1990,7 @@ function placing(f: ReturnType<typeof fixture>, memory: Map<GPUBuffer, Float32Ar
       const [id, flags, parent, local, colors, count, out] = args, floats = new Float32Array(out.buffer);
       if (!(flags & SYNC_PLACE)) return sync(...args);
       assert.ok(!(flags & (SYNC_RAY_BATCH | SYNC_RESET_HISTORY)));
-      const n = sync(id, flags & ~(SYNC_PLACE | SYNC_POSES | SYNC_FORCE_ALL), parent, local, colors, count, out);
+      const n = sync(id, flags & ~(SYNC_PLACE | SYNC_POSES | SYNC_FORCE_ALL | (flags & SYNC_FORCE_ALL && SYNC_UNWRITTEN)), parent, local, colors, count, out);
       if (n === 0xffff_ffff) return n;
       const { valid, prevWorld } = f.prims.get(id)!, slots = bound.get(id)!, told = new Map<number, [number, Float32Array]>();
       for (let at = 0; at < n * WORLD_SYNC_STRIDE; at += WORLD_SYNC_STRIDE) told.set(out[at], [out[at + 1], floats.slice(at + 14, at + 26)]);
@@ -2047,14 +2059,16 @@ test("copies are compared when the camera can have other ones than in the last f
       f.scene.add(mesh);
       return mesh;
     };
-    const few = make(1024), many = make(1025), quiet = new Set<number>();
-    const { syncInstanced: sync } = f.world;
+    const few = make(1024), many = make(1025), quiet = new Set<number>(), told: number[] = [];
+    const { syncInstanced: sync, written } = f.world;
+    f.world.written = (id, copies) => { told.push(...copies); written(id, copies); };
     f.world.syncInstanced = (...args) => {
       if (args[1] & SYNC_UNWRITTEN) quiet.add(args[3].length / 16);
       return sync(...args);
     };
     const next = () => {
       quiet.clear();
+      told.length = 0;
       f.frame();
       // Those of a few copies are uniforms, which three.js sends for every draw.
       assert.ok(!quiet.has(1024));
@@ -2075,11 +2089,38 @@ test("copies are compared when the camera can have other ones than in the last f
     assert.equal(next(), false);
     assert.equal(next(), true);
     // Three.js reads a new attribute when it first draws it, with all that was written until then.
-    f.unsent.add(many.instanceMatrix);
+    f.uploads.set(many.instanceMatrix, null);
     assert.equal(next(), false);
     assert.equal(next(), true);
-    f.unsent.clear();
+    const matrices = many.instanceMatrix, colors = many.instanceColor!, draw = () => {
+      for (const a of [matrices, colors]) { f.uploads.set(a, a.version); a.clearUpdateRanges(); }
+    };
+    draw();
     assert.equal(next(), false);
+    assert.equal(next(), true);
+    // Ranges say where someone has written.
+    const write = (a: T.InstancedBufferAttribute, start: number, count: number) => { a.addUpdateRange(start, count); a.needsUpdate = true; };
+    write(matrices, 44, 9);
+    write(matrices, 0, 1);
+    write(colors, 6, 3);
+    assert.equal(next(), true);
+    assert.deepEqual(told, [2, 4, 0, 1, 2, 3]);
+    assert.equal(next(), true);
+    assert.deepEqual(told, []);
+    // They stay until three.js has sent them, and what it has sent since the last look is not among those that are left.
+    write(matrices, 16, 16);
+    assert.equal(next(), true);
+    assert.deepEqual(told, [2, 4, 0, 1, 1, 2]);
+    draw();
+    write(matrices, 0, 16);
+    assert.equal(next(), true);
+    assert.deepEqual(told, [0, 1]);
+    write(matrices, 16, 16);
+    draw();
+    write(matrices, 48, 1000);
+    assert.equal(next(), false);
+    assert.deepEqual(told, []);
+    draw();
     assert.equal(next(), true);
     many.instanceMatrix.setUsage(T.DynamicDrawUsage);
     assert.equal(next(), false);
@@ -2630,7 +2671,12 @@ test("a reader knows every instance by what it hears, however the copies are com
     box.addGroup(0, 18, 0);
     box.addGroup(18, 18, 1);
     const crowd = new T.InstancedMesh(box, lit(), 9), two = new T.InstancedMesh(box, [lit(), lit()], 5), one = new T.Mesh(box, lit()), unheard = one.clone();
-    const meshes = [crowd, two, one, unheard];
+    // Its matrices are sent when their version says so, and in parts.
+    const wood = new T.InstancedMesh(box, lit(), 1025);
+    wood.count = 7;
+    wood.setColorAt(0, new T.Color());
+    const meshes = [crowd, two, one, unheard, wood], values = [wood.instanceMatrix, wood.instanceColor!];
+    for (const a of values) f.uploads.set(a, null);
     scene.add(...meshes);
     const readers = [new Listener(unheard), new Listener(unheard)], draws = f.draws as unknown as { readers(view: unknown): InstanceReader[] };
     const { readers: usual } = draws;
@@ -2651,13 +2697,23 @@ test("a reader knows every instance by what it hears, however the copies are com
       () => { (one.material as T.MeshStandardMaterial).color.r = random(); },
       () => { one.scale.setScalar(random() < 0.5 ? 0 : 1); },
       () => { scene.children.reverse(); },
+      ...[0, 1, 2, 3].map(way => () => {
+        const i = int(7), a = values[+(way === 3)], sent = a.version === f.uploads.get(a);
+        if (way === 3) wood.setColorAt(i, new T.Color(0, random(), 0));
+        else wood.setMatrixAt(i, way ? at.makeTranslation(random(), 0, i) : at.makeScale(0, 0, 0));
+        // Where one writer has said nothing, a range of the next would leave its values out.
+        if (a.updateRanges.length || sent && random() < 0.8) a.addUpdateRange(i * a.itemSize, a.itemSize);
+        a.needsUpdate = true;
+      }),
+      () => { for (const a of values) { f.uploads.set(a, a.version); a.clearUpdateRanges(); } },
+      () => { wood.position.y = int(2); },
     ];
-    for (let k = 0; k < 120; k++) {
-      for (let n = int(3); n-- > 0;) edits[int(edits.length)]();
+    for (let k = 0; k < 240; k++) {
+      for (let n = int(4); n-- > 0;) edits[int(edits.length)]();
       // One of them has not been built, and the next has nothing to go on from.
       frame(k % 29 !== 28);
       const there = new Map<string, unknown[]>();
-      for (const o of [crowd, two, one]) for (let i = 0; o.visible && i < o.count; i++) {
+      for (const o of [crowd, two, one, wood]) for (let i = 0; o.visible && i < o.count; i++) {
         if (o instanceof T.InstancedMesh) o.getMatrixAt(i, at); else at.identity();
         const { elements: e } = at.premultiply(o.matrixWorld);
         if (at.determinant()) there.set(o.id + "/" + i, [tintOf(o, i), ...Array.from({ length: 12 }, (_, j) => Math.fround(e[4 * (j % 4) + (j >> 2)]))]);

@@ -80,6 +80,20 @@ function meadow(whole: boolean): Meadow {
       plain.instanceMatrix.needsUpdate = true;
       tinted.count = count - side;
     }
+    // Half of these grow and lose their color in two frames, and only their values are sent.
+    if (frame === FRAMES / 2 || frame === FRAMES / 2 + 1) {
+      const matrices = turned.instanceMatrix, tone = own.getAttribute("tone") as T.InstancedBufferAttribute;
+      const quarter = count / 4, first = quarter * (frame - FRAMES / 2 + 1);
+      for (let i = first; i < first + quarter; i++) {
+        turned.getMatrixAt(i, place);
+        turned.setMatrixAt(i, place.scale(new T.Vector3(1, 2, 1)));
+        tone.setXYZ(i, 1, 1, 1);
+      }
+      for (const values of [matrices, tone]) {
+        values.addUpdateRange(first * values.itemSize, quarter * values.itemSize);
+        values.needsUpdate = true;
+      }
+    }
   } };
 }
 

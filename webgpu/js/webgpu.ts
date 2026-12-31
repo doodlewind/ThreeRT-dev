@@ -158,6 +158,12 @@ function sceneWorld(scene: number, updates: RayUpdates) {
     discardBindings: () => { N.worldDiscardBindings(scene); },
     bindSlots: (id: number, slots: Int32Array, count: number) =>
       !!N.worldBindSlots(scene, id, slots, count) && updates.bindBatch(id, slots, count),
+    rebindSlots: (id: number, slots: Int32Array, copies: readonly number[]) => {
+      const pairs = new Uint32Array(2 * copies.length);
+      copies.forEach((copy, i) => pairs.set([copy, slots[copy]], 2 * i));
+      return !!N.worldRebindSlots(scene, id, pairs, copies.length) && updates.rebindBatch(id, slots, copies);
+    },
+    written: (id: number, copies: readonly number[]): void => { N.worldWritten(scene, id, copies, copies.length / 2); },
     holds: (id: number, slots: Int32Array) => updates.holds(id, slots),
     retainBatch: (id: number, slots: Int32Array, moved: boolean) => updates.retainBatch(id, slots, moved),
     leave: (slot: number) => { updates.leave(slot); },

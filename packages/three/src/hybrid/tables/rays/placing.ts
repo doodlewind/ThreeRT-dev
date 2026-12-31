@@ -3,7 +3,7 @@
 // keeps its slot. Whoever has something at the slots hears of both kinds, see `InstanceReader`.
 import * as THREE from "three/webgpu";
 import { attributeBuffer, geometryManagers, nativeBackend, type NativeWorld, type RayScene } from "../../../three-compat.ts";
-import { drawInstances } from "../../scene/attributes.ts";
+import { drawInstances, type Sent } from "../../scene/attributes.ts";
 import { type InstanceVertices, ObjectVertices } from "../../scene/instance-vertices.ts";
 import {
   CHANGED,
@@ -14,7 +14,6 @@ import {
   InstanceTracker,
   type MeshRecord,
   type NativeSyncResult,
-  type Sent,
   WORLD_SYNC_STRIDE,
 } from "../../scene/instances.ts";
 import type { HybridStats } from "../../settings/options.ts";
@@ -188,12 +187,12 @@ export class Placing {
       chunk === undefined ? sections : undefined, tracks, chunk !== undefined, this.sent);
   }
 
-  private get sent(): Sent {
-    const { o } = this.mesh.draw, matrices = o instanceof THREE.InstancedMesh ? o.instanceMatrix : undefined;
+  /** What the camera has of the matrices or the colors of copies. */
+  private readonly sent = (a: THREE.InstancedBufferAttribute): Sent => {
     // The matrices of a few copies are uniforms, and three.js does not ask those for their version.
-    if (!matrices || matrices.usage === THREE.DynamicDrawUsage || 64 * matrices.count <= this.uniforms) return "always";
-    return this.attributes.has(matrices) ? "by version" : "not yet";
-  }
+    if (a.usage === THREE.DynamicDrawUsage || a.itemSize === 16 && 64 * a.count <= this.uniforms) return "always";
+    return this.attributes.has(a) ? this.attributes.get(a).version : undefined;
+  };
 
   /** Copies that only the camera sees, and a mesh in a chunk. Their slots only say that they are what they were. */
   private unplaced(instances?: THREE.InstancedMesh) {

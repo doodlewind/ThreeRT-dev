@@ -219,16 +219,19 @@ impl RetainedWorld {
         let stands = parent.iter().all(|v| (*v as f32).is_finite());
         let had_colors = !shadow.color_bits.is_empty();
         let same = flags & (SYNC_UNWRITTEN | SYNC_FORCE_ALL) == SYNC_UNWRITTEN && !turned && had_colors == colors.is_some();
-        if shadow.rests && same {
-            shadow.ray_epoch = 0;
-            return Some(RAY_BATCH_READY | RAY_BATCH_PLACED);
-        }
+        let some = shadow.again.take().filter(|_| same).map(|mut copies| {
+            copies.sort_unstable();
+            copies.dedup();
+            copies
+        });
+        let mut again = Vec::new();
         shadow.color_bits.resize(if colors.is_some() { count * 3 } else { 0 }, 0);
 
         let placed = &mut self.placed;
         let (first, batch) = (placed.copies.len(), placed.batches.len());
         let (mut emitted, mut moved, mut edits) = (0, 0, false);
-        for (i, (now, was)) in local.iter().zip(last).enumerate() {
+        let look = |i: usize| {
+            let (now, was) = (&local[i], &mut last[i]);
             let slot = slots.get(i).copied().unwrap_or(u32::MAX);
             let lived = slot != u32::MAX;
             let known = shadow.has_prev[i] && shadow.valid[i] == lived;
@@ -285,6 +288,14 @@ impl RetainedWorld {
                 }
                 emitted += 1;
             }
+            // It has to be told that it rests, and after a frame without it that it is there.
+            if moves || told {
+                again.push(i as u32);
+            }
+        };
+        match some {
+            Some(copies) => copies.into_iter().map(|i| i as usize).take_while(|&i| i < count).for_each(look),
+            None => (0..count).for_each(look),
         }
 
         // The records have the poses of the last frame that the GPU did not place.
@@ -293,7 +304,7 @@ impl RetainedWorld {
         shadow.ray_moves.clear();
         let mut result = emitted as u32 | RAY_BATCH_READY | RAY_BATCH_PLACED;
         let listed = placed.copies.len() - first;
-        shadow.rests = emitted == 0 && !edits && listed == 0;
+        shadow.again = Some(again);
         if listed > 0 {
             shadow.listed = (self.epoch, batch);
             placed.batches.push((first, moved));
@@ -398,6 +409,27 @@ pub(crate) mod tests {
             }
             self.world.commit_ray_frame();
             assert!(self.world.bind_ray_slots(self.id, self.slots.clone()));
+        }
+
+        /// The same, but the host hears only of the copies that have come or gone.
+        fn commit_changes(&mut self, n: usize) {
+            let mut changed = Vec::new();
+            for entry in self.entries.chunks(WORLD_SYNC_STRIDE).take(n) {
+                let (copy, slot) = (entry[0], &mut self.slots[entry[0] as usize]);
+                if entry[1] & DIRTY_VALID == 0 {
+                    *slot = u32::MAX;
+                } else if *slot == u32::MAX {
+                    *slot = 2 * self.next;
+                    self.next += 1;
+                } else {
+                    continue;
+                }
+                changed.push((copy, *slot));
+            }
+            self.world.commit_ray_frame();
+            assert!(!self.world.rebind_ray_slots(self.id, &[(COUNT as u32, 0)]));
+            assert!(changed.first().is_none_or(|&(copy, slot)| !self.world.rebind_ray_slots(self.id, &[(copy, if slot == u32::MAX { 0 } else { u32::MAX })])));
+            assert!(self.world.rebind_ray_slots(self.id, &changed));
         }
 
         /// A frame of copies that the GPU places: what the host says of all, the copies and flags of the entries, and those
@@ -521,6 +553,55 @@ pub(crate) mod tests {
         assert_eq!(frame(&mut wood, quiet, &there, &local[..40 * 16], Some(&colors)), (SAID, 0));
         assert!(wood.world.bind_ray_slots(wood.id, wood.slots.clone()));
         assert_eq!(frame(&mut wood, quiet, &there, &local[..40 * 16], Some(&colors)), (SAID | RAY_BATCH_MOVED, 1));
+    }
+
+    /// Who tells which copies it has written to hears the same of all as who has every one of them looked at.
+    #[test]
+    fn copies_that_are_told_of_are_as_good_as_all() {
+        let [mut told, mut all] = [0; 2].map(|_| Wood::new(&HERE, &poses(0., 5.)));
+        let (mut local, mut colors, mut parent, mut seed) = (poses(0., 5.), vec![1f32.to_bits(); COUNT * 3], HERE, 7u32);
+        let mut random = |n: u32| {
+            seed = (u64::from(seed) * 48271 % 0x7fff_ffff) as u32;
+            seed % n
+        };
+        let mut looked = 0;
+        for step in 0..400 {
+            let mut ranges = Vec::new();
+            for _ in 0..random(4) {
+                let first = random(COUNT as u32) as usize;
+                let end = (first + 1 + random(3) as usize).min(COUNT);
+                for i in first..end {
+                    match random(4) {
+                        0 => local[16 * i..][..11].fill(0),
+                        1 => local[16 * i..][..16].copy_from_slice(&IDENTITY_4X4.map(f32::to_bits)),
+                        2 => local[16 * i + 12] = (random(50) as f32).to_bits(),
+                        _ => colors[3 * i] = random(9),
+                    }
+                }
+                // The array has more places than there are copies.
+                let past = if end == COUNT { random(5) } else { 0 };
+                ranges.push([first as u32, end as u32 + past]);
+            }
+            if random(20) == 0 { parent[12] = f64::from(random(9)); }
+            // A frame that is given up has read some of them, and the next one does not know that.
+            let lost = random(15) == 0;
+            let force = if lost || random(20) == 0 { SYNC_FORCE_ALL } else { 0 };
+            told.world.written(told.id, &ranges);
+            looked += told.world.prims.shadow[told.world.prims.resolve(told.id).unwrap()].again.as_ref().map_or(COUNT, Vec::len);
+            let hear = |wood: &mut Wood, flags| {
+                let said = wood.frame(SYNC_PLACE | force | flags, &parent, &local, Some(&colors));
+                let n = (said & 0xffff) as usize;
+                let copies: Vec<_> = wood.world.placed.copies.clone();
+                (said, wood.entries[..n * WORLD_SYNC_STRIDE].to_vec(), copies)
+            };
+            let (a, b) = (hear(&mut told, SYNC_UNWRITTEN), hear(&mut all, 0));
+            assert_eq!(a, b, "step {step}");
+            told.commit_changes((a.0 & 0xffff) as usize);
+            all.commit((a.0 & 0xffff) as usize);
+            assert_eq!(told.slots, all.slots);
+        }
+        assert!(looked < 400 * COUNT / 4, "{looked}");
+        assert_eq!(told.records().iter().map(|r| r.tint).collect::<Vec<_>>(), all.records().iter().map(|r| r.tint).collect::<Vec<_>>());
     }
 
     /// After any changes, the script can take a batch back as if the GPU had never had it.

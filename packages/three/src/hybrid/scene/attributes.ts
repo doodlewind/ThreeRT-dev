@@ -32,6 +32,32 @@ export function drawInstances(o: T.Mesh | T.Sprite | T.Line | T.Points) {
   return Number.isFinite(count) ? Math.max(0,Math.floor(count)) : 0;
 }
 
+/** The version of an attribute that three.js has sent, or undefined before the first time. "always": it sends the values for
+ * every draw, so the GPU has whatever is written to them. */
+export type Sent = "always" | number | undefined;
+/** Where someone has written into the array of an attribute. */
+export type Range = { start: number; count: number };
+
+/** Tells what has been written to an attribute since the last look at it. */
+export class Written {
+  private version = 0;
+  private sent: Sent = "always";
+
+  /** None: nobody has written anything that the GPU will have. Undefined: it can be anywhere. Three.js empties its
+   * list, which this is, when it sends the ranges. So they are all there if it has sent nothing since the last look but what
+   * was there then. */
+  look({ version, updateRanges }: T.BufferAttribute | T.InterleavedBuffer, sent: Sent): readonly Range[] | undefined {
+    const { version: seen, sent: before } = this;
+    this.version = version;
+    this.sent = sent;
+    // The first time it sends the whole array, with what nobody has told of.
+    if (sent === "always" || typeof sent !== typeof before) return;
+    if (version === seen) return none;
+    if ((sent ?? 0) <= seen && updateRanges.length) return updateRanges;
+  }
+}
+const none: readonly Range[] = [];
+
 /** Whether compute shaders can write an attribute. What the CPU has of it is then only its first content. (`storage`
  * says so of an ordinary attribute as well.) */
 export function stored(a: Attribute | undefined): a is T.StorageBufferAttribute {

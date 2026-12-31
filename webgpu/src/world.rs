@@ -171,7 +171,8 @@ pub const SYNC_RAY_BATCH: u32 = 1 << 4;
 pub const SYNC_PLACE: u32 = 1 << 5;
 /// Of a batch that the GPU places: there is an entry with the pose for every copy that moves.
 pub const SYNC_POSES: u32 = 1 << 6;
-/// Nobody has written to the matrices and colors since the last time. Those of a batch that rests are not read then.
+/// Nobody has written to the matrices and colors since the last time, but to those of [`RetainedWorld::written`]. Those of
+/// the other copies are not read then.
 pub const SYNC_UNWRITTEN: u32 = 1 << 7;
 /// Copies have come to rest that the GPU has moved.
 pub const RAY_BATCH_STOPPED: u32 = 1 << 27;
@@ -457,13 +458,14 @@ struct InstanceShadow {
     away: bool,
     /// The epoch and the number of its last entry in [`placed::Placed`].
     listed: (u64, usize),
-    /// The last time had nothing to say of any copy, so the same matrices have nothing to say either.
-    rests: bool,
+    /// The copies to look at the next time even if nobody has written to them. Of any other the same matrices have nothing
+    /// to say. None: of all copies.
+    again: Option<Vec<u32>>,
 }
 
 impl InstanceShadow {
     fn resize(&mut self, count: usize, instanced: bool, has_color: bool) {
-        self.rests = false;
+        self.again = None;
         if instanced {
             self.local_bits.resize(count * 16, 0);
         } else {
@@ -898,20 +900,20 @@ impl RayChanges {
         for i in 0..before.len().max(after.len()) {
             let old = before.get(i).copied().unwrap_or(u32::MAX);
             let new = after.get(i).copied().unwrap_or(u32::MAX);
-            if old == new {
-                continue;
-            }
-            let binding = |slot| RayBinding {
-                primitive,
-                instance: i as u32,
-                slot,
-            };
-            if old != u32::MAX {
-                self.removed.push(binding(old));
-            }
-            if new != u32::MAX {
-                self.added.push(binding(new));
-            }
+            self.rebind(primitive, i as u32, old, new);
+        }
+    }
+
+    fn rebind(&mut self, primitive: PrimitiveId, instance: u32, old: u32, new: u32) {
+        if old == new {
+            return;
+        }
+        let binding = |slot| RayBinding { primitive, instance, slot };
+        if old != u32::MAX {
+            self.removed.push(binding(old));
+        }
+        if new != u32::MAX {
+            self.added.push(binding(new));
         }
     }
 }
@@ -1063,8 +1065,37 @@ impl RetainedWorld {
         let previous = &mut self.prims.ray_slots[idx];
         changes.replace(id, previous, &slots);
         *previous = slots;
-        self.prims.shadow[idx].rests = false;
+        self.prims.shadow[idx].again = None;
         true
+    }
+
+    /// The same for a batch whose slots are bound, with `(copy, slot)` for those alone that have come or gone.
+    pub fn rebind_ray_slots(&mut self, id: PrimitiveId, changed: &[(u32, u32)]) -> bool {
+        let Some(idx) = self.prims.resolve(id) else { return false };
+        let Some(changes) = self.ray_changes.as_mut() else { return false };
+        let (valid, slots) = (&self.prims.shadow[idx].valid, &mut self.prims.ray_slots[idx]);
+        let fits = |&(copy, slot): &(u32, u32)| valid.get(copy as usize) == Some(&(slot != u32::MAX));
+        if self.epoch == 0 || changes.epoch != self.epoch || slots.len() != valid.len() || !changed.iter().all(fits) {
+            return false;
+        }
+        for &(copy, slot) in changed {
+            changes.rebind(id, copy, std::mem::replace(&mut slots[copy as usize], slot), slot);
+        }
+        true
+    }
+
+    /// Someone has written to the copies from the first to before the second of each pair, since the last time or before.
+    pub fn written(&mut self, id: PrimitiveId, copies: &[[u32; 2]]) {
+        let Some(idx) = self.prims.resolve(id) else { return };
+        let count = self.prims.instance_count[idx];
+        let copies = || copies.iter().map(|&[first, end]| first..end.min(count));
+        // With so many of them a look at all copies is as quick.
+        let most = copies().map(|c| c.len()).sum::<usize>() > count as usize / 4;
+        let again = &mut self.prims.shadow[idx].again;
+        *again = again.take().filter(|_| !most).map(|mut again| {
+            again.extend(copies().flatten());
+            again
+        });
     }
 
     // -- Meshes ---------------------------------------------------------------
@@ -1417,7 +1448,7 @@ impl RetainedWorld {
         let shadow = &mut self.prims.shadow[idx];
         let slots = &self.prims.ray_slots[idx];
         let returns = std::mem::take(&mut shadow.away);
-        shadow.rests = false;
+        shadow.again = None;
         shadow.ray_epoch = 0;
         shadow.ray_moves.clear();
         let was_instanced = !shadow.local_bits.is_empty();

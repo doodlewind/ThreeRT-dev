@@ -112,6 +112,21 @@ export class RayUpdates {
     return group.valid;
   }
 
+  /** The same when only these copies have come or gone. Those that `leave` are not in the group any more. */
+  rebindBatch(id: number, slots: Int32Array, copies: readonly number[]): boolean {
+    const group = this.batches.get(slots);
+    if (!group?.valid || group.id !== id) return false;
+    for (const copy of copies) {
+      const slot = slots[copy];
+      if (slot === -1 || this.owners[slot] === group) continue;
+      if (this.owners[slot] || !this.previous[slot * RAY_STRIDE + 1]) return false;
+      this.owners[slot] = group;
+      group.live++;
+      if (slot > group.highest) group.highest = slot;
+    }
+    return true;
+  }
+
   /** Whether nothing but the batch itself has touched its slots since they were bound. */
   holds(id: number, slots: Int32Array) {
     const group = this.batches.get(slots);
@@ -277,17 +292,19 @@ export class RayUpdates {
     // Publish changes only when the native build succeeds. An abandoned
     // gather or a rejected transaction must be retried in full next frame.
     const writes = this.count;
-    const removed: number[] = [];
-    if (this.visited < this.slots.size) for (let slot = 0; slot < this.high; slot++) {
-      const key = this.keys[slot];
-      if (key === undefined) continue;
-      if (this.seen[slot] === this.frame || this.owners[slot]?.frame === this.frame && !this.left.has(slot)) continue;
-      removed.push(key);
-      if (!this.previous[slot * RAY_STRIDE + 1]) continue;
+    const removed: number[] = [], { left } = this;
+    const remove = (slot: number) => {
+      removed.push(this.keys[slot]!);
+      if (!this.previous[slot * RAY_STRIDE + 1]) return;
       this.reserve();
       this.words.fill(0, this.count, this.count + RAY_STRIDE);
       this.words[this.count] = slot | REMOVE;
       this.count += RAY_STRIDE;
+    };
+    if (this.slots.size - this.visited === left.size) left.forEach(remove);
+    else for (let slot = 0; slot < this.high; slot++) {
+      if (this.keys[slot] === undefined || this.seen[slot] === this.frame) continue;
+      if (this.owners[slot]?.frame !== this.frame || left.has(slot)) remove(slot);
     }
     const pending = this.count > 0 || this.moving.length > 0;
     let report: BuildResult | undefined;
@@ -302,7 +319,6 @@ export class RayUpdates {
     }
     this.committedHigh = this.high;
     this.added.length = 0;
-    this.left.clear();
     for (const group of this.moving) group.stale = true;
     this.moving.length = 0;
     const [result, refits, live, qualityRebuilds, retainedUpdates] = report ?? [0, 0, this.live, 0, 0];
@@ -315,7 +331,8 @@ export class RayUpdates {
       const base = slot * RAY_STRIDE;
       const owner = this.owners[slot];
       if (owner) {
-        owner.valid = false;
+        if (left.has(slot)) owner.live--;
+        else owner.valid = false;
         this.owners[slot] = undefined;
       }
       const layout = this.changed.get(slot);
@@ -329,6 +346,7 @@ export class RayUpdates {
       this.keys[slot] = undefined;
       this.slots.delete(key);
     }
+    left.clear();
     if (result & RAY_REBOUND) this.version++;
     return pending ? result & ~RAY_REBOUND : -1;
   }
