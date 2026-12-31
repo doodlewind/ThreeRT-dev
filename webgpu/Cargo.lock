@@ -3955,6 +3955,7 @@ name = "threert-audio"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "crossbeam-channel",
  "libc",
  "symphonia",
  "threert-jsc",

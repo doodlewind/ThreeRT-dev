@@ -9,9 +9,12 @@ use std::sync::{Arc, Mutex};
 
 use web_audio_api::context::{BaseAudioContext, HostedAudioContext};
 use web_audio_api::node::*;
+use web_audio_api::worklet::AudioWorkletNode;
 use web_audio_api::{AudioBuffer, AudioListener, AudioParam, AutomationRate, PeriodicWave, PeriodicWaveOptions};
 
-use crate::output::{self, Voice};
+use crate::media::{self, Element, Tell};
+use crate::output::{self, Playing, Voice};
+use crate::stream::Reader;
 
 pub type Res<T = ()> = Result<T, String>;
 
@@ -60,6 +63,7 @@ enum Node {
     Iir(IIRFilterNode),
     Splitter(ChannelSplitterNode),
     Merger(ChannelMergerNode),
+    Media(AudioWorkletNode),
 }
 
 /// An output of one node into an input, or a param, of another.
@@ -92,11 +96,31 @@ struct Ctx {
     voice: Arc<Voice>,
 }
 
+/// An `<audio>` element of the page.
+struct Media {
+    element: Arc<Element>,
+    /// What plays it, once it was to play or the page put it into a graph (0: nothing).
+    node: u32,
+    /// How many files it was to have: which of them one that was opened is.
+    file: u32,
+    /// Of its file.
+    channels: usize,
+    speed: f64,
+    /// Where its turn began.
+    from: f64,
+    /// The page has it play: the output runs for it.
+    playing: bool,
+    sound: Option<Playing>,
+}
+
 #[derive(Default)]
 pub struct Engine {
     next: u32,
     contexts: HashMap<u32, Ctx>,
     nodes: HashMap<u32, Entry>,
+    media: HashMap<u32, Media>,
+    /// The context and the destination of the elements that are in no graph of the page.
+    speaker: Option<(u32, u32)>,
     buffers: HashMap<u32, AudioBuffer>,
     ended: Arc<Mutex<Vec<u32>>>,
 }
@@ -134,6 +158,7 @@ impl Node {
             Node::Iir(n) => n,
             Node::Splitter(n) => n,
             Node::Merger(n) => n,
+            Node::Media(n) => n,
         })
     }
 
@@ -248,6 +273,10 @@ impl Engine {
     }
 
     pub fn reset(&mut self) {
+        for id in self.media.keys().copied().collect::<Vec<_>>() {
+            self.close_media(id);
+        }
+        self.speaker = None;
         for id in self.contexts.keys().copied().collect::<Vec<_>>() {
             self.close(id);
         }
@@ -734,6 +763,145 @@ impl Engine {
         if let Some(Entry { node: Node::Analyser(n), .. }) = self.nodes.get_mut(&id) {
             if frequency { n.get_byte_frequency_data(out) } else { n.get_byte_time_domain_data(out) }
         }
+    }
+
+    // ---- media elements
+
+    /// `tell` makes what brings an element's events to the page, from its number.
+    pub fn create_media(&mut self, tell: impl FnOnce(u32) -> Tell) -> u32 {
+        let id = self.id();
+        let media = Media { element: Element::new(tell(id)), node: 0, file: 0, channels: 1, speed: 1.0, from: 0.0, playing: false, sound: None };
+        self.media.insert(id, media);
+        id
+    }
+
+    /// The page let go of an element, or its file. What it played stops.
+    pub fn close_media(&mut self, id: u32) {
+        let Some(media) = self.media.remove(&id) else { return };
+        media.element.leave();
+        media::close(&media.element);
+        if self.nodes.get(&media.node).is_some_and(|n| self.speaker.is_some_and(|(ctx, _)| ctx == n.ctx)) {
+            self.release(media.node);
+        }
+    }
+
+    /// The element has no file from now on. The number of the next one.
+    pub fn empty_media(&mut self, id: u32) -> u32 {
+        self.play_media(id, false);
+        let Some(media) = self.media.get_mut(&id) else { return 0 };
+        media::close(&media.element);
+        (media.from, media.playing) = (0.0, false);
+        media.element.next_turn();
+        media.file += 1;
+        media.file
+    }
+
+    /// Whether the file of this number is still the one it is to have.
+    pub fn wants_media(&self, id: u32, number: u32) -> bool {
+        self.media.get(&id).is_some_and(|m| m.file == number)
+    }
+
+    /// Give it the file of this number. False: it is to have another by now.
+    pub fn open_media(&mut self, id: u32, number: u32, file: Reader) -> bool {
+        let Some(media) = self.media.get_mut(&id).filter(|m| m.file == number) else { return false };
+        let (id, channels) = (media.node, std::mem::replace(&mut media.channels, file.channels));
+        let element = media.element.clone();
+        // (Another speed since the page asked for it began another turn.)
+        media::open(&element, file, element.turn(), media.speed);
+        // A node has the channels it was made with. The one that takes its place has its connections.
+        if channels != media.channels
+            && let Some(entry) = self.nodes.get(&id)
+            && let Some(ctx) = self.contexts.get(&entry.ctx)
+        {
+            let node = element.node(&ctx.context, media.channels);
+            for &link in &entry.links {
+                if let Ok(to) = self.target(link) {
+                    node.connect_from_output_to_input(to, link.output, link.input);
+                }
+            }
+            self.nodes.get_mut(&id).unwrap().node = Node::Media(node);
+        }
+        true
+    }
+
+    /// The node of an element in a context, for the page to connect.
+    pub fn media_node(&mut self, id: u32, ctx: u32) -> u32 {
+        let Some(media) = self.media.get(&id) else { return self.id() };
+        // (A page may go on building in a context it closed.)
+        let Some(context) = self.contexts.get(&ctx) else { return self.id() };
+        media.element.leave();
+        let node = Node::Media(media.element.node(&context.context, media.channels));
+        let (old, playing) = (media.node, media.playing);
+        let node = self.insert(ctx, node);
+        self.media.get_mut(&id).unwrap().node = node;
+        if old != 0 {
+            self.release(old);
+        }
+        if playing {
+            self.play_media(id, true);
+        }
+        node
+    }
+
+    /// Have an element that no graph has play on its own. `notify` is for the context that this may take.
+    pub fn speak(&mut self, id: u32, notify: impl FnOnce() -> output::Notify) {
+        if self.media.get(&id).is_none_or(|m| m.node != 0) {
+            return;
+        }
+        let (ctx, destination) = self.speaker.unwrap_or_else(|| {
+            let [ctx, destination, _] = self.create_context(notify());
+            (ctx, destination)
+        });
+        self.speaker = Some((ctx, destination));
+        let node = self.media_node(id, ctx);
+        self.connect(node, 0, destination, 0, None).expect("a node of this context");
+    }
+
+    pub fn play_media(&mut self, id: u32, playing: bool) {
+        let Some(media) = self.media.get_mut(&id) else { return };
+        media.playing = playing;
+        let on = playing && media.speed > 0.0;
+        media.sound = on.then(|| self.nodes.get(&media.node).and_then(|n| self.contexts.get(&n.ctx)).map(|c| c.voice.started())).flatten();
+        media.element.play(on);
+    }
+
+    pub fn set_media_volume(&mut self, id: u32, volume: f64) {
+        if let Some(media) = self.media.get(&id) {
+            media.element.set_volume(volume as f32);
+        }
+    }
+
+    pub fn set_media_loop(&mut self, id: u32, looping: bool) {
+        if let Some(media) = self.media.get(&id) {
+            media.element.set_looping(looping);
+        }
+    }
+
+    pub fn set_media_speed(&mut self, id: u32, speed: f64) {
+        let time = self.media_time(id);
+        let Some(media) = self.media.get_mut(&id) else { return };
+        let old = std::mem::replace(&mut media.speed, speed);
+        if speed > 0.0 && speed != old {
+            self.seek_media(id, time);
+        }
+        let playing = self.media[&id].playing;
+        self.play_media(id, playing);
+    }
+
+    pub fn seek_media(&mut self, id: u32, time: f64) {
+        let Some(media) = self.media.get_mut(&id) else { return };
+        media.from = time;
+        media::go(&media.element, media.element.next_turn(), time, media.speed);
+    }
+
+    /// Seconds into its file.
+    pub fn media_time(&self, id: u32) -> f64 {
+        self.media.get(&id).map_or(0.0, |m| m.element.position().unwrap_or(m.from))
+    }
+
+    /// The turn an element is at: what is said of another is past.
+    pub fn media_turn(&self, id: u32) -> u32 {
+        self.media.get(&id).map_or(0, |m| m.element.turn())
     }
 
     // ---- buffers

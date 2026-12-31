@@ -5,15 +5,19 @@
 
 mod decode;
 mod engine;
+mod media;
 mod output;
 mod resample;
+mod stream;
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
 use jsc::{Ctx, Persistent, TypedArrayType, Value};
 use web_audio_api::AudioBuffer;
 
 use engine::{Automation, Engine};
+use media::Event;
 
 pub use decode::encode_wav;
 /// Test hooks.
@@ -22,6 +26,7 @@ pub use output::{capture_output, lose_device, sample_rate, sounding, take_captur
 thread_local! {
     static ENGINE: RefCell<Engine> = RefCell::new(Engine::default());
     static HANDLER: RefCell<Option<Persistent>> = const { RefCell::new(None) };
+    static MEDIA_HANDLER: RefCell<Option<Persistent>> = const { RefCell::new(None) };
     static POOL: RefCell<Option<Pool>> = const { RefCell::new(None) };
 }
 
@@ -62,6 +67,7 @@ impl Pool {
 
 fn reset() {
     HANDLER.with(|h| h.borrow_mut().take());
+    MEDIA_HANDLER.with(|h| h.borrow_mut().take());
     POOL.with(|p| p.borrow_mut().take());
     engine(Engine::reset);
 }
@@ -76,6 +82,49 @@ fn deliver_ended() {
             rt::report("audio ended", &e);
         }
     }
+}
+
+/// Work of the page for a decoding thread, and what is done with its result on the page's.
+fn decoding<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static, then: impl FnOnce(Ctx, T) + 'static) {
+    rt::spawn_on(
+        |job| {
+            let sent = POOL.with(|p| p.borrow_mut().get_or_insert_with(Pool::new).0.send(job));
+            if let Err(e) = sent {
+                (e.0)();
+            }
+        },
+        work,
+        then,
+    );
+}
+
+/// Main thread: tell the page what became of an element.
+fn deliver_media(id: u32, name: &str, value: Option<f64>) {
+    let Some(c) = rt::ctx() else { return };
+    let Some(f) = MEDIA_HANDLER.with(|h| h.borrow().as_ref().map(|p| p.get())) else { return };
+    let value = value.map_or_else(|| c.undefined(), |v| c.num(v));
+    if let Err(e) = c.call(f, None, &[c.num(id as f64), c.str(name), value]) {
+        rt::report("audio element", &e);
+    }
+}
+
+fn deliver_event(id: u32, turn: u32, event: Event) {
+    if engine(|e| e.media_turn(id)) != turn {
+        return;
+    }
+    match event {
+        Event::Ready => deliver_media(id, "ready", None),
+        Event::Lapped => deliver_media(id, "lapped", None),
+        Event::Ended => deliver_media(id, "ended", None),
+        Event::Duration(seconds) => deliver_media(id, "duration", Some(seconds)),
+        Event::Failed => deliver_media(id, "failed", None),
+    }
+}
+
+/// How the output's thread has the page look for sources that ended.
+fn notify() -> output::Notify {
+    let page = rt::page_sender();
+    Box::new(move || page.post(deliver_ended))
 }
 
 // ---------------------------------------------------------------- arguments
@@ -142,7 +191,7 @@ fn float_array(c: Ctx, data: &[f32]) -> Value {
 
 /// What this host's Web Audio can do: `ThreeRT.capabilities.audio` (docs/CAPABILITIES.md).
 fn features() -> Vec<&'static str> {
-    let mut f = vec!["graph", "spatial", "convolution", "analyser", "decode"];
+    let mut f = vec!["graph", "spatial", "convolution", "analyser", "decode", "media"];
     if output::supported() {
         f.insert(0, "output");
     }
@@ -173,8 +222,7 @@ pub fn install(c: Ctx, native: Value) {
 
     // create() -> [context, destination node, listener node]
     def("create", |a| {
-        let page = rt::page_sender();
-        let ids = engine(|e| e.create_context(Box::new(move || page.post(deliver_ended))));
+        let ids = engine(|e| e.create_context(notify()));
         Ok(a.0.array(&ids.map(|id| a.0.num(id as f64))))
     });
     def("time", |a| Ok(a.0.num(engine(|e| e.time(a.id(0))))));
@@ -327,21 +375,15 @@ pub fn install(c: Ctx, native: Value) {
     // decode(ArrayBuffer, f(id, channels, length, sampleRate) | f(0, message)): on a thread of its own, resampled to
     // the contexts' rate; the content is stored under `id`.
     def("decode", |a| {
-        let Some(bytes) = a.value(0).bytes(a.0).map(|b| b.to_vec()) else { return Err("TypeError - decode: not an ArrayBuffer".into()) };
+        let Some(bytes) = a.value(0).bytes(a.0).map(|b| Arc::<[u8]>::from(&*b)) else { return Err("TypeError - decode: not an ArrayBuffer".into()) };
         let f = a.value(1);
         if !f.is_function(a.0) {
             return Err("TypeError - decode: no callback".into());
         }
         let f = Persistent::new(rt::ctx().unwrap_or(a.0), f);
         let rate = sample_rate() as f64;
-        rt::spawn_on(
-            |job| {
-                let sent = POOL.with(|p| p.borrow_mut().get_or_insert_with(Pool::new).0.send(job));
-                if let Err(e) = sent {
-                    (e.0)();
-                }
-            },
-            move || decode::decode(bytes, rate),
+        decoding(
+            move || decode::decode(&bytes, rate),
             move |c, result| {
                 let args = match result {
                     Ok(b) => {
@@ -358,6 +400,80 @@ pub fn install(c: Ctx, native: Value) {
         );
         Ok(a.0.undefined())
     });
+
+    // ---- media elements
+
+    // mediaHandler(f(element, event, value)): "opened" with the seconds of its file, or "failed", then as in `Event`.
+    def("mediaHandler", |a| {
+        let f = a.value(0);
+        if !f.is_function(a.0) {
+            return Err("TypeError - mediaHandler: not a function".into());
+        }
+        let owner = rt::ctx().unwrap_or(a.0);
+        MEDIA_HANDLER.with(|h| *h.borrow_mut() = Some(Persistent::new(owner, f)));
+        Ok(a.0.undefined())
+    });
+    // reads("opus" | "webm"): whether a platform's own decoder is there for what the library does not read
+    def("reads", |a| Ok(a.0.bool(decode::reads(&a.value(0).to_string(a.0)))));
+    // media() -> element
+    def("media", |a| {
+        let page = rt::page_sender();
+        let id = engine(|e| e.create_media(|id| Box::new(move |turn, event| page.post(move || deliver_event(id, turn, event)))));
+        Ok(a.0.num(id as f64))
+    });
+    def("mediaClose", |a| {
+        engine(|e| e.close_media(a.id(0)));
+        Ok(a.0.undefined())
+    });
+    // mediaOpen(element, ArrayBuffer | null): a file in the place of the one it has, on a thread of its own.
+    def("mediaOpen", |a| {
+        let id = a.id(0);
+        let number = engine(|e| e.empty_media(id));
+        if let Some(bytes) = a.value(1).bytes(a.0).map(|b| Arc::<[u8]>::from(&*b)) {
+            decoding(
+                move || stream::Reader::open(bytes),
+                move |_, file| {
+                    if let Ok(file) = file {
+                        let seconds = file.duration;
+                        if engine(|e| e.open_media(id, number, file)) {
+                            deliver_media(id, "opened", Some(seconds));
+                        }
+                    } else if engine(|e| e.wants_media(id, number)) {
+                        deliver_media(id, "failed", None);
+                    }
+                },
+            );
+        }
+        Ok(a.0.undefined())
+    });
+    // mediaNode(element, context) -> node: it plays through the page's graph from now on.
+    def("mediaNode", |a| Ok(a.0.num(engine(|e| e.media_node(a.id(0), a.id(1))) as f64)));
+    def("mediaPlay", |a| {
+        engine(|e| {
+            if a.flag(1) {
+                e.speak(a.id(0), notify);
+            }
+            e.play_media(a.id(0), a.flag(1));
+        });
+        Ok(a.0.undefined())
+    });
+    def("mediaVolume", |a| {
+        engine(|e| e.set_media_volume(a.id(0), a.num(1)));
+        Ok(a.0.undefined())
+    });
+    def("mediaLoop", |a| {
+        engine(|e| e.set_media_loop(a.id(0), a.flag(1)));
+        Ok(a.0.undefined())
+    });
+    def("mediaSpeed", |a| {
+        engine(|e| e.set_media_speed(a.id(0), a.num(1)));
+        Ok(a.0.undefined())
+    });
+    def("mediaSeek", |a| {
+        engine(|e| e.seek_media(a.id(0), a.num(1)));
+        Ok(a.0.undefined())
+    });
+    def("mediaTime", |a| Ok(a.0.num(engine(|e| e.media_time(a.id(0))))));
 }
 
 #[cfg(test)]

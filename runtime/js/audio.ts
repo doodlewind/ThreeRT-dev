@@ -600,6 +600,25 @@ export class ChannelMergerNode extends AudioNode {
   }
 }
 
+/** What an `<audio>` element plays (runtime/dom/media.ts), in a graph instead of on its own. */
+export class MediaElementAudioSourceNode extends AudioNode {
+  readonly mediaElement: any;
+  constructor(context: AudioContext, options: { mediaElement: any }) {
+    const what = "Failed to construct 'MediaElementAudioSourceNode': ";
+    if (arguments.length < 2) throw new TypeError(`${what}2 arguments required, but only ${arguments.length} present.`);
+    if (!(context instanceof AudioContext)) throw new TypeError(`${what}parameter 1 is not of type 'AudioContext'.`);
+    const element = options?.mediaElement;
+    if (element === undefined) throw new TypeError(`${what}Failed to read the 'mediaElement' property from 'MediaElementAudioSourceOptions': Required member is undefined.`);
+    if (!isMediaElement(element)) throw new TypeError(`${what}Failed to read the 'mediaElement' property from 'MediaElementAudioSourceOptions': Failed to convert value to 'HTMLMediaElement'.`);
+    const id = element._source(context._id);
+    if (!id) throw new DOMException(`${what}HTMLMediaElement already connected previously to a different MediaElementSourceNode.`, "InvalidStateError");
+    super(context, id, { inputs: 0 });
+    this.mediaElement = element;
+    element._source(context._id, this);
+  }
+}
+const isMediaElement = (it: any) => typeof g.HTMLMediaElement === "function" && it instanceof g.HTMLMediaElement;
+
 // ---------------------------------------------------------------- AudioContext
 
 function isDetached(b: ArrayBuffer) {
@@ -649,6 +668,15 @@ export class AudioContext extends EventTarget {
   createDynamicsCompressor() { return new DynamicsCompressorNode(this); }
   createGain() { return new GainNode(this); }
   createIIRFilter(feedforward: ArrayLike<number>, feedback: ArrayLike<number>) { return new IIRFilterNode(this, { feedforward, feedback }); }
+  createMediaElementSource(mediaElement: any) {
+    const what = "Failed to execute 'createMediaElementSource' on 'AudioContext': ";
+    if (!isMediaElement(mediaElement)) throw new TypeError(`${what}parameter 1 is not of type 'HTMLMediaElement'.`);
+    try {
+      return new MediaElementAudioSourceNode(this, { mediaElement });
+    } catch (e: any) {
+      throw e instanceof DOMException ? new DOMException(e.message.replace(/^.*?: /, what), e.name) : e;
+    }
+  }
   createOscillator() { return new OscillatorNode(this); }
   createPanner() { return new PannerNode(this); }
   createPeriodicWave(real: ArrayLike<number>, imag: ArrayLike<number>, constraints?: { disableNormalization?: boolean }) {
@@ -715,6 +743,6 @@ export function installAudio() {
     AudioContext, webkitAudioContext: AudioContext, BaseAudioContext: AudioContext, AudioNode, AudioParam, AudioListener, AudioBuffer,
     AudioDestinationNode, AudioScheduledSourceNode, AudioBufferSourceNode, ConstantSourceNode, OscillatorNode, PeriodicWave,
     AnalyserNode, BiquadFilterNode, ChannelMergerNode, ChannelSplitterNode, ConvolverNode, DelayNode, DynamicsCompressorNode, GainNode,
-    IIRFilterNode, PannerNode, StereoPannerNode, WaveShaperNode,
+    IIRFilterNode, MediaElementAudioSourceNode, PannerNode, StereoPannerNode, WaveShaperNode,
   });
 }

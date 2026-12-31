@@ -1,4 +1,5 @@
 use super::*;
+use crate::stream::Reader;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -283,4 +284,184 @@ fn a_panner_places_a_sound() {
     e.automate(listener, 5, Automation::Value(1.0)).unwrap(); // the listener turns round
     let (l, r) = level();
     assert!((l - 0.2).abs() < 1e-3 && r.abs() < 1e-3, "to the left: {l} {r}");
+}
+
+// ---------------------------------------------------------------- media elements
+
+type Said = Arc<Mutex<Vec<(u32, Event)>>>;
+
+/// An element with a file of these channels, at the output's rate, that plays nothing yet.
+fn element(e: &mut Engine, planes: &[Vec<f32>]) -> (u32, Said) {
+    let said = Said::default();
+    let own = said.clone();
+    let id = e.create_media(|_| Box::new(move |turn, event| own.lock().unwrap().push((turn, event))));
+    load(e, id, planes);
+    (id, said)
+}
+
+fn file(planes: &[Vec<f32>]) -> Reader {
+    Reader::open(encode_wav(sample_rate(), planes, true).into()).unwrap()
+}
+
+fn load(e: &mut Engine, id: u32, planes: &[Vec<f32>]) {
+    let number = e.empty_media(id);
+    assert!(e.open_media(id, number, file(planes)));
+}
+
+fn play(e: &mut Engine, id: u32) {
+    e.speak(id, || Box::new(|| ()));
+    e.play_media(id, true);
+}
+
+/// The events of the turn the element is at.
+fn events(e: &Engine, id: u32, said: &Said) -> Vec<Event> {
+    said.lock().unwrap().iter().filter(|(turn, _)| *turn == e.media_turn(id)).map(|(_, event)| *event).collect()
+}
+
+/// A rising line: every sample is its place in the file.
+fn line(seconds: f64) -> Vec<f32> {
+    let n = (seconds * sample_rate() as f64) as usize;
+    (0..n).map(|i| (i + 1) as f32 / n as f32).collect()
+}
+
+fn left(pcm: &[f32]) -> Vec<f32> {
+    pcm.iter().step_by(2).copied().collect()
+}
+
+#[test]
+fn a_song_plays_whole_and_ends() {
+    let mut e = own();
+    let song = line(1.0);
+    let (id, said) = element(&mut e, &[song.clone(), song.iter().map(|s| -s).collect()]);
+    wait("nothing was read", || events(&e, id, &said) == [Event::Ready]);
+    assert!(!sounding() && e.media_time(id) == 0.0);
+
+    play(&mut e, id);
+    let mut last = 0.0;
+    wait("the song did not end", || {
+        let now = e.media_time(id);
+        assert!(now >= last && now <= 1.0, "{last} -> {now}");
+        last = now;
+        events(&e, id, &said).contains(&Event::Ended)
+    });
+    assert!((last - 1.0).abs() < 1e-6 && events(&e, id, &said) == [Event::Ready, Event::Ended], "{last}");
+    e.play_media(id, false);
+    wait("the output did not rest", || !sounding());
+
+    // Every sample of it, once and in order.
+    let pcm = take_captured();
+    let from = pcm.iter().position(|s| *s != 0.0).unwrap() / 2;
+    assert!(left(&pcm)[from..from + song.len()] == song);
+    assert!(pcm[2 * from..2 * (from + song.len())].chunks(2).all(|f| f[0] == -f[1]));
+    assert!(pcm[2 * (from + song.len())..].iter().all(|s| *s == 0.0));
+
+    // Again, and from inside.
+    e.seek_media(id, 0.25);
+    assert_eq!(e.media_time(id), 0.25);
+    play(&mut e, id);
+    wait("it did not go on from there", || e.media_time(id) > 0.4);
+    e.seek_media(id, 0.75);
+    assert_eq!(e.media_time(id), 0.75);
+    wait("the song did not end again", || events(&e, id, &said).contains(&Event::Ended));
+    let pcm = left(&take_captured());
+    let begins = |time: f64| {
+        let first = song[(time * sample_rate() as f64) as usize];
+        pcm.iter().position(|s| *s == first)
+    };
+    let (first, second) = (begins(0.25).expect("it began before or after"), begins(0.75).expect("it went on elsewhere"));
+    assert!(pcm[..first].iter().all(|s| *s == 0.0) && second > first);
+    // It goes out before it jumps: no click.
+    assert!(pcm[second - 128..second].iter().any(|s| s.abs() < 0.01));
+}
+
+#[test]
+fn a_loop_has_no_seam_and_can_be_let_out() {
+    let mut e = own();
+    let rate = sample_rate() as f64;
+    // Ten whole waves: the end meets the start.
+    let wave: Vec<f32> = (0..(rate / 10.0) as usize).map(|i| (std::f64::consts::TAU * 10.0 * i as f64 / (rate / 10.0)).sin() as f32 * 0.5).collect();
+    let (id, said) = element(&mut e, &[wave.clone()]);
+    e.set_media_loop(id, true);
+    play(&mut e, id);
+    wait("it did not begin again", || events(&e, id, &said).iter().filter(|e| **e == Event::Lapped).count() >= 4);
+    assert!(!events(&e, id, &said).contains(&Event::Ended));
+    e.set_media_loop(id, false);
+    wait("it did not end", || events(&e, id, &said).contains(&Event::Ended));
+    let pcm = left(&take_captured());
+    let from = pcm.iter().position(|s| *s != 0.0).unwrap() - 1;
+    let to = pcm.iter().rposition(|s| *s != 0.0).unwrap();
+    let laps = (to - from) as f64 / wave.len() as f64;
+    assert!(laps > 4.0 && (laps - laps.round()).abs() < 0.01, "{laps} laps");
+    assert!(pcm[from..=to].iter().enumerate().all(|(i, s)| *s == wave[i % wave.len()]));
+}
+
+#[test]
+fn another_song_goes_the_same_way() {
+    let mut e = own();
+    let [ctx, destination, _] = e.create_context(Box::new(|| ()));
+    let n = sample_rate() as usize;
+    let (id, said) = element(&mut e, &[vec![0.5; n], vec![0.5; n]]);
+    let node = e.media_node(id, ctx);
+    let gain = e.create_node(ctx, GAIN, 0.0, None).unwrap();
+    e.automate(gain, 0, Automation::Value(0.5)).unwrap();
+    e.connect(node, 0, gain, 0, None).unwrap();
+    e.connect(gain, 0, destination, 0, None).unwrap();
+    // The page keeps the element, and through it the node.
+    e.release(gain);
+    play(&mut e, id);
+    let heard = |what: f32| {
+        let pcm = take_captured();
+        pcm.len() > 4000 && pcm[pcm.len() - 2000..].iter().all(|s| (*s - what).abs() < 1e-6)
+    };
+    wait("no sound", || { std::thread::sleep(Duration::from_millis(60)); heard(0.25) });
+
+    // A mono file: another node with the old one's connections.
+    load(&mut e, id, &[vec![0.8; n]]);
+    assert!(!events(&e, id, &said).contains(&Event::Ended) && e.media_time(id) == 0.0);
+    play(&mut e, id);
+    wait("the second song went elsewhere", || { std::thread::sleep(Duration::from_millis(60)); heard(0.4) });
+    e.set_media_volume(id, 0.5);
+    wait("not quieter", || { std::thread::sleep(Duration::from_millis(60)); heard(0.2) });
+
+    // Its context stands, and so does it.
+    e.set_paused(ctx, true);
+    std::thread::sleep(Duration::from_millis(30));
+    let time = e.media_time(id);
+    std::thread::sleep(Duration::from_millis(60));
+    assert_eq!(e.media_time(id), time);
+    e.set_paused(ctx, false);
+    wait("it did not go on", || e.media_time(id) > time);
+
+    // It is let go of.
+    e.close_media(id);
+    e.release(node);
+    wait("it plays on", || { std::thread::sleep(Duration::from_millis(60)); heard(0.0) });
+    assert_eq!(e.node_count(), 2);
+}
+
+#[test]
+fn a_speed_that_is_set_while_the_file_is_opened() {
+    let mut e = own();
+    let (id, said) = element(&mut e, &[line(1.0)]);
+    let (first, second) = (e.empty_media(id), e.empty_media(id));
+    e.set_media_speed(id, 2.0);
+    assert!(!e.wants_media(id, first) && !e.open_media(id, first, file(&[line(1.0)])));
+    assert!(e.wants_media(id, second) && e.open_media(id, second, file(&[line(0.5)])));
+    play(&mut e, id);
+    wait("the song did not end", || events(&e, id, &said).contains(&Event::Ended));
+    assert!((e.media_time(id) - 0.5).abs() < 1e-3, "{}", e.media_time(id));
+}
+
+#[test]
+fn a_song_plays_faster() {
+    let mut e = own();
+    let song = line(1.0);
+    let (id, said) = element(&mut e, &[song.clone()]);
+    e.set_media_speed(id, 1.25);
+    play(&mut e, id);
+    wait("the song did not end", || events(&e, id, &said).contains(&Event::Ended));
+    assert!((e.media_time(id) - 1.0).abs() < 1e-3, "{}", e.media_time(id));
+    let pcm = left(&take_captured());
+    let long = pcm.iter().filter(|s| s.abs() > 1e-4).count() as f64 / song.len() as f64;
+    assert!((long - 0.8).abs() < 0.01, "{long}");
 }

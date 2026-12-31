@@ -183,6 +183,26 @@ interface NativeAudio {
   setBuffer(node: number, buffer: number): void;
   /** decode a sound file on a worker thread: f(id, channels, length, sampleRate), or f(0, message) */
   decode(data: ArrayBuffer, f: (id: number, channels: any, length?: number, sampleRate?: number) => void): void;
+
+  // ---- media elements: `<audio>`, for runtime/dom/media.ts
+  /** What becomes of the file an element has now: it was "opened" (its seconds) or "failed"; it is "ready" to be heard from
+   *  where it was put, has "lapped" or "ended"; "duration" is how long it is, where that turns out only at its end. */
+  mediaHandler(f: (element: number, event: "opened" | "failed" | "ready" | "lapped" | "ended" | "duration", value?: number) => void): void;
+  /** whether this platform decodes what the others do not */
+  reads(format: "opus" | "webm" | "he-aac"): boolean;
+  media(): number;
+  mediaClose(element: number): void;
+  /** a file in the place of the one it has; it stands at its start */
+  mediaOpen(element: number, file: ArrayBuffer | null): void;
+  /** the node that plays it in this context from now on; without one it plays on its own */
+  mediaNode(element: number, context: number): number;
+  mediaPlay(element: number, playing: boolean): void;
+  mediaVolume(element: number, volume: number): void;
+  mediaLoop(element: number, looping: boolean): void;
+  mediaSpeed(element: number, speed: number): void;
+  mediaSeek(element: number, seconds: number): void;
+  /** seconds into its file */
+  mediaTime(element: number): number;
 }
 
 /** Threads with an engine of their own (runtime/crates/worker, runtime/js/worker.ts). */

@@ -46,9 +46,9 @@ export type RendererFeature =
 
 /**
  * What a host's Web Audio can do: `"output"` (it reaches a loudspeaker), `"graph"` (sources, gains, filters, delays,
- * automation), `"spatial"` (`PannerNode` and the listener), `"convolution"`, `"analyser"`, `"decode"`.
+ * automation), `"spatial"` (`PannerNode` and the listener), `"convolution"`, `"analyser"`, `"decode"`, `"media"` (`<audio>`).
  */
-export type AudioFeature = "output" | "graph" | "spatial" | "convolution" | "analyser" | "decode" | (string & {});
+export type AudioFeature = "output" | "graph" | "spatial" | "convolution" | "analyser" | "decode" | "media" | (string & {});
 
 /** What becomes of a page's `localStorage`: `"local"` (it has one), `"persistent"` (which is there on the next visit). */
 export type StorageFeature = "local" | "persistent" | (string & {});
@@ -330,7 +330,7 @@ function detectDefaultPlatform(): PlatformId {
 function detectAudioFeatures(): readonly AudioFeature[] {
   const g = globalThis as Record<string, unknown>;
   if (g.__native || typeof g.AudioContext !== "function") return [];
-  return ["output", "graph", "spatial", "convolution", "analyser", "decode"];
+  return ["output", "graph", "spatial", "convolution", "analyser", "decode", "media"];
 }
 
 /** A browser's page reaches what its servers allow; a native host says what it has (runtime/js/net.ts). */

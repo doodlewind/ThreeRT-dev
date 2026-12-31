@@ -1,8 +1,9 @@
 //! Run a page's Web Audio through JavaScriptCore and the audio crate, and keep what it played:
 //!   cargo run --release -p threert-audio --example webaudio -- page.js [out.wav] [file-to-decode]
-//! `page.js` is a bundle of `runtime/js/audio.ts` (call `installAudio()`) and the page's code. Each 120 ms for 2 s the
-//! harness calls the page's `__tick(i)` if it has one; with a file, it then calls `__decode(arrayBuffer)` and waits
-//! for the page to set `__decoded`. The output goes to a WAV (the capture device) unless PLAY=1, which plays it on the
+//! `page.js` is a bundle of `runtime/js/audio.ts` (call `installAudio()`) and the page's code. It has timers, and the
+//! files next to it are its package. Each 120 ms for 2 s the harness calls the page's `__tick(i)` if it has one; with a
+//! file, it then calls `__decode(arrayBuffer)` and waits for the page to set `__decoded`. It goes on while the page has a
+//! `__busy` that is true. The output goes to a WAV (the capture device) unless PLAY=1, which plays it on the
 //! default output device instead. Prints when the device starts and stops, so the idle shutdown shows.
 use std::time::{Duration, Instant};
 
@@ -34,6 +35,16 @@ fn main() {
     });
     sys.set(c, "now", c.function(|c, _, _| Ok(c.num(rt::page_now()))));
     sys.set(c, "log", log);
+    let folder = std::path::absolute(&page).expect("the page's folder").parent().unwrap().to_path_buf();
+    let files = c.object();
+    sys.set(c, "files", files);
+    for name in std::fs::read_dir(&folder).expect("the page's folder").flatten().filter_map(|e| e.file_name().into_string().ok()) {
+        files.set(c, &format!("/{name}"), c.array(&[c.str(&name), c.str("application/octet-stream")]));
+    }
+    sys.set(c, "readAsset", c.function(move |c, _, a| {
+        let bytes = std::fs::read(folder.join(a[0].to_string(c))).map_err(|e| e.to_string())?;
+        Ok(c.typed_array(jsc::TypedArrayType::Uint8, bytes.len(), &bytes))
+    }));
     for name in ["wakeAt", "requestFrame", "navigate", "randomBytes"] {
         sys.set(c, name, c.function(|c, _, a| Ok(a.first().copied().unwrap_or_else(|| c.undefined()))));
     }
@@ -52,6 +63,9 @@ fn main() {
     let running = std::cell::Cell::new(false);
     let pump = || {
         rt::drain();
+        if let Err(e) = rt::run_timers(c, rt::page_now()) {
+            eprintln!("timers: {e}");
+        }
         if threert_audio::sounding() != running.get() {
             running.set(!running.get());
             println!("{:6.0} ms  device {}", t0.elapsed().as_secs_f64() * 1000.0, if running.get() { "started" } else { "stopped" });
@@ -85,6 +99,14 @@ fn main() {
             }
         }
         println!("decoded {} ({:.0} ms incl. playback)", c.global().get(c, "__decoded").to_string(c), t.elapsed().as_secs_f64() * 1000.0);
+    }
+    let t = Instant::now();
+    while c.global().get(c, "__busy").to_bool(c) {
+        pump();
+        if t.elapsed() > Duration::from_secs(120) {
+            eprintln!("the page is still busy");
+            std::process::exit(1);
+        }
     }
     // the device stops on its own a second after the last sound
     let t = Instant::now();

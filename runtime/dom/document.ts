@@ -18,6 +18,7 @@ import { installActions, within } from './actions.ts';
 import { installSheets } from './sheets.ts';
 import { DOMRect, DOMRectReadOnly, installLayout, rect, simple, type View } from './layout.ts';
 import { installAnimations } from './animations.ts';
+import { installMedia } from './media.ts';
 import { ident } from 'css-tree/utils';
 import { windowCanvasElement } from './window-canvas.ts';
 import { fire } from '../js/core/fire.ts';
@@ -618,6 +619,7 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
   });};
   g.Image=function(w?:number,h?:number){const im=doc.createElement('img');if(w!==undefined)im.width=w;if(h!==undefined)im.height=h;return im;};
   g.Image.prototype=ip;
+  installMedia(doc);
 
   const tracked='button,a,input,select,textarea,label,summary,dialog,canvas,[role=button],[data-action],[tabindex],[data-trt-id]';
   const mutations=new OverlayChanges(doc,g.MutationObserver,desktop,controls.state);
