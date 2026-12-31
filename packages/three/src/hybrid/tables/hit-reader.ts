@@ -12,16 +12,19 @@ export class HitReader implements InstanceReader {
   private surface?: Float32Array;
   private same = false;
   private tint?: THREE.InstancedBufferAttribute;
+  /** Which copy of a crowd each one is. What a program reads for it stands there. */
+  private numbers?: Uint32Array;
 
   constructor(hits: BounceMaterials, ids: boolean) {
     this.hits = hits;
     this.ids = ids;
   }
 
-  open({ draw: { o, record, parts }, traced, own, history }: Placed) {
+  open({ draw: { o, record, parts, crowd }, traced, own, history }: Placed) {
     const first = parts[0];
     if (!traced || !first.hit) return false;
-    this.tint = (o as THREE.InstancedMesh).instanceColor ?? undefined;
+    this.tint = (crowd?.source ?? o as THREE.InstancedMesh).instanceColor ?? undefined;
+    this.numbers = crowd?.copies;
     const surface = this.surface = parts.length === 1
       ? this.hits.surface(first.hit, first.start / 3, first.decal, first.side, first.layer) : undefined;
     this.same = !!surface && own && record.sameSurface(surface) && !(this.ids && history?.recolored);
@@ -39,15 +42,15 @@ export class HitReader implements InstanceReader {
   }
 
   private write({ draw: { parts, batched } }: Placed, i: number, slot: number) {
-    const { hits, tint } = this, first = parts[0];
+    const { hits, tint, numbers } = this, first = parts[0], copy = numbers ? numbers[i] : i;
     if (parts.length > 1) {
       hits.startGroup(slot);
-      for (const part of parts) hits.add(hits.surface(part.hit!, part.start / 3, part.decal, part.side, part.layer), slot, tint, i, this.id(part, i), true);
+      for (const part of parts) hits.add(hits.surface(part.hit!, part.start / 3, part.decal, part.side, part.layer), slot, tint, copy, this.id(part, i), true);
       return;
     }
     // The records of a batch begin at the triangles of the shape that its object has.
     const surface = batched ? hits.surface(first.hit!, batched.shapes[i]!.start / 3, first.decal, first.side, first.layer) : this.surface!;
-    hits.add(surface, slot, tint, i, this.id(first, i));
+    hits.add(surface, slot, tint, copy, this.id(first, i));
   }
 
   private id({ history }: TracedPart, i: number) {

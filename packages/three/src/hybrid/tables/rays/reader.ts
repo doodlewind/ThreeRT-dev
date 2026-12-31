@@ -8,7 +8,7 @@ import type { InstanceVertices, ObjectRuns } from "../../scene/instance-vertices
 import type { MeshRecord, NativeSyncResult } from "../../scene/instances.ts";
 import type { DrawSection } from "../../scene/sections.ts";
 import type { HitRecord } from "../bounce.ts";
-import type { MotionBatch } from "../motion.ts";
+import type { CrowdRows, MotionBatch } from "../motion.ts";
 
 /** Triangles of a mesh that have one material. */
 export type TracedPart = DrawSection & {
@@ -53,6 +53,8 @@ export interface TracedMesh {
   deformed?: ComputedVertices;
   /** Every copy has a shape of its own. */
   batched?: BatchedObjects;
+  /** Its copies are some of this crowd, which the camera draws. */
+  crowd?: CrowdRows;
 }
 
 /** The mesh that is being placed. There is one of these, and the next mesh takes it over. */

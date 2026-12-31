@@ -283,6 +283,75 @@ fn install_hit_records(c: Ctx, o: Value) {
     }));
 }
 
+/// Copies of large instanced meshes, of which rays meet those that look largest (ray/crowds.rs). Someone has written to
+/// `written` of them, pairs of the first and the one after the last, or anywhere.
+#[cfg(feature = "ray-query")]
+fn install_crowds(c: Ctx, o: Value) {
+    use crate::ray::crowds::{Eye, RANGES, Range, Values, with};
+    fn floats<'a>(c: Ctx, a: &[Value], i: usize) -> Result<&'a mut [f32], String> {
+        elements::<f32>(c, arg(a, i), TypedArrayType::Float32).ok_or_else(|| "crowd: expected a Float32Array".into())
+    }
+    fn words<'a>(c: Ctx, a: &[Value], i: usize) -> Result<&'a mut [u32], String> {
+        elements::<u32>(c, arg(a, i), TypedArrayType::Uint32).ok_or_else(|| "crowd: expected a Uint32Array".into())
+    }
+    fn written<'a>(c: Ctx, a: &[Value], i: usize) -> Result<Option<&'a [Range]>, String> {
+        if is_missing(c, a, i) { Ok(None) } else { words(c, a, i).map(|w| Some(&*w.as_chunks::<2>().0)) }
+    }
+    o.set(c, "crowdAdd", c.function(|c, _, _| Ok(args::int_val(c, with(|all| all.add()) as i32))));
+    o.set(c, "crowdRemove", c.function(|c, _, a| {
+        with(|all| all.remove(u(c, a, 0)));
+        Ok(args::undef(c))
+    }));
+    // (crowd, matrices, count, ball around the geometry, written)
+    o.set(c, "crowdLook", c.function(|c, _, a| {
+        let matrices = floats(c, a, 1)?.as_chunks::<16>().0;
+        let matrices = matrices.get(..u(c, a, 2) as usize).ok_or("crowd: too few matrices")?;
+        let &[x, y, z, radius] = &*floats(c, a, 3)? else { return Err("crowd: expected a ball".into()) };
+        let written = written(c, a, 4)?;
+        with(|all| Some(all.get(u(c, a, 0))?.look(matrices, [x, y, z, radius], written))).ok_or("crowd: unknown")?;
+        Ok(args::undef(c))
+    }));
+    // (numbers of the crowds, six for each: the place of the camera in its space and the lengths of its axes, room): in place
+    // of the number of a crowd that has nothing to take there is a zero.
+    o.set(c, "crowdChoose", c.function(|c, _, a| {
+        let eyes = elements::<f64>(c, arg(a, 1), TypedArrayType::Float64).ok_or("crowd: expected a Float64Array")?;
+        let ids = words(c, a, 0)?;
+        let views: Vec<_> = ids.iter().zip(eyes.as_chunks::<6>().0)
+            .map(|(&id, &[x, y, z, a, b, c])| (id, Eye { at: [x, y, z], scale: [a, b, c] })).collect();
+        Ok(args::int_val(c, with(|all| {
+            let wanted = all.choose(&views, u(c, a, 2) as usize);
+            for id in ids {
+                if !all.get(*id).is_some_and(|crowd| crowd.waits()) {
+                    *id = 0;
+                }
+            }
+            wanted
+        }) as i32))
+    }));
+    // (crowd, matrices, those of the copies that are in, colors | null, the same, the copy at each place, numbers | null,
+    // written matrices, written colors, how many can come, report): the report has the first place of those that are all free, how
+    // many are in and have come, how many ranges of places and of numbers have changed, and these.
+    o.set(c, "crowdTake", c.function(|c, _, a| {
+        let matrices = Values { all: floats(c, a, 1)?.as_chunks::<16>().0, inside: floats(c, a, 2)?.as_chunks_mut::<16>().0, written: written(c, a, 7)? };
+        let tints = if is_missing(c, a, 3) { None } else {
+            Some(Values { all: floats(c, a, 3)?.as_chunks::<3>().0, inside: floats(c, a, 4)?.as_chunks_mut::<3>().0, written: written(c, a, 8)? })
+        };
+        let copies = words(c, a, 5)?;
+        let numbers = if is_missing(c, a, 6) { None } else { Some(words(c, a, 6)?) };
+        let report = words(c, a, 10)?;
+        let taken = with(|all| Some(all.get(u(c, a, 0))?.take(matrices, tints, copies, numbers, u(c, a, 9) as usize))).ok_or("crowd: unknown")?;
+        if report.len() < 4 * RANGES + 5 {
+            return Err("crowd: no room for the report".into());
+        }
+        let (head, ranges) = report.split_at_mut(5);
+        head.copy_from_slice(&[taken.end, taken.used as u32, taken.come as u32, taken.places.len() as u32, taken.numbers.len() as u32]);
+        for (to, from) in ranges.as_chunks_mut::<2>().0.iter_mut().zip(taken.places.iter().chain(&taken.numbers)) {
+            *to = *from;
+        }
+        Ok(args::undef(c))
+    }));
+}
+
 pub fn install(c: Ctx, native: Value) {
     let o = c.object();
     native.set(c, "gpu", o);
@@ -327,6 +396,7 @@ pub fn install(c: Ctx, native: Value) {
             let taken = crate::ray::chunks::with(|s| s.take(u(c, a, 0) as usize, positions.as_chunks_mut::<9>().0, origins));
             Ok(args::int_val(c, taken as i32))
         }));
+        install_crowds(c, o);
         // Copies placed by the GPU: `world/placed.rs`.
         o.set(c, "worldPlaces", c.function(|c, _, _| Ok(args::int_val(c, crate::ray::can_place(&gpu()?.device) as i32))));
         // (scene, batch, balls, regions): how many copies have moved. `regions` begins with their number, or `!` of it if there

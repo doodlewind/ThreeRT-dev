@@ -6,7 +6,8 @@ import * as T from "three/webgpu";
 import type { Handle, RenderGraph } from "../../graph/graph.ts";
 import { Shader, type Kernel } from "../../graph/shader.ts";
 import { array, struct, u32, vec4f, vec4u, type View } from "../../graph/struct.ts";
-import { stored, Written } from "../../scene/attributes.ts";
+import { Written } from "../../scene/attributes.ts";
+import { sphereOf } from "../../scene/geometry-content.ts";
 import { BUCKET, GROUP, keptWGSL } from "../../shared/kept.ts";
 import { callsBack } from "../../scene/callbacks.ts";
 import type { Chosen, Pass, Range, RenderObject, Values } from "./calls.ts";
@@ -140,23 +141,6 @@ function counts(ro: RenderObject) {
   let known = programs.get(state);
   if (known === undefined) programs.set(state, known = state.vertexShader.includes("instance_index"));
   return known;
-}
-
-const spheres = new WeakMap<object, { version: number; sphere: T.Sphere }>();
-/** Around the vertices as they are now. The sphere that a geometry has can be an older one, or that of an application. */
-export function sphereOf(geometry: T.BufferGeometry) {
-  const position = geometry.getAttribute("position") as T.BufferAttribute | T.InterleavedBufferAttribute | undefined;
-  if (!position || stored(position)) return;
-  const data = position instanceof T.InterleavedBufferAttribute ? position.data : position;
-  // Some have their values on the GPU alone.
-  if (data.usage !== T.StaticDrawUsage || data.array.length < data.count * (position === data ? position.itemSize : (data as T.InterleavedBuffer).stride)) return;
-  let known = spheres.get(position);
-  if (known?.version !== data.version) {
-    const shell = new T.BufferGeometry().setAttribute("position", position);
-    shell.computeBoundingSphere();
-    spheres.set(position, known = { version: data.version, sphere: shell.boundingSphere! });
-  }
-  return known!.sphere;
 }
 
 export class CopiesInView {

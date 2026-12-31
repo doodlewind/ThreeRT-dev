@@ -183,7 +183,7 @@ npm run check:hybrid -- --app out/hybrid-app --require-rt --frames 8 --size 1280
 
 This runs the built application directly. It writes automatic, raster and forced fallback PNGs and a JSON report to the application's `validation` folder (override with `--out dir`). The first command also checks that the app can present a frame in a hidden native window. The second requires an active traced view. Timing, randomness and application state can differ across launches, so the checker does not assume matching pixels. Use deterministic inputs when comparing results.
 
-Inspect `stats.rasterReason` to distinguish a disabled effect, missing device support, an incompatible view or a scene without eligible geometry. Check `skippedMeshes` and `skippedTextures` for scene coverage. The separate `reconstructionFallback` field describes changes to image reconstruction.
+Inspect `stats.rasterReason` to distinguish a disabled effect, missing device support, an incompatible view or a scene without eligible geometry. Check `skippedMeshes`, `skippedCopies` and `skippedTextures` for scene coverage. The separate `reconstructionFallback` field describes changes to image reconstruction.
 
 ### Inspecting a game
 
@@ -481,7 +481,7 @@ renderer.setAnimationLoop(() => {
 // Stop the loop, call pass.dispose(), then renderer.dispose().
 ```
 
-Use `light.castShadow`, `mesh.castShadow` and `mesh.receiveShadow` as in three.js. `available` describes hardware support. The explicit pass also exposes `bounceAvailable`. Read `stats.active` after each draw. Copy `stats` if you need to retain it. It reports `instances`, `skippedMeshes`, `blasBuilds` (all BLAS commands), `blasRebuilds`, `blasQualityRebuilds` (a subset: their turn after many updates in place), `blasRefits`, `blasReused`, `instanceUpdates`, `tlasBuilt`, position and material upload counts, texture fallbacks, render and ray dimensions, `historyFrames`, `upscaler`, `denoiser` and `reconstructionFallback`. Create a new pass to change options. The automatic adapter and the per-instance API leave nested rendering alone.
+Use `light.castShadow`, `mesh.castShadow` and `mesh.receiveShadow` as in three.js. `available` describes hardware support. The explicit pass also exposes `bounceAvailable`. Read `stats.active` after each draw. Copy `stats` if you need to retain it. It reports `instances`, `skippedMeshes`, `skippedCopies`, `blasBuilds` (all BLAS commands), `blasRebuilds`, `blasQualityRebuilds` (a subset: their turn after many updates in place), `blasRefits`, `blasReused`, `instanceUpdates`, `tlasBuilt`, position and material upload counts, texture fallbacks, render and ray dimensions, `historyFrames`, `upscaler`, `denoiser` and `reconstructionFallback`. Create a new pass to change options. The automatic adapter and the per-instance API leave nested rendering alone.
 
 ## Ray sampling
 
@@ -764,6 +764,7 @@ The options below make a traced city fit into 33 ms on an Adreno 740. All are of
 | `nearLights` | The camera pass skips point and spot lights out of a pixel's reach. The image is the same. With more than 256 lights it only skips those out of the camera's view. |
 | `tintedShadows: false` | Light passes through transparent surfaces unchanged. Needed for `cutoutPass`. |
 | `cutoutPass` | Cut-out materials run in a second, indirect dispatch, only for shadow rays that meet one. The shadows are the same, four to five times as fast. Occlusion rays skip cut-outs. |
+| `maxRayInstances` | Rays meet no more instances than this, those that look largest. See [more copies than rays can meet](#more-copies-than-rays-can-meet). |
 | `distantRefits` | From this distance on, a deforming mesh refits its acceleration structure every second frame, from three times as far every fourth. Only its shadow is late. |
 | `interleavedAO` | A quarter of the ray grid traces occlusion in each frame. Needs the built-in temporal filter, so it rests while a joint denoiser runs. |
 | `interleavedGI` | One diffuse bounce for the price of the occlusion: a ray for one pixel of every 4 × 4 block. It takes light from the environment map and from the previous frame where the ray lands in view, and estimates the rest. Needs the built-in temporal filter and an equirectangular `scene.environment`. Ignored with `globalIllumination`, which evaluates the materials. A pixel that has just come into view takes the average of about a hundred rays on the same surface, and later its own nine a frame. Set `historyLength` to 32: a pass over the block takes 16 frames. |
@@ -867,6 +868,16 @@ New batches, membership changes, incompatible geometry and custom accessors use 
 For pools with a single surface, an unchanged run can advance ray membership, hit rows and motion history together. Edits and singular transforms split runs. The ray scene validates each slot even when a run is out of order. Multiple materials and changed hit data keep individual visits. Multi-row motion batches store their frame stamps in a contiguous array of 8 bytes per allocated row.
 
 `stats.reusedInstances` counts live slots carried forward. `stats.instanceUpdates` counts individual slot updates, including direct moves and removals. A material change may update hit data without changing a transform. Motion rows return to identity on the first stationary frame. Sparse ordered [storage writes](../packages/three/src/hybrid/tables/textures/surface.ts) skip gaps of at least 4 KiB. Disordered edits can coalesce into a wider write.
+
+### More copies than rays can meet
+
+Rays meet at most 1,048,576 instances, and `maxRayInstances` sets a smaller number. In a scene with more than that, rays meet the copies of an `InstancedMesh` that look largest from where the camera is. The camera draws all of them as ever. The others cast no traced shadow, and no reflection shows them. `stats.skippedCopies` counts them. Among copies near the ground this happens far away. From high above, where all copies look alike, the edge between those with a shadow and those without can be seen. A smaller number also saves GPU time: in each frame in which an instance moves, the acceleration structure over all of them is built again.
+
+The size of a copy is its radius over its distance, so a large tree far away can come before a bush nearby. The copies behind the camera count like those in front of it: they cast shadows into the picture, and mirrors show them. So it makes no difference where the camera looks. The host sorts the copies [into the cells of a grid](src/ray/crowds.rs) and compares cells, each by its largest copy. A cell comes in once it is among the largest that fill 95% of the room, and leaves when it is no longer among those that fill all of it, so none comes and goes from frame to frame. After a jump of the camera they come in over several frames.
+
+What the pass keeps for each copy, it keeps only [for those that rays meet](../packages/three/src/hybrid/passes/prepare/crowds.ts). The others share their motion, which is that of the mesh. One that moves by itself out there has no motion vector.
+
+This is for meshes with 64 copies or more. Other meshes count too, and their instances come first. That also goes for copies with a program that moves vertices, with morph targets, of an `InstancedBufferGeometry` or with more than five vertex attributes (four if the copies have colors), and for the objects of a `BatchedMesh`. The [check scene](sample/crowds-test.ts) compares a crowd with meshes that are divided by hand.
 
 ### Batches
 

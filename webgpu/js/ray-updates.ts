@@ -90,6 +90,9 @@ export class RayUpdates {
     }
   }
 
+  /** How many more there can be before the next build. What goes in this frame keeps its slots until then. */
+  get room() { return MAX - this.high + this.free.length; }
+
   // Called only after native validation of the slot mapping. Do not keep
   // the source array alive after the owning mesh leaves the scene.
   bindBatch(id: number, slots: Int32Array, count: number): boolean {

@@ -183,6 +183,10 @@ fixture("visible-triangles", /visible triangles checks passed/, () => {
 fixture("copies-in-view", /copies in view checks passed/, () => {
   equivalent("copies-whole", "copies-view");
 });
+fixture("crowds", /crowd checks passed/, () => {
+  for (const at of ["", "-21", "-40"]) equivalent("crowds-split" + at, "crowds-crowd" + at, 0.01, 16);
+  compare("crowds-split", "crowds-untraced");
+});
 fixture("one-sided", /one-sided checks passed/, () => {
   for (const name of ["mirror", "queue", "occlusion", "coarse", "probes"]) {
     const probes = name === "probes", none = `sides-${name === "queue" ? "mirror" : name}-none`;

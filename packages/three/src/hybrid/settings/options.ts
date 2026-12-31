@@ -76,6 +76,11 @@ export interface HybridOptions {
    * times as far every fourth. The camera still draws its current pose; the shadows it casts are up to three frames
    * late. Saves GPU time with a crowd of skinned meshes. Default: always refit. */
   distantRefits?: number;
+  /** The most instances that rays meet: each copy of an `InstancedMesh` is one, and any other mesh is one. When a scene has
+   * more, those copies are left out that look smallest from where the camera is. It draws them as ever, but they cast no
+   * shadow and no reflection shows them. By default as many as a ray scene can have, 1,048,576. Each frame in which one of
+   * them moves costs GPU time by how many there are. */
+  maxRayInstances?: number;
   /** Metres a mesh's traced geometry can lie outside the surface that is drawn. For scenes that draw fine clusters and
    * trace a coarse cut of them: a ray that starts inside its own coarse cut starts at that cut's outside instead, for
    * shadows, occlusion, indirect light and reflections. Default 0: only simplified meshlets are corrected, for shadows
@@ -275,6 +280,9 @@ export interface HybridStats {
   lights: number;
   instances: number;
   skippedMeshes: number;
+  /** Copies of instanced meshes that the camera draws and no ray meets: there are more than `maxRayInstances`, and these
+   * look smallest. */
+  skippedCopies: number;
   /** Meshes visible to the camera but temporarily withheld from secondary rays during background compilation. */
   pendingMeshes: number;
   /** Surface programs still compiling while a compatible visibility pipeline runs. */
@@ -420,6 +428,7 @@ export const emptyStats = (): HybridStats => ({
   lights: 0,
   instances: 0,
   skippedMeshes: 0,
+  skippedCopies: 0,
   pendingMeshes: 0,
   pendingPrograms: 0,
   upscaler: "off",
@@ -522,6 +531,8 @@ export function checkHybridOptions(options: RayTracingOptions) {
     throw new RangeError("minRenderPixels must be a positive integer");
   if (options.reservedGpuMs !== undefined && !(options.reservedGpuMs >= 0 && options.reservedGpuMs < Infinity))
     throw new RangeError("reservedGpuMs must be a finite nonnegative number");
+  if (options.maxRayInstances !== undefined && !(Number.isInteger(options.maxRayInstances) && options.maxRayInstances > 0))
+    throw new RangeError("maxRayInstances must be a positive integer");
   if (options.distantRefits !== undefined && !(options.distantRefits >= 0))
     throw new RangeError("distantRefits must be a nonnegative number");
   if (options.proxyTolerance !== undefined && !(options.proxyTolerance >= 0 && options.proxyTolerance < Infinity))

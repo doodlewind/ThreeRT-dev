@@ -2,7 +2,7 @@
 // and two exact base-2048 digits to one RGBA16F attachment. The sign of
 // the high digit distinguishes packed copies from individual rows.
 import * as THREE from "three/webgpu";
-import { Fn, batchIndirectIndex, instanceIndex, uniform, vec4 } from "three/tsl";
+import { Fn, batchIndirectIndex, instanceIndex, select, uniform, vec4 } from "three/tsl";
 import { packNormal, packReceiver, unpackReceiver, zeroReflection } from "../shared/receiver.ts";
 import { Rows } from "../graph/rows.ts";
 import type { NativeWorld } from "../../three-compat.ts";
@@ -191,12 +191,25 @@ export type MotionBatch = {
   recolored?: boolean;
   /** The frame in which the GPU has written the motion of its copies last. */
   followed?: number;
+  /** Of a mesh that holds some copies of a crowd: the row that the others have together, and which copy is at each place. */
+  others?: { batch: MotionBatch; copies: Uint32Array };
 };
+
+/** An instanced mesh of which only some copies have a row of their own: those of another mesh, which nobody draws. */
+export interface CrowdRows {
+  readonly source: THREE.InstancedMesh;
+  /** Which of its copies is at each place of the other mesh. */
+  readonly copies: Uint32Array;
+  /** The place of each of its copies, or `numberOutside`. */
+  readonly numbers: THREE.InstancedBufferAttribute;
+}
 
 const MAX_ROWS = 2048 * 2048;
 // A power of two leaves the low bits for an individual copy's history ID.
 // Fall back to dense rows if a packed address would exceed 22 bits.
 const COPIES_PER_ROW = 64;
+/** The number of a copy that has no place. Paired with webgpu/src/ray/crowds.rs. */
+export const numberOutside = (copy: number) => MAX_ROWS + copy % COPIES_PER_ROW;
 
 class HistoryInputs {
   private readonly values: unknown[] = [];
@@ -323,23 +336,22 @@ function numbersFor(copies: number) {
  * (view/draws/copies.ts). */
 class CopyNumber extends THREE.ReferenceAttributeNode {
   static get type() { return "CopyNumber"; }
-  constructor() { super("copyNumber", "uint"); }
-  override getValueFromReference(mesh: object) { return numbersFor((mesh as THREE.InstancedMesh).instanceMatrix.count); }
+  private readonly _table: MotionTable;
+  constructor(table: MotionTable) {
+    super("copyNumber", "uint");
+    this._table = table;
+  }
+  override getValueFromReference(mesh: object) {
+    return this._table.numbersOf(mesh as THREE.InstancedMesh) ?? numbersFor((mesh as THREE.InstancedMesh).instanceMatrix.count);
+  }
 }
 const VERTEX_BUFFERS = 8;
 /** Beside the matrices, the color and the attributes of the geometry there has to be a vertex buffer left. */
-function numbered(object: THREE.Object3D | null, builder: THREE.NodeBuilder) {
+export function numbered(object: THREE.Object3D | null, previous: boolean) {
   const mesh = object as THREE.InstancedMesh | null;
-  return !!mesh?.isInstancedMesh && Object.keys(mesh.geometry.attributes).length + 2 + Number(!!mesh.instanceColor) +
-    Number((builder as unknown as { needsPreviousData(): boolean }).needsPreviousData()) <= VERTEX_BUFFERS;
+  return !!mesh?.isInstancedMesh &&
+    Object.keys(mesh.geometry.attributes).length + 2 + Number(!!mesh.instanceColor) + Number(previous) <= VERTEX_BUFFERS;
 }
-
-/** The number of the copy a pixel is on. The draws of a BatchedMesh are in another order for every camera. */
-const copyIndex = Fn((_: [], builder: THREE.NodeBuilder) => {
-  const { object } = builder;
-  return ((object as THREE.BatchedMesh).isBatchedMesh ? batchIndirectIndex : numbered(object, builder)
-    ? new CopyNumber() as unknown as THREE.Node<"uint"> : instanceIndex).toFloat();
-});
 
 const byte = (x: number) => Math.round(Math.max(0, Math.min(1, x)) * 255);
 
@@ -350,6 +362,8 @@ function colorMorphs(mesh: THREE.InstancedMesh, material: THREE.Material) {
 export class MotionTable {
   classifyReflections = false;
   readonly rows = new Rows(16);
+  /** Those with some copies in another mesh, and the histories that these have there, for each material or for all. */
+  private crowds = new WeakMap<THREE.Object3D, { frame: number; numbers: THREE.InstancedBufferAttribute; tracks: Map<THREE.Material | undefined, MotionBatch> }>();
   /** For every instance that a ray can hit, one more than its row while it moves, and zero while it stands still. */
   readonly movers = new Rows(1);
   /** The frame of every place in there that is not zero. */
@@ -397,6 +411,7 @@ export class MotionTable {
     if (this.renewed) {
       this.objects = new WeakMap();
       this.groups = new WeakMap();
+      this.crowds = new WeakMap();
       this.next = 0;
     }
     this.release(this.renewed || this.crowded);
@@ -414,12 +429,40 @@ export class MotionTable {
     if (material && !groups) this.groups.set(mesh, groups = new WeakMap());
     let batch = material ? groups!.get(material) : this.objects.get(mesh);
     if (!batch) {
-      batch = { offset: 0, instances: [], registered: this.frame, frame: 0, copies: 1, span: 1, room: 0, receiver: 0,
-        skipReflection: false, color: 0, metalness: 0, rewrite: false };
+      batch = this.blank();
       if (material) groups!.set(material, batch);
       else this.objects.set(mesh, batch);
     }
-    const m = (material ?? mesh.material) as THREE.MeshStandardMaterial;
+    this.enroll(batch, mesh, count, (material ?? mesh.material) as THREE.MeshStandardMaterial, placed);
+    return batch;
+  }
+
+  private blank(): MotionBatch {
+    return { offset: 0, instances: [], registered: this.frame, frame: 0, copies: 1, span: 1, room: 0, receiver: 0,
+      skipReflection: false, color: 0, metalness: 0, rewrite: false };
+  }
+
+  /** The camera draws the rows of `batch`, which are those of a mesh with some copies of the crowd, with the whole crowd.
+   * The other copies stand still in it, so that one row says where all of them were. `last` is where the crowd was itself. */
+  crowd(batch: MotionBatch, { source, copies, numbers }: CrowdRows, last: THREE.Matrix4, content: GeometryContent, material?: THREE.Material) {
+    let crowd = this.crowds.get(source);
+    if (crowd?.numbers !== numbers) this.crowds.set(source, crowd = { frame: 0, numbers, tracks: new Map() });
+    crowd!.frame = this.frame;
+    crowd!.tracks.set(material, batch);
+    const others = batch.others?.batch ?? this.blank();
+    batch.others = { batch: others, copies };
+    this.enroll(others, source, COPIES_PER_ROW, (material ?? source.material) as THREE.MeshStandardMaterial, true, true);
+    this.add(source, others, 0, source.matrixWorld, last, content, material);
+  }
+
+  /** The place of each copy, if not all of them have a row. */
+  numbersOf(mesh: THREE.InstancedMesh) {
+    const crowd = this.crowds.get(mesh);
+    return crowd?.frame === this.frame ? crowd.numbers : undefined;
+  }
+
+  /** `alike`: nothing of these copies differs but their numbers. */
+  private enroll(batch: MotionBatch, mesh: THREE.Mesh, count: number, m: THREE.MeshStandardMaterial, placed: boolean, alike = false) {
     const receiver = packReceiver(m, mesh);
     const skipReflection = this.classifyReflections && zeroReflection(m, mesh);
     const rgb = m.color ? byte(m.color.r) + byte(m.color.g)*256 + byte(m.color.b)*65536 : 0xffffff;
@@ -443,7 +486,7 @@ export class MotionTable {
     // validates the shared material once, then uses a range of distinct IDs.
     // Hit reuse needs individual CPU IDs, and a tint or a color morph can
     // invalidate one copy without invalidating its neighbours.
-    const shared = placed && count > 1 && (!this.validateColor || (this.packCopies &&
+    const shared = alike || placed && count > 1 && (!this.validateColor || (this.packCopies &&
       !(mesh instanceof THREE.InstancedMesh && (mesh.instanceColor || colorMorphs(mesh, m)))));
     const copies = shared ? count : 1;
     let span = this.packCopies && copies >= COPIES_PER_ROW ? COPIES_PER_ROW : 1;
@@ -475,7 +518,15 @@ export class MotionTable {
       else frames[0] = batch.frame;
       batch.frames = frames;
     }
-    return batch;
+  }
+
+  /** The number by which a history knows its copy again. Copies of a crowd have the same one in it and among the others, where
+   * every 64th has the same. So a copy that changes sides goes on with its history. Reflections look for one copy by it. */
+  private identity({ others, copies }: MotionBatch, instance: number) {
+    if (others && !this.validateColor) return others.batch.instances[0].id + others.copies[instance] % COPIES_PER_ROW;
+    const id = this.next + 1;
+    this.next += copies;
+    return id;
   }
 
   /** Takes the rows of the batches that were not there in the last frame, or of all. */
@@ -588,7 +639,7 @@ export class MotionTable {
       now[0] = a; now[1] = b; now[2] = c; now[3] = x; now[4] = d; now[5] = e; now[6] = f; now[7] = y; now[8] = h; now[9] = j; now[10] = k; now[11] = z;
       let moved = false;
       if (valid) for (let n = 0; n < 12; n++) if (poses[q + n] !== now[n]) { moved = true; break; }
-      if (!valid && previous !== frame) ids[i] = ++this.next;
+      if (!valid && previous !== frame) ids[i] = this.identity(batch, i);
       if (moved) {
         // From where it is now to where it was: the pose before times the inverse of this one.
         const s = 1 / det, A1 = (c * j - b * k) * s, B1 = (a * k - c * h) * s, C1 = (b * h - a * j) * s, A2 = (b * f - c * e) * s, B2 = (c * d - a * f) * s, C2 = (a * e - b * d) * s;
@@ -699,10 +750,7 @@ export class MotionTable {
     } else this.transform.identity();
     // Invalidate the identity across a missing frame or vertex edit. A
     // reused TLAS slot must never inherit another object's history.
-    if (!valid && previous !== this.frame) {
-      old.id = this.next + 1;
-      this.next += batch.copies;
-    }
+    if (!valid && previous !== this.frame) old.id = this.identity(batch, instance);
     if (batch.copies === 1) this.write(batch, instance, old.id);
     else if (valid && !old.moved && !stopped && !batch.rewrite) {
       this.rows.retain(batch.offset + Math.ceil(batch.copies / batch.span) - 1);
@@ -755,10 +803,7 @@ export class MotionTable {
         this.bounds.moved3x4(own ?? content.geometry, from, 0, world3x4, worldOff);
       }
     }
-    if (!valid && previous !== this.frame) {
-      old.id = this.next + 1;
-      this.next += batch.copies;
-    }
+    if (!valid && previous !== this.frame) old.id = this.identity(batch, instance);
     if (batch.copies === 1) {
       this.write3x4(batch, instance, old.id, old.moved ? motion3x4 : undefined, motionOff);
     } else if (valid && !old.moved && !stopped && !batch.rewrite) {
@@ -822,21 +867,45 @@ export class MotionTable {
     }
   }
 
-  offset(object: THREE.Object3D, material?: THREE.Material) {
-    const batch = material ? this.groups.get(object)?.get(material) : this.objects.get(object);
+  private drawn(object: THREE.Object3D, material?: THREE.Material) {
+    const crowd = this.crowds.get(object);
+    const batch = crowd?.frame === this.frame ? crowd.tracks.get(material)
+      : material ? this.groups.get(object)?.get(material) : this.objects.get(object);
     // An old batch retains the previous poses even when this view skipped
     // its material. Its former row may already belong to another draw.
-    if (batch?.registered !== this.frame) return;
-    return batch.span > 1 ? MAX_ROWS + batch.offset * batch.span : batch.offset;
+    if (batch?.registered === this.frame) return batch;
+  }
+
+  /** The number of its first copy. */
+  private addressOf({ span, offset }: MotionBatch) { return span > 1 ? MAX_ROWS + offset * span : offset; }
+
+  offset(object: THREE.Object3D, material?: THREE.Material) {
+    const batch = this.drawn(object, material);
+    return batch && this.addressOf(batch);
   }
 
   prepassOffset(object: THREE.Object3D, material?: THREE.Material) {
     return this.offset(object, material) ?? 0;
   }
 
+  /** The same for a copy whose number is `numberOutside`. */
+  prepassOffsetOutside(object: THREE.Object3D, material?: THREE.Material) {
+    const others = this.drawn(object, material)?.others?.batch;
+    return others ? this.addressOf(others) - MAX_ROWS : 0;
+  }
+
   pack(n: THREE.Node<"vec3">, material?: THREE.Material, row?: THREE.Node<"float">) {
-    const index = row ?? uniform(0).onObjectUpdate(({ object }) =>
-      this.prepassOffset(object!, material)).add(copyIndex());
+    const first = uniform(0).onObjectUpdate(({ object }) => this.prepassOffset(object!, material));
+    const outside = uniform(0).onObjectUpdate(({ object }) => this.prepassOffsetOutside(object!, material));
+    const index = row ?? Fn((_: [], builder: THREE.NodeBuilder) => {
+      const { object } = builder;
+      if (numbered(object, (builder as unknown as { needsPreviousData(): boolean }).needsPreviousData())) {
+        const copy = (new CopyNumber(this) as unknown as THREE.Node<"uint">).toFloat();
+        return copy.add(select(copy.lessThan(MAX_ROWS), first, outside));
+      }
+      // The draws of a BatchedMesh are in another order for every camera.
+      return first.add(((object as THREE.BatchedMesh).isBatchedMesh ? batchIndirectIndex : instanceIndex).toFloat());
+    })();
     const oct = packNormal(n);
     // Binary16 represents every integer from -2048 through 2048 exactly.
     const high = index.div(2048).floor();

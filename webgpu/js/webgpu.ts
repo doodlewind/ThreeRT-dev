@@ -239,6 +239,7 @@ class GPURayScene extends GPUObjectBase {
   get blasRefits() { return this.updates.refits; }
   get blasQualityRebuilds() { return this.updates.qualityRebuilds; }
   get blasCount() { return this.updates.live; }
+  get room() { return this.updates.room; }
 
   constructor() {
     super(N.createRayScene(), "ThreeRT scene", false);
@@ -282,6 +283,21 @@ class GPURayScene extends GPUObjectBase {
     size: (chunk: number): number => N.rayChunkSize(chunk),
     take: (chunk: number, positions: Float32Array, origins: Uint32Array) => !!N.rayChunkTake(chunk, positions, origins),
     end: () => { N.rayChunkSort(0); },
+  };
+
+  /** Finds the copies that rays meet when there are more than a scene holds, natively (webgpu/src/ray/crowds.rs). */
+  readonly crowds = {
+    add: (): number => N.crowdAdd(),
+    remove: (crowd: number) => { N.crowdRemove(crowd); },
+    look: (crowd: number, matrices: Float32Array, count: number, ball: Float32Array, written?: Uint32Array) => {
+      N.crowdLook(crowd, matrices, count, ball, written);
+    },
+    choose: (crowds: Uint32Array, eyes: Float64Array, room: number): number => N.crowdChoose(crowds, eyes, room),
+    take: (crowd: number, matrices: Float32Array, near: Float32Array, colors: Float32Array | null, tints: Float32Array | null,
+        copies: Uint32Array, numbers: Uint32Array | null, moved: Uint32Array | undefined, tinted: Uint32Array | undefined, most: number,
+        report: Uint32Array) => {
+      N.crowdTake(crowd, matrices, near, colors, tints, copies, numbers, moved, tinted, most, report);
+    },
   };
 
   readonly prepassBundles = N.raster === 1;

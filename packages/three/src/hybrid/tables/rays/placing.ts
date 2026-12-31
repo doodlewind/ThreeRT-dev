@@ -188,7 +188,7 @@ export class Placing {
   }
 
   /** What the camera has of the matrices or the colors of copies. */
-  private readonly sent = (a: THREE.InstancedBufferAttribute): Sent => {
+  readonly sent = (a: THREE.InstancedBufferAttribute): Sent => {
     // The matrices of a few copies are uniforms, and three.js does not ask those for their version.
     if (a.usage === THREE.DynamicDrawUsage || a.itemSize === 16 && 64 * a.count <= this.uniforms) return "always";
     return this.attributes.has(a) ? this.attributes.get(a).version : undefined;

@@ -1,4 +1,5 @@
 import * as THREE from "three/webgpu";
+import { stored } from "./attributes.ts";
 
 let last = 0;
 /** For the looks of one frame: a geometry that many meshes share is looked at once. */
@@ -58,4 +59,21 @@ export function contentOf(geometry: THREE.BufferGeometry) {
   let content = contents.get(geometry);
   if (!content) contents.set(geometry, content = new GeometryContent(geometry));
   return content;
+}
+
+const spheres = new WeakMap<object, { version: number; sphere: THREE.Sphere }>();
+/** Around the vertices as they are now. The sphere that a geometry has can be an older one, or that of an application. */
+export function sphereOf(geometry: THREE.BufferGeometry) {
+  const position = geometry.getAttribute("position") as THREE.BufferAttribute | THREE.InterleavedBufferAttribute | undefined;
+  if (!position || stored(position)) return;
+  const data = position instanceof THREE.InterleavedBufferAttribute ? position.data : position;
+  // Some have their values on the GPU alone.
+  if (data.usage !== THREE.StaticDrawUsage || data.array.length < data.count * (position === data ? position.itemSize : (data as THREE.InterleavedBuffer).stride)) return;
+  let known = spheres.get(position);
+  if (known?.version !== data.version) {
+    const shell = new THREE.BufferGeometry().setAttribute("position", position);
+    shell.computeBoundingSphere();
+    spheres.set(position, known = { version: data.version, sphere: shell.boundingSphere! });
+  }
+  return known!.sphere;
 }

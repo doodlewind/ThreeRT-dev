@@ -5,6 +5,7 @@
 import * as THREE from "three/webgpu";
 import { rendererTime, type RayScene } from "../three-compat.ts";
 import { isRayGroup, type RayGroup } from "../streaming/group.ts";
+import { Crowds } from "./passes/prepare/crowds.ts";
 import type { Drawn, Part, TraceEstimate, View } from "./passes/prepare/drawn.ts";
 import { type MeshInput, onlyTraced, SceneMeshes } from "./passes/prepare/meshes.ts";
 import type { ParticleSet } from "./passes/prepare/particle-sets.ts";
@@ -44,6 +45,8 @@ interface SceneInput extends MeshInput, LightInput {
   rays: RayScene;
   /** Metres from which a figure's acceleration structure can lag behind its pose. */
   distantRefits?: number;
+  /** The most instances that rays meet. */
+  maxRayInstances?: number;
   emitters?: ReflectionEmitters;
   visible?: VisibleTriangles;
   chunks?: RayChunks;
@@ -60,6 +63,7 @@ export class SceneDraws {
   private readonly traced = new Map<ParticleBatch, Drawn>();
   private readonly placing: Placing;
   private readonly shapes: RayShapes;
+  private readonly crowds: Crowds;
   private currentFrame = 0;
   private pending = false;
   private lastScene = -1;
@@ -72,6 +76,7 @@ export class SceneDraws {
     this.input = input;
     this.placing = new Placing(input.renderer, input.rays, input.distantRefits);
     this.shapes = new RayShapes(input.renderer, input.rays, this.placing);
+    this.crowds = new Crowds(input.rays, this.placing, input.maxRayInstances);
     this.lights = new SceneLights(input);
     this.meshes = new SceneMeshes(input, this.placing);
   }
@@ -271,16 +276,21 @@ export class SceneDraws {
     const waiting = pending && new Set<THREE.Mesh>();
     const chunks = view.projection || inspector ? undefined : this.input.chunks;
     if (!chunks) this.input.chunks?.suspend();
+    const maskOf = ({ o, mask, faces = 0 }: Pick<Drawn, "o" | "mask" | "faces">) => {
+      const met = parked(o) ? 0 : mask & 1 ? (mask & ~1) | hits.shadowLayers.caster(o) : mask;
+      return met && met | faces;
+    };
+    // The numbers of meshlets go by the copies of the scene.
+    if (view.projection) this.crowds.clear();
+    else stats.skippedCopies = this.crowds.arrange(visible, camera, draw => maskOf(draw) !== 0, !!this.input.motion);
+    if (view.velocity) for (const { crowd } of visible) if (crowd) (view.rasterPoses ??= []).push(crowd.source);
     // The one look at what has become of every mesh and its geometry. All that follows only reads it.
     const round = newRound();
     for (const { record, content, batch } of visible) {
       record.look(frame);
       if (!batch) content.look(round);
     }
-    chunks?.arrange(visible, ({ o, mask, faces = 0 }) => {
-      const met = parked(o) ? 0 : mask & 1 ? (mask & ~1) | hits.shadowLayers.caster(o) : mask;
-      return met && met | faces;
-    });
+    chunks?.arrange(visible, maskOf);
     placing.start(frame, camera, stats, this.readers(view), chunks);
     for (const draw of visible) {
       const { o, geometry, mask: categories, faces = 0, parts, batch, group } = draw;
@@ -358,6 +368,7 @@ export class SceneDraws {
   dispose() {
     this.abort();
     this.lastTarget = undefined;
+    this.crowds.clear();
     this.placing.dispose();
     this.meshes.dispose();
     this.camera.clear();

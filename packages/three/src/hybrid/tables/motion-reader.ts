@@ -15,7 +15,7 @@ export class MotionReader implements InstanceReader {
   }
 
   open(mesh: Placed) {
-    const { motion } = this, { draw: { o, parts, shadowOnly, batched, deformed }, count } = mesh;
+    const { motion } = this, { draw: { o, record, content, parts, shadowOnly, batched, deformed, crowd }, count } = mesh;
     if (shadowOnly) return false;
     // A material used by several groups shares a single motion identity.
     const tracks = mesh.tracks = Array.isArray(o.material) ? new Map<THREE.Material, MotionBatch>() : undefined;
@@ -25,6 +25,7 @@ export class MotionReader implements InstanceReader {
         motion.register(o, count, tracks ? part.material : undefined, !!deformed?.instances && !batched);
       tracks?.set(part.material, part.history);
       if (batched) motion.drawnBy(batched.source, part.history);
+      if (crowd) motion.crowd(part.history, crowd, record.last, content, tracks ? part.material : undefined);
     }
     mesh.history = parts[0].history;
     return !!mesh.history || !!tracks?.size;

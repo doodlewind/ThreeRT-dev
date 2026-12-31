@@ -136,6 +136,28 @@ export interface ReconstructionAPI {
   denoiseHdr(color: GPUTexture, exposure: number): boolean;
 }
 
+export const crowdReport = 5 + 4 * 1024;
+
+/** `written` has pairs of the first and the one after the last copy that someone may have written to. Without it that can
+ * be anywhere. */
+export interface Crowds {
+  add(): number;
+  remove(crowd: number): void;
+  /** Where the copies are, and the ball around the shape: three numbers for its center, and its radius. */
+  look(crowd: number, matrices: Float32Array, count: number, ball: Float32Array, written?: Uint32Array): void;
+  /** Finds those that there is room for. `eyes` has six numbers for each crowd: where the camera is in its space, and how
+   * long its axes are in the world. Leaves a zero in `crowds` for each that has nothing to `take` if nobody has written to its
+   * arrays. Returns how many copies will be in. */
+  choose(crowds: Uint32Array, eyes: Float64Array, room: number): number;
+  /** Brings the arrays of those that are in up to date: their matrices, their colors, and which copy is at each place.
+   * `numbers` has the place of each copy, or what `MotionTable` takes for none. At most `most` copies come in. `report` gets
+   * the first place of those that are all free, how many copies are in and have come, how many ranges of places and of numbers
+   * have changed, and after these five numbers the ranges. It has room for `crowdReport` numbers. */
+  take(crowd: number, matrices: Float32Array, near: Float32Array, colors: Float32Array | null, tints: Float32Array | null,
+    copies: Uint32Array, numbers: Uint32Array | null, moved: Uint32Array | undefined, tinted: Uint32Array | undefined, most: number,
+    report: Uint32Array): void;
+}
+
 export interface RayScene extends ReconstructionAPI {
   readonly library: string;
   readonly radianceLibrary: string;
@@ -161,6 +183,11 @@ export interface RayScene extends ReconstructionAPI {
     take(chunk: number, positions: Float32Array, origins: Uint32Array): boolean;
     end(): void;
   };
+  /** Which copies of large instanced meshes rays meet, when a scene has more than there is room for. Those that look largest
+   * are in, whole cells of a grid at a time. */
+  readonly crowds: Crowds;
+  /** How many instances can come before the next build. What goes makes room only after it. */
+  readonly room: number;
   retain(slot: number): void;
   /** Mark a run of unchanged copies and return the highest slot visited. */
   retainRange(slots: Int32Array, start: number, end: number): number;

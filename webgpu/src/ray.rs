@@ -22,6 +22,7 @@ pub(crate) fn texture_tables(have: wgpu::Features, limits: &wgpu::Limits) -> boo
 }
 
 pub(crate) mod chunks;
+pub(crate) mod crowds;
 pub(crate) mod pack;
 pub(crate) mod placing;
 mod refresh;

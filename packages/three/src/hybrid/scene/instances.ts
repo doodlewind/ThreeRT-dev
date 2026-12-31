@@ -47,13 +47,13 @@ function releaseNative(handles: Set<NativeHandle>, h: NativeHandle) {
 
 // Only ordinary CPU-backed Three instances can be compared by their arrays.
 // A custom getter may synthesize a different pose or color on every call.
-function comparable(mesh: THREE.InstancedMesh) {
+export function comparable(mesh: THREE.InstancedMesh, most = 1 << 20) {
   const { count, instanceMatrix: m, instanceColor: c } = mesh;
   const plain = (a: THREE.InstancedBufferAttribute, width: number) =>
     a.array instanceof Float32Array && a.array.buffer instanceof ArrayBuffer &&
     a.itemSize === width && a.array.length >= count * width && !a.normalized;
   const p = THREE.BufferAttribute.prototype;
-  return Number.isSafeInteger(count) && count > 0 && count <= (1 << 20) &&
+  return Number.isSafeInteger(count) && count > 0 && count <= most &&
     mesh.getMatrixAt === THREE.InstancedMesh.prototype.getMatrixAt && plain(m, 16) &&
     (!c || (plain(c, 3) && c.getX === p.getX && c.getY === p.getY && c.getZ === p.getZ));
 }

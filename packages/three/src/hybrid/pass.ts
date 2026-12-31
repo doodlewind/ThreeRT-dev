@@ -46,6 +46,7 @@ import { NormalMaterials, SurfaceContext } from "./passes/surfaces/prepass.ts";
 import { mutePrepassCallbacks } from "./scene/callbacks.ts";
 import { steadyVelocity } from "./passes/surfaces/steady.ts";
 import { RayChunks } from "./tables/rays/chunks.ts";
+import { MAX_INSTANCES } from "./passes/prepare/crowds.ts";
 import { DepthSeed } from "./passes/surfaces/depth-seed.ts";
 import { Access, RenderGraph, type Handle, type Resources } from "./graph/graph.ts";
 import type { Kernel, Shader } from "./graph/shader.ts";
@@ -339,6 +340,7 @@ export class VisibilityPass {
       occlusion: params.occlusionSamples > 0 || plan.interleavedGI,
       tintedShadows: options.tintedShadows,
       distantRefits: options.distantRefits,
+      maxRayInstances: options.maxRayInstances,
       reflections: this.reflections,
       emitters: this.emitters,
       traceReflections: params.reflectionRays > 0 && options.reflectionGuide !== false,
@@ -492,7 +494,7 @@ export class VisibilityPass {
       // The feedback of the emitters comes first where there is no room for both.
       const feedback = this.materialBinning === undefined && this.setup.emitterFeedback &&
         plan.rays.denoiser === "temporal" && supportsEmitterFeedback(limits, used);
-      stats.materialBinningReason = this.queueIssue(hits, used + Number(feedback), estimate?.slots ?? hits.slots,
+      stats.materialBinningReason = this.queueIssue(hits, used + Number(feedback), Math.min(estimate?.slots ?? hits.slots, MAX_INSTANCES),
         this.queuedCells(plan, width, height, features));
       return !stats.materialBinningReason;
     });
