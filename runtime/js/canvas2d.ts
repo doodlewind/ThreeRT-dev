@@ -920,6 +920,13 @@ export function installCanvas2D() {
     return c2d.blankDataURL(canvas.width >>> 0, canvas.height >>> 0, t, q);
   };
 
+  surfaces.version = (canvas) => {
+    const ctx = canvas._context;
+    if (!(ctx instanceof CanvasRenderingContext2D)) return;
+    ctx._flushRects();
+    return c2d.version(ctx._id);
+  };
+
   const loads = new WeakMap<object, object>();
   const images = typeof FinalizationRegistry === "function" ? new FinalizationRegistry<number>((id) => { try { c2d.release(id); } catch { /* */ } }) : null;
   surfaces.loadImage = (img: ImageHost, src: string | null, old: number) => {

@@ -105,13 +105,14 @@ test("the view is given what a script puts into a control, and keeps what a pers
   say(b, { event: "input", turn: 1, checked: false });
   assert.deepEqual([b.checked, await patches()], [false, [{ id: id(b), checked: false, turn: 3 }]]);
 
-  // With a new snapshot a view that has the control keeps it as it is, unless a script has just changed it.
+  // A control that has moved is written again. A view that has it keeps it as it is, unless a script has just changed it.
   say(a, { event: "input", value: "again", turn: 2 });
   area.value = "late";
-  doc.body.append(doc.createElement("article"));
-  const next = await sent();
-  assert.match(next.body, /article/);
-  assert.deepEqual(JSON.parse(JSON.stringify(next.patches)), [
+  const box = doc.createElement("article");
+  box.append(a, b, area);
+  doc.body.append(box);
+  const [, ...next] = await patches();
+  assert.deepEqual(next, [
     { id: id(a), value: "again", turn: 2, start: true }, { id: id(a), selection: [5, 5, "forward"], start: true }, { id: id(b), checked: false, turn: 3, start: true },
     { id: id(area), value: "late", turn: 2 }, { id: id(area), selection: [4, 4, "forward"] },
   ]);
@@ -121,8 +122,7 @@ test("the view is given what a script puts into a control, and keeps what a pers
   doc.body.append(name);
   name.select();
   a.setSelectionRange(1, 3);
-  const both = JSON.parse(JSON.stringify((await sent()).patches)).filter((patch: any) => patch.selection && patch.id !== id(area));
-  assert.deepEqual(both, [{ id: id(a), selection: [1, 3, "forward"] }, { id: id(name), selection: [0, 4, "forward"], start: true }]);
+  assert.deepEqual((await patches()).filter((patch: any) => patch.selection), [{ id: id(a), selection: [1, 3, "forward"] }, { id: id(name), selection: [0, 4, "forward"], start: true }]);
 });
 
 test("only the box that was chosen is on, wherever the choice comes from", () => {

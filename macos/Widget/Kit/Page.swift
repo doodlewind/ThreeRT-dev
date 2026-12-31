@@ -272,7 +272,12 @@ final class Page: NSObject {
         if let overlay { return overlay.apply(text) }
         // A page that only draws needs no web view, nor the process behind it.
         if launch.diagnostic, let body = m["body"] as? String { NSLog("page: its HTML is %@", String(body.prefix(300))) }
-        guard let body = m["body"] as? String, Overlay.shows(body), let script = try? String(contentsOf: launch.scripts.appendingPathComponent("hud.js"), encoding: .utf8) else { return }
+        guard let body = m["body"] as? String else {
+            // With what has changed there may be something to see now. The page tells everything again.
+            if m["patches"] != nil { send(["type": "hud-ready"]) }
+            return
+        }
+        guard Overlay.shows(body), let script = try? String(contentsOf: launch.scripts.appendingPathComponent("hud.js"), encoding: .utf8) else { return }
         let overlay = Overlay(script: script, size: size)
         overlay.onMessage = { [weak self] in self?.send($0) }
         overlay.onType = { [weak self] on in

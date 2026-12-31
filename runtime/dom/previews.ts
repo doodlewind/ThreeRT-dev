@@ -62,6 +62,13 @@ export class CanvasPreviews {
     if (c.isConnected && c.__trtKey && this.cards.has(c) && !this.sent.has(c)) this.queue.add(c);
   }
 
+  /** The view has nothing of this one any more. */
+  renew(c: Canvas) {
+    this.sent.delete(c);
+    if (this.gpuSignatures.delete(c)) c.__trtGpuDirty = true;
+    this.attach(c);
+  }
+
   // A newly created HUD needs the still-visible result again.
   reset() {
     this.sent = new WeakSet();
@@ -130,7 +137,8 @@ export class CanvasPreviews {
 // The game and the inert HUD live in different URL registries. Resolve only
 // image handles issued in this realm and actually referenced by the HUD.
 // JSC uses blob:threert/<n>. A browser-hosted guest has an origin and UUID.
-export function installHudBlobs(g:any,invalidate:()=>void) {
+/** `ready` hears of an address whose image is there now. */
+export function installHudBlobs(g:any,ready:(url:string)=>void) {
   const rawHudBlobs=new Map<string,any>();
   const pendingHudBlobs=new Set<string>();
   const blobDataUrls=new Map<string,string>();
@@ -155,8 +163,8 @@ export function installHudBlobs(g:any,invalidate:()=>void) {
     };
   }
   const ensureHudBlob=(u:string)=>{
-    const ready=blobDataUrls.get(u);
-    if(ready)return ready;
+    const known=blobDataUrls.get(u);
+    if(known)return known;
     const blob=rawHudBlobs.get(u);
     if(blob&&!pendingHudBlobs.has(u)){
       pendingHudBlobs.add(u);
@@ -170,7 +178,7 @@ export function installHudBlobs(g:any,invalidate:()=>void) {
         for(let i=0;i<bytes.length;i+=8192)bin+=String.fromCharCode(...bytes.subarray(i,i+8192));
         if(blobDataUrls.size>=128){const first=blobDataUrls.keys().next().value;if(first)blobDataUrls.delete(first);}
         blobDataUrls.set(u,`data:${blob.type};base64,${g.btoa(bin)}`);
-        invalidate();
+        ready(u);
       }).catch(()=>{pendingHudBlobs.delete(u);});
     }
     return u;

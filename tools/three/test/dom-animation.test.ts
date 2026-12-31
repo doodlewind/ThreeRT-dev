@@ -102,8 +102,8 @@ test("only the events that the page listens to are asked for, and each is answer
   sys.hudEvent({ type: "animation", event: "animationend", node: 2, name: "out", elapsed: .5, pseudo: "", turn: 7 });
   assert.deepEqual(said(), ["b", "animationend out 0.5 b true"]);
   // What it did comes there with the answer.
-  const { body, heard } = await sent();
-  assert.deepEqual([body.includes("id=\"b\""), heard], [false, 7]);
+  const { patches, heard } = await sent();
+  assert.deepEqual([JSON.stringify(patches), heard], ['[{"id":1,"text":"a"}]', 7]);
   sys.hudEvent({ type: "animation", event: "transitionend", node: 1, name: "opacity", elapsed: 1, pseudo: "", turn: 8 });
   assert.deepEqual([said(), (await plays()).heard], [["transitionend opacity true"], 8]);
 });

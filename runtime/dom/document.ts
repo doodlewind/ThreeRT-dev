@@ -1,7 +1,7 @@
 // DOM surface for the JS realm. Three.js still owns its scene and materials.
 // HTML writes are mirrored as presentation data. GPU commands never cross a WebView.
 /// <reference path="./css-tree.d.ts" />
-import { OverlayChanges, SHEETS, inlineText, rootAttributes, patchKey } from './changes.ts';
+import { OverlayChanges, SHEETS, rootAttributes } from './changes.ts';
 import { CanvasPreviews, widgetPixels, widgetSourcePixels, installHudBlobs } from './previews.ts';
 import { installTouch } from './touch.ts';
 import { pick, PRESS_EVENTS } from './hit.ts';
@@ -60,6 +60,10 @@ function installDataset(proto:object) {
   }});
 }
 
+const flatTag=/^(?:div|p|li|span|section|aside|button|label|h[1-6])$/,inlineTag=/^(?:span|b|strong|i|em|small|sub|sup|code|mark|s|u)$/;
+/** Whether there is only text in it, some of it in plain inline elements. */
+const isInlineText=(el:Element)=>flatTag.test(el.localName)&&!!el.firstElementChild&&el.childNodes.length<=16&&
+  Array.from(el.children).every(item=>inlineTag.test(item.localName)&&!item.firstElementChild&&Array.from(item.attributes).every(a=>a.name==='class'));
 // Reuse the result of parsing repeated, inert inline text. Keep detached
 // copies: the guest may mutate a node after retaining a reference to it.
 function cacheInlineText(doc:Document,element:any){
@@ -76,7 +80,7 @@ function cacheInlineText(doc:Document,element:any){
       return;
     }
     parse.call(this,value);
-    if(inlineText(this))previous.set(this,{source:value,nodes:Array.from(this.childNodes,n=>n.cloneNode(true))});
+    if(isInlineText(this))previous.set(this,{source:value,nodes:Array.from(this.childNodes,n=>n.cloneNode(true))});
   }});
 }
 
@@ -272,6 +276,7 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
   const controls=installControls(doc,classes,(el,what)=>mutations.control(el,what),el=>resetSelect(el));
   // An element that is hidden loses the focus. The desktop's view says so, a phone's only measures it.
   const actions=installActions(doc,classes,controls,el=>{const b=desktop?undefined:boxes.get(el);return !!b&&!b.width&&!b.height;},()=>focus);
+  const mutations=new OverlayChanges(doc,g.MutationObserver,{entered:controls.state,came,left});
   if(optimize){
     let nodeCur=element;
     while(nodeCur&&!Object.hasOwn(nodeCur,'textContent'))nodeCur=Object.getPrototypeOf(nodeCur);
@@ -328,7 +333,22 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
   let tick=0;
   function track(el:any){
     if(!el.__trtKey){el.__trtKey=++tick;el.setAttribute('data-trt-id',String(tick));}
-    if(!desktop||el.isConnected)active.set(el.__trtKey,el);
+    // (The view only speaks of what it has.)
+    if(mutations.id(el))active.set(el.__trtKey,el);
+  }
+  const pressed=/^(?:button|a|input|select|textarea|label|summary|dialog|canvas)$/;
+  /** The view is about to have this element, or it has taken another role. */
+  function came(el:any){
+    if(pressed.test(el.localName)||el.getAttribute('role')==='button'||el.hasAttribute('data-action')||el.hasAttribute('tabindex')||el.hasAttribute('data-trt-id'))track(el);
+    // A press on a phone is given to the nearest element that is measured. One in a dialog is not one beside it.
+    const open=(at:any)=>!desktop&&at?.localName==='dialog'&&at.open;
+    if(open(el.parentNode))track(el);
+    if(open(el))for(const inside of el.children)if(mutations.id(inside))track(inside);
+    if(el.localName==='canvas')follow(el);
+  }
+  function left(el:any){
+    active.delete(el.__trtKey);
+    widgets.delete(el);
   }
   const animations=installAnimations(doc,g,{
     id:el=>mutations.id(el),node:id=>mutations.node(id)??null,found:(el,deep)=>layout?.animations(el,deep),
@@ -550,6 +570,7 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
       this._hudHalfSize=pixels>widgetPixels&&pixels<=widgetSourcePixels&&!(this.width%2||this.height%2);
     }
     const ctx=this._context=make(this,opts);
+    if(kind==='2d'&&mutations.id(this))follow(this);
     if(kind==='webgpu'&&ctx&&typeof ctx.getCurrentTexture==='function'){
       const canvas=this;
       const origGet=ctx.getCurrentTexture.bind(ctx);
@@ -621,16 +642,14 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
   g.Image.prototype=ip;
   installMedia(doc);
 
-  const tracked='button,a,input,select,textarea,label,summary,dialog,canvas,[role=button],[data-action],[tabindex],[data-trt-id]';
-  const mutations=new OverlayChanges(doc,g.MutationObserver,desktop,controls.state);
   // The realm's canvases draw with the fonts of the page's style sheets, and
   // the HUD's text with those a script adds.
-  const styles=installSheets(doc,{read,changed:()=>mutations.invalidate()});
+  const styles=installSheets(doc,{read,changed(el){mutations.restyle();mutations.renew(el);}});
   const pageBody=()=>doc.body.innerHTML.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi,'');
   const syncFonts=()=>fonts?._sheets(styles.fonts(),pageBody);
   if(fonts){
     fonts._refresh=syncFonts;
-    fonts._overlay=()=>mutations.invalidate();
+    fonts._overlay=()=>mutations.restyle();
     syncFonts();
   }
   const attach=element.attachShadow;
@@ -638,11 +657,11 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
     const root=attach.call(this,options);
     set(root,'mode',{value:options.mode});
     set(root,'activeElement',{get:()=>holder(root)});
-    if(options.mode==='open')mutations.invalidate();
+    if(options.mode==='open')mutations.renew(this);
     return root;
   };
   const resetSelect=installOptions(doc,g,el=>mutations.selection(el));
-  const rewriteHudBlobs=installHudBlobs(g,()=>mutations.invalidate());
+  const rewriteHudBlobs=installHudBlobs(g,url=>mutations.readdress(url));
   if(optimize){
     for(const target of [Object.getPrototypeOf(doc),element]){
       if(!target)continue;
@@ -665,7 +684,7 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
         let gen=-1;
         let map=new WeakMap<object,Map<string,any[]>>();
         target.querySelectorAll=function(sel:string){
-          if(typeof sel!=='string'||sel.length>96||sel===tracked||sel===SHEETS)return qsa.call(this,sel);
+          if(typeof sel!=='string'||sel.length>96||sel===SHEETS)return qsa.call(this,sel);
           if(gen!==mutations.generation){gen=mutations.generation;map=new WeakMap();}
           let m=map.get(this);
           if(!m)map.set(this,m=new Map());
@@ -683,7 +702,7 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
   let started=false;
   const content=()=>Array.from(doc.body.childNodes).some((node:any)=>node!==primary&&
     (node.nodeType===3?node.nodeValue.trim():node.nodeType===1&&node.localName!=='script'));
-  const start=()=>{if(!started){started=true;mutations.invalidate();}};
+  const start=()=>{started=true;};
   const layout=view&&installLayout(doc,g,{
     view,id:el=>mutations.id(el),node:id=>mutations.node(id),stage:()=>primary,
     show:start,
@@ -696,7 +715,17 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
     guess:{box,style:(el,name)=>(inline(el) as any)[name]},
   });
   if(layout)g.getComputedStyle=layout.computed;
-  const smallCanvases=new Set<any>();
+  /** The 2D canvases of the page, and what the view has of each. */
+  const widgets=new Map<any,{version?:number,data?:string}>();
+  /** Whether there are some that the view has nothing of. */
+  let blank=false;
+  /** The view has a new element for this canvas, or an empty one. */
+  function follow(c:any){
+    if(c===primary)return;
+    if(c._kind==='2d')widgets.set(c,{});
+    previews.renew(c);
+    blank=true;
+  }
   const thumbnails=new WeakMap<HTMLCanvasElement,HTMLCanvasElement>();
   function widgetImage(c:HTMLCanvasElement){
     // Keep bridge traffic bounded even for high-density 2D instruments.
@@ -713,36 +742,36 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
     ctx.drawImage(c,0,0,w,h);
     return out.toDataURL();
   }
-  const bitmaps=new WeakMap<any,string>();
-  let sentHead:string|undefined,sentBody='';
-  // The view has been given the whole page, and not yet its canvases.
-  let anew=false;
+  let sentHead:string|undefined,sentModals='';
+  /** What there was when the fonts of a page without a view were last looked at. */
+  let looked=0;
   let lastTime=-1e3,lastCanvasTime=-1e3,lastGpuTime=-1e3;
   function flush(time:number) {
     // Reduce bridge work on unchanged HUDs. Only the DOM, never a captured 3D frame, is sent.
     if(time-lastTime<(desktop?15:80))return;
-    const dueCanvases=smallCanvases.size>0&&time-lastCanvasTime>=160;
+    const dueCanvases=widgets.size>0&&time-lastCanvasTime>=160;
     const dueGpu=previews.hasDirtyGpu()&&time-lastGpuTime>=110;
-    if(!mutations.dirty&&!dueCanvases&&!dueGpu&&!previews.pending&&!anew&&!layout?.due()&&!animations.due(false))return;
+    if(!mutations.dirty&&!dueCanvases&&!dueGpu&&!previews.pending&&!blank&&!layout?.due()&&!animations.due(false))return;
     lastTime=time;
     const message=news();
     if(desktop&&!started)return;
     const images:Array<[number,string]>=[];
     if(previews.pending)previews.take(images);
-    if(dueGpu||anew){
+    if(dueGpu||blank){
       lastGpuTime=time;
       previews.takeGpu(images);
     }
     // A game's tiny 2D widgets (such as a radar) are independent of its GPU surface.
-    if(anew||dueCanvases){
-      if(smallCanvases.size)lastCanvasTime=time;
-      for(const c of smallCanvases){
-        if(!c.isConnected||c.width*c.height>widgetSourcePixels){smallCanvases.delete(c);continue;}
-        const data=widgetImage(c);
-        if(data&&data!==bitmaps.get(c)){bitmaps.set(c,data);images.push([c.__trtKey,data]);}
-      }
+    if(dueCanvases)lastCanvasTime=time;
+    if(blank||dueCanvases)for(const [c,shown] of widgets){
+      if(!dueCanvases&&shown.data!==undefined||c.width*c.height>widgetSourcePixels)continue;
+      const version=surfaces.version?.(c);
+      if(version!==undefined&&version===shown.version)continue;
+      shown.version=version;
+      const data=widgetImage(c);
+      if(data&&data!==shown.data){shown.data=data;images.push([c.__trtKey,data]);}
     }
-    anew=false;
+    blank=false;
     if(message||images.length)post({type:'overlay',...message,images});
   }
   /** Goes with it, and counts for the elements as they are after that. */
@@ -750,62 +779,48 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
     const played=!desktop||started?animations.take(asked):undefined;
     return watch||played?{...watch,...played}:undefined;
   }
-  /** What the view has not heard of yet: some patches, or else the whole page. (`asked`: a script waits for an answer.) */
-  function news(asked=false):object|undefined {
-    const patches=mutations.take();
-    if(patches){
-      if(patches.length){
-        sentBody='';
-        for(const p of patches)if(p.attrs?.style)p.attrs.style=rewriteHudBlobs(p.attrs.style);
-      }
-      const more=beside(layout?.due()?layout.watching():undefined,asked);
-      return patches.length||more?{type:'overlay',patches,...more}:undefined;
-    }
+  /** The style sheets of the page, with the fonts that its scripts have added. */
+  function headMarkup(){
     syncFonts();
+    const rules=fonts?._rules(),sheets=styles.mirror(()=>Array.from(doc.head.querySelectorAll(SHEETS),(e:any)=>e.outerHTML).join(''));
+    return rewriteHudBlobs(sheets)+(rules?`<style>${rules}</style>`:'');
+  }
+  /** What the view has not heard of yet. (`asked`: a script waits for an answer.) */
+  function news(asked=false):object|undefined {
     if(desktop&&!started){
       if(!content()){
-        mutations.snapshot(()=>{});
+        // (The canvases of such a page draw with the fonts of its sheets too.)
+        if(looked!==mutations.generation)syncFonts();
+        looked=mutations.generation;
         return;
       }
       started=true;
     }
-    anew=true;
-    mutations.snapshot(()=>{
-      active.clear();
-      smallCanvases.clear();
-      for (const scope of [doc,...mutations.shadows]) for (const e of scope.querySelectorAll(tracked)) {
-        track(e);
-        if(e.localName==='canvas'&&e._kind==='2d'){
-          if(e.width*e.height<=widgetSourcePixels)smallCanvases.add(e);
-          else previews.attach(e);
-        }else if(e.localName==='canvas'&&e._kind==='webgpu'&&e!==primary){
-          previews.attach(e);
-        }
-        // A press on a phone is given to the nearest element that is measured. One in a dialog is not one beside it.
-        if(!desktop&&e.localName==='dialog'&&e.open)for(const inside of e.children)track(inside);
-      }
-    });
-    const rules=fonts?._rules();
-    const {head,body,shadows}=styles.mirror(()=>({
-      head:rewriteHudBlobs(Array.from(doc.head.querySelectorAll(SHEETS),(e:any)=>e.outerHTML).join(''))+(rules?`<style>${rules}</style>`:''),
-      body:rewriteHudBlobs(Array.from(doc.body.childNodes,(e:any)=>e.localName==='script'?'':e.outerHTML??(e.nodeType===3?e.toString():'')).join('')),
-      shadows:mutations.shadows.length?mutations.shadows.map(root=>[
-        Number(root.host.getAttribute(patchKey)),rewriteHudBlobs(root.innerHTML)
-      ]):undefined,
-    }));
-    const cls=doc.body.className,style=doc.body.getAttribute('style')||'';
-    const htmlClass=doc.documentElement.className,htmlStyle=doc.documentElement.getAttribute('style')||'';
-    const bodyAttrs=rootAttributes(doc.body),htmlAttrs=rootAttributes(doc.documentElement);
-    const choices=mutations.choices,modals=actions.modals().map(el=>el.__trtKey);
-    const combined=JSON.stringify([cls,style,htmlClass,htmlStyle,bodyAttrs,htmlAttrs,choices,shadows,modals])+'|'+body;
-    const more=beside(layout?.watching(),asked);
-    if(head===sentHead&&combined===sentBody)return more&&{type:'overlay',...more};
+    const {body,patches,styled}=styles.mirror(()=>mutations.take()),message:Record<string,unknown>={};
+    if(body!==undefined){
+      const {body:el,documentElement:root}=doc;
+      Object.assign(message,{body:rewriteHudBlobs(body),pointer,cls:el.className,style:rewriteHudBlobs(el.getAttribute('style')||''),
+        htmlClass:root.className,htmlStyle:rewriteHudBlobs(root.getAttribute('style')||''),bodyAttrs:rootAttributes(el),htmlAttrs:rootAttributes(root),exact:layout?true:undefined});
+    }
+    for(const {id,children,attrs} of patches){
+      children?.forEach((child,i)=>{if(typeof child==='string')children[i]=rewriteHudBlobs(child);});
+      for(const [name,value] of Object.entries(attrs??{}))if(value)attrs![name]=rewriteHudBlobs(value);
+      // (Another size empties a canvas.)
+      const el=attrs&&('width' in attrs||'height' in attrs)&&mutations.node(id);
+      if(el&&el.localName==='canvas')follow(el);
+    }
+    if(patches.length)message.patches=patches;
     // A structural HUD change does not invalidate a previously sent
     // stylesheet. Keep an empty string significant when styles are removed.
-    const message={type:'overlay',head:head===sentHead?undefined:head,body,shadows,pointer,cls,style,htmlClass,htmlStyle,bodyAttrs,htmlAttrs,
-      patches:choices.length?choices:undefined,modals:modals.length?modals:undefined,exact:layout?true:undefined,...more};
-    sentHead=head;sentBody=combined;
-    return message;
+    const head=styled?headMarkup():sentHead;
+    if(head!==sentHead)message.head=sentHead=head;
+    const modals=actions.modals().map(el=>el.__trtKey),order=modals.join();
+    if(order!==sentModals)message.modals=modals;
+    sentModals=order;
+    // (An element that has come may be one that is watched.)
+    const watch=layout&&(body!==undefined||layout.due()||patches.some(patch=>patch.children))?layout.watching():undefined;
+    Object.assign(message,beside(watch,asked));
+    return Object.keys(message).length?{type:'overlay',...message}:undefined;
   }
   // Module scripts run after the initial HTML and its blocking stylesheets.
   // Supply measured boxes for static controls and mounts before a scene can
@@ -831,9 +846,8 @@ export function installDocument(html:string, {surfaces,post,optimize,desktop,poi
   const touch=installTouch(g,e=>active.get(e.target??0)??chosen(e.x,e.y),captures,actions.clicked);
   /** The view is a new one, and has nothing of the page. */
   function reset(){
-    mutations.invalidate();sentHead=undefined;sentBody='';lastTime=-1e3;lastCanvasTime=-1e3;lastGpuTime=-1e3;
+    mutations.invalidate();sentHead=undefined;sentModals='';lastTime=-1e3;lastCanvasTime=-1e3;lastGpuTime=-1e3;
     previews.reset();
-    for(const canvas of smallCanvases)bitmaps.delete(canvas);
     layout?.reset();
     animations.reset();
   }

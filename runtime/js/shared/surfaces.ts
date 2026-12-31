@@ -61,6 +61,8 @@ export const surfaces = {
   ) => boolean),
   /** Synchronous export for any supported context or a blank canvas. */
   toDataURL: null as null | ((canvas: CanvasHost, type?: string, quality?: number) => string),
+  /** What a 2D canvas shows has another number after every change. */
+  version: null as null | ((canvas: CanvasHost) => number | undefined),
   /** start loading `src` into an image element in place of its image `old` (0 = none); with `null` it has none from now on */
   loadImage: null as null | ((img: ImageHost, src: string | null, old: number) => void),
   /** `document.fonts` */

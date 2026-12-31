@@ -1,12 +1,12 @@
 // A transparent CSS view with no game script or Java interface. Only styles,
 // text, inert presentation elements and input geometry cross this boundary.
-import {BODY,ROOT,SHEETS,rootSelector,allowedAttribute,patchKey,type Patch} from './changes.ts';
+import {BODY,ROOT,SHEETS,rootSelector,patchKey,type Patch} from './changes.ts';
 import {target} from './actions.ts';
 import {installMeasures} from './measure.ts';
 import {installPlays} from './plays.ts';
 import {toView} from './address.ts';
 import type {Asked} from './layout.ts';
-interface HUD extends Asked {pointer?:'coarse'|'fine';shadows?:Array<[number,string]>;bodyAttrs?:Record<string,string>;htmlAttrs?:Record<string,string>;patches?:Patch[];images?:Array<[number,string]>;head?:string;body?:string;cls?:string;style?:string;htmlClass?:string;htmlStyle?:string;focus?:number;asked?:number;still?:boolean;modals?:number[];exact?:boolean;}
+interface HUD extends Asked {pointer?:'coarse'|'fine';bodyAttrs?:Record<string,string>;htmlAttrs?:Record<string,string>;patches?:Patch[];images?:Array<[number,string]>;head?:string;body?:string;cls?:string;style?:string;htmlClass?:string;htmlStyle?:string;focus?:number;asked?:number;still?:boolean;modals?:number[];exact?:boolean;}
 // Only the handheld uses a fixed stage. Desktop CSS coordinates follow
 // the window, including changes to the monitor backing scale.
 export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:number}){
@@ -21,24 +21,37 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
   document.head.appendChild(sheet);
   const denied='script,iframe,frame,object,embed,base,meta,portal,source,track,audio,video,foreignObject,template,link:not([rel~="stylesheet" i])';
   const files=stage?(said:string)=>said:toView;
-  function inert(markup:string){
+  /** The value that an attribute of the page has here. Without one it stays out: it would run something, lead away or take the focus. */
+  function clean(el:Element,name:string,value:string|null){
+    if(value===null||/^on|^(?:nonce|srcdoc|target|action|formaction|contenteditable|autofocus|ping)$/i.test(name)||
+      /href$/i.test(name)&&!['link','use'].includes(el.localName)||/^\s*(javascript|vbscript):/i.test(value))return null;
+    return /^(?:src|srcset|(?:xlink:)?href|style)$/i.test(name)?files(value):value;
+  }
+  const SVG='http://www.w3.org/2000/svg',XLINK='http://www.w3.org/1999/xlink';
+  function parse(markup:string,parent?:Node):DocumentFragment|Element{
     const t=document.createElement('template');
-    t.innerHTML=markup;
-    for(const el of t.content.querySelectorAll(denied))el.remove();
-    for(const el of t.content.querySelectorAll('*')){
+    if(!(parent instanceof Element&&parent.namespaceURI===SVG)){
+      t.innerHTML=markup;
+      return t.content;
+    }
+    const like=t.content.ownerDocument.createElementNS(SVG,parent.localName);
+    like.innerHTML=markup;
+    return like;
+  }
+  /** What markup of the page makes in `parent`. */
+  function inert(markup:string,parent?:Node):Node[]{
+    const into=parse(markup,parent);
+    for(const el of into.querySelectorAll(denied))el.remove();
+    for(const el of into.querySelectorAll('*')){
       if(!stage&&el instanceof HTMLInputElement&&el.type==='file'){el.remove();continue;}
       for(const attr of Array.from(el.attributes)){
-        if(/^on|^(?:nonce|srcdoc|target|action|formaction|contenteditable|autofocus|ping)$/i.test(attr.name)||
-          /href$/i.test(attr.name)&&!['link','use'].includes(el.localName)||
-          /^\s*(javascript|vbscript):/i.test(attr.value))el.removeAttribute(attr.name);
-        else if(/^(?:src|srcset|(?:xlink:)?href|style)$/i.test(attr.name))attr.value=files(attr.value);
+        const value=clean(el,attr.name,attr.value);
+        if(value===null)el.removeAttribute(attr.name);else if(value!==attr.value)attr.value=value;
       }
       if(el.localName==='style')el.textContent=files(el.textContent!);
     }
-    return t.content;
+    return Array.from(into.childNodes);
   }
-  // The name that an element of the page keeps from one snapshot to the next.
-  const keyOf=(node:Node)=>node instanceof Element?node.getAttribute(stage?'data-trt-id':patchKey):null;
   // The longest rising run of these places, as positions in the list. (A negative place is none.)
   function rising(places:number[]){
     const ends:number[]=[],before:number[]=[],run=new Set<number>();
@@ -55,54 +68,71 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
   // An element that the page still has stays the same one here, whatever comes, goes or moves around it. So it keeps its
   // CSS animations, scrolling, captured fingers, focus, entered text and place on top. As few as possible are moved, since
   // to move one takes most of that away.
-  function sync(parent:Node,fragment:Node){
-    const next=Array.from(fragment.childNodes),olds=Array.from(parent.childNodes),at=new Map<string,number>();
-    olds.forEach((old,i)=>{const key=keyOf(old);if(key)at.set(key,i);});
-    const places=next.map(fresh=>{
-      const key=keyOf(fresh)??'',i=at.get(key)??-1;
-      at.delete(key);
-      return i>=0&&olds[i].nodeName===fresh.nodeName?i:-1;
+  // `next` has elements that are here already, and new nodes.
+  function sync(parent:Node,next:Node[]){
+    const at=new Map<Node|undefined,number>(Array.from(parent.childNodes,(old,i)=>[old,i])),same=next.map(fresh=>{
+      const known=nodes.get(id(fresh));
+      return known?.nodeName===fresh.nodeName?known:undefined;
     });
-    const still=rising(places),kept=new Set<Node|null>(places.map(i=>olds[i]));
+    const still=rising(same.map(known=>at.get(known)??-1)),kept=new Set<Node|undefined>(same),changed:[old:Node,fresh:Node][]=[];
     let child=parent.firstChild;
     const drop=()=>{const old=child!;child=old.nextSibling;if(!kept.has(old))parent.removeChild(old);};
     next.forEach((fresh,i)=>{
-      const same=olds[places[i]];
-      if(same){
-        if(still.has(i))while(child!==same)drop();
-        if(child===same)child=same.nextSibling;else parent.insertBefore(same,child);
-        morph(same,fresh);
-      }else if(!child||kept.has(child))parent.insertBefore(fresh,child);
-      else{
+      const known=same[i];
+      if(known){
+        if(still.has(i))while(child!==known)drop();
+        if(child===known)child=known.nextSibling;else parent.insertBefore(known,child);
+        if(known!==fresh)changed.push([known,fresh]);
+      }else if(!child||kept.has(child)){
+        parent.insertBefore(fresh,child);
+        index(fresh);
+      }else{
         const old=child;
         child=old.nextSibling;
         // On the handheld a new element may continue one that the page has no more. It must not inherit entered text or a place on top.
-        if(old.nodeName===fresh.nodeName&&(keyOf(old)===keyOf(fresh)||stage&&!/^(?:INPUT|TEXTAREA|DIALOG)$/.test(old.nodeName)))morph(old,fresh);
-        else parent.replaceChild(fresh,old);
+        if(old.nodeName===fresh.nodeName&&(id(old)===id(fresh)||stage&&!/^(?:INPUT|TEXTAREA|DIALOG)$/.test(old.nodeName)&&!(old as Element).shadowRoot))changed.push([old,fresh]);
+        else{
+          parent.replaceChild(fresh,old);
+          index(fresh);
+        }
       }
     });
     while(child)drop();
+    // (What is in one of them may come from another.)
+    for(const [old,fresh] of changed)morph(old,fresh);
   }
   function morph(old:Node,fresh:Node){
-    if(old.nodeType===Node.TEXT_NODE){
-      if(old.nodeValue!==fresh.nodeValue) old.nodeValue=fresh.nodeValue;
-    }else if(old instanceof Element&&fresh instanceof Element){
-      for(const a of Array.from(old.attributes))if(!fresh.hasAttribute(a.name))old.removeAttribute(a.name);
-      for(const a of Array.from(fresh.attributes))if(old.getAttribute(a.name)!==a.value)old.setAttribute(a.name,a.value);
-      // Read form defaults before sync moves the fresh children.
-      const choice=fresh instanceof HTMLSelectElement&&!fresh.hasAttribute('data-trt-unselected')?fresh.selectedIndex:-1;
-      sync(old,fresh);
-      if(old instanceof HTMLSelectElement&&fresh instanceof HTMLSelectElement&&old!==document.activeElement)
-        old.selectedIndex=choice;
+    if(!(old instanceof Element&&fresh instanceof Element)){
+      if(old.nodeValue!==fresh.nodeValue)old.nodeValue=fresh.nodeValue;
+      return;
     }
+    for(const {name} of Array.from(old.attributes))if(!fresh.hasAttribute(name))put(old,name,null);
+    for(const {name,value} of Array.from(fresh.attributes))put(old,name,value);
+    // Read form defaults before sync moves the fresh children.
+    const choice=fresh instanceof HTMLSelectElement?fresh.selectedIndex:-1;
+    sync(old,Array.from(fresh.childNodes));
+    if(old instanceof HTMLSelectElement&&old!==document.activeElement)old.selectedIndex=choice;
   }
-  function syncRoot(el:Element,attributes:Record<string,string>={}){
-    for(const attr of Array.from(el.attributes)){
-      if(rootSelector(attr.name)&&!Object.hasOwn(attributes,attr.name))el.removeAttribute(attr.name);
+  /** Gives an element the attribute that it has in the page, and says whether it had another. */
+  function put(el:Element,name:string,value:string|null){
+    if(name==='style'&&own.has(el)?own.get(el)===(value??''):el.getAttribute(name)===value)return false;
+    if(name===patchKey){
+      if(nodes.get(id(el))===el)nodes.delete(id(el));
+      if(value)nodes.set(Number(value),el);
     }
-    for(const [name,value] of Object.entries(attributes)){
-      if(rootSelector(name)&&typeof value==='string'&&el.getAttribute(name)!==value)el.setAttribute(name,value);
-    }
+    if(value===null)el.removeAttribute(name);
+    else if(name.startsWith('xlink:'))el.setAttributeNS(XLINK,name,value);
+    else el.setAttribute(name,value);
+    if(name==='style'&&own.has(el))show(el);
+    if(name==='data-trt-surface')surface(el);
+    return true;
+  }
+  function syncRoot(el:Element,attributes:Record<string,string>={},cls='',style=''){
+    for(const {name} of Array.from(el.attributes))if(rootSelector(name)&&!Object.hasOwn(attributes,name))put(el,name,null);
+    for(const [name,value] of Object.entries(attributes))if(rootSelector(name)&&typeof value==='string')put(el,name,value);
+    put(el,'class',cls||null);
+    put(el,'style',files(style)||null);
+    if(!stage&&!own.has(el))show(el);
   }
   // A touchscreen WebView may still be presenting a controller session.
   // Align CSS pointer tests with the guest's matchMedia without altering
@@ -139,7 +169,7 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
     }
   }
   const nodes=new Map<number,Element>();
-  const roots:ShadowRoot[]=[];
+  let roots:ShadowRoot[]=[];
   function* all<T extends Element=Element>(selector:string):Generator<T>{
     for(const scope of [document,...roots])yield* scope.querySelectorAll<T>(selector);
   }
@@ -149,18 +179,46 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
       if(match)return match;
     }
   }
-  function index(root:Element|ShadowRoot){
-    for(const el of root.querySelectorAll('['+patchKey+']'))nodes.set(Number(el.getAttribute(patchKey)),el);
+  /** Knows what has come. */
+  function index(top:Node){
+    if(top instanceof Element)for(const el of [top,...top.querySelectorAll('*')]){
+      if(id(el))nodes.set(id(el),el);
+      if(el.hasAttribute('data-trt-surface'))surface(el);
+    }
+  }
+  /** Forgets what has gone. */
+  function sweep(){
+    for(const [id,el] of nodes)if(!el.isConnected)nodes.delete(id);
+    for(const el of own.keys())if(!el.isConnected)own.delete(el);
+    roots=roots.filter(root=>root.host.isConnected);
+  }
+  /** The shadow tree of an element that has one in the page. */
+  function shadowOf(host:Element){
+    if(host.shadowRoot)return host.shadowRoot;
+    // (Not every element can have one.)
+    try{host.attachShadow({mode:'open'});}catch{return;}
+    plays.watch(host.shadowRoot!);
+    roots.push(host.shadowRoot!);
+    return host.shadowRoot!;
   }
   // What the page's own styles say of an element that this view shows in another way.
   const quiet=document.createElement('style');
   quiet.textContent='html,body,canvas[data-trt-surface]{transition:none!important}';
   const own=new Map<Element,string>();
   /** The window shows through these, and none of them scrolls. */
-  function show(el:Element&ElementCSSInlineStyle){
+  function show(el:Element){
     own.set(el,el.getAttribute('style')??'');
-    if(el.localName==='canvas')el.style.setProperty('opacity','0','important');
-    else el.style.setProperty('background','transparent','important');
+    const {style}=el as HTMLElement;
+    if(el.localName==='canvas')style.setProperty('opacity','0','important');
+    else style.setProperty('background','transparent','important');
+  }
+  /** The window's canvas is one of these, and another element may take its place. */
+  function surface(el:Element){
+    if(stage||el.localName!=='canvas')return;
+    const given=own.get(el);
+    own.delete(el);
+    if(given!==undefined)el.setAttribute('style',given);
+    if(el.hasAttribute('data-trt-surface'))show(el);
   }
   function plain<T>(el:Element,read:()=>T):T{
     if(!own.has(el))return read();
@@ -187,7 +245,7 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
     html.toggleAttribute('data-trt-still',getComputedStyle(html).overflow!=='visible');
   }
   const node=(id:number)=>id===BODY?document.body:id===ROOT?document.documentElement:nodes.get(id);
-  const id=(el:Element|null)=>el===document.body?BODY:el===document.documentElement?ROOT:Number(el?.getAttribute(patchKey)??0);
+  const id=(el:Node|null)=>el===document.body?BODY:el===document.documentElement?ROOT:el instanceof Element?Number(el.getAttribute(patchKey)??0):0;
   const plays=installPlays({node,id,send,files});
   const measures=stage?undefined:installMeasures({node,id,send,plain,animations:plays.found});
   // The page asks when it wants to know. It does not have to be told of every place.
@@ -289,7 +347,8 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
   let modals:HTMLDialogElement[]=[];
   const idOf=(el:Element)=>Number(el.getAttribute('data-trt-id')??0);
   function closeModals(wanted:number[]){
-    const close=(those:HTMLDialogElement[])=>{for(const el of those.reverse())el.close();};
+    // (Whether one is open at all is an attribute like another.)
+    const close=(those:HTMLDialogElement[])=>{for(const el of those.reverse()){el.close();el.setAttribute('open','');}};
     modals=modals.filter(el=>el.isConnected&&el.matches(':modal'));
     close(modals.filter(el=>!wanted.includes(idOf(el))));
     modals=modals.filter(el=>el.open);
@@ -317,70 +376,53 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
     applying=true;
     try{apply(msg);}finally{applying=false;}
   };
+  // What changes neither the place nor the size of anything. (On the handheld each measurement costs a frame.)
+  const QUIET=/^(?:title|alt|disabled|inert|value|max|aria-(?:label|pressed|value[a-z]+)|opacity|stroke-dashoffset|d|fill|stroke|data-trt-.*)$/;
+  let wanted:number[]=[],pointer:HUD['pointer'];
   function apply(msg:HUD){
-    const known=msg.body===undefined?undefined:new Set(all('input,textarea'));
-    if(msg.body!==undefined){
+    const whole=msg.body!==undefined,patches=msg.patches??[],at=focused();
+    const known=patches.some(patch=>patch.start)?new Set(all('input,textarea')):undefined;
+    // What of the page is another now: its sheets, its elements, or something about its root or its body.
+    let styled=false,built=whole,rooted=whole;
+    // What is to be measured again, and whether it can wait.
+    let moved=false,urgent=whole;
+    wanted=msg.modals??wanted;
+    closeModals(wanted);
+    if(msg.head!==undefined&&head!==msg.head){
+      head=msg.head;
+      syncStyles(inert(head));
+      styled=rooted=urgent=true;
+    }
+    if(whole){
       exact=!!msg.exact;
-      const newStyles=msg.head!==undefined&&head!==msg.head;
-      if(newStyles&&msg.head!==undefined){
-        head=msg.head;
-        syncStyles(Array.from(inert(head).childNodes));
-      }
-      syncRoot(document.body,msg.bodyAttrs);
-      syncRoot(document.documentElement,msg.htmlAttrs);
-      document.body.className=msg.cls??'';
-      document.body.style.cssText=files(msg.style??'');
-      document.documentElement.className=msg.htmlClass??'';
-      document.documentElement.style.cssText=files(msg.htmlStyle??'');
-      const at=focused();
-      closeModals(msg.modals??[]);
-      sync(document.body,inert(msg.body));
-      nodes.clear();
-      const previous=new Set(roots);
-      roots.length=0;
-      index(document.body);
-      for(const [id,markup] of msg.shadows??[]){
-        const host=nodes.get(id);
-        if(!host||typeof markup!=='string'||!(host instanceof HTMLElement))continue;
-        let shadow:ShadowRoot;
-        const known=host.shadowRoot;
-        try{shadow=known??host.attachShadow({mode:'open'});}catch{continue;}
-        if(!known)plays.watch(shadow);
+      pointer=msg.pointer;
+      syncRoot(document.body,msg.bodyAttrs,msg.cls,msg.style);
+      syncRoot(document.documentElement,msg.htmlAttrs,msg.htmlClass,msg.htmlStyle);
+      sync(document.body,inert(msg.body!));
+    }
+    for(const patch of patches){
+      const el=node(patch.id);
+      if(!el)continue;
+      const into=patch.shadow?shadowOf(el):el;
+      if(patch.children&&into){
         // Apply identical sanitization at every shadow boundary. The page
         // cannot execute scripts or register event handlers in the HUD.
-        sync(shadow,inert(markup));
-        index(shadow);
-        roots.push(shadow);
-        previous.delete(shadow);
+        sync(into,patch.children.flatMap(child=>typeof child==='string'?inert(child,into):nodes.get(child)??[]));
+        built=urgent=true;
       }
-      for(const stale of previous)if(stale.host.isConnected)stale.replaceChildren();
-      openModals(msg.modals??[]);
-      // Opening and closing them moves the focus. In the page it has moved only if this says so.
-      const now=focused();
-      if(msg.focus===undefined&&now!==at){
-        const same=at?.isConnected?at:at&&idOf(at)?first('[data-trt-id="'+idOf(at)+'"]'):undefined;
-        if(same)(same as HTMLElement).focus();
-        else (now as HTMLElement|null)?.blur();
-      }
-      if(stage&&msg.pointer)applyPointer(msg.pointer);
-      for(const el of all<HTMLSelectElement>('select[data-trt-unselected]'))el.selectedIndex=-1;
-      if(!stage){
-        own.clear();
-        hold();
-        for(const el of [document.documentElement,document.body,...document.querySelectorAll<HTMLElement>('canvas[data-trt-surface]')])show(el);
-      }
-      if(trailingMeasure!==null&&typeof clearTimeout==='function'){clearTimeout(trailingMeasure);trailingMeasure=null;}
-      lastPatchMeasure=Date.now();
-      measure(newStyles);
-    }
-    let needMeasure=false,urgentMeasure=false;
-    for(const patch of msg.patches??[]){
-      const el=nodes.get(patch.id);
-      if(!el)continue;
-      if(typeof patch.text==='string'&&el.childElementCount===0&&el.textContent!==patch.text){
+      if(typeof patch.text==='string'&&(el.firstElementChild||el.textContent!==patch.text)){
+        if(el.firstElementChild)built=urgent=true;
         el.textContent=patch.text;
-        if(!stage||el.hasAttribute('data-trt-range'))needMeasure=true;
+        if(!stage||el.hasAttribute('data-trt-range'))moved=true;
       }
+      for(const [name,said] of Object.entries(patch.attrs??{})){
+        const root=patch.id<0;
+        if(root&&!rootSelector(name)&&name!=='class'&&name!=='style'||!put(el,name,clean(el,name,said))||QUIET.test(name))continue;
+        rooted||=root;
+        moved=true;
+        if(name!=='style'&&name!=='transform')urgent=true;
+      }
+      // (A slider takes no value that is past its end.)
       if((el instanceof HTMLInputElement||el instanceof HTMLTextAreaElement)&&!(patch.start&&known?.has(el))){
         if(patch.turn)turns.set(el,patch.turn);
         if(patch.checked!==undefined)(el as HTMLInputElement).checked=patch.checked;
@@ -398,34 +440,18 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
         }
         if(el!==document.activeElement&&el.selectedIndex!==index)el.selectedIndex=index;
       }
-      if(patch.inline && el.childNodes.length===patch.inline.length){
-        for(const [i,value] of patch.inline.entries()){
-          const child=el.childNodes[i];
-          if(typeof value==='string'){
-            if(child.nodeType===Node.TEXT_NODE&&child.nodeValue!==value)child.nodeValue=value;
-          }else if(child.nodeType===Node.ELEMENT_NODE){
-            const [tag,cls,text]=value,item=child as Element;
-            if(item.localName!==tag||item.childElementCount)continue;
-            if(item.getAttribute('class')!==cls){
-              if(cls===null)item.removeAttribute('class');else item.setAttribute('class',cls);
-              needMeasure=true;
-            }
-            if(item.textContent!==text)item.textContent=text;
-          }
-        }
-        if(el.hasAttribute('data-trt-range'))needMeasure=true;
-      }
-      for(const [name,said] of Object.entries(patch.attrs??{})){
-        const value=name==='style'&&said?files(said):said;
-        if(!allowedAttribute(name)||el.getAttribute(name)===value)continue;
-        if(value===null)el.removeAttribute(name);
-        else el.setAttribute(name,value);
-        if(!stage&&name==='style'&&el instanceof HTMLCanvasElement&&el.hasAttribute('data-trt-surface'))
-          show(el);
-        if(name==='class'||name==='hidden'||name==='aria-hidden'){needMeasure=true;urgentMeasure=true;}
-        else if(name==='style'||name==='transform')needMeasure=true;
-      }
     }
+    if(built)sweep();
+    openModals(wanted);
+    // Opening and closing them moves the focus, and so does what comes and goes. In the page it has moved only if this says so.
+    const now=focused();
+    if(msg.focus===undefined&&now!==at){
+      const same=at?.isConnected?at:at&&idOf(at)?first('[data-trt-id="'+idOf(at)+'"]'):undefined;
+      if(same)(same as HTMLElement).focus();
+      else (now as HTMLElement|null)?.blur();
+    }
+    if(stage&&pointer&&(styled||built))applyPointer(pointer);
+    if(!stage&&rooted)hold();
     if(!stage&&msg.focus!==undefined){
       asked=msg.asked??0;
       const to=msg.focus?first<HTMLElement>('[data-trt-id="'+Number(msg.focus)+'"]'):undefined;
@@ -438,15 +464,15 @@ export function installHUD(send:(msg:object)=>void,stage?:{width:number;height:n
       if(!at||at===document.body){if(msg.focus)send({type:'focus',target:msg.focus,node:0,focused:false,asked});}
       else if(idOf(at)!==msg.focus)send({type:'focus',target:idOf(at),node:Number(at.getAttribute(patchKey)??0),focused:true,asked});
     }
-    plays.heed(msg,msg.body!==undefined);
-    measures?.heed(msg,msg.body!==undefined);
-    if(needMeasure){
+    plays.heed(msg,built);
+    measures?.heed(msg,built);
+    if(moved||urgent){
       const now=Date.now();
       const elapsed=now-lastPatchMeasure;
-      if(!stage||urgentMeasure||elapsed>=220||typeof setTimeout!=='function'){
+      if(!stage||urgent||elapsed>=220||typeof setTimeout!=='function'){
         if(trailingMeasure!==null&&typeof clearTimeout==='function'){clearTimeout(trailingMeasure);trailingMeasure=null;}
         lastPatchMeasure=now;
-        measure();
+        measure(styled);
       }else if(trailingMeasure===null){
         trailingMeasure=setTimeout(()=>{
           trailingMeasure=null;

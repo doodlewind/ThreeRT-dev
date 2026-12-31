@@ -15,7 +15,8 @@ export async function blank(browser: Browser, touch = false): Promise<Page> {
 }
 
 const scripts = new Map<string, string>();
-function script(entry: string) {
+/** The presentation script of a host. */
+export function script(entry: string) {
   if (!scripts.has(entry)) scripts.set(entry, buildSync({ entryPoints: [join(import.meta.dirname, "../../../..", entry)], bundle: true, format: "iife", write: false, target: "es2022" }).outputFiles[0].text);
   return scripts.get(entry)!;
 }

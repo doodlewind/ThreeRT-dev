@@ -137,9 +137,9 @@ test("sheets inside the body, in shadow trees and behind links are told of as we
   doc.querySelector("div style").sheet.insertRule(".in{}");
   shadow.querySelector("style").sheet.insertRule(`.s{content:"</style>"}`);
   doc.styleSheets[0].insertRule("@keyframes k{}", 2);
-  const { head, body, shadows } = await sent();
-  assert.match(body, /<style>\.in\{\}\n\.a\{top:0\}<\/style>/);
-  assert.equal(shadows[0][1], `<style>.s{content:"<\\/style>"}\n.s{top:0}</style>`);
+  const { head, patches: [inside, hidden] } = await sent();
+  assert.deepEqual([...inside.children], ["<style>.in{}\n.a{top:0}</style>"]);
+  assert.equal(hidden.children[0], `<style>.s{content:"<\\/style>"}\n.s{top:0}</style>`);
   assert.equal(head, `<style id="l">@font-face{font-family:F;src:url("/f.woff2")}\n.a{background:url("/css/img/a.png")}\n@keyframes k{}\n.b{background:url("data:x") url("#y") url("https://other.example/z.png")}</style>`);
 });
 
@@ -179,6 +179,24 @@ test("a linked sheet that has to be fetched is there once it has come", async ()
   const within = add("data:text/css,.far{top:0}");
   assert.equal(await within.outcome, "load");
   assert.equal(within.link.sheet.cssRules.length, 1);
+});
+
+test("an image that a script has made is in every style that names it, in a new view and in one that has the page", async () => {
+  const { g, doc, sent } = page(shell("", "<p>x</p><style></style>"));
+  g.__native.sys.randomBytes = (bytes: unknown) => bytes;
+  const url = g.URL.createObjectURL(new g.Blob(["hi"], { type: "image/png" })), image = "--icon:url(data:image/png;base64,aGk=)";
+  const elements = [doc.documentElement, doc.body, doc.querySelector("p")];
+  for (const el of elements) el.setAttribute("style", `--icon:url(${url})`);
+  doc.querySelector("style").sheet.insertRule(`p { --icon: url(${url}) }`);
+  // (The view cannot read the address. It is told of the image as soon as that has been read.)
+  await sent();
+  await new Promise((done) => setTimeout(done));
+  const sheet = "<style>p { --icon: url(data:image/png;base64,aGk=) }</style>";
+  assert.deepEqual(plain((await sent()).patches), [
+    { id: -2, attrs: { style: image } }, { id: -1, attrs: { style: image }, children: [1, sheet] }, { id: 1, attrs: { style: image } },
+  ]);
+  const { htmlStyle, style, body } = g.__native.sys.hudFlush(1e4, true);
+  assert.deepEqual([htmlStyle, style, body], [image, image, `<p data-trt-u="1" style="${image}">x</p>${sheet}`]);
 });
 
 test("a link tells of what it names now, each time that is something else", async () => {

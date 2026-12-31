@@ -33,7 +33,7 @@ export function installOptions(doc:Document, target:any, changed:(el:HTMLSelectE
     return first;
   }
   function choose(s:HTMLSelectElement,i:number){
-    const entries=options(s);
+    const entries=options(s),before=index(s);
     const clear=i<0||i>=entries.length;
     let n=0;
     for(const o of entries){
@@ -42,7 +42,7 @@ export function installOptions(doc:Document, target:any, changed:(el:HTMLSelectE
       if(match)dirty.add(o);
       if(clear)cleared.add(o);else cleared.delete(o);
     }
-    if(s.isConnected)changed(s);
+    if(s.isConnected&&index(s)!==before)changed(s);
   }
   function text(el:Element):string{
     let value='';

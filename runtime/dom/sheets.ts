@@ -11,8 +11,8 @@ const g = globalThis as any;
 export interface SheetHost {
   /** The text of a file in the package, where the host can read one at once. */
   read?(url: URL): string | undefined;
-  /** A script has changed a sheet. */
-  changed(): void;
+  /** A script has changed the sheet of this element. */
+  changed(el: Element): void;
 }
 
 /** A linked file. */
@@ -74,7 +74,7 @@ export function installSheets(doc: any, { read, changed }: SheetHost) {
     const known = made.get(el);
     if (known?.key === key) return known.sheet;
     if (known) known.sheet.ownerNode = null;
-    const sheet = new CSSStyleSheet(el, href, text, changed);
+    const sheet = new CSSStyleSheet(el, href, text, () => changed(el));
     made.set(el, { key, sheet });
     return sheet;
   }

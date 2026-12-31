@@ -46,7 +46,7 @@ test("a modal dialog has the focus and the view's top layer until Escape or its 
   assert.equal($("d").open, true);
   $("d").close(7);
   update = await flush();
-  assert.deepEqual([update.modals, update.focus, $("d").returnValue], [undefined, Number($("game").getAttribute("data-trt-id")), "7"]);
+  assert.deepEqual([[...update.modals], update.focus, $("d").returnValue], [[], Number($("game").getAttribute("data-trt-id")), "7"]);
 });
 
 test("Enter and the button of a form send it, once and with what was typed", async () => {
@@ -90,7 +90,7 @@ test("details open at a click on their summary and tell it once a turn", async (
   await start();
   click("b");
   assert.equal($("t").open, true);
-  assert.match((await flush()).body, /<details[^>]* open/);
+  assert.deepEqual({ ...(await flush()).patches[0].attrs }, { open: "" });
   assert.deepEqual(told(), ["b click", "t toggle"]);
   click("c");
   assert.equal($("t").open, true, "a control in it is not the summary");

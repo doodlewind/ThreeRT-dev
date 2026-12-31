@@ -109,7 +109,7 @@ test("scrolling goes to the view at once, behind what was changed before it", as
   a.scrollBy({ top: 5, behavior: "smooth" });
   a.scrollIntoView(false);
   assert.deepEqual(sent.map(({ scroll }) => JSON.stringify(scroll)), ['[1,"scrollTo",{"top":90}]', '[1,"scrollTo",{"left":3,"top":4}]', '[1,"scrollBy",{"top":5,"behavior":"smooth"}]', '[1,"scrollIntoView",false]']);
-  assert.deepEqual(sent.map(({ body }) => body?.match(/<p/g).length), [2, 3, undefined, undefined]);
+  assert.deepEqual(sent.map(({ patches }) => patches?.[0].children.length), [2, 3, undefined, undefined]);
   // However often it moved, a frame tells of it once.
   a.addEventListener("scroll", (e: any) => heard.push(`${e.type}/${e.bubbles}`));
   doc.addEventListener("scroll", () => heard.push("document"));

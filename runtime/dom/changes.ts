@@ -1,14 +1,17 @@
 import type {State} from './controls.ts';
-// The bridge sends a complete inert snapshot when the DOM shape changes.
-// Scores, meters, timers and runs can update in place. No HTML, arbitrary
-// attribute names, selectors or URL-bearing attributes in a patch.
-// Only text and a class on existing inert inline children can change.
-type Inline = Array<string | [tag:string, cls:string|null, text:string]>;
-const inlineTag = /^(span|b|strong|i|em|small|sub|sup|code|mark|s|u)$/;
-// What a control has now goes beside its attributes, which only say what it starts with. `start` is for a control
-// that is new to the view: one that is there already has it, or something a person has entered since.
-// `turn` comes back with what a person enters (controls.ts).
-export type Patch={id:number,text?:string,inline?:Inline,choice?:number,attrs?:Record<string,string|null>,
+// What the view has not heard of yet. A new view is given the whole page once, as inert markup. After that it is told
+// what has changed and nothing else: the attributes and the text of an element, and which children it has now.
+export type Patch={id:number,
+  /** It has this text, and no elements. */
+  text?:string,
+  /** Its children in their order: the number of one that is still as the view knows it, or the markup of what has come. */
+  children?:(number|string)[],
+  /** These are the children of its shadow tree. */
+  shadow?:true,
+  attrs?:Record<string,string|null>,choice?:number,
+  // What a control has now goes beside its attributes, which only say what it starts with. `start` is for a control
+  // that is new to the view: one that is there already has it, or something a person has entered since.
+  // `turn` comes back with what a person enters (controls.ts).
   value?:string,checked?:boolean,turn?:number,start?:true,selection?:[number,number,'forward'|'backward'|'none']};
 export const patchKey='data-trt-u';
 // The elements that have a style sheet.
@@ -18,290 +21,300 @@ export const SHEETS='style,link[rel~="stylesheet" i]';
 export const rootSelector=(name:string)=>/^(?:lang|dir|id|hidden|role|aria-[a-z0-9_-]+|data-(?!trt-)[a-z0-9_.-]+)$/.test(name);
 export const rootAttributes=(el:Element):Record<string,string> =>
   Object.fromEntries(Array.from(el.attributes).filter(a=>rootSelector(a.name)).map(a=>[a.name,a.value]));
-export const allowedAttribute=(name:string)=>/^(style|class|hidden|disabled|inert|value|max|aria-hidden|aria-pressed|transform|opacity|stroke-dashoffset|d|fill|stroke)$/.test(name);
-
-function singleChoice(select:Element){
-  if(select.localName!=='select'||select.hasAttribute('multiple'))return -1;
-  const active=(select as HTMLSelectElement).selectedIndex;
-  if(Number.isInteger(active))return active;
-  let index=-1,i=0;
-  for(let option=select.firstElementChild;option;option=option.nextElementSibling,i++){
-    if(option.localName!=='option')return -1;
-    if(option.hasAttribute('selected')){
-      if(index!==-1||option.getAttribute('selected')!=='')return -1;
-      index=i;
-    }
-  }
-  return index;
-}
-
-// Linkedom omits empty style and class attributes when serializing a snapshot.
-// Keep [class] and [style] selectors identical on both delivery paths.
-function attribute(el:Element,name:string){
-  const value=el.getAttributeNode(name)?.value??null;
-  return !value&&(name==='class'||name==='style')?null:value;
-}
-
-// An innerHTML assignment can replace every node without changing the
-// shape. Diff short flat text runs, never transmit markup or create nodes.
-export function inlineText(el:Element):Inline|undefined {
-  if (!el.firstElementChild || el.childNodes.length > 16 ||
-      !/^(div|p|li|span|section|aside|button|label|h[1-6])$/.test(el.localName)) return;
-  const result:Inline=[];
-  for(let child=el.firstChild;child;child=child.nextSibling){
-    if(child.nodeType===3){ result.push(child.nodeValue??''); continue; }
-    const item=child as Element;
-    if(!inlineTag.test(item.localName)||item.namespaceURI!=='http://www.w3.org/1999/xhtml'||
-       item.firstChild&&(item.firstChild!==item.lastChild||item.firstChild.nodeType!==3))return;
-    for(const a of item.attributes)if(a.name!=='class'&&a.name!==patchKey)return;
-    result.push([item.localName,attribute(item,'class'),item.textContent??'']);
-  }
-  return result;
-}
-
 /** The numbers of the two that every page has. */
 export const BODY=-1,ROOT=-2;
 
-function tag(run:Inline[number]){return typeof run==='string'?'':run[0];}
+// The view shows nothing of these.
+const UNSEEN=/^(?:script|template|meta|iframe|object|embed|audio|video|foreignobject)$/i;
+// These have no number. If one of them changes, its markup is sent again.
+const NAMELESS=/^(?:style|link|option)$/,SHEET=/^(?:style|link)$/;
+const unseen=(node:Node)=>node.nodeType===8||UNSEEN.test((node as Element).localName);
+// What makes an element one that is pressed or measured (`Page.came`).
+const ROLES=/^(?:role|tabindex|open|data-action)$/;
+// Beside the names of attributes these say what of an element has changed.
+const CHILDREN=' children',CHOICE=' choice',CONTROL=' control',SELECTION=' selection';
+
+// Linkedom leaves these out of markup where they are empty. Selectors have to find the same on both ways to the view.
+const written=(name:string,value:string|null|undefined)=>!value&&/^(?:id|class|style)$/.test(name)?null:value??null;
+
+export interface Page {
+  /** What a control has that its attributes do not say. */
+  entered?(el:Element):State|undefined;
+  /** An element is about to be written for the view, or has taken another role. */
+  came?(el:Element):void;
+  /** It is not in the page any more. */
+  left?(el:Element):void;
+}
 
 export class OverlayChanges {
+  // Desktop events can arrive late. An element keeps its number while it is
+  // in the page, and a stale click never goes to what has taken its place.
   private ids=new WeakMap<Element,number>();
-  // Desktop events can arrive one snapshot late. Keep a stable id while
-  // a node lives and never route a stale click to its replacement.
+  private nodes=new Map<number,Element>();
   private nextId=0;
-  private nodes?:Map<number,Element>;
-  node(id:number):Element|undefined{return id===BODY?this.root.ownerDocument.body:id===ROOT?this.root:this.nodes?.get(id);}
+  node(id:number):Element|undefined{return id===BODY?this.root.ownerDocument.body:id===ROOT?this.root:this.nodes.get(id);}
   /** Its number, once the view has it. */
   id(el:Element){return el===this.root?ROOT:el===this.root.ownerDocument.body?BODY:this.ids.get(el)??0;}
-  private owners=new WeakMap<Node,Element>();
-  private changes=new Map<Element,Set<string>>();
-  private previous=new WeakMap<Element,Map<string,string|null>>();
-  private runs=new WeakMap<Element,Inline>();
-  private inlineOwners=new WeakMap<Element,Element>();
-  private addedSinceFlush=new WeakSet<Node>();
+  // Linkedom does not say where a node was that has gone. This is what the view has each node in.
+  private parents=new WeakMap<Node,Node>();
+  // And this is what it has of what linkedom does not report as it is: it gives the first class of an element as the
+  // one before it, and tells of the first change of a style only.
+  private classes=new WeakMap<Element,string|null>();
   private styles=new Map<Element,{attr:Attr,value:string}>();
-  private full=true;
-  private body:Element;
-  private entered:(el:Element)=>State|undefined;
+  private texts=new WeakMap<Element,string>();
+  /** What has changed, and what the view has of it. (`undefined`: it is told in any case.) */
+  private changes=new Map<Node,Map<string,string|null|undefined>>();
+  private added=new Set<Node>();
+  private gone=false;
+  private shadows=new Set<ShadowRoot>();
+  private patches:Patch[]=[];
+  /** The view has nothing yet. */
+  private whole=true;
+  private styled=true;
+  generation=1;
+  private page:Page;
   private observer:MutationObserver;
   private root:Element;
-  // Shadow DOM is not a child subtree of the host. Keep the same private
-  // element id space for snapshots, incremental patches and hit testing.
-  readonly shadows:ShadowRoot[]=[];
-  private *elements(){
-    this.shadows.length=0;
-    const queue:Array<Element|ShadowRoot>=[this.body];
-    for(const root of queue)for(const el of root.querySelectorAll('*')){
-      if(el.shadowRoot){
-        this.shadows.push(el.shadowRoot);
-        queue.push(el.shadowRoot);
-      }
-      yield el;
-    }
-  }
-  generation=1;
-  constructor(doc:Document, Observer:typeof MutationObserver, eventTargets=false,
-    entered:(el:Element)=>State|undefined=()=>undefined){
-    this.entered=entered;
-    if(eventTargets)this.nodes=new Map();
-    this.body=doc.body;
+  constructor(doc:Document,Observer:typeof MutationObserver,page:Page={}){
+    this.page=page;
     this.root=doc.documentElement;
     this.observer=new Observer(items=>this.collect(items));
     this.watch();
   }
+  // Shadow DOM is not a child subtree of the host.
   private watch(){
-    const config={subtree:true,attributes:true,childList:true,characterData:true};
-    this.observer.observe(this.root,config);
-    for(const shadow of this.shadows)this.observer.observe(shadow,config);
+    for(const root of [this.root,...this.shadows])
+      this.observer.observe(root,{subtree:true,attributes:true,attributeOldValue:true,childList:true,characterData:true});
   }
-  // Linkedom updates the backing Attr directly on subsequent style.left etc.
-  // writes. MutationObserver only sees the first assignment. Sample the small
-  // set of live style attributes at HUD cadence, including unchanged frames.
-  private pollStyles(){
-    if(!this.full)for(const [el,item] of this.styles){
-      if(item.attr.value!==item.value)this.note(el,'style');
+
+  // --- what changes
+  private collect(items:MutationRecord[]){
+    if(items.length)this.generation++;
+    // (All of the page is still to be told.)
+    if(this.whole)return;
+    for(const {type,target,attributeName,oldValue,addedNodes,removedNodes} of items){
+      if(type==='attributes'){this.attribute(target as Element,attributeName!,oldValue);continue;}
+      for(const node of addedNodes)this.added.add(node);
+      // (Linkedom gives a text that is another now as one that was removed.)
+      for(const node of [...removedNodes,...addedNodes]){
+        if(unseen(node))continue;
+        const was=this.parents.get(node),now=node.parentNode;
+        if(was)this.note(was,CHILDREN);
+        if(was&&was!==now)this.gone=true;
+        if(now&&was!==now)this.note(now,CHILDREN);
+      }
     }
   }
-  private trackStyle(el:Element){
+  private attribute(el:Element,name:string,had:string|null){
+    // (The number is ours. A page that takes it away does not change the element.)
+    if(name===patchKey)return;
+    if(ROLES.test(name)&&this.ids.has(el))this.page.came?.(el);
+    const now=el.getAttribute(name),select=name==='selected'&&el.closest('select');
+    if(select&&!select.hasAttribute('multiple')){if(had!==now)this.note(select,CHOICE);}
+    // (The view may have no field for a file.)
+    else if(name==='type'&&had!==now&&(had==='file'||now==='file'))this.renew(el);
+    else this.mark(el,name,name==='style'?this.styles.get(el)?.value??null:name==='class'?this.classes.get(el)??null:had);
+    // (With another end or other steps a slider may stand somewhere else. A view that was told where follows its attribute no more.)
+    if(had!==now&&(el as HTMLInputElement).type==='range'&&/^(?:min|max|step|value|type)$/.test(name))this.note(el,CONTROL);
+  }
+  /** `had`: what the view has of this attribute, unless something was noted of it before. */
+  private mark(el:Element,name:string,had?:string|null){
+    if(this.id(el)<0&&!rootSelector(name)&&name!=='class'&&name!=='style')return;
+    this.note(el,name,had);
+  }
+  private note(at:Node,what:string,had?:string|null){
+    if(at===this.root.ownerDocument.head){this.styled=true;return;}
+    // Another body.
+    if(at===this.root&&what===CHILDREN){this.whole=true;return;}
+    if(!this.id(at as Element)&&!this.shadows.has(at as ShadowRoot))return this.renew(at);
+    let all=this.changes.get(at);
+    if(!all)this.changes.set(at,all=new Map());
+    if(!all.has(what)||had===undefined)all.set(what,had);
+  }
+  /** Its markup goes to the view again, if that has it. */
+  renew(node:Node){
+    const parent=this.parents.get(node),name=(node as Element).localName;
+    if(!parent||unseen(node))return;
+    if(SHEET.test(name))this.styled=true;
+    this.added.add(node);
+    this.note(parent,CHILDREN);
+  }
+  /** What the style sheets of the page say is to be written again. */
+  restyle(){this.styled=true;this.generation++;}
+  /** An address that the page has means something else now. */
+  readdress(url:string){
+    const {body}=this.root.ownerDocument;
+    this.restyle();
+    for(const el of [this.root,body,...this.nodes.values()])for(const {name,value} of el.attributes)
+      if(value.includes(url))this.mark(el,name);
+    // (Their rules can name it where their text does not.)
+    for(const scope of [body,...this.shadows])for(const el of scope.querySelectorAll(SHEETS))this.renew(el);
+  }
+  /** The view is a new one. */
+  invalidate(){this.whole=true;this.generation++;}
+  // What a control has can change without its attributes.
+  selection(el:HTMLSelectElement){this.generation++;this.note(el,CHOICE);}
+  control(el:Element,what:'control'|'selection'){this.generation++;this.note(el,what==='control'?CONTROL:SELECTION);}
+  // Linkedom updates the backing Attr directly on subsequent style.left etc.
+  // writes. Sample the small set of live style attributes at HUD cadence,
+  // including unchanged frames.
+  private pollStyles(){
+    for(const [el,{attr,value}] of this.styles)if(attr.value!==value)this.note(el,'style',value);
+  }
+  private trackLook(el:Element){
+    this.classes.set(el,el.getAttribute('class'));
     const attr=el.getAttributeNode('style');
     if(attr)this.styles.set(el,{attr,value:attr.value});
     else this.styles.delete(el);
   }
-  /** Whether the view has to hear of something, with what has happened in this very turn. */
+  get dirty(){
+    if(!this.changes.size)this.pollStyles();
+    return this.whole||this.styled||this.changes.size>0;
+  }
+  /** Hears at once of what has happened in this very turn. */
+  private gather(){
+    // (To take an element up can change its attributes.)
+    for(let items;(items=this.observer.takeRecords()).length;)this.collect(items);
+  }
+  /** Whether the view has to hear of something. */
   settle(){
-    // (Linkedom gathers these for its observer, and has no takeRecords().)
-    const records:MutationRecord[]=(this.observer as any).records;
-    if(records.length)this.collect(records.splice(0));
+    this.gather();
     return this.dirty;
   }
-  get dirty(){if(!this.changes.size)this.pollStyles();return this.full||this.changes.size>0;}
-  invalidate(){this.full=true;this.generation++;}
-  // Live selection can change without a mutation of the default attribute.
-  choices:Patch[]=[];
-  selection(el:HTMLSelectElement){this.generation++;this.note(el,'choice');}
-  control(el:Element,what:'control'|'selection'){this.generation++;this.note(el,what);}
-  private selected=(el:any):Patch['selection']=>[el.selectionStart,el.selectionEnd,el.selectionDirection];
-  private entry(el:any):Partial<Patch>{
-    const turn=this.entered(el)?.turn;
-    return {...(/^(?:checkbox|radio)$/.test(el.type)?{checked:el.checked}:{value:el.value}),...(turn?{turn}:{})};
-  }
-  private note(element:Element|undefined,field:string){
-    const parent=element&&this.inlineOwners.get(element);
-    if(parent){
-      if(field&&field!=='class'){this.full=true;return;}
-      element=parent;field='';
+
+  // --- what the view is told
+  /** All that is new. `body`: the view has nothing yet, and this is what there is. `styled`: its style sheets may be others. */
+  take():{body?:string,patches:Patch[],styled:boolean}{
+    this.gather();
+    this.pollStyles();
+    const {whole,root}=this,{head,body}=root.ownerDocument;
+    this.patches=[];
+    if(whole||this.gone)this.sweep();
+    const markup=whole?this.children(body,true).join(''):undefined;
+    if(whole)for(const el of [root,body])this.trackLook(el);
+    else for(const [at,all] of this.changes)this.patch(at,all);
+    const styled=whole||this.styled;
+    if(styled)for(const el of head.querySelectorAll(SHEETS)){
+      this.parents.set(el,head);
+      for(const text of el.childNodes)this.parents.set(text,el);
     }
-    if(!element||!this.ids.has(element)){this.full=true;return;}
-    let fields=this.changes.get(element);
-    if(!fields){fields=new Set();this.changes.set(element,fields);}
-    fields.add(field);
+    this.changes.clear();this.added.clear();
+    this.whole=this.styled=this.gone=false;
+    // (What was written here is no news.)
+    this.observer.disconnect();
+    this.watch();
+    return {body:markup,patches:this.patches.filter(patch=>Object.keys(patch).length>1),styled};
   }
-  private child(node:Node){
-    const ephemeral=!node.isConnected&&this.addedSinceFlush.has(node);
-    if(node.nodeType!==3){
-      const span=node as Element,parent=span.parentElement,old=this.inlineOwners.get(span);
-      // Ephemeral layout-measurement nodes inserted after the last snapshot/flush
-      // and already detached leave the live DOM identical to before.
-      if(ephemeral&&!old&&!parent&&!this.ids.has(span))return;
-      if(!inlineTag.test(span.localName)||(!old&&this.ids.has(span))||
-         (parent&&(!this.runs.has(parent)||(old&&old!==parent)))||(!old&&!parent)){
-        this.full=true;return;
+  private patch(at:Node,all:Map<string,string|null|undefined>){
+    const el=(this.shadows.has(at as ShadowRoot)?(at as ShadowRoot).host:at) as Element,id=this.id(el);
+    if(!id||!el.isConnected)return;
+    // What is in something new goes with that.
+    for(let up:Node|null=at;up;up=up.parentNode??(up as ShadowRoot).host??null)if(this.added.has(up))return;
+    const patch:Patch={id};
+    this.patches.push(patch);
+    for(const [what,had] of all){
+      if(what===CHILDREN)this.contents(el,at,patch);
+      else if(what===CONTROL)Object.assign(patch,this.entry(el));
+      else if(what===SELECTION)patch.selection=this.selected(el);
+      else if(what===CHOICE)this.choice(el,patch);
+      else{
+        const value=written(what,el.getAttributeNode(what)?.value);
+        if(what==='style'||what==='class')this.trackLook(el);
+        if(had===undefined||written(what,had)!==value)(patch.attrs??={})[what]=value;
       }
-      if(old&&old!==parent)this.note(old,'');
-      if(parent){this.inlineOwners.set(span,parent);this.note(parent,'');}
+    }
+  }
+  private contents(el:Element,at:Node,patch:Patch){
+    if(at===el&&!el.firstElementChild){
+      const text=el.textContent??'';
+      for(const child of el.childNodes)this.parents.set(child,el);
+      if(this.texts.get(el)!==text)patch.text=text;
+      this.texts.set(el,text);
       return;
     }
-    // Linkedom reports the observed root as the childList target and
-    // detached nodes have no parent. Remember the previous owner of each
-    // visible text node. Intermediate values in the same turn can disappear.
-    const old=this.owners.get(node),current=node.parentElement;
-    if(ephemeral&&!old&&!current)return;
-    if(old&&old!==current)this.note(old,'');
-    if(current){
-      this.owners.set(node,current);
-      this.note(current,'');
-    }
+    this.texts.delete(el);
+    patch.children=this.children(at);
+    if(at!==el)patch.shadow=true;
+    if(el.localName==='optgroup'||el.localName==='select')this.start(el.closest('select')!);
   }
-  private collect(items:MutationRecord[]){
-    if(items.length)this.generation++;
-    for(const change of items){
-      if(change.type==='childList'){
-        for(const node of change.addedNodes)this.addedSinceFlush.add(node);
+  /** The children of an element as the view is told of them. `anew`: it has none of them. */
+  private children(of:Node,anew=false){
+    const list:(number|string)[]=[];
+    let markup='';
+    for(const child of of.childNodes){
+      this.parents.set(child,of);
+      if(child.nodeType===3)markup+=child.toString();
+      if(child.nodeType!==1)continue;
+      const el=child as Element,id=anew||this.added.has(el)?undefined:this.ids.get(el);
+      if(id){
+        if(markup)list.push(markup);
+        markup='';
+        list.push(id);
+      }else if(!unseen(el)){
+        this.number(el);
+        markup+=el.outerHTML;
       }
     }
-    for(const change of items){
-      if(this.full)return;
-      if(change.type==='attributes'){
-        const name=change.attributeName??'';
-        const el=change.target as Element;
-        if(name==='selected'&&el.localName==='option'&&el.parentElement?.localName==='select'){
-          this.note(el.parentElement,'choice');continue;
-        }
-        if(!allowedAttribute(name)){this.full=true;return;}
-        this.note(el,name);
-      }else if(change.type==='childList'){
-        for(const node of change.removedNodes)this.child(node);
-        for(const node of change.addedNodes)this.child(node);
-      }else this.child(change.target);
+    if(markup)list.push(markup);
+    return list;
+  }
+  /** Readies an element, and what is in it, to be written. */
+  private number(top:Element){
+    for(const el of [top,...top.querySelectorAll('*')]){
+      for(const child of el.childNodes)this.parents.set(child,el);
+      if(SHEET.test(el.localName))this.styled=true;
+      if(unseen(el)||NAMELESS.test(el.localName))continue;
+      const id=this.ids.get(el)??++this.nextId;
+      this.ids.set(el,id);
+      this.nodes.set(id,el);
+      if(el.getAttribute(patchKey)!==String(id))el.setAttribute(patchKey,String(id));
+      this.page.came?.(el);
+      this.trackLook(el);
+      if(el.firstElementChild)this.texts.delete(el);else this.texts.set(el,el.textContent??'');
+      this.start(el);
+      if(!el.shadowRoot)continue;
+      this.shadows.add(el.shadowRoot);
+      const patch:Patch={id,shadow:true};
+      this.patches.push(patch);
+      patch.children=this.children(el.shadowRoot,true);
     }
   }
-  // Call with the observer detached so assigning private lookup keys does
-  // not produce a second, spurious snapshot.
-  snapshot(prepare:()=>void) {
-    this.observer.disconnect();
-    try{
-      this.body=this.root.ownerDocument.body;
-      // Discover roots before measuring press targets. A shadow host can
-      // itself be inside a shadow tree.
-      const elements=Array.from(this.elements());
-      prepare();
-      const previousIds=this.ids;
-      this.ids=new WeakMap();
-      this.nodes?.clear();
-      this.owners=new WeakMap();
-      this.previous=new WeakMap();
-      this.inlineOwners=new WeakMap();
-      this.runs=new WeakMap();
-      this.addedSinceFlush=new WeakSet();
-      this.styles.clear();
-      this.trackStyle(this.root);this.trackStyle(this.body);
-      this.choices=[];
-      let index=0;
-      for(const el of elements){
-        if(/^(?:script|style|meta|link|iframe|object|embed|template|audio|video|foreignobject|option)$/i.test(el.localName))continue;
-        const n=this.nodes?(previousIds.get(el)??++this.nextId):++index;
-        this.ids.set(el,n);
-        this.nodes?.set(n,el);
-        // A snapshot serializes defaultSelected. Send the current selection
-        // with it, including on a newly created HUD after a reconnect.
-        if(el.localName==='select'&&!el.hasAttribute('multiple')){
-          const choice=(el as HTMLSelectElement).selectedIndex;
-          if(Number.isInteger(choice))this.choices.push({id:n,choice});
-        }
-        const entered=el.localName==='input'||el.localName==='textarea'?this.entered(el):undefined,put=this.changes.get(el);
-        if(entered&&(entered.value!==undefined||entered.checked!==undefined||entered.turn))
-          this.choices.push({id:n,...this.entry(el),...(put?.has('control')?{}:{start:true as const})});
-        if(entered?.selection&&(el as HTMLInputElement).selectionStart!==null)
-          this.choices.push({id:n,selection:this.selected(el),...(put?.has('control')||put?.has('selection')?{}:{start:true as const})});
-        if(el.getAttribute(patchKey)!==String(n))el.setAttribute(patchKey,String(n));
-        this.trackStyle(el);
-        const runs=inlineText(el);
-        if(runs){
-          this.runs.set(el,runs);
-          for(const child of el.children)this.inlineOwners.set(child,el);
-        }
-        for(const child of el.childNodes)if(child.nodeType===3)this.owners.set(child,el);
-      }
-      this.changes.clear();this.full=false;this.generation++;
-    }finally{this.watch();}
+  /** Forgets what has left the page. */
+  private sweep(){
+    for(const [id,el] of this.nodes){
+      if(el.isConnected)continue;
+      this.nodes.delete(id);
+      this.ids.delete(el);
+      this.styles.delete(el);
+      this.parents.delete(el);
+      if(el.shadowRoot)this.shadows.delete(el.shadowRoot);
+      this.page.left?.(el);
+    }
   }
-  take():Patch[]|null{
-    this.pollStyles();
-    if(this.full)return null;
-    const patches:Patch[]=[];
-    for(const [el,fields] of this.changes){
-      const id=this.ids.get(el);
-      if(!id||!el.isConnected||el.getAttribute(patchKey)!==String(id))return null;
-      let last=this.previous.get(el);
-      if(!last){last=new Map();this.previous.set(el,last);}
+
+  // --- controls
+  /** What a control has when it comes to the view. Its markup only has what it starts with. */
+  private start(el:Element){
+    const id=this.ids.get(el)!;
+    if(el.localName==='select'){
       const patch:Patch={id};
-      for(const field of fields){
-        if(field==='control'){Object.assign(patch,this.entry(el));continue;}
-        if(field==='selection'){
-          patch.selection=this.selected(el);continue;
-        }
-        if(field==='choice'){
-          const index=singleChoice(el);
-          if(index<0)return null;
-          patch.choice=index;continue;
-        }
-        if(field==='style')this.trackStyle(el);
-        if(!field&&this.runs.has(el)){
-          const before=this.runs.get(el)!,next=inlineText(el);
-          if(!next||before.length!==next.length||next.some((v,i)=>tag(v)!==tag(before[i])))return null;
-          for(const item of el.children){
-            // A new desktop event target needs a fresh snapshot and key.
-            if(this.nodes&&!this.ids.has(item))return null;
-            if(item.hasAttribute(patchKey)&&(!this.ids.has(item)||item.getAttribute(patchKey)!==String(this.ids.get(item))))return null;
-          }
-          if(next.some((v,i)=>{
-            const old=before[i];
-            return typeof v==='string'||typeof old==='string'?v!==old:v[1]!==old[1]||v[2]!==old[2];
-          }))patch.inline=next;
-          this.runs.set(el,next);
-          continue;
-        }
-        if(!field&&el.childElementCount!==0)return null;
-        const value=field?attribute(el,field):el.textContent??'';
-        if(last.has(field)&&last.get(field)===value)continue;
-        if(field)(patch.attrs??={})[field]=value;
-        else patch.text=value??'';
-        last.set(field,value);
-      }
-      if(Object.keys(patch).length>1)patches.push(patch);
+      this.patches.push(patch);
+      this.choice(el,patch);
     }
-    this.changes.clear();
-    this.addedSinceFlush=new WeakSet();
-    return patches;
+    if(el.localName!=='input'&&el.localName!=='textarea')return;
+    const {value,checked,turn,selection}=this.page.entered?.(el)??{},put=this.changes.get(el);
+    if(value!==undefined||checked!==undefined||turn)
+      this.patches.push({id,...this.entry(el),...(put?.has(CONTROL)?{}:{start:true as const})});
+    if(selection&&(el as HTMLInputElement).selectionStart!==null)
+      this.patches.push({id,selection:this.selected(el),...(put?.has(CONTROL)||put?.has(SELECTION)?{}:{start:true as const})});
+  }
+  private choice(el:Element,patch:Patch){
+    const choice=(el as HTMLSelectElement).selectedIndex;
+    if(!el.hasAttribute('multiple')&&Number.isInteger(choice))patch.choice=choice;
+  }
+  private selected=(el:any):Patch['selection']=>[el.selectionStart,el.selectionEnd,el.selectionDirection];
+  private entry(el:any):Partial<Patch>{
+    const turn=this.page.entered?.(el)?.turn;
+    return {...(/^(?:checkbox|radio)$/.test(el.type)?{checked:el.checked}:{value:el.value}),...(turn?{turn}:{})};
   }
 }

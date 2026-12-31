@@ -401,7 +401,7 @@ test("an idle page can add controls after the first draw, patch them and resync 
   await Promise.resolve();
   const patch = sys.hudFlush(200, false);
   assert.equal(patch.body, undefined);
-  assert.equal(JSON.stringify(patch.patches[0].inline), '[["span",null,"second"]]');
+  assert.equal(JSON.stringify(patch.patches), `[{"id":${node},"text":"second"}]`);
   assert.equal(sys.hudFlush(300, false), undefined);
   const again = sys.hudFlush(400, true);
   assert.match(again.body, /second/);
@@ -410,7 +410,7 @@ test("an idle page can add controls after the first draw, patch them and resync 
   sys.hudEvent({ type: "pointer", target: id, event: "click", init: {} });
   assert.deepEqual(events, ["span", "window"]);
   await Promise.resolve();
-  assert.equal(sys.hudFlush(500, false).body, "");
+  assert.equal(JSON.stringify(sys.hudFlush(500, false).patches), '[{"id":-1,"text":""}]');
 });
 
 test("focus reaches native controls once and delayed input cannot activate replacement nodes", async () => {
@@ -483,7 +483,7 @@ test("a rebuilt label cannot reuse a detached badge's desktop event target", asy
   const old = key();
   label.innerHTML = "Finish <span>new</span>";
   await Promise.resolve();
-  assert.match(sys.hudFlush(50, false).body, /new/);
+  assert.match(sys.hudFlush(50, false).patches[0].children[0], /new/);
   assert.ok(key() > old);
   for (const node of [old, key()]) sys.hudEvent({ type: "pointer", node, event: "click", init: {} });
   assert.deepEqual(clicks, ["new"]);

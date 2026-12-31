@@ -704,6 +704,10 @@ pub(crate) fn install(c: Ctx, native: Value) {
         let src = uid(c, a, 0);
         Ok(c.num(registry::snapshot(src).map_or(0, |i| registry::insert(i.width() as u32, i.height() as u32, i)) as f64))
     }));
+    def("version", f!(|c, a| {
+        // another number after every change of what the canvas shows
+        Ok(c.num(canvas2d_core::bitmap_version(uid(c, a, 0)).unwrap_or(0) as f64))
+    }));
 
     // ------------------------------------------------------------------ encoding
     def("encodeBlob", Box::new(encode_blob));
