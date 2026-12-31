@@ -135,14 +135,15 @@ renderer.drawingPipeline = store.pipeline;
 
 const mesh = new THREE.Mesh(store.geometry(record, read, proxy), material); // read(offset, bytes): a range of the file
 store.add(mesh);
-await store.ready(mesh.geometry); // its coarsest step is there: the rest comes while it is on the screen
+await store.ready(mesh.geometry); // the initial steps are on the GPU
 scene.add(mesh);
 
 store.update(camera, height, dt); // once a frame, before the scene is drawn; height in pixels that are drawn
 ```
 
 - **The file** holds a mesh as steps from coarse to fine, and any number of them from the start is the whole mesh. Refining reads and uploads only the steps that are new, and giving up detail reads nothing: the store forgets the end of the mesh.
-- **Memory** never grows. Where the pool cannot hold the detail that a view asks for, what is beside the picture gets coarser first (`beside`, up to 6 times), and only then every target by one factor (`stats.pressure`): the picture is a little softer, and nothing is missing.
+- **Minimum detail.** A vehicle shared by many instances may need several steps before its body and wheels have a usable silhouette. Use `store.geometry(record, read, proxy, { minimumSteps: 3 })` for a record with at least three steps. The first read bundles those steps, `store.ready` waits for them as a unit, and memory pressure can drop only later steps. The default is one. Larger prefixes cost bandwidth and memory even off camera. Count each distinct geometry once and leave room for the other meshes and refinement.
+- **Memory.** The pool has a fixed size. When the requested detail would exceed it, the store reduces detail outside the view first (`beside`, up to 6 times), then adjusts targets across the scene (`stats.pressure`). If the minimums alone take most of the pool, keep fewer regions open at once. A resident store requests every step regardless of the minimum.
 - **After a leap** the store reads and unpacks first what the picture lacks most, and lets go of what was on its way for the old place. Whoever gives a distance of their own with `nearest` multiplies it by `store.away(center, radius)`, so that it counts for less beside the picture too.
 - **Leaves, grass, wires** and other crowds of small things have no surface to simplify. With `aggregate` the builder thins them out and enlarges those that stay, so that a tree keeps its density. Nobody sees that each leaf is a few pixels off: `store.geometry(record, read, proxy, { errorScale: 0.4 })` has the errors of a crown count for less, and draws about a third of the triangles.
 - **Materials** are told apart by the two vertex colours `surf` and `paint`. A line between two materials stays where it is until it is thinner than the error, and no material spreads.
