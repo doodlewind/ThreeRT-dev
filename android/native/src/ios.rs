@@ -190,7 +190,9 @@ impl MetalWindow {
     /// Ends the page's frame, draws the overlay and presents. True when an image went to the screen.
     fn finish(&self, guest: &mut Guest) -> Result<bool, String> {
         // A page whose commands go through the worker doesn't wait for it: the worker presents, too.
-        if cfg!(not(windows)) && matches!(guest, Guest::Script(_)) {
+        // Until a texture is acquired, ending a deferred canvas may call bind's next() callback.
+        // Leave the swapchain free for it, including when a script failed before its first submit.
+        if cfg!(not(windows)) && matches!(guest, Guest::Script(_)) && self.0.borrow().current.is_some() {
             let shown = webgpu::present_from_worker(&mut self.0.borrow_mut().current, || {});
             if let Some(out) = shown { return Ok(out.drew); }
         }
