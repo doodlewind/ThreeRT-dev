@@ -18,11 +18,11 @@ import { Ranges, type VirtualPool } from "./pool.ts";
 // The parts of the addon that this file relies on. They are private there: a new three.js needs a look at each of them,
 // and test/virtual-pipeline.test.ts fails when one is gone.
 type Clusters = Resident | { virtual?: undefined; chunkCount: number };
-type Capacity = { batches: number; objects: number; data: number; queue: number; clusters: number; visibility: number; visibilityFits: boolean; chunks: number; geometries: number };
+type Capacity = { batches: number; objects: number; data: number; queue: number; clusters: number; visibility: number; visibilityFits: boolean; required?: { visibility: number; queue: number }; chunks: number; geometries: number };
 type Slots = [from: number, to: number][];
 type Batch = {
   capacity: number; added: boolean; index: number; objectOffset: number;
-  clusters: Clusters; maxPairChunks: number; farMaterial: THREE.Material | null; queueBudget: number; queueCapacity: number; queueOffset: number;
+  clusters: Clusters; maxChunks: number; maxPairChunks: number; farMaterial: THREE.Material | null; queueBudget: number; queueCapacity: number; queueOffset: number;
   /** What was last written of each object: where its slots begin, how many there are, and with which row. */
   geometryStates: { slot: number; count: number; value: number }[];
   objectStates: { object: THREE.Mesh | null; slot: number; count: number; version: number; level: object | null; matrix: Float64Array; instanceMatrix: THREE.InstancedBufferAttribute | null; attributes: THREE.BufferAttribute[] }[];
@@ -67,7 +67,7 @@ type Base = {
   _isMeshlet(object: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.Material, group: object | null): boolean;
   createBatch(entry: Entry, capacity: number, view: object | null, culling: Culling): Batch;
 };
-const QUEUE = 1 << 16, UNMEASURED = 1 << 20, ROOM = 1.06, SPARE = ROOM / 1.5;
+const QUEUE = 1 << 16, UNMEASURED = 1 << 20, ROOM = 1.06;
 const { getQueueCapacity } = addon as unknown as { getQueueCapacity(objects: number, clusters: number, budget?: number): number };
 /** The largest queue of one draw, as the addon has it. */
 const MOST = 1 << 22;
@@ -82,7 +82,11 @@ const OWN = [["visibilityAttribute", "visibility", 1], ["queueAttribute", "queue
  *  long as what is asked for fits into those there are, they stay. New ones would stand beside the old ones until the GPU is
  *  done with these. */
 export function resizeKeeping(culling: Pick<Culling, "capacity" | "attributes" | "visibilityAttribute" | "queueAttribute" | "bufferNodes">, capacity: Capacity, resize: (capacity: Capacity) => void) {
-  const kept = OWN.flatMap(([key, field, size]) => { const a = culling[key]; return a && Math.ceil(capacity[field] / ROOM) * size <= a.array.length ? [{ key, field, a, room: culling.capacity[field] }] : []; });
+  const kept = OWN.flatMap(([key, field, size]) => {
+    // A buffer capped at the binding limit may have no spare room at all.
+    const a = culling[key], needed = capacity.required?.[field] ?? capacity[field];
+    return a && needed * size <= a.array.length ? [{ key, field, a, room: culling.capacity[field] }] : [];
+  });
   culling.attributes = culling.attributes.filter(a => !kept.some(k => k.a === a));
   const next = { ...capacity }; for (const k of kept) next[k.field] = 1;
   resize(next);
@@ -234,16 +238,24 @@ export class VirtualGeometryPipeline extends Meshlets {
       e.queueMeasured = true;
       if (e.queueBudget === UNMEASURED) e.queueBudget = QUEUE;
     }
-    const capacity = super._getCullingCapacity(entries, capacities.map((c, i) => this.room(entries[i], c)), occlusion, shadow, budget);
+    const rooms = capacities.map((c, i) => this.room(entries[i], c));
+    const capacity = super._getCullingCapacity(entries, rooms, occlusion, shadow, budget);
     if (virtual) {
       if (occlusion && !capacity.visibilityFits && !this.warned) { this.warned = true; console.warn(`Virtual geometry: the draws have room for more clusters (${(capacity.visibility / 2 ** 20 * 4).toFixed(0)} MB for what was seen of them) than one buffer holds. Nothing hidden is culled. See userData.threeRTRoom.`); }
       // A quarter more than there are clusters: meshes come and go, and what is free lies in pieces. New tables cost a long frame.
       capacity.chunks += Math.ceil(this.store.clusters.size * 1.25);
       capacity.geometries = Math.min(capacity.geometries + this.meshes, 65535);
-      // The draws have their own room to grow in. The addon would add half of everything on top.
-      capacity.visibility = Math.ceil(capacity.visibility * SPARE);
-      let queue = 0;
-      for (const [i, e] of entries.entries()) queue += queueOf(e, this.room(e, capacities[i]), Math.max(e.maxChunks, e.maxPairChunks, e.batch?.maxPairChunks ?? 0)) * (e.farMaterial && !shadow ? 2 : 1);
+      // The addon grows the buffers by half, then clamps them to the device's binding limit.
+      // Apply our smaller margin to the actual draws. Scaling down the clamped result can
+      // leave too few visibility words for even the first frame.
+      let visibility = 0, queue = 0;
+      for (const [i, e] of entries.entries()) {
+        const chunks = Math.max(e.maxChunks, e.batch?.maxChunks ?? 0);
+        if (occlusion) visibility += rooms[i] * chunks;
+        queue += queueOf(e, rooms[i], Math.max(chunks, e.maxPairChunks, e.batch?.maxPairChunks ?? 0)) * (e.farMaterial && !shadow ? 2 : 1);
+      }
+      capacity.required = { visibility, queue };
+      capacity.visibility = Math.min(Math.ceil(visibility * ROOM), capacity.visibility);
       capacity.queue = Math.min(Math.ceil(queue * ROOM), capacity.queue);
     }
     return capacity;

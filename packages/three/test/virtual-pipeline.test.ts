@@ -291,6 +291,29 @@ test("large meshes have a draw of their own size, and too large ones say so",()=
   assert.throws(()=>bucketOf(MAX_CLUSTERS + 1),RangeError);
 });
 
+test("a virtual draw fits all the way up to the device's binding limit", () => {
+  const pipeline = new VirtualGeometryPipeline({ clusters: { size: 1 } } as never);
+  const p = pipeline as unknown as {
+    _getMaxBindingSize(): number;
+    _getCullingCapacity(e: object[], c: number[], o: boolean, s: boolean): { visibility: number; visibilityFits: boolean };
+  };
+  // 256 MiB holds 65,536 objects of 1,024 chunks. The addon clips its growth margin above ~43,690.
+  p._getMaxBindingSize = () => 256 * 2 ** 20;
+  const capacity = (count: number, occlusion = true, kept = false) => {
+    const entry = { clusters: { virtual: true, maxChunks: 1024 }, objects: [new THREE.Mesh()], objectClusters: [], count,
+      queueBudget: 1 << 20, queueMeasured: false, maxChunks: kept ? 512 : 1024, maxPairChunks: 1024,
+      batch: kept ? { maxChunks: 1024, maxPairChunks: 1024 } : null, farMaterial: null, source: null };
+    return p._getCullingCapacity([entry], [count], occlusion, false);
+  };
+  assert.equal(capacity(8192).visibility, Math.ceil(8192 * 1024 * 1.06));
+  assert.equal(capacity(50000).visibility, Math.ceil(50000 * 1024 * 1.06));
+  assert.equal(capacity(50000, true, true).visibility, capacity(50000).visibility);
+  assert.equal(capacity(65536).visibility, 65536 * 1024);
+  assert.equal(capacity(65536).visibilityFits, true);
+  assert.equal(capacity(65537).visibilityFits, false);
+  assert.equal(capacity(65537, false).visibility, 0);
+});
+
 test("the queue of a draw of many meshes is for what a view sees, not for many of the largest", () => {
   const p = new VirtualGeometryPipeline({ clusters: { size: 1 } } as never) as unknown as { _getCullingCapacity(e: object[], c: number[], o: boolean, s: boolean): { queue: number }; manage(c: object): void };
   const entry = (virtual: boolean, maxChunks: number, count = 1) => ({ clusters: { virtual, maxChunks }, objects: [new THREE.Mesh()], objectClusters: [], count, queueBudget: 1 << 20, queueMeasured: false, maxChunks, maxPairChunks: maxChunks, batch: null, farMaterial: null });
@@ -324,10 +347,14 @@ test("a culling that is resized keeps the large buffers as long as they are larg
   };
   allocate(capacity(1000, 100)); c.bufferNodes = [[{ value: c.visibilityAttribute!, bufferCount: 1000 }, "visibilityAttribute"], [{ value: c.queueAttribute!, bufferCount: 100 }, "queueAttribute"]];
   const { visibilityAttribute: seen, queueAttribute: queue } = c;
-  resizeKeeping(c, capacity(1040, 200), allocate);
+  resizeKeeping(c, { ...capacity(1040, 200), required: { visibility: 990, queue: 190 } }, allocate);
   assert.equal(c.visibilityAttribute, seen); assert.equal(c.bufferNodes[0][0].value, seen); assert.equal(c.bufferNodes[0][0].bufferCount, 1000); assert.equal(c.capacity.visibility, 1000);
   assert.notEqual(c.queueAttribute, queue); assert.equal(c.bufferNodes[1][0].value, c.queueAttribute); assert.equal(c.capacity.queue, 200);
   assert.deepEqual(disposed, [queue]); assert.deepEqual(c.attributes, [seen, c.queueAttribute]);
+  // Same capped allocation, but this time every requested word is in use.
+  resizeKeeping(c, { ...capacity(1040, 200), required: { visibility: 1040, queue: 200 } }, allocate);
+  assert.notEqual(c.visibilityAttribute, seen);
+  assert.equal(c.visibilityAttribute!.count, 1040);
   resizeKeeping(c, capacity(3000, 200), allocate);
   assert.equal(c.visibilityAttribute!.count, 3000); assert.ok(disposed.includes(seen!));
 });
