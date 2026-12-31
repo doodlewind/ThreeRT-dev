@@ -62,6 +62,10 @@ export type BuildOptions = {
   steps?: number[];
   /** What a difference in normal, uv, `surf` and `paint` costs, as metres of error at a difference of one. */
   weights?: { normal?: number; uv?: number; surf?: number; paint?: number };
+  /** Beyond this error in metres, a distant static mesh may simplify across
+   * material boundaries. Use for large landscapes with many narrow strips
+   * of different colours. Defaults to preserving boundaries at all levels. */
+  blend?: number;
   /** Lets groups that edge collapses cannot reduce (many small separate parts) be merged on a grid. It takes no heed of
    *  materials: only for meshes that have one. */
   sloppy?: boolean;
@@ -286,6 +290,8 @@ export function buildVirtualMesh(mesh: MeshData, options: BuildOptions = {}): Bu
 }
 
 export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
+  if (options.blend !== undefined && (!Number.isFinite(options.blend) || options.blend <= 0))
+    throw new RangeError("blend must be a positive distance in metres");
   if (options.aggregate) return crowd(mesh, options, options.aggregate);
   const { remap, source } = weld(mesh, options.extra), n = source.length;
   // Vertices are added where triangles of one material reach a corner that only others have, or need another normal.
@@ -516,7 +522,10 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
   const lengths: number[] = []; for (let t = 0; t < index.length; t += 3 * Math.max(1, Math.floor(index.length / 30000))) { const a = index[t] * 3, b = index[t + 1] * 3; lengths.push(Math.hypot(position[a] - position[b], position[a + 1] - position[b + 1], position[a + 2] - position[b + 2])); }
   let limit = Math.max(lengths.sort((a, b) => a - b)[lengths.length >> 1] * START, base * 0.5, radius * 1e-6);
   for (let level = 0, most = options.levels ?? 64; level < most && current.length > 1; level++) {
-    const sets = groups(current, place, joints !== undefined);
+    // Once a material edge can be lost, coarsen the entire mesh together.
+    // There is then no neighbouring group whose side of a seam must stay in place.
+    const blend = !!mesh.surf && !joints && !extra && limit > (options.blend ?? Infinity);
+    const sets = blend ? [Array.from(current.keys())] : groups(current, place, joints !== undefined);
     if (places > owner.length) { owner = new Int32Array(places * 2); locked = new Uint8Array(places * 2); }
     owner.fill(-1); locked.fill(0);
     sets.forEach((set, g) => { for (const c of set) for (const v of current[c].triangles) { const p = place[v]; if (owner[p] === -1) owner[p] = g; else if (owner[p] !== g) locked[p] = 1; } });
@@ -544,9 +553,9 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
         from.forEach((v, i) => { const o = first.get(at(i)); if (o === undefined) first.set(at(i), i); else if (stuff(from[o]) !== stuff(v)) { lock[o] |= PROTECT; lock[i] |= PROTECT; } });
         return lock;
       };
-      if (mesh.surf) outline(heads, lock);
+      if (mesh.surf && !blend) outline(heads, lock);
       let simple: Uint32Array | undefined, error = 0, unfair = false, used = heads;
-      const several = mesh.surf && heads.some(v => stuff(v) !== stuff(heads[0])), was = several && ground(indices, heads, true), truth = new Map<number, number>();
+      const several = mesh.surf && !blend && heads.some(v => stuff(v) !== stuff(heads[0])), was = several && ground(indices, heads, true), truth = new Map<number, number>();
       if (was) {
         for (const c of children) for (const [k, a] of c.truth ?? covers(c)) truth.set(k, (truth.get(k) ?? 0) + a);
         // Folds have been ironed out since: only the shares are of the mesh itself.
@@ -631,7 +640,11 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
           }
         }
       }
-      for (let bound = limit; !simple && bound > limit * 0.2; bound *= 0.5) {
+      if (blend) {
+        const [got, e]: [Uint32Array, number] = Simplifier.simplifyWithAttributes(indices, lp, 3, la, width, weights.map(w => w * 0.25), lock, 0, limit, ["ErrorAbsolute", "Permissive", "Prune"]);
+        offer(got, e);
+      }
+      for (let bound = limit; !blend && !simple && bound > limit * 0.2; bound *= 0.5) {
         unfair = false;
         const held = lock.slice(), costs = weigh(indices, lp, la, i => place[heads[i]], bound, held);
         for (const [strength, ...extra] of WAYS) {
@@ -678,7 +691,9 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
       let before = 0;
       for (const c of children) before = Math.max(before, c.error);
       // The collapses are measured against the children, which are already off by `before`.
-      const e = Math.fround(Math.max(before * (1 + 1e-5) + EPSILON, before * 0.5 + error * (options.detail ?? 1)));
+      // Even an almost planar collapse changes material coverage. Keep that
+      // cut out of views with a tighter error allowance.
+      const e = Math.fround(Math.max(before * (1 + 1e-5) + EPSILON, before * 0.5 + error * (options.detail ?? 1), blend ? options.blend! : 0));
       for (const c of children) { c.parentSphere = sphere; c.parentError = e; all.push(c); }
       if (!simple.length) continue;
       made.push({ triangles: sorted(simple, used), error: e, sphere, ...(was && { truth }) });

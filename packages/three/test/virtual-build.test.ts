@@ -140,6 +140,22 @@ function tiles(n: number, joint = 0.01): MeshData {
   return { position: Float32Array.from(position), normal: Float32Array.from(normal), uv: Float32Array.from(uv), surf: Uint8Array.from(surf), index: Uint32Array.from(index) };
 }
 
+test("opt-in distant material blending keeps the detailed surface and reduces the first read", () => {
+  const mesh = tiles(26, 0.35), distance = 0.6;
+  const regular = buildVirtualMesh(mesh), distant = buildVirtualMesh(mesh, { blend: distance });
+  const a = load(regular.record, regular.bytes), b = load(distant.record, distant.bytes);
+  const original = areas(a, 0);
+  for (const error of [0, 0.1, distance * 0.99]) {
+    assert.equal(cut(b, error).index.length, mesh.index.length);
+    const coverage = areas(b, error);
+    for (const [layer, area] of original) assert.ok(Math.abs(coverage.get(layer)! - area) < 0.01);
+  }
+  assert.ok(distant.record.steps[0].bytes < regular.record.steps[0].bytes);
+  const prefix = load(distant.record, distant.bytes, 1);
+  assert.ok(cut(prefix, distant.record.steps[0].error).index.length > 0);
+  for (const blend of [0, -1, Infinity, NaN]) assert.throws(() => buildVirtualMesh(mesh, { blend }), /blend/);
+});
+
 test("a thin material never spreads: it goes once it is thinner than the error, and so do its triangles", () => {
   const n = 40, { record, bytes } = buildVirtualMesh(tiles(n)), d = load(record, bytes), whole = areas(d, 0), dark = whole.get(9)!;
   assert.ok(Math.abs(dark - (n * n - (n * 0.99) ** 2)) < 0.5, `joints ${dark}`);
