@@ -4,6 +4,9 @@ import { TorusKnotGeometry } from "three/webgpu";
 import { buildDag, buildVirtualMesh, ready } from "../src/virtual/build.ts";
 import { ROOT, createDecoded, createPacked, cut, cutMesh, decodeStep, readStep, writeCluster, type Decoded, type MeshData, type MeshRecord } from "../src/virtual/format.ts";
 
+import { sliceMesh, slicePrefix } from "../src/virtual/slice-build.ts";
+import { GRID, HEAD, LANES, unpackSlice } from "../src/virtual/slice.ts";
+
 await ready;
 function knot(u = 300, v = 40): MeshData {
   const g = new TorusKnotGeometry(1, 0.35, u, v);
@@ -293,4 +296,72 @@ test("a texture goes on over new triangles, also beside slivers", () => {
     if ([i, j, k].some(v => Math.abs(U[v * 2] - P[v * 3] * 0.3 - 5) > 0.02 || Math.abs(U[v * 2 + 1] - P[v * 3 + 1] * 0.3 - 40) > 0.02)) off += area;
   }
   assert.ok(all > 0 && off / all < 0.01, `${off / all} of the new triangles have lost their texture`);
+});
+
+test("a fixed delivery cut is still closed and retains its material words, normals and shared edges", () => {
+  const mesh = knot(150, 28);
+  const n = mesh.position.length / 3;
+  mesh.surf = Uint8Array.from({ length: n * 4 }, (_, i) => i % 256);
+  mesh.paint = Uint8Array.from({ length: n * 4 }, (_, i) => (i * 7 + 3) % 256);
+  const { record, bytes } = buildVirtualMesh(mesh, { name: "coat" });
+  const full = load(record, bytes);
+  for (const error of [0, 0.002, 0.019, 0.1]) {
+    const prefix = slicePrefix(record, error);
+    const slab = new Uint8Array(prefix.bytes + 1);
+    slab.set(bytes.subarray(0, prefix.bytes), 1); // a deliberately unaligned source
+    const item = sliceMesh(record, slab.subarray(1), { error });
+    assert.equal(item.record.steps.length, 1);
+    assert.equal(item.record.offset, 0);
+    const expected = cutMesh(full, error);
+    let called = 0;
+    const gpu = unpackSlice(item, (position, index) => {
+      called++;
+      assert.equal(position.length, expected.position.length);
+      assert.deepEqual(index, expected.index);
+    });
+    assert.equal(called, 1);
+    const delivered = load(item.record, gpu);
+    assert.equal(openEdges(delivered, 0), 0);
+    assert.equal(openEdges(delivered, 100), 0);
+    const got = cutMesh(delivered, 0);
+    assert.deepEqual(got.uv, expected.uv);
+    assert.deepEqual(got.normal, expected.normal);
+    assert.deepEqual(got.surf, expected.surf);
+    assert.deepEqual(got.paint, expected.paint);
+    assert.deepEqual(got.index, expected.index);
+    for (let i = 0; i < got.position.length; i++) {
+      assert.ok(Math.abs(got.position[i] - expected.position[i]) <= 0.5 / GRID);
+    }
+  }
+});
+
+test("distance-based allowances must give a complete surface, including the transition to the finest groups", () => {
+  const { record, bytes } = buildVirtualMesh(knot(), { name: "island" });
+  const item = sliceMesh(record, bytes, {
+    error: 0, normalBits: 10,
+    allowance: (x, y, z, r) => Math.max(0, Math.hypot(x - 1, y, z) - r - 0.4) * 0.11,
+  });
+  const got = load(item.record, unpackSlice(item));
+  assert.equal(openEdges(got, 0), 0);
+  const triangles = item.record.steps[0].triangles;
+  assert.ok(triangles > record.steps[0].triangles && triangles < record.steps.at(-1)!.triangles);
+  assert.equal(cut(got, 0).index.length, triangles * 3);
+});
+
+test("bad baked slices fail before an invalid surface can enter the renderer", () => {
+  const { record, bytes } = buildVirtualMesh(knot(80, 14));
+  assert.throws(() => slicePrefix(record, -1));
+  assert.throws(() => sliceMesh(record, bytes.subarray(0, 1), { error: 0 }));
+  assert.throws(() => sliceMesh(record, bytes, { error: 0, normalBits: 17 }));
+  assert.throws(() => sliceMesh(record, bytes, { error: 0, allowance: () => Infinity }));
+  const item = sliceMesh(record, bytes, { error: 0.01 });
+  const { data } = item, { vertices, clusters } = item.record.steps[0];
+  const at = vertices * LANES;
+  assert.throws(() => unpackSlice({ ...item, data: data.subarray(1) }));
+  assert.throws(() => unpackSlice({ data, record: { ...item.record, bytes: 2 ** 30 } }));
+  for (const [index, value] of [[at + 20, 0], [at + 20, 65], [at + 21, 0], [at + clusters * HEAD, 127], [data.length - 1, 255]]) {
+    const bad = data.slice();
+    bad[index] = value;
+    assert.throws(() => unpackSlice({ ...item, data: bad }));
+  }
 });

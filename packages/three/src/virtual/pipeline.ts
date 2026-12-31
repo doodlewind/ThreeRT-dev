@@ -182,6 +182,9 @@ export type Room = (clusters: number) => number | undefined;
 export type VirtualPipelineOptions = MeshletDrawingPipelineParameters & {
   /** Meshes that can be resident at once. */
   meshes?: number;
+  /** Only prebuilt virtual meshes use this pipeline. Ordinary meshes retain
+   * their regular draws instead of triggering cluster generation on a client. */
+  prebuiltOnly?: boolean;
 };
 
 export class VirtualGeometryPipeline extends Meshlets {
@@ -189,24 +192,26 @@ export class VirtualGeometryPipeline extends Meshlets {
   declare lodThreshold: number;
   private readonly store: VirtualPool;
   private readonly meshes: number;
+  readonly prebuiltOnly: boolean;
   private readonly tables = new WeakMap<Culling, Tables>();
 
-  constructor(pool: VirtualPool, { meshes = 8192, ...options }: VirtualPipelineOptions = {}) {
+  constructor(pool: VirtualPool, { meshes = 8192, prebuiltOnly = false, ...options }: VirtualPipelineOptions = {}) {
     super({ dag: true, ...options });
+    this.prebuiltOnly = prebuiltOnly;
     this.store = pool;
     this.meshes = meshes;
   }
 
   override _hasClusters(geometry: THREE.BufferGeometry, group: object | null) {
-    return isVirtual(geometry) ? !!geometry.resident : super._hasClusters(geometry, group);
+    return isVirtual(geometry) ? !!geometry.resident : this.prebuiltOnly || super._hasClusters(geometry, group);
   }
   override _getClusters(geometry: THREE.BufferGeometry, group?: object | null, prepare?: boolean) {
-    return isVirtual(geometry) ? (geometry.resident ?? null) : super._getClusters(geometry, group, prepare);
+    return isVirtual(geometry) ? (geometry.resident ?? null) : this.prebuiltOnly ? null : super._getClusters(geometry, group, prepare);
   }
   // The addon makes the clusters of an ordinary mesh when it first comes into the picture, some milliseconds for each
   // thousand triangles. Large flat ones that a page adds on the way do without.
   override _isMeshlet(object: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.Material, group: object | null) {
-    return (isVirtual(geometry) || object.userData.threeRTMeshlets !== false) && super._isMeshlet(object, geometry, material, group);
+    return (isVirtual(geometry) || (!this.prebuiltOnly && object.userData.threeRTMeshlets !== false)) && super._isMeshlet(object, geometry, material, group);
   }
   // The error of the clusters keeps a change of detail under a pixel. Nothing fades.
   override _usesDither(entry: Entry) { return !entry.clusters.virtual && super._usesDither(entry); }

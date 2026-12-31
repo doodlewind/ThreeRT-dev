@@ -20,6 +20,10 @@ npm install three @threert/three
 | `@threert/three/tsl` | The same renderer with three.js node materials (TSL) compiled. |
 | `@threert/three/hybrid` | Hybrid ray tracing: `enableHybridRayTracing(renderer)` keeps three.js's own `WebGPURenderer` drawing the image and adds ray-traced lighting. |
 | `@threert/three/virtual` | [Virtual geometry](#virtual-geometry): meshes of any size, streamed so that no error on the screen exceeds a pixel. |
+| `@threert/three/preview` | [Bounded previews](#bounded-previews), verified downloads, loading progress, camera limits and a still panorama. |
+| `@threert/three/preview/build` | Node tools to package a finite set of content-addressed files. |
+| `@threert/three/preview/render` | Offscreen material preparation and an optional check of the rendered view before revealing a canvas. |
+| `@threert/three/virtual/slice-build`, `@threert/three/virtual/slice` | Cut a mesh at a chosen tolerance offline and decode it for the regular virtual pipeline. |
 | `@threert/three/start` | `start()` gives a page the finest of its versions that the device has the memory for, in ThreeRT and in browsers, phones included. [A page that fits every device](../../docs/HOSTS.md#a-page-that-fits-every-device). |
 | `@threert/three/controls` | `createWalkControls()`: walking about in a scene by keys and mouse, controller or two thumbs, read in the same way whichever it is. The stick for the thumb shows where `ThreeRT.device.inputScheme` is `touch`. |
 
@@ -149,6 +153,78 @@ store.update(camera, height, dt); // once a frame, before the scene is drawn; he
 - **Masks and fades.** `maskNode` works on the material of a virtual mesh, in the depth pass too. Two meshes that take turns over a few tenths of a second, each with one half of the same dither pattern as its mask, change without a jump where no geometric error can hide it.
 - **To show the clusters**, a material of a virtual mesh with `userData.threeRTDrawn = true` can read `drawnTriangle` and `drawnInstance` in TSL: the number of a pixel's triangle in the pool (a cluster is 64 of them), and that of the copy.
 - **Rays** meet `proxy`, an ordinary small mesh, usually a cut (`cutMesh`). `hybrid.proxyTolerance` is how far it may be off from what is drawn: a ray that starts under the stand-in passes it. It holds for each way a mesh can be drawn, and `hybrid.reserveTriangles` makes room for as many as there will be at once. Leave some air: a table that has to grow stands beside the old one until it is copied, for a moment twice the memory. Where other meshes stand for one to rays (`userData.threeRTTraced = false`), `userData.threeRTRayStart` is how many metres its own rays pass first: foliage needs that, or the few large leaves that rays meet take the light from the small ones that are drawn. What rays alone meet (`"only"`, on a layer the camera does not see) can come in without a stall: with `"soon"` its triangles are packed and its acceleration structure is built, and no ray meets it. Bring in a few tens of thousands of triangles a frame that way, and turn all that belong together to `"only"` at once, in the frame in which what they replace is hidden.
+
+### Bounded previews
+
+For a short visit over a slow connection, choose where the camera can go and which surfaces must hold up at that distance. Include everything needed to look in any direction, move the actors and change the light. Publish each visit independently. A smaller playable area can keep the same vehicle models. The default store continues to stream for open worlds.
+
+Build the assets with Node 24 or later. For a record in a larger file, pass bytes starting at `record.offset`. Only the first `slicePrefix(record, error).bytes` are needed. The optional `allowance` callback should depend only on the group sphere and the entire allowed camera area. Positions use a shared local grid of 1/2048 unit.
+
+```ts
+import { sliceMesh } from "@threert/three/virtual/slice-build";
+import { bundle, writeParts } from "@threert/three/preview/build";
+
+const cut = sliceMesh(record, bytes, { error: 0.01, normalBits: 14 });
+const file = bundle(cut.record, new Map([["surface", cut.data]]));
+const resources = writeParts(folder, "hall", file);
+const preview = { resources, budget: {
+  transfer: resources.reduce((sum, a) => sum + a.bytes, 0),
+  unpacked: resources.reduce((sum, a) => sum + a.raw, 0),
+  gpu: poolAndTextureBytes
+} };
+```
+
+Serve the manifest and immutable `.vgb` files over HTTPS or localhost. Keep the files byte-for-byte intact, including their inner compression. Use the default gzip, raw or Zstd. Each part is length-checked and verified with SHA-256. `readBundle` provides views into the decoded buffer. Keep only what you use.
+
+Give the host its own byte limits and an absolute asset directory URL ending in a slash. In this example the application provides an initialized renderer, GPU device, scene, camera, material, proxy, capability check and progress view. Keep the cover visible until the promise resolves.
+
+```ts
+import { VirtualStore, type MeshRecord } from "@threert/three/virtual";
+import { unpackSlice } from "@threert/three/virtual/slice";
+import { preparePreview, presentProgress, readBundle } from "@threert/three/preview";
+import { preparePreviewSurface } from "@threert/three/preview/render";
+
+const store = new VirtualStore(renderer, { delivery: "resident", memoryMiB: 96 });
+renderer.drawingPipeline = store.pipeline;
+await preparePreview(base, preview, { limit, transfer: { concurrency: 3, retries: 1 } }, {
+  check: checkDevice,
+  stages: [{ name: "geometry", weight: 20 }, { name: "materials", weight: 10 }],
+  async prepare([data], work) {
+    work.next();
+    const { meta, get } = readBundle<MeshRecord>(data);
+    const raw = unpackSlice({ record: meta, data: get("surface") });
+    const geometry = store.geometry(meta, (at, n) => raw.subarray(at, at + n), proxy);
+    const mesh = new THREE.Mesh(geometry, material);
+    store.add(mesh);
+    scene.add(mesh);
+    while (!store.preparation.complete) {
+      store.update(camera, height, 0);
+      const { installed, total } = store.preparation;
+      work.report(installed, total, "bytes");
+      await work.yield(0);
+    }
+    work.next();
+    const draw = () => renderer.render(scene, camera);
+    await preparePreviewSurface(renderer, draw,
+      (done, total) => work.report(done, total, "pipelines"), { signal });
+    return scene;
+  },
+  async present(scene) {
+    renderer.render(scene, camera);
+    await device.queue.onSubmittedWorkDone();
+  }
+}, p => presentProgress(p, view), signal);
+```
+
+A resident store installs the whole selected set, including hidden meshes. Size the pool for it, leaving room for render targets and transient allocations. A failed transfer, insufficient space, or a rejected frame keeps the scene closed. Dispose of the failed visit, and offer retry, a different scene, a panorama or the native player. Cancel the previous visit before changing scenes. `mountPreview` manages a replaceable canvas and worker.
+
+Run `preparePreviewSurface` on an initialized renderer before starting its animation loop. Pass a draw function that respects the current render target, including any post-processing. The helper discovers material variants offscreen, advances the renderer frame to invalidate cached passes, and restores the original target. Add `check: { draw, accept }` alongside `signal` to draw a second, complete frame and check a 128 × 72 sRGB RGBA sample. Choose a check appropriate for the entry camera. For example, exclude a distant background and verify that the foreground contains recognizable detail. The helper reads back only this one sample. Always draw the final view on the presentation surface and wait for the GPU before revealing it.
+
+Apply `confine([left, top, right, bottom], x, z, warningDistance)` after movement and collision. Use the returned coordinates and show a warning or an app link on `near` and `blocked`. This boundary controls navigation. Excluding the rest of the world from the published files controls transfer size.
+
+Before starting a download, `preferStill(scene.budget, { connection, sample, budgetMs })` checks an optional data-saving hint and estimates the time to transfer the selected scene using a recent same-origin resource timing entry. A previously loaded cover can supply the sample. Cached replies and tiny measurements are ignored. Keep an explicit route to the live view for users who elect to wait. `canDrawPreview(navigator.gpu)` checks for a usable adapter before importing the renderer.
+
+Use `Preparation` on its own for other long jobs. Call `next()` for each named phase, report measured work, yield between chunks and call `finish()` only when the result is usable. Phase weights estimate the overall fraction. `presentProgress` updates optional page elements and forwards the same record to hosts that implement `ThreeRT.loading`.
 
 ### Reading while the scene is shown
 
