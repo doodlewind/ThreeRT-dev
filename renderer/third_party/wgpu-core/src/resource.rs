@@ -3757,10 +3757,6 @@ impl Blas {
             return Err((op, e.into()));
         }
 
-        if self.built_index.read().is_none() {
-            return Err((op, BlasPrepareCompactError::NotBuilt));
-        }
-
         if !self
             .flags
             .contains(wgt::AccelerationStructureFlags::ALLOW_COMPACTION)
@@ -3769,6 +3765,10 @@ impl Blas {
         }
 
         let mut state = self.compacted_state.lock();
+        // A build sets its index while it holds the state, so the two belong together here.
+        let Some(build) = *self.built_index.read() else {
+            return Err((op, BlasPrepareCompactError::NotBuilt));
+        };
         *state = match *state {
             BlasCompactState::Compacted => {
                 return Err((op, BlasPrepareCompactError::DoubleCompaction))
@@ -3787,11 +3787,11 @@ impl Blas {
 
         let submit_index = if let Some(queue) = device.get_queue() {
             drop(state);
-            queue.lock_life().prepare_compact(self).unwrap_or(0) // '0' means no wait is necessary
+            queue.lock_life().prepare_compact(self, build).unwrap_or(0) // '0' means no wait is necessary
         } else {
             // We can safely unwrap below since we just set the `compacted_state` to `BlasCompactState::Waiting`.
             let (mut callback, status) = self
-                .read_back_compact_size(state, &device.snatchable_lock.read())
+                .read_back_compact_size(state, build, &device.snatchable_lock.read())
                 .unwrap();
             if let Some(callback) = callback.take() {
                 callback(status);
@@ -3802,13 +3802,22 @@ impl Blas {
         Ok(submit_index)
     }
 
-    /// This function returns [`None`] only if [`Self::compacted_state`] is not [`BlasCompactState::Waiting`].
+    /// Reads the size that was asked for after the build `build`.
+    ///
+    /// This function returns [`None`] only if [`Self::compacted_state`] is not [`BlasCompactState::Waiting`],
+    /// or if the BLAS has been built again since.
     #[must_use]
     pub(crate) fn read_back_compact_size(
         &self,
         mut state: MutexGuard<'_, BlasCompactState>,
+        build: NonZeroU64,
         snatch_guard: &SnatchGuard,
     ) -> Option<BlasCompactReadyPendingClosure> {
+        // ThreeRT patch: a build cancels the wait but leaves its entry in the queue's list. If the size
+        // was asked for again, the state is that of the newer request, whose build may still be running.
+        if *self.built_index.read() != Some(build) {
+            return None;
+        }
         let pending_compact = match mem::replace(&mut *state, BlasCompactState::Idle) {
             BlasCompactState::Waiting(pending_mapping) => pending_mapping,
             // Compaction cancelled e.g. by rebuild

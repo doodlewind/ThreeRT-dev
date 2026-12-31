@@ -1,4 +1,5 @@
 use alloc::{sync::Arc, vec::Vec};
+use core::num::NonZeroU64;
 
 use smallvec::SmallVec;
 use thiserror::Error;
@@ -32,8 +33,9 @@ struct ActiveSubmission {
     /// Buffers to be mapped once this submission has completed.
     mapped: Vec<Arc<Buffer>>,
 
-    /// BLASes to have their compacted size read back once this submission has completed.
-    compact_read_back: Vec<Arc<Blas>>,
+    /// BLASes to have their compacted size read back once this submission has completed,
+    /// each with the build that the size was asked for (ThreeRT patch).
+    compact_read_back: Vec<(Arc<Blas>, NonZeroU64)>,
 
     /// Command buffers used by this submission, and the encoder that owns them.
     ///
@@ -194,7 +196,7 @@ pub(crate) struct LifetimeTracker {
 
     /// BLASes the user has asked us to prepare to compact, and which are not used by any
     /// queue submission still in flight.
-    ready_to_compact: Vec<Arc<Blas>>,
+    ready_to_compact: Vec<(Arc<Blas>, NonZeroU64)>,
 
     /// Queue "on_submitted_work_done" closures that were initiated for while there is no
     /// currently pending submissions. These cannot be immediately invoked as they
@@ -249,7 +251,11 @@ impl LifetimeTracker {
         maybe_submission_index
     }
 
-    pub(crate) fn prepare_compact(&mut self, blas: &Arc<Blas>) -> Option<SubmissionIndex> {
+    pub(crate) fn prepare_compact(
+        &mut self,
+        blas: &Arc<Blas>,
+        build: NonZeroU64,
+    ) -> Option<SubmissionIndex> {
         // Determine which BLASes are ready to map, and which must wait for the GPU.
         let submission = self.active.iter_mut().rev().find(|a| a.contains_blas(blas));
 
@@ -257,7 +263,7 @@ impl LifetimeTracker {
 
         submission
             .map_or(&mut self.ready_to_compact, |a| &mut a.compact_read_back)
-            .push(blas.clone());
+            .push((blas.clone(), build));
 
         maybe_submission_index
     }
@@ -427,8 +433,8 @@ impl LifetimeTracker {
         let mut pending_callbacks: Vec<BlasCompactReadyPendingClosure> =
             Vec::with_capacity(self.ready_to_compact.len());
 
-        for blas in self.ready_to_compact.drain(..) {
-            match blas.read_back_compact_size(blas.compacted_state.lock(), snatch_guard) {
+        for (blas, build) in self.ready_to_compact.drain(..) {
+            match blas.read_back_compact_size(blas.compacted_state.lock(), build, snatch_guard) {
                 Some(cb) => pending_callbacks.push(cb),
                 None => continue,
             }

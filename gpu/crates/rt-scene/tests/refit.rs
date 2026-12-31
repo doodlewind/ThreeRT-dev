@@ -550,3 +550,42 @@ fn rays_find_an_instance_where_a_shader_has_put_it() {
     assert!(!scene.update(0, at(0.), None));
     assert!(pollster::block_on(checks.pop()).is_none());
 }
+
+#[test]
+fn a_mesh_built_again_before_its_size_was_read_is_compacted_from_the_newer_build() {
+    let Some(g) = common::gpu() else { return };
+    let (mut packed, wall) = (mesh(&g.device, MeshUsage::Compactable), mesh(&g.device, MeshUsage::Static));
+    let (a, b) = (vertices(&g, 1.), vertices(&g, 2.));
+    let mut scene = RayScene::new(&g.device, 32, Flags::PREFER_FAST_TRACE);
+    scene.place(0, wall.handle(), WORLD, 41, 1, Faces::Both);
+    g.queue.submit([encode(&g, &wall, &vertices(&g, 0.), 12, Build, Some((&scene, Build)))]);
+
+    // The rays before each build keep the queue busy, so that neither is done when its size is asked for.
+    let [older, newer] = [&a, &b].map(|v| encode(&g, &packed, v, 12, Build, None));
+    let before = trace(&g, &scene, 400_000);
+    let first = g.queue.submit([older]);
+    packed.handle().prepare_compaction_async(|_| {});
+    let between = trace(&g, &scene, 400_000);
+    g.queue.submit([newer]);
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let second = done.clone();
+    g.queue.on_submitted_work_done(move || second.store(true, std::sync::atomic::Ordering::Release));
+    packed.handle().prepare_compaction_async(|_| {});
+    g.device
+        .poll(wgpu::PollType::Wait { submission_index: first, timeout: None })
+        .unwrap();
+    assert!(
+        !packed.handle().ready_for_compaction() || done.load(std::sync::atomic::Ordering::Acquire),
+        "the size was read before the second build was done"
+    );
+
+    // Both requests have come through the queue here.
+    g.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    assert!(packed.compact_if_ready(&g.queue));
+    scene.place(1, packed.handle(), WORLD, 42, 1, Faces::Both);
+    g.queue.submit([top_only(&g, &scene, Build)]);
+    assert_eq!(hits(&g, &scene), [41, 0, 42, 0]);
+    for rays in [before, between] {
+        assert_eq!(read(&g, &rays), [41, 0, 0, 0]);
+    }
+}
