@@ -1,7 +1,7 @@
 # wgpu 31.0.1 and wgpu-core 31.0.1, patched for ThreeRT
 
 These are wgpu 31.0.1 (`third_party/wgpu`), wgpu-core 31.0.1 (this directory) and wgpu-hal 31.0.1 (`third_party/wgpu-hal`)
-from crates.io (MIT OR Apache-2.0, the licenses beside each). ThreeRT makes twelve changes.
+from crates.io (MIT OR Apache-2.0, the licenses beside each). ThreeRT makes thirteen changes.
 1. **a TLAS build writes only the instances that changed since the last one** (below);
 2. **display-compositor timed presentation** (`src/present.rs` `Surface::present_after`, `Queue::present_after` and
    `Surface::supports_timed_present`, see `../wgpu-hal/PATCH.md`).
@@ -39,6 +39,11 @@ from crates.io (MIT OR Apache-2.0, the licenses beside each). ThreeRT makes twel
    rows of 3x4 on Vulkan and DirectX 12, columns on Metal. A build leaves the transforms of those instances alone that
    are `TlasInstance::placed` (`Tlas::leave_to_shader`) and writes the rest of them as ever, so a pose never has to come
    to the host. Nothing checks what a shader writes elsewhere in that buffer.
+13. **A request for a BLAS's compacted size belongs to one build** (`src/device/life.rs` `prepare_compact`,
+   `src/resource.rs` `read_back_compact_size`). A build cancels a request that still waits, but upstream leaves its
+   entry in the queue's list. With a second request after that build the BLAS stood there twice: the older entry took
+   the newer request's place and read the size, maybe before the newer build was done, and the other one then met
+   `Ready` and panicked. Each entry now names its build, and one of an older build is passed over.
 
 The renderer and native host workspaces select the same patches through `[patch.crates-io]`.
 
