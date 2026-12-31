@@ -8,6 +8,7 @@ import type { RenderGraph } from "../../graph/graph.ts";
 import { Shader } from "../../graph/shader.ts";
 import { array, f32, struct, u32, vec2f, vec2u, vec4f } from "../../graph/struct.ts";
 import { nativeBackend } from "../../../three-compat.ts";
+import { unfiltered } from "../../shared/unfiltered.ts";
 
 /** Pixels along the side of a square. */
 const TILE = 16;
@@ -91,7 +92,7 @@ fn reaches(p: vec3f, range: f32, s: vec4f, near: f32, far: f32) -> bool {
 
 export class LightTiles {
   /** Red holds the lights that reach the solid surfaces, green those that reach anything in front of them. */
-  private readonly lists = new T.StorageTexture(1, 1);
+  private readonly lists = unfiltered(new T.StorageTexture(1, 1));
   private readonly view = View.create();
   private columns = 0;
   private lines = 0;
@@ -103,8 +104,6 @@ export class LightTiles {
     this.words = Math.max(1, Math.ceil(lights / BITS));
     this.lists.format = T.RGIntegerFormat;
     this.lists.type = T.UnsignedIntType;
-    this.lists.generateMipmaps = false;
-    this.lists.magFilter = this.lists.minFilter = T.NearestFilter;
   }
 
   /** The lights at a pixel, as bits: those from 32 * `word` on. */

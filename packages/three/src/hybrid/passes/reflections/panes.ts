@@ -10,6 +10,7 @@ import type { CameraDraws } from "../../view/camera-draws.ts";
 import type { Feature, FeatureScene, FeatureSetup } from "../../view/feature.ts";
 import type { EffectShader, ViewProgram } from "../../shared/program.ts";
 import type { ViewRecording } from "../../shared/recording.ts";
+import { unfiltered } from "../../shared/unfiltered.ts";
 import { resolveThinRadiance, thinFilterWGSL } from "./thin-reflections.ts";
 import type { Builder, Draw } from "../../../three-compat.ts";
 
@@ -32,7 +33,7 @@ export class PaneReflections implements Feature {
     return [{ label: "pane filter", code: thinFilterWGSL(view), passes }];
   }
 
-  private readonly radiance = new THREE.StorageTexture();
+  private readonly radiance = unfiltered(new THREE.StorageTexture());
   private readonly normals = new NormalMaterials(true);
   /** Has nothing but the panes, so that a large scene is not gone through again for a few of them. */
   private readonly stage = new THREE.Scene();
@@ -41,7 +42,6 @@ export class PaneReflections implements Feature {
   constructor() {
     this.stage.matrixWorldAutoUpdate = false;
     this.radiance.type = THREE.HalfFloatType;
-    this.radiance.generateMipmaps = false;
   }
 
   wanted({ glass }: FeatureScene) { return glass; }

@@ -4,6 +4,7 @@ import type { Builder } from "../../../three-compat.ts";
 import type { Resources } from "../../graph/graph.ts";
 import type { ViewRecording } from "../../shared/recording.ts";
 import { fixedLights, maskLayers, slotFormat, slotLookupWGSL } from "../../shared/shadow-channels.ts";
+import { unfiltered } from "../../shared/unfiltered.ts";
 
 /** What the materials read of the mask in a view: how many slots a pixel has, and whether something tints the light. */
 export interface MaskUse { lightSlots: number; colored: boolean }
@@ -17,9 +18,9 @@ const formats = { r32uint: THREE.RedIntegerFormat, rg32uint: THREE.RGIntegerForm
  * has slots for the lights that reach it, and a texture that says which ones. Where transparent surfaces tint the light,
  * there is also a layer with the color for each channel. */
 export class ShadowMask {
-  readonly texture = new THREE.StorageArrayTexture(1, 1, 1);
-  private readonly lights = new THREE.StorageTexture(1, 1);
-  private readonly tints = new THREE.StorageArrayTexture(1, 1, fixedLights);
+  readonly texture = unfiltered(new THREE.StorageArrayTexture(1, 1, 1));
+  private readonly lights = unfiltered(new THREE.StorageTexture(1, 1));
+  private readonly tints = unfiltered(new THREE.StorageArrayTexture(1, 1, fixedLights));
   /** For so many lights at a pixel. */
   private readonly slots: number;
   private readonly slotOf: (lights: THREE.Node, light: THREE.Node<"int">) => THREE.Node<"int">;
@@ -35,10 +36,8 @@ export class ShadowMask {
     this.shadowIn = wgslFn(read) as unknown as typeof this.shadowIn;
     const layers = Array.from({ length: maskLayers(slots) }, (_, i) => i ? this.layer(int(i)) : this.first);
     this.here = [textureLoad(this.lights, ivec2(screenCoordinate)).toVar(), packed(...layers).toVar()];
-    this.texture.generateMipmaps = this.tints.generateMipmaps = this.lights.generateMipmaps = false;
     this.lights.format = formats[slotFormat(slots)];
     this.lights.type = THREE.UnsignedIntType;
-    this.lights.magFilter = this.lights.minFilter = THREE.NearestFilter;
   }
 
   /** What a view with so many lights needs. Slots stay once there are some: lamps come and go, and a history cannot go on

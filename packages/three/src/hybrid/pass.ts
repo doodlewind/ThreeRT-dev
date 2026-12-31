@@ -51,6 +51,7 @@ import { Access, RenderGraph, type Handle, type Resources } from "./graph/graph.
 import type { Kernel, Shader } from "./graph/shader.ts";
 import { ReflectionPass } from "./passes/reflections/reflections.ts";
 import { RayProbe } from "./shared/counters.ts";
+import { unfiltered } from "./shared/unfiltered.ts";
 import type { DirectLight as Light } from "./tables/lights/lights.ts";
 import { BounceMaterials } from "./tables/bounce.ts";
 import type { SurfaceDispatch } from "./tables/materials/programs.ts";
@@ -277,10 +278,7 @@ export class VisibilityPass {
     // The other effects that trace for light meet all there is.
     this.solidPaths = !!options.solidReflections && !parts.radianceCache && !parts.screenProbes && !parts.lightVolume && !parts.volumetricFog;
     if (parts.interleavedAO?.sky) this.outputs.push(new THREE.StorageTexture());
-    for (const texture of [...this.outputs, this.gloss]) {
-      texture.type = THREE.HalfFloatType;
-      texture.generateMipmaps = false;
-    }
+    for (const texture of [...this.outputs, this.gloss]) unfiltered(texture).type = THREE.HalfFloatType;
     const writer = this.hits.lightWriter;
     writer.finiteLightSpecular = options.finiteLightSpecular === true;
     if (options.lightRadius !== undefined) writer.lampRadius = writer.sunRadius = clamp(options.lightRadius, 0, 1000);
