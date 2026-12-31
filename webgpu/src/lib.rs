@@ -174,11 +174,13 @@ pub fn set_anisotropy_cap(cap: u16) {
 
 // ------------------------------------------------------------------------------------- state
 
+/// (resource id, destination offset or texture region, staging offset, size)
+type WriteOp = (u32, u64, u32, u32);
+
 #[derive(Default)]
 pub(crate) struct Writes {
     pub staging: Vec<u8>,
-    /// (buffer id, destination offset, staging offset, size)
-    pub ops: Vec<(u32, u64, u32, u32)>,
+    pub ops: Vec<WriteOp>,
     /// mapped staging memory the batches are copied from, reused once the GPU is done with it
     /// (created on first use)
     pub belt: Option<wgpu::util::StagingBelt>,
@@ -480,8 +482,29 @@ fn reset() {
     }
 }
 
+/// Each validated buffer write fits in a device buffer by itself, as does each small texture
+/// write. Their concatenation may not. Keep writes in order, with their original copy alignment.
+/// Only the operation descriptors are rebased. The payload stays in the caller's allocation.
+fn split_writes(bytes: &[u8], mut ops: &[WriteOp], limit: u64, mut encode: impl FnMut(&[u8], &[WriteOp])) {
+    let mut part = Vec::new();
+    while let Some(&(_, _, first, _)) = ops.first() {
+        // Ops append their bytes in order. Keep up to 15 bytes of padding so that a later
+        // texture copy still starts at a multiple of its texel size after rebasing.
+        let aligned = first - first % TEXEL_ALIGNMENT as u32;
+        let n = ops.partition_point(|&(_, _, src, len)| u64::from(src - aligned) + u64::from(len) <= limit);
+        // A buffer write can use the entire limit. In that case it travels alone at offset zero.
+        let base = if n == 0 { first } else { aligned };
+        let (batch, rest) = ops.split_at(n.max(1));
+        let (_, _, last, len) = batch[batch.len() - 1];
+        part.clear();
+        part.extend(batch.iter().map(|&(id, dst, src, size)| (id, dst, src - base, size)));
+        encode(&bytes[base as usize..last as usize + len as usize], &part);
+        ops = rest;
+    }
+}
+
 /// Encode explicit `(staging, ops)` writes into `enc` as copies from mapped staging memory
-/// without clearing the caller's slices. Returns `false` if staging allocation failed (lost device).
+/// without clearing the caller's slices.
 pub(crate) fn encode_writes_slice(
     slab: &Slab,
     writes: &mut Writes,
@@ -489,7 +512,7 @@ pub(crate) fn encode_writes_slice(
     device: &wgpu::Device,
     enc: &mut wgpu::CommandEncoder,
     staging_bytes: &[u8],
-    ops: &[(u32, u64, u32, u32)],
+    ops: &[WriteOp],
 ) {
     if ops.is_empty() {
         return;
@@ -499,6 +522,15 @@ pub(crate) fn encode_writes_slice(
     // Animated geometry can exceed one 64 KiB chunk. Reuse medium-sized
     // allocations too, while keeping one-off asset uploads out of the pool.
     let staging_limit = 4 * BELT_CHUNK;
+    if need > staging_limit && ops.len() > 1 {
+        let limit = device.limits().max_buffer_size;
+        if need > limit {
+            split_writes(staging_bytes, ops, limit, |bytes, batch| {
+                encode_writes_slice(slab, writes, stats, device, enc, bytes, batch);
+            });
+            return;
+        }
+    }
     let mapped = if need <= staging_limit {
         let belt = writes.belt.get_or_insert_with(|| wgpu::util::StagingBelt::new(device.clone(), BELT_CHUNK));
         let size = wgpu::BufferSize::new(need).expect("writes are not empty");
@@ -1174,6 +1206,32 @@ pub fn poll_for(d: Duration) {
 #[cfg(test)]
 mod write_tests {
     use super::*;
+
+    #[test]
+    fn oversized_staging_preserves_writes_and_texture_alignment() {
+        let mut writes = Writes::default();
+        let region = TextureRegion { mip: 0, x: 1, y: 0, width: 1, height: 1 };
+        writes.push(1, 0, &[1; 4], false);
+        writes.push(2, 0, &[2; 512], false); // full buffer, original source offset 4
+        writes.push(1, 0, &[3; 4], false);   // later overwrite at the same destination
+        writes.push_texture(3, region, &[4; 16], 16, 16);
+        writes.push(1, 8, &[5; 252], false);
+        let mut original = writes.ops.iter();
+        let mut counts = Vec::new();
+        split_writes(&writes.staging, &writes.ops, 512, |bytes, ops| {
+            assert!(bytes.len() <= 512);
+            counts.push(ops.len());
+            for &(id, dst, src, size) in ops {
+                let &(resource, offset, at, length) = original.next().unwrap();
+                assert_eq!((id, dst, size), (resource, offset, length));
+                let alignment = if TextureRegion::unpack(dst).is_some() { TEXEL_ALIGNMENT } else { wgpu::COPY_BUFFER_ALIGNMENT };
+                assert_eq!(src as u64 % alignment, 0);
+                assert_eq!(&bytes[src as usize..(src + size) as usize], &writes.staging[at as usize..(at + size) as usize]);
+            }
+        });
+        assert!(original.next().is_none());
+        assert_eq!(counts, [1, 1, 2, 1]);
+    }
 
     #[test]
     fn lazy_surface_defers_empty_frames_and_retries_transient_misses() {
