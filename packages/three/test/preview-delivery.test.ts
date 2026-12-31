@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { choosePreview } from "../src/preview/index.ts";
+import { choosePreview, progressRange, Preparation } from "../src/preview/index.ts";
 import { publishPreviews, stagePreview, validatePreviews, writeAsset } from "../src/preview/build.ts";
 
 const limit = { transfer: 2e6, gpu: 50e6, unpacked: 11e6 };
@@ -56,4 +56,53 @@ test("two permalink shells share verified data, exclude other files and preserve
     await assert.rejects(build(), /Invalid/);
     assert.match(first(), /^a\//);
   } finally { rmSync(source, { recursive: true }); }
+});
+
+test("a slow cover can lead to a panorama without a second network request", async () => {
+  const poster = Object.assign(new EventTarget(), { complete: false }) as HTMLImageElement;
+  assert.equal((await choosePreview({ ...hints, poster, posterTimeoutMs: 5 })).reason, "transfer");
+  const signal = new AbortController();
+  const next = choosePreview({ ...hints, poster, posterTimeoutMs: 4000, signal: signal.signal });
+  setTimeout(() => signal.abort(), 5);
+  await assert.rejects(next, { name: "AbortError" });
+  const timed = (ms: number) => () => ({ transferSize: 40700, encodedBodySize: 40000, responseStart: 100, responseEnd: 100 + ms });
+  assert.equal((await choosePreview({ ...hints, sample: timed(100), budgetMs: 3000 })).mode, "live");
+  assert.equal((await choosePreview({ ...hints, sample: timed(100), minSampleMs: 72, budgetMs: 3000 })).mode, "panorama");
+  assert.equal((await choosePreview({ ...hints, sample: timed(35), minSampleMs: 10, budgetMs: 500 })).mode, "live");
+});
+
+test("joining preparation jobs keeps progress monotonic and signals ready only once", () => {
+  const fractions: number[] = [], ready: boolean[] = [];
+  for (const [from, to] of [[0,.8],[.8,1]]) {
+    const next = new Preparation([{ name: "Task", weight: 1 }], progressRange(p => {
+      fractions.push(p.fraction);
+      ready.push(p.ready);
+    }, from, to));
+    next.next();
+    next.report(1,2);
+    next.finish();
+  }
+  assert.deepEqual(fractions,[0,.4,.8,.8,.9,1]);
+  assert.deepEqual(ready,[false,false,false,false,false,true]);
+  for (const [start,end] of [[1,0],[0,-1],[.5,.5],[0,1.1],[NaN,1]]) assert.throws(() => progressRange(() => {},start,end));
+});
+
+test("a cached poster can reuse a recent estimate without a probe or persistent identifier", async () => {
+  let value = "";
+  const remember = { getItem: () => value, setItem: (_: string, v: string) => { value = v; } };
+  const live = async (ms: number) => choosePreview({ ...hints, budgetMs: 1500, remember, sample: () => ({
+    transferSize: ms ? 65536 : 0, encodedBodySize: 65536, responseStart: 11, responseEnd: 11 + ms
+  }) });
+  assert.equal((await live(250)).mode, "panorama");
+  assert.equal((await live(0)).reason, "transfer");
+  assert.deepEqual(JSON.parse(value).slice(1),[65536,250]);
+  value = JSON.stringify([Date.now()-200000,65536,250]);
+  assert.equal((await live(0)).mode, "live");
+  assert.equal((await live(250)).mode, "panorama");
+  assert.equal((await live(5)).mode, "live");
+  assert.equal((await live(0)).mode, "live");
+  value = "invalid";
+  assert.equal((await live(0)).mode, "live");
+  remember.setItem = () => { throw Error("Unavailable"); };
+  assert.equal((await live(250)).mode, "panorama");
 });

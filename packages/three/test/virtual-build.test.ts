@@ -365,3 +365,36 @@ test("bad baked slices fail before an invalid surface can enter the renderer", (
     assert.throws(() => unpackSlice({ ...item, data: bad }));
   }
 });
+
+test("transport prediction leaves every GPU word unchanged, with both shared and split vertices", () => {
+  const g = new TorusKnotGeometry(1, 0.35, 100, 19).toNonIndexed();
+  const split = {
+    position: g.attributes.position.array as Float32Array, normal: g.attributes.normal.array as Float32Array,
+    uv: g.attributes.uv.array as Float32Array, index: Uint32Array.from({ length: g.attributes.position.count }, (_, i) => i)
+  };
+  for (const mesh of [knot(80, 15), split] as MeshData[]) {
+    const count = mesh.position.length / 3;
+    mesh.surf = Uint8Array.from({ length: count * 4 }, (_, i) => (i * 231 + (i >> 3)) % 256);
+    mesh.paint = Uint8Array.from({ length: count * 4 }, (_, i) => i * 17 % 256);
+    assert.ok(mesh.uv);
+    for (let i = 0; i < mesh.uv.length; i++) mesh.uv[i] = (i % 2 ? -1 : 1) * (i % 31) / 2;
+    const { record, bytes } = buildVirtualMesh(mesh, { name: "prediction" });
+    for (const error of [0, 0.04, 2]) for (const normalBits of [8, 10, 16]) {
+      const plain = sliceMesh(record, bytes, { error, normalBits });
+      const delta = sliceMesh(record, bytes, { error, normalBits, predict: true });
+      assert.equal(delta.record.slice, "delta1");
+      const expected = unpackSlice(plain);
+      assert.deepEqual(unpackSlice(delta), expected);
+      assert.deepEqual(unpackSlice(delta), expected); // The wire bytes are not scratch space.
+      assert.throws(() => unpackSlice({ ...delta, data: delta.data.subarray(0, delta.data.length - 1) }));
+      assert.throws(() => unpackSlice({ ...plain, data: delta.data }));
+      if (mesh === split && !error) {
+        const n = delta.record.steps[0].vertices, d = delta.data;
+        assert.ok(d.subarray(0, n).some((l, i) => (l & d[i+n] & d[i+2*n] & d[i+3*n]) === 255));
+        const bad = d.slice();
+        for (let j = 0; j < 4; j++) bad[j*n] = 255;
+        assert.throws(() => unpackSlice({ record: delta.record, data: bad }), /position reference/);
+      }
+    }
+  }
+});

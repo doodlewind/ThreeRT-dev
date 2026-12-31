@@ -1,8 +1,17 @@
+/** Camera angles in degrees, relative to the horizontal front face. */
+export type PanoramaOptions = {
+  pitch?: number;
+  /** Optional vertical field of view in degrees. Recomputed on resize. */
+  fov?: (aspect: number) => number;
+  onTurn?: (yaw: number, pitch: number) => void;
+};
+
 /** Optional, explicitly still view. Six 90° captures, ordered front, right,
  * back, left, zenith, nadir. No graphics context, geometry or page-level listeners.
  * The host owns size, controls, labels and the choice to offer live rendering. */
 export async function panorama(
-  host: HTMLElement, faces: readonly string[], progress: (done: number, total: number) => void, signal: AbortSignal
+  host: HTMLElement, faces: readonly string[], progress: (done: number, total: number) => void, signal: AbortSignal,
+  options: PanoramaOptions = {}
 ) {
   signal.throwIfAborted();
   if (faces.length !== 6) throw new RangeError("A panorama needs six faces");
@@ -28,9 +37,14 @@ export async function panorama(
     host.style.removeProperty("perspective");
   };
   signal.addEventListener("abort", clear, { once: true });
-  let angle = 0, pitch = 0, focal = 1;
+  const start = Math.max(-80, Math.min(80, options.pitch ?? 0));
+  let angle = 0, pitch = start, focal = 1;
   function update() {
-    focal = Math.max(1, host.clientWidth / 2.1, host.clientHeight / 1.55);
+    const { clientWidth: w, clientHeight: h } = host;
+    const fov = options.fov?.(w / Math.max(1, h));
+    focal = fov && fov > 0 && fov < 180
+      ? Math.max(1, h / (2 * Math.tan(fov * Math.PI / 360)))
+      : Math.max(1, w / 2.1, h / 1.55);
     host.style.perspective = focal + "px";
     cube.style.transform = "translateZ(" + focal + "px) rotateX(" + pitch + "deg) rotateY(" + angle + "deg)";
   }
@@ -56,6 +70,7 @@ export async function panorama(
     angle = (angle + dx) % 360;
     pitch = Math.min(80, Math.max(-80, pitch + dy));
     update();
+    options.onTurn?.(angle, pitch);
   }
   host.addEventListener("pointerdown", e => {
     if (drag || e.button !== 0) return;
@@ -71,7 +86,7 @@ export async function panorama(
   }, { signal });
   host.addEventListener("lostpointercapture", e => { if (drag?.id === e.pointerId) drag = undefined; }, { signal });
   host.addEventListener("keydown", e => {
-    if (e.key === "Home") turn(-angle, -pitch);
+    if (e.key === "Home") turn(-angle, start - pitch);
     else if (e.key === "ArrowRight") turn(8, 0);
     else if (e.key === "ArrowLeft") turn(-8, 0);
     else if (e.key === "ArrowUp") turn(0, 6);
@@ -79,4 +94,43 @@ export async function panorama(
     else return;
     e.preventDefault();
   }, { signal });
+}
+
+export type LoadingPanorama = PanoramaOptions & {
+  /** The caller owns an initially hidden, dedicated container. */
+  host: HTMLElement;
+  faces: readonly string[];
+  signal: AbortSignal;
+  /** Avoid extra traffic for a quick or mostly completed load. */
+  delayMs?: number;
+  needed?: () => boolean;
+  ready: () => void;
+};
+
+/** Let visitors look around while a larger live view loads. The panorama
+ * is optional, never gates the renderer and never changes the live budget.
+ * Close on success, failure or cancellation. Missing faces leave the poster. */
+export function loadingPanorama(options: LoadingPanorama) {
+  const { signal, host, faces, needed, ready, delayMs = 900 } = options;
+  if (signal.aborted || faces.length !== 6) return () => {};
+  const job = new AbortController();
+  function close() {
+    if (job.signal.aborted) return;
+    signal.removeEventListener("abort", close);
+    clearTimeout(timer);
+    job.abort();
+    host.hidden = true;
+  }
+  const timer = setTimeout(async () => {
+    if (job.signal.aborted) return;
+    if (needed && !needed()) return close();
+    try {
+      await panorama(host, faces, () => {}, job.signal, options);
+      if (job.signal.aborted) return;
+      host.hidden = false;
+      ready();
+    } catch { close(); }
+  }, delayMs);
+  signal.addEventListener("abort", close, { once: true });
+  return close;
 }

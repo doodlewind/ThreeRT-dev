@@ -45,6 +45,10 @@ abstract class Shelf {
     g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(9), 3));
     g.setAttribute("normal", new THREE.BufferAttribute(new Float32Array(9), 3));
     g.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(6), 2));
+    // The node compiler inspects the shelf before the meshlet pipeline binds the pool.
+    for (const [name, { itemSize }] of virtualLayout) {
+      if (!g.hasAttribute(name)) g.setAttribute(name, new THREE.BufferAttribute(new Uint8Array(3 * itemSize), itemSize, true));
+    }
     g.setIndex([0, 1, 2]);
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Infinity);
     this.mesh = new THREE.InstancedMesh(g, owner.material, capacity);

@@ -17,13 +17,18 @@ export type PreviewDelivery = {
   poster?: HTMLImageElement;
   connection?: DeliveryHint["connection"];
   budgetMs?: number;
+  minSampleMs?: number;
+  /** Opt into a short-lived, tab-local timing hint for a cached poster. */
+  remember?: PreviewMemory;
+  /** When positive, use a still if the poster remains in flight after this many milliseconds. */
+  posterTimeoutMs?: number;
   /** A different renderer can supply its own capability probe. */
   supports?: () => boolean | Promise<boolean>;
   sample?: () => DeliveryHint["sample"] | Promise<DeliveryHint["sample"]>;
   signal?: AbortSignal;
 };
 
-async function timing(image: HTMLImageElement, signal?: AbortSignal) {
+async function timing(image: HTMLImageElement, timeout: number, signal?: AbortSignal) {
   if (!image.complete) await new Promise<void>(resolve => {
     const done = () => {
       clearTimeout(timer);
@@ -32,12 +37,51 @@ async function timing(image: HTMLImageElement, signal?: AbortSignal) {
       signal?.removeEventListener("abort", done);
       resolve();
     };
-    const timer = setTimeout(done, 1000);
+    const timer = setTimeout(done, timeout);
     image.addEventListener("load", done);
     image.addEventListener("error", done);
     signal?.addEventListener("abort", done, { once: true });
   });
+  if (!image.complete) return "pending" as const;
   if (image.naturalWidth) return performance.getEntriesByName?.(image.currentSrc || image.src, "resource").at(-1) as PerformanceResourceTiming | undefined;
+}
+
+export type PreviewMemory = boolean | Pick<Storage, "getItem" | "setItem">;
+const key = "threert.preview.transfer.1";
+const lifetime = 90000;
+
+/** Retain just duration, body size and age. A hit in the HTTP cache provides
+ * no estimate of the speed at which a new geometry bundle will arrive. */
+function recent(sample: DeliveryHint["sample"], memory?: PreviewMemory) {
+  if (!memory) return sample;
+  try {
+    const store = memory === true ? globalThis.sessionStorage : memory;
+    const now = Date.now();
+    if (sample && sample.transferSize > 0 && sample.responseStart > 0) {
+      const bytes = sample.encodedBodySize, ms = sample.responseEnd - sample.responseStart;
+      if (bytes >= 32768 && Number.isSafeInteger(bytes) && ms > 0 && Number.isFinite(ms)) {
+        store.setItem(key, JSON.stringify([now, bytes, ms]));
+      }
+      return sample;
+    }
+    const entry: unknown = JSON.parse(store.getItem(key) ?? "null");
+    if (Array.isArray(entry) && entry.length === 3 && entry.every(Number.isFinite)) {
+      const [time, bytes, ms] = entry;
+      if (time <= now && time > now - lifetime && Number.isSafeInteger(bytes) && bytes >= 32768 && ms > 0)
+        return { transferSize: bytes, encodedBodySize: bytes, responseStart: 1, responseEnd: ms + 1 };
+    }
+  } catch { /* Storage and timing are optional on restricted origins. */ }
+  return sample;
+}
+
+/** Optionally sample an existing gallery image before a visitor chooses a
+ * walk. Reuse that transfer without a probe, cookie, URL or persistent ID. */
+export async function rememberPoster(poster: HTMLImageElement, signal?: AbortSignal) {
+  if (signal?.aborted) return;
+  try {
+    const sample = await timing(poster, 5000, signal);
+    if (sample && sample !== "pending" && !signal?.aborted) recent(sample, true);
+  } catch { /* An optional hint must not block links. */ }
 }
 
 /** Decide once, before importing a renderer or requesting geometry.
@@ -61,10 +105,13 @@ export async function choosePreview(options: PreviewDelivery): Promise<PreviewCh
   if (preferStill(budget, { connection })) return still("connection", true);
   if (budgetMs > 0 && (poster || options.sample)) {
     let sample;
-    try { sample = options.sample ? await options.sample() : await timing(poster!, signal); }
+    const wait = options.posterTimeoutMs;
+    try { sample = options.sample ? await options.sample() : await timing(poster!, wait && wait > 0 ? wait : 1000, signal); }
     catch { /* Timing is optional. */ }
     signal?.throwIfAborted();
-    if (preferStill(budget, { sample, budgetMs })) return still("transfer", true);
+    if (sample === "pending") {
+      if (wait && wait > 0) return still("transfer", true);
+    } else if (preferStill(budget, { sample: recent(sample, options.remember), budgetMs, minSampleMs: options.minSampleMs })) return still("transfer", true);
   }
   return { mode: "live", reason: "default", canStart: true };
 }

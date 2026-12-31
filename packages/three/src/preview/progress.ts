@@ -29,6 +29,15 @@ export function presentProgress(p: Progress, view: ProgressView = {}) {
   }
 }
 
+/** Compose separately managed jobs into one progress bar. Counts and
+ * estimates stay local to each phase. Only the last job signals readiness. */
+export function progressRange(report: Reporter, start: number, end: number): Reporter {
+  if (!(start >= 0 && start < end && end <= 1)) throw new RangeError("Invalid progress interval");
+  return p => report({
+    ...p, fraction: p.ready ? end : start + p.fraction * (end - start), ready: end === 1 && p.ready,
+  });
+}
+
 export class Preparation {
   private readonly steps: readonly Work[];
   private readonly notify: Reporter;

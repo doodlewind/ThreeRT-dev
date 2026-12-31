@@ -23,17 +23,19 @@ export type DeliveryHint = {
   sample?: Pick<PerformanceResourceTiming, "transferSize" | "encodedBodySize" | "responseStart" | "responseEnd">;
   /** Maximum projected body transfer time. Omitting it disables estimation. */
   budgetMs?: number;
+  /** Ignore shorter samples, which can be dominated by scheduling noise. Default 200 ms. */
+  minSampleMs?: number;
 };
 
 /** Select a lightweight presentation before starting a live visit. The
  * application can offer a manual override without changing mesh quality. */
-export function preferStill(scene: SceneBudget, { connection, sample, budgetMs }: DeliveryHint = {}) {
+export function preferStill(scene: SceneBudget, { connection, sample, budgetMs, minSampleMs = 200 }: DeliveryHint = {}) {
   if (connection?.saveData || ["slow-2g", "2g", "3g"].includes(connection?.effectiveType ?? "")) return true;
   if (!sample || !budgetMs || budgetMs <= 0) return false;
   const { transferSize, encodedBodySize, responseStart, responseEnd } = sample;
   // Ignore cached or very short transfers, blocked timing data and latency
   // before the first response byte. A single tiny response is a poor signal.
   const ms = responseEnd - responseStart;
-  return transferSize > 0 && encodedBodySize >= 32768 && responseStart > 0 && ms >= 200
+  return transferSize > 0 && encodedBodySize >= 32768 && responseStart > 0 && ms >= Math.max(40, minSampleMs)
     && Number.isFinite(ms) && scene.transfer * ms > encodedBodySize * budgetMs;
 }

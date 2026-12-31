@@ -355,3 +355,19 @@ test("after a leap what is needed there comes first, and what was on its way for
   const held = g.reduce((n, q) => n + built.record.steps[q.resident!.steps - 1].vertices, 0);
   assert.ok(pool - store.pool.vertices.free >= held && pool - store.pool.vertices.free < held * 1.02 + 8192, "what was let go holds no memory");
 });
+
+test("material attributes have the same shape on a virtual mesh, its proxy and its shelf", () => {
+  const g = new VirtualGeometry(record([[0.1, 8]]), { ...proxy(), surf: new Uint8Array(12).fill(255), paint: new Uint8Array(12).fill(126) });
+  const batch = new VirtualBatch(new THREE.MeshBasicMaterial());
+  batch.copies(g);
+  for (const geometry of [g, (batch.children[0] as THREE.InstancedMesh).geometry]) {
+    for (const name of ["surf", "paint"]) {
+      const data = geometry.getAttribute(name);
+      assert.equal(data.itemSize, 4);
+      assert.equal(data.normalized, true);
+      assert.equal(data.count, geometry.getAttribute("position").count);
+    }
+  }
+  assert.equal(g.getAttribute("surf").getX(0), 1);
+  assert.equal(g.getAttribute("paint").getX(0), 126 / 255);
+});
