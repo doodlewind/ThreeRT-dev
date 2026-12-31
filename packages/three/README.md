@@ -228,6 +228,30 @@ Use `Preparation` on its own for other long jobs. Call `next()` for each named p
 
 #### Share a selection
 
+### Optional still views
+
+A still can remain interactive while the visitor switches cameras or lighting. Prepare six square WebP images in
+front, right, back, left, up and down order, starting at a level camera. Serve them from the same origin, or allow
+CORS reads. An optional `variants` array on the media contains `{key, faces, pitch?}` entries. Each set of faces
+gets immutable URLs and a byte count. Only request an alternative when the visitor selects it.
+
+```ts
+import { openPanorama } from "@threert/three/preview";
+
+const still = await openPanorama(host, selected.faces, progress, signal);
+// Changing the appearance keeps the angle, including any turns made during the request.
+await still.replace(evening.faces, progress);
+// Changing position resets to the chosen vertical angle.
+await still.replace(detail.faces, progress, detail.pitch ?? 0);
+```
+
+Both calls reject on failure. The previous view stays interactive during replacement.
+Use `still.cancel()` to stop a pending replacement. Abort the original signal to release all images and input
+handlers. Projection uses a small WebGL 2 surface with a Canvas 2D fallback and does not require WebGPU.
+The one-shot `panorama()` function retains its original signature.
+
+### Publishing a bounded selection
+
 Use `validatePreviews(scenes, limit)` from `@threert/three/preview/build` for a publisher's list of
 `{ key, resources, budget, ... }`. Repeated resources must agree on bytes, codec and digest. The builder checks
 the totals, safe names and per-scene limits. `publishPreviews({ root, prefix, source, scenes, limit, media, page })`

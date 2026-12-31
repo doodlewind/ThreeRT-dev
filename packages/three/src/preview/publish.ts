@@ -10,9 +10,12 @@ export type PreviewMedia = {
   poster: Uint8Array; thumb: Uint8Array; card: Uint8Array;
   /** WebP faces in panorama() order. Omit for a poster-only fallback. */
   faces?: Uint8Array[];
+  /** Additional explicitly requested stills. Do not preload these. */
+  variants?: { key: string; faces: Uint8Array[]; pitch?: number }[];
 };
 export type PublishedPreview<T> = T & {
   poster: string; thumb: string; card: string; faces: string[]; photoBytes: number;
+  variants?: { key: string; faces: string[]; photoBytes: number; pitch?: number }[];
 };
 const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 
@@ -79,10 +82,23 @@ export async function publishPreviews<T extends PreviewExport>(options: {
       writeFileSync(join(assets, a.file), b);
       copied.add(a.file);
     }
-    const { poster, thumb, card, faces = [] } = await media(scene);
+    const { poster, thumb, card, faces = [], variants = [] } = await media(scene);
     if (faces.length !== 0 && faces.length !== 6) throw new Error("Incomplete panorama " + scene.key);
+    if (variants.length && (faces.length !== 6 || variants.length > 24 || new Set(variants.map(v => v.key)).size !== variants.length)) {
+      throw new Error("Invalid panorama selection " + scene.key);
+    }
+    const encode = (images: Uint8Array[]) => ({
+      faces: images.map(b => put("view", b)), photoBytes: images.reduce((n, b) => n + b.byteLength, 0)
+    });
+    const extra = variants.map(({ key, faces, pitch }) => {
+      if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(key) || typeof key !== "string" || faces.length !== 6 ||
+          (pitch !== undefined && (!Number.isFinite(pitch) || Math.abs(pitch) > 80))) {
+        throw new Error("Invalid panorama variant " + scene.key);
+      }
+      return { key, ...(pitch === undefined ? {} : { pitch }), ...encode(faces) };
+    });
     selection.push({ ...scene, poster: put(scene.key, poster), thumb: put("thumb", thumb), card: put("card", card, "jpg"),
-      faces: faces.map(b => put("view", b)), photoBytes: faces.reduce((n, b) => n + b.byteLength, 0) });
+      ...encode(faces), ...(extra.length ? { variants: extra } : {}) });
   }
   for (const s of selection) {
     const path = join(root, s.key);

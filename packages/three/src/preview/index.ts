@@ -4,6 +4,6 @@ export { readBundle, loadAssets, type Asset, type TransferOptions } from "./tran
 export { confine, fits, preferStill, type DeliveryHint, type Reach, type Bounds, type SceneBudget } from "./limits.ts";
 export { preparePreview, type Preview, type PreviewPolicy, type PreparationPlan } from "./session.ts";
 export { preparePipelines } from "./compile.ts";
-export { panorama, loadingPanorama, type PanoramaOptions, type LoadingPanorama } from "./panorama.ts";
+export { panorama, openPanorama, loadingPanorama, type PanoramaOptions, type LoadingPanorama } from "./panorama.ts";
 export { canDrawPreview, mountPreview, type PreviewMessage, type StartVisit, type PreviewPort } from "./host.ts";
 export { choosePreview, rememberPoster, type PreviewMemory, type PreviewChoice, type PreviewDelivery } from "./delivery.ts";
