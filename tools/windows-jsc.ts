@@ -17,6 +17,16 @@ export function msvc() {
   return join(vs, "VC/Tools/MSVC", version, "bin/Hostx64/x64");
 }
 
+/** Both dumpbin /exports and llvm-readobj --coff-exports show the exported name after whitespace.
+ * The runtime uses the C API and one C++ symbol, the run loop in runtime/crates/jsc/src/lib.rs. */
+export function windowsJscDef(exports: string, dll: string) {
+  const names = new Set([...exports.matchAll(/[ \t](JS\w+)[ \t]*\r?$/gm)].map(m => m[1]));
+  if (!names.has("JSEvaluateScript")) throw new Error("Missing JavaScriptCore C exports in " + dll);
+  const cycle = "?cycle@RunLoop@WTF@@SA?AW4CycleResult@12@I@Z";
+  if (!exports.split(/\s+/).includes(cycle)) throw new Error("Missing WTF::RunLoop::cycle in " + dll);
+  return ["LIBRARY JavaScriptCore.dll", "EXPORTS", ...[...names].sort(), cycle, ""].join("\n");
+}
+
 export function windowsJsc(root: string, out: string) {
   if (process.arch !== "x64") throw new Error("The Windows WebGPU sample requires x64 MSVC and x64 JavaScriptCore");
   const cache = join(root, "out/windows");
@@ -34,15 +44,9 @@ export function windowsJsc(root: string, out: string) {
   }
   const tools = msvc();
   const exports = execFileSync(join(tools, "dumpbin.exe"), ["/exports", dll], { encoding: "utf8" });
-  const names = [...exports.matchAll(/\s(JS\w+)\s*$/gm)].map(m => m[1]);
-  if (!names.includes("JSEvaluateScript")) throw new Error("Missing JavaScriptCore C exports in " + dll);
-  // The engine's own run loop, which has no C function. See `chores` in runtime/crates/jsc.
-  const cycle = exports.match(/\s(\?cycle@RunLoop@WTF@@\S+)/)?.[1];
-  if (!cycle) throw new Error("Missing WTF::RunLoop::cycle in " + dll);
-  names.push(cycle);
+  const contents = windowsJscDef(exports, dll);
   const def = join(cache, "JavaScriptCore.def");
   const lib = join(cache, "JavaScriptCore.lib");
-  const contents = ["LIBRARY JavaScriptCore.dll", "EXPORTS", ...names, ""].join("\n");
   if (!existsSync(lib) || !existsSync(def) || readFileSync(def, "utf8") !== contents) {
     writeFileSync(def, contents);
     execFileSync(join(tools, "lib.exe"), ["/nologo", "/machine:x64", "/def:" + def, "/out:" + lib]);
