@@ -198,6 +198,151 @@ test("quota errors, changed owners and an in-flight clear leave the source usabl
   assert.equal((await store.status()).text, "other");
 });
 
+test("a page holds private copies, reads once across concurrent requests and drains on close", async () => {
+  const { store, disk } = fixture();
+  const cache = (await openBlockCache(store, "r1", 12, { pageBytes: 8 }))!;
+  const fail = async () => { throw Error("Unexpected download"); };
+  const a = await cache.load("a", 3, async () => bytes("one").buffer);
+  new Uint8Array(a).fill(0);
+  assert.equal(cache.bytes, 3);
+  const copy = await cache.load("a", 3, fail);
+  assert.deepEqual(copy, bytes("one").buffer);
+  new Uint8Array(copy).fill(0);
+  await cache.load("b", 3, async () => bytes("two").buffer);
+  await cache.load("c", 3, async () => bytes("tri").buffer);
+  assert.deepEqual([...disk.keys()], [hash("onetwo")]);
+  await cache.close();
+  assert.equal(cache.bytes, 9);
+  assert.deepEqual([...disk.keys()], [hash("onetwo"), hash("tri")]);
+  let reads = 0;
+  const warm = (await openBlockCache({ ...store, read(key) { reads++; return store.read(key); } }, "r1", 12))!;
+  const [one, two] = await Promise.all([warm.load("a", 3, fail), warm.load("b", 3, fail)]);
+  assert.equal(reads, 1);
+  assert.deepEqual(one, bytes("one").buffer);
+  assert.deepEqual(two, bytes("two").buffer);
+  new Uint8Array(one).fill(0);
+  assert.deepEqual(await warm.load("a", 3, fail), bytes("one").buffer);
+  assert.equal(warm.reused, 9);
+  assert.deepEqual(await warm.load("c", 3, fail), bytes("tri").buffer);
+  await warm.close();
+});
+
+test("old indexes survive paging, smaller budgets and failed reads drop whole pages", async () => {
+  const { store, disk } = fixture();
+  const simple = (await openBlockCache(store, "r", 12))!;
+  await simple.load("one", 3, async () => bytes("one").buffer);
+  await simple.close();
+  const old = await store.status();
+  const pack = (await openBlockCache(store, "r", 12, { pageBytes: 6 }))!;
+  assert.deepEqual(await store.status(), old);
+  const fetch = (s: string) => async () => bytes(s).buffer;
+  for (const k of ["two", "tri", "end", "out"]) await pack.load(k, 3, fetch(k));
+  await pack.close();
+  assert.equal(pack.bytes, 12);
+  assert.deepEqual([...disk.keys()], [hash("one"), hash("twotri"), hash("end")]);
+  disk.get(hash("twotri"))![1]++;
+  const repair = (await openBlockCache(store, "r", 12, { pageBytes: 6 }))!;
+  for (const k of ["one", "two", "tri", "end"]) assert.deepEqual(await repair.load(k, 3, fetch(k)), bytes(k).buffer);
+  assert.equal(repair.reused, 6);
+  await repair.close();
+  assert.deepEqual(disk.get(hash("twotri")), bytes("twotri"));
+  const small = (await openBlockCache(store, "r", 9, { pageBytes: 6 }))!;
+  assert.equal(small.bytes, 6);
+  assert.deepEqual([...disk.keys()], [hash("one"), hash("end")]);
+  await small.load("new", 3, fetch("new"));
+  assert.ok(await small.clear());
+  assert.equal(small.bytes, 0);
+  await small.close();
+  assert.equal(disk.size, 0);
+});
+
+test("interrupted pages only resume completed checkpoints, partial captures never alias a key", async () => {
+  const { store, disk } = fixture();
+  const cache = (await openBlockCache(store, "r", 1024, { pageBytes: 16 }))!;
+  const values = Array.from({ length: 81 }, (_, i) => new Uint8Array([i]));
+  await Promise.all(values.flatMap((v, i) => [0, 1].map(() => cache.load(String(i), 1, async () => v.buffer))));
+  assert.equal(cache.bytes, 81);
+  assert.equal(disk.size, 5);
+  const warm = (await openBlockCache(store, "r", 1024, { pageBytes: 16 }))!;
+  assert.equal(warm.bytes, 64);
+  assert.equal(disk.size, 4);
+  for (const [i, v] of values.entries()) assert.deepEqual(await warm.load(String(i), 1, async () => v.buffer), v.buffer);
+  assert.equal(warm.reused, 64);
+  await warm.close();
+  assert.equal(disk.size, 6);
+});
+
+test("paging respects host limits and preserves foreign or malformed indexes", async () => {
+  const { store } = fixture();
+  for (const pageBytes of [Infinity, -1, 0.1]) assert.equal(await openBlockCache(store, "r", 500, { pageBytes }), undefined);
+  const pack = (await openBlockCache(store, "r", 2048, { pageBytes: 4096 }))!;
+  for (let i = 0; i < 5; i++) await pack.load(String(i), 200, async () => new Uint8Array(200).fill(i).buffer);
+  await pack.close();
+  const original = await store.status();
+  assert.deepEqual(Object.values(original.objects).sort(), [200, 400, 400]);
+  const { format } = JSON.parse(original.text);
+  for (const parts of [[["a", 200], ["a", 200]], [["a", -1], ["b", 401]], [["a", 100], ["?", 300]]]) {
+    const text = JSON.stringify({ format, generation: "r", blocks: [[parts, Object.keys(original.objects)[0]]] });
+    await store.commit({ revision: (await store.status()).revision, text, keep: Object.keys(original.objects) });
+    const before = await store.status();
+    assert.equal(await openBlockCache(store, "r", 2048), undefined);
+    assert.deepEqual(await store.status(), before);
+  }
+});
+
+test("a failed page write leaves the source usable, and clear wins over an active flush", async () => {
+  const { store, disk } = fixture();
+  const failing = (await openBlockCache({ ...store, put: async () => { throw Error("full"); } },
+    "r", 12, { pageBytes: 6 }))!;
+  for (const k of ["one", "two", "tri"]) {
+    assert.deepEqual(await failing.load(k, 3, async () => bytes(k).buffer), bytes(k).buffer);
+  }
+  await failing.close();
+  assert.equal(failing.bytes, 0);
+  assert.equal(disk.size, 0);
+  let release!: () => void, started!: () => void;
+  const entered = new Promise<void>(done => { started = done; });
+  const wait = new Promise<void>(done => { release = done; });
+  const slow = (await openBlockCache({ ...store, async put(b) { started(); await wait; return store.put(b); } },
+    "r", 12, { pageBytes: 6 }))!;
+  await slow.load("one", 3, async () => bytes("one").buffer);
+  const last = slow.load("two", 3, async () => bytes("two").buffer);
+  await entered;
+  const clear = slow.clear();
+  release();
+  assert.deepEqual(await last, bytes("two").buffer);
+  assert.ok(await clear);
+  assert.equal(slow.bytes, 0);
+  assert.equal(disk.size, 0);
+});
+
+test("a page cannot hide excess keys or overrun the index", async () => {
+  for (const [maxBlocks, maxIndex] of [[2, 65536], [128, 216]]) {
+    const { store } = fixture(128, maxBlocks);
+    const capped = { ...store, async status() { return { ...await store.status(), maxIndex }; } };
+    const cache = (await openBlockCache(capped, "r", 128, { pageBytes: 32 }))!;
+    for (const k of ["a", "b", "c", "d"]) await cache.load(k, 1, async () => bytes(k).buffer);
+    await cache.close();
+    assert.equal(cache.bytes, 2);
+    assert.ok((await store.status()).text.length <= maxIndex);
+  }
+});
+
+test("the shared page read cache evicts cold pages", async () => {
+  const { store } = fixture();
+  const make = (await openBlockCache(store, "r", 128, { pageBytes: 2 }))!;
+  for (let i = 0; i < 34; i++) await make.load(String(i), 1, async () => new Uint8Array([i]).buffer);
+  await make.close();
+  let reads = 0;
+  const pack = (await openBlockCache({ ...store, read(h) { reads++; return store.read(h); } }, "r", 128))!;
+  const fail = async () => { throw Error("Unexpected download"); };
+  for (let k = 0; k < 34; k++) await pack.load(String(k), 1, fail);
+  assert.equal(reads, 17);
+  assert.deepEqual(await pack.load("0", 1, fail), new Uint8Array([0]).buffer);
+  assert.equal(reads, 18);
+  await pack.close();
+});
+
 test("multiple independent groups share compiled outputs and only the final owner releases them", async () => {
   const { store, options, group, disk } = fixture();
   const a = await installGroup(store, group("one", ["a", "b"]), options);
