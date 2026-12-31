@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import * as TSL from 'three/tsl';
 import { installDrawingPipeline } from '../../webgpu/js/admission.ts';
+import type { FrameGenerationRequest } from '../../packages/three/src/types.ts';
 import { createExposureMeter, createMotionResolve, createWhiteBalance, enableHybridRayTracing, rayTracingOptions, type RayTracingOptions } from '../../packages/three/src/hybrid.ts';
 import {hybridLaunchOptions} from './policy.ts';
 import {readPackageHybrid} from '../catalog/hybrid-package.ts';
@@ -28,7 +29,7 @@ host.__hybridSettings={asked:readPackageHybrid(host.__boot?.package?.hybrid?host
 const diagnostic=!!host.__boot?.diagnostic;
 // What this device traces with, whatever the package asks for: the renderer's options only a client chooses
 // (HybridProfile.java). A desktop's page has none.
-const {characters=false,...device}=(host.__boot?.tracing??{}) as RayTracingOptions&{characters?:boolean};
+const {characters=false,...device}=(host.__boot?.tracing??{}) as RayTracingOptions&{characters?:boolean;frameGeneration?:FrameGenerationRequest};
 // Settings of a measuring run, in place of everybody's: `tune` on Android (bench/USAGE.md), `tracingTrial` on an iPhone.
 const trial:RayTracingOptions={...(__DEVELOPMENT__&&typeof host.__boot?.tune==='object'?host.__boot.tune:undefined),...host.__boot?.tracingTrial};
 // `tracingLight` finds the light of a package's settings for less. A page with settings of its own gets none of it.
