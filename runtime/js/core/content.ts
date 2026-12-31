@@ -1,4 +1,5 @@
 import type { ContentStore } from "../../../packages/three/src/content-store.ts";
+export type { ContentStatus, ContentStore } from "../../../packages/three/src/content-store.ts";
 
 type Send = (operation: string, data: string | Uint8Array, expected: string,
   done: (error: string | null, result: any) => void) => void;
