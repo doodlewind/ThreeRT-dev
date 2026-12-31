@@ -153,7 +153,8 @@ pub fn install_assets(c: Ctx, sys: Value, script: &str) {
 /// Runs a script of the page as a browser does: what it declares is there for the scripts after it.
 pub fn install_scripts(c: Ctx, sys: Value) {
     let evaluate = c.function(|c, _, a| {
-        let [source, url] = a else { return Err("Expected a script and its address".into()) };
+        // (As with any function of a page's: what is said beyond these is for other hosts.)
+        let [source, url, ..] = a else { return Err("Expected a script and its address".into()) };
         c.eval(&source.to_string(c), &url.to_string(c))
     });
     sys.set(c, "evaluate", evaluate);
@@ -1636,6 +1637,19 @@ mod device_tests {
         assert!(launch(&["--mode", "raster"]).allow_dlss(AUTO));
         assert!(!launch(&["--mode", "raster", "--frames", "1"]).allow_dlss(AUTO));
         assert!(!launch(&["--mode", "maps", "--window-bench"]).allow_dlss(AUTO));
+    }
+}
+
+#[cfg(test)]
+mod script_tests {
+    #[test]
+    fn the_page_s_scripts_run_with_all_that_is_said_of_them() {
+        let cx = jsc::Context::new("scripts");
+        let c = cx.ctx();
+        super::install_scripts(c, c.global());
+        // The call of runtime/dom/scripts.ts.
+        let sum = c.eval("evaluate('var first = 1', 'http://localhost/', {}); evaluate('var second = first + 1', 'http://localhost/', {}); second", "test");
+        assert_eq!(sum.map(|v| v.to_num(c)).ok(), Some(2.0));
     }
 }
 
