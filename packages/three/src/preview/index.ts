@@ -6,3 +6,4 @@ export { preparePreview, type Preview, type PreviewPolicy, type PreparationPlan 
 export { preparePipelines } from "./compile.ts";
 export { panorama } from "./panorama.ts";
 export { canDrawPreview, mountPreview, type PreviewMessage, type StartVisit, type PreviewPort } from "./host.ts";
+export { choosePreview, type PreviewChoice, type PreviewDelivery } from "./delivery.ts";

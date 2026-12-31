@@ -226,6 +226,32 @@ Before starting a download, `preferStill(scene.budget, { connection, sample, bud
 
 Use `Preparation` on its own for other long jobs. Call `next()` for each named phase, report measured work, yield between chunks and call `finish()` only when the result is usable. Phase weights estimate the overall fraction. `presentProgress` updates optional page elements and forwards the same record to hosts that implement `ThreeRT.loading`.
 
+#### Share a selection
+
+Use `validatePreviews(scenes, limit)` from `@threert/three/preview/build` for a publisher's list of
+`{ key, resources, budget, ... }`. Repeated resources must agree on bytes, codec and digest. The builder checks
+the totals, safe names and per-scene limits. `publishPreviews({ root, prefix, source, scenes, limit, media, page })`
+copies the selected .vgb files after verifying them, gives images immutable URLs and writes a default document
+and one per key. `prefix` is a mount path such as `/try/`. Return the encoded poster and thumbnail in WebP, a
+JPEG social card and optionally six WebP panorama faces from `media(scene)`. Return HTML from
+`page(scene, selection)`. Escape authored strings in the template. Wrap the build in
+`stagePreview(output, async root => { ... })` with a **dedicated output directory** to preserve the previous
+site on failure.
+
+```ts
+import { choosePreview } from "@threert/three/preview";
+const choice = await choosePreview({
+  budget: selected.budget, limit, poster, panorama: selected.faces.length === 6,
+  request: "auto", budgetMs: 35000, signal
+});
+if (choice.mode === "live") await startLive();
+else showFallback(choice.mode, choice.canStart);
+```
+
+The page can offer a live button when `canStart` is true. An explicit `request: "live"` overrides
+conservation. The budget and graphics probe still apply. Supply `supports` for another renderer or
+`sample` to reuse a different first-paint request. There is no second speed test during play.
+
 ### Reading while the scene is shown
 
 `@threert/three/streaming` is how a scene takes in what comes near, with the means of the host it runs on:
