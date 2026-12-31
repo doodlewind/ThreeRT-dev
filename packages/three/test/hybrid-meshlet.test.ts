@@ -263,11 +263,12 @@ test("meshlet offsets belong to the current submission and material group",()=>{
   assert.equal(motion.offset(grouped,b),undefined);
   motion.begin();
   motion.register(grouped,1,b);
-  assert.equal(motion.offset(grouped,b),0);
+  // The rows of the last frame's draws are theirs until they are missing in one.
+  assert.equal(motion.offset(grouped,b),2);
   assert.equal(motion.offset(grouped,a),undefined);
   assert.equal(motion.offset(mesh),undefined);
   motion.register(mesh,1);
-  assert.equal(motion.offset(mesh),1);
+  assert.equal(motion.offset(mesh),0);
   motion.begin(true);
   assert.equal(motion.offset(mesh),undefined);
   assert.equal(motion.offset(grouped,b),undefined);

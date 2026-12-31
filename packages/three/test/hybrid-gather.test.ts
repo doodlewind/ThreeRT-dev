@@ -2158,9 +2158,13 @@ test("copies that the GPU places have the motion that the script would give them
     const [a, b] = [plain, placed].map(all => {
       change?.(all);
       const { instances, triangles } = all.f.frame(), tables = all.gpu.read(), offset = all.f.motion.offset(all.wood);
+      // Nobody reads the rows of a mesh that is not there.
+      const used = [all.first, all.wood, all.last].map(mesh => [all.f.motion.offset(mesh)!, mesh === all.wood ? all.wood.count : 1]);
+      for (let row = 0; 16 * row < tables.rows.length; row++)
+        if (!used.some(([from, count]) => row >= from && row < from + count)) tables.rows.fill(0, 16 * row, 16 * row + 16);
       if (offset !== undefined) for (let i = 0; i < all.wood.count; i++) {
         const row = offset + i;
-        // Nobody reads the row of a copy that is not there.
+        // Or that of such a copy.
         if (i === absent) tables.rows.fill(0, 16 * row, 16 * row + 16);
         else if (fresh(i)) {
           tables.rows.fill(0, 16 * row, 16 * row + 12);
@@ -2188,7 +2192,7 @@ test("copies that the GPU places have the motion that the script would give them
   assert.equal(both(), 1);
   assert.equal(placed.f.motion.moving, 0);
   assert.equal(both(), 1);
-  // They get other rows: a thing before them comes and goes, while they move and when they stop.
+  // They keep their rows: a thing before them comes and goes, while they move and when they stop.
   for (const visible of [false, true]) {
     sway(all); both();
     sway(all); assert.equal(both(({ first }) => { first.visible = visible; }), 1);

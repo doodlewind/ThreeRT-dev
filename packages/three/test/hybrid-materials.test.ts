@@ -115,7 +115,8 @@ test("independent motion identities follow materials through group reorder", () 
   assert.notEqual(x.id,y.id);
   assert.deepEqual([v.id,u.id],[y.id,x.id]);
   assert.deepEqual([v.rough,u.rough],[0.9,0.1]);
-  assert.deepEqual([v.offset,u.offset],[0,1]);
+  assert.deepEqual([x.offset,y.offset],[0,1]);
+  assert.deepEqual([v.offset,u.offset],[1,0]);
 });
 
 test("hybrid compiles shared TSL expressions once, including the instance index and preserving slots on raster-only input", () => {

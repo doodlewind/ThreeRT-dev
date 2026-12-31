@@ -187,15 +187,16 @@ test("shared placement keeps one world transform and distinct motion IDs through
   const other = new T.Mesh(new T.PlaneGeometry());
   function frame(x: number, prefix = false, revision = 1) {
     motion.begin();
-    if (prefix) motion.add(other, motion.register(other, 1), 0, other.matrixWorld);
+    const first = prefix ? motion.register(other, 1) : undefined;
+    if (first) motion.add(other, first, 0, other.matrixWorld);
     mesh.matrixWorld.makeTranslation(x, 0, 0);
     const batch = motion.register(mesh, mesh.count, undefined, true);
     assert.equal(batch.instances.length, 1);
     motion.add(mesh, batch, 0, mesh.matrixWorld, undefined, undefined, undefined, revision);
-    assert.equal(motion.rows.bytes, (batch.offset + mesh.count) * 64);
+    assert.equal(motion.rows.bytes, Math.max(batch.offset + mesh.count, (first?.offset ?? 0) + 1) * 64);
     const uploaded = motion.rows.upload(device);
     const field = (n: number) => Array.from({ length: mesh.count }, (_, i) => words[16 * (batch.offset + i) + n]);
-    return { ids: field(12), dx: field(3), roughness: field(13), uploaded };
+    return { ids: field(12), dx: field(3), roughness: field(13), uploaded, other: first && words[16 * first.offset + 12] };
   }
   const initial = frame(0);
   assert.equal(new Set(initial.ids).size, 3);
@@ -208,7 +209,8 @@ test("shared placement keeps one world transform and distinct motion IDs through
   assert.equal(frame(2).uploaded, 0);
   const reordered = frame(2, true);
   assert.deepEqual(reordered.ids, initial.ids);
-  assert.ok(!initial.ids.includes(words[12]));
+  assert.equal(reordered.uploaded, 64);
+  assert.ok(reordered.other! > 0 && !initial.ids.includes(reordered.other!));
   mesh.material.roughness = 0.25;
   assert.deepEqual(frame(2, true).roughness, [0.25, 0.25, 0.25]);
   assert.deepEqual(frame(2).ids, initial.ids);
@@ -234,7 +236,6 @@ test("large placed batches pack stable IDs without aliasing a dense prefix or st
     motion.begin();
     if (prefix) motion.add(other, motion.register(other, 1), 0, other.matrixWorld);
     const batch = motion.register(mesh, count, undefined, true);
-    assert.equal(batch.offset, Number(prefix));
     assert.equal(batch.span, count >= 64 ? 64 : 1);
     motion.add(mesh, batch, 0, mesh.matrixWorld);
     const rows = Math.ceil(count / batch.span);
@@ -242,13 +243,14 @@ test("large placed batches pack stable IDs without aliasing a dense prefix or st
     const uploaded = motion.rows.upload(device);
     const ids = Array.from({ length: rows }, (_, i) => words[(batch.offset + i) * 16 + 12]);
     assert.ok(ids.every((id, i) => id === ids[0] + i * batch.span));
-    if (prefix) assert.ok(words[12] < ids[0] || words[12] >= ids[0] + count);
-    return { ids, uploaded };
+    if (prefix) assert.ok(batch.offset > 0 && (words[12] < ids[0] || words[12] >= ids[0] + count));
+    return { ids, uploaded, offset: batch.offset };
   }
   const full = frame(2051);
   assert.equal(full.uploaded, 34 * 64);
   assert.equal(frame(2051).uploaded, 0);
-  assert.deepEqual(frame(2051, false).ids, full.ids);
+  const alone = frame(2051, false);
+  assert.deepEqual(alone, { ...full, uploaded: 0 });
   mesh.matrixWorld.makeTranslation(2, 0, 0);
   assert.deepEqual(frame(2051).ids, full.ids);
   assert.equal(motion.moving, 2051);

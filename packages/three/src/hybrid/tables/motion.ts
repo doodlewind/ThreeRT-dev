@@ -6,6 +6,7 @@ import { Fn, batchIndirectIndex, instanceIndex, uniform, vec4 } from "three/tsl"
 import { packNormal, packReceiver, unpackReceiver, zeroReflection } from "../shared/receiver.ts";
 import { Rows } from "../graph/rows.ts";
 import type { NativeWorld } from "../../three-compat.ts";
+import { Ranges } from "../../virtual/pool.ts";
 import type { OwnShape } from "../scene/batched.ts";
 import { contentOf, type GeometryContent } from "../scene/geometry-content.ts";
 import { regionCapacity, type ViewParams } from "../shared/view.ts";
@@ -178,6 +179,8 @@ export type MotionBatch = {
   frames?: Float64Array;
   copies: number;
   span: number;
+  /** The rows from `offset` on that nobody else gets. */
+  room: number;
   offset: number;
   receiver: number;
   skipReflection: boolean;
@@ -372,7 +375,11 @@ export class MotionTable {
   private frame = 0;
   private next = 0;
   private count = 0;
-  private records = 0;
+  private readonly free = new Ranges(MAX_ROWS);
+  /** Those that have rows. */
+  private readonly holding: MotionBatch[] = [];
+  /** There was no room in one piece. The next frame hands out all rows again. */
+  private crowded = false;
   moving = 0;
   renewed = false;
 
@@ -392,7 +399,8 @@ export class MotionTable {
       this.groups = new WeakMap();
       this.next = 0;
     }
-    this.count = this.records = this.moving = this.followed.length = this.now.length = 0;
+    this.release(this.renewed || this.crowded);
+    this.count = this.moving = this.followed.length = this.now.length = 0;
     this.bounds.begin();
     this.rows.begin();
     this.movers.begin();
@@ -406,7 +414,7 @@ export class MotionTable {
     if (material && !groups) this.groups.set(mesh, groups = new WeakMap());
     let batch = material ? groups!.get(material) : this.objects.get(mesh);
     if (!batch) {
-      batch = { offset: 0, instances: [], registered: this.frame, frame: 0, copies: 1, span: 1, receiver: 0,
+      batch = { offset: 0, instances: [], registered: this.frame, frame: 0, copies: 1, span: 1, room: 0, receiver: 0,
         skipReflection: false, color: 0, metalness: 0, rewrite: false };
       if (material) groups!.set(material, batch);
       else this.objects.set(mesh, batch);
@@ -438,20 +446,23 @@ export class MotionTable {
     const shared = placed && count > 1 && (!this.validateColor || (this.packCopies &&
       !(mesh instanceof THREE.InstancedMesh && (mesh.instanceColor || colorMorphs(mesh, m)))));
     const copies = shared ? count : 1;
-    const span = this.packCopies && copies >= COPIES_PER_ROW && this.records * COPIES_PER_ROW + count <= MAX_ROWS
-      ? COPIES_PER_ROW : 1;
-    // Addresses can change on reordering even when TLAS slots stay put.
-    batch.rewrite = batch.offset !== this.records || batch.span !== span || batch.receiver !== receiver ||
+    let span = this.packCopies && copies >= COPIES_PER_ROW ? COPIES_PER_ROW : 1;
+    // Who has grown once does so again.
+    const grows = batch.room > 0;
+    let elsewhere = this.hold(batch, Math.ceil(count / span), grows);
+    if (span > 1 && batch.offset * span + count > MAX_ROWS) {
+      span = 1;
+      elsewhere = this.hold(batch, count, grows) || elsewhere;
+    }
+    batch.rewrite = elsewhere || batch.span !== span || batch.receiver !== receiver ||
       batch.skipReflection !== skipReflection || batch.color !== color || batch.metalness !== metalness;
     batch.registered = this.frame;
-    batch.offset = this.records;
     batch.span = span;
     batch.receiver = receiver;
     batch.skipReflection = skipReflection;
     batch.color = color;
     batch.metalness = metalness;
     this.count += count;
-    this.records += Math.ceil(count / span);
     if (batch.copies !== copies) batch.instances.length = 0;
     batch.copies = copies;
     const length = count / copies;
@@ -465,6 +476,38 @@ export class MotionTable {
       batch.frames = frames;
     }
     return batch;
+  }
+
+  /** Takes the rows of the batches that were not there in the last frame, or of all. */
+  private release(all: boolean) {
+    const { holding } = this;
+    let kept = 0;
+    for (const batch of holding) {
+      if (!all && batch.registered === this.frame) holding[kept++] = batch;
+      else {
+        this.free.give(batch.offset, batch.room);
+        batch.room = 0;
+      }
+    }
+    holding.length = kept;
+    this.crowded = false;
+  }
+
+  /** Gives a batch `count` rows one after the other. It keeps those that it has as long as they are enough, whatever comes,
+   * goes or grows before it: another place means that all of its rows are written. `grows`: there may soon be more. Returns
+   * whether they are others. */
+  private hold(batch: MotionBatch, count: number, grows: boolean) {
+    if (batch.room >= count) return false;
+    const room = grows ? THREE.MathUtils.ceilPowerOfTwo(count) : count;
+    if (batch.room) this.free.give(batch.offset, batch.room);
+    else this.holding.push(batch);
+    batch.offset = this.free.take(batch.room = room);
+    if (batch.offset < 0) {
+      batch.offset = batch.room = 0;
+      this.holding.splice(this.holding.lastIndexOf(batch), 1);
+      this.crowded = true;
+    }
+    return true;
   }
 
   /** The camera draws the rows of `batch` with this object. */
@@ -800,7 +843,7 @@ export class MotionTable {
     return vec4(oct, index.mod(2048), high.greaterThanEqual(2048).select(high.sub(4096), high));
   }
 
-  get fits() { return this.count <= MAX_ROWS; }
+  get fits() { return this.count <= MAX_ROWS && !this.crowded; }
   dispose() {
     this.rows.buffer?.destroy();
     this.movers.buffer?.destroy();

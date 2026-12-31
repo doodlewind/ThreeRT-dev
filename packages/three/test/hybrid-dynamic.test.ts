@@ -365,8 +365,8 @@ test("rays find the movement of what they hit, until it stops", () => {
     assert.deepEqual(frame(0), [0, 0, 0]);
     assert.deepEqual(frame(0.1), [0, 2, 0]);
     assert.deepEqual(frame(0.1), [0, 2, 0]);
-    // Its instance can change places, and so can its row.
-    assert.deepEqual(frame(0.1, new Map([[ball, 9], [still, 3]])), [0, 0, 1]);
+    // Its instance can change places. Its row does not.
+    assert.deepEqual(frame(0.1, new Map([[ball, 9], [still, 3]])), [0, 0, 2]);
     // Rays do not meet every instance.
     assert.deepEqual(frame(0.1, new Map([[ball, -1], [still, 3]])), [0, 0, 0]);
     assert.deepEqual(frame(0), [0, 0, 0]);
