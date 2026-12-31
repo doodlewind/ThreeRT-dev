@@ -1,9 +1,9 @@
 /** Application-defined groups of immutable resources. The guest chooses a
  * reviewed revision and supplies code for a bounded, deterministic transform.
  * A group, its identity, and what a resource means are private to the caller. */
-import type { ContentStatus, ContentStore } from "../../../runtime/js/core/content.ts";
+import type { ContentStatus, ContentStore } from "./content-store.ts";
 import { Preparation, type Reporter } from "./preview/progress.ts";
-export type { ContentStatus, ContentStore } from "../../../runtime/js/core/content.ts";
+export type { ContentStatus, ContentStore } from "./content-store.ts";
 
 export type Source = { sha256: string; bytes: number };
 export type ContentGroup<T> = {

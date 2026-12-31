@@ -208,6 +208,14 @@ import { rayTraced } from "@threert/three/nodes";
 import { createHybridPass, enableHybridRayTracing, enableRayTracing, rayTracingOptions } from "@threert/three/hybrid";
 import { VirtualBatch, VirtualStore } from "@threert/three/virtual";
 import { buildVirtualMesh, ready } from "@threert/three/virtual/build";
+import { sliceMesh } from "@threert/three/virtual/slice-build";
+import { unpackSlice } from "@threert/three/virtual/slice";
+import { preparePreview } from "@threert/three/preview";
+import { installGroup, library, type ContentStore, type ContentStatus } from "@threert/three/content";
+
+const readStatus = async (store: ContentStore): Promise<ContentStatus> => (await library(store)).status;
+if (![sliceMesh, unpackSlice, preparePreview, installGroup, library].every(fn => typeof fn === "function"))
+  throw new Error("Missing preview or content entry point");
 
 if (typeof VirtualStore !== "function" || typeof VirtualBatch !== "function") throw new Error("Missing @threert/three/virtual entry point");
 if (RootRenderer !== PathTracedRenderer) throw new Error("@threert/three and its ./path entry export different renderers");
