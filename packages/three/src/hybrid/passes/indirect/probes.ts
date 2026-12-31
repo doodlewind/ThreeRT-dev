@@ -14,6 +14,7 @@ import type { ViewRecording } from "../../shared/recording.ts";
 import type { QueueFrame, RayCells } from "../hits/hit-queue.ts";
 import { hitQueueWGSL } from "../hits/hit-queue-wgsl.ts";
 import { leavesProxy, rayOriginWGSL } from "../shadows/shadows.ts";
+import { unrolled } from "../../shared/unrolled.ts";
 import { coarseWorld, surfaceWorld, worldBytes, worldPasses, WorldProbes, worldTraceWGSL, worldWGSL } from "./world-probes.ts";
 
 // Diffuse light from probes on the visible surfaces. A probe stands on one
@@ -189,7 +190,7 @@ fn probeJitter(frame: u32) -> vec2u { return vec2u(probeSequence(frame % 8u, 8u,
 // The cosine lobe around a normal.
 fn probeLobe(n: vec3f) -> array<f32, 9> {
   var b = probeBasis(n);
-  for (var i = 0u; i < 9u; i++) { b[i] *= select(select(PI / 4.0, 2.0 * PI / 3.0, i < 4u), PI, i == 0u); }
+  ${unrolled("i", 9, "b[i] *= select(select(PI / 4.0, 2.0 * PI / 3.0, i < 4u), PI, i == 0u);")}
   return b;
 }
 
@@ -219,15 +220,15 @@ fn probeCorners(p: vec2f, offset: vec2f, at: Probe, size: vec2u) -> ProbeCorners
   let area = vec4f((1.0 - t.y) * (1.0 - t.x), (1.0 - t.y) * t.x, t.y * (1.0 - t.x), t.y * t.x);
   var close = vec4f(0);
   var loosely = vec4f(0);
-  for (var i = 0u; i < 4u; i++) {
+  ${unrolled("i", 4, `
     let corner = tile + vec2u(i & 1u, i >> 1u);
     let index = corner.y * grid.x + corner.x;
-    let far = probeTable.slots[index].probes[probeNow()].depth;
-    if (far <= 0.0) { continue; }
-    let gap = dot(probeTable.slots[index].probes[probeNow()].position - at.position, at.normal) / at.depth;
-    close[i] = exp2(PROBE_DEPTH_WEIGHT * gap * gap);
-    loosely[i] = exp2(0.1 * PROBE_DEPTH_WEIGHT * gap * gap);
-  }
+    if (probeTable.slots[index].probes[probeNow()].depth > 0.0) {
+      let gap = dot(probeTable.slots[index].probes[probeNow()].position - at.position, at.normal) / at.depth;
+      close[i] = exp2(PROBE_DEPTH_WEIGHT * gap * gap);
+      loosely[i] = exp2(0.1 * PROBE_DEPTH_WEIGHT * gap * gap);
+    }
+  `)}
   return ProbeCorners(tile, area * close, area * loosely);
 }
 // The weight of an added probe, then the one to fall back on.
@@ -255,17 +256,18 @@ fn probesAround(p: vec2i, at: Probe, size: vec2u) -> ProbeSet {
   var weights = corners.weights;
   var fallback = corners.fallback;
   var index: vec4u;
-  for (var i = 0u; i < 4u; i++) {
+  ${unrolled("i", 4, `
     let corner = corners.tile + vec2u(i & 1u, i >> 1u);
     let tile = corner.y * grid.x + corner.x;
     index[i] = tile;
-    if (weights[i] >= PROBE_LEAST) { continue; }
-    for (var k = 0u; k < atomicLoad(&probeTable.slots[tile].added); k++) {
-      let other = probeTable.slots[tile].list[k];
-      let w = probeAddedWeight(vec2f(p), at, probeTable.slots[other].probes[probeNow()]);
-      if (w.x > weights[i]) { weights[i] = w.x; fallback[i] = w.y; index[i] = other; }
+    if (weights[i] < PROBE_LEAST) {
+      for (var k = 0u; k < atomicLoad(&probeTable.slots[tile].added); k++) {
+        let other = probeTable.slots[tile].list[k];
+        let w = probeAddedWeight(vec2f(p), at, probeTable.slots[other].probes[probeNow()]);
+        if (w.x > weights[i]) { weights[i] = w.x; fallback[i] = w.y; index[i] = other; }
+      }
     }
-  }
+  `)}
   if (dot(weights, vec4f(1)) < PROBE_LEAST) { weights = fallback; }
   let total = dot(weights, vec4f(1));
   return ProbeSet(index, select(vec4f(0), weights / max(total, PROBE_LEAST), total >= PROBE_LEAST));
@@ -275,13 +277,14 @@ fn probeIrradiance(probes: ProbeSet, n: vec3f) -> vec3f {
   let a = vec4f(lobe[0], lobe[1], lobe[2], lobe[3]);
   let b = vec4f(lobe[4], lobe[5], lobe[6], lobe[7]);
   var light = vec3f(0);
-  for (var i = 0u; i < 4u; i++) {
-    if (probes.weights[i] <= 0.0) { continue; }
-    let at = probes.index[i];
-    var sum = probeTable.slots[at].sums[6].rgb * lobe[8];
-    for (var c = 0u; c < 3u; c++) { sum[c] += dot(probeTable.slots[at].sums[2u * c], a) + dot(probeTable.slots[at].sums[2u * c + 1u], b); }
-    light += sum * probes.weights[i];
-  }
+  ${unrolled("i", 4, `
+    if (probes.weights[i] > 0.0) {
+      let at = probes.index[i];
+      var sum = probeTable.slots[at].sums[6].rgb * lobe[8];
+      ${unrolled("c", 3, "sum[c] += dot(probeTable.slots[at].sums[2u * c], a) + dot(probeTable.slots[at].sums[2u * c + 1u], b);")}
+      light += sum * probes.weights[i];
+    }
+  `)}
   return max(vec3f(0), 4.0 * PI * light);
 }
 fn probeLight(probes: ProbeSet, d: vec3f) -> vec3f {
@@ -289,15 +292,14 @@ fn probeLight(probes: ProbeSet, d: vec3f) -> vec3f {
   let base = vec2i(floor(at));
   let t = at - floor(at);
   var light = vec3f(0);
-  for (var k = 0u; k < 4u; k++) {
+  ${unrolled("k", 4, `
     let corner = vec2u(k & 1u, k >> 1u);
     let area = select(1.0 - t.x, t.x, corner.x == 1u) * select(1.0 - t.y, t.y, corner.y == 1u);
     let texel = probeWrap(base + vec2i(corner), ${resolution});
-    for (var i = 0u; i < 4u; i++) {
-      if (probes.weights[i] <= 0.0) { continue; }
+    ${unrolled("i", 4, `if (probes.weights[i] > 0.0) {
       light += halves(probeTable.slots[probes.index[i]].kept[probeNow()][texel]).rgb * area * probes.weights[i];
-    }
-  }
+    }`)}
+  `)}
   return light;
 }
 ${probeShareWGSL}
@@ -320,16 +322,17 @@ fn probeGloss(p: vec2i, probes: ProbeSet, at: Probe, lobe: vec4f, irradiance: ve
   let seed = probeNoise(vec3u(vec2u(p), params.frame % 8u));
   let white = onScreen(1.0);
   var sum = vec4f(0);
-  for (var i = 0u; i < 4u; i++) {
+  ${unrolled("i", 4, `
     let u = probeSequence(i, 4u, seed);
     let h = sample_vndf(view, frame, a, u.x, (u.y - 0.5) * 0.9 + 0.5);
     let d = reflect(-view, h);
     let nl = dot(n, d);
-    if (nl <= 0.0) { continue; }
-    let w = 2.0 * (nv + sqrt(mix(nv * nv, 1.0, a * a))) * nl * vis_smith_joint_approx(a * a, nv, nl);
-    let light = probeLight(probes, d);
-    sum += vec4f(light / (white + probeLuminance(light)), 1.0) * w;
-  }
+    if (nl > 0.0) {
+      let w = 2.0 * (nv + sqrt(mix(nv * nv, 1.0, a * a))) * nl * vis_smith_joint_approx(a * a, nv, nl);
+      let light = probeLight(probes, d);
+      sum += vec4f(light / (white + probeLuminance(light)), 1.0) * w;
+    }
+  `)}
   let light = sum.rgb / max(sum.w, 1e-6);
   return mix(light * white / max(1e-3, 1.0 - probeLuminance(light)), irradiance / PI, even);
 }
@@ -830,7 +833,7 @@ fn blend(p: vec2i, q: vec2i, size: vec2u, motion: vec4f, last: vec4f) -> vec4f {
   if (light.r >= 0.0) {
     let probes = probesAround(p,at,size);
     gloss = probeGloss(p,probes,at,glossAt(p,receiver(p)),light.rgb);
-    for (var i = 0u; i < 4u; i++) { moving += probeTable.slots[probes.index[i]].moving * probes.weights[i]; }
+    ${unrolled("i", 4, "moving += probeTable.slots[probes.index[i]].moving * probes.weights[i];")}
   }
   // It begins with two rays in a hundred and is complete with ten. Light is also out of date where the thing was a frame ago.
   let haste = clamp((moving/0.1-0.2)/0.8,0.0,0.9);

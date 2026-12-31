@@ -3,7 +3,7 @@ import { int, ivec2, screenCoordinate, textureLoad, vec3, wgslFn } from "three/t
 import type { Builder } from "../../../three-compat.ts";
 import type { Resources } from "../../graph/graph.ts";
 import type { ViewRecording } from "../../shared/recording.ts";
-import { fixedLights, maskLayers, slotFormat, slotLookupWGSL } from "../../shared/shadow-channels.ts";
+import { fixedLights, maskLayers, slotFormat, slotLookupWGSL, viewLayers } from "../../shared/shadow-channels.ts";
 import { unfiltered } from "../../shared/unfiltered.ts";
 
 /** What the materials read of the mask in a view: how many slots a pixel has, and whether something tints the light. */
@@ -48,7 +48,7 @@ export class ShadowMask {
 
   setSize(width: number, height: number, slots: number) {
     this.slotted ||= slots > 0;
-    this.texture.setSize(width, height, maskLayers(slots || fixedLights));
+    this.texture.setSize(width, height, viewLayers(slots));
     if (slots) this.lights.setSize(width, height, 1);
   }
 

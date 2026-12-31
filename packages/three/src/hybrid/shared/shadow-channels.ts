@@ -16,6 +16,9 @@ export const slotLimit = 11;
 /** The layers for so many lights at a pixel. */
 export const maskLayers = (slots: number) => Math.ceil((slots + 1) / 4);
 
+/** The layers of the mask in a view with so many slots, or none. */
+export const viewLayers = (slots: number) => maskLayers(slots || fixedLights);
+
 /** Of the texture that says which lights are in the slots, with a word for each layer of the mask. */
 export const slotFormat = (slots: number) => (["r32uint", "rg32uint", "rgba32uint"] as const)[maskLayers(slots) - 1];
 
@@ -30,7 +33,7 @@ const fixed = (name: string) => `fn ${name}(p: vec2i) -> vec4u { return vec4u(0x
  * and in the last one. Without slots these are the first three, everywhere. */
 export const slotsWGSL = (slots: number, still = false) => /* wgsl */ `
 const SLOTS = ${slots || fixedLights}u;
-const LAYERS = ${maskLayers(slots || fixedLights)}u;
+const LAYERS = ${viewLayers(slots)}u;
 // Also in the place of the occlusion.
 const NO_LIGHT = 255u;
 ${slots ? lightsAt("lightsNow", "lightSlots", still) + lightsAt("lightsBefore", "lastLightSlots", still) : `${fixed("lightsNow")}\n${fixed("lightsBefore")}`}

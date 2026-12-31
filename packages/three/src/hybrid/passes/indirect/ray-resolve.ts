@@ -3,7 +3,8 @@ import { pixelsWGSL, sameSurfaceWGSL } from "../../shared/pixels.ts";
 import { probeLookupWGSL } from "./probes.ts";
 import { cellGroup, rayCellsWGSL } from "../../shared/ray-cells.ts";
 import { lightRangeWGSL } from "../reflections/reflection-filter.ts";
-import { slotsWGSL } from "../../shared/shadow-channels.ts";
+import { slotsWGSL, viewLayers } from "../../shared/shadow-channels.ts";
+import { unrolled } from "../../shared/unrolled.ts";
 import type { ViewProgram } from "../../shared/program.ts";
 import { filteredHere } from "../../shared/signals.ts";
 
@@ -13,13 +14,13 @@ export function resolveWGSL(view: ViewProgram) {
   const { reflectionDenoising: filterReflections } = view, bounce = !!view.paths;
   // Adds the shadows in a ray cell to those of the pixel. Nearly all cells have the same lights.
   const addShadows = (near: string) => `var alike = true;
-      for (var i = 0u; i < LAYERS; i++) {
+      ${unrolled("i", viewLayers(lightSlots), `
         let same = ${lightSlots ? `${near}.lights[i] == lights[i]` : "true"};
         alike &= same;
         let part = select(0.0, w, same);
         sums[i] += unpack4x8unorm(${near}.shadows[i]) * part;
         support[i] += vec4f(part);
-      }${colored ? `
+      `)}${colored ? `
       if (alike) {
         for (var slot = 0u; slot < used; slot++) { colors[slot] += textureLoad(chromaIn, q / stride, slot, 0) * w; }
       }` : ""}`;
