@@ -374,6 +374,29 @@ fn a_song_plays_whole_and_ends() {
     assert!(pcm[second - 128..second].iter().any(|s| s.abs() < 0.01));
 }
 
+/// The output runs for another element while this one stands at the place where it is to begin.
+#[test]
+fn what_begins_has_its_first_sample_while_others_play() {
+    let mut e = own();
+    let (silent, _) = element(&mut e, &[vec![0.0; 4 * sample_rate() as usize]]);
+    play(&mut e, silent);
+    let song = line(1.0);
+    let (id, said) = element(&mut e, &[song.clone()]);
+    e.speak(id, || Box::new(|| ()));
+    for time in [0.25, 0.5] {
+        e.play_media(id, false);
+        e.seek_media(id, time);
+        wait("nothing was read", || events(&e, id, &said).contains(&Event::Ready));
+        std::thread::sleep(Duration::from_millis(60));
+        take_captured();
+        e.play_media(id, true);
+        wait("it did not begin", || e.media_time(id) > time + 0.05);
+        let pcm = left(&take_captured());
+        let from = pcm.iter().position(|s| *s != 0.0).unwrap();
+        assert_eq!(pcm[from], song[(time * sample_rate() as f64) as usize], "from {time}");
+    }
+}
+
 #[test]
 fn a_loop_has_no_seam_and_can_be_let_out() {
     let mut e = own();

@@ -160,6 +160,8 @@ struct Player {
     played: usize,
     /// What the last frame was multiplied with.
     volume: f32,
+    /// Nothing of this turn has played.
+    fresh: bool,
 }
 
 impl Player {
@@ -229,7 +231,7 @@ impl AudioWorkletProcessor for Player {
     type ProcessorOptions = (Arc<Element>, u32);
 
     fn constructor((element, node): Self::ProcessorOptions) -> Self {
-        Self { element, node, turn: 0, chunk: None, played: 0, volume: 0.0 }
+        Self { element, node, turn: 0, chunk: None, played: 0, volume: 0.0, fresh: true }
     }
 
     fn process<'a, 'b>(&mut self, _: &'b [&'a [&'a [f32]]], outputs: &'b mut [&'a mut [&'a mut [f32]]], _: AudioParamValues<'b>, _: &'b AudioWorkletGlobalScope) -> bool {
@@ -238,7 +240,9 @@ impl AudioWorkletProcessor for Player {
         let (stays, turn) = (self.element.node.load(SeqCst) == self.node, self.element.turn());
         let (playing, volume) = (self.element.playing.load(SeqCst), f32::from_bits(self.element.volume.load(SeqCst)));
         if stays && turn == self.turn && playing {
-            self.play(out, self.volume, volume, true);
+            // What begins has its first frame at full volume, and what goes on after a pause comes in over these frames.
+            let from = if std::mem::take(&mut self.fresh) { volume } else { self.volume };
+            self.play(out, from, volume, true);
             self.volume = volume;
         } else if self.volume > 0.0 {
             // It stops, within these frames: cut off, it would click.
@@ -251,9 +255,9 @@ impl AudioWorkletProcessor for Player {
             if self.chunk.as_ref().is_some_and(|c| c.turn != turn) {
                 self.give_back();
             }
-            self.turn = turn;
+            // (The output can come by between a seek and the page's `play`.)
+            (self.turn, self.fresh) = (turn, !playing);
             if playing {
-                // What begins has its first frame at full volume.
                 self.play(out, volume, volume, true);
                 self.volume = volume;
             }
