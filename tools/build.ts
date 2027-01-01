@@ -38,7 +38,7 @@ type BuildOptions = {
   v8: boolean;
 };
 function parseArgs(argv: string[]) {
-  let renderer: "path" | "webgpu" | "hybrid" = "path";
+  let renderer: "path" | "webgpu" | "hybrid" = "hybrid";
   let debug = false;
   let jsOnly = false;
   let project: string | undefined;

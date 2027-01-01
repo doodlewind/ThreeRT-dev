@@ -1,10 +1,8 @@
 # @threert/three
 
-Hardware path-tracing renderer layer (`PathTracedRenderer`) for unmodified vanilla [Three.js](https://threejs.org/) (`three` 0.188).
+Ray-traced light for [three.js](https://threejs.org/) (`three` 0.188): [`HybridRenderer`](#hybrid-ray-tracing-for-webgpurenderer) is three.js's own `WebGPURenderer` with hardware ray tracing added. Large scenes have [virtual geometry](#virtual-geometry) and [adaptive tessellation](#adaptive-tessellation).
 
 [![license](https://img.shields.io/npm/l/@threert/three)](https://github.com/meshy-dev/ThreeRT/blob/main/LICENSE)
-
-Instead of rewriting a scene against a custom scene graph, import standard `three` and its official addons (`GLTFLoader`, `HDRLoader`, `EXRLoader`, `OrbitControls`, `RoomEnvironment`, `AnimationMixer`) and hand `scene` and `camera` to `PathTracedRenderer`. ThreeRT diffs the live `THREE.Scene` into its hardware-accelerated BVH (`TLAS` / `BLAS`) and path-traces indirect bounce light, soft area shadows, glossy/mirror reflections, dielectric glass refraction, skeletal deformations, and physical sky atmospheres in real time.
 
 ## Install
 
@@ -16,9 +14,9 @@ npm install three @threert/three
 
 | Import | What it is |
 |---|---|
+| `@threert/three/hybrid` | Hybrid ray tracing: `HybridRenderer` is three.js's own `WebGPURenderer`, which draws the image, with ray-traced lighting added. `enableHybridRayTracing(renderer)` adds it to a `WebGPURenderer` that exists already. |
 | `@threert/three/path` | Path tracing: `PathTracedRenderer` takes the place of `THREE.WebGLRenderer`, and ThreeRT draws every pixel. `@threert/three` exports the same. |
 | `@threert/three/tsl` | The same renderer with three.js node materials (TSL) compiled. |
-| `@threert/three/hybrid` | Hybrid ray tracing: `HybridRenderer` is three.js's own `WebGPURenderer`, which draws the image, with ray-traced lighting added. `enableHybridRayTracing(renderer)` adds it to a `WebGPURenderer` that exists already. |
 | `@threert/three/virtual` | [Virtual geometry](#virtual-geometry): meshes of any size, streamed so that no error on the screen exceeds a pixel. |
 | `@threert/three/tessellation` | [Adaptive tessellation](#adaptive-tessellation): the GPU makes the triangles that a height or normal map stands for, as many as the view needs, for the camera and for rays alike. |
 | `@threert/three/preview` | [Bounded previews](#bounded-previews), verified downloads, loading progress, camera limits and a still panorama. |
@@ -469,6 +467,12 @@ shapes.update(); // once a frame
 - **In a client with `ThreeRT.capabilities.streaming` `"direct"`** threads of the host read and unpack the same bytes, and script only names the places they are copied to. A frame can then take in several times as much (`store.directMiB`, 4 times `uploadMiB` unless given), and the store's unpacking costs script nothing.
 - **What a host cannot do is done the other way**, request by request: a file from a server, a failed read. Nothing in the application depends on which it was.
 - **`RayGroup`** holds hundreds of shapes with one material as one object. `place` prepares all that rays need of a shape, and no ray meets it until `met` is set, so what belongs together appears in one frame.
+
+## The path tracer
+
+`PathTracedRenderer` is ThreeRT's first renderer. It is kept and seldom changed: for a game or an app, use `HybridRenderer`. The rest of this page is about it.
+
+Instead of rewriting a scene against a custom scene graph, import standard `three` and its official addons (`GLTFLoader`, `HDRLoader`, `EXRLoader`, `OrbitControls`, `RoomEnvironment`, `AnimationMixer`) and hand `scene` and `camera` to `PathTracedRenderer`. ThreeRT diffs the live `THREE.Scene` into its hardware-accelerated BVH (`TLAS` / `BLAS`) and path-traces indirect bounce light, soft area shadows, glossy/mirror reflections, dielectric glass refraction, skeletal deformations, and physical sky atmospheres in real time.
 
 ## Usage
 

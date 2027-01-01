@@ -5,18 +5,28 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # The path tracer's checks (`changes`), once a day.
+  schedule:
+    - cron: "17 18 * * *"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # (The daily run and manual ones stand apart: among main's pushes the next push would take their place in the queue.)
+  group: ci-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'full-' || '' }}${{ github.ref }}
   # A newer push to a PR supersedes its older run.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # The checks run as parallel jobs; `threert`, the last one, is the one to read: it fails when any of them failed or was
 # cancelled, and passes when every one passed or was skipped by its paths. A PR runs a job only when it changes that
-# job's inputs (the `changes` job); a push to main and a manual run run them all.
+# job's inputs (the `changes` job); a push to main runs all but the path tracer's, the daily run and a manual one run
+# them all.
+#
+# The path tracer (renderer/, the engine that ThreeRT began with, and path/ on it) is kept and seldom changed; what is
+# built on is the hybrid renderer (packages/three, webgpu/). So its jobs (`gpu-*`, `voxel`, `physics*`, `web`) run for a
+# PR that changes the path tracer itself, and once a day. For the crates that it shares with the hybrid renderer a PR
+# and a push only build it (`gpu-build`).
 #
 # A PR waits five minutes at most (docs/WORKFLOW.md "CI"). So a job is one thing that takes a few of them, not a list of
 # things one after another, and its paths are what it reads, not all that is near.
@@ -32,9 +42,11 @@ jobs:
       web: ${{ steps.paths.outputs.web }}
       native: ${{ steps.paths.outputs.native }}
       gpu: ${{ steps.paths.outputs.gpu }}
+      gpu-build: ${{ steps.paths.outputs.gpu-build }}
     steps:
       # Each job's inputs, as patterns on the paths a PR changes (the old and the new path of a rename), without the
-      # Markdown among them: no job here reads that (`ts`, which does, runs for every PR). A change to the workflows, a PR of 3,000 files or more (the most the API lists) and any event other than a PR run every job.
+      # Markdown among them: no job here reads that (`ts`, which does, runs for every PR). A change to the workflows, a PR
+      # of 3,000 files or more (the most the API lists) and any event other than a PR count as a change to everything.
       - id: paths
         env:
           GH_TOKEN: ${{ github.token }}
@@ -53,27 +65,28 @@ jobs:
           fi
           # touches <paths> [<paths among those that do not count>]
           touches() { [ "$all" = true ] || grep -Ev "${2:-^$}" <<< "$files" | grep -Eq "$1"; }
-          # job <name> <the paths it runs for> [<paths among those it does not>]
-          job() {
-            if touches "$2" "${3:-}"; then run=true; else run=false; fi
+          # tracer <name> <the paths it runs for> [<paths among those it does not>]: a job of the path tracer's.
+          tracer() {
+            if [ "$EVENT" != push ] && touches "$2" "${3:-}"; then run=true; else run=false; fi
             echo "$1=$run" | tee -a "$GITHUB_OUTPUT"
           }
           # Every Rust job runs for the toolchain (rust-toolchain.toml: the Rust they all build with).
           # voxel-core and its determinism check.
-          job voxel '^(renderer/voxel-core/|tools/voxel-determinism\.ts$|rust-toolchain\.toml$)'
+          tracer voxel '^(renderer/voxel-core/|tools/voxel-determinism\.ts$|rust-toolchain\.toml$)'
           # physics-core, the patched crates it builds with, its determinism check, and what that check builds of the
           # renderer for wasm32 (examples/physics_bits.rs, in the renderer's crate graph: its manifest and lock file;
           # the voxel bodies' script it runs there: voxel-core, the renderer's voxel and physics adapters, and the api
           # and world they go through).
-          job physics '^(renderer/(physics-core/|voxel-core/|third_party/|Cargo\.toml$|Cargo\.lock$|examples/physics_bits\.rs$|src/(voxel|physics|api|world)\.rs$)|tools/physics-determinism\.ts$|rust-toolchain\.toml$)'
+          tracer physics '^(renderer/(physics-core/|voxel-core/|third_party/(glamx|parry3d)/|Cargo\.toml$|Cargo\.lock$|examples/physics_bits\.rs$|src/(voxel|physics|api|world)\.rs$)|tools/physics-determinism\.ts$|rust-toolchain\.toml$)'
           # The browser module (renderer/web, on the engine's library) and tools/web-engine.ts: the module in Node with
-          # the physics hello world's bundle (games/physics, the packages it is made with, the bundler's and the build's
-          # tools, the npm manifests).
-          job web '^(gpu/|renderer/|presets/|runtime/crates/canvas2d-core/|games/physics/|packages/(scene|gameplay|voxel)/|tools/(web-engine\.ts|bundle-game\.ts|lib/)|package(-lock)?\.json$|rust-toolchain\.toml$)'
-          # The renderer's tests on a GPU: the renderer with the crates it has from gpu/ and runtime/, the presets it
-          # embeds (src/files.rs), the render tests, and what they make their scenes with (three packages, the bundler, the npm manifests). Not `packages/three`: that is
-          # the other renderer's, and no scene here has it.
-          job gpu '^(gpu/|renderer/|presets/|runtime/crates/canvas2d-core/|packages/(scene|gameplay|voxel)/|tests/render/|tools/(test-render\.ts|bundle-game\.ts|lib/bench\.ts$)|package(-lock)?\.json$|rust-toolchain\.toml$)' '^renderer/web/'
+          # the physics hello world's bundle.
+          tracer web '^(renderer/|presets/|games/physics/|packages/(scene|gameplay|voxel)/|tools/(web-engine\.ts|bundle-game\.ts|lib/web\.ts$)|rust-toolchain\.toml$)' '^renderer/third_party/wgpu'
+          # The renderer's tests on a GPU: the renderer, the presets it embeds (src/files.rs), the render tests, and what
+          # they make their scenes with.
+          tracer gpu '^(renderer/|presets/|packages/(scene|gameplay|voxel)/|tests/render/|tools/(test-render\.ts|bundle-game\.ts|lib/bench\.ts$)|rust-toolchain\.toml$)' '^renderer/(web/|third_party/wgpu)'
+          # That it builds, with what it shares.
+          if touches '^(gpu/|renderer/|presets/|runtime/crates/canvas2d-core/|packages/(scene|gameplay|voxel)/|tests/render/|tools/(test-render\.ts|bundle-game\.ts|lib/bench\.ts$)|rust-toolchain\.toml$)' '^renderer/web/'; then run=true; else run=false; fi
+          echo "gpu-build=$run" | tee -a "$GITHUB_OUTPUT"
           # The native WebGPU renderer and what it runs on, in parts (the `native` job): each a part and a runner.
           parts=()
           part() { for os in "${@:2}"; do parts+=("{\"part\":\"$1\",\"os\":\"$os\"}"); done; }
@@ -153,7 +166,7 @@ jobs:
   gpu-build:
     name: "gpu: the renderer, built"
     needs: changes
-    if: needs.changes.outputs.gpu == 'true'
+    if: needs.changes.outputs.gpu-build == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -228,7 +241,7 @@ jobs:
       - run: cd renderer && cargo-nextest nextest run --archive-file "$RUNNER_TEMP/gpu/unit-tests.tar.zst" --extract-to "$PWD" --extract-overwrite --profile gpu -E 'not test(/^live::inplace_tests::/)' --partition count:${{ matrix.shard }}/${{ strategy.job-total }}
 
   # The edits in place against a build (renderer/src/live/inplace_tests): two hours of one machine, up to five of a
-  # slow one, so not a PR's to wait for. A push to main and a manual run run them, on eight machines.
+  # slow one, so not a PR's to wait for. The daily and the manual run run them, on eight machines.
   gpu-inplace:
     name: "gpu: unit tests, the edits in place"
     needs: [gpu-build, gpu-build-tests, lavapipe]
@@ -266,7 +279,8 @@ jobs:
   # job, as does any other that fails. A failed job keeps its pictures.
   gpu-render:
     name: "gpu: render tests"
-    needs: [gpu-build, lavapipe]
+    needs: [changes, gpu-build, lavapipe]
+    if: needs.changes.outputs.gpu == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     strategy:
@@ -328,7 +342,7 @@ jobs:
           retention-days: 7
 
   # What the device compiled the render tests' shaders to, for the runs after this one: a change that leaves the shaders
-  # as they were, and most do, finds them compiled. Main's runs add to it and every run reads it. The device finds a
+  # as they were, and most do, finds them compiled. Main's daily runs add to it and every run reads it. The device finds a
   # shader by its code and its own build, but tells processors apart less finely than its compiler does: it takes what
   # was compiled for a newer one and dies of an illegal instruction. So each processor has its own directory. A shader
   # is compiled anew after a week, so that those no longer in use go.

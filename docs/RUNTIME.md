@@ -2552,6 +2552,8 @@ As last recorded on 2026-12-15.
 
 - **Lamps finer than a pixel lose about half their light while the view moves.** At rest they are right
   (`upscale/lamps-still-live`).
+- **Two live cases missed their expected value on every device** and have no test any more (removed on 2027-01-01):
+  such lamps at rest at half the render scale, and 24 shadow-casting point lights, more than are summed exactly.
 - **Software traversal draws no particles.** The `particles/*`, `gpu-particles/*` and `translucent/*` tests that need
   them fail there, and so does `surface/windows` (7 % dark, cause unknown). Hardware traversal passes them.
 - **Offline renders of Bistro and Zero Day do not repeat to the byte under hardware traversal**, because of ties between

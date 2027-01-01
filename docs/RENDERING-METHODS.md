@@ -1,6 +1,6 @@
 # Path tracing, WebGPU, hybrid rendering and native scene-graph renderers
 
-Desktop builds select `path`, `webgpu`, or the experimental [`hybrid` renderer](../webgpu/HYBRID.md). Windows x64 has a development host for all three, with offline file loading. Android uses [`raster`](../raster/README.md). These builds share the native guest runtime and [wgpu 31 services](../gpu/README.md). The [console ports](../console/README.md) use PocketJS and hardware-specific graphics APIs.
+Desktop builds select [`hybrid`](../webgpu/HYBRID.md), the default and the one that is built on, `webgpu`, or `path`, the first renderer, which is kept and seldom changed. Windows x64 has a development host for all three, with offline file loading. Android uses [`raster`](../raster/README.md). These builds share the native guest runtime and [wgpu 31 services](../gpu/README.md). The [console ports](../console/README.md) use PocketJS and hardware-specific graphics APIs.
 
 ## Android native rasterization
 
@@ -107,7 +107,7 @@ webgpu/                        threert-webgpu        WebGPU (`navigator.gpu`) ov
 
 ```bash
 node tools/build.ts --renderer webgpu    # clean native three.js app: runtime + webgpu (zero path-tracer code)
-node tools/build.ts --renderer path      # hardware ray tracing (default): runtime + path tracer + threert-path host
+node tools/build.ts --renderer path      # hardware path tracing: runtime + path tracer + threert-path host
 node tools/check-webgpu-gate.ts --render # cargo tree isolation, JS layering, binary size & headless Metal check
 node tools/check-path-three.ts           # end-to-end vanilla Three.js path-tracing GPU verification suite
 ```

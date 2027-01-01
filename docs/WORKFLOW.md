@@ -28,7 +28,9 @@ What the renderer's code may be written from is in [PROVENANCE.md](PROVENANCE.md
 
 ## The merge gate
 
-A PR runs the checks of the highest tier any of its changes needs, and lists their results.
+A PR runs the checks of the highest tier any of its changes needs, and lists their results. In the tiers R1 to R3 "the
+renderer" is the path tracer (`renderer/`), which is kept and seldom changed. New work on the picture goes into the hybrid
+renderer (`packages/three`, `webgpu/`): CI, and its own checks in [`webgpu/HYBRID.md`](../webgpu/HYBRID.md#capture-and-verify).
 
 | tier | the PR changes | checks before merge |
 |---|---|---|
@@ -50,7 +52,11 @@ A PR runs the checks of the highest tier any of its changes needs, and lists the
 ## CI
 
 `.github/workflows/ci.yml` runs on every push to main and every PR, as parallel jobs. **A PR waits five minutes at most**
-for one that leaves the renderer's shaders as they were; what takes longer runs on main, after it landed. What keeps it so:
+for one that leaves the path tracer as it was. What keeps it so:
+- the path tracer's jobs (`gpu-*`, `voxel`, `physics`, `physics-engine`, `web`) run for a PR that changes the path tracer
+  itself, once a day on main, and in a manual run (`gh workflow run ci.yml`). Where only what it shares with the hybrid
+  renderer changes (`gpu/`, the patched wgpu), a PR and a push build it and run no test of it, so the daily run is the one
+  to read for those;
 - a job runs for the paths it reads, which the `changes` job has, and no others. Markdown starts none;
 - a job is one part of a few minutes, not a list of parts one after another: a job that grows past four is divided;
 - nothing is built or tested twice: a test that runs with a device does not run without one as well;
@@ -69,17 +75,17 @@ The jobs:
   the device is known to fail is named, each with why, in `tests/render/known/lavapipe.txt`: a test there that passes
   fails the job, as any other that fails does. `lavapipe`, `gpu-build` and `gpu-build-tests` make the device and the
   builds the two run on. Nearly all of a render test's time there is the compilation of its shaders, so what they
-  compile to is kept: main's runs add to it (`gpu-shaders`), and a PR that leaves the shaders as they were finds them
+  compile to is kept: the daily runs add to it (`gpu-shaders`), and a PR that leaves the shaders as they were finds them
   compiled;
 - `gpu-inplace`: the edits in place against a build (`renderer/src/live/inplace_tests`), on that device. Two hours of
-  one machine, so on a push to main and a manual run, on eight machines, and not on a PR: a PR that changes what an
-  edit in place does runs them on a Mac before it merges, and main's run says so if one was missed;
+  one machine, so in the daily and the manual run, on eight machines, and not on a PR: a PR that changes what an
+  edit in place does runs them on a Mac before it merges, and the daily run says so if one was missed;
 - `voxel`: the voxel core's wasm32 build and tests, and native / wasm32 edit determinism;
 - `physics`: the physics core's wasm32 build and tests, and native / wasm32 determinism (a script and 1,200 random worlds);
 - `physics-engine`: the physics in the engine, on its own threads (`physics_fuzz`);
 - `web`: the browser module's build (`renderer/web`, with the engine's library for wasm32), and the physics hello world on that module in Node (`tools/web-engine.ts`: no browser, no GPU).
 
-A change to the workflows runs every job but `gpu-inplace`; a push to main runs them all.
+A change to the workflows runs every job but `gpu-inplace`; a push to main runs `ts*` and `native`, and builds the path tracer.
 `threert` sums them up and is the check to read before merging: it fails when a job failed or was cancelled, and passes when each one passed or was skipped by its paths.
 
 The software device is a second device, not the Mac's: it says whether a change renders right by hardware traversal on Vulkan, in a PR's own checks. It says nothing of speed (a frame takes it seconds), and Metal, MetalFX and DLSS are not it. So the GPU checks of the merge gate above (`test:render`, the perf smoke, the benches, the browser test `tools/web-hello.ts`) still run on a Mac, on hardware traversal only: what software traversal draws (the browser's, a device without ray queries) is in no gate yet ([known issues](RUNTIME.md#known-issues)). (GitHub's own macOS runners have a GPU without ray queries: they could run software traversal on Metal, and do not yet.)

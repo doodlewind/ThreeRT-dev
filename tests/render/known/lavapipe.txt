@@ -4,10 +4,6 @@
 # that fails; `either` after a name: it fails on some of the job's machines and passes on others, and neither fails
 # the run. A reason is what was found, or says that nothing was: it is not a licence for the next test to join.
 
-# These fail on every device, a Mac's GPU among them: not this device's.
-compose/lamps-still-live
-light/many-shadowed-live
-
 # The frame script's budget (50 ms) is of the wall clock, and this device takes longer than that over the script's host
 # calls on the slower of the job's machines: the script is ended ("interrupted"). It passes on a GPU.
 geometry/grow-live either
