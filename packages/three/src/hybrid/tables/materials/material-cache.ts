@@ -19,6 +19,7 @@ import type { Node } from "../../../tsl-compat.ts";
 import type { SurfaceFootprint } from "../../../types.ts";
 import { environmentTexture } from "../../../three-compat.ts";
 import { inactiveScatterSlot } from "../../../tsl.ts";
+import { drawnCorners, drawnTriangle } from "../../../virtual/drawn.ts";
 import { customLighting } from "./models.ts";
 
 const materials = new Set(
@@ -41,6 +42,8 @@ const maps = new Set([T.Texture, T.DataTexture, T.CanvasTexture].map(type => typ
 // hitInputs substitutes these exact Three singletons with ray inputs.
 // Their raster implementations can contain functions or update callbacks.
 const rayInputs = new Set<Node>([
+  drawnTriangle,
+  drawnCorners,
   positionWorld,
   normalWorld,
   normalView,

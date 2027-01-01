@@ -445,6 +445,30 @@ pub fn install(c: Ctx, native: Value) {
                 ))
             }),
         );
+        if crate::ray::clusters::available(&g.device) {
+            o.set(c, "rayClusters", c.function(|c, _, a| {
+                let open = with(|st| crate::ray::clusters::open(gpu()?, st, u(c, a, 0), u(c, a, 1), u(c, a, 2), u(c, a, 3)))?;
+                Ok(c.bool(open))
+            }));
+            o.set(c, "rayClustersWrite", c.function(|c, _, a| {
+                let chunks = elements::<f32>(c, arg(a, 2), TypedArrayType::Float32).ok_or("rayClustersWrite: expected a Float32Array")?;
+                let errors = elements::<f32>(c, arg(a, 3), TypedArrayType::Float32).ok_or("rayClustersWrite: expected a Float32Array")?;
+                let done = with(|st| Ok::<_, String>(crate::ray::clusters::write(gpu()?, st, u(c, a, 0), u(c, a, 1), chunks, errors, num(c, a, 4) as f32)))?;
+                Ok(c.bool(done))
+            }));
+            o.set(c, "rayClustersDiscard", c.function(|c, _, a| {
+                with(|st| crate::ray::clusters::discard(st, u(c, a, 0), u(c, a, 1), u(c, a, 2)));
+                Ok(args::undef(c))
+            }));
+            o.set(c, "rayClustersBuild", c.function(|c, _, a| {
+                let view = elements::<f32>(c, arg(a, 1), TypedArrayType::Float32).and_then(|v| <[f32; crate::ray::clusters::VIEW]>::try_from(&*v).ok());
+                let n = u(c, a, 3) as usize * crate::ray::clusters::ROW;
+                let rows = ids(c, arg(a, 2), n);
+                let Some(view) = view.filter(|_| rows.len() == n) else { return Err("rayClustersBuild: truncated".into()) };
+                let stats = with(|st| crate::ray::clusters::build(gpu()?, st, u(c, a, 0), view, &rows))?;
+                Ok(stats.map_or_else(|| args::undef(c), |s| c.array(&s.map(|v| c.num(v)))))
+            }));
+        }
         o.set(
             c,
             "buildRayScene",

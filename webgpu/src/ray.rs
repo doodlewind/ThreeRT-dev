@@ -22,6 +22,7 @@ pub(crate) fn texture_tables(have: wgpu::Features, limits: &wgpu::Limits) -> boo
 }
 
 pub(crate) mod chunks;
+pub(crate) mod clusters;
 pub(crate) mod crowds;
 pub(crate) mod pack;
 pub(crate) mod placing;
@@ -105,6 +106,10 @@ pub struct Scene {
     packing: Packing,
     placing: Option<placing::Placing>,
     tlas: Option<RayScene>,
+    #[cfg(any(windows, target_os = "linux"))]
+    clusters: Option<clusters::Clusters>,
+    /// Since rays were last given clusters.
+    rebuilt: bool,
     pub(crate) view: Option<threert_reconstruction::hybrid::View>,
     /// The one before it, at another size. A quality controller often goes back to that, and a scaler is slow to make.
     pub(crate) parked: Option<threert_reconstruction::hybrid::View>,
@@ -758,6 +763,7 @@ pub(crate) fn build(
     } else {
         encode(encoder);
     }
+    scene.rebuilt = true;
     Ok(BuildStats {
         retained_updates,
         commands: (prebuilt + builds.len()) as u32 | if rebound { REBOUND } else { 0 },

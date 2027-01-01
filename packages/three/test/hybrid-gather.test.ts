@@ -144,7 +144,7 @@ function gatherer(gpu?: GPUDevice) {
     });
     hits.layout(1 << 20);
     draws.submit(viewCamera, view);
-    if (commit) draws.build();
+    if (commit) draws.build(viewCamera, 1, stats);
     assert.equal(stats.instances, submitted.length + retained.length + direct.live);
     assert.equal(stats.reusedInstances, retained.length + direct.live - direct.changed);
     return { ...stats, air: view.air };

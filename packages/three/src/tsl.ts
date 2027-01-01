@@ -499,7 +499,7 @@ const unsupportedCall =
   /\bobject_(?!(local_position|local_normal|local_point|matrix|matrix_inverse|normal_matrix)\()\w+\(/;
 // Only for the program itself. A helper has no `m` and no `hit` but its own.
 const unsupportedHit =
-  /\bm\.(?!(mp|mt|spill)\b)|\bhit\.(?!(wp|op|n|ng|view|uv|t|b|uvd|time|bary|depth|power|inst)\b)/;
+  /\bm\.(?!(mp|mt|spill)\b)|\bhit\.(?!(wp|op|n|ng|view|uv|t|b|uvd|time|bary|depth|power|inst|tri)\b)/;
 
 function compileSurface(
   material: THREE.Material,

@@ -5,6 +5,7 @@ import { batchColor, cubeTexture, float, instanceColor, instanceIndex, positionG
 import { createHybridPass, coverageColors } from "@threert/three/hybrid";
 import { compileNodeMaterial } from "../src/tsl.ts";
 import type { NodeMaterialFrame } from "../src/types.ts";
+import { drawnCorners, drawnTriangle } from "../src/virtual/drawn.ts";
 import { RayGeometry } from "../src/hybrid/tables/rays/geometry.ts";
 import { drawSections, geometryIssue, materialIssue, sectionPacket, type DrawSection } from "../src/hybrid/scene/sections.ts";
 import { decalSettings } from "../src/hybrid/scene/decals.ts";
@@ -141,6 +142,17 @@ test("hybrid compiles shared TSL expressions once, including the instance index 
   assert.deepEqual(partial.used, ["colorNode", "clearcoatNode"]);
   assert.deepEqual(partial.dropped.map(d => d.slot), ["roughnessNode"]);
   assert.doesNotMatch(partial.code, /object_copy_index|hit\.inst/);
+});
+
+test("a material that shows its triangles shows those that a ray meets", () => {
+  const m = new T.MeshStandardNodeMaterial(), frame = { mesh: () => false };
+  m.userData.threeRTDrawn = true;
+  m.colorNode = vec3(drawnCorners as never).mul(float(drawnTriangle as never));
+  const program = compileNodeMaterial(m, { hybrid: frame });
+  assert.deepEqual([program.dropped, program.hybridSurface, program.used], [[], true, ["colorNode"]]);
+  // A cluster's triangle has a mark in the highest bit of its number.
+  assert.match(program.code, /hit\.tri & 0x7fffffffu/);
+  assert.match(program.code, /hit\.bary/);
 });
 
 test("a program reads the color of the instance, and has that of the material itself where no node says it", () => {

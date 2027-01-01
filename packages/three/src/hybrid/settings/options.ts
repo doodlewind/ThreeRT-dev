@@ -314,6 +314,13 @@ export interface HybridStats {
   askedCopies: number;
   /** Chunks standing in for static meshes in the ray scene. */
   rayChunks: number;
+  /** Clusters of virtual meshes in the ray scene, of 64 triangles at most, a few frames ago: what rays meet where the
+   * device can. 0 where they meet the proxies. */
+  rayClusters: number;
+  rayClusterInstances: number;
+  /** So many times the error that rays see was doubled, for want of room. */
+  rayClusterLevel: number;
+  rayClusterBytes: number;
   tlasBuilt: boolean;
   triangles: number;
   materialGroups: number;
@@ -485,6 +492,10 @@ export const emptyStats = (): HybridStats => ({
   visibleTriangles: false,
   askedCopies: 0,
   rayChunks: 0,
+  rayClusters: 0,
+  rayClusterInstances: 0,
+  rayClusterLevel: 0,
+  rayClusterBytes: 0,
   tlasBuilt: false,
   triangles: 0,
   materialGroups: 0,

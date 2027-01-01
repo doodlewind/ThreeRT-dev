@@ -31,6 +31,7 @@ export const HitRow = struct("HitRow", {
   ior: f32,
   /** One more than the place of its attributes, or 0. */
   attributes: f32,
+  /** Below zero its triangles are in the pool of virtual meshes (clusters.ts). */
   firstTriangle: f32,
   copy: f32,
   /** Bits of `hitFlags`, and above them the list of its lights. */
@@ -78,7 +79,7 @@ export const hitFlags = {
   alphaToCoverage: 256,
   receivesShadow: 512,
 };
-/** The number of the list of lights stands above the flags. */
+/** The number of the list of lights stands above the flags. Its 14 bits are all that a float still counts exactly. */
 export const lightListShift = 10;
 /** A shadow ray asks the program. */
 export const shadowPrograms = hitFlags.coverage | hitFlags.maskShadowNode | hitFlags.castShadowNode;

@@ -243,7 +243,9 @@ fn findCell(p: vec3f, n: vec3f, d: vec3f, claim: bool, arriving: bool) -> u32 {
   let level = i32(floor(log2(cellWidth(p)) + 0.3 * (u.z - 0.5)));
   if (claim) { return radianceSlot(p, n, level, true); }
   let frame = basis(n);
-  var offset = frame * vec3f((u.xy - 0.5) * exp2(f32(level)), 0.0);
+  // A mirror shows the cells one by one, and the light that arrives at a surface differs less between them than their few rays do.
+  let apart = select(1.0, 3.0, arriving && (pathMarks & MIRRORED) != 0u);
+  var offset = frame * vec3f((u.xy - 0.5) * apart * exp2(f32(level)), 0.0);
   if (dot(offset, d) > 0.0) { offset = -offset; }
   if (all(d == vec3f(0.0))) { offset = vec3f(0.0); }
   let slot = radianceSlot(p + offset, n, level, false);

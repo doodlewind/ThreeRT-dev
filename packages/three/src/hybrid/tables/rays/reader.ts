@@ -67,6 +67,8 @@ export interface Placed {
   count: number;
   /** All copies are of this mesh and no other, so that its record can stand for them. */
   own: boolean;
+  /** Rays meet clusters of its virtual geometry, and not the mesh that stands in for it (clusters.ts). */
+  clustered?: boolean;
   /** Its triangles are part of a chunk, and this is their number there. */
   chunk?: number;
   camera: THREE.Camera;

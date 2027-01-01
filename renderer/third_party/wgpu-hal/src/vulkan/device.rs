@@ -1069,6 +1069,13 @@ impl crate::Device for super::Device {
             // `vkCmdTraceRaysIndirectKHR` takes the address of the indirect buffer.
             usage |= vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
         }
+        // ThreeRT patch: clusters live in a buffer, not in an acceleration structure of wgpu's (PATCH.md).
+        if desc.usage.contains(
+            wgt::BufferUses::BOTTOM_LEVEL_ACCELERATION_STRUCTURE_INPUT
+                | wgt::BufferUses::TOP_LEVEL_ACCELERATION_STRUCTURE_INPUT,
+        ) {
+            usage |= vk::BufferUsageFlags::ACCELERATION_STRUCTURE_STORAGE_KHR;
+        }
         let vk_info = vk::BufferCreateInfo::default()
             .size(desc.size)
             .usage(usage)

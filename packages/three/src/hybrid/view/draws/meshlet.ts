@@ -393,10 +393,11 @@ export class RayNumbers implements InstanceReader {
     this.view = view;
   }
 
-  open({ draw: { o, shadowOnly, deformed }, count, traced }: Placed) {
+  open({ draw: { o, shadowOnly, deformed }, count, traced, clustered }: Placed) {
     if (shadowOnly || deformed?.instances || o.userData.threeRTTraced === false) return false;
     this.numbers = this.view.instances(o, count);
-    return traced;
+    // Rays that start on such a mesh start on what they meet.
+    return traced && !clustered;
   }
 
   keep({ slots }: Placed, start: number, end: number) {
