@@ -410,6 +410,9 @@ fn a_loop_has_no_seam_and_can_be_let_out() {
     assert!(!events(&e, id, &said).contains(&Event::Ended));
     e.set_media_loop(id, false);
     wait("it did not end", || events(&e, id, &said).contains(&Event::Ended));
+    // (The page hears of the end while the output still makes the block that it is in.)
+    e.play_media(id, false);
+    wait("the output did not rest", || !sounding());
     let pcm = left(&take_captured());
     let from = pcm.iter().position(|s| *s != 0.0).unwrap() - 1;
     let to = pcm.iter().rposition(|s| *s != 0.0).unwrap();
@@ -484,6 +487,8 @@ fn a_song_plays_faster() {
     play(&mut e, id);
     wait("the song did not end", || events(&e, id, &said).contains(&Event::Ended));
     assert!((e.media_time(id) - 1.0).abs() < 1e-3, "{}", e.media_time(id));
+    e.play_media(id, false);
+    wait("the output did not rest", || !sounding());
     let pcm = left(&take_captured());
     let long = pcm.iter().filter(|s| s.abs() > 1e-4).count() as f64 / song.len() as f64;
     assert!((long - 0.8).abs() < 0.01, "{long}");
