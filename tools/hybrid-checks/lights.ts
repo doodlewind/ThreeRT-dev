@@ -90,6 +90,7 @@ fixture("shadow-mask", /shadow mask checks passed/, () => {
 fixture("light-visibility", /light visibility checks passed/);
 fixture("near-lights", /near lights checks passed/);
 fixture("many-lamps", /many lamps checks passed/);
+fixture("projected-light", /projected light checks passed/);
 /** The noise of a capture: its root mean square difference from a clean one. */
 function noise(a: string, clean: string) {
   const x = picture(a), y = picture(clean);
