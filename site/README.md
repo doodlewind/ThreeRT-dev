@@ -64,22 +64,22 @@ The markup is repeated in each page; change it in all of them (the privacy page 
 
 ### The landing page
 
-One line and what it means: **Three.js at full power, native everywhere.** Under it: "ThreeRT is a cross-platform
-runtime that brings Three.js to more devices, with real-time path tracing, desktop and mobile apps, and bare-metal
-speed." The first screen says all of it; each section after proves one card of it, in the cards' order. Nothing on it is said twice, and every label says
-what it is: no chips or badges a visitor has to decode.
+One line and what it means: **Three.js at full power, native everywhere.** Under it: "ThreeRT gives your three.js the
+newest GPU hardware: ray-traced light, virtual geometry and RTX Mega Geometry, in native apps. Your scene stays
+three.js, and your web build keeps working." The first screen names the big features; each has a section after it, in
+the same order, that shows it on screen and says what it needs. Nothing on it is said twice, and every label says what
+it is: no chips or badges a visitor has to decode.
 
 **Light.** The page is unlit ink behind a sheet of glass, with light flowing under it (`js/glass.js`, one WebGL2
 fragment shader on a fixed canvas behind everything). The sheet is a low-poly mesh of irregular triangles, about 96 px
 each. Every triangle is a facet with its own tilt: it shows the light behind it shifted, shades across its thickness,
 and now and then catches a moving glint; its edges catch the light where there is any. The light is the hero's: a warm
-key behind the headline, a cool rim top right and a warm bounce under the cards, with a domain-warped flow running
+key behind the headline, a cool rim top right and a warm bounce under the reel, with a domain-warped flow running
 through them; it moves off slower than the page scrolls, and a little warm light follows a mouse. The shader draws at
 most 30 frames a second, below the screen's resolution, nothing while the tab is hidden, and one still frame under
 reduced motion. Without WebGL2 the hero keeps the same light in CSS (`html:not(.glass-on) .hx::before`, `::after`).
-Over the sheet: a highlight runs across "native everywhere." every 9 s; the cards have a specular top edge and glow in
-their own colour on hover; each section is lit in its answer's colour behind what it shows (`#rt` and the end
-tungsten, `#desktop` a teal, `--c-desk`, the keychain pet's, `#mobile` a violet, `--c-mob`, `#lab` the PlayStation
+Over the sheet: a highlight runs across "native everywhere." every 9 s; each section is lit in its
+colour behind what it shows (the features and the end tungsten, `#desktop` a teal, `--c-desk`, the keychain pet's, `#mobile` a violet, `--c-mob`, `#lab` the PlayStation
 3's blue). Warm light is tungsten, the one accent, and means light; nothing else uses it.
 
 **Prompts first, docs second.** The first button, in the hero and at the end, is **Try with your agent** (filled): it
@@ -88,41 +88,45 @@ link to the docs. The prompt is the README's "Try it with your agent", word for 
 ends by asking, kindly, for a star. The second button is **Star on GitHub** (outlined, with the count). Without script
 the first button is a link to `docs/`.
 
-1. **Hero:** the headline, the line under it, the buttons, and three cards in the order of the sections, each a link
-   to its section: **Path tracing** (Bistro, `media/bistro/live-800.webp`; footnote 2), **Desktop apps**
-   (`media/desktop/arrive.webp`; footnote 1) and **Mobile apps** (the two `threert build` commands). The footnote
-   marks inside a card are plain numbers: a card is a link already.
-2. **Keep your web build. Add a download button.** (`#integrate`, after `#edinburgh`): what a developer adds, drawn as
+1. **Hero:** the headline, the line under it, the buttons, and the reel (`media/features/reel.mp4`, `stage` in
+   `js/features.js`): five features, four seconds each, over a row of tabs in the order of the sections. The tab of the
+   feature on screen is lit; each is a link to its section.
+2. **Hybrid Renderer** (`#hybrid`): EdinburghRT in a browser against the app, one divider (`media/edinburgh/`), and the
+   two lines that change.
+3. **Virtual Geometry Pipeline** (`#virtual`): TokyoRT from the air, and how much of it is in memory.
+4. **RTX Mega Geometry** (`#mega`): one pierced lantern; rays meet the stand-in (left) or the clusters the camera draws
+   (right), both sides in one clip. It says who gets it: GeForce RTX through Vulkan; other ray-tracing GPUs trace the
+   stand-in, browsers draw the scene with WebGPU.
+5. **City-speed streaming** (`#speed`): the flight through TokyoRT with its instruments (footnote 6: the machine, the
+   prewarmed route, the resolution).
+6. **Web Workers** (`#workers`): the page storm of the Great Library, on the main thread and in a Worker.
+7. **More for your three.js** (`#more`): adaptive tessellation, automatic batching, and path tracing (`#rt`).
+8. **Keep your web build. Add a download button.** (`#integrate`): what a developer adds, drawn as
    their own page with its three buttons (Play in browser, Get ThreeRT, Open in ThreeRT) beside `threert.json` with
    its two lines lit, then **Integration FAQ** (`docs/integrate/`).
-3. **Real-time path tracing for three.js.** (`#rt`, `path`): one line, then two comparisons in a row, three.js on
-   WebGL, tuned (left) against the same scene path traced by ThreeRT (right), each with a caption that says what to
-   look at: Bistro at night, the live clip (`media/bistro/hero-720.mp4` over `hero-three.webp` / `hero-rt.webp`;
-   both sides in one file, drawn under one divider), and Zero-Day (`media/zero-day/tuned.webp` / `live.webp`). Which
-   side is which is said once, above them; nothing is drawn over a picture. When a picture comes into view its
-   divider sweeps once (to the left side, to the right side, back to the middle); a touch stops it, and nothing moves
-   under reduced motion. Under them: a diff of an ordinary three.js setup with `WebGLRenderer` swapped for
-   `PathTracedRenderer` from `@threert/three/path`, three numbers (footnote 2: `docs/COMPARE.md`, milestone 1, and
-   `media/bistro/hero.json`), and what it needs (ray-tracing hardware, macOS or Linux).
-4. **Ship it like a native app.** (`#desktop`): one paragraph, three tiles: **System access** (`ThreeRT.os`: every
+9. **Ship it like a native app.** (`#desktop`): one paragraph, three tiles: **System access** (`ThreeRT.os`: every
    app icon with physics), **Desk pets** and **Live wallpapers** (the Linux wallpaper and the macOS screensaver, one
    tile). A tile opens a dialog with a prompt to build one like it, which ends by asking kindly for a star, and a small
    link to its part of `docs/desktop/` (`#os`, `#pet`, `#saver`); without script the tile is that link. Then the size
    of the same three.js desk pet natively and in Electron (footnote 3), **Build a desktop app** (`docs/desktop/`) and
    **Example apps** (github.com/threert/examples).
-5. **Android and iOS apps, straight from three.js.** (`#mobile`): one line, the `threert` commands, and what the app
+10. **Android and iOS apps, straight from three.js.** (`#mobile`): one line, the `threert` commands, and what the app
    gets (its own name, icon and id; it opens straight into the scene; Vulkan or Metal).
-6. **Down to the bare metal.** (`#lab`, experimental): ThreeRT makes three.js work where there is no browser and no
+11. **Down to the bare metal.** (`#lab`, experimental): ThreeRT makes three.js work where there is no browser and no
    OpenGL or Vulkan. A picture for each console whose capture is in `media/console/`: the PS3 (from the console; it
    links to `blog/ps3/`) and the 3DS (from the Azahar emulator at 3× internal resolution). The PS Vita joins when
    `media/console/vita.webp` does; footnote 4 says where each picture comes from.
-7. **Bring your three.js.** The mark, the buttons, a line of links.
+12. **Bring your three.js.** The mark, the buttons, a line of links.
+
+A clip is muted, plays only on screen, and has a pause button; under reduced motion its still stays (`loop` in
+`js/features.js`).
 
 **Notes.** A footnote mark is a link (`sup a.fn`) to its note in the footer. The notes stay folded
 (`details#notes`, "Notes and measurements") until one is followed: then the notes open, the note scrolls into view and
 is lit for a moment. A link to `/#n2` opens it the same way.
 
-Taken off this page in the rewrite, and still in the repository: the comparisons of three.js's `WebGPURenderer` with
+Taken off this page in the rewrites, and still in the repository: the Bistro and Zero-Day comparisons of the path tracer
+(`media/bistro/`, `media/zero-day/`; the numbers are in `docs/COMPARE.md`), the comparisons of three.js's `WebGPURenderer` with
 and without the hybrid pass (`media/hybrid/`, the page's ray tracing section before it showed the path tracer), the
 other Bistro and Zero-Day stills (`media/*/ref.webp`, `strongest.webp`), the macOS launch film
 (`media/desktop/film-*.mp4`, its poster), the PS3 frames with their HUD (`media/ps3/`, in the blog post), the reel
@@ -232,9 +236,10 @@ where it is served:
 | `css/threert.css` | The visual system: ink, bone and tungsten tokens, type, the nav and footer (with the Star button), the comparison and player components, the cards, steps and QR tiles of the inner pages |
 | `js/threert.js` | The wipe comparison (and the clip that can play over its two stills), the reel behind the landing page's headline, the film player of `#desktop` (`film`), the synced camera-move player, the code highlighter. A divider follows a finger only once it moves sideways, so scrolling past one does not move it |
 | `js/site.js` | What the pages share: the visitor's platform (macOS, iPhone, Android, Linux x86_64), the clients released on this host, the Star buttons' count, QR codes |
+| `js/features.js` | The landing page's feature clips: a loop over its still, and the reel with its tabs |
 | `js/devices.js` | The 3D device rows (three.js), with a still fallback when WebGL is off (no page uses them now) |
 | `js/glass.js` | The landing page's background: a sheet of glass triangles over a flowing light, one WebGL2 fragment shader on a fixed canvas; adds `glass-on` to `<html>` when it draws |
-| `brand/card.jpg` | The share card (Open Graph, 1200 x 630): the landing page's hero without the bar's links, the buttons and the footnote marks. `bun site/tools/card.ts` takes it, the README's picture (`docs/images/hero.webp`) and GitHub's social preview (`docs/images/social-preview.jpg`, uploaded in the repository's settings: the API cannot set it). Run it again when the hero or the mark changes |
+| `brand/card.jpg` | The share card (Open Graph, 1200 x 630): the landing page's hero without the bar's links and the buttons. `bun site/tools/card.ts` takes it, the README's picture (`docs/images/hero.webp`) and GitHub's social preview (`docs/images/social-preview.jpg`, uploaded in the repository's settings: the API cannot set it). Run it again when the hero or the mark changes |
 | `brand/`, `js/mark.js` | The mark and its variants, live and still: written by `npm run brand` from [`brand/mark.ts`](../brand/README.md), like the large mark in `index.html`. Do not edit them here. `avatar.svg` is the profile picture (X, Discord), for a round crop |
 | `media/` | The renders, WebP, and the clips (the reel, the Bistro comparison), H.264. Generated; never retouched |
 | `serve.ts`, `tools/` | Local server, static build, deploy, media and device-still generators; `tools/vendor.ts` names the npm files the pages import (three.js, qrcode-generator) |
@@ -258,7 +263,10 @@ Every image is a benchmark render, re-encoded and nothing else, except `media/de
 bun site/tools/desktop.ts --film <dir with threert-macos-1080.mp4, -720.mp4, poster.png> --examples <threert/examples checkout>
 ```
 
-The hero's Path tracing card is `media/bistro/live.webp` at 800 px (`live-800.webp`). The consoles
+The landing page's feature clips and stills (`media/features/`) are cut from the launch films by
+`bun site/tools/features.ts <dir with the films>`; the script names each film and the seconds it takes.
+
+The Path tracing tile is `media/bistro/live.webp` at 800 px (`live-800.webp`). The consoles
 (`media/console/`) and the comparisons that were on the page before it (`media/hybrid/`) are stills, cut and encoded
 with ffmpeg and `cwebp`. Statue and Orrery are 800 × 450 crops of `docs/images/hybrid-comparison.jpg` (row i at
 y = 80 + 454 i; the left image at x = 0, the right at x = 804). Race track is the native hybrid build of the circuit

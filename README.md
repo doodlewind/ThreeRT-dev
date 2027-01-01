@@ -11,7 +11,7 @@
 
 <p align="center"><b>Three.js at full power, native everywhere.</b></p>
 
-<p align="center">ThreeRT is a cross-platform runtime that brings Three.js to more devices, with real-time path tracing, desktop and mobile apps, and bare-metal speed.</p>
+<p align="center">ThreeRT gives Three.js the newest GPU hardware: ray-traced light, virtual geometry and RTX Mega Geometry, in native desktop and mobile apps. Your scene stays Three.js, and your web build keeps working.</p>
 
 <p align="center">
   <a href="https://github.com/meshy-dev/ThreeRT/actions/workflows/ci.yml"><img src="https://github.com/meshy-dev/ThreeRT/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
@@ -31,7 +31,7 @@
 </p>
 
 <p align="center">
-  <a href="https://threert.dev"><img src="docs/images/hero.webp" width="100%" alt="Three.js at full power, native everywhere: real-time path tracing, desktop apps 45 times smaller than Electron, Android and iOS apps"></a>
+  <a href="https://threert.dev"><img src="docs/images/hero.webp" width="100%" alt="Three.js at full power, native everywhere: Hybrid Renderer, Virtual Geometry, RTX Mega Geometry, city-speed streaming, Web Workers"></a>
 </p>
 
 ## Try it with your agent
