@@ -17,6 +17,7 @@
     "./virtual/build": "./src/virtual/build.ts",
     "./virtual/slice": "./src/virtual/slice.ts",
     "./virtual/slice-build": "./src/virtual/slice-build.ts",
+    "./batching": "./src/batching/index.ts",
     "./tessellation": "./src/tessellation/index.ts",
     "./tsl": "./src/tsl.ts",
     "./nodes": "./src/nodes.ts",
