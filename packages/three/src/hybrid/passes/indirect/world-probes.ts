@@ -386,6 +386,7 @@ fn worldLight(p: vec3f, d: vec3f, level: u32) -> vec4f {
   let t = p / cell - floor(p / cell);
   let radius = ${sphere.toFixed(1)} * worldStart(level);
   var sum = vec4f(0);
+  var known = 0.0;
   for (var k = 0u; k < 8u; k++) {
     let corner = worldCorner(k);
     let i = worldProbeAt(first + corner, level);
@@ -400,15 +401,21 @@ fn worldLight(p: vec3f, d: vec3f, level: u32) -> vec4f {
     let uv = probeCoordinate(normalize(seen)) * ${resolution}.0;
     let at = floor(uv - 0.5);
     let f = uv - 0.5 - at;
-    var light = vec3f(0);
+    let weight = share.x * share.y * share.z;
+    sum.w += worldHit(u32(i), worldTexel(seen)).distance * weight;
     for (var j = 0u; j < 4u; j++) {
       let side = vec2u(j & 1u, j >> 1u);
       let area = select(1.0 - f, f, side == vec2u(1u));
-      light += worldUnpack(worldTable.light[i][probeWrap(vec2i(at) + vec2i(side), ${resolution})]) * area.x * area.y;
+      let texel = probeWrap(vec2i(at) + vec2i(side), ${resolution});
+      // What sees the back of a wall started inside of it. That is not darkness: it knows nothing of this light.
+      if (!worldHit(u32(i), texel).front) { continue; }
+      let part = area.x * area.y * weight;
+      sum += vec4f(worldUnpack(worldTable.light[i][texel]) * (nearer * part), 0);
+      known += part;
     }
-    sum += vec4f(light * nearer, worldHit(u32(i), worldTexel(seen)).distance) * share.x * share.y * share.z;
   }
-  return sum;
+  // The others stand in for those that know nothing.
+  return vec4f(sum.rgb / max(known, 1e-3), sum.w);
 }
 `;
 }
