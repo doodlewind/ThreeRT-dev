@@ -151,7 +151,7 @@ type Previous = Surface & {
 
 /** Whether a history can go on with the surface of this frame. It belongs to that one from now on. A copy with a shape of its
  * own does not mind what is written for the others. */
-function goesOn(old: Surface, m: THREE.Material, { attributes, revision: whole, dynamic }: GeometryContent, revision: number, own?: OwnShape) {
+function goesOn(old: Surface, m: THREE.Material, { attributes, surface: whole, dynamic }: GeometryContent, revision: number, own?: OwnShape) {
   const content = own ? attributes : whole;
   const same = old.material === m && old.materialVersion === m.version && old.content === content && old.revision === revision && !dynamic;
   old.material = m;

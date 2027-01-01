@@ -18,8 +18,9 @@ npm install three @threert/three
 |---|---|
 | `@threert/three/path` | Path tracing: `PathTracedRenderer` takes the place of `THREE.WebGLRenderer`, and ThreeRT draws every pixel. `@threert/three` exports the same. |
 | `@threert/three/tsl` | The same renderer with three.js node materials (TSL) compiled. |
-| `@threert/three/hybrid` | Hybrid ray tracing: `enableHybridRayTracing(renderer)` keeps three.js's own `WebGPURenderer` drawing the image and adds ray-traced lighting. |
+| `@threert/three/hybrid` | Hybrid ray tracing: `HybridRenderer` is three.js's own `WebGPURenderer`, which draws the image, with ray-traced lighting added. `enableHybridRayTracing(renderer)` adds it to a `WebGPURenderer` that exists already. |
 | `@threert/three/virtual` | [Virtual geometry](#virtual-geometry): meshes of any size, streamed so that no error on the screen exceeds a pixel. |
+| `@threert/three/tessellation` | [Adaptive tessellation](#adaptive-tessellation): the GPU makes the triangles that a height or normal map stands for, as many as the view needs, for the camera and for rays alike. |
 | `@threert/three/preview` | [Bounded previews](#bounded-previews), verified downloads, loading progress, camera limits and a still panorama. |
 | `@threert/three/preview/build` | Node tools to package a finite set of content-addressed files. |
 | `@threert/three/preview/render` | Offscreen material preparation and an optional check of the rendered view before revealing a canvas. |
@@ -27,7 +28,7 @@ npm install three @threert/three
 | `@threert/three/start` | `start()` gives a page the finest of its versions that the device has the memory for, in ThreeRT and in browsers, phones included. [A page that fits every device](../../docs/HOSTS.md#a-page-that-fits-every-device). |
 | `@threert/three/controls` | `createWalkControls()`: walking about in a scene by keys and mouse, controller or two thumbs, read in the same way whichever it is. The stick for the thumb shows where `ThreeRT.device.inputScheme` is `touch`. |
 
-For full path tracing, use `PathTracedRenderer` and `PathTracedRendererParameters` from `@threert/three/path`. The renderer exposes `isPathTracedRenderer`. For hybrid lighting, keep your `WebGPURenderer` and check the handle returned by `enableHybridRayTracing` (`stats.active` after a draw).
+For full path tracing, use `PathTracedRenderer` and `PathTracedRendererParameters` from `@threert/three/path`. The renderer exposes `isPathTracedRenderer`. For hybrid lighting, create a `HybridRenderer` from `@threert/three/hybrid` and check `renderer.hybridStats?.active` after a draw.
 
 ## Hybrid ray tracing for WebGPURenderer
 
@@ -117,6 +118,60 @@ The first frame of a scene prepares every visible object for the camera, in the 
 Use `light.castShadow`, `mesh.castShadow` and `mesh.receiveShadow` as in three.js. Check `hybrid.available` and `hybrid.stats` for the actual render size, traced geometry and reconstruction provider. Use `hybrid.resetHistory()` on cuts. `reflectionMode` defaults to `"hardware"`. `"screen-first"` attempts a screen intersection before the hardware query. `"hit-reuse"` keeps the hardware intersection and tries to reuse previous color for the hit. Both require hardware ray queries and a valid previous image to skip work. For explicit HDR targets and custom compositors use `createHybridPass` directly. See [presets and supported geometry](https://github.com/meshy-dev/ThreeRT/blob/main/webgpu/HYBRID.md).
 
 If a custom presentation node throws while ThreeRT inspects its inputs, the handle returned by `enableHybridRayTracing` exposes the stage and a short error in `hybrid.viewFailure`. The next presentation clears that message before inspecting the graph again. With diagnostics enabled, inspect `hybrid.diagnostics.draws[].issues[].needs` for light and material binding failures. A transient exception in a registered light or a material's light selection is retried on the next scene gather.
+
+## Adaptive tessellation
+
+`@threert/three/tessellation` gives a three.js scene the relief that its maps only paint. One call at the start, and before every frame compute shaders cut the meshes with relief into triangles that are about six pixels long in the picture, and move their vertices by the height map:
+
+```ts
+import { HybridRenderer } from "@threert/three/hybrid";
+import { enableAdaptiveTessellation } from "@threert/three/tessellation";
+
+const renderer = new HybridRenderer();     // or three.js's WebGPURenderer, without rays
+await renderer.init();
+const tessellation = enableAdaptiveTessellation(renderer);
+```
+
+Where `enableHybridRayTracing` adds rays to an existing `WebGPURenderer`, call `enableAdaptiveTessellation` after it.
+
+Every mesh with a `displacementMap` takes part. Its own vertices no longer decide how fine the relief can be, so a plane of two triangles is enough. With `{ normalMaps: true }` so does every mesh whose `normalMap` tiles: the heights are integrated from the slopes on the GPU, once for each map. The scene stays as it is: geometries, materials and the graph are what the application made them, also for its raycasts and physics, and `tessellation.enabled = false` brings back the same pixels as before.
+
+WebGPU has no tessellator stage. Six compute passes do its work, and write an ordinary vertex and index buffer that stays on the GPU. That is what lets hardware ray tracing in: the rasterizer draws these buffers, and the acceleration structure is built from the same ones, so shadows, reflections and bounced light meet the relief that the camera sees.
+
+- **Levels.** Each edge gets a level between 1 and 128 segments from its length and its distance, and never finer than the texels of the map. Triangles on both sides of an edge compute the same level, so there are no cracks. Levels are fractional: vertices slide out of an edge as it gets closer, and nothing pops. Rays go everywhere, so what is beside or behind the camera has its relief too, with edges up to four times as long (two levels less). A camera that turns has only those cells made again that come into the picture or leave it.
+- **Budget.** `maxTriangles` (1,000,000) holds for all meshes together. Where a view wants more, all edges get longer. `stats.bias` says by how many levels.
+- **Cost.** Meshes larger than two cells of `cell` units (8) are made cell by cell. A cell is made again when the camera has moved by 3 % of its distance to it, so the near ones often and the others only now and then. A camera that stands still costs nothing. The buffers take some 250 to 350 bytes for each triangle, which `stats.bytes` adds up. A million triangles more also cost the rasterizer and the rays something: in EdinburghRT at 1080p with full ray tracing on an Apple M5, a frame went from 63 to 81 ms, and to 85 ms while the camera moved. Lower `maxTriangles` or raise `pixelsPerEdge` where that is too much.
+
+`userData.threeRTTessellation` on a mesh or a material sets more, or is `false` to leave one out:
+
+```ts
+material.userData.threeRTTessellation = {
+  map: heights, scale: 0.04, bias: -0.02,   // a height map for a material that has none, such as one with a normal map
+  depth: 2,                                 // of a normal map: deeper than its slopes say
+  smooth: 0.75,                             // rounds the mesh between its normals (Phong tessellation)
+  seam: 0.02,                               // flat that close to borders, folds and seams of the uv, which so stay closed
+  distance: 40,                             // relief of normal maps ends here
+};
+```
+
+### Surfaces from nodes
+
+A flat wall with a picture of stains stays a flat wall. `bakeSurface` turns a procedural surface, written in TSL, into the maps of an ordinary material that agree with each other: colour, roughness, a normal map from the slopes of the heights, and the heights themselves, for adaptive tessellation.
+
+```ts
+import { applySurface, bakeSurface } from "@threert/three/tessellation";
+import { mix, mx_worley_noise_float, smoothstep, vec3 } from "three/tsl";
+
+const maps = await bakeSurface(renderer, uv => {
+  const chipped = smoothstep(0.3, 0.35, mx_worley_noise_float(vec3(uv.mul(6), 0)));
+  return { height: chipped.mul(0.02), color: mix(vec3(0.35, 0.12, 0.07), vec3(0.7, 0.66, 0.58), chipped), roughness: 0.9 };
+}, { size: 2048, width: 2, depth: 0.02 });   // 2 m of wall, relief of 2 cm
+applySurface(wall.material, maps);
+```
+
+`height` is in the units of the scene, and `width` is how many of them one repeat of the uv covers. For maps that repeat, the nodes have to as well. `depth` and `level` are the Scale and the Midlevel of Blender's Displacement node. TSL's `mx_` noises come from MaterialX and play the part of Blender's Noise, Voronoi and mix nodes, so a node tree can be written again here by hand; displacement maps that were baked in Blender go straight into `displacementMap`. Scanned textures can be sampled in the same function, and mixed.
+
+A `displacementMap` moves borders and seams as in three.js, where faces with different normals or heights come apart; `seam` keeps them together. `tessellation.wireframe = true` shows the triangles, `await tessellation.prepare(scene, camera)` makes everything before the first frame, and `stats.skipped` counts by reason the meshes that asked and stay as they are: skinned, morphed, instanced and batched meshes, several materials on one mesh, virtual or other geometry from the GPU, a `positionNode`, and node materials on a geometry with attributes of its own, which rays could not read any more. Rays also see no light map on a second uv there. One camera decides for a frame. In browsers without ray queries all of it works for the camera.
 
 ## Virtual geometry
 
