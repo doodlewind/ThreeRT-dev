@@ -10,7 +10,7 @@ import type { ReflectionDebugView } from "./passes/reflections/reflection-debug.
 import { viewShaders } from "./passes/shaders.ts";
 import { Light as SceneLight } from "./shared/light.ts";
 import { ViewParams, writeCamera, writeSettings, writeStillLamps } from "./shared/view.ts";
-import { HitQueue, type QueueFrame, type RayCells } from "./passes/hits/hit-queue.ts";
+import { HitQueue, type QueueFrame, queueTables, type RayCells } from "./passes/hits/hit-queue.ts";
 import { probeCells, probeSpacing } from "./passes/indirect/probes.ts";
 import { CutoutCells } from "./passes/hits/cutouts.ts";
 import { directPlan, type FramePlan } from "./view/frame-plan.ts";
@@ -19,7 +19,7 @@ import { LightLoops } from "./passes/camera/light-loop.ts";
 import { SkyTint } from "./passes/camera/sky-tint.ts";
 import { CameraLighting, routesShadows, separateShadows } from "./passes/camera/camera-lighting.ts";
 import { CameraDraws } from "./view/camera-draws.ts";
-import { Features, featureTables } from "./passes/features.ts";
+import { Features, featureTables, hasFeatures, sharedFeatures } from "./passes/features.ts";
 import { ShadowMask } from "./passes/shadows/shadow-mask.ts";
 import { sharedSlots } from "./passes/shadows/shadow-slots.ts";
 import { ViewRecording } from "./shared/recording.ts";
@@ -30,7 +30,7 @@ import { SpecularAA } from "./passes/surfaces/specular-aa.ts";
 import { TextureBias } from "./passes/surfaces/texture-bias.ts";
 import { VisibilityPipelines } from "./passes/pipelines.ts";
 import { reportVariant, variantKey, visibilityVariant, type VariantSetup } from "./passes/variant.ts";
-import type { FeatureSwitches, VisibilityVariant } from "./shared/program.ts";
+import type { EffectShader, FeatureSwitches, VisibilityVariant } from "./shared/program.ts";
 import { planSignals, type SignalPlan } from "./shared/signals.ts";
 import { TemporalFilter } from "./passes/history/temporal.ts";
 import { meteredGain } from "./scene/exposure.ts";
@@ -52,13 +52,14 @@ import { Access, RenderGraph, type Handle, type Resources } from "./graph/graph.
 import type { Kernel, Shader } from "./graph/shader.ts";
 import { ReflectionPass } from "./passes/reflections/reflections.ts";
 import { RayProbe } from "./shared/counters.ts";
+import { rayBuffers } from "./shared/limits.ts";
 import { unfiltered } from "./shared/unfiltered.ts";
 import type { DirectLight as Light } from "./tables/lights/lights.ts";
 import { BounceMaterials } from "./tables/bounce.ts";
-import type { SurfaceDispatch } from "./tables/materials/programs.ts";
+import { type HitShader, Lack, Needs } from "./tables/materials/programs.ts";
 import { clamp, emptyStats, planSampling, type RasterReason, type RayGrid, type HybridOptions, type HybridStats } from "./settings/options.ts";
 import { SceneDraws } from "./gather.ts";
-import type { Preview, TraceEstimate } from "./passes/prepare/drawn.ts";
+import type { Preview } from "./passes/prepare/drawn.ts";
 
 /** What the passes of the camera are drawn with. */
 interface CameraView {
@@ -84,6 +85,40 @@ interface BuildState {
   light: CameraLighting["state"];
   shadows: boolean;
 }
+
+/** A view, and what its shaders depend on. */
+interface ShadedView {
+  hits: BounceMaterials;
+  stats: HybridStats;
+  plan: FramePlan;
+  wanted: FeatureSwitches;
+  surface?: SurfaceLayout;
+  /** What the ray scene will have, before it is there. */
+  slots?: number;
+}
+
+/** The shaders of a view: their key, what they are for and what they can do. */
+interface ViewShaders {
+  key: string;
+  switches: string;
+  features: FeatureSwitches;
+  variant: VisibilityVariant;
+  signals: SignalPlan;
+  shader: HitShader;
+}
+
+/** With their text, for those that are not there yet. */
+interface ChosenShaders { shaders: ViewShaders; code: () => EffectShader[] }
+
+/** Shaders that are there, and what the view needs besides. */
+interface HeldShaders { ready: ViewShaders; lack: Lack }
+
+/** Who draws again after this frame: the loop of Three.js, or a page with one of its own. */
+type Frames = "loop" | "page" | undefined;
+
+/** After so many draws shaders are made again without what no view has asked for. */
+const leanAfter = 600;
+const nothing = new Lack(new Needs(), new Needs());
 
 /** Three's own compile. */
 export type Compile = (scene: THREE.Scene, camera: THREE.Camera) => Promise<void>;
@@ -145,15 +180,18 @@ export class VisibilityPass {
   private diffuseRays = 0;
   private readonly size = new THREE.Vector2();
   private readonly viewport = new THREE.Vector4();
-  private readonly backgroundCompile: boolean;
+  private readonly backgroundCompile: HybridOptions["backgroundCompile"];
   private readonly materialBinning?: boolean;
   private readonly queue?: HitQueue;
   private readonly queueSize = new THREE.Vector2();
   private readonly draws: SceneDraws;
   private readonly emitters?: ReflectionEmitters;
   private readonly lights: Light[] = [];
-  private readonly pipelines: VisibilityPipelines;
-  private current?: { switches: string; variant: VisibilityVariant; signals: SignalPlan; dispatch?: SurfaceDispatch };
+  private readonly pipelines: VisibilityPipelines<ViewShaders>;
+  private current?: ViewShaders;
+  /** What the views have asked of their shaders, since this draw. */
+  private readonly lately = new Needs();
+  private since = 0;
   private readonly cutouts?: CutoutCells;
   private readonly temporal?: TemporalFilter;
   private readonly setup: VariantSetup;
@@ -191,7 +229,7 @@ export class VisibilityPass {
     inspector?: HybridInspector
   ) {
     this.inspector = inspector;
-    this.backgroundCompile = !!options.backgroundCompile;
+    this.backgroundCompile = options.backgroundCompile;
     this.materialBinning = options.materialBinning;
     this.renderer = renderer;
     this.device = device;
@@ -292,7 +330,7 @@ export class VisibilityPass {
     if (samples >= 2 || (samples === 1 && plan.accumulate)) {
       // Skip instance history on uniform-only views. The final shader
       // layout can still require the spare binding for other resources.
-      const feedback = plan.accumulate && supportsEmitterFeedback(device.limits, this.traceBuffers(this.hits, false))
+      const feedback = plan.accumulate && supportsEmitterFeedback(device.limits, this.traceBuffers(this.hits))
         ? new EmitterFeedback() : undefined;
       this.emitters = new ReflectionEmitters(params, feedback);
     }
@@ -378,7 +416,7 @@ export class VisibilityPass {
     });
   }
 
-  private prepare(stats: HybridStats, plan: FramePlan, reusePipeline: boolean) {
+  private prepare(stats: HybridStats, { shaders, code }: ChosenShaders) {
     const { device, hits } = this;
     const motion = this.temporal?.motion;
     if (motion) {
@@ -388,10 +426,8 @@ export class VisibilityPass {
     stats.denoiser = this.samplingPlan.rays.own.denoiser;
     stats.normalUploadBytes = hits.upload(device);
     reportMaterials(stats, hits);
-    const { key, code, switches, variant, signals } = this.variant(hits, stats, plan, this.on);
-    const { batch, source } = reusePipeline ? this.pipelines.reuse() : this.pipelines.use(key, code);
-    // A view that waits for a program differs from the current one by its materials alone.
-    if (!reusePipeline) this.current = { switches, variant, signals, dispatch: hits.dispatch };
+    const { batch, source } = this.pipelines.use(shaders.key, code, shaders);
+    this.current = shaders;
     stats.pipelineSource = source;
     return batch;
   }
@@ -406,12 +442,24 @@ export class VisibilityPass {
     }) ?? null;
   }
 
-  /** The program of a view, and the switches it is built with. */
-  private variant(hits: BounceMaterials, stats: HybridStats, plan: FramePlan, features: FeatureSwitches, surface: { origins: boolean; vertexMotion: boolean } = this.surface, groups?: boolean) {
+  /** The shaders for a view: those that are `ready`, if their key comes out, or the ones for all that it asks for. Nothing if
+   * it has no room for the rays. */
+  private shadersFor(view: ShadedView, ready?: ViewShaders): ChosenShaders | undefined {
+    const { hits, stats, plan, surface = this.surface } = view;
+    let features = this.featuresOf(view, ready);
+    if (!features) return;
+    if (!ready && hits === this.hits) {
+      // What was asked for lately comes along, as it is likely to be back, if that leaves room for all there can be.
+      const wider = this.featuresOf(view, undefined, this.lately.common);
+      const room = !!wider && hasFeatures(wider, features) &&
+        this.traceBuffers(hits) + featureTables(wider) + queueTables < rayBuffers(this.device.limits);
+      if (!room) features = this.featuresOf(view)!;
+    }
+    this.assemble(view, features);
     const variant = visibilityVariant(this.setup, {
       hits,
       features,
-      buffers: this.traceBuffers(hits, groups),
+      buffers: this.traceBuffers(hits),
       rays: plan.rays,
       sky: hits.seesSky,
       lights: stats.lights,
@@ -440,14 +488,63 @@ export class VisibilityPass {
       paths: hits.paths,
       counters: this.probe,
     });
-    return { key: switches + "|" + hits.shaderKey, switches, variant, signals, code };
+    return { shaders: { key: switches + "|" + hits.shaderKey, switches, features, variant, signals, shader: hits.shader! }, code };
+  }
+
+  /** Whether shaders have all that a view asks for, and has room for. */
+  private serves({ shader, features }: ViewShaders, view: ShadedView) {
+    if (shader.lack(view.hits.asked)) return false;
+    const own = hasFeatures(features, view.wanted) ? view.wanted : this.featuresOf(view);
+    return !!own && hasFeatures(features, own);
+  }
+
+  /** Shaders that are there and do for a view. */
+  private readyFor(view: ShadedView) {
+    for (const ready of this.pipelines.views) {
+      if (!this.serves(ready, view)) continue;
+      const found = this.shadersFor(view, ready);
+      // Textures, lights and the surfaces of the camera have to be the same too.
+      if (found?.shaders.key === ready.key) return { ...found, shaders: ready };
+    }
+  }
+
+  /** The shaders of this frame, or why it has none. */
+  private choose(view: ShadedView, frames: Frames, held?: HeldShaders): ChosenShaders | RasterReason {
+    const { pipelines, draws: { frame }, lately } = this, { needs } = view.hits;
+    if (held) {
+      // A singular transform or a filtered shadow proxy can change what the rays need during submission.
+      const found = this.shadersFor(view, held.ready);
+      if (found?.shaders.key !== held.ready.key) return "pipeline-compiling";
+      lately.add(needs);
+      view.stats.pendingPrograms = held.lack.slots.size;
+      return { ...found, shaders: held.ready };
+    }
+    // What no view has asked for in a long time costs a little in every ray.
+    if (frame - this.since >= leanAfter) {
+      const spare = frames && this.current && !this.current.shader.needs.within(lately), lean = spare ? this.shadersFor(view) : undefined;
+      const reason = lean && pipelines.defer(lean.shaders.key, lean.code, frame, lean.shaders);
+      if (reason !== "pipeline-compiling") {
+        this.since = frame;
+        lately.clear();
+      }
+      if (reason === null) return lean!;
+    }
+    const ready = this.readyFor(view);
+    lately.add(needs);
+    if (ready) return ready;
+    const made = this.shadersFor(view);
+    if (!made) return "storage-limit";
+    const { shaders, code } = made;
+    // Only the loop of Three.js waits with a picture that has no rays. To others a pause is less of a surprise.
+    if (frames === "loop") return pipelines.defer(shaders.key, code, frame, shaders) ?? made;
+    return pipelines.make(shaders.key, code, shaders) ? made : "pipeline-error";
   }
 
   // The optional cache gets a spare binding only after accounting for
   // the full trace group. It must never push a working view to raster.
-  private traceBuffers(hits: BounceMaterials, groups?: boolean) {
+  private traceBuffers(hits: BounceMaterials) {
     return (
-      hits.storageBuffers(groups) +
+      hits.storageBuffers +
       Number(!!this.temporal) +
       Number(this.reflections?.mode === "screen-first") +
       Number(!!this.probe)
@@ -475,30 +572,34 @@ export class VisibilityPass {
     ];
   }
 
-  /** The features that the view gets, or nothing if it has no room for the rays. */
-  private prepareVisibility(hits: BounceMaterials, stats: HybridStats, plan: FramePlan, wanted: FeatureSwitches, estimate?: TraceEstimate) {
-    const groups = estimate?.groups;
-    const limits = this.device.limits;
-    const buffers = this.traceBuffers(hits, groups);
-    if (buffers > limits.maxStorageBuffersPerShaderStage || hits.maxBytes > limits.maxStorageBufferBindingSize)
+  /** The features that a view has room for, or nothing if there is none for the rays. With shaders that are `ready` they are
+   * among those. `also`: what the shader is to have besides. */
+  private featuresOf({ hits, stats, plan, wanted }: ShadedView, ready?: ViewShaders, also?: Readonly<Needs>) {
+    hits.aim(ready?.shader, also);
+    const { limits } = this.device, buffers = this.traceBuffers(hits);
+    if (buffers > rayBuffers(limits) || hits.maxBytes > limits.maxStorageBufferBindingSize)
       return;
     const { width, height } = this.renderer.getRenderTarget() ?? this.renderer.getDrawingBufferSize(this.queueSize);
-    const features = this.features.allowed(wanted, {
+    return this.features.allowed(ready ? sharedFeatures(ready.features, wanted) : wanted, {
       limits, buffers, denoiser: plan.rays.denoiser, sky: hits.seesSky, width, height, stats,
     });
+  }
+
+  /** Writes what hits shade, or takes that of the shaders which are ready. */
+  private assemble({ hits, stats, plan, slots = hits.slots }: ShadedView, features: FeatureSwitches) {
+    const { limits } = this.device, { width, height } = this.renderer.getRenderTarget() ?? this.renderer.getDrawingBufferSize(this.queueSize);
     stats.materialBinningReason = this.materialBinning && !this.queue ? "inline" : null;
     hits.sharesRadiance = features.radianceCache;
-    hits.assemble(groups, Math.max(1, this.samplingPlan.bounces), this.params.reflectionBounces, recommended => {
+    hits.assemble(Math.max(1, this.samplingPlan.bounces), this.params.reflectionBounces, recommended => {
       if (!this.queue || !(this.materialBinning ?? recommended)) return false;
-      const used = buffers + featureTables(features);
+      const used = this.traceBuffers(hits) + featureTables(features);
       // The feedback of the emitters comes first where there is no room for both.
       const feedback = this.materialBinning === undefined && this.setup.emitterFeedback &&
         plan.rays.denoiser === "temporal" && supportsEmitterFeedback(limits, used);
-      stats.materialBinningReason = this.queueIssue(hits, used + Number(feedback), Math.min(estimate?.slots ?? hits.slots, MAX_INSTANCES),
+      stats.materialBinningReason = this.queueIssue(hits, used + Number(feedback), Math.min(slots, MAX_INSTANCES),
         this.queuedCells(plan, width, height, features));
       return !stats.materialBinningReason;
     });
-    return features;
   }
 
   /** Makes the programs of a view before its first frame, and with `draws` those of its materials too. Nothing if the
@@ -518,7 +619,6 @@ export class VisibilityPass {
       hits,
       effects: new RayEffects(),
       particles: new ParticlePass(),
-      groups: false,
       slots: 0,
       vertices: new Map<string, () => Shader>(),
     };
@@ -536,21 +636,22 @@ export class VisibilityPass {
       state.shadows = stats.lights > 0;
       if (hits.shadowLayers.overflow || !preview.slots || (!stats.lights && !this.params.occlusionSamples && !this.bounce))
         return;
-      const on = this.prepareVisibility(hits, stats, plan, wanted, preview);
-      if (!on) return;
-      const program = () => this.variant(hits, stats, plan, on, surface, preview.groups);
+      const view = { hits, stats, plan, wanted, surface, slots: preview.slots }, ready = this.readyFor(view);
+      const chosen = ready ?? this.shadersFor(view);
+      if (!chosen) return;
       const compile = async () => {
-        for (;;) {
-          const { key, code } = program();
-          try { return await this.pipelines.compileAsync(key, code); }
+        for (let next: ChosenShaders | undefined = ready ? undefined : chosen; next; next = this.shadersFor(view)) {
+          const { shaders, code } = next;
+          try { return await this.pipelines.compileAsync(shaders.key, code, shaders); }
           catch (error) { if (!this.leaveOut(hits)) throw error; }
         }
       };
       jobs = [compile(), this.particles.compileAsync(preview.particles), this.deformations.compileAsync(preview.vertices)];
       if (draws) {
         const gbuffer = normalTarget(this.displayed(surface, stats, plan));
-        const view = { stats, plan, on, lights, gbuffer, variant: program().variant, seesSky: hits.seesSky, size: new THREE.Vector2() };
-        jobs.push(this.compileDraws(scene, camera, view, state, draws, display));
+        const { features: on, variant } = chosen.shaders;
+        const shown = { stats, plan, on, lights, gbuffer, variant, seesSky: hits.seesSky, size: new THREE.Vector2() };
+        jobs.push(this.compileDraws(scene, camera, shown, state, draws, display));
       }
       // One that fails leaves the others at work.
       void Promise.allSettled(jobs).then(release);
@@ -668,31 +769,33 @@ export class VisibilityPass {
       this.surface = surface;
     }
     view.hits.layout(this.device.limits.maxStorageBufferBindingSize);
-    const background = !preview && this.backgroundCompile && !!this.renderer.getAnimationLoop?.();
-    const pending = background ? this.pendingSurfaces(stats, plan, wanted) : undefined;
+    const frames = preview ? undefined : this.frames(), held = frames && this.hold({ hits: view.hits, stats, plan, wanted });
     if (!preview) {
-      view.pending = pending?.slots;
+      view.lack = held?.lack;
       this.draws.submit(camera, view);
     }
-    return { surface, lights: view.lights, wanted, background, pending };
+    return { surface, lights: view.lights, wanted, frames, held };
   }
 
-  // Only the surface switch may change. Check the rest of the shader and
-  // all its resource bindings before leaving pending instances out of the
-  // TLAS. A cached or completed request can use the full scene immediately.
-  private pendingSurfaces(stats: HybridStats, plan: FramePlan, wanted: FeatureSwitches) {
-    const { current, hits } = this;
-    if (!current?.dispatch || hits.shadowLayers.overflow) return;
-    const slots = hits.pendingSurfaces(current.dispatch);
-    if (!slots) return;
-    const estimate = this.draws.pendingLayout(hits);
-    const features = this.prepareVisibility(hits, stats, plan, wanted, estimate);
-    if (!features || hits.dispatch?.layout !== current.dispatch.layout) return;
-    const next = this.variant(hits, stats, plan, features, this.surface, estimate.groups);
-    if (next.switches !== current.switches) return;
-    if (this.pipelines.defer(next.key, next.code, this.draws.frame) === "pipeline-compiling") {
-      return { key: next.key, slots };
-    }
+  /** Who draws again after this frame, if anybody does. Only then can it wait for something. */
+  private frames(): Frames {
+    const { backgroundCompile: again } = this;
+    const page = typeof again === "function" ? again() : false;
+    return !again ? undefined : this.renderer.getAnimationLoop?.() ? "loop" : page ? "page" : undefined;
+  }
+
+  /** While the shaders for all of a view are made, others go on that are there. What needs more than they have waits. */
+  private hold(view: ShadedView): HeldShaders | undefined {
+    const { hits } = view, { pipelines, draws } = this, [active] = pipelines.views;
+    if (!active || hits.shadowLayers.overflow || this.serves(active, view)) return;
+    view.slots = draws.estimate(hits);
+    if (this.readyFor(view)) return;
+    const near = pipelines.latest.map(ready => ({ ready, lack: ready.shader.lack(hits.asked) ?? nothing }));
+    near.sort((a, b) => a.lack.size - b.lack.size);
+    const held = near.find(({ ready, lack }) => !hits.isGlobal(lack.slots) && this.shadersFor(view, ready)?.shaders.key === ready.key);
+    if (!held) return;
+    const next = this.shadersFor(view);
+    if (next && pipelines.defer(next.shaders.key, next.code, draws.frame, next.shaders) === "pipeline-compiling") return held;
   }
 
   private receives(object: THREE.Object3D, material: THREE.Material) {
@@ -919,9 +1022,9 @@ export class VisibilityPass {
   }
 
   /** The passes from the surfaces of the picture to the light on them. `color` is the last picture. */
-  private trace(scene: THREE.Scene, camera: THREE.Camera, stats: HybridStats, plan: FramePlan, reusePipeline: boolean, color?: GPUTexture) {
+  private trace(scene: THREE.Scene, camera: THREE.Camera, stats: HybridStats, plan: FramePlan, chosen: ChosenShaders, color?: GPUTexture) {
     const { device, graph, renderer, backend, uniform, lights, params, size, reflections } = this;
-    const batch = this.prepare(stats, plan, reusePipeline);
+    const batch = this.prepare(stats, chosen);
     const adaptive = stats.raySampling === "adaptive";
     if (!adaptive) stats.rayBudgetLevel = 0;
     reportSizes(stats, size.x, size.y, plan.rays.grid);
@@ -1116,13 +1219,13 @@ export class VisibilityPass {
     }
     const display = this.reconstruction?.plan(camera, stats);
     const plan = display ?? this.directPlan;
-    const { wanted, background, pending } = this.gather(scene, camera, stats, plan);
+    const { wanted, frames, held } = this.gather(scene, camera, stats, plan);
     if (this.hits.shadowLayers.overflow) return "shadow-layers";
     if (!stats.instances) {
-      if (!pending) this.queue?.dispose();
+      if (!held) this.queue?.dispose();
       this.draws.build(); // release slots when the last eligible object disappears
       stats.instanceUpdates = this.rays.changes;
-      return pending ? "pipeline-compiling" : "no-geometry";
+      return held ? "pipeline-compiling" : "no-geometry";
     }
     if (!stats.lights && !this.params.occlusionSamples && !this.bounce) return "no-effects";
     if (
@@ -1130,36 +1233,9 @@ export class VisibilityPass {
       (!this.temporal.motion.fits || this.temporal.motion.rows.bytes > this.device.limits.maxStorageBufferBindingSize)
     )
       return "storage-limit";
-    const features = this.prepareVisibility(this.hits, stats, plan, wanted);
-    if (!features) return "storage-limit";
-    this.on = features;
-    let reusePipeline = !!pending;
-    // A loader can add materials between compileAsync and the first draw.
-    // Only defer when a subsequent frame can actually consume the result.
-    if (background) {
-      const variant = this.variant(this.hits, stats, plan, features);
-      if (pending) {
-        // A singular transform or a filtered shadow proxy can remove the
-        // final group binding during submission. Never reuse a stale layout.
-        if (variant.key !== pending.key) return "pipeline-compiling";
-        stats.pendingPrograms = pending.slots.size;
-      } else {
-        const reason = this.pipelines.defer(variant.key, variant.code, this.draws.frame);
-        if (reason) {
-          // A pending surface may leave before the new switch is ready.
-          // Keep the current dispatch without reporting any skipped meshes.
-          if (
-            reason !== "pipeline-compiling" ||
-            !this.current?.dispatch || this.current.switches !== variant.switches ||
-            !this.hits.canReuseForSubset(this.current.dispatch)
-          ) return reason;
-          reusePipeline = true;
-        }
-      }
-    } else if (this.hits.dispatch !== this.current?.dispatch) {
-      const { key, code } = this.variant(this.hits, stats, plan, features);
-      if (!this.pipelines.make(key, code)) return "pipeline-error";
-    }
+    const chosen = this.choose({ hits: this.hits, stats, plan, wanted }, frames, held);
+    if (typeof chosen === "string") return chosen;
+    this.on = chosen.shaders.features;
     stats.bounce = !!this.bounce;
     stats.diffuseBounces = this.samplingPlan.bounces;
     stats.tracedSky = (!!this.bounce || !!this.features.parts.interleavedAO?.sky) && this.hits.seesSky;
@@ -1170,7 +1246,7 @@ export class VisibilityPass {
       const { graph, on, lights, size, gbuffer, hits: { seesSky } } = this;
       graph.beginRecording(this.renderer.info.frame);
       this.recordPicture(scene, camera, { stats, plan, on, lights, size, gbuffer, seesSky },
-        () => this.trace(scene, camera, stats, plan, reusePipeline, color));
+        () => this.trace(scene, camera, stats, plan, chosen, color));
       finish?.(gbuffer);
       graph.endRecordingAndExecute();
     };

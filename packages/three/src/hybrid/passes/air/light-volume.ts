@@ -6,6 +6,7 @@ import { counterWGSL } from "../../shared/counters.ts";
 import type { Handle, Resources } from "../../graph/graph.ts";
 import type { HybridStats } from "../../settings/options.ts";
 import type { Feature, FeatureScene, FeatureSetup, FeatureView } from "../../view/feature.ts";
+import { rayBuffers } from "../../shared/limits.ts";
 import { pixelsWGSL } from "../../shared/pixels.ts";
 import type { EffectShader, FeatureSwitches, ViewProgram } from "../../shared/program.ts";
 import { gatheredRadiance } from "../../shared/receiver.ts";
@@ -74,7 +75,7 @@ export class LightVolume implements Feature {
 
   /** Its rays have no other table of their own than that of its probes. */
   allowed({ buffers, limits }: FeatureView, { radianceCache }: FeatureSwitches) {
-    return buffers + Number(radianceCache) < limits.maxStorageBuffersPerShaderStage;
+    return buffers + Number(radianceCache) < rayBuffers(limits);
   }
 
   /** Returns what a shader with `airLight` reads. */

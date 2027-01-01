@@ -69,6 +69,10 @@ export function cancelAnimationFrame(id: number) { frameCallbacks.delete(id); }
  *  (A runtime module that wants frames without a callback must count itself in here.) */
 export function pendingFrames() { return frameCallbacks.size; }
 
+let run = 0, asked = false;
+/** So many frames in a row, with this one, were asked for during the one before. A page that draws again and again counts up. */
+export function frameRun() { return run; }
+
 const frameHooks: ((now: number) => void)[] = [];
 /** Runtime modules that need a turn every frame after the page's callbacks (DOM commit …). */
 export function onFrameEnd(f: (now: number) => void) { frameHooks.push(f); }
@@ -76,12 +80,14 @@ export function onFrameEnd(f: (now: number) => void) { frameHooks.push(f); }
 export function runFrame(now: number) {
   const cbs = frameCallbacks;
   frameCallbacks = new Map();
+  run = asked ? run + 1 : 1;
   for (const cb of cbs.values()) {
     try { cb(now); } catch (e) { reportError(e); }
   }
   for (const h of frameHooks) {
     try { h(now); } catch (e) { reportError(e); }
   }
+  asked = frameCallbacks.size > 0;
 }
 
 export function queueMicrotask(fn: () => void) {

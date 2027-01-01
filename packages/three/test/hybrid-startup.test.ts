@@ -7,6 +7,7 @@ import { VisibilityPipelines } from "../src/hybrid/passes/pipelines.ts";
 import type { EffectShader, Entry } from "../src/hybrid/shared/program.ts";
 import { HitTextures } from "../src/hybrid/tables/textures/surface.ts";
 import { BounceMaterials } from "../src/hybrid/tables/bounce.ts";
+import { traits } from "../src/hybrid/tables/materials/programs.ts";
 import { ViewParams } from "../src/hybrid/shared/view.ts";
 import type { ShadowTint } from "../src/hybrid/passes/hits/alpha.ts";
 import { shadersOf } from "./view-program.ts";
@@ -111,7 +112,7 @@ test("transparent surfaces dim the light, and color it where Three's shadows hav
   const hits = new BounceMaterials(renderer, { limits: { maxSampledTexturesPerShaderStage: 16, maxTextureArrayLayers: 256 } } as GPUDevice,
     () => { throw Error("unexpected texture"); }, "hardware", false, true);
   assert.equal(hits.shadowTint, "none");
-  hits.tintedShadows = true;
+  hits.ask(traits.tintedShadows);
   assert.equal(hits.shadowTint, "gray");
   renderer.shadowMap.transmitted = true;
   assert.equal(hits.shadowTint, "color");

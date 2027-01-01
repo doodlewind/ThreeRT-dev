@@ -4,6 +4,7 @@ import { counterWGSL, record } from "../../shared/counters.ts";
 import type { Handle, Resources } from "../../graph/graph.ts";
 import type { HybridStats } from "../../settings/options.ts";
 import type { Feature, FeatureSetup, FeatureView } from "../../view/feature.ts";
+import { rayBuffers } from "../../shared/limits.ts";
 import { pixelsWGSL } from "../../shared/pixels.ts";
 import type { EffectShader, ViewProgram } from "../../shared/program.ts";
 import type { ViewRecording } from "../../shared/recording.ts";
@@ -62,7 +63,7 @@ export class RadianceCache implements Feature {
   wanted() { return true; }
 
   allowed({ denoiser, buffers, limits, stats }: FeatureView) {
-    const fits = buffers + RadianceCache.tables <= limits.maxStorageBuffersPerShaderStage &&
+    const fits = buffers + RadianceCache.tables <= rayBuffers(limits) &&
       radianceBytes <= Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize);
     stats.radianceCacheReason = !averagesFrames(denoiser) ? "temporal-required" : fits ? null : "storage-limit";
     return !stats.radianceCacheReason;

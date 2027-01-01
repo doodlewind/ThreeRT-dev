@@ -5,6 +5,7 @@ import type { Resources } from "../../graph/graph.ts";
 import type { HybridStats } from "../../settings/options.ts";
 import { lightPastWGSL, previousPoseWGSL } from "../history/history.ts";
 import { historyWGSL } from "../history/history-filter.ts";
+import { rayBuffers } from "../../shared/limits.ts";
 import { pixelsWGSL } from "../../shared/pixels.ts";
 import { RadianceCache, radianceWGSL } from "./radiance.ts";
 import { directionsWGSL } from "../../shared/directions.ts";
@@ -81,7 +82,7 @@ export class ScreenProbes implements Feature {
   wanted() { return true; }
 
   allowed({ buffers, limits, width, height, stats }: FeatureView, { radianceCache }: FeatureSwitches) {
-    const fits = buffers + RadianceCache.tables + ScreenProbes.tables <= limits.maxStorageBuffersPerShaderStage &&
+    const fits = buffers + RadianceCache.tables + ScreenProbes.tables <= rayBuffers(limits) &&
       Math.max(worldBytes, bytesOf(width, height, this.spacing)) <= Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize);
     stats.screenProbesReason = !radianceCache ? "radiance-cache" : fits ? null : "storage-limit";
     return !stats.screenProbesReason;

@@ -10,6 +10,7 @@ import { setOutlinesApart } from "../../scene/outlines.ts";
 import { facesOf, type PositionGroup, PositionGroups, sectionPacket, type Surface, transmits } from "../../scene/sections.ts";
 import type { DrawRange } from "../../scene/triangles.ts";
 import { problem } from "../../tables/diagnostics.ts";
+import { traits } from "../../tables/materials/programs.ts";
 import type { Placing } from "../../tables/rays/placing.ts";
 import type { CameraDraws } from "../../view/camera-draws.ts";
 import type { TemporalFilter } from "../history/temporal.ts";
@@ -117,11 +118,7 @@ export class SceneMeshes {
     // A light can follow its caster in traversal order. Only count
     // projected shadows that survive the same layer test as submission.
     if (preview && projections) {
-      for (const { mesh, grouped } of projections) {
-        if (!hits.shadowLayers.caster(mesh)) continue;
-        preview.slots++;
-        preview.groups ||= grouped;
-      }
+      for (const mesh of projections) if (hits.shadowLayers.caster(mesh)) preview.slots++;
     }
     this.selection.release();
   }
@@ -202,7 +199,6 @@ export class SceneMeshes {
     if (batched && !mask) parts[0].vertex = undefined;
     /** Its objects have vertices of their own. */
     const apart = !!batched && !!parts[0].vertex && placedVertex(o, parts[0].vertex);
-    if (apart) hits.runs = true;
     // A receiver-only mesh still needs its deformed positions in the prepass.
     if (!mask && !motion && !parts[0].vertex) return;
     const track = !shadowOnly && !!motion && opaque && !!parts[0].vertex && (!batched || apart);
@@ -225,7 +221,7 @@ export class SceneMeshes {
       if (apart || (parts[0].traced as Surface).castShadowPositionNode) batched.arrange();
       if (apart && !batched.mesh.layout.vertices) return;
     }
-    const draw: Drawn = { o, record, owner, geometry: source, content: contentOf(source), mask, faces: 0, parts, sections,
+    const draw: Drawn = { o, record, owner, geometry: source, content: contentOf(source), mask, asks: 0, faces: 0, parts, sections,
       triangles, deformed: undefined, batch, batched, shadowOnly, solid: false };
     if (!preview && parts[0].vertex && !this.deform(view, draw, track)) return;
     const { geometry, deformed } = draw;
@@ -234,19 +230,21 @@ export class SceneMeshes {
     // The camera still draws the see-through surface itself. This only finds the light for its reflection.
     if ((layers || glass) && input.traceReflections && !shadowOnly && !effect && !batch && camera.addPanes(drawn, parts, view.sky)) view.glass = true;
     if (this.morphs || (preview ? track : deformed?.track)) view.vertexMotion = true;
-    const participates = mask !== 0;
+    const participates = mask !== 0, seen = participates && (bounce || masked || layers);
+    if (participates) {
+      const grouped = parts.length > 1 || !!batch || (preview ? !!parts[0].vertex && placedVertex(o, parts[0].vertex) : !!deformed?.instances);
+      draw.asks = (layers ? traits.layers : 0) | (decals ? traits.decals : 0) | (tinted ? traits.tintedShadows : 0) | (fades ? traits.fades : 0) |
+        (layers || masked || (glass && opaque) || (decals && (glass || opaque)) ? traits.candidates : 0) |
+        (opaque && (layers || masked || glass || decals) ? traits.solidCandidates : 0) |
+        (seen && grouped ? traits.groups : 0) | (seen && apart ? traits.runs : 0);
+      hits.ask(draw.asks);
+    }
     // A shadow projection replaces positionNode in local space. It must
     // neither move the camera mesh nor be intersected by AO and mirrors.
     const projects = parts.some(({ traced }) => (traced as Surface).castShadowPositionNode);
     const shadowVertex = mask & 1 && projects ? this.project(view, draw, source, range) : undefined;
     ({ mask } = draw);
-    if (layers && mask) hits.layers = true;
-    if (fades && mask) hits.fades = true;
-    if (tinted) hits.tintedShadows = true;
-    if (participates && (layers || masked || (glass && opaque) || (decals && (glass || opaque))))
-      hits.candidates = true;
-    if (participates && opaque && (layers || masked || glass || decals)) hits.solidCandidates = true;
-    if (participates && (bounce || masked || layers)) {
+    if (seen) {
       const instances = deformed?.instances, copies = batched ? undefined : instances?.count;
       for (const part of parts) {
         part.hit = hits.reserve(part.traced, geometry, o, part, batch, copies, colorMorph, source, instances ? undefined : range);
@@ -278,7 +276,7 @@ export class SceneMeshes {
         !masked && !tinted && !parts[0].vertex && !projects && !sections && source === o.geometry && geometry === o.geometry) {
       const [{ material, traced, group, start, count, side }] = parts;
       this.plans.keep(o, material, traced, input, view.sky, shadowOnly, reflectionSurface, {
-        o, record, owner: o, geometry, content: draw.content, mask, faces: draw.faces,
+        o, record, owner: o, geometry, content: draw.content, mask, asks: 0, faces: draw.faces,
         parts: [{ material, traced, group, start, count, side, discards: false }], triangles, shadowOnly, solid: !shadowOnly,
       });
     }
@@ -322,10 +320,9 @@ export class SceneMeshes {
     const projection = compiled?.shadowVertex;
     const issue = deformationIssue(o, first, projection);
     const placed = !!projection && placedVertex(o, projection);
-    if (placed && batched) hits.runs = true;
     const vertex = !same && !issue && projection ? projection : undefined;
     if (vertex && preview) {
-      (view.projections ??= []).push({ mesh: o, grouped: placed || parts.length > 1 });
+      (view.projections ??= []).push(o);
       draw.mask &= ~1;
     }
     const caster = !preview && vertex ? deformations.add(o, source, first, vertex, true, sections, owner, pose, false, parts) : undefined;
@@ -338,6 +335,8 @@ export class SceneMeshes {
         row.issues.push(problem("node", slot, needs ?? [issue ?? "shadow position data"]));
       }
     }
+    const asks = draw.asks & ~traits.groups | (placed || parts.length > 1 ? traits.groups : 0) | (placed && batched ? traits.runs : 0);
+    if (vertex) hits.ask(asks);
     if (caster) {
       const { geometry, instances } = caster, projected: Part[] = [];
       for (const part of parts) {
@@ -346,7 +345,7 @@ export class SceneMeshes {
         caster.register(hit);
         projected.push({ ...part, diagnostic: undefined, hit });
       }
-      this.visible.push({ o, record, owner, geometry, content: contentOf(geometry), mask: 1, parts: projected, sections, triangles,
+      this.visible.push({ o, record, owner, geometry, content: contentOf(geometry), mask: 1, asks, parts: projected, sections, triangles,
         deformed: caster, batched, shadowOnly: true, caster: true });
       draw.mask &= ~1;
     }
@@ -379,7 +378,7 @@ export class SceneMeshes {
   }
 
   /** What a draw will need of slots and shaders. `shadow`: the program that places its caster. */
-  private estimate(preview: Preview, { o, mask, parts, owner, batch }: Drawn, shadow: Part["vertex"], track: boolean) {
+  private estimate(preview: Preview, { o, mask, parts, owner }: Drawn, shadow: Part["vertex"], track: boolean) {
     const { copies, pose } = this.selection, { vertex } = parts[0], first = parts[0].traced as Surface;
     // Placed geometry shares a slot across all copies. Rigid instances
     // each need a transform in the secondary hit queue.
@@ -390,6 +389,5 @@ export class SceneMeshes {
         this.input.deformations.preview(preview.vertices, o, first, program, parts.map(part => part.hit), program !== vertex, owner, pose,
           track && program === vertex);
     }
-    if (mask) preview.groups ||= (parts.length > 1 || placed || !!batch) && !!parts[0].hit;
   }
 }

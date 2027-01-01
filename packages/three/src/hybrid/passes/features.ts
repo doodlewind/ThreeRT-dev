@@ -28,6 +28,16 @@ export function featureShaders(view: ViewProgram): EffectShader[] {
   return names.flatMap(name => view[name] ? kindOf(name).shaders(view) : []);
 }
 
+/** Whether a view that wants these can have shaders with those. */
+export function hasFeatures(shaders: Readonly<FeatureSwitches>, wanted: Readonly<FeatureSwitches>) {
+  return names.every(name => shaders[name] || !wanted[name]);
+}
+
+/** Those that are wanted and that the shaders have. */
+export function sharedFeatures(shaders: Readonly<FeatureSwitches>, wanted: Readonly<FeatureSwitches>): FeatureSwitches {
+  return Object.fromEntries(names.map(name => [name, shaders[name] && wanted[name]])) as unknown as FeatureSwitches;
+}
+
 /** The storage buffers that they add to the rays of the receivers. */
 export function featureTables(on: Readonly<FeatureSwitches>) {
   return names.reduce((sum, name) => sum + (on[name] ? kindOf(name).tables ?? 0 : 0), 0);

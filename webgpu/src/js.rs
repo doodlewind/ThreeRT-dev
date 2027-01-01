@@ -813,6 +813,7 @@ fn info(c: Ctx, _a: &[Value]) -> NativeResult {
         "maxComputeWorkgroupsPerDimension": l.max_compute_workgroups_per_dimension,
         "maxBlasGeometryCount": l.max_blas_geometry_count,
         "maxBlasPrimitiveCount": l.max_blas_primitive_count,
+        "maxBuffersAndAccelerationStructuresPerShaderStage": l.max_buffers_and_acceleration_structures_per_shader_stage,
     });
     let out = serde_json::json!({
         "features": g.js_features,

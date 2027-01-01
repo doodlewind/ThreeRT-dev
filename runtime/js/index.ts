@@ -144,6 +144,7 @@ export function installRuntime() {
     timers: timers.runTimers,
     frame(now: number) { timers.runFrame(now); },
     pendingFrames() { return timers.pendingFrames(); },
+    frameRun() { return timers.frameRun(); },
     windowEvent(name: string, ...data: number[]) {
       // (A page's document takes the place of the minimal one: runtime/dom/document.ts.)
       win.windowEvent(windowTarget, g.document, name, data);

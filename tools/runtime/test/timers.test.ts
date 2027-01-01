@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 
 import { join } from "node:path";
 import { build } from "esbuild";
+import { drawsAgain } from "../../../webgpu/entry/frames.ts";
 
 let requested = 0;
 (globalThis as any).__native = { sys: { now: () => 0, wakeAt() {}, requestFrame() { requested++; } } };
@@ -32,6 +33,53 @@ describe("animation frames", () => {
     timers.runFrame(32);
     assert.equal(runs, 2);
     assert.equal(timers.pendingFrames(), 0);
+  });
+});
+
+describe("a page with a loop of its own", () => {
+  (globalThis as any).__rt = timers;
+  const ask = (then: () => void) => { timers.requestAnimationFrame(then); };
+  it("draws again if it has asked for a frame, except for the first one and the last", () => {
+    let left = 5;
+    const heard: boolean[] = [], again = drawsAgain();
+    const loop = () => {
+      if (--left) ask(loop);
+      heard.push(again());
+    };
+    ask(loop);
+    for (let i = 0; i < 6; i++) timers.runFrame(i * 16);
+    assert.deepEqual(heard, [false, true, true, true, false]);
+  });
+  it("also if it asks after it has drawn", () => {
+    const heard: boolean[] = [], again = drawsAgain();
+    const loop = () => {
+      heard.push(again());
+      if (heard.length < 4) ask(loop);
+    };
+    ask(loop);
+    for (let i = 0; i < 5; i++) timers.runFrame(i * 16);
+    // (Nobody can know in the last one.)
+    assert.deepEqual(heard, [false, true, true, true]);
+  });
+  it("does not if each picture waits for something to happen", () => {
+    const heard: boolean[] = [], again = drawsAgain();
+    for (let i = 0; i < 4; i++) {
+      ask(() => heard.push(again()));
+      timers.runFrame(i * 16);
+    }
+    assert.deepEqual(heard, [false, false, false, false]);
+  });
+  it("has to draw in a row", () => {
+    const heard: boolean[] = [], again = drawsAgain();
+    let frame = 0;
+    const loop = () => {
+      if (++frame < 8) ask(loop);
+      // It shows something else in between.
+      if (frame < 3 || frame > 5) heard.push(again());
+    };
+    ask(loop);
+    for (let i = 0; i < 9; i++) timers.runFrame(i * 16);
+    assert.deepEqual(heard, [false, true, false, true, false]);
   });
 });
 

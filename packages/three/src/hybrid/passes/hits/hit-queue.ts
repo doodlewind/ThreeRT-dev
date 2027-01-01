@@ -3,6 +3,7 @@ import { frameBytes, headerBytes, maxBinHits, originValues, rayBytes, shadeWidth
 import type { Handle, RenderGraph, Resources } from "../../graph/graph.ts";
 import type { Kernel } from "../../graph/shader.ts";
 import type { HybridStats } from "../../settings/options.ts";
+import { rayBuffers } from "../../shared/limits.ts";
 import type { SortKernels } from "../../shared/program.ts";
 
 // Budget all six buffers for the worst case (every sample hits). A smaller
@@ -137,7 +138,7 @@ export class HitQueue {
   /** Why a view has no queue for these grids. */
   blocker(storage: number, slots: number, grids: readonly RayCells[], automatic = false) {
     const { limits } = this.device;
-    if (!(storage + queueTables <= limits.maxStorageBuffersPerShaderStage && limits.maxUniformBuffersPerShaderStage >= 2 &&
+    if (!(storage + queueTables <= rayBuffers(limits) && limits.maxUniformBuffersPerShaderStage >= 2 &&
         matrixBytes(slots) <= Math.min(limits.maxBufferSize, limits.maxStorageBufferBindingSize))) return "limits";
     for (const { width, height, samples } of grids) {
       const capacity = rayCapacity(limits, this.budget, slots, width, height, samples);

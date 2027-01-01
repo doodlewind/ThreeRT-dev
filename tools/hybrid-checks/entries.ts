@@ -147,6 +147,12 @@ fixture("compile-api", /compile API checks passed/, () => {
     assert.ok(Math.abs(at(320, 200, 1) - 199) < 25 && Math.abs(at(320, 200, 2) - 229) < 25, stage + " existing reflection");
     assert.ok(at(449, 226) > 50, stage + " alpha hole");
     assert.ok(stage === "pending" ? at(449, 179) > 50 : at(449, 179) < 5, stage + " shadow");
+    // What is solid has its shadow from the first frame on.
+    for (const [name, y] of [["solid", 350], ["trait", 50]] as const) {
+      const shot = picture(`compile-${name}-${stage}`);
+      const red = (x: number) => shot.data[(y * shot.width + x) * 4];
+      assert.ok(red(435) < 5 && red(390) > 50, `${stage} shadow of a ${name}`);
+    }
   }
 });
 fixture("slice-targets", /slice target checks passed/);
@@ -160,6 +166,13 @@ check("loop-compile", async () => {
   assert.deepEqual(states.map(s => [s.active, s.rasterReason]), states.map(() => [true, null]));
   assert.equal(states[0].pipelineSource, "compileAsync");
   assert.equal(states.at(-1).pipelineSource, "cache");
+});
+check("page-loop", async () => {
+  // It asks for each of its frames itself. None of them stops for the shader of what is new.
+  const script = await entry("page-loop", { quality: "medium", upscaler: "off", reflectionSamples: 1 },
+    { before: "__native.sys.backgroundCompile = 1;\n" });
+  const log = await run(["--script", script, "--frames", "100000", "--mode", "hybrid"], true);
+  assert.match(log, /page loop rays render 0, rays cache 0, rays cache 1, rays compileAsync 0$/m);
 });
 check("project", async () => {
   const app = await project();

@@ -2,6 +2,7 @@
 import * as T from "three/webgpu";
 import type { Handle, RenderGraph } from "../../graph/graph.ts";
 import { Shader } from "../../graph/shader.ts";
+import { rayBuffers } from "../../shared/limits.ts";
 import { emitterCapacity, type ViewParams } from "../../shared/view.ts";
 
 // A proposal is a way of choosing a direction, never a cached visibility
@@ -24,7 +25,7 @@ const maxEmitterBytes = 4 * (pickWords + tableLimit + historyWords * maxRegions)
 // The trace module is selected before the draw list is submitted. Reserve
 // only a spare binding. Never change the shader variant as lights come and go.
 export function supportsEmitterFeedback(limits: GPUSupportedLimits, used: number) {
-  return used < limits.maxStorageBuffersPerShaderStage &&
+  return used < rayBuffers(limits) &&
     maxEmitterBytes <= Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize) &&
     limits.maxComputeInvocationsPerWorkgroup >= 256 && limits.maxComputeWorkgroupSizeX >= 256;
 }

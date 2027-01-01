@@ -31,8 +31,10 @@ export interface HybridOptions {
    * lights out of the camera's view are left out. Default false. */
   nearLights?: boolean;
   /** Keep rendering during background compilation. Compatible surfaces
-   * can still be traced. Explicit compileAsync waits for the full view. */
-  backgroundCompile?: boolean;
+   * can still be traced. Explicit compileAsync waits for the full view.
+   * It takes effect where another draw follows: in the loop of `setAnimationLoop`, or for a page with a loop of its own if this
+   * is a function, which is asked once for each draw and says whether there will be another one. */
+  backgroundCompile?: boolean | (() => boolean);
   /** Trace the rays in one pass, then shade the hits that need it in another, sorted by material. On by default
    * with the radiance cache, and without it once a material has a program of its own. */
   materialBinning?: boolean;
@@ -283,7 +285,8 @@ export interface HybridStats {
   /** Copies of instanced meshes that the camera draws and no ray meets: there are more than `maxRayInstances`, and these
    * look smallest. */
   skippedCopies: number;
-  /** Meshes visible to the camera but temporarily withheld from secondary rays during background compilation. */
+  /** Meshes visible to the camera that wait for a shader in the making. Until then the solid ones are only in shadows and
+   * occlusion, and the others in no rays. */
   pendingMeshes: number;
   /** Surface programs still compiling while a compatible visibility pipeline runs. */
   pendingPrograms: number;

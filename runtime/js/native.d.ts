@@ -268,6 +268,8 @@ interface RuntimeEntry {
   frame(now: number): void;
   /** animation-frame callbacks waiting; 0 → a frame would draw nothing (hosts may skip it) */
   pendingFrames(): number;
+  /** So many frames in a row, with this one, were asked for during the one before. */
+  frameRun(): number;
   windowEvent(name: string, ...data: number[]): void;
   /** The page goes. Returns what a next one in its place starts from. */
   unload(): string;

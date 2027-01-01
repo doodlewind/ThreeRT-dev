@@ -1,5 +1,7 @@
 import type { TSLMaterial } from "../../../tsl.ts";
+import { spectral } from "./physical.ts";
 import { tellRefused } from "../../graph/shader.ts";
+import type { PathUse } from "../../shared/program.ts";
 
 type Kernel = Pick<
   TSLMaterial,
@@ -7,30 +9,144 @@ type Kernel = Pick<
 >;
 type Program = Kernel & { slot: number; decal: boolean };
 
-// A compiled switch can stay in use while a newly visible surface compiles.
-// Only keep immutable shader records here. Slot numbers alone are unsafe
-// because a streamed program can reuse a slot from an older switch.
-export class SurfaceDispatch {
-  readonly layout: string;
-  private readonly slots = new Map<number, Program>();
-  private readonly coverage: ReadonlySet<number>;
+/** What surfaces can ask of the shader that shades hits. All of a view share one, and most of them do without each of these,
+ * so a shader that has more than a view asks for draws the same picture. */
+export const traits = {
+  /** Rays have to look at a surface before they stop, and at others than soft particles. */
+  candidates: 1 << 0, solidCandidates: 1 << 1,
+  layers: 1 << 2, decals: 1 << 3, tintedShadows: 1 << 4,
+  /** The colours of a batch count as opacity too. */
+  fades: 1 << 5,
+  particles: 1 << 6, soft: 1 << 7,
+  /** Other tests than those of an alpha: blending of its own, patterns in space, and programs of cut-outs that are no layer. */
+  customBlending: 1 << 8, spatialCoverage: 1 << 9, solidCoverage: 1 << 10,
+  /** The tables of the texture coordinates and colours, of other attributes, and of uv1 to uv3 among them. */
+  corners: 1 << 11, attributes: 1 << 12, channels: 1 << 13,
+  /** An instance has a row for each of its sections, and its objects with one section can have a record each. */
+  groups: 1 << 14, runs: 1 << 15,
+};
 
-  constructor(layout: string, programs: SurfacePrograms, coverage: ReadonlySet<number>) {
-    this.layout = layout;
-    for (const fn of programs.programs) this.slots.set(fn.slot, fn);
-    this.coverage = new Set(coverage);
+/** What is asked of a shader, or what one has. */
+export class Needs {
+  traits = 0;
+  /** The extensions of the common material (physical.ts) and the maps that are in use (inputs.ts). */
+  physical = 0;
+  maps = 0;
+  /** So many storage buffers of materials. */
+  words = 0;
+
+  clear() { this.traits = this.physical = this.maps = this.words = 0; }
+
+  add({ traits, physical, maps, words }: Readonly<Needs>) {
+    this.traits |= traits;
+    this.physical |= physical;
+    this.maps |= maps;
+    this.words = Math.max(this.words, words);
   }
 
-  missing(programs: SurfacePrograms, coverage: ReadonlySet<number>) {
-    let missing: Set<number> | undefined;
-    for (const fn of programs.used) {
-      if (this.slots.get(fn.slot) !== fn || this.coverage.has(fn.slot) !== coverage.has(fn.slot)) {
-        (missing ??= new Set()).add(fn.slot);
-      }
-    }
-    return missing;
+  within(other: Readonly<Needs>) {
+    return !(this.traits & ~other.traits | this.physical & ~other.physical | this.maps & ~other.maps) && this.words <= other.words;
+  }
+
+  has(trait: number) { return !!(this.traits & trait); }
+
+  /** Without what gives the rays more passes, or other ones, and without buffers that only a few materials have. */
+  get common() {
+    const common = new Needs();
+    common.add(this);
+    common.traits &= ~traits.tintedShadows;
+    common.physical &= ~spectral;
+    common.words = 0;
+    return common;
+  }
+
+  get key() { return `${this.traits},${this.physical},${this.maps},${this.words}`; }
+}
+
+/** What a view asks for: also the programs of its surfaces, those that decide whether a ray stops, and those of its lights. */
+export interface Asked {
+  readonly needs: Readonly<Needs>;
+  readonly programs: Pick<SurfacePrograms, "used">;
+  readonly masks: ReadonlySet<number>;
+  readonly lights: ReadonlySet<number>;
+}
+
+/** What a view asks for and a shader does not have. */
+export class Lack {
+  /** The slots of programs. */
+  readonly slots = new Set<number>();
+  private readonly traits: number;
+  private readonly physical: number;
+  private readonly maps: number;
+  private readonly words: number;
+
+  constructor(asked: Readonly<Needs>, shader: Readonly<Needs>) {
+    this.traits = asked.traits & ~shader.traits;
+    this.physical = asked.physical & ~shader.physical;
+    this.maps = asked.maps & ~shader.maps;
+    this.words = asked.words > shader.words ? shader.words : Infinity;
+  }
+
+  /** How much it is, to tell which of two shaders is nearer. */
+  get size() {
+    let size = this.slots.size + Number(this.words < Infinity);
+    for (const bits of [this.traits, this.physical, this.maps]) for (let left = bits; left; left &= left - 1) size++;
+    return size;
+  }
+
+  /** Whether something with these traits needs some of it. */
+  has(traits: number) { return !!(this.traits & traits); }
+
+  /** Whether a surface does. */
+  of(slot: number, traits: number, { physical, maps, words, traits: own }: Readonly<Needs>) {
+    return this.slots.has(slot) || !!((traits | own) & this.traits | physical & this.physical | maps & this.maps) || words > this.words;
   }
 }
+
+// A compiled switch can stay in use while a newly visible surface compiles. Only keep immutable shader records here.
+// Slot numbers alone are unsafe because a streamed program can reuse a slot from an older switch.
+export class HitShader {
+  readonly needs = new Needs();
+  /** What has to be the same in the view: how deep its paths go, its textures, fog and volumes. */
+  readonly layout: string;
+  /** All the rest. */
+  readonly content: string;
+  /** What a ray needs to test the cut-outs and layers in its way, or nothing. */
+  coverage = "";
+  /** The same with the shading of what it hits. Shadows and occlusion alone have none. */
+  paths?: (use: PathUse, queued?: boolean, solid?: boolean) => string;
+  readonly programs: readonly Program[];
+  /** Those of them that decide whether a ray stops. */
+  readonly masks: ReadonlySet<number>;
+  private readonly slots: ReadonlyMap<number, Program>;
+  private readonly lights: ReadonlySet<number>;
+
+  constructor(layout: string, needs: Readonly<Needs>, { programs, key }: { programs: Iterable<Program>; key: string }, masks: ReadonlySet<number>, lights: ReadonlySet<number>) {
+    this.layout = layout;
+    this.needs.add(needs);
+    this.programs = [...programs];
+    this.slots = new Map(this.programs.map(fn => [fn.slot, fn]));
+    this.masks = new Set(masks);
+    this.lights = new Set(lights);
+    this.content = [this.needs.key, listed(masks), listed(lights), key].join("|");
+  }
+
+  get size() { return this.slots.size; }
+
+  /** What a view asks for and this does not have, or nothing. */
+  lack({ needs, programs, masks, lights }: Asked) {
+    const lack = new Lack(needs, this.needs), { slots } = lack;
+    for (const { slot, name, decal } of programs.used) {
+      const own = this.slots.get(slot);
+      if (own?.name !== name || (decal && !own.decal) || (masks.has(slot) && !this.masks.has(slot))) slots.add(slot);
+    }
+    for (const slot of lights) if (!this.lights.has(slot)) slots.add(slot);
+    return lack.size ? lack : undefined;
+  }
+}
+
+/** The slots in order, for a key. */
+export const listed = (slots: ReadonlySet<number>) => slots.size > 1 ? [...slots].sort((a, b) => a - b).join(",") : [...slots].join();
 
 // Share only shader text and binding requirements. A program must never
 // capture a material's closures, parameters, textures or attribute sources.
@@ -43,7 +159,8 @@ export class SurfacePrograms {
   private readonly occupied = new Set<number>();
   private next = 1;
   private changed = false;
-  private key = "";
+  /** Names all of them with their slots. */
+  key = "";
   /** Programs that do not compile, by their names, with the error. Materials do without them. */
   readonly refused: Map<string, string>;
 

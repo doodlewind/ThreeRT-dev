@@ -9,7 +9,7 @@ import { compileNodeMaterial } from "../src/tsl.ts";
 import { HitAttributes, inputShape, resolver, type Dependency } from "../src/hybrid/scene/attributes.ts";
 import { HitMedia } from "../src/hybrid/tables/materials/media.ts";
 import { ViewParams, volumeCapacity } from "../src/hybrid/shared/view.ts";
-import { SurfaceDispatch, SurfacePrograms } from "../src/hybrid/tables/materials/programs.ts";
+import { HitShader, Needs, SurfacePrograms } from "../src/hybrid/tables/materials/programs.ts";
 import { HitTextures } from "../src/hybrid/tables/textures/surface.ts";
 import { Rows } from "../src/hybrid/graph/rows.ts";
 import { MotionTable } from "../src/hybrid/tables/motion.ts";
@@ -110,37 +110,44 @@ test("storage and 3D texture layouts consider only programs reached by this pass
   assert.equal(reduced.storage, undefined);
 });
 
-test("in-flight visibility compares executable cases and coverage even when slots are recycled", () => {
-  const p = new SurfacePrograms();
+test("a shader in use compares executable cases and coverage even when slots are recycled", () => {
+  const p = new SurfacePrograms(), needs = new Needs();
   const shader = (name: string) => ({ name, code: "// " + name, helpers: "" });
   const a = shader("opaque"), b = shader("leaves"), c = shader("glass");
   p.begin();
   const first = p.use(a), second = p.use(b);
   p.finish();
-  const coverage = new Set([second]);
-  const ready = new SurfaceDispatch("layout", p, coverage);
-  coverage.clear();
-  assert.deepEqual(ready.missing(p, coverage), new Set([second]));
-  assert.deepEqual(ready.missing(p, new Set([first, second])), new Set([first]));
+  const masks = new Set([second]), lights = new Set<number>();
+  const ready = new HitShader("layout", needs, p, masks, lights);
+  const lacks = (...asked: number[]) => ready.lack({ needs, programs: p, masks: new Set(asked), lights })?.slots;
+  // It can test what is solid here, and not the other way round.
+  masks.clear();
+  assert.equal(lacks(), undefined);
+  assert.deepEqual(lacks(first, second), new Set([first]));
   p.begin();
   p.use(a);
   p.finish();
-  assert.equal(ready.missing(p, coverage), undefined);
+  assert.equal(lacks(), undefined);
   p.begin();
   p.use(a);
   const third = p.use(c);
   p.finish();
-  assert.deepEqual(ready.missing(p, coverage), new Set([third]));
+  assert.deepEqual(lacks(), new Set([third]));
   p.begin();
   p.use(a);
   const recycled = p.use(shader("another mask"));
   p.finish();
   assert.equal(recycled, second);
-  assert.deepEqual(ready.missing(p, new Set([recycled])), new Set([recycled]));
+  assert.deepEqual(lacks(recycled), new Set([recycled]));
   p.begin();
   p.use(a, true);
   p.finish();
-  assert.deepEqual(ready.missing(p, coverage), new Set([first]));
+  assert.deepEqual(lacks(), new Set([first]));
+  // The program of a light stands in a switch of its own.
+  p.begin();
+  p.use(a);
+  lights.add(first);
+  assert.deepEqual(lacks(), new Set([first]));
 });
 
 test("reordered draws, subsets, decals and streamed programs retain valid bounded slots",()=>{

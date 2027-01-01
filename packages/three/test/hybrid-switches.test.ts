@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import * as T from "three/webgpu";
-import { context } from "three/tsl";
-import { createHybridPass, type HybridOptions } from "../src/hybrid.ts";
+import { context, uv, vec3 } from "three/tsl";
+import { createHybridPass, type HybridOptions, type RasterReason } from "../src/hybrid.ts";
 import { ViewParams } from "../src/hybrid/shared/view.ts";
-import { type Context, flow } from "../src/three-compat.ts";
-import { rayScene } from "./run-passes.ts";
+import { type Context, flow, type RayScene } from "../src/three-compat.ts";
+import { rayScene, settled } from "./run-passes.ts";
 
 // A view that switches something while it runs has to arrive where a new view with these settings begins: the same shaders
 // and passes, and in every pass the same resources, last written by the same pass at the same time. On the way only what is
@@ -38,8 +38,9 @@ const height = 480;
 interface Resource { kind: string; written?: { by: string; frame: number } }
 
 /** A renderer without a GPU. It follows the `settings` as they change. */
-function host(options: HybridOptions, settings: Settings) {
-  const commands: string[] = [], params = ViewParams.create();
+function host(options: HybridOptions, settings: Settings, loop: (() => void) | null = null) {
+  /** `masks`: which rays meet the instances that a frame sets. */
+  const commands: string[] = [], params = ViewParams.create(), masks: number[] = [];
   let frame = 0, slot = 0, target: T.RenderTarget | null = null;
   const from = ({ kind, written }: Resource) =>
     `${kind} from ${written ? written.by + ["", ", last frame"][frame - written.frame] || "before" : "nobody"}`;
@@ -104,12 +105,14 @@ function host(options: HybridOptions, settings: Settings) {
       },
     },
     createTexture, createComputePipeline: ({ layout, compute }: any) => createPipeline(layout, compute),
+    createComputePipelineAsync: async ({ layout, compute }: any) => createPipeline(layout, compute),
     createRenderPipeline: ({ layout, fragment }: any) => createPipeline(layout, fragment), createCommandEncoder: () => encoder, createSampler: () => ({}), createShaderModule: (module: object) => module,
     createBuffer: ({ label = "buffer", size }: GPUBufferDescriptor) => ({ kind: size === ViewParams.size ? "view" : label, size, destroy() {} }),
     createBindGroupLayout: ({ entries }: any) => entries, createPipelineLayout: ({ bindGroupLayouts }: any) => bindGroupLayouts.flat(), createBindGroup: ({ entries }: any) => entries,
     createRayScene: () => ({
       ...rayScene(device), library: "fn clearcoat_ggx(", radianceLibrary: "",
-      begin() { slot = 0; }, add: () => slot++, update() {}, trace() {},
+      begin() { slot = masks.length = 0; }, update() {}, trace() {},
+      add(...instance: Parameters<RayScene["add"]>) { masks.push(instance[8] & 255); return slot++; },
       prepareReconstruction: (_: string, width: number, height: number) => ({ method: settings.provider, reason: null, input: [width, height] }),
       reconstruct(color: Resource & GPUTexture, ...inputs: (Resource | undefined)[]) {
         commands.push("reconstruct", ...[color, ...inputs].map(one => "  " + (one?.kind ? from(one) : typeof one)));
@@ -132,7 +135,7 @@ function host(options: HybridOptions, settings: Settings) {
     shadowMap: {}, autoClear: true, autoClearColor: true, autoClearDepth: true, coordinateSystem: T.WebGPUCoordinateSystem,
     getScissorTest: () => false, getRenderObjectFunction: () => null, setRenderObjectFunction: nothing, getMRT: () => null, setMRT: nothing, initTexture: nothing, initRenderTarget: nothing,
     getDrawingBufferSize: size, getSize: size, getPixelRatio: () => 1, getViewport: (v: T.Vector4) => v.set(0, 0, settings.width, height),
-    getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, getClearAlpha: () => 1, getClearColor: (c: T.Color) => c.set(0), hasFeature: () => false,
+    getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, getAnimationLoop: () => loop, getClearAlpha: () => 1, getClearColor: (c: T.Color) => c.set(0), hasFeature: () => false,
     getRenderTarget: () => target, setRenderTarget(next: typeof target) { target = next; },
     render() {
       commands.push("draw with " + Object.keys(flow(renderer.contextNode as Context)).sort());
@@ -141,13 +144,13 @@ function host(options: HybridOptions, settings: Settings) {
   };
   const pass = createHybridPass(renderer as unknown as T.WebGPURenderer, { denoiser: "dlss-rr", ...options });
   return {
-    params, commands,
-    draw({ scene, camera }: ReturnType<typeof world>) {
+    params, commands, masks, stats: pass.stats,
+    draw({ scene, camera }: Pick<ReturnType<typeof world>, "scene" | "camera">, raster: RasterReason | null = null) {
       renderer.info.frame = ++frame;
       commands.length = 0;
       pass.setViewScale(settings.share);
       pass.render(scene, camera);
-      assert.equal(pass.stats.rasterReason, null);
+      assert.equal(pass.stats.rasterReason, raster);
     },
     dispose: () => pass.dispose(),
   };
@@ -278,5 +281,113 @@ for (const [name, options] of Object.entries(profiles)) test("a view arrives whe
     assert.equal(values(view.params), values(fresh.params), steps);
     fresh.dispose();
   }
+  view.dispose();
+});
+
+/** A floor and a lamp, and what comes into the view later. */
+function stage(options: HybridOptions, loop: (() => void) | null = null) {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera(), shape = new T.PlaneGeometry(), lamp = new T.DirectionalLight();
+  lamp.castShadow = true;
+  camera.position.z = 3;
+  const place = { scene, camera }, view = host({ denoiser: "temporal", diffuseSamples: 1, reflectionSamples: 1, ...options }, { ...start, provider: "temporal" }, loop);
+  const add = (material: T.Material) => {
+    const mesh = new T.Mesh(shape, material);
+    mesh.castShadow = mesh.receiveShadow = true;
+    scene.add(mesh);
+    return mesh;
+  };
+  scene.add(lamp);
+  // Another texture would be another binding here, and the first map of the roughness another target of the camera. Both have
+  // to fit exactly.
+  const image = new T.DataTexture(new Uint8Array(4), 1, 1);
+  add(new T.MeshStandardNodeMaterial({ map: image, roughnessMap: image }));
+  /** Where the shaders of a frame come from, how many meshes and programs wait for others, and which rays meet the last mesh if it is set. */
+  const draw = () => {
+    view.draw(place);
+    const { pipelineSource, pendingMeshes, pendingPrograms } = view.stats;
+    return [pipelineSource, pendingMeshes, pendingPrograms, view.masks.at(-1)] as const;
+  };
+  /** Draws until other shaders are there. A few more requests could come right after the first one, so it waits for them. */
+  const change = async (most = 5) => {
+    for (let frames = 1; frames <= most; frames++) {
+      await settled();
+      const drawn = draw();
+      if (drawn[0] !== "cache") return { frames, drawn };
+    }
+    assert.fail("the shaders stay as they are");
+  };
+  return { view, place, image, add, draw, change };
+}
+const painted = () => new T.MeshStandardNodeMaterial({ colorNode: vec3(uv(), 0) });
+/** The rays of shadows and occlusion. */
+const solid = 1 | 2;
+
+test("the shaders that are there go on while those for something new are made", async () => {
+  let again = true;
+  const { view, image, add, draw, change } = stage({ backgroundCompile: () => again });
+  // Nothing is there for the first frame.
+  const [, , , every] = draw();
+  assert.equal(view.stats.pipelineSource, "render");
+  assert.equal(every! & solid, solid);
+  const cases: [string, T.Material, number, number?][] = [
+    ["a program", painted(), 1, solid],
+    ["an extension of the common material", new T.MeshPhysicalMaterial({ iridescence: 1 }), 0, solid],
+    ["a map", new T.MeshStandardMaterial({ emissiveMap: image }), 0, solid],
+    // A ray cannot tell yet where the holes are.
+    ["a cut-out", new T.MeshStandardNodeMaterial({ alphaTest: 0.5, opacityNode: uv().x }), 1, undefined],
+  ];
+  for (const [name, material, programs, mask] of cases) {
+    const mesh = add(material);
+    assert.deepEqual(draw(), ["cache", 1, programs, mask], name);
+    assert.deepEqual((await change()).drawn, ["compileAsync", 0, 0, every], name);
+    // It goes and comes back without another shader.
+    mesh.visible = false;
+    assert.deepEqual(draw().slice(0, 3), ["cache", 0, 0], name);
+    mesh.visible = true;
+    assert.deepEqual(draw(), ["cache", 0, 0, every], name);
+  }
+  // Nobody would see the picture after this one.
+  again = false;
+  const last = add(new T.MeshStandardNodeMaterial({ emissiveNode: vec3(uv().yx, 1) }));
+  assert.deepEqual(draw(), ["render", 0, 0, every]);
+  last.visible = false;
+  assert.deepEqual(draw().slice(0, 3), ["cache", 0, 0]);
+  view.dispose();
+});
+
+test("a new effect comes once its shaders are there", async () => {
+  const { view, add, draw, change } = stage({ backgroundCompile: () => true });
+  const glass = () => view.commands.some(line => line.includes("thin") || line.includes("glass"));
+  draw();
+  add(new T.MeshPhysicalNodeMaterial({ transparent: true, opacity: 0.3, roughness: 0 }));
+  assert.equal(draw()[0], "cache");
+  assert.equal(glass(), false);
+  assert.equal((await change()).drawn[0], "compileAsync");
+  assert.equal(glass(), true);
+  view.dispose();
+});
+
+test("the loop of Three.js shows its first frames without rays, and goes on with them from then on", async () => {
+  const { view, place, add, draw, change } = stage({ backgroundCompile: true }, () => {});
+  view.draw(place, "pipeline-compiling");
+  await settled();
+  assert.equal(draw()[0], "compileAsync");
+  add(painted());
+  assert.deepEqual(draw(), ["cache", 1, 1, solid]);
+  assert.deepEqual((await change()).drawn.slice(0, 3), ["compileAsync", 0, 0]);
+  view.dispose();
+});
+
+test("what has been gone for long leaves the shaders", async () => {
+  const { view, add, draw, change } = stage({ backgroundCompile: () => true });
+  const mesh = add(new T.MeshStandardMaterial({ alphaTest: 0.5 }));
+  assert.equal(draw()[0], "render");
+  mesh.visible = false;
+  const { frames, drawn } = await change(1300);
+  assert.ok(frames > 600, `after ${frames} frames`);
+  assert.deepEqual(drawn.slice(0, 3), ["compileAsync", 0, 0]);
+  mesh.visible = true;
+  // The recent shaders still have it.
+  assert.deepEqual(draw().slice(0, 3), ["cache", 0, 0]);
   view.dispose();
 });

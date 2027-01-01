@@ -4,6 +4,7 @@
 import { installDrawingPipeline } from "../js/admission.ts";
 import { StandardDrawingPipeline, Scene, type Object3D, type Camera } from "three/webgpu";
 import { type ReflectionDebugView, createExposureMeter, createMotionResolve, createWhiteBalance, HybridRenderer, type HybridRendererParameters, createHybridPass, drawLamps, renderRasterView } from "@threert/three/hybrid";
+import { drawsAgain } from "./frames.ts";
 import { lightingOptions } from "./lighting.ts";
 import { bindWindow, unbindWindow, sys } from "./platform.ts";
 import { CoverageTimeline } from "./timeline.ts";
@@ -81,7 +82,7 @@ export class WebGPURenderer extends HybridRenderer {
       this.raySampling = sys.raySampling;
       this.reflectionMode = sys.reflectionMode;
       this.pass = this.explicit ? super.ensurePass() : createHybridPass(this, {
-        ...lightingOptions(), backgroundCompile: !!sys.backgroundCompile, reservedGpuMs: this.settings.reservedGpuMs,
+        ...lightingOptions(), backgroundCompile: !!sys.backgroundCompile && drawsAgain(), reservedGpuMs: this.settings.reservedGpuMs,
       });
       this.pass.setIndirectDiffuseVisible(this.indirectDiffuseVisible);
       this.pass.setIndirectSpecularVisible(this.indirectSpecularVisible);
