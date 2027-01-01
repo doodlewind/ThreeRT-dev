@@ -3,7 +3,7 @@
 // one vec4 per unique vertex OR per source instance, never per TLAS copy.
 import * as T from "three/webgpu";
 import type { HybridAttribute } from "../../types.ts";
-import { TriangleTable, type TriangleBlock } from "./triangles.ts";
+import { TriangleTable, type DrawRange, type TriangleBlock } from "./triangles.ts";
 
 type Attribute = NonNullable<HybridAttribute["source"]>;
 const raw = (a: Attribute) => a instanceof T.InterleavedBufferAttribute ? a.data : a;
@@ -211,26 +211,27 @@ export class HitAttributes extends TriangleTable<Slot> {
     return plan;
   }
 
-  add(g: T.BufferGeometry, declared: readonly HybridAttribute[] | undefined, uvMask: number) {
+  /** `drawn`: which triangles need their vertices, or all of them. */
+  add(g: T.BufferGeometry, declared: readonly HybridAttribute[] | undefined, uvMask: number, drawn?: DrawRange) {
     // Only additional UV channels with a usable source get a column.
     let mask = uvMask & 0b1110;
     for (let i=1; mask && i<=3; i++) {
       if ((mask & (1<<i)) && inputShape(g,1,"uv"+i) !== 2) mask &= ~(1<<i);
     }
-    if (declared?.length || mask) return this.block(g, declared ?? noColumns, mask);
+    if (declared?.length || mask) return this.block(g, declared ?? noColumns, mask, drawn);
   }
 
-  private block(g: T.BufferGeometry, declared: readonly HybridAttribute[], uvMask: number) {
+  private block(g: T.BufferGeometry, declared: readonly HybridAttribute[], uvMask: number, drawn?: DrawRange) {
     const {key, columns, channels, places} = this.plan(declared,uvMask);
     this.usedLayouts.add(key);
     let cache = this.layouts.get(key);
     if (!cache) this.layouts.set(key, cache = new WeakMap());
     const known = cache.get(g);
-    if (known?.frame === this.frame) return known;
+    if (this.has(known, drawn)) return known!;
     const index = g.index;
     let changed = !known || known.index !== index || known.indexVersion !== index?.version ||
       index?.usage === T.DynamicDrawUsage;
-    let length = 1 + columns.length;
+    let rest = 1 + columns.length;
     let indexed = false;
     const p = places.includes(true) ? g.getAttribute("position") : undefined;
     if (!changed && known && p) {
@@ -242,15 +243,15 @@ export class HitAttributes extends TriangleTable<Slot> {
       const input = col.source ?? g.getAttribute(col.name);
       const stride = divisor(input,col.instanced);
       indexed ||= !stride;
-      length += input.count;
+      rest += input.count;
       if (!changed && known) {
         const source = raw(input);
         changed = input !== known.inputs[i] || stride !== known.divisors[i] ||
           source.version !== known.versions[i] || source.usage === T.DynamicDrawUsage;
       }
     }
-    if (index && indexed) length += Math.floor(index.count/3);
-    const b = this.claim(cache,g,length);
+    // Only the list of the vertices is by triangles.
+    const b = this.claim(cache, g, index && indexed ? Math.floor(index.count/3) : 0, 1, drawn, rest);
     if (changed || b !== known) {
       b.dirty = true;
       b.inputs = columns.map(a => a.source ?? g.getAttribute(a.name));
@@ -274,7 +275,7 @@ export class HitAttributes extends TriangleTable<Slot> {
     if (b.index && b.divisors.some(d=>!d)) {
       data[at+3] = cursor;
       const ix = b.index.array;
-      for (let j=0; j+2<ix.length; j+=3) {
+      for (let j=3*b.first; j<3*b.end; j+=3) {
         const o = at+4*cursor++;
         data[o] = ix[j]; data[o+1] = ix[j+1]; data[o+2] = ix[j+2];
       }

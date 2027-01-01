@@ -227,12 +227,12 @@ const Layout = struct("Layout", {
   /** From which to which triangle. */
   first: u32,
   faces: u32,
-  /** The first normal of the draw. */
+  /** The normals of the first one. */
   start: u32,
   /** Zero without normals, two when the program changes them. */
   authored: u32,
   vertices: u32,
-  /** The table of corners for each attribute, one higher so that zero is none. */
+  /** Where the first one has its corners, for each combination of attributes. One higher, so that zero is none. */
   slots: array(vec4u,2),
   /** A bit for each attribute that the program changes. */
   morphed: u32,
@@ -299,7 +299,9 @@ fn tangent(at: u32, b: vec3f, c: vec3f) {
   corners[at+1u].z = axis.x | (axis.y << 8u) | (densityCode(q) << 16u) | select(0u,0x40000000u,det<0.0) | (last.z & 0x80000000u);
 }` : ""}
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
-  let k = id.x + info.first;
+  // The records begin with those of the first triangle.
+  let row = id.x;
+  let k = row + info.first;
   if (k >= info.faces) { return; }
   var start = 3u*k;
   var offset = 0u;
@@ -313,7 +315,7 @@ fn tangent(at: u32, b: vec3f, c: vec3f) {
   let b = vertex(ids.y) - a;
   let c = vertex(ids.z) - a;
   let face = packed(cross(b,c));
-  let off = info.start + k;
+  let off = info.start + row;
   if (info.authored == 0u) { normals[off] = vec4u(face); }
   else if (info.authored == 2u) {
     normals[off] = vec4u(surfaceNormal(ids.x),surfaceNormal(ids.y),surfaceNormal(ids.z),face);
@@ -321,23 +323,23 @@ fn tangent(at: u32, b: vec3f, c: vec3f) {
   ${colors ? `let color = colorRecord(ids);
   for (var i=2u; i<8u; i++) {
     if ((info.morphed & (1u<<i)) != 0u) {
-      corners[info.slots[i/4u][i%4u]-1u+k*(countOneBits(i)+(i&1u))] = color;
+      corners[info.slots[i/4u][i%4u]-1u+row*(countOneBits(i)+(i&1u))] = color;
     }
   }` : ""}
   ${uv ? `
   let base = info.slots[0];
-  if (base.y != 0u) { tangent(base.y-1u+2u*k, b, c); }
-  if (base.w != 0u) { tangent(base.w+3u*k, b, c); }` : ""}
+  if (base.y != 0u) { tangent(base.y-1u+2u*row, b, c); }
+  if (base.w != 0u) { tangent(base.w+3u*row, b, c); }` : ""}
   ${wire ? `let edges = info.slots[1];
-  if (edges.x != 0u) { updateEdges(edges.x-1u+k,b,c); }
+  if (edges.x != 0u) { updateEdges(edges.x-1u+row,b,c); }
   if (edges.y != 0u) {
-    ${uv ? "tangent(edges.y-1u+3u*k,b,c);" : ""}
-    updateEdges(edges.y+1u+3u*k,b,c);
+    ${uv ? "tangent(edges.y-1u+3u*row,b,c);" : ""}
+    updateEdges(edges.y+1u+3u*row,b,c);
   }
-  if (edges.z != 0u) { updateEdges(edges.z+2u*k,b,c); }
+  if (edges.z != 0u) { updateEdges(edges.z+2u*row,b,c); }
   if (edges.w != 0u) {
-    ${uv ? "tangent(edges.w+4u*k,b,c);" : ""}
-    updateEdges(edges.w+2u+4u*k,b,c);
+    ${uv ? "tangent(edges.w+4u*row,b,c);" : ""}
+    updateEdges(edges.w+2u+4u*row,b,c);
   }` : ""}
 }
 `);
@@ -1069,13 +1071,18 @@ export class DeformationPass {
       }
       const authored = d.ownNormals ? 2 : !g.hasAttribute("normal") ? 0 : d.resultWidth > 3 ? 2 : 1;
       const { faces: layout } = this;
-      const [first, end] = d.reads?.corners ?? [0, n];
-      layout.first = first/3;
-      layout.faces = end/3;
-      layout.start = d.normal.offset;
+      const { normal } = d, [from, to] = d.reads?.corners ?? [0, n];
+      // Who shares these vertices shares the geometry, and what is drawn of it.
+      const first = d.instances ? 0 : Math.max(from/3, normal.low), end = d.instances ? to/3 : Math.min(to/3, normal.high);
+      layout.first = first;
+      layout.faces = end;
+      layout.start = normal.offset + first - normal.first;
       layout.authored = authored;
       layout.vertices = d.capacity;
-      for (let i=0;i<8;i++) layout.slots[i] = (d.corners[i]?.offset ?? -1)+1;
+      for (let i=0;i<8;i++) {
+        const a = d.corners[i];
+        layout.slots[i] = a ? a.offset + (first-a.first)*a.stride + 1 : 0;
+      }
       layout.morphed = colors;
       layout.facesPerCopy = facesPerCopy;
       layout.verticesPerCopy = d.count;
@@ -1104,7 +1111,7 @@ export class DeformationPass {
         d.faceGroup = { kernel, buffers, group: kernel.group(device,buffers) };
       }
       d.facesDirty = true;
-      due.push({ d, kernel, faces: (end-first)/3 });
+      due.push({ d, kernel, faces: end-first });
     }
     if (due.length) graph.addComputePass("ThreeRT deformed faces").allowPassCulling(false).setRenderFunc(({ compute }) => {
       for (const { d, kernel, faces } of due) {

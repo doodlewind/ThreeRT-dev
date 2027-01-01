@@ -8,6 +8,13 @@ export type TriangleBlock = {
   geometry: BufferGeometry;
   offset: number;
   length: number;
+  /** From which up to which triangle it has records, and how many the geometry has. */
+  first: number;
+  end: number;
+  total: number;
+  /** What the last frame drew of them. */
+  low: number;
+  high: number;
   frame: number;
   dirty: boolean;
   /** Where the buffer has its records, once they are there. A block that has moved is copied by the GPU. */
@@ -17,6 +24,12 @@ export type TriangleBlock = {
   /** Its records came once, from the drive to the GPU. They stay for as long as the geometry lives. */
   held?: boolean;
 };
+
+/** What is drawn of a geometry: a part of its index, or of its vertices without one. */
+export type DrawRange = Readonly<BufferGeometry["drawRange"]>;
+const from = (total: number, drawn?: DrawRange) => drawn ? Math.min(total, Math.max(0, Math.floor(drawn.start / 3))) : 0;
+const upTo = (total: number, drawn?: DrawRange) =>
+  drawn ? Math.max(from(total, drawn), Math.min(total, Math.ceil((drawn.start + drawn.count) / 3))) : total;
 
 const isLive = (g: BufferGeometry) => isStreamed(g) && g.live;
 
@@ -54,20 +67,52 @@ export abstract class TriangleTable<T extends TriangleBlock> {
     this.active = this.used = 0;
   }
 
-  protected claim(cache: WeakMap<BufferGeometry, T>, geometry: BufferGeometry, length: number) {
+  /** Whether this frame has the block already, with the records of what is drawn. */
+  protected has(block: T | undefined, drawn?: DrawRange) {
+    if (block?.frame !== this.frame) return false;
+    const low = from(block.total, drawn), high = upTo(block.total, drawn);
+    if (low < block.first || high > block.end) return false;
+    block.low = Math.min(block.low, low);
+    block.high = Math.max(block.high, high);
+    return true;
+  }
+
+  /** The block of a geometry with `total` triangles, with `stride` records for each and `rest` that belong to none. Rays only
+   * meet what is drawn, and levels of detail often share one long index: a block has the triangles of `drawn`, and few more. */
+  protected claim(cache: WeakMap<BufferGeometry, T>, geometry: BufferGeometry, total: number, stride = 1, drawn?: DrawRange, rest = 0) {
     let block = cache.get(geometry);
-    if (block?.frame === this.frame) return block;
-    if (!block || (block.frame !== this.frame - 1 && !block.held) || block.length !== length) {
+    if (this.has(block, drawn)) return block!;
+    const held = isStreamed(geometry), now = block?.frame === this.frame;
+    // The records of a streamed geometry come in one piece.
+    let low = held ? 0 : from(total, drawn), high = held ? total : upTo(total, drawn);
+    if (block && now) {
+      // Someone else draws another part. From the next frame on one block has both.
+      low = Math.min(low, block.low);
+      high = Math.max(high, block.high);
+    }
+    const alive = !!block && (now || block.frame === this.frame - 1 || !!block.held) && block.total === total &&
+      block.length === (block.end - block.first) * stride + rest;
+    if (!block || !alive || low < block.first || high > block.end || 2 * (block.high - block.low) < block.end - block.first) {
+      let first = low, end = high;
+      if (block && alive && !now && low < block.end && high > block.first) {
+        // A range that has grown or moved on will do so again. With room ahead that does not take new records in every frame.
+        const room = (high - low) >> 1;
+        if (low < block.first) first = Math.max(0, low - room);
+        if (high > block.end) end = Math.min(total, high + room);
+      }
+      const length = (end - first) * stride + rest;
       // The geometry has another one from now on.
       if (block) block.held = false;
-      block = { geometry, length, offset: this.end, dirty: true, held: isStreamed(geometry) } as T;
+      block = { geometry, length, first, end, total, offset: this.end, dirty: true, held } as T;
       cache.set(geometry, block);
       this.fresh.push(block);
       this.end += length;
     }
+    block.low = low;
+    block.high = high;
     block.frame = this.frame;
     this.used++;
-    this.active += length;
+    this.active += block.length;
     return block;
   }
 

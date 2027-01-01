@@ -3,7 +3,7 @@ import { strict as assert } from "node:assert";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { verifyRefit, type Frame as RefitFrame } from "../refit-checks.ts";
-import { check, compare, entry, equivalent, file, fixture, out, picture, readings, run, sample, say, sequence } from "./harness.ts";
+import { check, compare, edges, entry, equivalent, file, fixture, out, picture, readings, run, sample, say, sequence } from "./harness.ts";
 
 fixture("render-alignment", /render alignment checks passed/, () => {
   // Sample the three reflected panels well inside their edges. They use
@@ -117,6 +117,13 @@ check("vertex-refit", async () => {
   compare("vertex-update-first", "vertex-update-moving");
   for (const name of ["none", "none-all"]) equivalent("vertex-update-" + name, "vertex-update-" + name.replace("none", "kept"));
   compare("vertex-update-none", "vertex-update-none-all");
+});
+fixture("draw-ranges", /draw range checks passed/, () => {
+  const steps = ["fine","middle","moved","cut","less","more","coarse","again"].map(name => "draw-ranges-"+name);
+  for (const [i,name] of steps.entries()) {
+    equivalent(name,name+"-apart",0.01,2,edges);
+    if (i) compare(steps[i-1],name);
+  }
 });
 check("refit", async () => {
   // Same camera, rays and poses, including off-screen actors, restarts,

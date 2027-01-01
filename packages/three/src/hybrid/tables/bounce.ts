@@ -41,6 +41,7 @@ import { attributeBuffer, failureMessage } from "../../three-compat.ts";
 import { LightingSelection, RegisteredLights } from "./materials/node-lights.ts";
 import { HitTextures, HitCorners } from "./textures/surface.ts";
 import { Rows } from "../graph/rows.ts";
+import type { DrawRange } from "../scene/triangles.ts";
 
 type Surface = THREE.MeshPhysicalNodeMaterial;
 type Program = {
@@ -766,8 +767,9 @@ export class BounceMaterials {
 
   // Geometry records may move during compaction. Only write their final
   // addresses into the instance rows after the complete view is known.
+  // Without `drawn` there are records for all of the geometry.
   reserve(material: THREE.Material, geometry: THREE.BufferGeometry, object: THREE.Mesh, section?: SelectedSection,
-      particles?: ParticleBatch, copies=1, colorMorph=false, source=geometry): HitRecord {
+      particles?: ParticleBatch, copies=1, colorMorph=false, source=geometry, drawn?: DrawRange): HitRecord {
     const mat = material as Surface;
     const decal = section?.decal, layer = section?.layer;
     const info = this.material(mat, geometry, object, particles, section?.program);
@@ -805,7 +807,7 @@ export class BounceMaterials {
     // The input attributes and indices are shared even when the pose is not.
     // UV tangents, edge metrics and morphed colors are rewritten by compute
     // and need their own hit records.
-    const extra = record.extra = this.attributes.add(source, fn?.attributes, uvMask);
+    const extra = record.extra = this.attributes.add(source, fn?.attributes, uvMask, drawn);
     const corners = copies===1 && !uv && !mat.wireframe && !colorMorph && geometry.index === source.index ? source : geometry;
     if (uvMask && extra) this.channels = true;
     if (decal && fn) this.functions.use(fn,true);
@@ -816,8 +818,8 @@ export class BounceMaterials {
       if (!layer) this.solidCoverage = true;
     }
     const tint = material.vertexColors || values[hitAt.unlit] < 0 || values[hitAt.unlit] > 1;
-    if (!this.visibilityOnly || clipped || mat.wireframe) record.normal = this.normals.add(geometry,copies);
-    if (uv || tint || mat.wireframe) record.attr = this.corners.add(corners, uv, tint, tangentChannel, !!mat.wireframe,copies,colorMorph && material.vertexColors);
+    if (!this.visibilityOnly || clipped || mat.wireframe) record.normal = this.normals.add(geometry,copies,drawn);
+    if (uv || tint || mat.wireframe) record.attr = this.corners.add(corners, uv, tint, tangentChannel, !!mat.wireframe,copies,colorMorph && material.vertexColors,drawn);
     return record;
   }
 
@@ -908,8 +910,8 @@ export class BounceMaterials {
     row.set(values);
     if (shadowReceiver) row[hitAt.flags] |= hitFlags.receivesShadow;
     if (copies) row[hitAt.attributes] = placeOf(copies.offset, true);
-    if (extra) { row[hitAt.attributes] = placeOf(1 + extra.offset); row[hitAt.firstTriangle] = firstTriangle; }
-    row[hitAt.normals] = placeOf(normal ? normal.offset + firstTriangle + copyOffset : 0);
+    if (extra) { row[hitAt.attributes] = placeOf(1 + extra.offset); row[hitAt.firstTriangle] = firstTriangle - extra.first; }
+    row[hitAt.normals] = placeOf(normal ? normal.offset + firstTriangle - normal.first + copyOffset : 0);
     if (decal) {
       // Projected hits have neither a motion identity nor glass optics.
       row[decalAt.order] = decal.order;
@@ -920,7 +922,7 @@ export class BounceMaterials {
     else if (layer) row[layerAt.blend] = blendModes[layer] + side;
     if (attr) {
       // The mark and the sign tag all three layouts without losing the zero offset.
-      const offset = attr.offset + (firstTriangle+copyOffset) * attr.stride;
+      const offset = attr.offset + (firstTriangle-attr.first+copyOffset) * attr.stride;
       row[hitAt.corners] = placeOf(offset, !attr.textured);
       if (attr.colored) row[hitAt.material] = -1 - row[hitAt.material];
     }

@@ -21,23 +21,25 @@ export const hitRecords = (device: GPUDevice) => (device as GPUDevice & { hitRec
 type Attribute = THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
 const plain = THREE.BufferAttribute.prototype, shared = THREE.InterleavedBufferAttribute.prototype;
 
-/** The float array, stride and offset Three's own getX..getW read, for float attributes only. */
-export function floats(a: Attribute): [Float32Array, number, number] | undefined {
+/** The float array, stride and offset Three's own getX..getW read, for float attributes only. `first`: the vertex to begin
+ * with. */
+export function floats(a: Attribute, first = 0): [Float32Array, number, number] | undefined {
   if (a.normalized) return;
   if (a instanceof THREE.InterleavedBufferAttribute) {
     const array = a.data.array;
     if (!(array instanceof Float32Array) || a.getX !== shared.getX || a.getY !== shared.getY ||
         a.getZ !== shared.getZ || a.getW !== shared.getW) return;
-    return [array, a.data.stride, a.offset];
+    return [array, a.data.stride, a.offset + first * a.data.stride];
   }
   if (!(a.array instanceof Float32Array) || a.getX !== plain.getX || a.getY !== plain.getY ||
       a.getZ !== plain.getZ || a.getW !== plain.getW) return;
-  return [a.array, a.itemSize, 0];
+  return [a.array, a.itemSize, first * a.itemSize];
 }
 
-/** The index array the encoders read (null without one), unless it is of another type. */
-export function indices(g: THREE.BufferGeometry): Index | undefined {
+/** The part of the index array the encoders read (null without one), unless it is of another type. */
+export function indices(g: THREE.BufferGeometry, from: number, to: number): Index | undefined {
   const index = g.index?.array;
   if (!index) return null;
-  return index instanceof Uint16Array || index instanceof Uint32Array ? index : undefined;
+  if (!(index instanceof Uint16Array || index instanceof Uint32Array)) return;
+  return from || to < index.length ? index.subarray(from, to) : index;
 }

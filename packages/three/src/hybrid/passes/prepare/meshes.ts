@@ -8,6 +8,7 @@ import { contentOf } from "../../scene/geometry-content.ts";
 import { type OpaquePlan, OpaquePlans } from "../../scene/opaque-plan.ts";
 import { setOutlinesApart } from "../../scene/outlines.ts";
 import { facesOf, type PositionGroup, PositionGroups, sectionPacket, type Surface, transmits } from "../../scene/sections.ts";
+import type { DrawRange } from "../../scene/triangles.ts";
 import { problem } from "../../tables/diagnostics.ts";
 import type { Placing } from "../../tables/rays/placing.ts";
 import type { CameraDraws } from "../../view/camera-draws.ts";
@@ -138,7 +139,8 @@ export class SceneMeshes {
     if (!shadowOnly) camera.receivers.set(o, shown);
     const part = draw.parts[0];
     if (!draw.mask && !motion) return;
-    part.hit = draw.mask && bounce ? view.hits.reserve(material, geometry, o, part, undefined, undefined, false, geometry) : undefined;
+    part.hit = draw.mask && bounce ? view.hits.reserve(material, geometry, o, part, undefined, undefined, false, geometry,
+      geometry.drawRange) : undefined;
     part.history = undefined;
     if (!shadowOnly) {
       if (materialGuides && !camera.albedoSurfaces.has(shown) && supportsAlbedo(shown, o)) camera.albedoSurfaces.add(shown);
@@ -206,8 +208,10 @@ export class SceneMeshes {
     const track = !shadowOnly && !!motion && opaque && !!parts[0].vertex && (!batched || apart);
     const ranges = batched && !preview ? batched.ranges() : parts;
     if (!ranges.length) return;
-    const source =
-      preview || batch ? o.geometry : this.placing.geometry.align(owner, animated ? o.geometry : this.placing.geometry.get(o), ranges);
+    const plain = preview || batch || animated ? o.geometry : this.placing.geometry.get(o);
+    const source = preview || batch ? plain : this.placing.geometry.align(owner, plain, ranges);
+    // An aligned geometry has nothing but what is drawn. The objects of a batch find their records by the whole shapes.
+    const range = source === plain && !batched ? o.geometry.drawRange : undefined;
     const mixedGlass = glass && (opaque || layers || tinted);
     const previous = this.sections.get(owner);
     // Each object of a batch has the section of its shape.
@@ -234,7 +238,7 @@ export class SceneMeshes {
     // A shadow projection replaces positionNode in local space. It must
     // neither move the camera mesh nor be intersected by AO and mirrors.
     const projects = parts.some(({ traced }) => (traced as Surface).castShadowPositionNode);
-    const shadowVertex = mask & 1 && projects ? this.project(view, draw, source) : undefined;
+    const shadowVertex = mask & 1 && projects ? this.project(view, draw, source, range) : undefined;
     ({ mask } = draw);
     if (layers && mask) hits.layers = true;
     if (fades && mask) hits.fades = true;
@@ -243,8 +247,9 @@ export class SceneMeshes {
       hits.candidates = true;
     if (participates && opaque && (layers || masked || glass || decals)) hits.solidCandidates = true;
     if (participates && (bounce || masked || layers)) {
+      const instances = deformed?.instances, copies = batched ? undefined : instances?.count;
       for (const part of parts) {
-        part.hit = hits.reserve(part.traced, geometry, o, part, batch, batched ? undefined : deformed?.instances?.count, colorMorph, source);
+        part.hit = hits.reserve(part.traced, geometry, o, part, batch, copies, colorMorph, source, instances ? undefined : range);
         if (batch && batch.plan.program.surface && !part.hit.info.fn) {
           stats.skippedMeshes++;
           if (part.diagnostic) inspector?.reject(part.diagnostic, "effect-input");
@@ -308,7 +313,7 @@ export class SceneMeshes {
 
   /** A caster of its own for shadows that fall from other places than the mesh is at. The rays of shadows then no longer meet
    * the mesh itself. */
-  private project(view: View, draw: Drawn, source: THREE.BufferGeometry) {
+  private project(view: View, draw: Drawn, source: THREE.BufferGeometry, range?: DrawRange) {
     const { hits, preview } = view, { o, record, owner, parts, sections, triangles, batched } = draw;
     const { copies, pose, colorMorph } = this.selection, { deformations } = this.input;
     const first = parts[0].traced as Surface, slot = "castShadowPositionNode";
@@ -334,9 +339,10 @@ export class SceneMeshes {
       }
     }
     if (caster) {
-      const { geometry } = caster, projected: Part[] = [];
+      const { geometry, instances } = caster, projected: Part[] = [];
       for (const part of parts) {
-        const hit = hits.reserve(part.traced, geometry, o, part, undefined, batched ? undefined : caster.instances?.count, colorMorph, source);
+        const hit = hits.reserve(part.traced, geometry, o, part, undefined, batched ? undefined : instances?.count, colorMorph, source,
+          instances ? undefined : range);
         caster.register(hit);
         projected.push({ ...part, diagnostic: undefined, hit });
       }

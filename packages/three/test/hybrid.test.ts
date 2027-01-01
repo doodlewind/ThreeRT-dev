@@ -6,6 +6,7 @@ import { RayGeometry } from "../src/hybrid/tables/rays/geometry.ts";
 import { contentOf } from "../src/hybrid/scene/geometry-content.ts";
 import { CHANGED, InstanceTracker } from "../src/hybrid/scene/instances.ts";
 import { HitNormals } from "../src/hybrid/tables/normals.ts";
+import { HitAttributes } from "../src/hybrid/scene/attributes.ts";
 import { reflectionWGSL } from "../src/hybrid/passes/reflections/reflections.ts";
 import { historyAttachment } from "../src/hybrid/passes/upscale/reconstruction.ts";
 import { rayBudget, samplingWGSL, tally } from "../src/hybrid/shared/sampling.ts";
@@ -812,6 +813,120 @@ test("hit corner layouts keep UV and tint flags independent and reuse static row
   corners.begin();
   corners.add(g,false,true);
   assert.equal(corners.upload(device),32);
+});
+
+/** Hit tables on a device that keeps what is written. */
+function hitTables() {
+  const tables = { normals: new HitNormals(), corners: new HitCorners(), attributes: new HitAttributes() };
+  const made = Object.values(tables).map(table => ({ table, words: new Uint32Array(1 << 14) }));
+  for (const { table, words } of made) table.buffer = { size: words.byteLength, words, destroy() {} } as unknown as GPUBuffer;
+  const device = { queue: {
+    writeBuffer({ words }: GPUBuffer & { words: Uint32Array }, offset: number, src: Uint32Array, start: number, count: number) {
+      words.set(src.subarray(start, start + count), offset / 4);
+    },
+  } } as unknown as GPUDevice;
+  return {
+    ...tables,
+    /** Gives the bytes that a frame has written into each table. */
+    frame(add: () => void) {
+      for (const { table } of made) table.begin();
+      add();
+      return made.map(({ table, words }) => { table.layout(words.byteLength); return table.upload(device); });
+    },
+    read(table: HitNormals | HitCorners | HitAttributes, at: number, count: number) {
+      return [...made.find(m => m.table === table)!.words.slice(at * 4, (at + count) * 4)];
+    },
+  };
+}
+
+test("hit tables have the triangles that are drawn, wherever these are in the geometry", () => {
+  const long = new THREE.PlaneGeometry(4, 5, 8, 10), corners = long.index!.count, total = corners / 3;
+  const place = long.getAttribute("position"), n = place.count;
+  for (let i = 0; i < n; i++) place.setZ(i, Math.sin(i * 7) / 3);
+  long.computeVertexNormals();
+  long.setAttribute("color", new THREE.Float32BufferAttribute(Float32Array.from({ length: 3 * n }, (_, i) => i / (3 * n)), 3));
+  long.setAttribute("uv1", new THREE.Float32BufferAttribute(Float32Array.from({ length: 2 * n }, (_, i) => i), 2));
+  for (const geometry of [long, long.toNonIndexed()]) {
+    const { normals, corners, attributes, frame, read } = hitTables(), whole = hitTables();
+    whole.frame(() => {
+      whole.normals.add(geometry);
+      whole.corners.add(geometry, true, true, 0, true);
+      whole.attributes.add(geometry, undefined, 2);
+    });
+    const vertices = 2 + geometry.getAttribute("uv1").count, indexed = Number(!!geometry.index);
+    /** Draws some triangles, and compares their records with those of the whole geometry. */
+    const draw = (start: number, count: number, records = count) => {
+      geometry.setDrawRange(3 * start, 3 * count);
+      let slots!: [NonNullable<ReturnType<HitNormals["add"]>>, NonNullable<ReturnType<HitCorners["add"]>>, NonNullable<ReturnType<HitAttributes["add"]>>];
+      const bytes = frame(() => {
+        const { drawRange } = geometry;
+        slots = [normals.add(geometry, 1, drawRange), corners.add(geometry, true, true, 0, true, 1, false, drawRange)!, attributes.add(geometry, undefined, 2, drawRange)!];
+        assert.equal(normals.add(geometry, 1, drawRange), slots[0]);
+      });
+      const [a, b, c] = slots;
+      assert.deepEqual(read(normals, a.offset + start - a.first, count), whole.read(whole.normals, start, count));
+      assert.deepEqual(read(corners, b.offset + 4 * (start - b.first), 4 * count), whole.read(whole.corners, 4 * start, 4 * count));
+      assert.deepEqual([a.length, b.length, c.length], [records, 4 * records, vertices + indexed * records]);
+      if (indexed) assert.deepEqual(read(attributes, c.offset + 2 + start - c.first, count), whole.read(whole.attributes, 2 + start, count));
+      else assert.equal(c.first, 0);
+      return bytes.map(n => n / 16);
+    };
+    assert.deepEqual(draw(20, 10), [10, 40, vertices + indexed * 10]);
+    assert.deepEqual(draw(20, 10), [0, 0, 0]);
+    // Another level of detail, and a part of it.
+    assert.deepEqual(draw(100, 30), [30, 120, indexed && vertices + 30]);
+    assert.deepEqual(draw(105, 20, 30), [0, 0, 0]);
+    // One that goes on beyond the end.
+    geometry.setDrawRange(3 * (total - 4), Infinity);
+    frame(() => assert.deepEqual([normals.add(geometry, 1, geometry.drawRange)].map(b => [b.first, b.end]), [[total - 4, total]]));
+  }
+});
+
+test("a drawn range that grows or shrinks takes new records now and then only", () => {
+  const { normals, frame } = hitTables(), geometry = new THREE.PlaneGeometry(1, 1, 16, 16), total = geometry.index!.count / 3;
+  let records = 0, writes = 0, slot!: ReturnType<HitNormals["add"]>;
+  const draw = (start: number, count: number) => {
+    geometry.setDrawRange(3 * start, 3 * count);
+    const [bytes] = frame(() => { slot = normals.add(geometry, 1, geometry.drawRange); });
+    records += bytes / 16;
+    writes += Number(bytes > 0);
+    assert.ok(slot.first <= start && slot.end >= start + count);
+    assert.equal(normals.bytes, 16 * (slot.offset + slot.length));
+  };
+  for (let count = 1; count <= total; count++) draw(0, count);
+  assert.ok(writes < 20 && records < 4 * total, `${writes} writes of ${records} records`);
+  // One that moves on.
+  writes = records = 0;
+  for (let start = 0; start < 400; start++) draw(start, 100);
+  assert.ok(writes < 12 && records < 1600 && slot.length <= 150, `${writes} writes of ${records} records`);
+  // What is no longer drawn goes, but not for a single frame.
+  draw(0, total);
+  draw(0, 10);
+  assert.equal(slot.length, total);
+  draw(0, total);
+  assert.equal(slot.length, total);
+  draw(0, 10);
+  draw(0, 10);
+  assert.equal(slot.length, 10);
+});
+
+test("two draws of different parts of a geometry have one block from the next frame on", () => {
+  const { normals, frame, read } = hitTables(), geometry = new THREE.TorusGeometry(1, 0.3, 8, 12), whole = hitTables();
+  whole.frame(() => whole.normals.add(geometry));
+  const parts = [{ start: 6, count: 30 }, { start: 90, count: 60 }];
+  const gather = () => {
+    let slots: ReturnType<HitNormals["add"]>[] = [];
+    const [bytes] = frame(() => { slots = parts.map(part => normals.add(geometry, 1, part)); });
+    slots.forEach((slot, i) => {
+      const { start, count } = parts[i];
+      assert.deepEqual(read(normals, slot.offset + start / 3 - slot.first, count / 3), whole.read(whole.normals, start / 3, count / 3));
+    });
+    return { slots, records: bytes / 16 };
+  };
+  assert.equal(gather().records, 10 + 48);
+  const { slots, records } = gather();
+  assert.deepEqual([slots[0] === slots[1], slots[0].first, slots[0].end, records], [true, 2, 50, 0]);
+  assert.equal(gather().records, 0);
 });
 
 test("triangle records survive traversal changes, binding pressure and skipped frames", t => {

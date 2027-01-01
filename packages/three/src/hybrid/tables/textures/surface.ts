@@ -1,4 +1,4 @@
-import { TriangleTable, type TriangleBlock } from "../../scene/triangles.ts";
+import { TriangleTable, type DrawRange, type TriangleBlock } from "../../scene/triangles.ts";
 import * as THREE from "three/webgpu";
 import type { Resources } from "../../graph/graph.ts";
 import { FieldTextures } from "../materials/fields.ts";
@@ -31,22 +31,24 @@ function densityCode(u: number, v: number) {
 // the tangent in object space (octahedral, 8 bits each), the density of UV0 (14 bits), bit 30 for mirrored UV islands and
 // bit 31 for a mesh with tangents of its own. The last word is free. The deformation of a posed mesh (deform.ts) and native
 // code (webgpu/src/ray/pack.rs) write the same word, apart from the last bit.
-function encodeUV(g: THREE.BufferGeometry, uv: UV, base: UV | undefined, data: Uint32Array, at: number, step: number,
-    records?: HitRecords) {
+// Each of the encoders writes the corners `from` up to `to`.
+function encodeUV(g: THREE.BufferGeometry, from: number, to: number, uv: UV, base: UV | undefined, data: Uint32Array, at: number,
+    step: number, records?: HitRecords) {
   const p = g.getAttribute("position");
   const index = g.index?.array;
-  const count = index?.length ?? p.count, own = g.hasAttribute("tangent") ? 1 << 31 : 0;
+  const own = g.hasAttribute("tangent") ? 1 << 31 : 0;
   if (records) {
-    const position = floats(p), map = floats(uv), first = base ? floats(base) : null, ids = indices(g);
+    const start = index ? 0 : from;
+    const position = floats(p, start), map = floats(uv, start), first = base ? floats(base, start) : null, ids = indices(g, from, to);
     if (position && map && first !== undefined && ids !== undefined &&
-        records.uv(...position, ...map, first?.[0] ?? null, first?.[1] ?? 0, first?.[2] ?? 0, ids, count, data, at, step)) {
-      if (own) for (let i = 0; i < count; i += 3, at += step) data[at + 6] |= own;
+        records.uv(...position, ...map, first?.[0] ?? null, first?.[1] ?? 0, first?.[2] ?? 0, ids, to - from, data, at, step)) {
+      if (own) for (let i = from; i < to; i += 3, at += step) data[at + 6] |= own;
       return;
     }
   }
   const numbers = new Float32Array(data.buffer, data.byteOffset, data.length);
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
-  for (let i = 0; i < count; i += 3, at += step) {
+  for (let i = from; i < to; i += 3, at += step) {
     const x = index ? index[i] : i, y = index ? index[i+1] : i+1, z = index ? index[i+2] : i+2;
     const u = uv.getX(x), v = uv.getY(x);
     const dy = uv.getY(y) - v, dz = uv.getY(z) - v;
@@ -85,16 +87,16 @@ function encodeUV(g: THREE.BufferGeometry, uv: UV, base: UV | undefined, data: U
 // drawn by multiple materials, including ones that only need one attribute.
 // A triangle has 16 bytes of colour, 32 of UV+tangent, or both in that order. Both attributes
 // are interpolated in object space with the ray query's barycentric weights.
-function encodeColors(g: THREE.BufferGeometry, color: UV, data: Uint32Array, at: number, step: number, records?: HitRecords) {
+function encodeColors(g: THREE.BufferGeometry, from: number, to: number, color: UV, data: Uint32Array, at: number, step: number,
+    records?: HitRecords) {
   const index = g.index?.array;
-  const count = index?.length ?? g.getAttribute("position").count;
   if (records) {
-    const rgb = floats(color), ids = indices(g);
-    if (rgb && ids !== undefined && records.colors(...rgb, color.itemSize, ids, count, data, at, step)) return;
+    const rgb = floats(color, index ? 0 : from), ids = indices(g, from, to);
+    if (rgb && ids !== undefined && records.colors(...rgb, color.itemSize, ids, to - from, data, at, step)) return;
   }
   const scales = new Float32Array(data.buffer, data.byteOffset, data.length);
   const values = new Float32Array(9);
-  for (let i = 0; i < count; i += 3, at += step) {
+  for (let i = from; i < to; i += 3, at += step) {
     let scale = 1;
     for (let j = 0; j < 3; j++) {
       const v = index ? index[i+j] : i+j;
@@ -157,14 +159,13 @@ function openEdges(g:THREE.BufferGeometry) {
 // A wire draw needs two local edges to measure the projected distance of
 // a ray hit to all three edges. Normalize before packing to half precision.
 // The extra 16 bytes are allocated only for wire geometries.
-function encodeEdges(g: THREE.BufferGeometry, data: Uint32Array, at: number, step: number) {
+function encodeEdges(g: THREE.BufferGeometry, from: number, to: number, data: Uint32Array, at: number, step: number) {
   const p = g.getAttribute("position"), index = g.index?.array;
-  const count = index?.length ?? p.count;
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
   const scales = new Float32Array(data.buffer,data.byteOffset,data.length);
   const pack = THREE.DataUtils.toHalfFloat;
   const boundary = openEdges(g);
-  for (let i=0; i+2<count; i+=3, at+=step) {
+  for (let i=from; i+2<to; i+=3, at+=step) {
     a.fromBufferAttribute(p,index ? index[i] : i);
     b.fromBufferAttribute(p,index ? index[i+1] : i+1).sub(a);
     c.fromBufferAttribute(p,index ? index[i+2] : i+2).sub(a);
@@ -189,7 +190,9 @@ export class HitCorners extends TriangleTable<CornerSlot> {
   protected readonly part = "corners";
   private readonly slots = Array.from({ length: 8 * 4 }, () => new WeakMap<THREE.BufferGeometry, CornerSlot>());
 
-  add(g: THREE.BufferGeometry, texture: boolean, tint: boolean, tangentChannel = 0, wire = false, copies = 1, morphed = false) {
+  /** `drawn`: what needs records, or all of it. */
+  add(g: THREE.BufferGeometry, texture: boolean, tint: boolean, tangentChannel = 0, wire = false, copies = 1, morphed = false,
+      drawn?: DrawRange) {
     // Its records have both.
     if (isStreamed(g)) texture = tint = true;
     const p = g.getAttribute("position"), index = g.index;
@@ -208,9 +211,9 @@ export class HitCorners extends TriangleTable<CornerSlot> {
     if (!uv && !colored && !wire) return;
     const slots = this.slots[Number(!!uv) + 2*Number(colored) + 4*Number(wire) + (uv !== base ? 8*tangentChannel : 0)];
     const known = slots.get(g);
-    if (known?.frame === this.frame) return known;
+    if (this.has(known, drawn)) return known!;
     const stride = 2*Number(!!uv) + Number(colored) + Number(wire);
-    const b = this.claim(slots, g, (index?.count ?? p.count) / 3 * stride * copies);
+    const b = this.claim(slots, g, (index?.count ?? p.count) / 3, stride * copies, drawn);
     const u = uv && raw(uv), st0 = base && raw(base), c = color && raw(color), position = raw(p);
     if (b.base !== base || b.baseVersion !== st0?.version || st0?.usage === THREE.DynamicDrawUsage ||
         b.uv !== uv || b.color !== color || b.morphed !== morphed || b.p !== p || b.index !== index ||
@@ -228,10 +231,10 @@ export class HitCorners extends TriangleTable<CornerSlot> {
   }
 
   protected encode(b: CornerSlot, data: Uint32Array, at: number, records?: HitRecords) {
-    const step = b.stride * 4;
-    if (b.wire) encodeEdges(b.geometry,data,at+step-4,step);
-    if (b.color) encodeColors(b.geometry, b.color, data, at, step, records);
-    if (b.uv) encodeUV(b.geometry, b.uv, b.base, data, at + Number(b.colored) * 4, step, records);
+    const step = b.stride * 4, from = 3 * b.first, to = 3 * b.end;
+    if (b.wire) encodeEdges(b.geometry,from,to,data,at+step-4,step);
+    if (b.color) encodeColors(b.geometry, from, to, b.color, data, at, step, records);
+    if (b.uv) encodeUV(b.geometry, from, to, b.uv, b.base, data, at + Number(b.colored) * 4, step, records);
     // UV and tint are static prototype data. The face dispatch rewrites
     // the tangent and wire metrics independently for each deformed copy.
     const words = b.length*4/b.copies;

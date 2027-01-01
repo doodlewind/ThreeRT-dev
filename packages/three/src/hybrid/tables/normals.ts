@@ -1,4 +1,4 @@
-import { TriangleTable, type TriangleBlock } from "../scene/triangles.ts";
+import { TriangleTable, type DrawRange, type TriangleBlock } from "../scene/triangles.ts";
 import * as THREE from "three/webgpu";
 import { floats, indices, type HitRecords } from "./records.ts";
 
@@ -10,18 +10,19 @@ function pack(v: THREE.Vector3) {
   return Math.round(511 * (n.x + 1)) | Math.round(511 * (n.y + 1)) << 10 | Math.round(511 * (n.z + 1)) << 20;
 }
 
-function write(geometry: THREE.BufferGeometry, table: Uint32Array, offset: number, records?: HitRecords) {
+/** The records of the corners `from` up to `to`. */
+function write(geometry: THREE.BufferGeometry, from: number, to: number, table: Uint32Array, offset: number, records?: HitRecords) {
   const p = geometry.getAttribute("position");
   const n = geometry.getAttribute("normal");
   const index = geometry.index?.array;
-  const count = geometry.index?.count ?? p.count;
   if (records) {
-    const position = floats(p), normal = n ? floats(n) : null, ids = indices(geometry);
+    const first = index ? 0 : from;
+    const position = floats(p, first), normal = n ? floats(n, first) : null, ids = indices(geometry, from, to);
     if (position && normal !== undefined && ids !== undefined &&
-        records.normals(...position, normal?.[0] ?? null, normal?.[1] ?? 0, normal?.[2] ?? 0, ids, count, table, offset)) return;
+        records.normals(...position, normal?.[0] ?? null, normal?.[1] ?? 0, normal?.[2] ?? 0, ids, to - from, table, offset)) return;
   }
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
-  for (let i = 0; i < count; i += 3) {
+  for (let i = from; i < to; i += 3) {
     const x = index ? index[i] : i;
     const y = index ? index[i + 1] : i + 1;
     const z = index ? index[i + 2] : i + 2;
@@ -55,15 +56,16 @@ export class HitNormals extends TriangleTable<Slot> {
     return slot;
   }
 
-  add(g: THREE.BufferGeometry, copies = 1) {
+  /** `drawn`: what needs normals, or all of it. */
+  add(g: THREE.BufferGeometry, copies = 1, drawn?: DrawRange) {
     const known = this.slots.get(g);
-    if (known?.frame === this.frame) return known;
+    if (this.has(known, drawn)) return known!;
     const p = g.getAttribute("position");
     const position = p instanceof THREE.InterleavedBufferAttribute ? p.data : p;
     const n = g.getAttribute("normal");
     const normal = n instanceof THREE.InterleavedBufferAttribute ? n.data : n;
     const i = g.index;
-    const b = this.claim(this.slots, g, (i?.count ?? p.count) / 3 * copies);
+    const b = this.claim(this.slots, g, (i?.count ?? p.count) / 3, copies, drawn);
     if (copies>1) {
       // The instance face dispatch writes transformed normals for each copy.
       b.deviceOnly = true;
@@ -81,6 +83,6 @@ export class HitNormals extends TriangleTable<Slot> {
   }
 
   protected encode(b: Slot, data: Uint32Array, at: number, records?: HitRecords) {
-    write(b.geometry, data, at, records);
+    write(b.geometry, 3 * b.first, 3 * b.end, data, at, records);
   }
 }
