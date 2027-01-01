@@ -190,14 +190,15 @@ renderer.drawingPipeline = store.pipeline;
 
 const mesh = new THREE.Mesh(store.geometry(record, read, proxy), material); // read(offset, bytes): a range of the file
 store.add(mesh);
-await store.ready(mesh.geometry); // its coarsest step is there: the rest comes while it is on the screen
+await store.ready(mesh.geometry); // the initial steps are on the GPU
 scene.add(mesh);
 
 store.update(camera, height, dt); // once a frame, before the scene is drawn; height in pixels that are drawn
 ```
 
 - **The file** holds a mesh as steps from coarse to fine, and any number of them from the start is the whole mesh. Refining reads and uploads only the steps that are new, and giving up detail reads nothing: the store forgets the end of the mesh.
-- **Memory** never grows. Where the pool cannot hold the detail that a view asks for, what is beside the picture gets coarser first (`beside`, up to 6 times), and only then every target by one factor (`stats.pressure`): the picture is a little softer, and nothing is missing.
+- **Minimum detail.** A vehicle shared by many instances may need several steps before its body and wheels have a usable silhouette. Use `store.geometry(record, read, proxy, { minimumSteps: 3 })` for a record with at least three steps. The first read bundles those steps, `store.ready` waits for them as a unit, and memory pressure can drop only later steps. The default is one. Larger prefixes cost bandwidth and memory even off camera. Count each distinct geometry once and leave room for the other meshes and refinement.
+- **Memory.** The pool has a fixed size. When the requested detail would exceed it, the store reduces detail outside the view first (`beside`, up to 6 times), then adjusts targets across the scene (`stats.pressure`). If the minimums alone take most of the pool, keep fewer regions open at once. A resident store requests every step regardless of the minimum.
 - **After a leap** the store reads and unpacks first what the picture lacks most, and lets go of what was on its way for the old place. Whoever gives a distance of their own with `nearest` multiplies it by `store.away(center, radius)`, so that it counts for less beside the picture too.
 - **Leaves, grass, wires** and other crowds of small things have no surface to simplify. With `aggregate` the builder thins them out and enlarges those that stay, so that a tree keeps its density. Nobody sees that each leaf is a few pixels off: `store.geometry(record, read, proxy, { errorScale: 0.4 })` has the errors of a crown count for less, and draws about a third of the triangles.
 - **Materials** are told apart by the two vertex colours `surf` and `paint`. A line between two materials stays where it is until it is thinner than the error, and no material spreads.
@@ -273,6 +274,8 @@ await preparePreview(base, preview, { limit, transfer: { concurrency: 3, retries
 
 A resident store installs the whole selected set, including hidden meshes. Size the pool for it, leaving room for render targets and transient allocations. A failed transfer, insufficient space, or a rejected frame keeps the scene closed. Dispose of the failed visit, and offer retry, a different scene, a panorama or the native player. Cancel the previous visit before changing scenes. `mountPreview` manages a replaceable canvas and worker.
 
+When a poster or panorama covers the page during loading, set `revealOnReady: true` on `mountPreview`. Start with a hidden canvas and size it from a visible container or the viewport. The host hides the canvas during preparation, reveals it before delivering the ready message, and hides it again on failure or stop. This avoids an empty first frame when a second canvas covers a transferred one. The default leaves visibility under the application's control.
+
 Run `preparePreviewSurface` on an initialized renderer before starting its animation loop. Pass a draw function that respects the current render target, including any post-processing. The helper discovers material variants offscreen, advances the renderer frame to invalidate cached passes, and restores the original target. Add `check: { draw, accept }` alongside `signal` to draw a second, complete frame and check a 128 × 72 sRGB RGBA sample. Choose a check appropriate for the entry camera. For example, exclude a distant background and verify that the foreground contains recognizable detail. The helper reads back only this one sample. Always draw the final view on the presentation surface and wait for the GPU before revealing it.
 
 Apply `confine([left, top, right, bottom], x, z, warningDistance)` after movement and collision. Use the returned coordinates and show a warning or an app link on `near` and `blocked`. This boundary controls navigation. Excluding the rest of the world from the published files controls transfer size.
@@ -347,6 +350,46 @@ encoding for a fixed virtual-geometry cut. It reduces repeated values before com
 the selected triangles and decoded attributes unchanged. Ship a matching reader from
 `@threert/three/virtual/slice` with those assets. Existing encodings remain readable and prediction is
 off by default.
+
+### Reusing public files across launches
+
+An app can dedicate its private `ThreeRT.content` store to a bounded startup cache. Open it once and
+pass only immutable public resources. Use a new generation whenever the same name can refer to
+different bytes. Choose short ASCII identifiers made of letters, digits and `_./:-`. Do not include
+passwords, signed links or user data. The caller supplies a validated source and the expected number
+of bytes in the representation being stored. A compressed file can stay compressed.
+
+```ts
+import { openBlockCache } from "@threert/three/content";
+
+const cache = await openBlockCache(ThreeRT.content, "gallery/7", 128 * 1024 * 1024);
+const read = () => fetchCheckedTile(tile);
+const data = await (cache ? cache.load(tile.id, tile.bytes, read) : read());
+// End capture once the scene can be used. Further loads go straight to the source.
+await cache?.close();
+// On an explicit request to free space, call await cache?.clear().
+```
+
+Storage is optional. Unavailable storage, a foreign index or a host with no content support leaves
+the ordinary reader in charge. The store verifies each block on read. A missing or damaged file
+uses the source again. Network failures still reach the caller. Checkpoints retain completed work
+across an interrupted load. `cache.bytes` counts the admitted payloads, `cache.reused` counts local reads.
+Each key consumes its full size against the budget even when the store deduplicates identical blocks.
+After the budget fills, new files pass through. A cache cannot guarantee offline availability.
+
+Use one writer per application. Choose either this cache or the content library below for a given
+store. An application managing installed packs should use the library.
+
+For a startup sequence with many small reads, pass a fourth argument such as
+`{ pageBytes: 2 * 1024 * 1024 }`. The writer combines payloads in arrival order up to that
+size or the host's block limit. Larger payloads stay separate. `close()` saves the last partial
+page. Only completed checkpoints survive an interrupted capture. Omitting the option keeps one
+write per resource.
+
+Choose a page size based on which resources the application reads together. A hit reads and verifies
+the whole page, then gives the caller an independent slice. Up to 16 recently used pages can share
+16 MiB of memory during capture. A damaged page refetches its members as requested. Existing
+single-resource entries remain usable. Earlier SDKs skip a cache with grouped entries.
 
 ### Optional content groups
 

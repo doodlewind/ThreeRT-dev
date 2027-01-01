@@ -177,6 +177,76 @@ test("where not even the coarsest meshes fit, the store asks for those and for n
   assert.equal(store.stats.pressure, pressure);
 });
 
+test("a streaming mesh installs its minimum prefix atomically and still refines up close", async () => {
+  const built = sheet(150), { renderer } = device(), record = built.record;
+  const minimumSteps = record.steps.length - 1, last = record.steps[minimumSteps - 1];
+  assert.ok(minimumSteps > 1 && last.offset + last.bytes > 2 ** 19, "the prefix spans multiple regular reads");
+  const store = new VirtualStore(renderer, { memoryMiB: 64, uploadMiB: 0.25, inFlightMiB: 0.25, budgetMs: 1e9 });
+  const requests: [number, number][] = [];
+  const g = store.geometry(record, (at, n) => {
+    requests.push([at, n]);
+    return built.bytes.subarray(at, at + n);
+  }, proxy(), { minimumSteps });
+  let distance = Infinity;
+  store.add(new THREE.Mesh(g), () => distance);
+  const ready = store.ready(g);
+  for (let i = 0; i < 160; i++) {
+    store.update(camera, 1000, 1 / 60);
+    if (g.resident) assert.equal(g.resident.steps, minimumSteps);
+    else assert.equal(store.atTarget(g), false);
+  }
+  assert.equal(g.resident?.steps, minimumSteps);
+  await ready;
+  assert.deepEqual(requests, [[0, last.offset + last.bytes]]);
+  same(store, g, built);
+  assert.ok(store.atTarget(g));
+  distance = 0.05;
+  for (let i = 0; i < 100; i++) store.update(camera, 1000, 1 / 60);
+  assert.equal(g.resident?.steps, record.steps.length);
+  assert.equal(requests[1][0], last.offset + last.bytes);
+  same(store, g, built);
+});
+
+test("pressure can reclaim refinements while keeping a shared mesh usable", () => {
+  const built = sheet(120), { renderer } = device(), { record } = built, last = record.steps.at(-1)!;
+  const minimumSteps = 3, read = (at: number, n: number) => built.bytes.subarray(at, at + n);
+  const bytes = Math.max(last.vertices * VERTEX_BYTES / 0.74, last.clusters * 768 / 0.26);
+  const store = new VirtualStore(renderer, { memoryMiB: bytes * 1.24 / 2 ** 20, uploadMiB: 64, budgetMs: 1e9 });
+  let nearby = true;
+  const g = store.geometry(record, read, proxy(), { minimumSteps });
+  store.add(new THREE.Mesh(g), () => nearby ? 0.05 : Infinity);
+  for (let i = 0; i < 40; i++) store.update(camera, 1000, 1 / 60);
+  assert.equal(g.resident?.steps, record.steps.length);
+  nearby = false;
+  for (let i = 0; i < 4; i++) store.add(new THREE.Mesh(store.geometry(record, read, proxy())), () => 0.05);
+  for (let i = 0; i < 120; i++) {
+    store.update(camera, 1000, 1 / 60);
+    assert.ok(g.resident && g.resident.steps >= minimumSteps);
+  }
+  assert.equal(g.resident?.steps, minimumSteps);
+  same(store, g, built);
+});
+
+test("minimum steps are bounded and release their share of the pool when forgotten", () => {
+  const built = sheet(100), { renderer } = device(), record = built.record, minimumSteps = record.steps.length;
+  const end = record.steps[minimumSteps - 1], bytes = Math.max(end.vertices * VERTEX_BYTES / 0.74, end.clusters * 768 / 0.26);
+  const store = new VirtualStore(renderer, { memoryMiB: bytes * 1.1 / 2 ** 20, uploadMiB: 64, budgetMs: 1e9 });
+  const add = (n: number) => store.geometry(record, (at, size) => built.bytes.subarray(at, at + size), proxy(), { minimumSteps: n });
+  for (const n of [0, -1, 1.1, NaN, Infinity, minimumSteps + 1]) assert.throws(() => add(n), /minimum steps/);
+  const first = add(minimumSteps);
+  assert.throws(() => add(minimumSteps), /GPU budget/);
+  store.add(new THREE.Mesh(first), () => 1e6);
+  for (let i = 0; i < 80; i++) store.update(camera, 1000, 1 / 60);
+  assert.equal(first.resident?.steps, minimumSteps);
+  assert.equal(store.stats.pressure, 1, "a required prefix cannot be made smaller by increasing pressure");
+  store.forget(first);
+  const next = add(minimumSteps);
+  store.add(new THREE.Mesh(next), () => 1e6);
+  for (let i = 0; i < 80; i++) store.update(camera, 1000, 1 / 60);
+  assert.equal(next.resident?.steps, minimumSteps);
+  same(store, next, built);
+});
+
 test("resident delivery admits one complete mesh at a time, never a coarser prefix", async () => {
   const { renderer, count } = device(), built = sheet(72);
   assert.ok(built.record.steps.length > 1);
