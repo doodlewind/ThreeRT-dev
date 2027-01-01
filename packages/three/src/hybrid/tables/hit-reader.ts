@@ -1,7 +1,7 @@
 import type * as THREE from "three/webgpu";
 import type { BounceMaterials } from "./bounce.ts";
 import { ObjectVertices } from "../scene/instance-vertices.ts";
-import { hitAt, hitFlags } from "./materials/layout.ts";
+import { hitAt } from "./materials/layout.ts";
 import type { InstanceReader, Placed, TracedPart } from "./rays/reader.ts";
 
 /** Writes what a hit on each instance looks like: a row, or one for each material of its mesh. */
@@ -28,7 +28,7 @@ export class HitReader implements InstanceReader {
     this.numbers = crowd?.copies;
     const surface = this.surface = parts.length === 1
       ? this.hits.surface(first.hit, first.start / 3, first.decal, first.side, first.layer) : undefined;
-    if (clustered) surface![hitAt.flags] |= hitFlags.clusters;
+    if (clustered) surface![hitAt.firstTriangle] = -1;
     this.same = !!surface && own && record.sameSurface(surface) && !(this.ids && history?.recolored);
     return true;
   }

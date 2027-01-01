@@ -1,4 +1,4 @@
-import { groupIn, hasFlags, hitFlags, hitIn, HitVectors } from "./layout.ts";
+import { groupIn, hitIn, HitVectors } from "./layout.ts";
 
 /** Whether instances have a record for each section or copy, and whether one also has sections with records of their own
  * (`HitRecords.addRuns`). */
@@ -41,7 +41,7 @@ ${groups ? "@group(0) var<storage,read> groupMaterials: array<MaterialRow>;" : "
 struct ResolvedHit { row: MaterialRow, group: u32, triangle: u32, copyOffset: u32, instance: u32 }
 ${clusters ? `// The geometry that a ray meets is a cluster here, and never a group.
 fn resolveHit(slot: u32, part: u32, primitive: u32) -> ResolvedHit {
-  if (${hasFlags("materials[slot]", hitFlags.clusters)}) {
+  if (${hitIn("materials[slot]").firstTriangle} < 0.0) {
     let row = materials[slot];
     return ResolvedHit(row, 0u, clusterTriangle(part, primitive), 0u, u32(${row.copy}));
   }

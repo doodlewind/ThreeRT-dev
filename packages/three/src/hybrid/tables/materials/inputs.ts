@@ -184,7 +184,7 @@ fn readSurface(hit: ResolvedHit, b: vec2f, p: vec3f, d: vec3f, depth: u32) -> Sh
   i.bary = b;
   i.inst = hit.instance;
   i.object = select(placeOf(${row.attributes}), 0u, isMarked(${row.attributes}));
-  i.tri = ${clusters ? `select(u32(${row.firstTriangle}) + primitive, primitive, clustered(primitive))` : `u32(${row.firstTriangle}) + primitive`};
+  i.tri = u32(${row.firstTriangle}) + primitive;
   ${particles ? /* wgsl */ `
   if (isMarked(${particle.stride})) {
     let copy = hit.triangle / u32(${particle.triangles});
