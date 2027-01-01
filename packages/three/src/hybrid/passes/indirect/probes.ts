@@ -320,7 +320,7 @@ fn probeGloss(p: vec2i, probes: ProbeSet, at: Probe, lobe: vec4f, irradiance: ve
   let frame = basis(n);
   let nv = clamp(dot(n, view), 1e-4, 1.0);
   let seed = probeNoise(vec3u(vec2u(p), params.frame % 8u));
-  let white = onScreen(1.0);
+  let white = onScreen(10.0);
   var sum = vec4f(0);
   ${unrolled("i", 4, `
     let u = probeSequence(i, 4u, seed);
