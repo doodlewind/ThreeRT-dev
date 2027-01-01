@@ -259,6 +259,10 @@ The vertices are computed again, and their acceleration structure is updated, af
 
 A hit cannot read the buffers by the number of a vertex. Where the `normalNode` does, or where the `positionNode` sets it, the normal is computed for each vertex and the hits interpolate it, also for a clearcoat. Other slots of the material that read such data by the vertex keep to the material's fields. Atomics, videos, copies of the screen and nodes that render something before the draw, such as reflectors, leave the mesh to the camera. The [check scene](sample/gpu-vertices-test.ts) compares twelve ways with the same vertices from the CPU.
 
+### Relief from maps
+
+`displacementMap` moves the vertices that a mesh has, for the camera and for rays. [Adaptive tessellation](../packages/three/README.md#adaptive-tessellation) makes the vertices that the map needs, and writes the records of the hits together with them. The acceleration structures of the cells that have changed are built anew within the frame, and the history of their light goes on. The [check scene](sample/tessellation-test.ts) looks for holes, and compares the picture without it bit by bit.
+
 ### Vertices from a vertexNode
 
 A `vertexNode` returns where a vertex is on the screen. The pass runs it once more in a compute shader and takes its result back through the projection of the camera, so rays meet the mesh where the camera shows it. The camera itself keeps drawing with the `vertexNode`. The program can read what a `positionNode` can. For both that includes the matrices, positions and normals of the view, such as `modelViewMatrix` and `positionView`. It runs after skinning, morphs, instance matrices, the displacement map and the `positionNode`. The distance comes from the fourth component of the result under a perspective, so a program may write the depth.
@@ -447,7 +451,7 @@ For billboard effects, keep the opaque scene depth and composite transparent dra
 
 ## Explicit pass API
 
-When packaging your own runtime bundle, install the pass on a renderer instance. Keep the application's existing draw calls.
+New applications create a `HybridRenderer`, which installs the pass itself. When you package your own runtime bundle around an existing `WebGPURenderer`, install the pass on that instance. Keep the application's existing draw calls.
 
 ```ts
 import { enableHybridRayTracing } from "@threert/three/hybrid";

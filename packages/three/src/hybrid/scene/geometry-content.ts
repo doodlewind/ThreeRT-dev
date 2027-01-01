@@ -15,6 +15,9 @@ export class GeometryContent {
   topology = 0;
   /** Of which attributes have them, whatever is written there. */
   attributes = 0;
+  /** Of the surface that the history of its light belongs to: its triangles, unless compute makes others of the same
+   * surface all the time (`TessellatedGeometry`). */
+  surface = 0;
   /** three.js sends it with every draw, and nobody says whether it is another one. Each look finds a new revision. */
   dynamic = false;
   private round = 0;
@@ -42,6 +45,8 @@ export class GeometryContent {
       index?.count === this.corners && width === this.width && (!!index || count === this.vertices);
     if (!joined) this.topology = ++last;
     if (!joined || this.dynamic || position !== this.position || version !== this.version || count !== this.vertices) this.revision = ++last;
+    const { surface } = this.geometry as { surface?: object };
+    this.surface = surface ? surfaceOf(surface) : this.revision;
     this.position = position;
     this.version = version;
     this.vertices = count;
@@ -51,6 +56,13 @@ export class GeometryContent {
     this.width = width;
     return this;
   }
+}
+
+const surfaces = new WeakMap<object, number>();
+function surfaceOf(surface: object) {
+  let number = surfaces.get(surface);
+  if (!number) surfaces.set(surface, number = ++last);
+  return number;
 }
 
 const contents = new WeakMap<THREE.BufferGeometry, GeometryContent>();

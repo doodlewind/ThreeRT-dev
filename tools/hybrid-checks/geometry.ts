@@ -315,3 +315,13 @@ check("stand-in", async () => {
     assert.ok(differs(inside) > 0.2);
   }
 });
+fixture("tessellation", /tessellation checks passed/, () => {
+  // Off, there is nothing of it. On, a closed surface stays closed.
+  assert.ok(picture("tessellation-raster-off").data.equals(picture("tessellation-raster-before").data), "The picture is another one after tessellation");
+  for (let k = 0; k < 3; k++) {
+    const { data } = picture("tessellation-room-" + k);
+    let holes = 0;
+    for (let i = 0; i < data.length; i += 4) if (data[i] > 8) holes++;
+    assert.equal(holes, 0, holes + " pixels show what is behind a closed surface");
+  }
+});

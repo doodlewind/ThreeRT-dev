@@ -58,6 +58,8 @@ export abstract class TriangleTable<T extends TriangleBlock> {
     let block = cache.get(geometry);
     if (block?.frame === this.frame) return block;
     if (!block || (block.frame !== this.frame - 1 && !block.held) || block.length !== length) {
+      // The geometry has another one from now on.
+      if (block) block.held = false;
       block = { geometry, length, offset: this.end, dirty: true, held: isStreamed(geometry) } as T;
       cache.set(geometry, block);
       this.fresh.push(block);

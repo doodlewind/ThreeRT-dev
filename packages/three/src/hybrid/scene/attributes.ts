@@ -69,9 +69,12 @@ export const storedVertices = (g: T.BufferGeometry) => stored(g.getAttribute("po
 const own = (a: Attribute) => a instanceof T.StorageBufferAttribute || a instanceof T.StorageInstancedBufferAttribute;
 
 export type Dependency = { name: string; source?: Attribute; instanced?: boolean; signature: number };
+const built = new Set(["position", "normal", "uv", "color"]);
 /** The number of components, below zero for a value of each instance. A storage attribute has four more. */
 export function inputShape(g: T.BufferGeometry, instances: number, name: string, source?: Attribute, instanced?: boolean) {
   const a = source ?? g.getAttribute(name);
+  // What compute makes of a mesh has no numbers here: only the records that it writes itself (`TessellatedGeometry`).
+  if ((g as { isTessellatedGeometry?: boolean }).isTessellatedGeometry && !built.has(name) && !(source && own(source))) return 0;
   if (!a || a.itemSize < 1 || a.itemSize > 4 || !Number.isInteger(a.itemSize) ||
       (own(a) && !stored(a)) || !(a instanceof T.BufferAttribute || a instanceof T.InterleavedBufferAttribute)) return 0;
   const d = divisor(a,instanced);
