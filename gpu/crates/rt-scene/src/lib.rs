@@ -2,6 +2,9 @@
 //! material layout, traversal shader or queue submission policy lives here.
 //! A host may bind pooled geometry with offsets or individual draw buffers.
 
+#[cfg(any(windows, target_os = "linux"))]
+pub mod clusters;
+
 use std::cell::Cell;
 use wgpu::{
     AccelerationStructureFlags as Flags, AccelerationStructureInstanceFlags as InstanceFlags,

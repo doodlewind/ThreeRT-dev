@@ -5,6 +5,9 @@ import * as T from "three/webgpu";
 import type { HybridAttribute } from "../../types.ts";
 import { TriangleTable, type DrawRange, type TriangleBlock } from "./triangles.ts";
 
+/** The fields of a vertex of a virtual mesh, as `clusterAttribute` knows them (tables/materials/clusters.ts). */
+const clusterFields: Readonly<Record<string, number>> = { position: 1, normal: 2, uv: 3, surf: 4, paint: 5 };
+
 type Attribute = NonNullable<HybridAttribute["source"]>;
 const raw = (a: Attribute) => a instanceof T.InterleavedBufferAttribute ? a.data : a;
 export function divisor(a: Attribute, instanced = false) {
@@ -157,11 +160,13 @@ type Slot = TriangleBlock & {
   channels: number[];
   /** The columns that have the places of the vertices, and where these are from. */
   places: boolean[];
+  /** Where the pool of virtual meshes has the same, or 0. */
+  fields: number[];
   position?: Attribute;
   positionVersion?: number;
 };
 
-type AttributeLayout = { key: string; columns: HybridAttribute[]; channels: number[]; places: boolean[] };
+type AttributeLayout = { key: string; columns: HybridAttribute[]; channels: number[]; places: boolean[]; fields: number[] };
 const noColumns: readonly HybridAttribute[] = [];
 
 export class HitAttributes extends TriangleTable<Slot> {
@@ -206,7 +211,7 @@ export class HitAttributes extends TriangleTable<Slot> {
       channels[channel-1] = id+1;
     }
     const key = JSON.stringify([channels,columns.map(a=>[this.key(a),a.instanced])]);
-    const plan = {key, columns, channels, places: columns.map(placed)};
+    const plan = {key, columns, channels, places: columns.map(placed), fields: columns.map(a => a.source ? 0 : clusterFields[a.name] ?? 0)};
     variants.set(uvMask,plan);
     return plan;
   }
@@ -222,7 +227,7 @@ export class HitAttributes extends TriangleTable<Slot> {
   }
 
   private block(g: T.BufferGeometry, declared: readonly HybridAttribute[], uvMask: number, drawn?: DrawRange) {
-    const {key, columns, channels, places} = this.plan(declared,uvMask);
+    const {key, columns, channels, places, fields} = this.plan(declared,uvMask);
     this.usedLayouts.add(key);
     let cache = this.layouts.get(key);
     if (!cache) this.layouts.set(key, cache = new WeakMap());
@@ -261,6 +266,7 @@ export class HitAttributes extends TriangleTable<Slot> {
       b.indexVersion = index?.version;
       b.channels = channels;
       b.places = places;
+      b.fields = fields;
       b.position = p;
       b.positionVersion = p && raw(p).version;
     }
@@ -283,6 +289,7 @@ export class HitAttributes extends TriangleTable<Slot> {
     b.inputs.forEach((a,j) => {
       data[at+4*(j+1)] = cursor;
       data[at+4*(j+1)+1] = b.divisors[j];
+      data[at+4*(j+1)+3] = b.fields[j];
       const rows = at+4*cursor;
       for (let k=0; k<a.count; k++) writeAttribute(out, at+4*cursor++, a, k);
       out[at+4*(j+1)+2] = b.places[j] && !stored(b.position) ? writePlaces(data, rows, a.count, b.position!) : 0;
@@ -290,7 +297,7 @@ export class HitAttributes extends TriangleTable<Slot> {
   }
 }
 
-export const attributesWGSL = /* wgsl */ `
+export const attributesWGSL = (clusters = false) => /* wgsl */ `
 @group(0) var<storage, read> interpolants: array<vec4u>;
 
 // The address is one-based so a regular surface can share the same shader.
@@ -300,6 +307,7 @@ fn readAttribute(address: u32, tri: u32, b: vec2f, instance: u32, column: u32) -
   let desc = interpolants[address+column];
   let data = block+desc.x;
   if (desc.y != 0u) { return bitcast<vec4f>(interpolants[data+instance/desc.y]); }
+  ${clusters ? "if (clustered(tri)) { return clusterAttribute(tri, b, desc.w); }" : ""}
   let indices = interpolants[block].w;
   var vertices = vec3u(3u*tri)+vec3u(0,1,2);
   if (indices > 0u) { vertices = interpolants[block+indices+tri].xyz; }
@@ -309,7 +317,7 @@ fn readAttribute(address: u32, tri: u32, b: vec2f, instance: u32, column: u32) -
 `;
 
 /** What a pixel covers of a column with the places of the vertices. (`known`: there are attributes at all.) */
-export const columnPixelWGSL = (known: boolean) => /* wgsl */ `
+export const columnPixelWGSL = (known: boolean, clusters = false) => /* wgsl */ `
 // The two sides of the pixel on the surface and the normal there, in the space of the object.
 var<private> uvSides: mat2x3f;
 var<private> uvNormal: vec3f;
@@ -319,7 +327,7 @@ fn vertexPlace(v: vec4u) -> vec3f {
   return vec3f(vec3u(v.z & 0x1fffffu, (v.z >> 21u) | ((v.w & 0x3ffu) << 11u), v.w >> 10u));
 }
 fn columnPixel(address: u32, tri: u32, column: u32) -> mat2x2f {${known ? `
-  if (address == 0u) { return mat2x2f(); }
+  if (address == 0u${clusters ? " || clustered(tri)" : ""}) { return mat2x2f(); }
   let desc = interpolants[address+column];
   let data = address-1u+desc.x;
   let indices = interpolants[address-1u].w;

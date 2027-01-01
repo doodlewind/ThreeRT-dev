@@ -853,6 +853,28 @@ What the shaders of a view are compiled with stands in [one table of switches](.
 | Shadow layers | Mesh casters follow each light's shadow camera layers. A camera-invisible proxy only casts shadows for matching lights. Up to three distinct shadow camera layer masks can share one TLAS. Additional masks select raster with `shadow-layers`. The [GPU test](sample/shadow-layers-test.ts) checks individual light channels and a mirrored receiver |
 | Accuracy | One diffuse bounce, up to four specular segments and independent limits on thin layers and glass crossings. The private geometry pass suppresses ordinary scene and mesh draw callbacks. Update RT inputs before rendering. Complex transparent ordering, exact primary material parity and unrestricted path tracing are outside this pass |
 
+### Clusters in the ray scene
+
+A virtual mesh has a proxy in the ray scene, a coarse cut of some thousand triangles. Where the device has `VK_NV_cluster_acceleration_structure` (RTX Mega Geometry: Vulkan on GeForce RTX), rays meet the mesh itself instead, in the detail in which the camera draws it.
+
+- **Once for each cluster**, when the store has uploaded it, the GPU builds an acceleration structure for its triangles (at most 64). That of a whole mesh is a list of such clusters and costs next to nothing to build.
+- **In every frame** the GPU chooses the clusters of each instance with the rule of the meshlet pipeline that draws them, builds a mesh from each choice, and puts its address into the TLAS in place of the proxy's ([`gpu/crates/rt-scene/src/clusters`](../gpu/crates/rt-scene/src/clusters)). Nothing is read back for it.
+- **A choice for rays** leaves out the tests for the frustum and for what is hidden, as a mirror shows what the camera doesn't see. Detail falls with the distance to the camera, not with that along the ray.
+- **At a hit** the normals, coordinates and colours come from the store's own pool. The number of the triangle has its highest bit set, and materials run as they do for other meshes.
+- **Without room** the error that rays may see is doubled until the choice fits, up to three times (`rayClusterLevel`). A mesh whose clusters find no place keeps its proxy.
+
+Meshes of a `VirtualBatch`, deformed or wireframe ones and decals keep their proxies. So do emissive ones while reflections sample emitters by their triangles, and all of them while `drawingPipeline` doesn't draw clusters.
+
+| Statistic | Meaning |
+| --- | --- |
+| `rayClusters`, `rayClusterInstances` | Clusters that rays could meet a few frames ago, and instances that had them. 0 without the extension |
+| `rayClusterLevel` | How many times the error was doubled for want of room |
+| `rayClusterBytes` | Memory of the clusters and of what is built from them |
+
+On an RTX 5070 Laptop at 1920 × 1080 a hall with mirrors and 36 scans (149 million triangles) took 17 to 19 ms a frame with 12,000 to 36,000 clusters in the ray scene, 0.5 to 1.7 ms more than with proxies of 211,000 triangles in all. The clusters took 150 to 280 MiB.
+
+`webgpu/sample/virtual-rays-test.ts` checks what rays hit against the proxies and against a plain mesh.
+
 ## Instance change tracking
 
 The hybrid pass owns its snapshots. The stock three.js modules, prototypes, mesh methods and buffer attributes stay untouched. Use `setMatrixAt`, `setColorAt` and `needsUpdate` as usual. For ordinary CPU-backed `InstancedMesh` objects the pass compares the matrix and color words exactly. Rays see what the camera sees: three.js sends matrices that fit into a uniform buffer (1,024 copies in 64 KiB), and dynamic ones, for every draw, so a raw write counts there. It sends those of a larger mesh, and all colors, when `needsUpdate` says so, and while nothing says so the pass does not read them. A million copies at rest then cost the script no more than a thousand.

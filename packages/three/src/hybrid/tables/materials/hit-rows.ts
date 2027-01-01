@@ -21,7 +21,7 @@ fn placeOf(x: f32) -> u32 { return bitcast<u32>(x) & ${MARK - 1}u; }
 fn isMarked(x: f32) -> bool { return (bitcast<u32>(x) & ${MARK}u) != 0u; }`;
 const row = hitIn("row"), own = groupIn("own"), section = HitVectors.part("normals", "flatShading"), run = section.fields("run");
 // Shared by committed hits, candidate coverage and projected decals.
-export const hitRowsWGSL = (groups: Groups, fades = false) => /* wgsl */ `
+export const hitRowsWGSL = (groups: Groups, fades = false, clusters = false) => /* wgsl */ `
 ${HitVectors.wgsl}${placesWGSL}
 ${fades ? `// Below zero the index of refraction also has the opacity of the instance (HitRecords.add):
 // for an unlit one, which does not refract, that alone.
@@ -39,8 +39,16 @@ ${groups ? "@group(0) var<storage,read> groupMaterials: array<MaterialRow>;" : "
 // normals, UVs and coverage also need the offset into the deformed stream.
 // A shared batch can span more triangles than f32 can index exactly.
 struct ResolvedHit { row: MaterialRow, group: u32, triangle: u32, copyOffset: u32, instance: u32 }
-${groups ? `// Without a branch: with one, rays next to those that take it lost color channels on Apple GPUs, whole blocks at a time.
+${clusters ? `// The geometry that a ray meets is a cluster here, and never a group.
 fn resolveHit(slot: u32, part: u32, primitive: u32) -> ResolvedHit {
+  if (${hitIn("materials[slot]").firstTriangle} < 0.0) {
+    let row = materials[slot];
+    return ResolvedHit(row, 0u, clusterTriangle(part, primitive), 0u, u32(${row.copy}));
+  }
+  return resolveRow(slot, part, primitive);
+}` : ""}
+${groups ? `// Without a branch: with one, rays next to those that take it lost color channels on Apple GPUs, whole blocks at a time.
+fn ${clusters ? "resolveRow" : "resolveHit"}(slot: u32, part: u32, primitive: u32) -> ResolvedHit {
   let own = materials[slot];
   let grouped = isMarked(${own.first});
   let stride = select(0u, u32(abs(${own.triangles})), grouped);
@@ -56,7 +64,7 @@ fn resolveHit(slot: u32, part: u32, primitive: u32) -> ResolvedHit {
   let member = groupMaterials[at];` : `let member = groupMaterials[select(0u, placeOf(${own.first}) + select(group, 0u, single), grouped)];`}
   let row = MaterialRow(${HitVectors.members.map(vector => `select(own.${vector}, member.${vector}, grouped)`).join(", ")});
   return ResolvedHit(row, ${groups === "runs" ? "select(group, at, runs), select(triangle, primitive % span, runs)" : "group, triangle"}, select(0u, primitive - triangle, single), select(u32(${row.copy}), group, single));
-}` : `fn resolveHit(slot: u32, part: u32, primitive: u32) -> ResolvedHit {
+}` : `fn ${clusters ? "resolveRow" : "resolveHit"}(slot: u32, part: u32, primitive: u32) -> ResolvedHit {
   let row = materials[slot];
   return ResolvedHit(row, part, primitive, 0u, u32(${row.copy}));
 }`}

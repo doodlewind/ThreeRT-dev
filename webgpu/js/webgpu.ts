@@ -285,6 +285,18 @@ class GPURayScene extends GPUObjectBase {
     end: () => { N.rayChunkSort(0); },
   };
 
+  /** Rays meet what the camera draws of virtual meshes, natively (webgpu/src/ray/clusters.rs). */
+  readonly clusters = N.rayClusters && {
+    open: (vertices: GPUBuffer, triangles: GPUBuffer, count: number) => !!N.rayClusters(this._id, vertices._id, triangles._id, count),
+    write: (first: number, chunks: Float32Array, errors: Float32Array, errorScale: number) =>
+      !!N.rayClustersWrite(this._id, first, chunks, errors, errorScale),
+    discard: (first: number, count: number) => { N.rayClustersDiscard(this._id, first, count); },
+    build: (view: Float32Array, instances: Uint32Array, count: number) => {
+      if (wbOps) flushWriteBatch();
+      return N.rayClustersBuild(this._id, view, instances, count) as number[] | undefined;
+    },
+  };
+
   /** Finds the copies that rays meet when there are more than a scene holds, natively (webgpu/src/ray/crowds.rs). */
   readonly crowds = {
     add: (): number => N.crowdAdd(),

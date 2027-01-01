@@ -149,6 +149,16 @@ WGSL port of the upscaler's accumulation. The notice and the license stand in th
     The MIT License. Copyright (C) 2026 Advanced Micro Devices, Inc.
     https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/v2.4.0/Kits/FidelityFX/upscalers/fsr3
 
+## Clusters in the ray scene (`gpu/crates/rt-scene/src/clusters/ffi.rs`, `renderer/third_party/wgpu-hal/src/vulkan/adapter.rs`)
+
+### Vulkan-Headers (The Khronos Group)
+
+The structures, constants and signatures of `VK_NV_cluster_acceleration_structure` follow the Vulkan headers and the
+specification. No code of an RTX SDK is used.
+
+    Copyright 2015-2026 The Khronos Group Inc. SPDX-License-Identifier: Apache-2.0 OR MIT
+    https://github.com/KhronosGroup/Vulkan-Headers
+
 ## Elements of a page (`runtime/dom/standard.ts`, `tools/three/test/browser/reflection/`)
 
 ### The HTML, SVG and WAI-ARIA standards, as W3C publishes them for programs

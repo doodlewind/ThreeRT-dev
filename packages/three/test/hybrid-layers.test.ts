@@ -65,7 +65,7 @@ test("how a mesh is drawn is decided in one place", () => {
 test("what puts meshes into the ray scene knows none of the tables that hear of them", () => {
   const readers = files.filter(file => /class \w+ (?:extends \w+ )?implements InstanceReader/.test(readFileSync(join(root, file), "utf8")));
   assert.deepEqual(readers.sort(), ["passes/reflections/emitter-sampling.ts", "tables/hit-reader.ts", "tables/motion-reader.ts",
-    "view/draws/meshlet.ts", "view/draws/visible.ts"]);
+    "tables/rays/clusters.ts", "view/draws/meshlet.ts", "view/draws/visible.ts"]);
   // They are named in one list.
   const placing = readFileSync(join(root, "tables/rays/placing.ts"), "utf8"), gather = readFileSync(join(root, "gather.ts"), "utf8");
   for (const file of readers) {

@@ -186,6 +186,9 @@ export class BounceMaterials {
   }
   /** The rays read the environment even though they shade nothing (passes/shadows/occlusion.ts). */
   sky = false;
+  /** Rays meet clusters of virtual meshes (rays/clusters.ts), whose corners are in these buffers once there are any. */
+  clusters?: { readonly buffers?: readonly [vertices: GPUBuffer, triangles: GPUBuffer] };
+  private pool?: GPUBuffer;
   private readonly next = new Float32Array(hitNumbers);
   private readonly tinted = new Float32Array(hitNumbers);
   private readonly properties = new Float32Array(materialNumbers);
@@ -262,6 +265,7 @@ export class BounceMaterials {
     this.rows.begin();
     this.groups.begin();
     this.parts = 0;
+    this.clusters = undefined;
     this.needs.clear();
     this.aim();
     params.decalDepth = 0;
@@ -1021,6 +1025,8 @@ export class BounceMaterials {
       const gpu = attributeBuffer(this.renderer, source, 3);
       if (this.bindings[k]!==gpu) { this.version++; this.bindings[k]=gpu; }
     }
+    const pool = this.clusters?.buffers?.[0];
+    if (pool !== this.pool) { this.version++; this.pool = pool; }
     if (!this.hits) return 0;
     const { rows, groups, materials, normals, corners, textures, attributes } = this;
     const lists = this.lightLists;
@@ -1097,13 +1103,14 @@ export class BounceMaterials {
     const has = (trait: number) => shape.has(trait), { physical: physicalFlags, maps } = shape, { programs } = shader;
     const corners = has(traits.corners), extra = has(traits.attributes), particles = has(traits.particles), fades = has(traits.fades);
     const channels = has(traits.channels), candidates = has(traits.candidates), layers = has(traits.layers), soft = has(traits.soft);
+    const clusters = has(traits.clusters);
     const groups: Groups = has(traits.groups) && (has(traits.runs) ? "runs" : true);
     // Programs ask by themselves what a pixel covers of uv1 to uv3. (Some may belong to meshes out of view.)
     const code = programs.flatMap(fn => [fn.code, fn.helpers, fn.afterLighting, fn.directLighting]).join("\n");
     const sides = channels || code.includes("attributePixel("), tints = /\brayTint\b/.test(code);
-    const tables = tablesWGSL(code, textures.bindings, !!textures.packed, textures.cubes, textures.own, corners, groups, extra, channels, sides, fades);
+    const tables = tablesWGSL(code, textures.bindings, !!textures.packed, textures.cubes, textures.own, corners, groups, extra, channels, sides, fades, clusters);
     const inputs = (programs: readonly { helpers: string }[]) => storageWGSL(shape.words) + inputsWGSL(
-      programs.map(fn => fn.helpers).join("\n"), corners, physicalFlags, extra, particles, maps, fades, channels, sides, tints);
+      programs.map(fn => fn.helpers).join("\n"), corners, physicalFlags, extra, particles, maps, fades, channels, sides, tints, clusters);
     const masked = programs.filter(fn => coverageSlots.has(fn.slot));
     const custom = coverageSlots.size > 0;
     // Tinted shadows consume RGB too. The visibility-only entry has no
@@ -1111,7 +1118,7 @@ export class BounceMaterials {
     const tinted = has(traits.tintedShadows), alphaOnly = !tinted && !this.visibilityOnly;
     const test = candidates ? (custom ? shadeWGSL("candidateSurface",functions.cases(false,coverageSlots,alphaOnly)) : "") +
       coverageWGSL({corners, layers:layers || tinted, custom, particles, solidCoverage:has(traits.solidCoverage),
-        spatial:has(traits.spatialCoverage), customBlending:has(traits.customBlending), fades, channels}) : "";
+        spatial:has(traits.spatialCoverage), customBlending:has(traits.customBlending), fades, channels, clusters}) : "";
     shader.coverage = test && tables + (custom || particles ? inputs(masked) : "") + test;
     if (this.visibilityOnly) return;
     const pictures = has(traits.lampPictures);
@@ -1156,6 +1163,8 @@ export class BounceMaterials {
       ...shape.has(traits.groups) && { groupMaterials: this.groups.buffer ?? buffer },
       ...shape.has(traits.corners) && { corners: this.corners.buffer ?? buffer },
       ...shape.has(traits.attributes) && { interpolants: this.attributes.buffer ?? buffer },
+      // (Until the first mesh of them is there nothing reads them.)
+      ...shape.has(traits.clusters) && { clusterVertices: this.clusters?.buffers?.[0] ?? buffer, clusterTriangles: this.clusters?.buffers?.[1] ?? buffer },
       ...this.lightLists && { lightRows: this.lightLists.rows.buffer },
       ...Object.fromEntries(Array.from({ length: shape.words }, (_, k) => [`rtWords${k}`, this.bindings[k] ?? buffer])),
     } : {};

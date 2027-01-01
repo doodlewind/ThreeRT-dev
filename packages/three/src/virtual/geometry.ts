@@ -2,7 +2,7 @@
 // BufferGeometry, the coarse cut it was baked with. The virtual pipeline draws it from the pool instead.
 import * as THREE from "three/webgpu";
 import type { MeshData, MeshRecord } from "./format.ts";
-import type { Range } from "./pool.ts";
+import type { Range, VirtualPool } from "./pool.ts";
 
 /** The clusters of a mesh that are on the GPU, in the terms of three.js r188's meshlet pipeline. */
 export type Resident = {
@@ -27,6 +27,10 @@ export type Resident = {
   attributeLayout: Map<string, { offset: number; itemSize: number }>;
   layoutKey: string;
   geometry: VirtualGeometry;
+  /** Has its vertices and triangles. */
+  pool?: VirtualPool;
+  /** What its errors count for. */
+  errorScale?: number;
   boundingSphere: THREE.Sphere;
   boundingBox: THREE.Box3;
 };

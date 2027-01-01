@@ -89,10 +89,10 @@ fn spatiallyCovered(row: MaterialRow, triangle: u32, b: vec2f, p: vec3f, d: vec3
 type CoverageLayout = {
   corners: boolean; layers: boolean; custom: boolean; particles: boolean;
   solidCoverage: boolean; spatial: boolean; customBlending: boolean; fades: boolean;
-  channels: boolean;
+  channels: boolean; clusters: boolean;
 };
 
-export function coverageWGSL({corners,layers,custom,particles,solidCoverage,spatial,customBlending,fades,channels}: CoverageLayout) {
+export function coverageWGSL({corners,layers,custom,particles,solidCoverage,spatial,customBlending,fades,channels,clusters}: CoverageLayout) {
   return /* wgsl */ `
 ${spatial ? spatialCoverageWGSL(corners) : ""}
 // Specialize all candidate, shadow and continuation tests together. A
@@ -116,7 +116,7 @@ fn sampleCoverage(hit: ResolvedHit, b: vec2f, m: vec4f, inverse: mat4x3f, pixel:
     covers = mat2x2f(size.x,0,0,size.y);
   }` + (corners ? " else {" : "") : ""}
   ${corners ? `
-  let colored = ${row.material} < 0.0;
+  let colored = ${row.material} < 0.0${clusters ? " && !clustered(triangle)" : ""};
   let textured = !isMarked(${row.corners});
   var at = placeOf(${row.corners}) +
     (hit.copyOffset + triangle) * (2u*u32(textured) + u32(colored)${spatial ? ` + ((u32(${row.flags})>>${Math.log2(hitFlags.wireframe)}u)&1u)` : ""});
@@ -129,7 +129,7 @@ fn sampleCoverage(hit: ResolvedHit, b: vec2f, m: vec4f, inverse: mat4x3f, pixel:
     at += 1u;
   }
   if (textured) {
-    let uv = surfaceUV(at, weights);
+    let uv = ${clusters ? "cornerUV(at, hit.copyOffset + triangle, weights)" : "surfaceUV(at, weights)"};
     coords = uv.at;
     // As large as on a surface that faces the ray: a cutout keeps its detail at a flat angle.
     let size = length(pixel[1]) * max(length(inverse[0]),max(length(inverse[1]),length(inverse[2]))) * uvDensity(uv.word);

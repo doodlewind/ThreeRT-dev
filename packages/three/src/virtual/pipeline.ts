@@ -5,13 +5,13 @@
 // are different here. A virtual mesh brings its clusters. Their vertices are read from a pool of fixed size. And the
 // tables take and return ranges, so that refining a mesh is an upload of that mesh, never a rebuild of all of them.
 import * as THREE from "three/webgpu";
-import { varying, vec4 } from "three/tsl";
+import { varying, vec3, vec4 } from "three/tsl";
 import * as addon from "three/addons/pipelines/MeshletDrawingPipeline.js";
 import { MeshletDrawingPipeline, type MeshletDrawingPipelineParameters } from "three/addons/pipelines/MeshletDrawingPipeline.js";
 import { cameFrom, cameFromInWorld } from "../came-from.ts";
 import { EMPTY, runsOf, type CopyShelf, type ShelfGeometry, type VirtualCopies } from "./batch.ts";
 import { BUCKETS, bucketOf } from "./buckets.ts";
-import { drawnInstance, drawnTriangle } from "./drawn.ts";
+import { drawnCorners, drawnInstance, drawnTriangle } from "./drawn.ts";
 import { isVirtual, type Resident } from "./geometry.ts";
 import { Ranges, type VirtualPool } from "./pool.ts";
 
@@ -60,6 +60,7 @@ type Base = {
   _records: Set<WeakRef<{ culling: Culling | null }>>;
   _hasClusters(geometry: THREE.BufferGeometry, group: object | null): boolean;
   _getClusters(geometry: THREE.BufferGeometry, group?: object | null, prepare?: boolean): Clusters | null;
+  _isSupportedMaterial(material: THREE.Material): boolean;
   _usesDither(entry: Entry): boolean;
   _getCullingCapacity(entries: Entry[], capacities: number[], occlusion: boolean, shadow: boolean, budget?: number): Capacity;
   _addGeometries(culling: Culling, entries: Entry[]): boolean;
@@ -99,7 +100,7 @@ export function resizeKeeping(culling: Pick<Culling, "capacity" | "attributes" |
 
 const Meshlets = MeshletDrawingPipeline as unknown as new (options?: MeshletDrawingPipelineParameters) => THREE.StandardDrawingPipeline & Base;
 /** The members above, for the test. */
-export const relied = ["_geometryPool", "_records", "_hasClusters", "_getClusters", "_usesDither", "_getCullingCapacity", "_addGeometries", "_isMeshlet", "createBatch"] as const;
+export const relied = ["_geometryPool", "_records", "_hasClusters", "_getClusters", "_usesDither", "_getCullingCapacity", "_addGeometries", "_isMeshlet", "_isSupportedMaterial", "createBatch"] as const;
 /** Those of its batches. */
 export const reliedOfBatch = ["createPulledContext", "writeGeometries", "write", "relocate"] as const;
 
@@ -134,7 +135,7 @@ class OwnBatch extends Meshes {
       const came = before.sub(now), turned = shared.instanced ? shared.instanceLocal.element(source.instance).mul(vec4(came, 0)) : vec4(came, 0), world = (shared.instanced ? shared.objectWorld : shared.instanceWorld).element(source.instance).mul(turned);
       own.push([cameFrom, varying(came)], [cameFromInWorld, varying(world.xyz)]);
     } else pulled = super.createPulledContext(source, shared, transition);
-    if (tells(shared.material)) own.push([drawnTriangle, varying(source.triangle)], [drawnInstance, varying(source.instance)]);
+    if (tells(shared.material)) own.push([drawnTriangle, varying(source.triangle)], [drawnInstance, varying(source.instance)], [drawnCorners, varying(vec3(source.corner.equal(0).toFloat(), source.corner.equal(1).toFloat(), source.corner.equal(2).toFloat()))]);
     for (const [node, value] of own) pulled.context.value.overrideNodes.set(node, () => value);
     return pulled;
   }
@@ -204,6 +205,12 @@ export class VirtualGeometryPipeline extends Meshlets {
     this.prebuiltOnly = prebuiltOnly;
     this.store = pool;
     this.meshes = meshes;
+  }
+
+  /** Whether the clusters of a virtual mesh are drawn. Of one that the addon does not take, as with a flat material or
+   *  turned inside out by its matrix, three.js draws the proxy. */
+  drawsClusters(mesh: THREE.Mesh) {
+    return isVirtual(mesh.geometry) && !!mesh.geometry.resident && !Array.isArray(mesh.material) && mesh.matrixWorld.determinant() > 0 && this._isSupportedMaterial(mesh.material);
   }
 
   override _hasClusters(geometry: THREE.BufferGeometry, group: object | null) {

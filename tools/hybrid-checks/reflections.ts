@@ -15,6 +15,7 @@ fixture("reflections", /reflection checks passed/, () => {
   compare("hardware-warm", "hardware-cyan");
   compare("hardware-vertex", "hardware-scroll");
 });
+fixture("virtual-rays", /virtual ray checks passed/);
 fixture("reflected-brightness", /reflected brightness checks passed/);
 fixture("reflected-shadows", /reflected shadow checks passed/);
 fixture("reflected-reliefs", /reflected relief checks passed/);

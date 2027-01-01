@@ -102,3 +102,12 @@ and now and then an allocation failed. `create_buffer` (`src/vulkan/device.rs`) 
 `COPY_SRC`, nothing else) of 16 MiB or more from the computer's memory (`GpuToCpu`). Smaller ones, which are what a frame
 writes while it runs, stay where they were: the copy out of them costs the GPU less. DirectX 12's upload heap is in the
 computer's memory already.
+
+## Clusters as acceleration structures
+
+`src/vulkan/adapter.rs` enables `VK_NV_cluster_acceleration_structure` wherever a driver has it. A device of wgpu's can't be
+given an extension after it was made, and ash 0.38 has no bindings, so the feature's structure is written out there, from
+the specification. wgpu's own commands don't use it. `gpu/crates/rt-scene/src/clusters` records them into command buffers of
+its own. Clusters live in ordinary buffers, so `create_buffer` (`src/vulkan/device.rs`) gives
+`ACCELERATION_STRUCTURE_STORAGE_KHR` to those that are both `BLAS_INPUT` and `TLAS_INPUT`, a pair that nothing else asks for.
+Drop the structure when ash has it, and the rest when wgpu has clusters.

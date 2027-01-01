@@ -28,7 +28,7 @@ fn projected(p: vec3f, ng: vec3f, view: vec3f, base: HitMaterial, depth: u32) ->
     if (${decal.depth} >= 0.0 || distance > -${decal.depth}) { continue; }
     let side = floor(${decal.facing} * 0.5);
     if ((side == 0.0 && !c.front_face) || (side == 1.0 && c.front_face)) { continue; }
-    let tri = triangles[placeOf(${row.normals}) + resolved.copyOffset + resolved.triangle];
+    let tri = surfaceTriangle(placeOf(${row.normals}), resolved.copyOffset + resolved.triangle);
     let normal = normalize((transpose(c.world_to_object) * unpack(tri.w)).xyz);
     if (abs(dot(normal,ng)) < ${decal.facing} - side*2.0) { continue; }
     let order = ${decal.order};

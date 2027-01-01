@@ -2,6 +2,7 @@
 import { particleHit, particleUV, readParticle } from "../../passes/prepare/particles.ts";
 import { hitAt, hitFlags, hitIn, HitVectors, materialAt, materialIn, MaterialVectors, moreAt, particleIn, particleStrideShift } from "./layout.ts";
 import { physicalSurface, physicalTypes } from "./physical.ts";
+import { surfaceTriangleWGSL } from "./clusters.ts";
 import { footprintWGSL } from "./footprint.ts";
 
 // Read the actual WebGPU storage bindings, including changes made by
@@ -40,9 +41,10 @@ export function surfaceMapMask(row: Float32Array, props: Float32Array) {
 const row = hitIn("row"), particle = particleIn("row"), m = materialIn("m");
 export const inputsWGSL = (
   helpers: string, uv: boolean, physicalFlags: number, extra: boolean, particles: boolean, maps: number, fades = false,
-  channels = false, sides = channels, tints = false
+  channels = false, sides = channels, tints = false, clusters = false
 ) => /* wgsl */ `
 @group(0) var<storage, read> triangles: array<vec4u>;
+${surfaceTriangleWGSL(clusters)}
 
 fn rtArrayElement(m: Material, k: u32) -> vec4f {
   if (k < 8u) { return m.mp[k]; }
@@ -161,9 +163,9 @@ fn readSurface(hit: ResolvedHit, b: vec2f, p: vec3f, d: vec3f, depth: u32) -> Sh
   var row = hit.row;
   var primitive = hit.triangle;${particles ? readParticle + /* wgsl */ `
   if (isMarked(${particle.stride})) { primitive = hit.triangle % u32(${particle.triangles}); }` : ""}
-  let colored = ${row.material} < 0.0;
+  let colored = ${row.material} < 0.0${clusters ? " && !clustered(primitive)" : ""}; // (The pool has no colors.)
   let record = hit.copyOffset + primitive;
-  let tri = triangles[placeOf(${row.normals}) + record];
+  let tri = ${clusters ? `surfaceTriangle(placeOf(${row.normals}), record)` : `triangles[placeOf(${row.normals}) + record]`};
   let interpolated = unpack(tri.x) * (1.0-b.x-b.y) + unpack(tri.y)*b.x + unpack(tri.z)*b.y;
   rayNormal = interpolated;
   let frame = transpose(rayInverse);
@@ -217,7 +219,7 @@ fn readSurface(hit: ResolvedHit, b: vec2f, p: vec3f, d: vec3f, depth: u32) -> Sh
     corner += 1u;
   }
   if (textured) {
-    let st = surfaceUV(corner, vec3f(1.0-b.x-b.y,b));
+    let st = ${clusters ? "cornerUV(corner, record, vec3f(1.0-b.x-b.y,b))" : "surfaceUV(corner, vec3f(1.0-b.x-b.y,b))"};
     i.uv = vec2f(st.at.x,1.0-st.at.y);
     // The record has the direction of u in object space as an octahedron, and which way v goes from there.
     let oct = vec2f((vec2u(st.word) >> vec2u(0,8)) & vec2u(255)) / 127.0 - 1.0;

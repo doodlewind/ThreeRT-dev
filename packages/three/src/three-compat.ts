@@ -186,6 +186,17 @@ export interface RayScene extends ReconstructionAPI {
   /** Which copies of large instanced meshes rays meet, when a scene has more than there is room for. Those that look largest
    * are in, whole cells of a grid at a time. */
   readonly crowds: Crowds;
+  /** Rays can meet the clusters of virtual meshes that the camera draws: on GeForce RTX with a driver that has
+   * `VK_NV_cluster_acceleration_structure`. */
+  readonly clusters?: {
+    /** They are in these buffers, `count` at most. False: not on this device. */
+    open(vertices: GPUBuffer, triangles: GPUBuffer, count: number): boolean;
+    /** From `first` on there are others than before, with these tables (`Resident`). False: there is no room for them. */
+    write(first: number, chunks: Float32Array, errors: Float32Array, errorScale: number): boolean;
+    discard(first: number, count: number): void;
+    /** After `build`: gives `count` instances, of five numbers each, the clusters that are to be seen from `view`. */
+    build(view: Float32Array, instances: Uint32Array, count: number): readonly number[] | undefined;
+  };
   /** How many instances can come before the next build. What goes makes room only after it. */
   readonly room: number;
   retain(slot: number): void;

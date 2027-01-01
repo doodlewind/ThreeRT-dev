@@ -146,7 +146,7 @@ export class Placing {
     mesh.traced = !!positions && mesh.chunk === undefined;
     mesh.own = own && (!deformed || (!!batched && !placed));
     mesh.current = vertices.version === latest;
-    mesh.poses = mesh.renewed = false;
+    mesh.poses = mesh.renewed = mesh.clustered = false;
     mesh.history = mesh.tracks = mesh.rows = undefined;
     let listening = 0;
     for (const reader of this.readers) if (reader.open(mesh)) active[listening++] = reader;

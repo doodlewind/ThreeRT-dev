@@ -26,6 +26,8 @@ export const traits = {
   groups: 1 << 14, runs: 1 << 15,
   /** A lamp projects something. */
   lampPictures: 1 << 16,
+  /** Rays meet clusters of virtual meshes, whose triangles are in two buffers of their own. */
+  clusters: 1 << 17,
 };
 
 /** What is asked of a shader, or what one has. */

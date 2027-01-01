@@ -20,6 +20,46 @@ const INDEXING_FEATURES: wgt::Features = wgt::Features::TEXTURE_BINDING_ARRAY
     .union(wgt::Features::UNIFORM_BUFFER_BINDING_ARRAYS)
     .union(wgt::Features::PARTIALLY_BOUND_BINDING_ARRAY);
 
+/// ThreeRT patch: what it takes to open a device with `VK_NV_cluster_acceleration_structure` (PATCH.md). `ash` has no
+/// bindings for it. The commands are recorded outside of wgpu, in `gpu/crates/rt-scene/src/clusters`.
+///
+/// - <https://registry.khronos.org/vulkan/specs/latest/man/html/VK_NV_cluster_acceleration_structure.html>
+mod cluster_acceleration_structure {
+    use ash::vk;
+    use core::{
+        ffi::{c_void, CStr},
+        ptr,
+    };
+
+    pub const NAME: &CStr = c"VK_NV_cluster_acceleration_structure";
+
+    /// <https://registry.khronos.org/vulkan/specs/latest/man/html/VkPhysicalDeviceClusterAccelerationStructureFeaturesNV.html>
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug)]
+    pub struct FeaturesNV {
+        pub s_type: vk::StructureType,
+        pub p_next: *mut c_void,
+        pub cluster_acceleration_structure: vk::Bool32,
+    }
+
+    impl Default for FeaturesNV {
+        fn default() -> Self {
+            Self {
+                // `VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CLUSTER_ACCELERATION_STRUCTURE_FEATURES_NV`
+                s_type: vk::StructureType::from_raw(1_000_569_000),
+                p_next: ptr::null_mut(),
+                cluster_acceleration_structure: vk::FALSE,
+            }
+        }
+    }
+
+    // SAFETY: The layout and `structextends` match `vk.xml`. `p_next` is only a chain pointer.
+    unsafe impl vk::ExtendsDeviceCreateInfo for FeaturesNV {}
+    unsafe impl vk::ExtendsPhysicalDeviceFeatures2 for FeaturesNV {}
+    unsafe impl Send for FeaturesNV {}
+    unsafe impl Sync for FeaturesNV {}
+}
+
 /// Features that need `VK_KHR_ray_tracing_pipeline`, either directly or as a dependency.
 const RAY_TRACING_PIPELINE_FEATURES: wgt::Features =
     wgt::Features::EXPERIMENTAL_RAY_TRACING_PIPELINES
@@ -200,6 +240,9 @@ pub struct PhysicalDeviceFeatures {
     /// Features provided by `VK_EXT_ray_tracing_invocation_reorder`.
     ray_tracing_invocation_reorder: Option<ray_tracing_invocation_reorder::FeaturesEXT>,
 
+    /// ThreeRT patch: features provided by `VK_NV_cluster_acceleration_structure`.
+    cluster_acceleration_structure: Option<cluster_acceleration_structure::FeaturesNV>,
+
     /// Features provided by `VK_KHR_zero_initialize_workgroup_memory`, promoted
     /// to Vulkan 1.3.
     zero_initialize_workgroup_memory:
@@ -296,6 +339,9 @@ impl PhysicalDeviceFeatures {
             info = info.push_next(feature);
         }
         if let Some(ref mut feature) = self.ray_tracing_invocation_reorder {
+            info = info.push_next(feature);
+        }
+        if let Some(ref mut feature) = self.cluster_acceleration_structure {
             info = info.push_next(feature);
         }
         if let Some(ref mut feature) = self.shader_atomic_int64 {
@@ -596,6 +642,12 @@ impl PhysicalDeviceFeatures {
             } else {
                 None
             },
+            cluster_acceleration_structure: enabled_extensions
+                .contains(&cluster_acceleration_structure::NAME)
+                .then(|| cluster_acceleration_structure::FeaturesNV {
+                    cluster_acceleration_structure: vk::TRUE,
+                    ..Default::default()
+                }),
             ray_tracing_invocation_reorder: if enabled_extensions
                 .contains(&ray_tracing_invocation_reorder::NAME)
             {
@@ -1586,6 +1638,10 @@ impl PhysicalDeviceProperties {
         // Require `VK_KHR_ray_query` if `EXPERIMENTAL_RAY_QUERY` was requested
         if requested_features.contains(wgt::Features::EXPERIMENTAL_RAY_QUERY) {
             extensions.push(khr::ray_query::NAME);
+            // ThreeRT patch: a driver that has the extension has its only feature too.
+            if self.supports_extension(cluster_acceleration_structure::NAME) {
+                extensions.push(cluster_acceleration_structure::NAME);
+            }
         }
 
         // Require `VK_KHR_ray_tracing_pipeline` if `EXPERIMENTAL_RAY_TRACING_PIPELINES` was

@@ -3,6 +3,7 @@
 import * as THREE from "three/webgpu";
 import { OverrideContext, T, type Node } from "./tsl-compat.ts";
 import type { HitBuilder } from "./tsl-builder.ts";
+import { drawnCorners, drawnTriangle } from "./virtual/drawn.ts";
 
 type Input = keyof HitBuilder["inputs"];
 type Expression = [code: string, type: string, ...reads: Input[]];
@@ -275,7 +276,16 @@ export function hitInputs(builder: HitBuilder, afterLighting = false): [Node, ()
       ]
     ),
   ];
-  return list.filter(([name]) => T[name] !== undefined && T[name] !== null).map(([name, f]) => [T[name], f]);
+  const found = list
+    .filter(([name]) => T[name] !== undefined && T[name] !== null)
+    .map(([name, f]): [Node, () => Node] => [T[name], f]);
+  // The number of a triangle of the pool has a mark in its highest bit.
+  if (builder.hybrid && !builder.carries && builder.material.userData?.threeRTDrawn)
+    found.push(
+      [drawnTriangle, () => T.expression("(hit.tri & 0x7fffffffu)", "uint")],
+      [drawnCorners, () => T.expression("vec3f(1.0 - hit.bary.x - hit.bary.y, hit.bary)", "vec3")]
+    );
+  return found;
 }
 
 /** The vertex attributes a vertex function is given (`vert` is the function's `i`: skin.wgsl `VertIn`). */

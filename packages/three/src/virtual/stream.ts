@@ -743,7 +743,7 @@ export class VirtualStore {
       triangleBase: clusterBase * CLUSTER_TRIANGLES, chunkArray: chunks, errors, chunkCount: errors.length, lodOffsetValues: lods, lodCount: lods.length,
       hierarchy: true, maxChunks: size, instancedAttributes: instanced, attributeLayout: virtualLayout,
       layoutKey: ["virtual", alone ? "one" : "many", size, ...instanced.map(a => a.name + a.itemSize)].join(":"),
-      geometry: g, boundingSphere: g.boundingSphere!, boundingBox: g.boundingBox!,
+      geometry: g, pool: this.pool, errorScale: s.errorScale, boundingSphere: g.boundingSphere!, boundingBox: g.boundingBox!,
     };
   }
 
