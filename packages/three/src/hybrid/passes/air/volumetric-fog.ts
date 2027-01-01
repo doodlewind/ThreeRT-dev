@@ -4,7 +4,7 @@ import { backgroundIntensity, densityFogFactor, int, mix, positionView, rangeFog
 import { raysWGSL, shadowQuery } from "../hits/alpha.ts";
 import type { Resources } from "../../graph/graph.ts";
 import { lightWalkWGSL } from "../../tables/lights/light-grid.ts";
-import { lightListsWGSL } from "../../tables/lights/light-table.ts";
+import { lampAt, lightListsWGSL } from "../../tables/lights/light-table.ts";
 import type { HybridStats } from "../../settings/options.ts";
 import type { Feature, FeatureScene, FeatureSetup, FeatureView } from "../../view/feature.ts";
 import { pixelsWGSL } from "../../shared/pixels.ts";
@@ -146,7 +146,7 @@ export class VolumetricFog implements Feature {
   }
 }
 
-const fogWGSL = /* wgsl */ `
+const fogWGSL = (pictures: boolean) => /* wgsl */ `
 ${cellShiftWGSL}
 ${airLightWGSL}
 @group(0) var fogPast: texture_3d<f32>;
@@ -165,7 +165,7 @@ fn lampsInFog(p: vec3f, ray: vec3f, cellWidth: f32) -> vec3f {
   var light = vec3f(0);
   var walk = walkLights(list, p);
   for (var i = nextLight(&walk); i != NO_LIGHT; i = nextLight(&walk)) {
-    let lamp = lightAt(i);
+    let lamp = ${lampAt(pictures, "i", "p")};
     let kind = lightKind(lamp);
     if (kind > AREA_LIGHT) { continue; }
     let to = towardsLight(lamp, p);
@@ -264,9 +264,9 @@ const fogRaysWGSL = (view: ViewProgram) => /* wgsl */ `
 ${raysWGSL(view.coverage, shadowQuery(!!view.coverage, view.shadowTint))}
 ${pixelsWGSL(view)}
 ${lightListsWGSL}
-${lightWalkWGSL}
+${lightWalkWGSL}${view.pictures}
 ${cellsWGSL(plan)}
-${fogWGSL}
+${fogWGSL(!!view.pictures)}
 `;
 
 const fogSumWGSL = (view: ViewProgram) => /* wgsl */ `

@@ -136,8 +136,8 @@ async function main(){
     live.render(scene,camera);
     check(live.stats.active && live.stats.pipelineSource==="cache","reuse deferred variant");
 
-    // Introducing the first cutout changes the shader layout. A second
-    // cutout needs just a new switch case. Its primary draw remains visible
+    // The first cutout needs more of the shader than all before it, and a
+    // second one just a new switch case. Their primary draws remain visible
     // while the mirror continues to trace the rest of the scene.
     const cutout=(x:number, vertical:boolean)=>{
       const m=new T.MeshBasicNodeMaterial({side:T.DoubleSide,alphaTest:.5,color:vertical?0x00ff00:0xff0000});
@@ -151,8 +151,8 @@ async function main(){
     const first=cutout(-2,false);
     await next();
     live.render(scene,camera);
-    check(!live.stats.active && live.stats.rasterReason==="pipeline-compiling" && !live.stats.pendingMeshes,
-      "incompatible coverage layout must defer");
+    check(live.stats.active && live.stats.pipelineSource==="cache" && live.stats.instances===2 &&
+      live.stats.pendingMeshes===1 && live.stats.pendingPrograms===1,"first mask waits "+JSON.stringify(live.stats));
     await live.compileAsync(scene,camera);
     await next();
     live.render(scene,camera);
@@ -202,8 +202,28 @@ async function main(){
     await next();
     live.render(scene,camera);
     check(live.stats.active && live.stats.instances===4 && !live.stats.pendingPrograms,"activate changed mask");
-    scene.remove(first,second);
-    for(const o of [first,second]){o.material.dispose();o.geometry.dispose();}
+    // A solid surface that waits already casts its shadow. One needs a program, the other just
+    // more of the common material.
+    const waiting=[new T.MeshStandardNodeMaterial({colorNode:vec3(uv(),0)}),new T.MeshPhysicalMaterial({iridescence:1})];
+    for(const [i,material] of waiting.entries()){
+      const o=new T.Mesh(new T.BoxGeometry(.5,.5,.1),material),name=i?"trait":"solid";
+      o.position.set(2,i?1.5:-1.5,1);
+      o.castShadow=true;
+      scene.add(o);
+      await next();
+      live.render(scene,camera);
+      check(live.stats.active && live.stats.pipelineSource==="cache" && live.stats.instances===5+i &&
+        live.stats.pendingMeshes===1 && live.stats.pendingPrograms===1-i,name+" waits "+JSON.stringify(live.stats));
+      check(live.diagnostics?.draws.some(d=>d.objectId===o.id && d.coverage==="partial" &&
+        d.issues.some(i=>i.reason==="surface-compiling")),name+" draw diagnostic");
+      __native.sys.shot(__THREERT_SHOT_DIR__+"/compile-"+name+"-pending.png");
+      await live.compileAsync(scene,camera);
+      await next();
+      live.render(scene,camera);
+      check(live.stats.pipelineSource==="compileAsync" && live.stats.instances===5+i && !live.stats.pendingMeshes,name+" is there");
+      __native.sys.shot(__THREERT_SHOT_DIR__+"/compile-"+name+"-admitted.png");
+    }
+    for(const o of scene.children.slice(3) as T.Mesh<T.BufferGeometry,T.Material>[]){o.removeFromParent();o.material.dispose();o.geometry.dispose();}
   } finally {
     await r.setAnimationLoop(null);
     live.dispose();

@@ -86,6 +86,8 @@ export interface ViewProgram extends VisibilityVariant {
   reflectionRoughness?: number;
   /** The test of cut-outs and layers in the way of a ray, or nothing where all is solid. */
   coverage: string;
+  /** What lamps project, for the light in the air. It follows after the coverage. Nothing where no lamp does. */
+  pictures: string;
   /** The same test and the shading of what a ray hits, where there is indirect light. */
   paths?: (use: PathUse, queued?: boolean, solid?: boolean) => string;
   counters?: Pick<RayProbe, "sampling">;

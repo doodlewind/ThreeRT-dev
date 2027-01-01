@@ -338,6 +338,22 @@ test("the draw and compile preview enforce the same per-stage storage binding bu
   }
 });
 
+test("some devices count the uniform buffers and the scene of a pass with the storage buffers", async t => {
+  installUsageFlags(t);
+  for (const [together, reason] of [[9 + 3, "pipeline-compiling"], [9 + 2, "storage-limit"]] as const) {
+    const view = fixture(29);
+    Object.assign(view.limits, { maxBuffersAndAccelerationStructuresPerShaderStage: together });
+    try {
+      assert.equal(view.draw(), reason);
+      await view.compile();
+      const buffers = [...view.layouts.values()].map(entries => [...entries.values()].filter(({ buffer, ...entry }) => buffer || "accelerationStructure" in entry).length);
+      assert.ok(Math.max(0, ...buffers) <= together);
+    } finally {
+      view.dispose();
+    }
+  }
+});
+
 test("the first compile and the first frame know that the display provider denoises", async t => {
   installUsageFlags(t);
   // Whatever the options say, it gets a ray for every pixel, and the light of the probes with its history.

@@ -2,7 +2,7 @@ import * as T from "three/webgpu";
 import type { SunLight } from "three/addons/lights/SunLight.js";
 import { lampRadius, lightRange, ownDiameter, ownRadius, sunDiameter } from "../../../light-size.ts";
 import { Light, lightKind } from "../../shared/light.ts";
-import type { SkyLight } from "./light-table.ts";
+import type { LampPicture, SkyLight } from "./light-table.ts";
 
 export type DirectLight = T.DirectionalLight | T.PointLight | T.SpotLight | SunLight;
 
@@ -68,6 +68,24 @@ export const isDistant = (light: T.Object3D): light is T.DirectionalLight | SunL
 /** Whether rays look for what stands in the way of a light. A shadow node does that by itself. */
 export const castsShadow = (light: DirectLight) => light.castShadow && !light.shadow.shadowNode;
 
+/** Whether a light shines through a picture, a function of the place in it, or the frame of a projector. */
+const projects = (light: DirectLight): light is T.SpotLight => light instanceof T.SpotLight &&
+  !!(light.map || (light as { colorNode?: unknown }).colorNode || light instanceof T.ProjectorLight);
+
+/** Turns what a light projects along with it. Three.js r188 leaves that to the draw of its shadow map, and with a shadow
+ * from rays there is none. */
+export function turnProjection(light: DirectLight, { coordinateSystem }: T.Camera) {
+  if (!projects(light)) return;
+  const { shadow } = light, { camera } = shadow;
+  // A map that waits for its next update is read by the matrix it was drawn with.
+  if (light.castShadow && shadow.map && !shadow.autoUpdate && !shadow.needsUpdate) return;
+  if (camera.coordinateSystem !== coordinateSystem) {
+    camera.coordinateSystem = coordinateSystem;
+    camera.updateProjectionMatrix();
+  }
+  shadow.updateMatrices(light);
+}
+
 const luminance = ({ color, intensity }: T.Light) => intensity * (0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b);
 
 /** The one of two distant lights that is the sun of the scene: with a shadow before without, then the stronger one. */
@@ -111,6 +129,16 @@ export class LightWriter {
     data.decay = half.y;
     data.outerCone = half.z;
     this.position.setFromMatrixColumn(this.axes, 1).multiplyScalar(light.height * 0.5).toArray(data.direction);
+  }
+
+  /** What a light projects that has been turned (`turnProjection`), with the place of its picture among the textures. */
+  picture(light: T.SpotLight, map: number, data: LampPicture) {
+    const { camera: { near, far }, matrix: { elements: m } } = light.shadow;
+    for (const [row, to] of [[0, data.x], [1, data.y], [3, data.away]] as const) for (let i = 0; i < 4; i++) to[i] = m[row + 4 * i]!;
+    data.map = map;
+    data.near = near;
+    data.far = far;
+    data.frame = light instanceof T.ProjectorLight ? 2 / Math.max(light.angle * (1 - light.penumbra), Math.acos(0.99999)) : 0;
   }
 
   /** `casters` is the ray mask of what casts its shadow. */

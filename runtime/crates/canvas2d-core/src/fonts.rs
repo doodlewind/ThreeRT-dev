@@ -249,11 +249,32 @@ fn system_face(mgr: &FontMgr, family: &str, weight: u16, italic: bool) -> Option
 fn face_of(mgr: &FontMgr, family: &str, style: FontStyle) -> Option<Typeface> {
     if cfg!(target_vendor = "apple") && !family.starts_with('.') {
         // (Asked by name alone, this system answers with another family when it has not got the one.)
-        let mut set = mgr.match_family(family);
+        let mut set = is_installed(family).then(|| mgr.match_family(family))?;
         return if set.count() > 0 { set.match_style(style) } else { None };
     }
     let face = mgr.match_family_style(family, style)?;
     Some(unsimulated(mgr, family, &face).unwrap_or(face))
+}
+
+/// Whether an Apple system has a family, by any of its names. Asked for the faces of one it can download, it offers that
+/// to the user and does not answer until they have said; a collection is only of the fonts that are there.
+#[cfg(target_vendor = "apple")]
+fn is_installed(family: &str) -> bool {
+    use objc2_core_foundation::{CFArray, CFDictionary, CFString};
+    use objc2_core_text::{kCTFontFamilyNameAttribute, CTFontCollection, CTFontDescriptor};
+    // SAFETY: a constant of the system's.
+    let key = unsafe { kCTFontFamilyNameAttribute };
+    let named = CFDictionary::from_slices(&[key], &[&*CFString::from_str(family)]);
+    // SAFETY: the name is a string, as its key wants it, and the array is of descriptors.
+    let found = unsafe {
+        let asked = CTFontDescriptor::with_attributes(named.as_opaque());
+        CTFontCollection::with_font_descriptors(Some(CFArray::from_retained_objects(&[asked]).as_opaque()), None).matching_font_descriptors()
+    };
+    found.is_some_and(|f| !f.is_empty())
+}
+#[cfg(not(target_vendor = "apple"))]
+fn is_installed(_: &str) -> bool {
+    true
 }
 
 /// The family and the style a name stands for that is of one face of a family (`Arial Black`): Windows has it under the

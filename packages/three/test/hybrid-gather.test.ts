@@ -16,6 +16,7 @@ import { ParticlePass } from "../src/hybrid/passes/prepare/particles.ts";
 import { NormalMaterials } from "../src/hybrid/passes/surfaces/prepass.ts";
 import { mutePrepassCallbacks } from "../src/hybrid/scene/callbacks.ts";
 import { updatesMaterial } from "../src/hybrid/shared/receiver.ts";
+import { type HitShader, traits } from "../src/hybrid/tables/materials/programs.ts";
 import { MotionTable } from "../src/hybrid/tables/motion.ts";
 import type { InstanceReader, Placed } from "../src/hybrid/tables/rays/reader.ts";
 import type { NativeWorld, RayScene } from "../src/three-compat.ts";
@@ -578,13 +579,14 @@ test("BounceMaterials.shaderKey is deterministic across instances and tracks cov
   const meshA = new T.Mesh(g, a);
   const meshB = new T.Mesh(g, b);
 
-  const run = (hits: BounceMaterials, list: T.Mesh[], candidates: boolean) => {
+  const run = (hits: BounceMaterials, list: T.Mesh[], candidates: boolean, ready?: HitShader) => {
     const params = ViewParams.create();
     hits.begin(scene, camera, params, 0);
-    hits.candidates = candidates;
+    if (candidates) hits.ask(traits.candidates);
     for (const m of list) hits.reserve(m.material as T.Material, g, m);
     hits.layout(1 << 20);
-    hits.assemble(false, 1, 1);
+    if (ready && !ready.lack(hits.asked)) hits.aim(ready);
+    hits.assemble(1, 1);
     return hits.shaderKey;
   };
 
@@ -595,8 +597,10 @@ test("BounceMaterials.shaderKey is deterministic across instances and tracks cov
   assert.ok(keyMain.length > 0 && keyMain.length < 512);
   assert.equal(keyPreview, keyMain);
 
-  // Leaving the view preserves the resident switch and keeps shaderKey stable.
-  assert.equal(run(main, [meshB], true), keyMain);
+  // What is left of the view can keep the shader.
+  const { shader } = main;
+  assert.equal(run(main, [meshB], true, shader), keyMain);
+  assert.equal(main.shader, shader);
 
   // Changing meshA from masked to opaque changes candidateSurface and must change shaderKey.
   a.alphaTest = 0;
@@ -698,7 +702,7 @@ test("retained opaque classification cache invalidates immediately on unversione
   mat.alphaTest = 0.5;
   const maskedStats = frame();
   assert.equal(maskedStats.maskedGroups, 1);
-  assert.equal(hits.candidates, true);
+  assert.ok(hits.needs.has(traits.candidates));
   mat.alphaTest = 0;
   assert.equal(frame().maskedGroups, 0);
 
@@ -922,7 +926,7 @@ test("what only rays meet, and nodes of a hit material, are classified once unti
   // Every edit is seen, with or without a new version.
   lit.alphaTest = 0.5;
   assert.equal(frame().maskedGroups, 1);
-  assert.equal(hits.candidates, true);
+  assert.ok(hits.needs.has(traits.candidates));
   lit.alphaTest = 0;
   assert.equal(frame().maskedGroups, 0);
   lit.castShadowNode = T.TSL.vec4(0.5);
@@ -2504,13 +2508,13 @@ test("the opacity of an object goes along to a program that reads it, on an opaq
   batch.material = material;
   const own = material.color.toArray().map(Math.fround);
   f.frame();
-  assert.deepEqual([f.hits.fades, alphas[1], colors[1]], [false, 1, own]);
+  assert.deepEqual([f.hits.needs.has(traits.fades), alphas[1], colors[1]], [false, 1, own]);
   // The program has the color of the material, so that of the object stands alone.
   material.emissiveNode = batchColor.rgb.mul(batchColor.a);
   material.needsUpdate = true;
   colors.length = alphas.length = 0;
   f.frame();
-  assert.deepEqual([f.hits.fades, alphas[1], colors[1]], [true, 0.25, [1, 1, 1]]);
+  assert.deepEqual([f.hits.needs.has(traits.fades), alphas[1], colors[1]], [true, 0.25, [1, 1, 1]]);
 });
 
 /** A batch with a program, and the objects that the rays have of it. */

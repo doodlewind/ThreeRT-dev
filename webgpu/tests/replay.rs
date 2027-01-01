@@ -81,7 +81,7 @@ fn ordered_page_submissions() {
         Ok("each") => assert_eq!((stats.async_submits, stats.submits), (0, 32)),
         Ok("batch") => assert_eq!((stats.async_submits, stats.submits), (0, 1)),
         Ok("threaded") => assert_eq!((stats.async_submits, stats.submits), (32, 1)),
-        Err(_) if cfg!(windows) => assert_eq!((stats.async_submits, stats.submits), (32, 1)),
+        Err(_) if cfg!(any(windows, target_os = "macos")) => assert_eq!((stats.async_submits, stats.submits), (32, 1)),
         _ => assert_eq!((stats.async_submits, stats.submits), (0, 1)),
     }
 

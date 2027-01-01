@@ -9,6 +9,7 @@ import type { ViewParams } from "../../shared/view.ts";
 import type { RayGroup } from "../../../streaming/group.ts";
 import type { BounceMaterials } from "../../tables/bounce.ts";
 import type { HybridDraw, HybridInspector } from "../../tables/diagnostics.ts";
+import type { Lack } from "../../tables/materials/programs.ts";
 import type { DirectLight } from "../../tables/lights/lights.ts";
 import type { TracedMesh, TracedPart } from "../../tables/rays/reader.ts";
 import type { MeshletVelocity, MeshletView } from "../../view/draws/meshlet.ts";
@@ -26,6 +27,8 @@ export type Part = TracedPart & {
 /** One mesh to trace, or the part of it that moves with one material. */
 export interface Drawn extends TracedMesh {
   mask: number;
+  /** What it asks of the shader, besides its sections (`traits`). */
+  asks: number;
   parts: Part[];
   deformed?: ReturnType<DeformationPass["add"]>;
   batch?: ParticleBatch;
@@ -39,19 +42,16 @@ interface ScenePrograms {
   particles: ParticlePass;
 }
 
-export interface TraceEstimate {
-  groups: boolean;
+export interface Preview extends ScenePrograms {
+  /** So many slots the ray scene will have. */
   slots: number;
-}
-
-export interface Preview extends ScenePrograms, TraceEstimate {
   vertices: Map<string, () => Shader>;
 }
 
 export interface View extends ScenePrograms {
   stats: HybridStats;
   preview?: Preview;
-  projections?: { mesh: THREE.Mesh; grouped: boolean }[];
+  projections?: THREE.Mesh[];
   lights: DirectLight[];
   params: ViewParams;
   inspector?: HybridInspector;
@@ -69,5 +69,6 @@ export interface View extends ScenePrograms {
   glass: boolean;
   air: boolean;
   vertexMotion: boolean;
-  pending?: ReadonlySet<number>;
+  /** What the shader of the rays does not have yet. */
+  lack?: Lack;
 }

@@ -9,7 +9,7 @@ export const shadowView: ViewProgram = {
   materialBinning: false, guide: false, thinReflections: false, lightVolume: false, volumetricFog: false,
   colored: false, shadowTint: "none", lightSlots: 0, origins: false, deformed: false, occlusion: false, stillOcclusion: false, interleavedAO: false,
   interleavedGI: false, cutoutPass: false, solidReflections: false, library: "", radianceLibrary: "", grid: planRayGrid({}), probeSpacing: 16,
-  signals: { shadows: { source: "0 slots", denoiser: "spatial" } }, bounces: 1, motion: false, coverage: "",
+  signals: { shadows: { source: "0 slots", denoiser: "spatial" } }, bounces: 1, motion: false, coverage: "", pictures: "",
 };
 
 /** How a view with rays for all of its light makes that, with a history here unless `options` says otherwise. */

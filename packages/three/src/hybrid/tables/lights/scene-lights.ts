@@ -2,7 +2,7 @@
 import type * as THREE from "three/webgpu";
 import { shadowLightCapacity, type ViewParams } from "../../shared/view.ts";
 import type { BounceMaterials } from "../bounce.ts";
-import { castsShadow, type DirectLight, isDirectLight, isDistant, sunOf } from "./lights.ts";
+import { castsShadow, type DirectLight, isDirectLight, isDistant, sunOf, turnProjection } from "./lights.ts";
 import { ShadowSet } from "./shadow-set.ts";
 
 export interface LightInput {
@@ -39,6 +39,7 @@ export class SceneLights {
   finish(lights: DirectLight[], candidates: DirectLight[], camera: THREE.Camera, hits: BounceMaterials, params: ViewParams, preview: boolean,
       routed?: boolean) {
     const { shadows, fixedLights } = this.input, { brightest: sun } = this;
+    if (shadows && !preview) for (const light of lights) turnProjection(light, camera);
     // Lamps can trade places where a uniform selects them. With few lights each has a place of its own in the material.
     const free = !!(shadows && routed && lights.length > fixedLights);
     if (shadows && (free || lights.length > shadowLightCapacity)) {

@@ -193,7 +193,7 @@ export class SectionSelection {
     if (decal) {
       if (diagnostic) diagnostic.role = "decal";
       params.decalDepth = Math.max(params.decalDepth, decal.depth);
-      hits.decals = this.decals = true;
+      this.decals = true;
       stats.decalGroups++;
     } else if (layer) {
       this.layers = true;

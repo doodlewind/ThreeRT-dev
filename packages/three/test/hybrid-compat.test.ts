@@ -13,6 +13,7 @@ import { BounceMaterials } from "../src/hybrid/tables/bounce.ts";
 import { compileNodeMaterial } from "../src/tsl.ts";
 import { hitModel } from "../src/hybrid/tables/materials/models.ts";
 import { placeOf } from "../src/hybrid/tables/materials/hit-rows.ts";
+import { traits } from "../src/hybrid/tables/materials/programs.ts";
 import { ViewParams } from "../src/hybrid/shared/view.ts";
 import { hitAt, hitFlags } from "../src/hybrid/tables/materials/layout.ts";
 
@@ -130,7 +131,7 @@ test("alpha hash, coverage and wires opt into candidate queries and leave the pl
   const row=hits.surface(part,1);
   assert.equal(row[hitAt.flags],hitFlags.wireframe);
   assert.equal(row[hitAt.corners],placeOf(1,true));
-  hits.candidates=true;
+  hits.ask(traits.candidates);
   hits.assemble();
   assert.match(hits.coverage,/spatiallyCovered/);
   assert.doesNotMatch(hits.coverage,/fn lighting/);
@@ -146,7 +147,7 @@ test("destination-dependent blending is enabled only for frames that need it",()
   const build=(mode:typeof material.blending)=>{
     material.blending=mode;
     hits.begin(new T.Scene(),new T.PerspectiveCamera(),ViewParams.create(),0);
-    hits.layers=hits.candidates=true;
+    hits.ask(traits.layers | traits.candidates);
     hits.reserve(material,mesh.geometry,mesh);
     hits.assemble();
     return hits.coverage;

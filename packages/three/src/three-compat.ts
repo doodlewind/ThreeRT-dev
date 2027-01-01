@@ -471,6 +471,17 @@ interface Compiler extends T.WebGPURenderer {
 
 type RenderList = { bundles: unknown[]; unshift(...item: unknown[]): void };
 
+/** A pipeline that lists the objects as Three does for a view in which each draw is asked for, and has its own draws for
+ * shadow maps. `enableBatching` is one. */
+export interface ListingPipeline extends T.StandardDrawingPipeline {
+  readonly listsObjects: true;
+  /** The scene may have changed. */
+  renew(): void;
+}
+
+export const listingPipeline = (pipeline?: T.StandardDrawingPipeline): pipeline is ListingPipeline =>
+  (pipeline as ListingPipeline | undefined)?.listsObjects === true;
+
 /** Three's own pipeline, which can draw something of ours before all else. */
 export class LeadingDraw extends T.StandardDrawingPipeline {
   protected lead?: T.Mesh;

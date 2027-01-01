@@ -6,7 +6,7 @@ import * as THREE from "three/webgpu";
 import { rendererTime, type RayScene } from "../three-compat.ts";
 import { isRayGroup, type RayGroup } from "../streaming/group.ts";
 import { Crowds } from "./passes/prepare/crowds.ts";
-import type { Drawn, Part, TraceEstimate, View } from "./passes/prepare/drawn.ts";
+import type { Drawn, View } from "./passes/prepare/drawn.ts";
 import { type MeshInput, onlyTraced, SceneMeshes } from "./passes/prepare/meshes.ts";
 import type { ParticleSet } from "./passes/prepare/particle-sets.ts";
 import { particleDraw, type ParticleBatch, usesObject } from "./passes/prepare/particles.ts";
@@ -24,6 +24,7 @@ import { HitReader } from "./tables/hit-reader.ts";
 import { type LightInput, SceneLights } from "./tables/lights/scene-lights.ts";
 import { MotionReader } from "./tables/motion-reader.ts";
 import { hitAt } from "./tables/materials/layout.ts";
+import type { Lack } from "./tables/materials/programs.ts";
 import type { RayChunks } from "./tables/rays/chunks.ts";
 import { RayClusters } from "./tables/rays/clusters.ts";
 import { Placing } from "./tables/rays/placing.ts";
@@ -37,11 +38,14 @@ import type { VisibleTriangles } from "./view/draws/visible.ts";
 const parked = (o: THREE.Object3D) => o.userData.threeRTTraced === "soon";
 
 const identity = new THREE.Matrix4();
-// Outside of the loops over the scene, where a function would be made again for every mesh.
-function waits(parts: readonly Part[], pending: ReadonlySet<number>) {
-  for (const { hit } of parts) if (hit && pending.has(hit.values[hitAt.program])) return true;
+/** Whether a mesh needs something that the shader of the rays does not have yet. */
+function waits({ asks, parts }: Drawn, lack: Lack) {
+  if (lack.has(asks)) return true;
+  for (const { hit } of parts) if (hit && lack.of(hit.values[hitAt.program], hit.traits, hit.info.needs)) return true;
   return false;
 }
+/** The rays of shadows and occlusion. They ask nothing of a solid surface but where it is. */
+const plainRays = 1 | 2;
 
 interface SceneInput extends MeshInput, LightInput {
   rays: RayScene;
@@ -247,17 +251,16 @@ export class SceneDraws {
     return view;
   }
 
-  // Estimate the full scene before excluding pending materials. Submission
-  // still checks transforms, shadow layers and the actual (possibly sparse) slots.
-  pendingLayout(hits: BounceMaterials): TraceEstimate {
-    let groups = false, slots = 0;
-    for (const { o, parts, deformed, mask, group } of this.meshes.visible) {
+  /** So many slots the full scene needs. Submission still checks transforms, shadow layers and the actual (possibly sparse)
+   * slots. */
+  estimate(hits: BounceMaterials) {
+    let slots = 0;
+    for (const { o, deformed, mask, group } of this.meshes.visible) {
       if (!mask || (mask === 1 && !hits.shadowLayers.caster(o))) continue;
-      groups ||= !!parts[0].hit && (parts.length > 1 || !!deformed?.instances);
       if (group) slots += group.shapes.length;
       else slots += !deformed?.instances && o instanceof THREE.InstancedMesh ? drawInstances(o) : 1;
     }
-    return { groups, slots };
+    return slots;
   }
 
   /** Everything that keeps something for the instances of the ray scene, in the order in which it hears of them. */
@@ -276,9 +279,9 @@ export class SceneDraws {
   }
 
   submit(camera: THREE.Camera, view: View) {
-    const { meshes: { visible }, placing, frame } = this, { hits, inspector, stats, particles, pending } = view;
+    const { meshes: { visible }, placing, frame } = this, { hits, inspector, stats, particles, lack } = view;
     if (this.input.stillOcclusion) writeMovers(view.params, visible);
-    const waiting = pending && new Set<THREE.Mesh>();
+    const waiting = lack && new Set<THREE.Mesh>();
     const chunks = view.projection || inspector ? undefined : this.input.chunks;
     if (!chunks) this.input.chunks?.suspend();
     const maskOf = ({ o, mask, faces = 0 }: Pick<Drawn, "o" | "mask" | "faces">) => {
@@ -302,13 +305,13 @@ export class SceneDraws {
       // Filter just the shadow bit. A camera-visible mesh can still be hit
       // by AO and reflection rays when a light excludes its layer.
       let mask = categories & 1 ? (categories & ~1) | hits.shadowLayers.caster(o) : categories;
-      // A cutout with no compiled case must not block rays as a solid.
-      // Preserve its camera draw, animation and history. Exclude the entire
-      // instance when any of its material sections needs the new switch.
-      if (mask && pending && waits(parts, pending)) {
-        mask = 0;
-        waiting?.add(o);
-        for (const part of parts) if (part.diagnostic) inspector?.reject(part.diagnostic, "surface-compiling");
+      // A cutout with no compiled case must not block rays as a solid, and nothing could say how another surface looks.
+      // Preserve its camera draw, animation and history. All sections of the instance wait if any of them needs the new
+      // shader, but a solid one still blocks the rays that only ask where it is.
+      if (mask && lack && waits(draw, lack)) {
+        mask &= draw.solid ? plainRays : 0;
+        waiting!.add(o);
+        if (inspector) for (const { diagnostic } of parts) if (diagnostic) inspector.wait(diagnostic, mask !== 0);
       }
       // An instance of no category is in the scene and out of every ray's way.
       const met = parked(o) || !mask ? 0 : mask | faces;

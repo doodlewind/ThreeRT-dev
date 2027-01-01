@@ -721,7 +721,8 @@ pub(crate) fn submit_mode() -> SubmitMode {
             // Keep unmeasured backends opt-in. Tuned and timestamped pages
             // retain their inline paths regardless of the default.
             // On an iPhone 17 Pro it takes a sixth of a page's instructions off its thread.
-            Err(_) if cfg!(any(target_os = "windows", target_os = "ios")) => SubmitMode::Threaded,
+            // On an M6 a page with 4500 draws gets a sixth more frames from it, and one that waits for the GPU as many as before.
+            Err(_) if cfg!(any(target_os = "windows", target_os = "ios", target_os = "macos")) => SubmitMode::Threaded,
             _ => SubmitMode::Batch,
         }
     })

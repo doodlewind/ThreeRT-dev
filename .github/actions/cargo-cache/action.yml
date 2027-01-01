@@ -3,7 +3,8 @@
 #
 # The key: the runner's OS, the compiler, the job, the `vendored` sources and the lock files of the workspaces. A run
 # where one of the last two changed starts from the newest cache of the same job and compiler, and saves its own; a run
-# with the same saves nothing. Cargo rebuilds the checkout's own crates each run (their sources are newer than the
+# with the same saves nothing. Only main's runs save: a repository has 10 GB for all its caches, a PR's would be read by
+# that PR alone, and what it pushes out is what every other run starts from. Cargo rebuilds the checkout's own crates each run (their sources are newer than the
 # cached build), so what the cache saves is the dependencies, with those that `vendored` names.
 name: cargo cache
 description: Keeps Cargo's registry and the workspaces' target directories between runs (actions/cache).
@@ -17,6 +18,9 @@ inputs:
       time at which the cache first saw these very sources instead: what it has of other ones is older and is built
       again, and what it has of these is newer and is kept.
     default: ""
+  name:
+    description: What the cache is called, where a job has several (a matrix). The job's name by default.
+    default: ${{ github.job }}
   of:
     description: >-
       Another job whose cache to read in place of this job's own: a job that builds what that one builds starts from
@@ -43,22 +47,22 @@ runs:
         vendored=
         for v in $VENDORED; do vendored+=$(git rev-parse --short=12 "HEAD:$v"); done
         echo "vendored=$vendored" >> "$GITHUB_OUTPUT"
-    - if: inputs.of == ''
+    - if: inputs.of == '' && github.ref == 'refs/heads/main'
       uses: actions/cache@v6
       with:
         path: ${{ steps.k.outputs.paths }}
-        key: cargo-${{ runner.os }}-${{ steps.k.outputs.rustc }}-${{ github.job }}-${{ steps.k.outputs.vendored }}-${{ steps.k.outputs.locks }}
+        key: cargo-${{ runner.os }}-${{ steps.k.outputs.rustc }}-${{ inputs.name }}-${{ steps.k.outputs.vendored }}-${{ steps.k.outputs.locks }}
         restore-keys: |
-          cargo-${{ runner.os }}-${{ steps.k.outputs.rustc }}-${{ github.job }}-${{ steps.k.outputs.vendored }}-
-          cargo-${{ runner.os }}-${{ steps.k.outputs.rustc }}-${{ github.job }}-
-    - if: inputs.of != ''
+          cargo-${{ runner.os }}-${{ steps.k.outputs.rustc }}-${{ inputs.name }}-${{ steps.k.outputs.vendored }}-
+          cargo-${{ runner.os }}-${{ steps.k.outputs.rustc }}-${{ inputs.name }}-
+    - if: inputs.of != '' || github.ref != 'refs/heads/main'
       uses: actions/cache/restore@v6
       with:
         path: ${{ steps.k.outputs.paths }}
-        key: cargo-${{ runner.os }}-${{ steps.k.outputs.rustc }}-${{ inputs.of }}-${{ steps.k.outputs.vendored }}-${{ steps.k.outputs.locks }}
+        key: cargo-${{ runner.os }}-${{ steps.k.outputs.rustc }}-${{ inputs.of || inputs.name }}-${{ steps.k.outputs.vendored }}-${{ steps.k.outputs.locks }}
         restore-keys: |
-          cargo-${{ runner.os }}-${{ steps.k.outputs.rustc }}-${{ inputs.of }}-${{ steps.k.outputs.vendored }}-
-          cargo-${{ runner.os }}-${{ steps.k.outputs.rustc }}-${{ inputs.of }}-
+          cargo-${{ runner.os }}-${{ steps.k.outputs.rustc }}-${{ inputs.of || inputs.name }}-${{ steps.k.outputs.vendored }}-
+          cargo-${{ runner.os }}-${{ steps.k.outputs.rustc }}-${{ inputs.of || inputs.name }}-
     - if: inputs.vendored != ''
       shell: bash
       env:

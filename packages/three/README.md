@@ -20,6 +20,7 @@ npm install three @threert/three
 | `@threert/three/tsl` | The same renderer with three.js node materials (TSL) compiled. |
 | `@threert/three/hybrid` | Hybrid ray tracing: `HybridRenderer` is three.js's own `WebGPURenderer`, which draws the image, with ray-traced lighting added. `enableHybridRayTracing(renderer)` adds it to a `WebGPURenderer` that exists already. |
 | `@threert/three/virtual` | [Virtual geometry](#virtual-geometry): meshes of any size, streamed so that no error on the screen exceeds a pixel. |
+| `@threert/three/batching` | [Batching](#batching): objects with the same geometry and alike materials become one draw, and the shadows of what stands still are kept. |
 | `@threert/three/tessellation` | [Adaptive tessellation](#adaptive-tessellation): the GPU makes the triangles that a height or normal map stands for, as many as the view needs, for the camera and for rays alike. |
 | `@threert/three/preview` | [Bounded previews](#bounded-previews), verified downloads, loading progress, camera limits and a still panorama. |
 | `@threert/three/preview/build` | Node tools to package a finite set of content-addressed files. |
@@ -118,6 +119,39 @@ The first frame of a scene prepares every visible object for the camera, in the 
 Use `light.castShadow`, `mesh.castShadow` and `mesh.receiveShadow` as in three.js. Check `hybrid.available` and `hybrid.stats` for the actual render size, traced geometry and reconstruction provider. Use `hybrid.resetHistory()` on cuts. `reflectionMode` defaults to `"hardware"`. `"screen-first"` attempts a screen intersection before the hardware query. `"hit-reuse"` keeps the hardware intersection and tries to reuse previous color for the hit. Both require hardware ray queries and a valid previous image to skip work. For explicit HDR targets and custom compositors use `createHybridPass` directly. See [presets and supported geometry](https://github.com/meshy-dev/ThreeRT/blob/main/webgpu/HYBRID.md).
 
 If a custom presentation node throws while ThreeRT inspects its inputs, the handle returned by `enableHybridRayTracing` exposes the stage and a short error in `hybrid.viewFailure`. The next presentation clears that message before inspecting the graph again. With diagnostics enabled, inspect `hybrid.diagnostics.draws[].issues[].needs` for light and material binding failures. A transient exception in a registered light or a material's light selection is retried on the next scene gather.
+
+## Batching
+
+`@threert/three/batching` draws what is alike in one go. The scene stays as the application made it, and the picture is the same:
+
+```ts
+import { enableBatching } from "@threert/three/batching";
+
+const batching = enableBatching(renderer); // a WebGPURenderer, also in a browser
+```
+
+It is a drawing pipeline of three.js r188 (`renderer.drawingPipeline`) and does four things:
+
+- **One search.** three.js goes through the whole scene for the picture and again for every shadow map. Here one search serves all of them, and it leaves out bones with nothing to draw below them.
+- **Batches.** Meshes with the same geometry whose materials only differ in color, roughness, metalness and emission are one draw. Each has a row with its matrix and these numbers in a buffer, which is written again only where something changed. Every view draws the rows that are in it.
+- **Figures.** Skinned meshes with the same geometry are one draw as well. All their bones are in one buffer, and clones that share a skeleton share its part.
+- **Shadows that are kept.** For directional lights and cascades, the depth of all that has not moved for 30 frames stays in a map that is somewhat larger than the shadow map. A frame copies the part that the light sees and draws only what moves.
+
+Options are `min` (so many objects make a batch, 4), `skinned` and `stillShadows`. `userData.threeRTBatch = false` on a mesh leaves it out, `batching.enabled = false` draws as before, and `dispose()` takes it away. `batching.stats` has the draws of the last frame and, by reason, the objects that kept their own: transparent and node materials, instanced and morphed meshes, several materials on one mesh, callbacks of the application, sheared and mirrored matrices.
+
+With the rays of `HybridRenderer` only shadow maps are in batches. The rays ask for each object of the picture, so that these still have a draw each. Nothing is in a batch while the renderer writes `velocity` or for an `ArrayCamera`. Where three.js falls back to WebGL 2, which has no storage buffers, everything is drawn as without the add-on.
+
+Measured with the stress scene of [ThreeBlood](https://github.com/ThreeNativeHQ/threeblood) (MIT: 1,080 meshes, among them 120 figures of two meshes with 65 bones, 14,000 instances, four cascades), on an Apple M5 at 1280 × 720 without a cap on the frame rate:
+
+| | three.js r188 | with batching |
+| --- | --- | --- |
+| Draws in a frame, Chromium 161 | 4,580 | 22 |
+| CPU in a frame, Chromium 161 | 13.7 ms | 2.4 ms |
+| Frames per second, Chromium 161 | 72 | 345 |
+| Frames per second, native, no rays | 60 | 275 |
+| Frames per second, native, hybrid with rays | 29 | 40 |
+
+Scenes that are limited by the GPU, and those that are instanced already, gain much less.
 
 ## Adaptive tessellation
 

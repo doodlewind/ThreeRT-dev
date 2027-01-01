@@ -18,7 +18,7 @@ import {
   particleIn,
 } from "../../tables/materials/layout.ts";
 import { lightWalkWGSL } from "../../tables/lights/light-grid.ts";
-import { lightListsWGSL } from "../../tables/lights/light-table.ts";
+import { lampAt, lampPicturesWGSL, lightListsWGSL } from "../../tables/lights/light-table.ts";
 import { mediaWGSL } from "../../tables/materials/media.ts";
 import { environments, environmentsWGSL } from "../../tables/materials/environments.ts";
 import { modelFunctions, modelLighting } from "../../tables/materials/models.ts";
@@ -235,6 +235,8 @@ export interface PathLayout {
   lights: string;
   directs: string;
   outputs: string;
+  /** Some lamps project something. */
+  pictures: boolean;
   reflection: ReturnType<typeof reflectionWGSL>;
   candidates: Candidates;
   /** Other candidates than soft particles. */
@@ -275,7 +277,7 @@ const holdSheet = /* wgsl */ `if (${isLayer("resolved.row")} && inWorldSpace(res
 /** Follows a ray through the scene and brings back its light, for every effect that traces for light. */
 export function pathsWGSL(layout: PathLayout, use: PathUse, queued = false) {
   const {
-    surfaces, decalSurfaces, volumes, lights: lightCases, directs: directCases, outputs: outputCases, candidates, solidCandidates,
+    surfaces, decalSurfaces, volumes, lights: lightCases, directs: directCases, outputs: outputCases, pictures, candidates, solidCandidates,
     decals, layers, particles, soft, fades, physicalFlags, sceneFog, localMedia, finiteLightSpecular, sharesRadiance, bounces, reflected,
   } = layout;
   const receivers = use === "receivers";
@@ -297,7 +299,7 @@ ${decals ? shadeWGSL("decalSurface", decalSurfaces) : ""}
 
 ${physicalLighting(physicalFlags)}
 ${lightListsWGSL}
-${lightWalkWGSL}
+${lightWalkWGSL}${pictures ? lampPicturesWGSL : ""}
 ${physicalFlags & modelLighting ? modelFunctions : ""}
 ${lightCases ? `
 fn lightTerm(i: MatIn, program: u32, m: Material) -> mat2x3f {
@@ -357,7 +359,7 @@ fn lighting(p: vec3f, m: MatOut, ng: vec3f, view: vec3f, f0: vec3f, coat: vec2f,
   let receives = f32((flags >> 9u) & 1u);
   var walk = walkLights(list,p);
   for (var at = nextLight(&walk); at != NO_LIGHT; at = nextLight(&walk)) {
-    ${lightCases ? "var" : "let"} lamp = lightAt(at);
+    ${lightCases ? "var" : "let"} lamp = ${lampAt(pictures, "at", "p")};
     ${lightCases ? "var" : "let"} kind = lightKind(lamp);
     ${lightCases ? `if (kind == IRRADIANCE_LIGHT || kind == RADIANCE_LIGHT) {
       let term = lightTerm(point,u32(lamp.position.x),properties[u32(lamp.position.y)]);
@@ -488,7 +490,7 @@ ${reflection.code}
 ${sharesRadiance && receivers && reflection.lightsHits ? screenLightWGSL : ""}
 ${continued || ownSkies ? indirectLighting(!!(physicalFlags & modelLighting)) : ""}
 ${ownSkies ? environmentsWGSL : ""}
-${sceneFog || localMedia ? mediaWGSL(sceneFog,localMedia,volumes) : ""}
+${sceneFog || localMedia ? mediaWGSL(sceneFog,localMedia,volumes,pictures) : ""}
 ${physicalFlags & spectral ? "var<private> splitSpectrum: bool;" : ""}
 ${continued ? `var<private> diffuseSeed: u32;
 fn pathSeed(cell: vec2u, sampleSlot: u32, mirror: bool) -> u32 {

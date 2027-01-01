@@ -17,6 +17,7 @@ import {
 import { BounceMaterials, missingCoverage } from "../src/hybrid/tables/bounce.ts";
 import { HybridInspector } from "../src/hybrid/tables/diagnostics.ts";
 import { compileNodeMaterial } from "../src/tsl.ts";
+import { type HitShader, traits } from "../src/hybrid/tables/materials/programs.ts";
 import { ViewParams } from "../src/hybrid/shared/view.ts";
 import { hitAt } from "../src/hybrid/tables/materials/layout.ts";
 
@@ -35,7 +36,7 @@ function materials(visibilityOnly = false) {
   return hits;
 }
 
-test("an inactive pending cutout can reuse the ready switch only with matching bindings and visible cases", () => {
+test("a shader that is there serves every view that asks for no more", () => {
   const hits = materials();
   const geometry = new T.PlaneGeometry();
   const cutout = (axis: "x" | "y") => {
@@ -44,22 +45,39 @@ test("an inactive pending cutout can reuse the ready switch only with matching b
     return new T.Mesh(geometry, material);
   };
   const first = cutout("x"), second = cutout("y");
-  const gather = (meshes: typeof first[], groups = false) => {
+  const gather = (meshes: typeof first[], more = 0) => {
     hits.begin(new T.Scene(), new T.PerspectiveCamera(), ViewParams.create(), 0);
     for (const mesh of meshes) hits.reserve(mesh.material, geometry, mesh);
-    hits.candidates = true;
-    hits.assemble(groups);
+    hits.ask(traits.candidates | more);
+    hits.layout(1 << 20);
+  };
+  const serves = (ready: HitShader) => {
+    if (ready.lack(hits.asked)) return false;
+    hits.aim(ready);
+    hits.assemble();
+    return hits.shader === ready && hits.shaderKey.endsWith(ready.content);
+  };
+  const made = () => {
+    hits.assemble();
+    return hits.shader!;
   };
   gather([first]);
-  const ready = hits.dispatch!;
+  const one = made();
   gather([first, second]);
-  assert.equal(hits.canReuseForSubset(ready), false);
-  gather([first]);
-  assert.equal(hits.canReuseForSubset(ready), true);
+  assert.equal(serves(one), false);
+  const both = made();
+  // Without one of them, and with a program that has come anew.
+  for (const meshes of [[first], [second], [], [second, first]]) {
+    gather(meshes);
+    assert.ok(serves(both));
+  }
   gather([second]);
-  assert.equal(hits.canReuseForSubset(ready), false);
-  gather([first], true);
-  assert.equal(hits.canReuseForSubset(ready), false);
+  assert.equal(serves(one), false);
+  gather([first], traits.groups);
+  assert.equal(serves(both), false);
+  const grouped = made();
+  gather([first]);
+  assert.ok(serves(grouped));
   hits.dispose();
   first.material.dispose();
   second.material.dispose();
@@ -118,11 +136,11 @@ test("an RGB-only derivative leaves an independent opacity mask in both ray path
       assert.match(info.fn!.code, /rtPixelDelta/);
       assert.doesNotMatch(info.fn!.coverageCode!, /rtPixelDelta/);
       assert.match(info.fn!.coverageCode!, /o\.opacity = o\.opacity \*/);
-      hits.candidates = true;
+      hits.ask(traits.candidates);
       hits.assemble();
       // The helpers of the program come along; what counts is that no test uses them.
       assert.doesNotMatch(hits.coverage, /rtPixelDelta\(hit,[01]u\)/);
-      hits.tintedShadows = true;
+      hits.ask(traits.tintedShadows);
       hits.assemble();
       assert.match(hits.coverage, /rtPixelDelta\(hit,[01]u\)/);
     }
@@ -254,21 +272,21 @@ test("coverage counts InstancedBufferGeometry including finite, empty and inferr
 
 test("changing reflection depth recompiles the indirect hit shader only across the single-segment boundary", () => {
   const hits = materials();
-  hits.assemble(false,2,1);
+  hits.assemble(2,1);
   const single = hits.paths!("receivers");
   assert.match(single,/fn indirectSample/);
   assert.match(single,/step \+ 1u < segments && !specularRay/);
   assert.doesNotMatch(single,/!specularRay \|\| step \+ 1u </);
-  hits.assemble(false,2,2);
+  hits.assemble(2,2);
   const multi = hits.paths!("receivers");
   assert.match(multi,/fn indirectSample/);
   assert.match(multi,/!specularRay \|\| step \+ 1u < 2u/);
-  hits.assemble(false,2,4);
+  hits.assemble(2,4);
   assert.equal(hits.paths!("receivers"),multi);
-  hits.assemble(false,2,1);
+  hits.assemble(2,1);
   assert.equal(hits.paths!("receivers"),single);
-  hits.assemble(false,1,4);
+  hits.assemble(1,4);
   assert.doesNotMatch(hits.paths!("receivers"),/fn indirectSample/);
-  hits.assemble(false,0,4);
+  hits.assemble(0,4);
   assert.doesNotMatch(hits.paths!("receivers"),/fn indirectSample/);
 });

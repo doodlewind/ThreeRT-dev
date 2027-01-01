@@ -18,7 +18,7 @@ export const Light = struct("Light", {
   /** A distant light has the direction towards it. For the last two kinds: the program and the row of its properties. */
   position: vec3f,
   /** One of the kinds. The next eight bits are the ray mask of what casts its shadow. The one after them says that only
-   * the nodes of the light know how far it reaches. */
+   * the nodes of the light know how far it reaches. The rest is the row with what it projects, or zero. */
   kind: u32,
   color: vec3f,
   /** How much of the light its shadow takes away. */
@@ -37,6 +37,8 @@ export interface Light extends View<typeof Light> {}
 
 /** The bit in `kind` of a light that only its nodes know the reach of. */
 export const nodesKnowReach = 65536;
+/** The first bit of the row with the picture. */
+export const pictureShift = 17;
 
 export const lightWGSL = /* wgsl */ `
 ${Object.entries(lightKind).map(([name, kind]) => `const ${name.toUpperCase()}_LIGHT = ${kind}u;`).join("\n")}
