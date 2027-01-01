@@ -1,7 +1,7 @@
 // Three.js makes the shader, the buffers and the textures of an object when it first draws it, which can take longer than
 // a frame has. Here every object goes through the passes of the camera as soon as it is in the scene, wherever it is.
 import * as THREE from "three/webgpu";
-import { LeadingDraw, programKey, type Draw } from "../../../three-compat.ts";
+import { LeadingDraw, listingPipeline, programKey, type Draw, type ListingPipeline } from "../../../three-compat.ts";
 import { mutePrepassCallbacks } from "../../scene/callbacks.ts";
 
 /** What a frame spends on objects that have come later, in milliseconds. */
@@ -32,6 +32,7 @@ export class SpareTime {
 const nothing = Object.freeze({ start: 0, count: 0, materialIndex: 0 });
 
 type Item = Parameters<THREE.StandardDrawingPipeline["pushRenderItem"]>;
+type Project = Parameters<THREE.StandardDrawingPipeline["project"]>;
 type Drawn = THREE.Object3D & { material?: THREE.Material | THREE.Material[]; geometry?: THREE.BufferGeometry; occlusionTest?: boolean };
 /** What an object had when it went through. */
 type Ready = { material: Drawn["material"]; geometry: Drawn["geometry"]; version: number; frame: number };
@@ -49,6 +50,9 @@ export class EarlyDraws extends LeadingDraw {
   private frame = 0;
   private first = false;
   private outside = false;
+  /** The pipeline of the application, if shadow maps are to be drawn by it. */
+  private shadows?: ListingPipeline;
+  private context!: Parameters<THREE.StandardDrawingPipeline["begin"]>[1];
   /** While an object outside the picture is drawn. */
   drawing = false;
 
@@ -91,6 +95,8 @@ export class EarlyDraws extends LeadingDraw {
         this.time.spend(performance.now() - start, !this.first);
       }
     };
+    this.shadows = listingPipeline(drawingPipeline) ? drawingPipeline : undefined;
+    this.shadows?.renew();
     try {
       renderer.drawingPipeline = this;
       this.begins(lead);
@@ -126,6 +132,19 @@ export class EarlyDraws extends LeadingDraw {
     // A nested render has its own camera, and an occlusion query counts what is on the list.
     this.outside = camera === this.camera && !object.occlusionTest && !this.isReady(object);
     return !this.outside;
+  }
+
+  override begin(...[camera, context]: Parameters<THREE.StandardDrawingPipeline["begin"]>) {
+    this.context = context;
+    super.begin(camera, context);
+  }
+
+  // A shadow map is a render within the one of the picture, and no pass of the camera.
+  override project(...[object, camera, order, list, clipping]: Project) {
+    const { shadows } = this;
+    if (!shadows || !(object as THREE.Scene).isScene || !clipping.shadowPass) return super.project(object, camera, order, list, clipping);
+    shadows.begin(camera, this.context);
+    shadows.project(object, camera, order, list, clipping);
   }
 
   // Behind all others, so that they keep their order.

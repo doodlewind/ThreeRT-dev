@@ -2,7 +2,7 @@
 // Three.js r188 still owns the render loop, lighting, TSL and presentation.
 // This pass supplies visibility to its lighting context from a GPU ray query.
 import * as THREE from "three/webgpu";
-import { compilesDraws, nativeBackend, type Draw } from "./three-compat.ts";
+import { listingPipeline, compilesDraws, nativeBackend, type Draw } from "./three-compat.ts";
 import { HybridViews, hasBeautyOutput, isRayTracingView } from "./hybrid/views.ts";
 import { readableBuffers } from "./hybrid/view/draws/covered.ts";
 import { meshletPipeline } from "./hybrid/view/draws/meshlet.ts";
@@ -124,7 +124,7 @@ function standardDraws(renderer: THREE.WebGPURenderer) {
 
 // Other custom pipelines may draw content the scene traversal never sees.
 function hybridDraws(renderer: THREE.WebGPURenderer) {
-  return standardDraws(renderer) || meshletPipeline(renderer.drawingPipeline);
+  return standardDraws(renderer) || listingPipeline(renderer.drawingPipeline) || meshletPipeline(renderer.drawingPipeline);
 }
 
 const installed = new WeakMap<THREE.WebGPURenderer, { dispose(): void }>();
