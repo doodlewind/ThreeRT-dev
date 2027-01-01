@@ -8,7 +8,7 @@ type Item = { object: T.Mesh; material: T.Material };
 function world(options?: BatchingOptions) {
   const standard = new T.StandardDrawingPipeline();
   const state = { drawingPipeline: standard, sortObjects: true, shadowMap: { type: T.PCFShadowMap }, coordinateSystem: T.WebGPUCoordinateSystem,
-    hook: null as unknown, mrt: null as unknown, getRenderObjectFunction() { return this.hook; }, getMRT() { return this.mrt; }, getRenderTarget: () => null };
+    backend: {} as object, hook: null as unknown, mrt: null as unknown, getRenderObjectFunction() { return this.hook; }, getMRT() { return this.mrt; }, getRenderTarget: () => null };
   const renderer = state as unknown as T.WebGPURenderer, batching = enableBatching(renderer, { stillShadows: false, ...options });
   (batching as unknown as { renderer: unknown }).renderer = renderer;
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(60, 1, 0.1, 100);
@@ -174,6 +174,17 @@ test("a view in which each draw is asked for has the objects of the application"
   assert.equal(draw(true).items.length, 1);
   meshes[0].position.y = 1;
   state.hook = null;
+  assert.equal(draw().items.length, 1);
+});
+
+test("without storage buffers for vertices each object has its own draw", () => {
+  const { scene, state, draw } = world();
+  fill(scene, 5);
+  state.backend = { isWebGLBackend: true };
+  assert.equal(draw().items.length, 5);
+  state.backend = { device: { limits: { maxStorageBuffersInVertexStage: 0 } } };
+  assert.equal(draw().items.length, 5);
+  state.backend = { device: { limits: { maxStorageBuffersInVertexStage: 8 } } };
   assert.equal(draw().items.length, 1);
 });
 

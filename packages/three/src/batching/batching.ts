@@ -93,7 +93,7 @@ export class Batching extends T.StandardDrawingPipeline {
 
   override project(object: T.Object3D, camera: T.Camera, groupOrder: number, list: List, clipping: Clip) {
     const scene = object as T.Scene;
-    if (!this.enabled || !scene.isScene || !scene.visible || (camera as T.ArrayCamera).isArrayCamera) return super.project(object, camera, groupOrder, list, clipping);
+    if (!this.enabled || !this.reads() || !scene.isScene || !scene.visible || (camera as T.ArrayCamera).isArrayCamera) return super.project(object, camera, groupOrder, list, clipping);
     const shadow = clipping.shadowPass === true;
     if (!shadow && this.each()) { this.stale = true; return super.project(object, camera, groupOrder, list, clipping); }
     if (!shadow || this.stale || this.scene !== scene) this.collect(scene);
@@ -116,6 +116,13 @@ export class Batching extends T.StandardDrawingPipeline {
 
   /** The next shadow map looks at the scene again. */
   renew() { this.stale = true; }
+
+  /** Vertex shaders can read the rows. Without WebGPU three.js draws with WebGL 2, which has no storage buffers, and WebGPU's
+   *  compatibility mode may have none for vertices. */
+  private reads() {
+    const { backend } = this.renderer as unknown as { backend?: { isWebGLBackend?: boolean; device?: { limits: { maxStorageBuffersInVertexStage?: number } } } };
+    return !backend?.isWebGLBackend && (backend?.device?.limits.maxStorageBuffersInVertexStage ?? 8) >= 2;
+  }
 
   /** Somebody has to see each object: a function of the application that draws them, or an output that says how far they moved. */
   private each() {

@@ -139,7 +139,7 @@ It is a drawing pipeline of three.js r188 (`renderer.drawingPipeline`) and does 
 
 Options are `min` (so many objects make a batch, 4), `skinned` and `stillShadows`. `userData.threeRTBatch = false` on a mesh leaves it out, `batching.enabled = false` draws as before, and `dispose()` takes it away. `batching.stats` has the draws of the last frame and, by reason, the objects that kept their own: transparent and node materials, instanced and morphed meshes, several materials on one mesh, callbacks of the application, sheared and mirrored matrices.
 
-With the rays of `HybridRenderer` only shadow maps are in batches. The rays ask for each object of the picture, so that these still have a draw each. Nothing is in a batch while the renderer writes `velocity` or for an `ArrayCamera`.
+With the rays of `HybridRenderer` only shadow maps are in batches. The rays ask for each object of the picture, so that these still have a draw each. Nothing is in a batch while the renderer writes `velocity` or for an `ArrayCamera`. Where three.js falls back to WebGL 2, which has no storage buffers, everything is drawn as without the add-on.
 
 Measured with the stress scene of [ThreeBlood](https://github.com/ThreeNativeHQ/threeblood) (MIT: 1,080 meshes, among them 120 figures of two meshes with 65 bones, 14,000 instances, four cascades), on an Apple M5 at 1280 × 720 without a cap on the frame rate:
 
