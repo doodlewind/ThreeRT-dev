@@ -3,7 +3,7 @@
 //   site/brand/card.jpg             1200 x 630   the share card (Open Graph)
 //   docs/images/hero.webp           2560 x 1400  the README's picture
 //   docs/images/social-preview.jpg  1280 x 640   GitHub's; uploaded by hand in the repository's settings (no API sets it)
-// The headline, the line under it, the reel's still and the names of the features; without the bar's links and the buttons.
+// The headline, the line under it, and a still of each feature over its name; without the bar's links and the buttons.
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import sharp from "sharp";
@@ -22,10 +22,19 @@ try {
       .hx .wrap { height: 100%; display: flex; flex-direction: column; }
       .hx h1 { font-size: 78px !important; }
       .hx-sub { margin-top: 18px !important; font-size: 20px !important; max-width: 66ch !important; }
-      .stage { margin: 24px 0 26px !important; min-height: 0 !important; flex: 1; display: flex; flex-direction: column; }
-      .stage .clip { flex: 1; min-height: 0 !important; aspect-ratio: auto !important; }
-      .stage .clip img { width: 100%; height: 100%; object-fit: cover; }
-      .stage .clip button { display: none !important; }` });
+      .stage { margin: 24px 0 26px !important; min-height: 0 !important; flex: 1; display: flex; }
+      .stage .clip { display: none !important; }
+      .acts { flex: 1; min-height: 0; margin: 0 !important; }
+      .acts a { display: flex !important; flex-direction: column; min-height: 0; padding: 0 !important; border: 0 !important; }
+      .acts a::before, .acts a::after { display: none !important; }
+      .acts a img { flex: 1; min-height: 0; width: 100%; object-fit: cover; border-radius: 12px; margin-bottom: 12px; }
+      /* Without the instruments at the edges of these recordings. */
+      .acts a:nth-child(2) img, .acts a:nth-child(4) img { object-view-box: inset(16% 20% 18% 20%); }
+      .acts a:nth-child(5) img { object-view-box: inset(0 22% 30% 22%); }` });
+    // A still of each feature over its name.
+    await page.evaluate(stills => Promise.all([...document.querySelectorAll("#acts a")].map((a, i) => {
+      const img = new Image(); img.src = `media/features/${stills[i]}.webp`; a.prepend(img); return img.decode();
+    })), ["reel", "virtual", "mega-on", "speed", "workers"]);
     await page.evaluate(() => document.fonts.ready);
     await page.waitForTimeout(2500);
     const shot = sharp(await page.screenshot()).resize(width * scale, height * scale);
