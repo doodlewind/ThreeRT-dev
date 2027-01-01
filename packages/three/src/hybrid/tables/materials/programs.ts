@@ -24,6 +24,8 @@ export const traits = {
   corners: 1 << 11, attributes: 1 << 12, channels: 1 << 13,
   /** An instance has a row for each of its sections, and its objects with one section can have a record each. */
   groups: 1 << 14, runs: 1 << 15,
+  /** A lamp projects something. */
+  lampPictures: 1 << 16,
 };
 
 /** What is asked of a shader, or what one has. */
@@ -113,6 +115,8 @@ export class HitShader {
   readonly content: string;
   /** What a ray needs to test the cut-outs and layers in its way, or nothing. */
   coverage = "";
+  /** What lamps project, for a shader that has the coverage and shades nothing. Nothing without such lamps. */
+  pictures = "";
   /** The same with the shading of what it hits. Shadows and occlusion alone have none. */
   paths?: (use: PathUse, queued?: boolean, solid?: boolean) => string;
   readonly programs: readonly Program[];

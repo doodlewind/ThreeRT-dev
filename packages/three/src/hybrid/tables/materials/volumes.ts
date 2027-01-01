@@ -5,6 +5,7 @@ import * as T from "three/webgpu";
 import { float, positionWorld, vec3 } from "three/tsl";
 import { compileNodeMaterial } from "../../../tsl.ts";
 import { volumeIn } from "./layout.ts";
+import { lampAt } from "../lights/light-table.ts";
 
 type Field = (args:{positionRay:T.Node<"vec3">})=>T.Node<"float"> | T.Node<"vec3">;
 
@@ -73,13 +74,13 @@ export function volumeShape(o: T.Mesh) {
 
 // No surface normal or N.L in a volume. Three's analytic volume response
 // receives distance-bearing lights, with a 0.01 density to extinction scale.
-export const volumeWGSL = (cases:string) => /* wgsl */ `
+export const volumeWGSL = (cases:string, pictures:boolean) => /* wgsl */ `
 fn incidentMedium(p: vec3f, lights: u32) -> vec3f {
   let list = lightList(lights);
   var radiance = vec3f(0);
   var walk = walkLights(list,p);
   for (var at = nextLight(&walk); at != NO_LIGHT; at = nextLight(&walk)) {
-    let lamp = lightAt(at);
+    let lamp = ${lampAt(pictures, "at", "p")};
     let kind = lightKind(lamp);
     if (kind == AREA_LIGHT) {
       let projected = length(rectangleIrradiance(lamp,p))/PI;

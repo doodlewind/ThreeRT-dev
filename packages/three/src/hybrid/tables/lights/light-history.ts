@@ -65,7 +65,7 @@ export class EmissionHistory {
   }
 }
 
-type Lamp = { light: Light; frame: number; moved: boolean };
+type Lamp = { light: Light; map?: T.Texture | null; frame: number; moved: boolean };
 
 const same = (a: Float32Array, b: Float32Array) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 
@@ -90,12 +90,12 @@ export class LightHistory {
   }
 
   private follow(light: T.PointLight | T.SpotLight | T.RectAreaLight) {
-    const { now, lamps, frame } = this, lamp = lamps.get(light.id);
+    const { now, lamps, frame } = this, lamp = lamps.get(light.id), { map } = light as T.SpotLight;
     if (lamp?.frame === frame) return;
     if (light instanceof T.RectAreaLight) this.writer.area(light, now);
     else this.writer.write(light, now);
     if (!lamp) {
-      lamps.set(light.id, { light: Light.copy(now), frame, moved: false });
+      lamps.set(light.id, { light: Light.copy(now), map, frame, moved: false });
       this.changed = true;
       return;
     }
@@ -104,8 +104,9 @@ export class LightHistory {
     lamp.moved = !same(now.position, last.position) || !same(now.direction, last.direction) || now.radius !== last.radius ||
       now.range !== last.range || now.outerCone !== last.outerCone;
     if (!lamp.moved && same(now.color, last.color) && now.decay === last.decay && now.innerCone === last.innerCone &&
-      now.shadow === last.shadow) return;
+      now.shadow === last.shadow && map === lamp.map) return;
     this.changed = true;
+    lamp.map = map;
     Light.set(last, now);
   }
 

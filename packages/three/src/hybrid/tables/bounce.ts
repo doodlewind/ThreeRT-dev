@@ -36,7 +36,8 @@ import { skyRatio } from "../shared/receiver.ts";
 import { HitNormals } from "./normals.ts";
 import type { EmissionHistory } from "./lights/light-history.ts";
 import { LightLists, type LightResult } from "./lights/light-lists.ts";
-import { castsShadow, LightWriter, ShadowLayers, type DirectLight } from "./lights/lights.ts";
+import { lampPicturesWGSL } from "./lights/light-table.ts";
+import { castsShadow, LightWriter, ShadowLayers, turnProjection, type DirectLight } from "./lights/lights.ts";
 import { attributeBuffer, failureMessage } from "../../three-compat.ts";
 import { LightingSelection, RegisteredLights } from "./materials/node-lights.ts";
 import { HitTextures, HitCorners } from "./textures/surface.ts";
@@ -208,6 +209,7 @@ export class BounceMaterials {
   /** The shader of the view. `assemble` decides it. */
   shader?: HitShader;
   get coverage() { return this.shader?.coverage ?? ""; }
+  get pictures() { return this.shader?.pictures ?? ""; }
   get paths() { return this.shader?.paths; }
   shaderKey = "";
   /** Rays that miss everything meet an environment. */
@@ -243,7 +245,7 @@ export class BounceMaterials {
     this.asked = { needs: this.needs, programs: this.functions, masks: this.coverageSlots, lights: this.lightSlots };
     this.visibilityOnly = previous?.visibilityOnly ?? visibilityOnly;
     this.lightWriter = previous?.lightWriter ?? new LightWriter();
-    if (!this.visibilityOnly) this.lightLists = new LightLists(this.evaluateLight, this.shadowLayers, this.lightWriter);
+    if (!this.visibilityOnly) this.lightLists = new LightLists(this.evaluateLight, this.shadowLayers, this.lightWriter, this.projectedTexture);
     this.reflection = previous?.reflection ?? reflectionWGSL(mode, counters);
     this.reflectionKey = previous?.reflectionKey ?? `${mode}:${Number(counters)}`;
     this.textures = new HitTextures(renderer, device, get);
@@ -399,6 +401,11 @@ export class BounceMaterials {
     return rows;
   }
 
+  private readonly projectedTexture = (light: THREE.SpotLight) => {
+    turnProjection(light, this.frame.camera!);
+    return this.textures.add(light.map);
+  };
+
   private materialLights(material: THREE.Material, node?: THREE.LightsNode | null) {
     return this.lightLists?.bind(material, node);
   }
@@ -419,6 +426,7 @@ export class BounceMaterials {
 
   finishLights(camera: THREE.Camera) {
     this.lightLists?.finishScene(camera);
+    if (this.lightLists?.projected) this.ask(traits.lampPictures);
     if (this.lightLists?.sceneMissing.length || this.lightLists?.sceneArea) this.partial += this.sceneLit;
   }
 
@@ -1106,9 +1114,11 @@ export class BounceMaterials {
         spatial:has(traits.spatialCoverage), customBlending:has(traits.customBlending), fades, channels}) : "";
     shader.coverage = test && tables + (custom || particles ? inputs(masked) : "") + test;
     if (this.visibilityOnly) return;
+    const pictures = has(traits.lampPictures);
+    if (pictures) shader.pictures = (test ? "" : tables) + lampPicturesWGSL;
     const path: PathLayout = {
       surfaces: functions.cases(false), decalSurfaces: functions.cases(true), volumes: functions.cases(false,volumeSlots),
-      lights: functions.cases(false,lightSlots), directs: physicalFlags & directLighting ? functions.directCases() : "", outputs: functions.outputCases(),
+      lights: functions.cases(false,lightSlots), directs: physicalFlags & directLighting ? functions.directCases() : "", outputs: functions.outputCases(), pictures,
       reflection: this.reflection, candidates, solidCandidates: has(traits.solidCandidates),
       decals: has(traits.decals), layers, particles, soft, fades, physicalFlags, sceneFog: this.media.fog, localMedia: mediumLayout,
       finiteLightSpecular: this.lightWriter.finiteLightSpecular, sharesRadiance: this.sharesRadiance, bounces: diffuseBounces, reflected,

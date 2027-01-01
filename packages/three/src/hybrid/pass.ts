@@ -485,6 +485,7 @@ export class VisibilityPass {
       raySpread: this.raySpread,
       reflectionRoughness: this.reflectionRoughness,
       coverage: hits.coverage,
+      pictures: hits.pictures,
       paths: hits.paths,
       counters: this.probe,
     });

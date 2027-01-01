@@ -205,10 +205,10 @@ function singleMedium(program:boolean) {
   }`;
 }
 
-export const mediaWGSL = (fog: boolean, local: number, cases = "") => /* wgsl */ `
+export const mediaWGSL = (fog: boolean, local: number, cases = "", pictures = false) => /* wgsl */ `
 struct Air { rgb: vec3f, w: vec3f }
 ${local ? interval : ""}
-${cases ? volumeWGSL(cases) : ""}
+${cases ? volumeWGSL(cases, pictures) : ""}
 ${fog ? `
 // Three.Fog and FogExp2 have nonlinear distance laws. Use the ratio of
 // transmittances at successive endpoints so a transparent interface cannot

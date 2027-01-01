@@ -1,7 +1,8 @@
 // The table with the lights that the rays read. All of its rows have the size of a light. A list is a head, somewhere
-// in the table, and its lights in a row after each other. The bits of the light grid follow after all rows.
-import { f32, struct, u32, vec3f, type View } from "../../graph/struct.ts";
-import { Light } from "../../shared/light.ts";
+// in the table, and its lights in a row after each other. What a lamp projects has a row before those. The bits of the light
+// grid follow after all rows.
+import { f32, struct, u32, vec3f, vec4f, type View } from "../../graph/struct.ts";
+import { Light, pictureShift } from "../../shared/light.ts";
 
 export const rowSize = 64;
 
@@ -32,9 +33,53 @@ export const SkyLight = struct("SkyLight", {
 });
 export interface SkyLight extends View<typeof SkyLight> {}
 
+/** What a spotlight projects: a picture, the frame of a projector, or both. */
+export const LampPicture = struct("LampPicture", {
+  /** The rows of the matrix from the world to the picture, without that of the depth. The last one gives the distance. */
+  x: vec4f,
+  y: vec4f,
+  away: vec4f,
+  /** The place of the picture in the table of textures, or zero. It is only there between the two distances. */
+  map: f32,
+  near: f32,
+  far: f32,
+  /** How fast the light grows from the edge of the frame, zero without one. */
+  frame: f32,
+});
+export interface LampPicture extends View<typeof LampPicture> {}
+
 /** The structs of the table, with the functions that read them from it by the row. */
 export const lightTableWGSL = (table: string) => LightList.wgsl + SkyLight.wgsl +
   LightList.reader("lightList", table, rowSize) + SkyLight.reader("skyLight", table, rowSize) + Light.reader("lightAt", table, rowSize);
+
+/** A light of the table, as it arrives at a place. `pictures`: some of them project one (`lampPicturesWGSL`). */
+export const lampAt = (pictures: boolean, row: string, place: string) =>
+  pictures ? `throughPicture(lightAt(${row}), ${place})` : `lightAt(${row})`;
+
+/** For shaders with the table of textures. */
+export const lampPicturesWGSL = /* wgsl */ `
+${LampPicture.wgsl}
+${LampPicture.reader("lampPicture", "lightRows", rowSize)}
+// As in Three.js: beside a picture there is all of the light, and beside a frame, which takes the place of the cone, none.
+fn throughPicture(lamp: Light, p: vec3f) -> Light {
+  let row = lamp.kind >> ${pictureShift}u;
+  if (row == 0u) { return lamp; }
+  let picture = lampPicture(row);
+  let place = vec4f(p, 1.0);
+  let away = dot(picture.away, place);
+  let off = vec2f(dot(picture.x, place), dot(picture.y, place)) / away - 0.5;
+  let rim = 0.5 - max(abs(off.x), abs(off.y));
+  var light = lamp;
+  if (picture.map > 0.0 && rim > 0.0 && away > picture.near && away < picture.far) {
+    light.color *= mapLevel(picture.map, off + 0.5, false, 0.0).rgb;
+  }
+  if (picture.frame > 0.0) {
+    light.color *= select(0.0, saturate(rim * picture.frame), away > 0.0);
+    light.outerCone = -1.0;
+  }
+  return light;
+}
+`;
 
 /** What a surface or a ray gets from the lights of a list. */
 export const lightListsWGSL = /* wgsl */ `
