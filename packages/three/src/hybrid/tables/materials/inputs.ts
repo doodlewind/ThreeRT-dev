@@ -163,10 +163,9 @@ fn readSurface(hit: ResolvedHit, b: vec2f, p: vec3f, d: vec3f, depth: u32) -> Sh
   var row = hit.row;
   var primitive = hit.triangle;${particles ? readParticle + /* wgsl */ `
   if (isMarked(${particle.stride})) { primitive = hit.triangle % u32(${particle.triangles}); }` : ""}
-  // (The pool has no colors.)
-  let colored = ${row.material} < 0.0 && !clustered(primitive);
+  let colored = ${row.material} < 0.0${clusters ? " && !clustered(primitive)" : ""}; // (The pool has no colors.)
   let record = hit.copyOffset + primitive;
-  let tri = surfaceTriangle(placeOf(${row.normals}), record);
+  let tri = ${clusters ? `surfaceTriangle(placeOf(${row.normals}), record)` : `triangles[placeOf(${row.normals}) + record]`};
   let interpolated = unpack(tri.x) * (1.0-b.x-b.y) + unpack(tri.y)*b.x + unpack(tri.z)*b.y;
   rayNormal = interpolated;
   let frame = transpose(rayInverse);
@@ -185,7 +184,7 @@ fn readSurface(hit: ResolvedHit, b: vec2f, p: vec3f, d: vec3f, depth: u32) -> Sh
   i.bary = b;
   i.inst = hit.instance;
   i.object = select(placeOf(${row.attributes}), 0u, isMarked(${row.attributes}));
-  i.tri = select(u32(${row.firstTriangle}) + primitive, primitive, clustered(primitive));
+  i.tri = ${clusters ? `select(u32(${row.firstTriangle}) + primitive, primitive, clustered(primitive))` : `u32(${row.firstTriangle}) + primitive`};
   ${particles ? /* wgsl */ `
   if (isMarked(${particle.stride})) {
     let copy = hit.triangle / u32(${particle.triangles});
@@ -220,7 +219,7 @@ fn readSurface(hit: ResolvedHit, b: vec2f, p: vec3f, d: vec3f, depth: u32) -> Sh
     corner += 1u;
   }
   if (textured) {
-    let st = cornerUV(corner, record, vec3f(1.0-b.x-b.y,b));
+    let st = ${clusters ? "cornerUV(corner, record, vec3f(1.0-b.x-b.y,b))" : "surfaceUV(corner, vec3f(1.0-b.x-b.y,b))"};
     i.uv = vec2f(st.at.x,1.0-st.at.y);
     // The record has the direction of u in object space as an octahedron, and which way v goes from there.
     let oct = vec2f((vec2u(st.word) >> vec2u(0,8)) & vec2u(255)) / 127.0 - 1.0;

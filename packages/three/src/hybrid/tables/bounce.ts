@@ -1118,7 +1118,7 @@ export class BounceMaterials {
     const tinted = has(traits.tintedShadows), alphaOnly = !tinted && !this.visibilityOnly;
     const test = candidates ? (custom ? shadeWGSL("candidateSurface",functions.cases(false,coverageSlots,alphaOnly)) : "") +
       coverageWGSL({corners, layers:layers || tinted, custom, particles, solidCoverage:has(traits.solidCoverage),
-        spatial:has(traits.spatialCoverage), customBlending:has(traits.customBlending), fades, channels}) : "";
+        spatial:has(traits.spatialCoverage), customBlending:has(traits.customBlending), fades, channels, clusters}) : "";
     shader.coverage = test && tables + (custom || particles ? inputs(masked) : "") + test;
     if (this.visibilityOnly) return;
     const pictures = has(traits.lampPictures);

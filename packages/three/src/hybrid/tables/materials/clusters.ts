@@ -54,9 +54,7 @@ fn cornerUV(record: u32, tri: u32, weights: vec3f) -> SurfaceUV {
   let ac = unpack2x16snorm(clusterVertices[c.z+1u].x)*${UV_RANGE}.0-a;
   let p = clusterPosition(c.x);
   return SurfaceUV(a+ab*weights.y+ac*weights.z, tangentWord(ab,ac,clusterPosition(c.y)-p,clusterPosition(c.z)-p));
-}` : ""}` : /* wgsl */ `
-fn clustered(tri: u32) -> bool { return false; }
-${uv ? "fn cornerUV(record: u32, tri: u32, weights: vec3f) -> SurfaceUV { return surfaceUV(record,weights); }" : ""}`;
+}` : ""}` : "";
 
 /** For shaders that shade what they hit, and have `triangles`. */
 export const surfaceTriangleWGSL = (clusters: boolean) => clusters ? /* wgsl */ `
