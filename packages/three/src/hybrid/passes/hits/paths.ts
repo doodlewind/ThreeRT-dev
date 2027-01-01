@@ -4,6 +4,7 @@ import { mirrorMask, traceQuery, softParticleGap, type Candidates } from "./alph
 import { surfaceIntersection } from "./hit-queue-wgsl.ts";
 import { LAYERS } from "../prepare/particles.ts";
 import { layerCapacity } from "../../shared/view.ts";
+import { clustersWGSL } from "../../tables/materials/clusters.ts";
 import { attributesWGSL, columnPixelWGSL } from "../../scene/attributes.ts";
 import { channelsWGSL } from "./channels.ts";
 import { decalsWGSL } from "./decals.ts";
@@ -158,14 +159,14 @@ fn mapRise(slot: f32, uv: vec2f) -> vec2f {
 }
 
 /** The tables of the materials, for whatever a ray hits. `code` is that of the programs. */
-export const tablesWGSL = (code: string, textures: number | "table", packed: boolean, cubes: number, own: readonly Field[], uv: boolean, groups: Groups, extra: boolean, channels: boolean, sides: boolean, fades: boolean) => /* wgsl */ `
-${hitRowsWGSL(groups, fades)}
+export const tablesWGSL = (code: string, textures: number | "table", packed: boolean, cubes: number, own: readonly Field[], uv: boolean, groups: Groups, extra: boolean, channels: boolean, sides: boolean, fades: boolean, clusters = false) => /* wgsl */ `
+${hitRowsWGSL(groups, fades, clusters)}
 ${MaterialVectors.wgsl}
 ${uv ? "@group(0) var<storage, read> corners: array<vec4u>;" : ""}
 @group(0) var<storage, read> properties: array<Material>;
 ${packed || cubes ? "@group(0) var linearSampler: sampler;" : ""}
-${extra ? attributesWGSL : ""}
-${sides ? columnPixelWGSL(extra) : ""}
+${extra ? attributesWGSL(clusters) : ""}
+${sides ? columnPixelWGSL(extra, clusters) : ""}
 ${channels ? channelsWGSL : "fn setChannels(row: MaterialRow, tri: u32, b: vec2f) {}"}
 ${mapsWGSL(textures, packed, channels, own.some(({ type }) => type === loadedMap), [..."0123"].filter(c => code.includes(`gatherAt${c}(`)))}
 ${cubeWGSL(cubes)}
@@ -183,6 +184,7 @@ fn uvDensity(word: u32) -> vec2f {
   let ratio = exp2((code.y-64.0)/12.0);
   return select(exp2(0.25*code.x-16.0)*min(vec2f(1),vec2f(1.0/ratio,ratio)), vec2f(0), code.x == 0.0);
 }` : ""}
+${clustersWGSL(clusters, uv)}
 // The two sides of a pixel of the view for each unit of the way from the eye, first to this point and from there along d.
 // They turn with the ray, like the picture in a mirror.
 fn pixelFrom(start: vec3f, d: vec3f) -> mat2x3f {

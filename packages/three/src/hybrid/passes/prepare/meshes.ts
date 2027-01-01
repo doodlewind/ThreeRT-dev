@@ -10,6 +10,7 @@ import { setOutlinesApart } from "../../scene/outlines.ts";
 import { facesOf, type PositionGroup, PositionGroups, sectionPacket, type Surface, transmits } from "../../scene/sections.ts";
 import type { DrawRange } from "../../scene/triangles.ts";
 import { problem } from "../../tables/diagnostics.ts";
+import type { RayClusters } from "../../tables/rays/clusters.ts";
 import type { Placing } from "../../tables/rays/placing.ts";
 import type { CameraDraws } from "../../view/camera-draws.ts";
 import type { TemporalFilter } from "../history/temporal.ts";
@@ -47,6 +48,7 @@ export class SceneMeshes {
   private readonly backs: number[] = [];
   private readonly input: Readonly<MeshInput>;
   private readonly placing: Placing;
+  private readonly clusters?: RayClusters;
   private readonly selection: SectionSelection;
   private readonly plans = new OpaquePlans<Drawn>();
   private readonly positionGroups = new PositionGroups();
@@ -56,8 +58,9 @@ export class SceneMeshes {
   private morphs = false;
   private camera!: CameraDraws;
 
-  constructor(input: Readonly<MeshInput>, placing: Placing) {
+  constructor(input: Readonly<MeshInput>, placing: Placing, clusters?: RayClusters) {
     this.input = input;
+    this.clusters = clusters;
     this.placing = placing;
     this.selection = new SectionSelection(input);
   }
@@ -142,6 +145,7 @@ export class SceneMeshes {
     part.hit = draw.mask && bounce ? view.hits.reserve(material, geometry, o, part, undefined, undefined, false, geometry,
       geometry.drawRange) : undefined;
     part.history = undefined;
+    if (this.clusters?.takes(draw)) view.hits.clusters = this.clusters;
     if (!shadowOnly) {
       if (materialGuides && !camera.albedoSurfaces.has(shown) && supportsAlbedo(shown, o)) camera.albedoSurfaces.add(shown);
       if (reflectionSurface) {
@@ -259,6 +263,7 @@ export class SceneMeshes {
         deformed?.register(part.hit);
       }
     }
+    if (participates && this.clusters?.takes(draw)) hits.clusters = this.clusters;
     const reflectionSurface = opaque && !shadowOnly && this.guides(view, o, parts, !effect && !batch);
     if (preview) {
       this.estimate(preview, draw, shadowVertex, track);

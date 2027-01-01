@@ -155,6 +155,52 @@ function placeIds(position: Float32Array) {
   return { id, count };
 }
 
+/** Numbers in the order in which they came, for each of many keys from 0 up. A `Map` has no room for the vertices of a large scan. */
+class Lists {
+  private first = new Int32Array(0);
+  private last = new Int32Array(0);
+  private next = new Int32Array(0);
+  /** `keys` and `values`: how many there are to begin with. */
+  constructor(keys: number, values: number) { this.keys(keys); this.values(values); }
+  private keys(n: number) { const { first, last } = this; this.first = new Int32Array(n).fill(-1); this.first.set(first); this.last = new Int32Array(n); this.last.set(last); }
+  private values(n: number) { const { next } = this; this.next = new Int32Array(n); this.next.set(next); }
+  /** Each value has one key. */
+  add(key: number, value: number) {
+    if (key >= this.first.length) this.keys(key * 2);
+    if (value >= this.next.length) this.values(value * 2);
+    this.next[value] = -1;
+    if (this.first[key] < 0) this.first[key] = value; else this.next[this.last[key]] = value;
+    this.last[key] = value;
+  }
+  get(key: number) { const out: number[] = []; for (let v = this.first[key]; v >= 0; v = this.next[v]) out.push(v); return out; }
+}
+
+/** What meshoptimizer takes at once: its memory ends at 4 GB. */
+const PORTION = 8_000_000;
+/** The first clusters of a mesh of any size: neighbours are found in portions, each from one part of space. */
+function clusterizeAll(indices: Uint32Array, position: Float32Array, error: number, lo: number[], hi: number[]): Cluster[] {
+  const count = indices.length / 3, portions = Math.ceil(count / PORTION);
+  if (portions < 2) return clusterize(indices, position, 0, error);
+  const e = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]), cell = new Uint16Array(count), sums = new Uint32Array(2 ** 15 + 1);
+  for (let t = 0; t < count; t++) {
+    const at = (c: number) => ((position[indices[t * 3] * 3 + c] + position[indices[t * 3 + 1] * 3 + c] + position[indices[t * 3 + 2] * 3 + c]) / 3 - lo[c]) / e;
+    cell[t] = morton(at(0), at(1), at(2)) >>> 15;
+    sums[cell[t] + 1]++;
+  }
+  for (let k = 0; k < 2 ** 15; k++) sums[k + 1] += sums[k];
+  const order = new Uint32Array(count);
+  for (let t = 0; t < count; t++) order[sums[cell[t]]++] = t;
+  const local = new Int32Array(position.length / 3).fill(-1), out: Cluster[] = [];
+  for (let p = 0; p < portions; p++) {
+    const mine = order.subarray(Math.floor(count * p / portions), Math.floor(count * (p + 1) / portions)), part = new Uint32Array(mine.length * 3), list: number[] = [];
+    mine.forEach((t, i) => { for (let c = 0; c < 3; c++) { const v = indices[t * 3 + c]; if (local[v] < 0) { local[v] = list.length; list.push(v); } part[i * 3 + c] = local[v]; } });
+    const points = new Float32Array(list.length * 3);
+    list.forEach((v, i) => { points.set(position.subarray(v * 3, v * 3 + 3), i * 3); local[v] = -1; });
+    for (const c of clusterize(part, points, 0, error)) { for (let i = 0; i < c.triangles.length; i++) c.triangles[i] = list[c.triangles[i]]; out.push(c); }
+  }
+  return out;
+}
+
 function clusterize(indices: Uint32Array, position: Float32Array, level: number, error: number, sphere?: Sphere): Cluster[] {
   const buffers = Clusterizer.buildMeshlets(indices, position, 3, MAX_VERTICES, CLUSTER_TRIANGLES, 0.25);
   const bounds = Clusterizer.computeMeshletBounds(buffers, position, 3);
@@ -199,16 +245,22 @@ function morton(x: number, y: number, z: number) {
 function groups(clusters: Cluster[], place: Uint32Array, loose: boolean): number[][] {
   const n = clusters.length;
   if (n <= GROUP) return [clusters.map((_, i) => i)];
-  const lists = new Map<number, number[]>();
+  // Which clusters have a corner at each place, in the order of the places.
+  let corners = 0;
+  for (const c of clusters) corners += c.triangles.length;
+  const last = new Int32Array(place.length).fill(-1), places: number[] = [], lists = new Lists(place.length, corners), of = new Uint32Array(corners);
+  let uses = 0;
   for (let c = 0; c < n; c++) for (const v of clusters[c].triangles) {
-    const p = place[v], l = lists.get(p);
-    if (!l) lists.set(p, [c]); else if (l[l.length - 1] !== c) l.push(c);
+    const p = place[v];
+    if (last[p] === c) continue;
+    if (last[p] < 0) places.push(p);
+    last[p] = c; of[uses] = c; lists.add(p, uses++);
   }
   const near: Map<number, number>[] = Array.from({ length: n }, () => new Map());
-  for (const l of lists.values()) if (l.length > 1 && l.length < 32) for (let i = 0; i < l.length; i++) for (let j = i + 1; j < l.length; j++) {
+  for (const p of places) { const l = lists.get(p).map(u => of[u]); if (l.length > 1 && l.length < 32) for (let i = 0; i < l.length; i++) for (let j = i + 1; j < l.length; j++) {
     near[l[i]].set(l[j], (near[l[i]].get(l[j]) ?? 0) + 1);
     near[l[j]].set(l[i], (near[l[j]].get(l[i]) ?? 0) + 1);
-  }
+  } }
   let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   const at = new Float64Array(4 * n);
   clusters.forEach(({ bounds: b }, i) => {
@@ -361,12 +413,14 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
     if (all) for (let c = from; c < to; c++) out[c] = Math.max(weights[c], sum / all);
     return out;
   };
-  const index: number[] = [];
+  let index = new Uint32Array(mesh.index.length), corners = 0;
   const { id, count } = placeIds(position);
   let places = count, place = id, like = source, local = new Int32Array(n).fill(-1), closed = new Uint32Array(n), honest = new Uint8Array(n);
   // Vertices that differ in their normals alone are one to the simplifier: a crease is no seam.
   const s32 = mesh.surf && new Uint32Array(mesh.surf.slice().buffer), p32 = mesh.paint && new Uint32Array(mesh.paint.slice().buffer), kinds = new Map<number | string, number>();
   const kind = (v: number, at = place[v]) => {
+    // (Nothing else tells them apart.)
+    if (!extra && !mesh.surf && !mesh.uv && !mesh.paint) return at;
     const s = like[v], surf = s32 ? s32[s] : 0, pictured = mesh.uv && (mesh.uv[s * 2] || mesh.uv[s * 2 + 1]);
     const key = extra ? `${at},${Array.from(extra.data.subarray(s * extra.size, s * extra.size + extra.hue), c => Math.round(Math.sqrt(Math.max(0, c)) * HUES)).join()}` : pictured ? `${at},${surf},${mesh.uv![s * 2]},${mesh.uv![s * 2 + 1]},${p32?.[s]}` : at < 2 ** 21 ? at * 2 ** 32 + surf : `${at},${surf}`;
     let k = kinds.get(key); if (k === undefined) kinds.set(key, k = kinds.size); return k;
@@ -374,8 +428,9 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
   for (let i = 0; i < n; i++) closed[i] = kind(i);
   for (let t = 0; t < mesh.index.length; t += 3) {
     const a = remap[mesh.index[t]], b = remap[mesh.index[t + 1]], c = remap[mesh.index[t + 2]];
-    if (place[a] !== place[b] && place[b] !== place[c] && place[a] !== place[c]) index.push(a, b, c);
+    if (place[a] !== place[b] && place[b] !== place[c] && place[a] !== place[c]) { index[corners++] = a; index[corners++] = b; index[corners++] = c; }
   }
+  index = index.slice(0, corners);
   if (!index.length) throw new Error(`${options.name ?? "mesh"}: no triangles`);
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (const v of index) for (let c = 0; c < 3; c++) { const p = position[v * 3 + c]; if (p < lo[c]) lo[c] = p; if (p > hi[c]) hi[c] = p; }
@@ -387,7 +442,7 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
 
   const base = Math.fround(options.error ?? 0);
   const all: Cluster[] = [];
-  let current = clusterize(Uint32Array.from(index), position, 0, base);
+  let current = clusterizeAll(index, position, base, lo, hi);
   let owner = new Int32Array(places), locked = new Uint8Array(places);
   /** A new vertex at the place of one, in all else like another, with its own normal and texture if they are given. */
   const mixed = (at: number, as: number, facing?: readonly number[], texture?: readonly number[]) => {
@@ -418,7 +473,7 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
     return out;
   };
   /** Vertices of each closed kind. */
-  const wedges = new Map<number, number[]>(), wedge = (v: number) => { const l = wedges.get(closed[v]); if (l) l.push(v); else wedges.set(closed[v], [v]); };
+  const wedges = new Lists(n, n), wedge = (v: number) => wedges.add(closed[v], v);
   for (let i = 0; i < n; i++) wedge(i);
   /** The triangle of the input that a vertex has its looks from: which way it faces, and how its texture goes on. */
   const origin = (v: number) => {
@@ -442,7 +497,7 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
     for (let k = 0; k < 3; k++) {
       const n = facing[k];
       let one = t[i + k], top = -9, its: ReturnType<typeof origin> | undefined;
-      for (const w of wedges.get(closed[t[i + k]])!) {
+      for (const w of wedges.get(closed[t[i + k]])) {
         const d = normal[w * 3] * n[0] + normal[w * 3 + 1] * n[1] + normal[w * 3 + 2] * n[2];
         if (d + 1.05 < top) continue;
         const o = origin(w), score = d + o.way[0] * way[0] + o.way[1] * way[1] + o.way[2] * way[2] + (outer ? 0.1 * outer[like[w]] : 0);
@@ -458,7 +513,7 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
       const w = best[k], n = facing[k], fits = (v: number) => { const d = normal[v * 3] * n[0] + normal[v * 3 + 1] * n[1] + normal[v * 3 + 2] * n[2]; return d >= (honest[v] ? TRUE : ALIKE); };
       const off = Math.max(Math.abs(chart![w * 2] - on[k][0]), Math.abs(chart![w * 2 + 1] - on[k][1])), uv = off <= 0.02 + 0.25 * wide ? [chart![w * 2], chart![w * 2 + 1]] : on[k];
       let same = -1;
-      for (const v of [w, ...wedges.get(closed[t[i + k]])!]) if (fits(v) && Math.abs(chart![v * 2] - uv[0]) < 0.01 && Math.abs(chart![v * 2 + 1] - uv[1]) < 0.01) { same = v; break; }
+      for (const v of [w, ...wedges.get(closed[t[i + k]])]) if (fits(v) && Math.abs(chart![v * 2] - uv[0]) < 0.01 && Math.abs(chart![v * 2 + 1] - uv[1]) < 0.01) { same = v; break; }
       if (same < 0) wedge(same = mixed(w, w, fits(w) ? undefined : n, uv));
       t[i + k] = same;
     }
@@ -486,14 +541,14 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
         if (judge) { if (normal[v * 3] * x + normal[v * 3 + 1] * y + normal[v * 3 + 2] * z >= ALIKE) honest[v] = 1; continue; }
         if (chart) { facing.push([x, y, z]); continue; }
         let best = -1, top = -1;
-        for (const w of wedges.get(closed[v])!) { const d = normal[w * 3] * x + normal[w * 3 + 1] * y + normal[w * 3 + 2] * z; if (d > top && d >= (honest[w] ? TRUE : ALIKE)) { top = d; best = w; } }
+        for (const w of wedges.get(closed[v])) { const d = normal[w * 3] * x + normal[w * 3 + 1] * y + normal[w * 3 + 2] * z; if (d > top && d >= (honest[w] ? TRUE : ALIKE)) { top = d; best = w; } }
         if (best < 0) wedge(best = mixed(v, v, [x, y, z]));
         t[i + k] = best;
       }
       if (chart && !judge) dress(t, i, [fx, fy, fz], facing);
     }
   };
-  shade([Uint32Array.from(index)], [], true);
+  shade([index], [], true);
   /** Ground that each material covers in a group, and the length of its borders to others. */
   const stuff = (v: number) => { const s = like[v] * 4, c = mesh.surf!; return (c[s + 3] << 9) | ((c[s] >> 5) << 6) | ((c[s + 1] >> 5) << 3) | (c[s + 2] >> 5); };
   const ground = (triangles: Uint32Array, heads: number[], outline: boolean) => {
@@ -630,7 +685,7 @@ export function buildDag(mesh: MeshData, options: BuildOptions = {}): Dag {
               const { at: a, like: all } = corners[o], stays = !has(a);
               let one = there.get(a); if (one === undefined) there.set(a, one = stays ? heads[a] : moved(heads[a], q.subarray(a * 3, a * 3 + 3)));
               const seen = new Set<string>();
-              for (const i of all) for (const v of wedges.get(closed[heads[i]])!.slice(0, 8)) {
+              for (const i of all) for (const v of wedges.get(closed[heads[i]]).slice(0, 8)) {
                 if (stays && place[v] === place[one]) { if (from[o] < 0) from[o] = v; continue; }
                 const key = [0, 1, 2].map(c => Math.round(normal[v * 3 + c] * 8)).join(); if (seen.has(key)) continue; seen.add(key);
                 const u = mixed(one, v); wedge(u); if (from[o] < 0) from[o] = u;
@@ -800,7 +855,7 @@ function crowd(input: MeshData, options: BuildOptions, share: number): Dag {
 
 function chooseSteps(all: Cluster[], base: number): number[] {
   const errors = [...new Set(all.filter(c => c.parentError < ROOT && c.parentError >= base).map(c => c.parentError))].sort((a, b) => b - a);
-  const count = (t: number) => { let k = 0; for (const c of all) if (c.parentError > t) k++; return k; };
+  const parents = Float64Array.from(all, c => c.parentError).sort(), count = (t: number) => { let lo = 0, hi = parents.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (parents[mid] > t) hi = mid; else lo = mid + 1; } return parents.length - lo; };
   const steps: number[] = [];
   let last = 0;
   for (const e of errors) {

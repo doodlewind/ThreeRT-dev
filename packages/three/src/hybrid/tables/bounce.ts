@@ -191,6 +191,9 @@ export class BounceMaterials {
   /** The rays read the environment even though they shade nothing (passes/shadows/occlusion.ts). */
   sky = false;
   decals = false;
+  /** Rays meet clusters of virtual meshes (rays/clusters.ts), whose corners are in these buffers once there are any. */
+  clusters?: { readonly buffers?: readonly [vertices: GPUBuffer, triangles: GPUBuffer] };
+  private pool?: GPUBuffer;
   private readonly next = new Float32Array(hitNumbers);
   private readonly tinted = new Float32Array(hitNumbers);
   private readonly properties = new Float32Array(materialNumbers);
@@ -270,6 +273,7 @@ export class BounceMaterials {
     this.parts = 0;
     this.solidCandidates = this.candidates = this.layers = this.tintedShadows = false;
     this.decals = false;
+    this.clusters = undefined;
     params.decalDepth = 0;
     this.materials.begin();
     this.nextProperty = 0;
@@ -1009,6 +1013,8 @@ export class BounceMaterials {
       const gpu = attributeBuffer(this.renderer, source, 3);
       if (this.bindings[k]!==gpu) { this.version++; this.bindings[k]=gpu; }
     }
+    const pool = this.clusters?.buffers?.[0];
+    if (pool !== this.pool) { this.version++; this.pool = pool; }
     if (this.visibilityOnly && !this.candidates) {
       this.program = this.coverage = this.shaderKey = "";
       this.materialBinning = false;
@@ -1082,7 +1088,7 @@ export class BounceMaterials {
       const sorted = Array.from(this.volumeSlots).sort((a,b)=>a-b);
       for (let i = 0; i < sorted.length; i++) layout += "," + sorted[i];
     }
-    layout += `,mask,${this.fades},${this.customBlending},${this.spatialCoverage},${this.solidCoverage},${!!this.coverageSlots.size},${this.coverageSlots.has(0)},light`;
+    layout += `,mask,${this.fades},${this.customBlending},${this.spatialCoverage},${this.solidCoverage},${!!this.coverageSlots.size},${this.coverageSlots.has(0)},light,${!!this.clusters}`;
     if (this.lightSlots.size === 1) {
       for (const s of this.lightSlots) layout += "," + s;
     } else if (this.lightSlots.size > 1) {
@@ -1106,9 +1112,9 @@ export class BounceMaterials {
     // Programs ask by themselves what a pixel covers of uv1 to uv3. (Some may belong to meshes out of view.)
     const code = Array.from(functions.programs).flatMap(fn => [fn.code, fn.helpers, fn.afterLighting, fn.directLighting]).join("\n");
     const sides = this.channels || code.includes("attributePixel("), tints = /\brayTint\b/.test(code);
-    const tables = tablesWGSL(code, textures.bindings, !!textures.packed, textures.cubes, textures.own, !!corners.bytes, groups && this.runs ? "runs" : groups, !!attributes.bytes, this.channels, sides, this.fades);
+    const tables = tablesWGSL(code, textures.bindings, !!textures.packed, textures.cubes, textures.own, !!corners.bytes, groups && this.runs ? "runs" : groups, !!attributes.bytes, this.channels, sides, this.fades, !!this.clusters);
     const inputs = (programs: { helpers: string }[]) => storageWGSL(this.storage.length) + inputsWGSL(
-      programs.map(fn => fn.helpers).join("\n"), !!corners.bytes, physicalFlags, !!attributes.bytes, this.particles, this.mapFlags, this.fades, this.channels, sides, tints);
+      programs.map(fn => fn.helpers).join("\n"), !!corners.bytes, physicalFlags, !!attributes.bytes, this.particles, this.mapFlags, this.fades, this.channels, sides, tints, !!this.clusters);
     const masked = Array.from(functions.programs).filter(fn => this.coverageSlots.has(fn.slot));
     const custom = this.coverageSlots.size > 0;
     // Tinted shadows consume RGB too. The visibility-only entry has no
@@ -1157,6 +1163,8 @@ export class BounceMaterials {
       ...groups && { groupMaterials: this.groups.buffer },
       ...!!this.corners.bytes && { corners: this.corners.buffer },
       ...!!this.attributes.bytes && { interpolants: this.attributes.buffer },
+      // (Until the first mesh of them is there nothing reads them.)
+      ...this.clusters && { clusterVertices: this.clusters.buffers?.[0] ?? this.rows.buffer, clusterTriangles: this.clusters.buffers?.[1] ?? this.rows.buffer },
       ...this.lightLists && { lightRows: this.lightLists.rows.buffer },
       ...Object.fromEntries(this.storage.map((_, k) => [`rtWords${k}`, this.bindings[k]])),
     } : {};

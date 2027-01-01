@@ -162,6 +162,9 @@ export class VirtualPool {
     this.vertexNode = { element: corner => corner.value() };
   }
 
+  /** For whoever else reads the meshes. */
+  get buffers(): readonly [vertices: GPUBuffer, triangles: GPUBuffer] { return [this.vertex.buffer, this.index.buffer]; }
+
   writeVertices(at: number, bytes: Uint8Array, from = 0, size = bytes.byteLength - from) {
     this.device.queue.writeBuffer(this.vertex.buffer, at * VERTEX_BYTES, bytes as Uint8Array<ArrayBuffer>, from, size);
   }

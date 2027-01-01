@@ -12,6 +12,7 @@ import type { ParticleSet } from "./passes/prepare/particle-sets.ts";
 import { particleDraw, type ParticleBatch, usesObject } from "./passes/prepare/particles.ts";
 import type { ReflectionEmitters } from "./passes/reflections/emitter-sampling.ts";
 import { drawInstances } from "./scene/attributes.ts";
+import type { HybridStats } from "./settings/options.ts";
 import { effectSettings, hasSettings, mirroredOnly, unmarkedLimit } from "./scene/effects.ts";
 import { newRound } from "./scene/geometry-content.ts";
 import { writeMovers } from "./scene/movers.ts";
@@ -24,6 +25,7 @@ import { type LightInput, SceneLights } from "./tables/lights/scene-lights.ts";
 import { MotionReader } from "./tables/motion-reader.ts";
 import { hitAt } from "./tables/materials/layout.ts";
 import type { RayChunks } from "./tables/rays/chunks.ts";
+import { RayClusters } from "./tables/rays/clusters.ts";
 import { Placing } from "./tables/rays/placing.ts";
 import type { InstanceReader } from "./tables/rays/reader.ts";
 import { RayShapes } from "./tables/rays/shapes.ts";
@@ -62,6 +64,7 @@ export class SceneDraws {
   /** The effects among them that rays meet, which share structures. */
   private readonly traced = new Map<ParticleBatch, Drawn>();
   private readonly placing: Placing;
+  private readonly clusters?: RayClusters;
   private readonly shapes: RayShapes;
   private readonly crowds: Crowds;
   private currentFrame = 0;
@@ -78,7 +81,8 @@ export class SceneDraws {
     this.shapes = new RayShapes(input.renderer, input.rays, this.placing);
     this.crowds = new Crowds(input.rays, this.placing, input.maxRayInstances);
     this.lights = new SceneLights(input);
-    this.meshes = new SceneMeshes(input, this.placing);
+    if (input.rays.clusters) this.clusters = new RayClusters(input.renderer, input.rays.clusters, !!input.emitters);
+    this.meshes = new SceneMeshes(input, this.placing, this.clusters);
   }
 
   collect(scene: THREE.Scene, camera: THREE.Camera, view: View) {
@@ -259,6 +263,7 @@ export class SceneDraws {
   /** Everything that keeps something for the instances of the ray scene, in the order in which it hears of them. */
   private readers(view: View) {
     const { motion, reflections, emitters, visible } = this.input, readers: InstanceReader[] = [];
+    if (this.clusters) readers.push(this.clusters.reader());
     // The others know a copy by the history that it gets here.
     if (motion) readers.push(new MotionReader(motion));
     if (view.velocity) readers.push(new VelocityReader(view.velocity, this.camera.receivers, view.rasterPoses,
@@ -345,8 +350,10 @@ export class SceneDraws {
 
   // Publish on the same boundary as the native TLAS, including empty
   // scenes and builds with no writes. Drawing can still fail afterwards.
-  build() {
+  // `height`: how many pixels the picture has before any upscaling.
+  build(camera: THREE.Camera, height: number, stats: HybridStats) {
     const result = this.input.rays.build();
+    this.clusters?.build(camera, height, stats);
     this.pending = false;
     this.input.chunks?.built();
     if (!this.placing.commit(this.frame)) this.invalidateHistory();

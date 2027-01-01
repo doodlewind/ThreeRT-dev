@@ -1120,7 +1120,7 @@ export class VisibilityPass {
     if (this.hits.shadowLayers.overflow) return "shadow-layers";
     if (!stats.instances) {
       if (!pending) this.queue?.dispose();
-      this.draws.build(); // release slots when the last eligible object disappears
+      this.draws.build(camera, 1, stats); // release slots when the last eligible object disappears
       stats.instanceUpdates = this.rays.changes;
       return pending ? "pipeline-compiling" : "no-geometry";
     }
@@ -1164,7 +1164,7 @@ export class VisibilityPass {
     stats.diffuseBounces = this.samplingPlan.bounces;
     stats.tracedSky = (!!this.bounce || !!this.features.parts.interleavedAO?.sky) && this.hits.seesSky;
     if (this.meshes.begin(scene, camera, this.temporal?.motion, this.viewVelocity)) this.resetAccumulation();
-    this.recordScene(camera, stats);
+    this.recordScene(camera, stats, this.heightOf(display));
     const draw = (color?: GPUTexture, finish?: (surfaces: NormalTarget) => void) => {
       this.selectSurface(stats, plan);
       const { graph, on, lights, size, gbuffer, hits: { seesSky } } = this;
@@ -1190,8 +1190,14 @@ export class VisibilityPass {
     return null;
   }
 
+  /** So many rows of pixels the camera draws. */
+  private heightOf(display?: { view?: { provider?: { input: readonly [number, number] }; desired: readonly [number, number] } }) {
+    if (display?.view) return (display.view.provider?.input ?? display.view.desired)[1];
+    return (this.renderer.getRenderTarget() ?? this.renderer.getDrawingBufferSize(new THREE.Vector2())).height;
+  }
+
   /** The passes that prepare what the camera and the rays see. */
-  private recordScene(camera: THREE.Camera, stats: HybridStats) {
+  private recordScene(camera: THREE.Camera, stats: HybridStats, height: number) {
     const { graph, particles, deformations } = this;
     graph.beginRecording(this.renderer.info.frame);
     // Before the GPU builds the ray scene, which the G-buffer does not need. After it the draws would wait for both.
@@ -1204,7 +1210,7 @@ export class VisibilityPass {
     deformations.record(graph);
     stats.deformedVertices = deformations.dispatched;
     stats.deformationUploadBytes = deformations.bytes;
-    graph.addExternalPass("Ray scene", () => reportBuilds(stats, this.rays, this.draws.build()));
+    graph.addExternalPass("Ray scene", () => reportBuilds(stats, this.rays, this.draws.build(camera, height, stats)));
     graph.endRecordingAndExecute();
   }
 

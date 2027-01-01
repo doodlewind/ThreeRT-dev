@@ -77,9 +77,11 @@ export const hitFlags = {
   wireframe: 128,
   alphaToCoverage: 256,
   receivesShadow: 512,
+  /** Its triangles are in the pool of virtual meshes (clusters.ts). */
+  clusters: 1024,
 };
 /** The number of the list of lights stands above the flags. */
-export const lightListShift = 10;
+export const lightListShift = 11;
 /** A shadow ray asks the program. */
 export const shadowPrograms = hitFlags.coverage | hitFlags.maskShadowNode | hitFlags.castShadowNode;
 /** Some of the pixels are open, each time others. */
