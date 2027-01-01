@@ -3,7 +3,9 @@
 # one build on several machines.
 
 [profile.gpu]
-# One test at a time: the software device a hosted runner has renders on all of the machine's cores.
+# One test at a time: the software device a hosted runner has renders on all of the machine's cores, and what a live
+# frame accumulates depends on the order its threads run in: on a busy machine a test that compares two to the bit
+# fails (`the_tables_read_whole_render_what_the_views_do`).
 test-threads = 1
 # A failure does not end the run: the others are run and said too.
 fail-fast = false

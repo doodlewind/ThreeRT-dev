@@ -2,8 +2,10 @@
 // against a known answer (physics, a converged render or UE) and passes, fails or is unsupported. One warm renderer
 // process runs them all; each is sized to ~300 ms; the layer stays under a minute.
 //
-//   node tools/test-render.ts [filter] [--shard i/n] [--known FILE] [--assets DIR] [--json out.json] [--out DIR (default out/tests/render)]
+//   node tools/test-render.ts [filter] [--jobs n] [--shard i/n] [--known FILE] [--assets DIR] [--json out.json] [--out DIR (default out/tests/render)]
 //
+// --jobs n runs n tests at a time, each in a renderer process of its own (default 1: they share the one GPU). For a
+// software device: nearly all of a test's time there is the device's compiler, which works on one core.
 // --shard i/n runs every n-th test from the i-th, in file order: the n runs together are the suite, and each has a
 // share of every group of tests (CI runs them on n machines).
 // --known FILE names the tests known to fail on the device the run is on (tests/render/known/: a test id a line, `#`
@@ -33,6 +35,8 @@ type Result = { id: string; features: string[]; status: "pass" | "fail" | "unsup
 
 const shard = /^(\d+)\/(\d+)$/.exec(flag("--shard", "1/1"))?.slice(1).map(Number);
 if (!shard || shard[0] < 1 || shard[0] > shard[1]) throw new Error(`--shard i/n with 1 <= i <= n, not ${flag("--shard", "")}`);
+const jobs = Number(flag("--jobs", "1"));
+if (!Number.isInteger(jobs) || jobs < 1) throw new Error(`--jobs n with n >= 1, not ${flag("--jobs", "")}`);
 const files = readdirSync(dir).filter((f) => f.endsWith(".ts") && f !== "lib.ts").sort();
 const tests: { file: string; meta: TestMeta }[] = [];
 for (const f of files) {
@@ -74,19 +78,26 @@ async function serve() {
   if ((await lines.next()).done) throw new Error(`${rendererBin} serve did not start: ${await ended}`);
   return { proc, lines, ended };
 }
-let renderer = await serve();
-let id = 0;
+type Ask = (job: object) => Promise<{ ok: boolean; error?: string; stats?: any }>;
 /**
- * A job of the renderer's: its reply. A job that takes the process down is answered `ok: false` with how the process
- * ended, and the jobs after it go to a new process: one test's crash is that test's failure.
+ * A renderer that takes jobs, one at a time. `ask`: a job's reply. A job that takes the process down is answered
+ * `ok: false` with how the process ended, and the jobs after it go to a new process: one test's crash is that test's
+ * failure.
  */
-async function ask(job: object): Promise<{ ok: boolean; error?: string; stats?: any }> {
-  renderer.proc.stdin!.write(JSON.stringify({ id: ++id, ...job }) + "\n");
-  const line = await renderer.lines.next();
-  if (!line.done) return JSON.parse(line.value as string);
-  const how = await renderer.ended;
-  renderer = await serve();
-  return { ok: false, error: `the renderer went down (${how})` };
+async function warmRenderer(): Promise<{ ask: Ask; end: () => void }> {
+  let renderer = await serve();
+  let id = 0;
+  return {
+    async ask(job) {
+      renderer.proc.stdin!.write(JSON.stringify({ id: ++id, ...job }) + "\n");
+      const line = await renderer.lines.next();
+      if (!line.done) return JSON.parse(line.value as string);
+      const how = await renderer.ended;
+      renderer = await serve();
+      return { ok: false, error: `the renderer went down (${how})` };
+    },
+    end: () => renderer.proc.stdin!.end(),
+  };
 }
 
 /** Mean radiance (RGB) of a region of a raw f32 RGB image. */
@@ -112,12 +123,13 @@ function done(r: Result) {
   const mark = r.status === "pass" ? (r.known ? "FAIL" : "PASS") : r.status === "fail" ? (r.known || r.either ? "KNOWN" : "FAIL") : "----";
   console.log(`${mark} ${pad(r.id, 34)} ${pad(JSON.stringify(r.measured ?? ""), 24)} expected ${pad(JSON.stringify(r.expected ?? ""), 22)} ${r.ms.toFixed(0).padStart(5)} ms${r.detail ? `  ${r.detail}` : ""}`);
 }
-for (const { file, meta } of mine) {
+/** Renders a test on a renderer and says its result. */
+async function run({ file, meta }: (typeof tests)[number], ask: Ask) {
   const t = performance.now();
   const missing = (meta.requires ?? []).filter((r) => !existsSync(join(assets, r)));
   if (missing.length) {
     done({ id: meta.id, features: meta.features, status: "unsupported", ms: 0, detail: `missing ${missing.join(", ")}` });
-    continue;
+    return;
   }
   const name = file.replace(/\.ts$/, "");
   const bundle = (await bundleGame(join(dir, file), join(out, `${name}.js`))).out;
@@ -127,7 +139,7 @@ for (const { file, meta } of mine) {
   if (!reply.ok) {
     const unsupported = /unsupported|not supported/i.test(String(reply.error));
     done({ id: meta.id, features: meta.features, status: unsupported ? "unsupported" : "fail", ms, detail: String(reply.error).split("\n")[0] });
-    continue;
+    return;
   }
   const { width: w, height: h } = reply.stats;
   const buf = readFileSync(hdr);
@@ -156,7 +168,7 @@ for (const { file, meta } of mine) {
     expected = m.expected;
     if (b <= 1e-6) {
       done({ id: meta.id, features: meta.features, status: "fail", measured, expected, ms, detail: "reference region b is black" });
-      continue;
+      return;
     }
   }
   let detail: string | undefined;
@@ -199,7 +211,16 @@ for (const { file, meta } of mine) {
   }
   done({ id: meta.id, features: meta.features, status: ok ? "pass" : "fail", measured, expected, ms: performance.now() - t, detail });
 }
-renderer.proc.stdin!.end();
+// Each renderer takes the next test when it is through with one.
+const waiting = [...mine];
+await Promise.all(Array.from({ length: Math.min(jobs, Math.max(mine.length, 1)) }, async () => {
+  const { ask, end } = await warmRenderer();
+  for (let test = waiting.shift(); test; test = waiting.shift()) await run(test, ask);
+  end();
+}));
+// (Said as they were done; kept in file order.)
+const order = new Map(mine.map((t, k) => [t.meta.id, k]));
+results.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
 const total = performance.now() - t0;
 
 // Feature x pass rate.

@@ -58,7 +58,9 @@ A PR runs the checks of the highest tier any of its changes needs, and lists the
   unit tests that open a device, a test a process (cargo-nextest), on four machines, and `test:render` on 32. What
   the device is known to fail is named, each with why, in `tests/render/known/lavapipe.txt`: a test there that passes
   fails the job, as any other that fails does. `lavapipe`, `gpu-build` and `gpu-build-tests` make the device and the
-  builds the two run on;
+  builds the two run on. Nearly all of a render test's time there is the compilation of its shaders, so what they
+  compile to is kept: main's runs add to it (`gpu-shaders`), and a PR that leaves the shaders as they were finds them
+  compiled;
 - `gpu-inplace`: the edits in place against a build (`renderer/src/live/inplace_tests`), on that device. Two hours of
   one machine, so on a push to main and a manual run, on eight machines, and not on a PR: a PR that changes what an
   edit in place does runs them on a Mac before it merges, and main's run says so if one was missed;
